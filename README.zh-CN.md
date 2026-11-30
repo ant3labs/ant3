@@ -8,16 +8,16 @@
 个体专注，群体协作，涌现成果。</p>
 
 <p align="center">
-  <a href="https://github.com/NeoPanic/Ant3/actions/workflows/check.yml"><img src="https://github.com/NeoPanic/Ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ant3labs/ant3/actions/workflows/check.yml"><img src="https://github.com/ant3labs/ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/status-pre--1.0-yellow.svg" alt="Status: pre-1.0">
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-lightgrey.svg" alt="English"></a>
 </p>
 
-**Ant³ 是一个让对等 AI Agent 像蚁群一样自组织的多智能体平台。** 发布任务与验收标准后，Agent 从共享任务板认领工作、拆分、复用彼此成果并整合——通过 **stigmergy（信息素痕迹场）** 协调，而非固定规划者。没有硬编码的角色流水线：分工、招募与集体进展从局部规则中**涌现**。开启个体自选后，连任务分配也下沉给个体——控制面只保留物理法则：容量、能量、原子性。
+**Ant³（Ant3）是用 Rust 构建的本地优先多智能体平台。** 发布任务与验收标准后，对等 AI Agent 像蚁群一样在共享任务板上认领、拆分、复用并整合成果。它们通过 **stigmergy（间接协作）** 协调，让已验证的路径在信息素痕迹场中增强。分工与招募由局部规则形成。开启个体自选后，Agent 自主选择任务，控制面负责容量、能量预算和原子认领。
 
-[English](README.md) · [文档导航](docs/README.md) · [架构设计](docs/managed-agents.zh-CN.md) · [当前状态](docs/status.zh-CN.md) · [路线图](docs/roadmap.zh-CN.md) · [参与贡献](CONTRIBUTING.md)
+[English](README.md) · [文档导航](docs/README.md) · [架构设计](docs/managed-agents.zh-CN.md) · [当前状态](docs/status.zh-CN.md) · [路线图](docs/roadmap.zh-CN.md) · [参与贡献](CONTRIBUTING.md) · [Ant³ Labs](https://github.com/ant3labs)
 
 ## 目录
 
@@ -64,8 +64,8 @@ Ant³ 做了相反的押注，灵感来自蚂蚁在没有中央指挥的情况�
 需要 **Rust 1.99+**（建议最新稳定版）。单二进制，无需外部数据库或 Node 构建。
 
 ```sh
-git clone https://github.com/NeoPanic/Ant3.git
-cd Ant3
+git clone https://github.com/ant3labs/ant3.git
+cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
@@ -150,7 +150,7 @@ cargo run --locked --example quickstart
 
 ```toml
 [dependencies]
-ant3 = { git = "https://github.com/NeoPanic/Ant3.git", branch = "main" }
+ant3 = { git = "https://github.com/ant3labs/ant3.git", branch = "main" }
 ```
 
 ```rust

@@ -6,8 +6,8 @@ rust-version = "1.99"
 description = "Ant³: an ant-inspired Rust runtime for peer agents, durable sessions, and shared work"
 license = "MIT"
 readme = "../../README.md"
-repository = "https://github.com/NeoPanic/Ant3"
-homepage = "https://github.com/NeoPanic/Ant3"
+repository = "https://github.com/ant3labs/ant3"
+homepage = "https://github.com/ant3labs/ant3#quick-start"
 keywords = ["agent", "harness", "multi-agent", "llm", "runtime"]
 categories = ["asynchronous"]
 

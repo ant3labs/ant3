@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability / 安全漏洞
-    url: https://github.com/NeoPanic/Ant3/security/advisories/new
+    url: https://github.com/ant3labs/ant3/security/advisories/new
     about: Report vulnerabilities privately; do not publish exploit details in an issue.

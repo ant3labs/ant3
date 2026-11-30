@@ -8,16 +8,16 @@
 Small agents. Shared work. Emergent outcomes.</p>
 
 <p align="center">
-  <a href="https://github.com/NeoPanic/Ant3/actions/workflows/check.yml"><img src="https://github.com/NeoPanic/Ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ant3labs/ant3/actions/workflows/check.yml"><img src="https://github.com/ant3labs/ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/status-pre--1.0-yellow.svg" alt="Status: pre-1.0">
   <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/lang-简体中文-red.svg" alt="简体中文"></a>
 </p>
 
-**Ant³ is a multi-agent platform where peer AI agents self-organize like an ant colony.** Publish a task with acceptance criteria; agents claim work from a shared board, split it, reuse each other's results, and integrate — coordinating through **stigmergy** (a pheromone-style trace field), not a fixed planner. No hardcoded role pipelines: division of labor, recruitment, and collective progress *emerge* from local rules. With self-selection enabled, even task assignment devolves to the individuals — the control plane keeps only physics: capacity, energy, atomicity.
+**Ant³ (Ant3) is a local-first multi-agent platform built in Rust.** Publish a task with acceptance criteria, and peer AI agents claim work from a shared board, split it, build on each other's results, and integrate their contributions. They coordinate through **stigmergy**, using a pheromone-like trace field that reinforces proven paths. Local rules shape division of labor and recruitment. With self-selection enabled, agents also decide which tasks to claim while the control plane enforces capacity, energy budgets, and atomic claims.
 
-[简体中文](README.zh-CN.md) · [Documentation](docs/README.md) · [Architecture](docs/managed-agents.zh-CN.md) · [Status](docs/status.zh-CN.md) · [Roadmap](docs/roadmap.zh-CN.md) · [Contributing](CONTRIBUTING.md)
+[简体中文](README.zh-CN.md) · [Documentation](docs/README.md) · [Architecture](docs/managed-agents.zh-CN.md) · [Status](docs/status.zh-CN.md) · [Roadmap](docs/roadmap.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Ant³ Labs](https://github.com/ant3labs)
 
 ## Contents
 
@@ -64,8 +64,8 @@ The result is a local-first, single-binary Rust platform you can run, inspect, a
 Requires **Rust 1.99+** (latest stable recommended). Single binary, no external database or Node build.
 
 ```sh
-git clone https://github.com/NeoPanic/Ant3.git
-cd Ant3
+git clone https://github.com/ant3labs/ant3.git
+cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
@@ -150,7 +150,7 @@ cargo run --locked --example quickstart
 
 ```toml
 [dependencies]
-ant3 = { git = "https://github.com/NeoPanic/Ant3.git", branch = "main" }
+ant3 = { git = "https://github.com/ant3labs/ant3.git", branch = "main" }
 ```
 
 ```rust

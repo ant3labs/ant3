@@ -15,18 +15,20 @@ The shared board draws on **stigmergy**, coordination through changes to a share
 | Context | Name |
 | --- | --- |
 | Display name, including navigation | **Ant³** |
-| ASCII brand / GitHub repository | `Ant3` |
+| ASCII brand | `Ant3` |
+| GitHub organization | **Ant³ Labs** (`ant3labs`) |
+| GitHub repository | `ant3labs/ant3` |
 | English tagline | Small agents. Shared work. |
 | Chinese tagline | 个体专注，群体协作。 |
 | English description | An ant-inspired Rust platform for peer AI agents to claim tasks, share results, and build together. |
 | Chinese description | 借鉴蚂蚁协作机制的 Rust Agent 平台，通过共享任务板认领工作、分工与成果接力。 |
-| Canonical URL | https://github.com/NeoPanic/Ant3 |
+| Canonical URL | https://github.com/ant3labs/ant3 |
 | Cargo package / Rust import / CLI | `ant3` |
 | Rust execution type | `Ant` |
 | Default data directory / environment prefix | `.ant3/` / `ANT3_` |
 | Plugin and MCP protocol identifiers | `ant3` identifiers |
 
-Use **³** (U+00B3) in display text; use `Ant3` where ASCII is required. Technical identifiers use `ant3`, the Rust execution type is `Ant`, and environment variables use `ANT3_`. Repository links use `Ant3`. Historical records remain unchanged.
+Use **³** (U+00B3) in display text and `Ant3` for the ASCII brand. Technical identifiers use `ant3`, the Rust execution type is `Ant`, and environment variables use `ANT3_`. Repository links use `ant3labs/ant3`.
 
 ## Assets
 
@@ -36,6 +38,7 @@ Use **³** (U+00B3) in display text; use `Ant3` where ASCII is required. Technic
 | [banner.zh-CN.svg](banner.zh-CN.svg) | 中文 README 头图；与英文版同构图，文案为中文。 |
 | [mark.svg](mark.svg) | Warm orange ant for dark navigation and the favicon. |
 | [mark-mono.svg](mark-mono.svg) | Ink ant for light backgrounds and single-color use. |
+| [github-avatar.png](github-avatar.png) | 512 × 512 organization avatar with the orange Ant³ mark on an ink background. |
 | [social-preview.png](social-preview.png) | 1280 × 640 social sharing image; upload in GitHub repository settings. |
 
 ![Ant³ banner](banner.svg)

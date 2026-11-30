@@ -4,7 +4,7 @@ Bug reports, documentation in English or Chinese, integration examples, and focu
 
 ## Development setup
 
-Install the latest stable Rust (1.99 or newer), then clone the [repository](https://github.com/NeoPanic/Ant3). Run the offline example before making changes:
+Install the latest stable Rust (1.99 or newer), then clone the [repository](https://github.com/ant3labs/ant3). Run the offline example before making changes:
 
 ```sh
 cargo run --locked --example quickstart
@@ -46,6 +46,6 @@ This repository is pre-1.0. Deterministic workspace tests cover runtime contract
 
 ## Reporting issues
 
-Use the [issue templates](https://github.com/NeoPanic/Ant3/issues/new/choose). Include the Git revision, Rust version, minimal reproduction, expected behavior, and observed outcome. Remove credentials, private conversations, and sensitive trace payloads. Follow [SECURITY.md](SECURITY.md) for vulnerabilities.
+Use the [issue templates](https://github.com/ant3labs/ant3/issues/new/choose). Include the Git revision, Rust version, minimal reproduction, expected behavior, and observed outcome. Remove credentials, private conversations, and sensitive trace payloads. Follow [SECURITY.md](SECURITY.md) for vulnerabilities.
 
 Contributions are provided under the repository's [MIT license](LICENSE). Participation follows the [code of conduct](CODE_OF_CONDUCT.md).
