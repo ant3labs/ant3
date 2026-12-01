@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.svg" alt="Ant³ — Small agents. Shared work." width="960">
+  <img src="docs/brand/github-avatar.png" alt="Ant³ mascot" width="144">
 </p>
 
 <h1 align="center">Ant³</h1>

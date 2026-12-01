@@ -34,12 +34,12 @@ Use **³** (U+00B3) in display text and `Ant3` for the ASCII brand. Technical id
 
 | Asset | Intended use |
 | --- | --- |
-| [banner.svg](banner.svg) | English README hero; wordmark, tagline, three ants on pheromone trails around a shared task node. |
-| [banner.zh-CN.svg](banner.zh-CN.svg) | 中文 README 头图；与英文版同构图，文案为中文。 |
+| [banner.svg](banner.svg) | English brand illustration with three ants on pheromone trails around a shared task node. |
+| [banner.zh-CN.svg](banner.zh-CN.svg) | 中文品牌插图，保留蚁群沿信息素痕迹接力的画面。 |
 | [mark.svg](mark.svg) | Warm orange ant for dark navigation and the favicon. |
 | [mark-mono.svg](mark-mono.svg) | Ink ant for light backgrounds and single-color use. |
-| [github-avatar.png](github-avatar.png) | 512 × 512 organization avatar with the orange Ant³ mark on an ink background. |
-| [social-preview.png](social-preview.png) | 1280 × 640 social sharing image; upload in GitHub repository settings. |
+| [github-avatar.png](github-avatar.png) | 512 × 512 Ant³ mascot for the GitHub organization avatar and repository READMEs. |
+| [social-preview.png](social-preview.png) | 1280 × 640 GitHub social preview for the core repository. |
 
 ![Ant³ banner](banner.svg)
 
