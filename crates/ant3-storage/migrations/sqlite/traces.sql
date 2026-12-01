@@ -8,18 +8,6 @@ CREATE TABLE IF NOT EXISTS board_traces(
  updated_at INTEGER NOT NULL,
  PRIMARY KEY(root_id,key)
 );
-CREATE TABLE IF NOT EXISTS board_trace_deposits(
- seq INTEGER PRIMARY KEY AUTOINCREMENT,
- root_id TEXT NOT NULL REFERENCES board_tasks(id),
- key TEXT NOT NULL,
- amount REAL NOT NULL,
- reason TEXT NOT NULL,
- source_run_id TEXT REFERENCES runs(id),
- created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS board_trace_deposits_root ON board_trace_deposits(root_id,seq);
-CREATE UNIQUE INDEX IF NOT EXISTS board_trace_reuse_once ON board_trace_deposits(root_id,key,source_run_id) WHERE reason='reuse';
-CREATE UNIQUE INDEX IF NOT EXISTS board_trace_recruit_once ON board_trace_deposits(root_id,key,source_run_id) WHERE reason='recruitment';
 CREATE TABLE IF NOT EXISTS preset_experience(
  preset_name TEXT NOT NULL,
  preset_version TEXT NOT NULL,
@@ -52,24 +40,6 @@ CREATE TABLE IF NOT EXISTS board_verifications(
  UNIQUE(task_id,attempt)
 );
 CREATE INDEX IF NOT EXISTS board_verifications_active ON board_verifications(state,task_id);
-CREATE TABLE IF NOT EXISTS board_peer_roots(
- instance_id TEXT NOT NULL REFERENCES instances(id),
- root_id TEXT NOT NULL REFERENCES board_tasks(id),
- via_message TEXT NOT NULL REFERENCES messages(id),
- created_at INTEGER NOT NULL,
- PRIMARY KEY(instance_id,root_id)
-);
-CREATE TABLE IF NOT EXISTS energy_ledger(
- seq INTEGER PRIMARY KEY AUTOINCREMENT,
- root_id TEXT NOT NULL REFERENCES board_tasks(id),
- run_id TEXT REFERENCES runs(id),
- kind TEXT NOT NULL,
- amount INTEGER NOT NULL,
- balance INTEGER NOT NULL,
- created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS energy_ledger_root ON energy_ledger(root_id,seq);
-CREATE UNIQUE INDEX IF NOT EXISTS energy_settle_once ON energy_ledger(run_id) WHERE kind IN ('settle','settle_unknown');
 CREATE TABLE IF NOT EXISTS board_notes(
  root_id TEXT NOT NULL REFERENCES board_tasks(id),
  key TEXT NOT NULL,

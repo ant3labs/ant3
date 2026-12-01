@@ -189,6 +189,7 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   ├── plugins.rs
 │   │   │   ├── schema32.rs
+│   │   │   ├── schema33.rs
 │   │   │   └── sqlite.rs
 │   │   ├── workspaces/
 │   │   │   ├── mod.rs

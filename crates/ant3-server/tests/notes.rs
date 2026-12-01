@@ -30,7 +30,7 @@ fn peer(s: &Store, root: &Value) -> Value {
     let run = s.enqueue(&agent, &RunInput { text: "peer work".into() }, &format!("peer-run-{}", uuid::Uuid::new_v4())).unwrap();
     let claimed = s.claim().unwrap().unwrap();
     s.transaction(|tx| {
-        tx.execute("INSERT INTO board_agents(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
+        tx.execute("INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
             rusqlite::params![agent, id(root), id(root), id(&run)])?;
         Ok(())
     }).unwrap();

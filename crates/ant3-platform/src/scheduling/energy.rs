@@ -7,7 +7,7 @@
 use crate::{
     domain::*,
     settings::Settings,
-    store::{Store, event},
+    store::{Store, ledger_event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -45,16 +45,18 @@ fn ledger(
     amount: i64,
 ) -> PResult<()> {
     let (budget, reserved, spent, refunded) = balance(tx, root)?;
-    tx.execute(
-        "INSERT INTO energy_ledger(root_id,run_id,kind,amount,balance,created_at) VALUES(?,?,?,?,?,?)",
-        params![root, run, kind, amount, budget + refunded - spent - reserved, now()],
-    )?;
-    event(
+    let inserted = ledger_event(
         tx,
         "board.energy_posted",
         root,
+        run,
         json!({"run_id":run,"kind":kind,"amount":amount,"available":budget + refunded - spent - reserved}),
-    )
+        now(),
+    )?;
+    if !inserted {
+        return Err(fault(409, "energy_already_settled"));
+    }
+    Ok(())
 }
 
 /// Reserve energy for a dispatched Run. Fails when the pool is starved.
@@ -69,7 +71,7 @@ pub(crate) fn reserve(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<()
 pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult<()> {
     let root: Option<String> = tx
         .query_row(
-            "SELECT root_id FROM board_agents WHERE run_id=?",
+            "SELECT root_id FROM board_members WHERE run_id=?",
             [run],
             |r| r.get(0),
         )
@@ -86,17 +88,17 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
     };
     let Some(root) = root else { return Ok(()) };
     let already: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM energy_ledger WHERE run_id=? AND kind IN ('settle','settle_unknown'))",
+        "SELECT EXISTS(SELECT 1 FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown'))",
         [run],
         |r| r.get(0),
     )?;
     if already {
         return Ok(());
     }
-    let reserved: i64 = tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_ledger WHERE run_id=? AND kind='reserve'",[run],|r|r.get(0))?;
+    let reserved: i64 = tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_entries WHERE run_id=? AND kind='reserve'",[run],|r|r.get(0))?;
     tx.execute("UPDATE board_tasks SET energy_reserved=max(0,energy_reserved-?) WHERE id=?",params![reserved,root])?;
     let settings = Settings::load(tx)?.energy;
-    let billed:i64=tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_ledger WHERE run_id=? AND kind='model_usage'",[run],|r|r.get(0))?;
+    let billed:i64=tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_entries WHERE run_id=? AND kind='model_usage'",[run],|r|r.get(0))?;
     let usage = &report["usage"];
     let (cost, kind) = if usage.is_object() {
         let input = usage["input"].as_u64().unwrap_or(0);
@@ -168,7 +170,7 @@ impl Store {
         self.transaction(|tx| {
             let (budget, reserved, spent, refunded) = balance(tx, root)?;
             let mut stmt = tx.prepare(
-                "SELECT json_object('run_id',run_id,'kind',kind,'amount',amount,'balance',balance,'created_at',created_at) FROM energy_ledger WHERE root_id=? ORDER BY seq DESC LIMIT 100",
+                "SELECT json_object('run_id',run_id,'kind',kind,'amount',amount,'balance',balance,'created_at',created_at) FROM energy_entries WHERE root_id=? ORDER BY (ledger_order IS NULL) DESC,coalesce(ledger_order,seq) DESC LIMIT 100",
             )?;
             let entries = stmt
                 .query_map([root], |r| r.get::<_, String>(0))?

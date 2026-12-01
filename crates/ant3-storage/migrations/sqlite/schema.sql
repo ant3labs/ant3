@@ -3,7 +3,11 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS presets(name TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(name,version));
 CREATE TABLE IF NOT EXISTS plugins(id TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created_at INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT 'prompt-bundle' CHECK(kind IN ('prompt-bundle','process')),state TEXT,health_at INTEGER,health_error TEXT,PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS instances(id TEXT PRIMARY KEY,fleet_id TEXT NOT NULL,preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,state TEXT NOT NULL,snapshot TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER,slot INTEGER,generation INTEGER,FOREIGN KEY(preset_name,preset_version) REFERENCES presets(name,version));
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,instance_id TEXT NOT NULL REFERENCES instances(id),state TEXT NOT NULL,cancel_requested INTEGER NOT NULL DEFAULT 0,input TEXT NOT NULL,report TEXT,created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER);
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,instance_id TEXT NOT NULL REFERENCES instances(id),state TEXT NOT NULL,cancel_requested INTEGER NOT NULL DEFAULT 0,input TEXT NOT NULL,report TEXT,created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER,
+  review_task_id TEXT REFERENCES board_tasks(id),
+  review_decision TEXT,review_feedback TEXT,review_result TEXT,review_split_count INTEGER,
+  review_author_kind TEXT,review_created_at INTEGER,review_order INTEGER
+);
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state,created_at);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(
@@ -12,19 +16,24 @@ CREATE TABLE IF NOT EXISTS commands(
   fingerprint TEXT NOT NULL,
   response TEXT NOT NULL,
   run_id TEXT REFERENCES runs(id),
+  operation_id TEXT,
+  operation_fleet_id TEXT REFERENCES fleets(id),
+  operation_kind TEXT,operation_revision INTEGER,operation_target_count INTEGER,
+  operation_state TEXT,operation_created_at INTEGER,operation_started_at INTEGER,
+  operation_finished_at INTEGER,operation_order INTEGER,
   PRIMARY KEY(scope,key)
 );
-CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL,
+  ledger_root_id TEXT REFERENCES board_tasks(id), ledger_run_id TEXT REFERENCES runs(id),
+  ledger_at INTEGER, ledger_order INTEGER, ledger_internal INTEGER NOT NULL DEFAULT 0
+);
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_message_request ON events(subject) WHERE kind='chat.message';
 CREATE INDEX IF NOT EXISTS workspace_message_history ON events(seq) WHERE kind='chat.message';
 CREATE TABLE IF NOT EXISTS fleets(id TEXT PRIMARY KEY,preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,snapshot TEXT NOT NULL,mode TEXT NOT NULL,desired_count INTEGER NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,ttl_seconds INTEGER,created_at INTEGER NOT NULL,wandering INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_slots(fleet_id TEXT NOT NULL REFERENCES fleets(id),slot INTEGER NOT NULL,generation INTEGER NOT NULL,enabled INTEGER NOT NULL,fulfilled INTEGER NOT NULL,instance_id TEXT REFERENCES instances(id),PRIMARY KEY(fleet_id,slot));
-CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,fleet_id TEXT NOT NULL REFERENCES fleets(id),kind TEXT NOT NULL,revision INTEGER NOT NULL,target_count INTEGER NOT NULL,state TEXT NOT NULL,created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER);
-CREATE INDEX IF NOT EXISTS operations_fleet ON operations(fleet_id,created_at);
 CREATE INDEX IF NOT EXISTS instances_fleet_state ON instances(fleet_id,state);
 CREATE INDEX IF NOT EXISTS runs_instance_state ON runs(instance_id,state);
 CREATE UNIQUE INDEX IF NOT EXISTS fleet_slots_instance ON fleet_slots(instance_id) WHERE instance_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS operations_active ON operations(fleet_id) WHERE state IN ('pending','running');
 CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,sender_kind TEXT NOT NULL,sender_instance_id TEXT REFERENCES instances(id),source_run_id TEXT REFERENCES runs(id),recipient_id TEXT NOT NULL REFERENCES instances(id),text TEXT NOT NULL,correlation_id TEXT NOT NULL,causation_id TEXT REFERENCES messages(id),depth INTEGER NOT NULL,created_at INTEGER NOT NULL,
   delivery_state TEXT NOT NULL DEFAULT 'pending',
   delivery_attempts INTEGER NOT NULL DEFAULT 0,

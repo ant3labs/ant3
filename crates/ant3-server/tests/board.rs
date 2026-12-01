@@ -960,7 +960,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     drop(s);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP TABLE board_reviews; PRAGMA user_version=15;",
+        "PRAGMA user_version=15;",
     )
     .unwrap();
     drop(db);
@@ -977,6 +977,19 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     )
     .unwrap();
     drop(s);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE board_reviews(task_id TEXT NOT NULL REFERENCES board_tasks(id),run_id TEXT NOT NULL REFERENCES runs(id),
+            decision TEXT NOT NULL,feedback TEXT NOT NULL,result TEXT NOT NULL,split_count INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,PRIMARY KEY(task_id,run_id));
+         INSERT INTO board_reviews(task_id,run_id,decision,feedback,result,split_count,created_at)
+            SELECT review_task_id,id,review_decision,review_feedback,review_result,review_split_count,review_created_at
+            FROM runs WHERE review_task_id IS NOT NULL;
+         UPDATE runs SET review_task_id=NULL,review_decision=NULL,review_feedback=NULL,review_result=NULL,
+             review_split_count=NULL,review_author_kind=NULL,review_created_at=NULL,review_order=NULL;
+         PRAGMA user_version=15;",
+    ).unwrap();
+    drop(db);
     let s = Store::open(&path).unwrap();
     let reopened = s.board_task(id(&t)).unwrap();
     assert_eq!(reopened["state"], "pending");
@@ -984,7 +997,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     let db = rusqlite::Connection::open(&path).unwrap();
     let frozen: String = db
         .query_row(
-            "SELECT result FROM board_reviews WHERE task_id=?",
+            "SELECT review_result FROM runs WHERE review_task_id=?",
             [id(&t)],
             |r| r.get(0),
         )
@@ -996,7 +1009,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        32
+        33
     );
     drop(db);
     drop(s);

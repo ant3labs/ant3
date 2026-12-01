@@ -8,7 +8,7 @@ use crate::{
     board::{active_scope, receipt, replay},
     domain::*,
     settings::Settings,
-    store::{Store, event},
+    store::{Store, ledger_event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -16,9 +16,8 @@ use serde_json::{Value, json};
 use ant3_domain::traces::*;
 pub use ant3_domain::traces::TraceInput;
 
-/// Evaporate the current strength to `now`, reinforce, upsert and emit the
-/// deposit event. Does not write the ledger; callers own deduplication.
-fn apply(
+/// Decay the current strength, then persist the deposit and the new strength atomically.
+pub(crate) fn deposit(
     tx: &Transaction<'_>,
     root: &str,
     key: &str,
@@ -27,6 +26,19 @@ fn apply(
     reason: &str,
     source_run: Option<&str>,
 ) -> PResult<()> {
+    apply(tx, root, key, kind, amount, reason, source_run)?;
+    Ok(())
+}
+
+fn apply(
+    tx: &Transaction<'_>,
+    root: &str,
+    key: &str,
+    kind: &str,
+    amount: f64,
+    reason: &str,
+    source_run: Option<&str>,
+) -> PResult<bool> {
     let at = now();
     let existing: Option<(f64, i64)> = tx
         .query_row(
@@ -39,41 +51,28 @@ fn apply(
     let base = existing
         .map(|(strength, updated_at)| effective_strength_with(strength, updated_at, at, cfg.half_life_ms()))
         .unwrap_or(0.0);
-    let strength = reinforce_with(base, amount, cfg.max_strength);
+    let strength = if reason == "failure" {
+        penalize(base, -amount)
+    } else {
+        reinforce_with(base, amount, cfg.max_strength)
+    };
+    let inserted = ledger_event(
+        tx, "board.trace_deposited", root, source_run,
+        json!({"key":key,"kind":kind,"amount":amount,"strength":strength,"reason":reason,"source_run_id":source_run}),
+        at,
+    )?;
+    if !inserted {
+        return Ok(false);
+    }
     tx.execute(
         "INSERT INTO board_traces(root_id,key,kind,strength,deposits,created_at,updated_at) VALUES(?,?,?,?,1,?,?)
          ON CONFLICT(root_id,key) DO UPDATE SET strength=excluded.strength,deposits=deposits+1,updated_at=excluded.updated_at",
         params![root, key, kind, strength, at, at],
     )?;
-    event(
-        tx,
-        "board.trace_deposited",
-        root,
-        json!({"key":key,"kind":kind,"amount":amount,"strength":strength,"reason":reason,"source_run_id":source_run}),
-    )
+    Ok(true)
 }
 
-/// Deposit into a trace. `reason` is `agent`, `completion` or `accepted`.
-/// Capacity is enforced on the agent path only; verified-event deposits on
-/// task keys must never fail because agents filled the field.
-pub(crate) fn deposit(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    kind: &str,
-    amount: f64,
-    reason: &str,
-    source_run: Option<&str>,
-) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO board_trace_deposits(root_id,key,amount,reason,source_run_id,created_at) VALUES(?,?,?,?,?,?)",
-        params![root, key, amount, reason, source_run, now()],
-    )?;
-    apply(tx, root, key, kind, amount, reason, source_run)
-}
-
-/// Once-per-Run deposit for `reuse` and `recruitment`, deduplicated by a
-/// partial unique index on the ledger. Returns whether a deposit happened.
+/// Reuse and recruitment are deduplicated by the event store's partial unique index.
 fn deposit_once(
     tx: &Transaction<'_>,
     root: &str,
@@ -83,13 +82,6 @@ fn deposit_once(
     amount: f64,
     kind: Option<&str>,
 ) -> PResult<bool> {
-    let inserted = tx.execute(
-        "INSERT OR IGNORE INTO board_trace_deposits(root_id,key,amount,reason,source_run_id,created_at) VALUES(?,?,?,?,?,?)",
-        params![root, key, amount, reason, run, now()],
-    )?;
-    if inserted == 0 {
-        return Ok(false);
-    }
     let kind = match kind {
         Some(kind) => kind.to_owned(),
         None => tx.query_row(
@@ -98,8 +90,7 @@ fn deposit_once(
             |r| r.get(0),
         )?,
     };
-    apply(tx, root, key, &kind, amount, reason, Some(run))?;
-    Ok(true)
+    apply(tx, root, key, &kind, amount, reason, Some(run))
 }
 
 /// Reuse deposit: reading a peer's settled result reinforces that trail once
@@ -141,34 +132,7 @@ pub(crate) fn penalize_failure(
     key: &str,
     source_run: Option<&str>,
 ) -> PResult<()> {
-    let at = now();
-    let existing: Option<(f64, i64)> = tx
-        .query_row(
-            "SELECT strength,updated_at FROM board_traces WHERE root_id=? AND key=?",
-            params![root, key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let half_life = Settings::load(tx)?.traces.half_life_ms();
-    let base = existing
-        .map(|(strength, updated_at)| effective_strength_with(strength, updated_at, at, half_life))
-        .unwrap_or(0.0);
-    let strength = penalize(base, TRACE_FAILURE_PENALTY);
-    tx.execute(
-        "INSERT INTO board_traces(root_id,key,kind,strength,deposits,created_at,updated_at) VALUES(?,?,?,?,1,?,?)
-         ON CONFLICT(root_id,key) DO UPDATE SET strength=excluded.strength,deposits=deposits+1,updated_at=excluded.updated_at",
-        params![root, key, RESULT_TRACE_KIND, strength, at, at],
-    )?;
-    tx.execute(
-        "INSERT INTO board_trace_deposits(root_id,key,amount,reason,source_run_id,created_at) VALUES(?,?,?,'failure',?,?)",
-        params![root, key, -TRACE_FAILURE_PENALTY, source_run, at],
-    )?;
-    event(
-        tx,
-        "board.trace_deposited",
-        root,
-        json!({"key":key,"kind":RESULT_TRACE_KIND,"amount":-TRACE_FAILURE_PENALTY,"strength":strength,"reason":"failure","source_run_id":source_run}),
-    )
+    deposit(tx, root, key, RESULT_TRACE_KIND, -TRACE_FAILURE_PENALTY, "failure", source_run)
 }
 
 pub(crate) fn trace_view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {

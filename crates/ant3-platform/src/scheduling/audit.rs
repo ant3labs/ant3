@@ -299,10 +299,8 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                 id,
                 verdict["reason"].as_str().unwrap_or_default()
             );
-            tx.execute(
-                "INSERT INTO board_reviews(task_id,run_id,decision,feedback,result,split_count,author_kind,created_at) VALUES(?,?,'accepted',?,?,(SELECT count(*) FROM board_tasks WHERE parent_id=?),'verifier',?)",
-                params![task_id, task["run_id"].as_str().unwrap(), feedback, task["result"].to_string(), task_id, now()],
-            )?;
+            crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
+                "accepted", &feedback, &task["result"], "verifier")?;
             settle(tx, &job, "passed", None)?;
             tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [&task_id])?;
             crate::energy::refund(tx, task["root_id"].as_str().unwrap(), job["run_id"].as_str(), "accept_refund", Settings::load(tx)?.energy.accept_refund)?;
@@ -336,10 +334,8 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                     id,
                     verdict["reason"].as_str().unwrap_or_default()
                 );
-                tx.execute(
-                    "INSERT INTO board_reviews(task_id,run_id,decision,feedback,result,split_count,author_kind,created_at) VALUES(?,?,'changes_requested',?,?,(SELECT count(*) FROM board_tasks WHERE parent_id=?),'verifier',?)",
-                    params![task_id, task["run_id"].as_str().unwrap(), feedback, task["result"].to_string(), task_id, now()],
-                )?;
+                crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
+                    "changes_requested", &feedback, &task["result"], "verifier")?;
                 tx.execute(
                     "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?",
                     [&task_id],

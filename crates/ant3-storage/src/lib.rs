@@ -11,7 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 32;
+pub const SCHEMA_VERSION: i64 = 33;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -38,17 +38,6 @@ impl Database {
             }
         }
         if (16..22).contains(&version) {
-            // Legacy board_reviews predates reviewer attribution.
-            let has: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_reviews') WHERE name='author_kind')",
-                [],
-                |r| r.get(0),
-            )?;
-            if !has {
-                connection.execute_batch(
-                    "ALTER TABLE board_reviews ADD COLUMN author_kind TEXT NOT NULL DEFAULT 'operator';",
-                )?;
-            }
             let has: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_tasks') WHERE name='verification')",
                 [],

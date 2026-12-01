@@ -41,11 +41,12 @@ fn receipt(
         |r| r.get(0),
     )?;
     let op = id("operation");
-    tx.execute("INSERT INTO operations(id,fleet_id,kind,revision,target_count,state,created_at) VALUES(?,?,?,?,?,'pending',?)",params![op,fleet,kind,revision,target,now()])?;
     let response = json!({"operation_id":op,"fleet_id":fleet,"revision":revision,"desired_count":target,"state":"pending","links":{"operation":format!("/api/v1/operations/{op}"),"fleet":format!("/api/v1/agent-fleets/{fleet}")}});
     tx.execute(
-        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
-        params![command, fingerprint, response.to_string()],
+        "INSERT INTO commands(scope,key,fingerprint,response,operation_id,operation_fleet_id,
+            operation_kind,operation_revision,operation_target_count,operation_state,operation_created_at,operation_order)
+         VALUES('platform',?,?,?,?,?,?,?,?,'pending',?,(SELECT coalesce(max(operation_order),0)+1 FROM commands WHERE operation_order IS NOT NULL))",
+        params![command, fingerprint, response.to_string(), op, fleet, kind, revision, target, now()],
     )?;
     event(
         tx,
@@ -99,10 +100,10 @@ impl Store {
             let (state,revision):(String,i64)=tx.query_row("SELECT state,revision FROM fleets WHERE id=?",[fleet],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"fleet_not_found"))?;
             if revision!=action.expected_revision {return Err(fault(409,"fleet_revision_conflict"));}
             if ["draining","terminated"].contains(&state.as_str()) {return Err(fault(409,"fleet_terminal"));}
-            let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE fleet_id=? AND state IN ('pending','running'))",[fleet],|r|r.get(0))?;
+            let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE operation_fleet_id=? AND operation_state IN ('pending','running'))",[fleet],|r|r.get(0))?;
             if active && action.action!="terminate" {return Err(fault(409,"fleet_operation_in_progress"));}
             if active {
-                tx.execute("UPDATE operations SET state='superseded',finished_at=? WHERE fleet_id=? AND state IN ('pending','running')",params![now(),fleet])?;
+                tx.execute("UPDATE commands SET operation_state='superseded',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state IN ('pending','running')",params![now(),fleet])?;
                 event(tx,"fleet.operations_superseded",fleet,json!({"reason":"terminate"}))?;
             }
             let count=if action.action=="terminate" {0} else {action.count.unwrap()};
@@ -139,7 +140,7 @@ impl Store {
     }
 }
 fn operation_json(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let body:String=tx.query_row("SELECT json_object('id',id,'fleet_id',fleet_id,'kind',kind,'revision',revision,'target_count',target_count,'state',state,'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM operations WHERE id=?",[id],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"operation_not_found"))?;
+    let body:String=tx.query_row("SELECT json_object('id',operation_id,'fleet_id',operation_fleet_id,'kind',operation_kind,'revision',operation_revision,'target_count',operation_target_count,'state',operation_state,'created_at',operation_created_at,'started_at',operation_started_at,'finished_at',operation_finished_at) FROM commands WHERE operation_id=?",[id],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"operation_not_found"))?;
     Ok(serde_json::from_str(&body)?)
 }
 fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value> {
@@ -160,7 +161,7 @@ fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value
         value[name] = json!(n);
     }
     value["pending_operations"] = json!(tx.query_row(
-        "SELECT count(*) FROM operations WHERE fleet_id=? AND state IN ('pending','running')",
+        "SELECT count(*) FROM commands WHERE operation_fleet_id=? AND operation_state IN ('pending','running')",
         [fleet],
         |r| r.get::<_, i64>(0)
     )?);
@@ -174,7 +175,7 @@ fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value
             .collect::<PResult<Vec<_>>>()?,
     );
     let mut stmt = tx.prepare(
-        "SELECT id FROM operations WHERE fleet_id=? ORDER BY created_at DESC,rowid DESC LIMIT 20",
+        "SELECT operation_id FROM commands WHERE operation_fleet_id=? ORDER BY operation_created_at DESC,operation_order DESC LIMIT 20",
     )?;
     let ids = stmt
         .query_map([fleet], |r| r.get::<_, String>(0))?
@@ -219,7 +220,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     drop(stmt);
     let mut remaining = 8;
     for (fleet, mode, state, snapshot, name, version, ttl, desired) in rows {
-        tx.execute("UPDATE operations SET state='running',started_at=? WHERE fleet_id=? AND state='pending'",params![now(),fleet])?;
+        tx.execute("UPDATE commands SET operation_state='running',operation_started_at=? WHERE operation_fleet_id=? AND operation_state='pending'",params![now(),fleet])?;
         retire(tx, &fleet)?;
         if state != "draining" {
             let mut stmt=tx.prepare("SELECT s.slot,s.generation FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? AND s.enabled=1 AND (i.id IS NULL OR i.state='terminated') AND (?='maintain' OR s.fulfilled=0) ORDER BY s.slot LIMIT ?")?;
@@ -277,7 +278,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             )?;
         }
         if (state == "draining" && live == 0) || (state != "draining" && settled) {
-            let changed=tx.execute("UPDATE operations SET state='completed',finished_at=? WHERE fleet_id=? AND state='running'",params![now(),fleet])?;
+            let changed=tx.execute("UPDATE commands SET operation_state='completed',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state='running'",params![now(),fleet])?;
             if changed > 0 {
                 event(
                     tx,

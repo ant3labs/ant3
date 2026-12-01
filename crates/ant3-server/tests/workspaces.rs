@@ -56,7 +56,7 @@ fn fixture() -> Fixture {
         .transaction(|tx| {
             for run in &runs {
                 tx.execute(
-                    "INSERT INTO board_agents(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
+                    "INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
                     rusqlite::params![
                         run["instance_id"].as_str().unwrap(),
                         task["id"].as_str().unwrap(),

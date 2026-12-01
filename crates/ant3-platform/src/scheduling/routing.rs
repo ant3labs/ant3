@@ -244,7 +244,7 @@ impl Router {
             let root_id = task["root_id"].as_str().unwrap();
             let crowd: usize = store.transaction(|tx| {
                 Ok(tx.query_row(
-                    "SELECT count(*) FROM board_agents a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
+                    "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
                     [root_id],
                     |r| r.get(0),
                 )?)
@@ -332,7 +332,7 @@ impl Store {
             if retry.is_some_and(|at|at>now()) {return Ok(false);}
             // Oscillation cooldown: reworked tasks wait before re-routing.
             if !crate::board::cooled(tx,task)? {return Ok(false);}
-            let active:usize=tx.query_row("SELECT count(*) FROM board_agents a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running')",[],|r|r.get(0))?;
+            let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running')",[],|r|r.get(0))?;
             let routing:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",[now()],|r|r.get(0))?;
             if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(false);}
             tx.execute("UPDATE board_tasks SET routing_order=coalesce(routing_order,(SELECT coalesce(max(routing_order),0)+1 FROM board_tasks)), routing_attempts=routing_attempts+1,routing_retry_at=?,routing_state='routing',routing_error=NULL,routing_model=? WHERE id=?",params![now()+35000,model.to_string(),task])?;

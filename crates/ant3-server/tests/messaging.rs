@@ -428,7 +428,7 @@ async fn responses_worker_sends_as_current_run_and_recipient_consumes_durable_en
         .unwrap();
     s.transaction(|tx| {
         tx.execute(
-            "INSERT INTO board_agents(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
+            "INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
             rusqlite::params![source_agent, root_id, root_id, src_run["id"].as_str().unwrap()],
         )?;
         Ok(())

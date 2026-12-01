@@ -261,9 +261,9 @@ impl Store {
                 // a board root (invitation or recruitment) may read them.
                 let shared:bool=tx.query_row(
                     "SELECT EXISTS(
-                       SELECT 1 FROM (SELECT root_id FROM board_agents WHERE instance_id=? UNION SELECT root_id FROM board_peer_roots WHERE instance_id=?) a
-                       JOIN (SELECT root_id FROM board_agents WHERE instance_id=? UNION SELECT root_id FROM board_peer_roots WHERE instance_id=?) b ON a.root_id=b.root_id)",
-                    params![&instance,&instance,v["instance_id"].as_str().unwrap(),v["instance_id"].as_str().unwrap()],
+                       SELECT 1 FROM board_members a JOIN board_members b USING(root_id)
+                       WHERE a.instance_id=? AND b.instance_id=?)",
+                    params![&instance,v["instance_id"].as_str().unwrap()],
                     |r|r.get(0),
                 )?;
                 if !shared {

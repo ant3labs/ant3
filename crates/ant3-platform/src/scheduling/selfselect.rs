@@ -170,7 +170,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             .and_then(|v| v["strength"].as_f64())
             .unwrap_or(0.0);
         let crowd: usize = tx.query_row(
-            "SELECT count(*) FROM board_agents a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
+            "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
             [root],
             |r| r.get(0),
         )?;
@@ -231,10 +231,7 @@ fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
         return Err(fault(409, "board_task_already_claimed"));
     }
     tx.execute("UPDATE instances SET state='busy' WHERE id=?", [agent])?;
-    tx.execute(
-        "INSERT INTO board_agents(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,?)",
-        params![agent, root, task_id, run, now()],
-    )?;
+    crate::board::invite_member(tx, agent, root, task_id, &run)?;
     crate::energy::reserve(tx, root, &run)?;
     event(tx, "swarm.self_selected", task_id, json!({"instance_id":agent,"preset_name":preset,"run_id":run,"stimulus":stimulus,"threshold":threshold}))?;
     event(tx, "run.queued", &run, json!({"instance_id":agent,"board_task_id":task_id,"self_selected":true}))?;
@@ -257,7 +254,7 @@ impl Store {
                 .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
                 .collect::<PResult<Vec<_>>>()?;
             let spent: i64 = tx.query_row(
-                "SELECT coalesce(sum(amount),0) FROM energy_ledger WHERE root_id='colony' AND kind='idle_burn'",
+                "SELECT coalesce(sum(amount),0) FROM energy_entries WHERE root_id='colony' AND kind='idle_burn'",
                 [],
                 |r| r.get(0),
             )?;

@@ -29,7 +29,7 @@ pub(crate) fn provider_unavailable(report: &Value) -> bool {
 
 pub(crate) fn repair_provider_failures(tx: &Transaction<'_>) -> PResult<()> {
     let mut stmt = tx.prepare(
-        "SELECT i.preset_name,i.preset_version,r.report FROM board_agents a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=1 AND a.claimed_task_id IS NOT NULL AND r.state='failed'",
+        "SELECT i.preset_name,i.preset_version,r.report FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=1 AND a.claimed_task_id IS NOT NULL AND r.state='failed'",
     )?;
     let rows = stmt
         .query_map([], |r| {

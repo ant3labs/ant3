@@ -585,7 +585,7 @@ fn legacy_batches_migrate_to_finite_slots_without_losing_queue_or_deadlines() {
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE operations; DROP INDEX instances_allocation; ALTER TABLE instances DROP COLUMN slot; ALTER TABLE instances DROP COLUMN generation; DROP TABLE fleet_slots; DROP TABLE fleets; PRAGMA user_version=3;").unwrap();
+    connection.execute_batch("PRAGMA foreign_keys=OFF; DROP INDEX instances_allocation; ALTER TABLE instances DROP COLUMN slot; ALTER TABLE instances DROP COLUMN generation; DROP TABLE fleet_slots; DROP TABLE fleets; PRAGMA user_version=3;").unwrap();
     drop(connection);
     let store = Store::open(&path).unwrap();
     let fleet = store.fleet(batch["fleet_id"].as_str().unwrap()).unwrap();

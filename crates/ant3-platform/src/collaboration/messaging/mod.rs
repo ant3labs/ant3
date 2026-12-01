@@ -106,8 +106,8 @@ impl Store {
                 // recipient so replies stay in scope. Non-board runs keep the
                 // same-fleet boundary.
                 sender_roots={
-                    let mut stmt=tx.prepare("SELECT root_id FROM board_agents WHERE instance_id=? UNION SELECT root_id FROM board_peer_roots WHERE instance_id=?")?;
-                    stmt.query_map(params![&agent,&agent],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?
+                    let mut stmt=tx.prepare("SELECT root_id FROM board_members WHERE instance_id=? ORDER BY root_id")?;
+                    stmt.query_map([&agent],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?
                 };
                 if fleet!=recipient_fleet && sender_roots.is_empty() {
                     return Err(fault(403,"message_recipient_out_of_scope"));
@@ -133,11 +133,10 @@ impl Store {
                 // Recruitment carries scope: the recipient joins the sender's
                 // board roots so the handoff and any reply stay in scope.
                 for root in &sender_roots {
-                    let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_agents WHERE instance_id=? AND root_id=?)",[recipient,root],|r|r.get(0))?;
+                    let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_members WHERE instance_id=? AND root_id=? AND run_id IS NOT NULL)",[recipient,root],|r|r.get(0))?;
                     if !exists {
-                        // Recruitment ledger: scope propagation is recorded per
-                        // (peer, root); board_agents stays one-row-per-invitation.
-                        tx.execute("INSERT OR IGNORE INTO board_peer_roots(instance_id,root_id,via_message,created_at) VALUES(?,?,?,?)",params![recipient,root,message,now()])?;
+                        tx.execute("INSERT INTO board_members(instance_id,root_id,via_message,recruited_at)
+                            VALUES(?,?,?,?) ON CONFLICT(instance_id,root_id) DO NOTHING",params![recipient,root,message,now()])?;
                         event(tx,"board.peer_recruited",root,json!({"instance_id":recipient,"via_message":message,"source_run_id":run}))?;
                     }
                 }

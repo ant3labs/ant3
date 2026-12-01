@@ -15,14 +15,18 @@ CREATE TABLE IF NOT EXISTS board_tasks(
 );
 CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
 CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
-CREATE TABLE IF NOT EXISTS board_agents(
- instance_id TEXT PRIMARY KEY REFERENCES instances(id),root_id TEXT NOT NULL REFERENCES board_tasks(id),
- task_id TEXT NOT NULL REFERENCES board_tasks(id),run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
+CREATE TABLE IF NOT EXISTS board_members(
+ instance_id TEXT NOT NULL REFERENCES instances(id),
+ root_id TEXT NOT NULL REFERENCES board_tasks(id),
+ task_id TEXT REFERENCES board_tasks(id),run_id TEXT UNIQUE REFERENCES runs(id),
  claimed_task_id TEXT REFERENCES board_tasks(id),processed INTEGER NOT NULL DEFAULT 0,
- created_at INTEGER NOT NULL
+ created_at INTEGER,invitation_order INTEGER,
+ via_message TEXT REFERENCES messages(id),recruited_at INTEGER,
+ PRIMARY KEY(instance_id,root_id),
+ CHECK((run_id IS NULL AND task_id IS NULL AND created_at IS NULL)
+       OR (run_id IS NOT NULL AND task_id IS NOT NULL AND created_at IS NOT NULL)),
+ CHECK((via_message IS NULL) = (recruited_at IS NULL)),
+ CHECK(run_id IS NOT NULL OR via_message IS NOT NULL)
 );
-CREATE TABLE IF NOT EXISTS board_reviews(
- task_id TEXT NOT NULL REFERENCES board_tasks(id),run_id TEXT NOT NULL REFERENCES runs(id),
- decision TEXT NOT NULL,feedback TEXT NOT NULL,result TEXT NOT NULL,split_count INTEGER NOT NULL,author_kind TEXT NOT NULL DEFAULT 'operator',created_at INTEGER NOT NULL,
- PRIMARY KEY(task_id,run_id)
-);
+CREATE UNIQUE INDEX IF NOT EXISTS board_members_invitation ON board_members(instance_id) WHERE run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS board_members_root ON board_members(root_id);

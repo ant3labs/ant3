@@ -146,11 +146,6 @@ impl Store {
                     )?;
                 }
             }
-            // Provider outages do not measure a preset's ability. Keep billed
-            // energy and run history while removing the old capability penalty.
-            if version < 29 {
-                crate::division::repair_provider_failures(tx)?;
-            }
             if version < 30 {
                 tx.execute_batch("UPDATE settings SET value=json_set(value,'$.reserve',0,'$.tokens_per_energy',1,'$.default_budget',CASE json_extract(value,'$.default_budget') WHEN 100000 THEN 100000000 ELSE json_extract(value,'$.default_budget') END) WHERE key='energy';
                     UPDATE settings SET value=json_set(value,'$.idle_burn_per_min',0,'$.pool_max',CASE json_extract(value,'$.pool_max') WHEN 8 THEN 64 ELSE json_extract(value,'$.pool_max') END) WHERE key='self_select';")?;
@@ -160,6 +155,14 @@ impl Store {
             }
             if version < 32 {
                 super::schema32::migrate(tx, version)?;
+            }
+            if version < 33 {
+                super::schema33::migrate(tx)?;
+            }
+            // Provider outages do not measure a preset's ability. Keep billed
+            // energy and run history while removing the old capability penalty.
+            if version < 29 {
+                crate::division::repair_provider_failures(tx)?;
             }
             tx.execute(
                 "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
@@ -581,7 +584,7 @@ impl Store {
     pub fn events(&self, after: i64) -> PResult<Vec<Value>> {
         let connection = self.lock()?;
         let mut stmt = connection.prepare(
-            "SELECT seq,kind,subject,body,at FROM events WHERE seq>? ORDER BY seq LIMIT 200",
+            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 AND seq>? ORDER BY seq LIMIT 200",
         )?;
         let rows = stmt
             .query_map([after], |r| {
@@ -599,7 +602,7 @@ impl Store {
     pub fn latest_events(&self, limit: i64) -> PResult<Vec<Value>> {
         let connection = self.lock()?;
         let mut stmt = connection.prepare(
-            "SELECT seq,kind,subject,body,at FROM events ORDER BY seq DESC LIMIT ?",
+            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 ORDER BY seq DESC LIMIT ?",
         )?;
         let mut rows = stmt
             .query_map([limit], |r| {
@@ -625,6 +628,16 @@ pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value
         params![kind, subject, body.to_string(), now()],
     )?;
     Ok(())
+}
+
+pub(crate) fn ledger_event(
+    tx: &Transaction<'_>, kind: &str, root: &str, run: Option<&str>, body: Value, at: i64,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT INTO events(kind,subject,body,at,ledger_root_id,ledger_run_id)
+         VALUES(?1,?2,?3,?4,?2,?5) ON CONFLICT DO NOTHING",
+        params![kind, root, body.to_string(), at, run],
+    )? == 1)
 }
 
 #[async_trait::async_trait]

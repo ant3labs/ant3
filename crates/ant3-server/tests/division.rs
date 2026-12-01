@@ -221,7 +221,7 @@ fn crowding_dilutes_offering_stimulus_and_spreads_work() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("UPDATE board_tasks SET route_state='unassigned',state='pending';")
         .unwrap();
-    db.execute("DELETE FROM board_agents WHERE run_id=?", [id(&rb)])
+    db.execute("DELETE FROM board_members WHERE run_id=?", [id(&rb)])
         .unwrap();
     db.execute(
         "UPDATE runs SET state='cancelled' WHERE id=?",
