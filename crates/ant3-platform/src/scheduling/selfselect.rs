@@ -37,7 +37,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
     let targets = pool_targets(&exp, cfg.pool_max as usize);
     // Retire idle instances of presets no longer targeted.
     let mut stmt = tx.prepare(
-        "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id)",
+        "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
     )?;
     let idle = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -46,7 +46,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
     for (agent, preset) in &idle {
         let target = targets.iter().find(|(n, _)| n == preset).map(|(_, n)| *n).unwrap_or(0);
         let standing: usize = tx.query_row(
-            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state='ready' AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id)",
+            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
             [preset],
             |r| r.get(0),
         )?;
@@ -58,7 +58,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
     // Reproduce toward targets with fresh instances.
     for (preset, target) in &targets {
         let standing: usize = tx.query_row(
-            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id)",
+            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
             [preset],
             |r| r.get(0),
         )?;
@@ -93,8 +93,8 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
                 tx.execute_batch("RELEASE wander_spawn;")?;
                 // Tag the fleet as wandering stock so maintenance can find it.
                 tx.execute(
-                    "INSERT OR IGNORE INTO wander_stock(fleet_id,preset_name,created_at) VALUES(?,?,?)",
-                    params![fleet["fleet_id"].as_str().unwrap(), preset, now()],
+                    "UPDATE fleets SET wandering=1 WHERE id=?",
+                    [fleet["fleet_id"].as_str().unwrap()],
                 )?;
                 event(tx, "swarm.peer_spawned", fleet["fleet_id"].as_str().unwrap(), json!({"preset_name":preset,"target":target}))?;
             }
@@ -104,7 +104,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         }
     }
     let standing: usize = tx.query_row(
-        "SELECT count(*) FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id)",
+        "SELECT count(*) FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
         [],
         |r| r.get(0),
     )?;
@@ -141,7 +141,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         return Ok(());
     }
     let mut stmt = tx.prepare(
-        "SELECT i.id,i.preset_name,i.preset_version FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id) ORDER BY i.created_at,i.rowid",
+        "SELECT i.id,i.preset_name,i.preset_version FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at,i.rowid",
     )?;
     let idle = stmt
         .query_map([], |r| {
@@ -250,7 +250,7 @@ impl Store {
     pub fn swarm_pool(&self) -> PResult<Value> {
         self.transaction(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT json_object('instance_id',i.id,'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state) FROM instances i WHERE i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM wander_stock w JOIN fleet_slots s ON s.instance_id=i.id WHERE w.fleet_id=s.fleet_id) ORDER BY i.created_at",
+                "SELECT json_object('instance_id',i.id,'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state) FROM instances i WHERE i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at",
             )?;
             let peers = stmt
                 .query_map([], |r| r.get::<_, String>(0))?

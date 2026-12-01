@@ -303,7 +303,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                 params![task_id, task["run_id"].as_str().unwrap(), feedback, task["result"].to_string(), task_id, now()],
             )?;
             settle(tx, &job, "passed", None)?;
-            tx.execute("DELETE FROM board_rework_chains WHERE task_id=?", [&task_id])?;
+            tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [&task_id])?;
             crate::energy::refund(tx, task["root_id"].as_str().unwrap(), job["run_id"].as_str(), "accept_refund", Settings::load(tx)?.energy.accept_refund)?;
             crate::traces::deposit(
                 tx,

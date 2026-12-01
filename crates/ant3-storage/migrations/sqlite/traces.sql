@@ -20,10 +20,6 @@ CREATE TABLE IF NOT EXISTS board_trace_deposits(
 CREATE INDEX IF NOT EXISTS board_trace_deposits_root ON board_trace_deposits(root_id,seq);
 CREATE UNIQUE INDEX IF NOT EXISTS board_trace_reuse_once ON board_trace_deposits(root_id,key,source_run_id) WHERE reason='reuse';
 CREATE UNIQUE INDEX IF NOT EXISTS board_trace_recruit_once ON board_trace_deposits(root_id,key,source_run_id) WHERE reason='recruitment';
-CREATE TABLE IF NOT EXISTS board_task_retries(
- task_id TEXT PRIMARY KEY REFERENCES board_tasks(id),
- attempts INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS preset_experience(
  preset_name TEXT NOT NULL,
  preset_version TEXT NOT NULL,
@@ -85,11 +81,6 @@ CREATE TABLE IF NOT EXISTS energy_ledger(
 );
 CREATE INDEX IF NOT EXISTS energy_ledger_root ON energy_ledger(root_id,seq);
 CREATE UNIQUE INDEX IF NOT EXISTS energy_settle_once ON energy_ledger(run_id) WHERE kind IN ('settle','settle_unknown');
-CREATE TABLE IF NOT EXISTS board_rework_chains(
- task_id TEXT PRIMARY KEY REFERENCES board_tasks(id),
- chain INTEGER NOT NULL,
- not_before INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS board_notes(
  root_id TEXT NOT NULL REFERENCES board_tasks(id),
  key TEXT NOT NULL,
@@ -104,8 +95,3 @@ CREATE TABLE IF NOT EXISTS board_notes(
  PRIMARY KEY(root_id,key,revision)
 );
 CREATE INDEX IF NOT EXISTS board_notes_root ON board_notes(root_id,key,revision DESC);
-CREATE TABLE IF NOT EXISTS wander_stock(
- fleet_id TEXT PRIMARY KEY REFERENCES fleets(id),
- preset_name TEXT NOT NULL,
- created_at INTEGER NOT NULL
-);

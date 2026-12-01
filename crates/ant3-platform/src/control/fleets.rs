@@ -232,15 +232,14 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             for (slot, generation) in missing {
                 let agent = id("agent");
                 let generation = generation + 1;
-                tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at) VALUES(?,?,?,?,'ready',?,?)",params![agent,fleet,name,version,snapshot,now()])?;
+                let created_at = now();
+                let expires_at = ttl.map(|seconds| created_at + seconds * 1000);
+                tx.execute(
+                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at) VALUES(?,?,?,?,'ready',?,?,?)",
+                    params![agent,fleet,name,version,snapshot,created_at,expires_at],
+                )?;
                 tx.execute("INSERT INTO instance_allocations(instance_id,fleet_id,slot,generation) VALUES(?,?,?,?)",params![agent,fleet,slot,generation])?;
                 tx.execute("UPDATE fleet_slots SET generation=?,instance_id=?,fulfilled=1 WHERE fleet_id=? AND slot=?",params![generation,agent,fleet,slot])?;
-                if let Some(ttl) = ttl {
-                    tx.execute(
-                        "INSERT INTO instance_deadlines(instance_id,expires_at) VALUES(?,?)",
-                        params![agent, now() + ttl * 1000],
-                    )?;
-                }
                 event(
                     tx,
                     "instance.created",

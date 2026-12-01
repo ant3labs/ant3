@@ -58,7 +58,7 @@ pub(crate) fn drain(tx: &Transaction<'_>, agent: &str, expired: bool) -> PResult
 }
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    let mut statement = tx.prepare("SELECT i.id FROM instances i JOIN instance_deadlines d ON d.instance_id=i.id WHERE i.state!='terminated' AND d.expires_at<=?")?;
+    let mut statement = tx.prepare("SELECT id FROM instances WHERE state!='terminated' AND expires_at<=?")?;
     let agents = statement
         .query_map([now()], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;

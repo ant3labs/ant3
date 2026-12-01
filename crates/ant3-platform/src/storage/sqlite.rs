@@ -13,12 +13,76 @@ use std::{
 
 #[derive(Clone)]
 pub struct Store(ant3_storage::Database, std::sync::Arc<std::sync::Mutex<(u64, ant3_models::Models)>>);
+
+fn migrate_inline_state(tx: &Transaction<'_>) -> PResult<()> {
+    for (table, column, ddl) in [
+        ("board_tasks", "progress_run_id",
+            "ALTER TABLE board_tasks ADD COLUMN progress_run_id TEXT REFERENCES runs(id);
+             ALTER TABLE board_tasks ADD COLUMN progress_message TEXT;
+             ALTER TABLE board_tasks ADD COLUMN progress_updated_at INTEGER;
+             ALTER TABLE board_tasks ADD COLUMN retry_attempts INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE board_tasks ADD COLUMN rework_chain INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE board_tasks ADD COLUMN rework_not_before INTEGER;"),
+        ("instances", "expires_at", "ALTER TABLE instances ADD COLUMN expires_at INTEGER;"),
+        ("fleets", "wandering", "ALTER TABLE fleets ADD COLUMN wandering INTEGER NOT NULL DEFAULT 0;"),
+    ] {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+            params![table, column],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            tx.execute_batch(ddl)?;
+        }
+    }
+
+    for (table, move_rows) in [
+        ("board_progress",
+            "UPDATE board_tasks SET (progress_run_id,progress_message,progress_updated_at) =
+                (SELECT run_id,message,updated_at FROM board_progress WHERE task_id=board_tasks.id)
+             WHERE id IN (SELECT task_id FROM board_progress);
+             DROP TABLE board_progress;"),
+        ("board_task_retries",
+            "UPDATE board_tasks SET retry_attempts =
+                (SELECT attempts FROM board_task_retries WHERE task_id=board_tasks.id)
+             WHERE id IN (SELECT task_id FROM board_task_retries);
+             DROP TABLE board_task_retries;"),
+        ("board_rework_chains",
+            "UPDATE board_tasks SET (rework_chain,rework_not_before) =
+                (SELECT chain,not_before FROM board_rework_chains WHERE task_id=board_tasks.id)
+             WHERE id IN (SELECT task_id FROM board_rework_chains);
+             DROP TABLE board_rework_chains;"),
+        ("instance_deadlines",
+            "UPDATE instances SET expires_at =
+                (SELECT d.expires_at FROM instance_deadlines d WHERE d.instance_id=instances.id)
+             WHERE id IN (SELECT instance_id FROM instance_deadlines);
+             DROP TABLE instance_deadlines;"),
+        ("wander_stock",
+            "UPDATE fleets SET wandering=1 WHERE id IN (SELECT fleet_id FROM wander_stock);
+             DROP TABLE wander_stock;"),
+    ] {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
+            [table],
+            |row| row.get(0),
+        )?;
+        if exists {
+            tx.execute_batch(move_rows)?;
+        }
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS instances_expiry ON instances(expires_at)
+         WHERE state!='terminated' AND expires_at IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
         let version = database.previous_version();
         let store = Self(database, Default::default());
-        store.transaction(|tx| {
+        store.board_transaction(|tx| {
             // The fixed research template was removed; retire its tables on legacy databases.
             if version < 20 {
                 tx.execute_batch("DROP TABLE IF EXISTS research_verification_policies; DROP TABLE IF EXISTS research_delegation_policies; DROP TABLE IF EXISTS research_members; DROP TABLE IF EXISTS research_jobs;")?;
@@ -94,7 +158,10 @@ impl Store {
                 tx.execute_batch("UPDATE settings SET value=json_set(value,'$.reserve',0,'$.tokens_per_energy',1,'$.default_budget',CASE json_extract(value,'$.default_budget') WHEN 100000 THEN 100000000 ELSE json_extract(value,'$.default_budget') END) WHERE key='energy';
                     UPDATE settings SET value=json_set(value,'$.idle_burn_per_min',0,'$.pool_max',CASE json_extract(value,'$.pool_max') WHEN 8 THEN 64 ELSE json_extract(value,'$.pool_max') END) WHERE key='self_select';")?;
             }
-            tx.execute_batch("PRAGMA user_version=30;")?;
+            if version < 31 {
+                migrate_inline_state(tx)?;
+            }
+            tx.pragma_update(None, "user_version", ant3_storage::SCHEMA_VERSION)?;
             Ok(())
         })?;
         store.transaction(|tx| {
@@ -249,10 +316,10 @@ impl Store {
             let mut ids=vec![];
             for slot in 0..input.count {
                 let agent=id("agent");
-                tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at) VALUES(?,?,?,?,'ready',?,?)",params![agent,fleet,input.preset_name,input.preset_version,snapshot,now()])?;
-                if let Some(expires_at) = expires_at {
-                    tx.execute("INSERT INTO instance_deadlines(instance_id,expires_at) VALUES(?,?)",params![agent,expires_at])?;
-                }
+                tx.execute(
+                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at) VALUES(?,?,?,?,'ready',?,?,?)",
+                    params![agent,fleet,input.preset_name,input.preset_version,snapshot,now(),expires_at],
+                )?;
                 tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,?,1,1,1,?)",params![fleet,slot,agent])?;
                 tx.execute("INSERT INTO instance_allocations(instance_id,fleet_id,slot,generation) VALUES(?,?,?,1)",params![agent,fleet,slot])?;
                 event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
@@ -329,7 +396,7 @@ impl Store {
                 })
                 .optional()?
                 .ok_or_else(|| fault(404, "instance_not_found"))?;
-            let expired: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM instance_deadlines WHERE instance_id=? AND expires_at<=?)",params![agent,now()],|r|r.get(0))?;
+            let expired: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM instances WHERE id=? AND expires_at<=?)",params![agent,now()],|r|r.get(0))?;
             if state != "ready" || expired {
                 return Err(fault(409, "instance_not_ready"));
             }
@@ -493,7 +560,7 @@ impl Store {
                 "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins ORDER BY created_at DESC LIMIT 200"
             }
             "instances" => {
-                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',(SELECT expires_at FROM instance_deadlines WHERE instance_id=instances.id),'slot',(SELECT slot FROM instance_allocations WHERE instance_id=instances.id),'generation',(SELECT generation FROM instance_allocations WHERE instance_id=instances.id)) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT 200"
+                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',(SELECT slot FROM instance_allocations WHERE instance_id=instances.id),'generation',(SELECT generation FROM instance_allocations WHERE instance_id=instances.id)) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT 200"
             }
             "runs" => {
                 "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT 100"

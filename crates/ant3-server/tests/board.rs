@@ -696,7 +696,7 @@ async fn worker_loop_completes_a_peer_board_split_and_continuation() {
                 )
                 .unwrap();
                 s.transaction(|tx| {
-                    tx.execute("UPDATE board_rework_chains SET not_before=0 WHERE task_id=?", [id(&t)])?;
+                    tx.execute("UPDATE board_tasks SET rework_not_before=0 WHERE id=?", [id(&t)])?;
                     Ok(())
                 })
                 .unwrap();
@@ -857,6 +857,85 @@ fn a_slow_obsolete_invitation_cannot_fail_a_new_continuation() {
 }
 
 #[test]
+fn schema_upgrade_moves_populated_state_into_its_owning_rows() {
+    let path =
+        std::env::temp_dir().join(format!("ant3-inline-state-{}.sqlite", uuid::Uuid::new_v4()));
+    let store = Store::open(&path).unwrap();
+    store
+        .publish(Preset {
+            name: "reader".into(),
+            version: "1".into(),
+            purpose: "Read".into(),
+            objective: "Find evidence".into(),
+            instructions: "Read evidence".into(),
+            protocol: Protocol::Demo,
+            plugin: None,
+        })
+        .unwrap();
+    let task = store.publish_board_task(&input("root"), "root").unwrap();
+    let run = provision(&store, &task);
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    let progress = store
+        .update_board_progress(id(&run), "collecting evidence", "progress")
+        .unwrap();
+    let instance = run["instance_id"].as_str().unwrap();
+    drop(store);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE board_progress(task_id TEXT PRIMARY KEY REFERENCES board_tasks(id),run_id TEXT NOT NULL REFERENCES runs(id),message TEXT NOT NULL,updated_at INTEGER NOT NULL);
+         CREATE TABLE board_task_retries(task_id TEXT PRIMARY KEY REFERENCES board_tasks(id),attempts INTEGER NOT NULL);
+         CREATE TABLE board_rework_chains(task_id TEXT PRIMARY KEY REFERENCES board_tasks(id),chain INTEGER NOT NULL,not_before INTEGER NOT NULL);
+         CREATE TABLE instance_deadlines(instance_id TEXT PRIMARY KEY REFERENCES instances(id),expires_at INTEGER NOT NULL);
+         CREATE TABLE wander_stock(fleet_id TEXT PRIMARY KEY REFERENCES fleets(id),preset_name TEXT NOT NULL,created_at INTEGER NOT NULL);
+         INSERT INTO board_progress SELECT id,progress_run_id,progress_message,progress_updated_at FROM board_tasks WHERE progress_run_id IS NOT NULL;
+         INSERT INTO board_task_retries SELECT id,2 FROM board_tasks;
+         INSERT INTO board_rework_chains SELECT id,3,4000 FROM board_tasks;
+         INSERT INTO instance_deadlines SELECT id,5000 FROM instances;
+         INSERT INTO wander_stock SELECT id,preset_name,created_at FROM fleets;
+         ALTER TABLE board_tasks DROP COLUMN progress_run_id;
+         ALTER TABLE board_tasks DROP COLUMN progress_message;
+         ALTER TABLE board_tasks DROP COLUMN progress_updated_at;
+         ALTER TABLE board_tasks DROP COLUMN retry_attempts;
+         ALTER TABLE board_tasks DROP COLUMN rework_chain;
+         ALTER TABLE board_tasks DROP COLUMN rework_not_before;
+         DROP INDEX instances_expiry;
+         ALTER TABLE instances DROP COLUMN expires_at;
+         ALTER TABLE fleets DROP COLUMN wandering;
+         PRAGMA user_version=30;",
+    ).unwrap();
+    drop(db);
+
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.board_task(id(&task)).unwrap()["progress"], progress);
+        assert_eq!(store.list("instances").unwrap()[0]["expires_at"], 5000);
+        store.transaction(|tx| {
+            let migrated = tx.query_row(
+                "SELECT t.retry_attempts,t.rework_chain,t.rework_not_before,f.wandering
+                 FROM board_tasks t JOIN instances i ON i.id=t.instance_id
+                 JOIN fleets f ON f.id=i.fleet_id WHERE t.id=? AND i.id=?",
+                [id(&task),instance],
+                |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?)),
+            )?;
+            assert_eq!(migrated, (2, 3, 4000, 1));
+            let retired: usize = tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN
+                 ('board_progress','board_task_retries','board_rework_chains','instance_deadlines','wander_stock')",
+                [], |row| row.get(0),
+            )?;
+            assert_eq!(retired, 0);
+            let violations: usize = tx.query_row(
+                "SELECT count(*) FROM pragma_foreign_key_check", [], |row| row.get(0),
+            )?;
+            assert_eq!(violations, 0);
+            Ok(())
+        }).unwrap();
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_restart() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let path = std::env::temp_dir().join(format!(
@@ -881,7 +960,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     drop(s);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP TABLE board_reviews; DROP TABLE board_progress; PRAGMA user_version=15;",
+        "DROP TABLE board_reviews; PRAGMA user_version=15;",
     )
     .unwrap();
     drop(db);
@@ -917,7 +996,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        30
+        31
     );
     drop(db);
     drop(s);
@@ -943,7 +1022,7 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
         assert!(s.board_pending().unwrap().is_empty(), "round {round} should cool down");
         // Fast-forward the cooldown for the test.
         s.transaction(|tx| {
-            tx.execute("UPDATE board_rework_chains SET not_before=0 WHERE task_id=?", [id(&t)])?;
+            tx.execute("UPDATE board_tasks SET rework_not_before=0 WHERE id=?", [id(&t)])?;
             Ok(())
         })
         .unwrap();

@@ -58,7 +58,7 @@ fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
     let progress: Option<String> = tx.query_row(
-        "SELECT json_object('run_id',run_id,'message',message,'updated_at',updated_at) FROM board_progress WHERE task_id=? AND run_id=?",
+        "SELECT json_object('run_id',progress_run_id,'message',progress_message,'updated_at',progress_updated_at) FROM board_tasks WHERE id=? AND progress_run_id=?",
         params![id, value["run_id"].as_str()], |r| r.get(0),
     ).optional()?;
     value["progress"] = progress
@@ -266,15 +266,15 @@ fn preview(mut task: Value) -> Value {
 /// Oscillation suppression: record a rework round, cool the task down, and
 /// report whether the chain exceeded its bound (caller then stops rework).
 pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let chain:usize=tx.query_row("SELECT coalesce((SELECT chain FROM board_rework_chains WHERE task_id=?),0)",[task],|r|r.get(0))?;
+    let chain:usize=tx.query_row("SELECT rework_chain FROM board_tasks WHERE id=?",[task],|r|r.get(0))?;
     let chain=chain+1;
     let cooldown=crate::domain::division::rework_cooldown_ms(chain);
-    tx.execute("INSERT INTO board_rework_chains(task_id,chain,not_before) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET chain=excluded.chain,not_before=excluded.not_before",params![task,chain,now()+cooldown])?;
+    tx.execute("UPDATE board_tasks SET rework_chain=?,rework_not_before=? WHERE id=?",params![chain,now()+cooldown,task])?;
     event(tx,"board.rework_cooldown",task,json!({"chain":chain,"cooldown_ms":cooldown,"limit":crate::domain::division::REWORK_CHAIN_LIMIT}))?;
     Ok(chain>crate::domain::division::REWORK_CHAIN_LIMIT)
 }
 pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let not_before:Option<i64>=tx.query_row("SELECT not_before FROM board_rework_chains WHERE task_id=?",[task],|r|r.get(0)).optional()?;
+    let not_before:Option<i64>=tx.query_row("SELECT rework_not_before FROM board_tasks WHERE id=?",[task],|r|r.get(0)).optional()?.flatten();
     Ok(not_before.is_none_or(|at| at<=now()))
 }
 impl Store {
@@ -365,7 +365,7 @@ impl Store {
             let command_scope = format!("progress:{run}");
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
             let progress = json!({"run_id":run,"message":message,"updated_at":now()});
-            tx.execute("INSERT INTO board_progress(task_id,run_id,message,updated_at) VALUES(?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET run_id=excluded.run_id,message=excluded.message,updated_at=excluded.updated_at", params![claimed,run,message,progress["updated_at"].as_i64()])?;
+            tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?", params![run,message,progress["updated_at"].as_i64(),claimed])?;
             event(tx, "board.progress_updated", claimed, progress.clone())?;
             receipt(tx, &command_scope, key, &fingerprint, progress)
         })
@@ -393,7 +393,7 @@ impl Store {
                 }
                 tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?", [id])?;
             } else {
-                tx.execute("DELETE FROM board_rework_chains WHERE task_id=?", [id])?;
+                tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [id])?;
             }
             event(tx, "board.task_reviewed", id, json!({"run_id":input.run_id,"decision":decision,"feedback":input.feedback,"author_kind":"operator"}))?;
             receipt(tx, &command_scope, key, &fingerprint, task(tx, id)?)
@@ -636,11 +636,12 @@ impl Store {
                             // the swarm reroutes instead of blocking the root.
                             // Interrupted (outcome-unknown) Runs never auto-retry:
                             // the external effect is unproven and needs recovery.
-                            let attempts:usize=tx.query_row("SELECT coalesce((SELECT attempts FROM board_task_retries WHERE task_id=?),0)",[claimed],|r|r.get(0))?;
                             if failed_state=="failed" {
-                                tx.execute("INSERT INTO board_task_retries(task_id,attempts) VALUES(?,1) ON CONFLICT(task_id) DO UPDATE SET attempts=attempts+1",[claimed])?;
-                                tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL WHERE id=?",[claimed])?;
-                                event(tx,"board.task_requeued",claimed,json!({"attempt":attempts+1,"previous_run_id":run,"reason":error}))?;
+                                let attempts:usize=tx.query_row(
+                                    "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL,retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
+                                    [claimed], |r|r.get(0),
+                                )?;
+                                event(tx,"board.task_requeued",claimed,json!({"attempt":attempts,"previous_run_id":run,"reason":error}))?;
                             } else {
                                 settle(tx,claimed,if failed_state=="interrupted"{"failed"}else{failed_state},Some(error))?;
                             }
@@ -656,11 +657,12 @@ impl Store {
                     } else {
                         // The invited peer never claimed: requeue under the same
                         // bounded retry budget before settling the task failed.
-                        let attempts:usize=tx.query_row("SELECT coalesce((SELECT attempts FROM board_task_retries WHERE task_id=?),0)",[&target],|r|r.get(0))?;
                         if state=="completed" || state=="failed" {
-                            tx.execute("INSERT INTO board_task_retries(task_id,attempts) VALUES(?,1) ON CONFLICT(task_id) DO UPDATE SET attempts=attempts+1",[&target])?;
-                            tx.execute("UPDATE board_tasks SET route_state='unassigned' WHERE id=?",[&target])?;
-                            event(tx,"board.task_requeued",&target,json!({"attempt":attempts+1,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
+                            let attempts:usize=tx.query_row(
+                                "UPDATE board_tasks SET route_state='unassigned',retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
+                                [&target], |r|r.get(0),
+                            )?;
+                            event(tx,"board.task_requeued",&target,json!({"attempt":attempts,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
                         } else {
                             settle(tx,&target,"failed",Some("board_agent_did_not_claim"))?;
                         }

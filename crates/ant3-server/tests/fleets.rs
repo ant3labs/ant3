@@ -346,7 +346,7 @@ fn ttl_maintain_replaces_only_after_old_generation_is_terminal() {
     store.claim().unwrap().unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instance_deadlines SET expires_at=0", [])?;
+            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
             Ok(())
         })
         .unwrap();

@@ -763,7 +763,7 @@ fn ttl_is_idempotent_cancels_queue_and_releases_quota() {
     let queued = store.enqueue(agent, &input("queued"), "ttl-run").unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instance_deadlines SET expires_at=0", [])?;
+            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
             Ok(())
         })
         .unwrap();
@@ -821,7 +821,7 @@ fn expiry_requests_running_cancellation_without_fabricating_outcome() {
     store.claim().unwrap().unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instance_deadlines SET expires_at=0", [])?;
+            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
             Ok(())
         })
         .unwrap();
@@ -875,7 +875,7 @@ async fn durable_expiry_reaches_live_worker_cancellation() {
         }
         store
             .transaction(|tx| {
-                tx.execute("UPDATE instance_deadlines SET expires_at=0", [])?;
+                tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
                 Ok(())
             })
             .unwrap();
@@ -914,7 +914,7 @@ fn ttl_survives_database_reopen_and_reconciles_overdue_queue() {
         .unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instance_deadlines SET expires_at=0", [])?;
+            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
             Ok(())
         })
         .unwrap();

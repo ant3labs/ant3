@@ -11,6 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
+pub const SCHEMA_VERSION: i64 = 31;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -18,7 +19,7 @@ impl Database {
         let connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 30 {
+        if version > SCHEMA_VERSION {
             return Err(fault(500, "database_version_unsupported"));
         }
         connection.execute_batch(include_str!("../migrations/sqlite/schema.sql"))?;

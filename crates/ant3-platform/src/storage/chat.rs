@@ -211,8 +211,8 @@ mod tests {
         let store = Store::memory().unwrap();
         store.lock().unwrap().execute_batch(
             "INSERT INTO presets VALUES('fixture','1','{}',0);
-             INSERT INTO instances VALUES('sender','fleet','fixture','1','idle','{}',0);
-             INSERT INTO instances VALUES('recipient','fleet','fixture','1','idle','{}',0);
+             INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at)
+                VALUES('sender','fleet','fixture','1','idle','{}',0),('recipient','fleet','fixture','1','idle','{}',0);
              INSERT INTO runs(id,instance_id,state,input,created_at) VALUES('source','sender','completed','',0),('shared','recipient','running','',0);
              INSERT INTO board_tasks(id,root_id,title,instructions,acceptance,state,depth,created_at)
                 VALUES('root-a','root-a','a','a','a','pending',0,0),('root-b','root-b','b','b','b','pending',0,0);
