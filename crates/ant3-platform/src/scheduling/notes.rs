@@ -66,7 +66,7 @@ impl Store {
                 return Ok(value);
             }
             let used: usize = tx.query_row(
-                "SELECT count(*) FROM board_commands WHERE scope=?",
+                "SELECT count(*) FROM commands WHERE scope='board:' || ?",
                 [&command_scope],
                 |r| r.get(0),
             )?;

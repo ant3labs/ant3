@@ -11,7 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 31;
+pub const SCHEMA_VERSION: i64 = 32;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -24,7 +24,6 @@ impl Database {
         }
         connection.execute_batch(include_str!("../migrations/sqlite/schema.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/board.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/routing.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/traces.sql"))?;
         if (21..24).contains(&version) {
             let has: bool = connection.query_row(
@@ -63,10 +62,8 @@ impl Database {
             connection.execute_batch("BEGIN IMMEDIATE;
                 INSERT OR IGNORE INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at)
                 SELECT fleet_id,preset_name,preset_version,snapshot,'finite',count(*),CASE WHEN sum(state!='terminated')=0 THEN 'completed' ELSE 'active' END,1,min(created_at) FROM instances GROUP BY fleet_id;
-                INSERT OR IGNORE INTO instance_allocations(instance_id,fleet_id,slot,generation)
-                SELECT id,fleet_id,row_number() OVER (PARTITION BY fleet_id ORDER BY created_at,id)-1,1 FROM instances;
                 INSERT OR IGNORE INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id)
-                SELECT fleet_id,slot,generation,1,1,instance_id FROM instance_allocations;
+                SELECT fleet_id,row_number() OVER (PARTITION BY fleet_id ORDER BY created_at,id)-1,1,1,1,id FROM instances;
                 COMMIT;")?;
         }
         Ok(Self(

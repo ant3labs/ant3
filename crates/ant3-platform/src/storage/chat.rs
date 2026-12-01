@@ -89,8 +89,8 @@ impl Store {
             ), run_links AS (
                 SELECT run_id,root_id,task_id,instance_id FROM board_agents
                 UNION
-                SELECT i.run_id,mr.root_id,NULL,r.instance_id FROM message_inbox i
-                JOIN runs r ON r.id=i.run_id JOIN messages m ON m.id=i.message_id
+                SELECT m.inbox_run_id,mr.root_id,NULL,r.instance_id FROM messages m
+                JOIN runs r ON r.id=m.inbox_run_id
                 JOIN member_roots mr ON mr.instance_id=m.sender_instance_id
             ), run_scope AS (
                 SELECT run_id,root_id,max(task_id) AS task_id,instance_id
@@ -217,10 +217,9 @@ mod tests {
              INSERT INTO board_tasks(id,root_id,title,instructions,acceptance,state,depth,created_at)
                 VALUES('root-a','root-a','a','a','a','pending',0,0),('root-b','root-b','b','b','b','pending',0,0);
              INSERT INTO board_agents(instance_id,root_id,task_id,run_id,created_at) VALUES('sender','root-a','root-a','source',0);
-             INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,depth,created_at)
-                VALUES('handoff','agent','sender','source','recipient','work','source',0,0);
-             INSERT INTO board_peer_roots VALUES('sender','root-b','handoff',0);
-             INSERT INTO message_inbox(message_id,recipient_id,state,run_id,received_at) VALUES('handoff','recipient','running','shared',0);"
+             INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,depth,created_at,delivery_state,inbox_state,inbox_run_id,received_at)
+                VALUES('handoff','agent','sender','source','recipient','work','source',0,0,'delivered','running','shared',0);
+             INSERT INTO board_peer_roots VALUES('sender','root-b','handoff',0);"
         ).unwrap();
         for n in 0..215 {
             store

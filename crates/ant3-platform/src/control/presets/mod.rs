@@ -84,7 +84,7 @@ fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
     }
     if let Some((body, digest)) = tx
         .query_row(
-            "SELECT body,digest FROM plugins WHERE id=? AND version=?",
+            "SELECT body,digest FROM plugins WHERE id=? AND version=? AND kind='prompt-bundle'",
             params![reference.id, reference.version],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
@@ -96,7 +96,7 @@ fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
     }
     let (body, state): (String, String) = tx
         .query_row(
-            "SELECT body,state FROM process_plugins WHERE id=? AND version=?",
+            "SELECT body,state FROM plugins WHERE id=? AND version=? AND kind='process'",
             params![reference.id, reference.version],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

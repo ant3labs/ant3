@@ -328,14 +328,14 @@ impl Store {
         self.transaction(|tx| {
             let eligible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state='pending' AND route_state='unassigned')",[task],|r|r.get(0))?;
             if !eligible {return Ok(false);}
-            let retry:Option<i64>=tx.query_row("SELECT retry_at FROM board_routing WHERE task_id=?",[task],|r|r.get(0)).optional()?;
+            let retry:Option<i64>=tx.query_row("SELECT routing_retry_at FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",[task],|r|r.get(0)).optional()?;
             if retry.is_some_and(|at|at>now()) {return Ok(false);}
             // Oscillation cooldown: reworked tasks wait before re-routing.
             if !crate::board::cooled(tx,task)? {return Ok(false);}
             let active:usize=tx.query_row("SELECT count(*) FROM board_agents a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running')",[],|r|r.get(0))?;
-            let routing:usize=tx.query_row("SELECT count(*) FROM board_routing WHERE state='routing' AND retry_at>?",[now()],|r|r.get(0))?;
+            let routing:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",[now()],|r|r.get(0))?;
             if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(false);}
-            tx.execute("INSERT INTO board_routing(task_id,attempts,retry_at,state,model) VALUES(?,1,?,'routing',?) ON CONFLICT(task_id) DO UPDATE SET attempts=attempts+1,retry_at=excluded.retry_at,state='routing',error=NULL,model=excluded.model",params![task,now()+35000,model.to_string()])?;
+            tx.execute("UPDATE board_tasks SET routing_order=coalesce(routing_order,(SELECT coalesce(max(routing_order),0)+1 FROM board_tasks)), routing_attempts=routing_attempts+1,routing_retry_at=?,routing_state='routing',routing_error=NULL,routing_model=? WHERE id=?",params![now()+35000,model.to_string(),task])?;
             event(tx,"board.routing_started",task,model.clone())?;
             Ok(true)
         })
@@ -343,7 +343,7 @@ impl Store {
     fn finish_board_route(&self, task: &str, error: Option<&Fault>) -> PResult<()> {
         self.transaction(|tx| {
             let attempts: u32 = tx.query_row(
-                "SELECT attempts FROM board_routing WHERE task_id=?",
+                "SELECT routing_attempts FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",
                 [task],
                 |r| r.get(0),
             )?;
@@ -353,7 +353,7 @@ impl Store {
                 0
             };
             tx.execute(
-                "UPDATE board_routing SET state=?,error=?,retry_at=? WHERE task_id=?",
+                "UPDATE board_tasks SET routing_state=?,routing_error=?,routing_retry_at=? WHERE id=?",
                 params![
                     if error.is_some() { "waiting" } else { "routed" },
                     error.map(|e| e.1.as_str()),
@@ -374,7 +374,7 @@ impl Store {
     }
     pub fn board_routing_status(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT json_object('task_id',task_id,'attempts',attempts,'retry_at',retry_at,'state',state,'error',error,'model',json(model)) FROM board_routing ORDER BY rowid DESC LIMIT 200")?;
+            let mut stmt=tx.prepare("SELECT json_object('task_id',id,'attempts',routing_attempts,'retry_at',routing_retry_at,'state',routing_state,'error',routing_error,'model',json(routing_model)) FROM board_tasks WHERE routing_order IS NOT NULL ORDER BY routing_order DESC LIMIT 200")?;
             stmt.query_map([],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str(&r?)?)).collect()
         })
     }

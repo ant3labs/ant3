@@ -128,17 +128,18 @@ fn authorized(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
     detail(tx, &id.ok_or_else(|| fault(403, "audit_run_not_authorized"))?)
 }
 
-fn all_read(tx: &Transaction<'_>, verification: &str, total: usize) -> PResult<bool> {
-    let mut stmt = tx.prepare(
-        "SELECT start_pos,end_pos FROM board_verification_reads WHERE verification_id=? ORDER BY start_pos,end_pos",
+fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
+    let stored: String = tx.query_row(
+        "SELECT read_ranges FROM board_verifications WHERE id=?",
+        [verification],
+        |row| row.get(0),
     )?;
-    let ranges = stmt
-        .query_map([verification], |r| {
-            Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    Ok(serde_json::from_str(&stored)?)
+}
+
+fn all_read(tx: &Transaction<'_>, verification: &str, total: usize) -> PResult<bool> {
     let mut end = 0;
-    for (from, to) in ranges {
+    for (from, to) in read_ranges(tx, verification)? {
         if from > end {
             return Ok(false);
         }
@@ -415,10 +416,24 @@ impl Store {
             }
             let content: String = body.chars().skip(offset).take(limit).collect();
             let end = offset + content.chars().count();
-            tx.execute(
-                "INSERT OR IGNORE INTO board_verification_reads(verification_id,start_pos,end_pos) VALUES(?,?,?)",
-                params![job["id"].as_str().unwrap(), offset, end],
-            )?;
+            if offset < end {
+                let id = job["id"].as_str().unwrap();
+                let mut ranges = read_ranges(tx, id)?;
+                ranges.push((offset, end));
+                ranges.sort_unstable();
+                let mut merged: Vec<(usize, usize)> = Vec::new();
+                for (start, end) in ranges {
+                    if let Some(last) = merged.last_mut().filter(|last| last.1 >= start) {
+                        last.1 = last.1.max(end);
+                    } else {
+                        merged.push((start, end));
+                    }
+                }
+                tx.execute(
+                    "UPDATE board_verifications SET read_ranges=? WHERE id=?",
+                    params![serde_json::to_string(&merged)?, id],
+                )?;
+            }
             Ok(json!({"audit_id":job["id"],"digest":job["evidence_digest"],"offset":offset,"next_offset":end,"total_characters":total,"complete":end==total,"content":content,"untrusted_evidence":true}))
         })
     }

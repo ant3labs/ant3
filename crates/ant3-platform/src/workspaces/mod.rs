@@ -104,7 +104,7 @@ fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResu
     }
     let old: Option<(String, String)> = tx
         .query_row(
-            "SELECT fingerprint,response FROM workspace_commands WHERE run_id=? AND command_key=?",
+            "SELECT fingerprint,response FROM commands WHERE scope='workspace:' || ? AND key=?",
             params![run, key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -126,7 +126,7 @@ fn receipt(
     value: &Value,
 ) -> PResult<()> {
     tx.execute(
-        "INSERT INTO workspace_commands(run_id,command_key,fingerprint,response) VALUES(?,?,?,?)",
+        "INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('workspace:' || ?1,?2,?3,?4,?1)",
         params![run, key, fingerprint, value.to_string()],
     )?;
     Ok(())

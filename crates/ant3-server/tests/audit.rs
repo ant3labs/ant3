@@ -102,16 +102,21 @@ fn passed_audit_auto_accepts_with_verifier_attribution() {
     assert_ne!(audit_run["instance_id"], r["instance_id"]);
     let job = s.board_audit_job(id(&audit_run)).unwrap().unwrap();
     assert_eq!(job["state"], "running");
-    // Passed requires complete evidence reading.
+    // Reading the end first cannot cover a gap. An overlapping read may close it.
+    let verdict = json!({"status":"passed","reason":"criteria met"});
+    let run = id(&audit_run);
+    s.board_audit_evidence(run, 5, 12000).unwrap();
     assert_eq!(
-        s.submit_board_audit(id(&audit_run), &json!({"status":"passed","reason":"criteria met"}))
-            .unwrap_err()
-            .1,
+        s.submit_board_audit(run, &verdict).unwrap_err().1,
         "audit_evidence_incomplete"
     );
-    read_all(&s, id(&audit_run));
-    s.submit_board_audit(id(&audit_run), &json!({"status":"passed","reason":"criteria met"}))
-        .unwrap();
+    s.board_audit_evidence(run, 0, 3).unwrap();
+    assert_eq!(
+        s.submit_board_audit(run, &verdict).unwrap_err().1,
+        "audit_evidence_incomplete"
+    );
+    s.board_audit_evidence(run, 2, 4).unwrap();
+    s.submit_board_audit(run, &verdict).unwrap();
     s.finish(
         id(&audit_run),
         audit_run["instance_id"].as_str().unwrap(),

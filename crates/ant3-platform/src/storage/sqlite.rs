@@ -80,9 +80,9 @@ fn migrate_inline_state(tx: &Transaction<'_>) -> PResult<()> {
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        let version = database.previous_version();
         let store = Self(database, Default::default());
         store.board_transaction(|tx| {
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
             // The fixed research template was removed; retire its tables on legacy databases.
             if version < 20 {
                 tx.execute_batch("DROP TABLE IF EXISTS research_verification_policies; DROP TABLE IF EXISTS research_delegation_policies; DROP TABLE IF EXISTS research_members; DROP TABLE IF EXISTS research_jobs;")?;
@@ -146,9 +146,6 @@ impl Store {
                     )?;
                 }
             }
-            // Roots predating energy pools (or created before this fix) get
-            // the default budget; idempotent on every open.
-            tx.execute("INSERT OR IGNORE INTO board_energy(root_id,budget) SELECT id,? FROM board_tasks WHERE parent_id IS NULL",[crate::energy::ENERGY_DEFAULT])?;
             // Provider outages do not measure a preset's ability. Keep billed
             // energy and run history while removing the old capability penalty.
             if version < 29 {
@@ -161,6 +158,13 @@ impl Store {
             if version < 31 {
                 migrate_inline_state(tx)?;
             }
+            if version < 32 {
+                super::schema32::migrate(tx, version)?;
+            }
+            tx.execute(
+                "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
+                [crate::energy::ENERGY_DEFAULT],
+            )?;
             tx.pragma_update(None, "user_version", ant3_storage::SCHEMA_VERSION)?;
             Ok(())
         })?;
@@ -237,7 +241,7 @@ impl Store {
         }
         self.transaction(|tx| {
             if tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM process_plugins WHERE id=?)",
+                "SELECT EXISTS(SELECT 1 FROM plugins WHERE id=? AND kind='process')",
                 [&bundle.id],
                 |r| r.get::<_, bool>(0),
             )? {
@@ -246,7 +250,7 @@ impl Store {
             let body = serde_json::to_string(&bundle)?;
             if let Some(existing) = tx
                 .query_row(
-                    "SELECT body FROM plugins WHERE id=? AND version=?",
+                    "SELECT body FROM plugins WHERE id=? AND version=? AND kind='prompt-bundle'",
                     params![bundle.id, bundle.version],
                     |r| r.get::<_, String>(0),
                 )
@@ -301,7 +305,7 @@ impl Store {
                 Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
                 None => serde_json::to_string(input)?,
             };
-            if let Some((old,response)) = tx.query_row("SELECT fingerprint,response FROM commands WHERE key=?",[format!("spawn:{key}")], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            if let Some((old,response)) = tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",[format!("spawn:{key}")], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
                 if old != fingerprint { return Err(fault(409,"idempotency_conflict")); }
                 return Ok(serde_json::from_str(&response)?);
             }
@@ -317,16 +321,15 @@ impl Store {
             for slot in 0..input.count {
                 let agent=id("agent");
                 tx.execute(
-                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at) VALUES(?,?,?,?,'ready',?,?,?)",
-                    params![agent,fleet,input.preset_name,input.preset_version,snapshot,now(),expires_at],
+                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,1)",
+                    params![agent,fleet,input.preset_name,input.preset_version,snapshot,now(),expires_at,slot],
                 )?;
                 tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,?,1,1,1,?)",params![fleet,slot,agent])?;
-                tx.execute("INSERT INTO instance_allocations(instance_id,fleet_id,slot,generation) VALUES(?,?,?,1)",params![agent,fleet,slot])?;
                 event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
                 ids.push(agent);
             }
             let response=json!({"fleet_id":fleet,"instance_ids":ids,"count":input.count,"mode":"finite","state":"completed","expires_at":expires_at});
-            tx.execute("INSERT INTO commands(key,fingerprint,response) VALUES(?,?,?)",params![format!("spawn:{key}"),fingerprint,response.to_string()])?;
+            tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",params![format!("spawn:{key}"),fingerprint,response.to_string()])?;
             Ok(response)
         })
     }
@@ -379,7 +382,7 @@ impl Store {
             let command = format!("run:{agent}:{key}");
             if let Some((old, response)) = tx
                 .query_row(
-                    "SELECT fingerprint,response FROM commands WHERE key=?",
+                    "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
                     [&command],
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                 )
@@ -409,7 +412,7 @@ impl Store {
             event(tx, "run.queued", &run, json!({"instance_id":agent}))?;
             let response = json!({"id":run,"instance_id":agent,"state":"queued"});
             tx.execute(
-                "INSERT INTO commands(key,fingerprint,response) VALUES(?,?,?)",
+                "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
                 params![command, fingerprint, response.to_string()],
             )?;
             Ok(response)
@@ -557,10 +560,10 @@ impl Store {
                 "SELECT json_object('name',name,'version',version,'definition',json(body),'created_at',created_at) FROM presets ORDER BY created_at DESC LIMIT 200"
             }
             "plugins" => {
-                "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins ORDER BY created_at DESC LIMIT 200"
+                "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT 200"
             }
             "instances" => {
-                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',(SELECT slot FROM instance_allocations WHERE instance_id=instances.id),'generation',(SELECT generation FROM instance_allocations WHERE instance_id=instances.id)) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT 200"
+                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',slot,'generation',generation) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT 200"
             }
             "runs" => {
                 "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT 100"

@@ -7,7 +7,11 @@ CREATE TABLE IF NOT EXISTS board_tasks(
  created_at INTEGER NOT NULL,finished_at INTEGER,
  progress_run_id TEXT REFERENCES runs(id),progress_message TEXT,progress_updated_at INTEGER,
  retry_attempts INTEGER NOT NULL DEFAULT 0,rework_chain INTEGER NOT NULL DEFAULT 0,
- rework_not_before INTEGER
+ rework_not_before INTEGER,
+ routing_order INTEGER,routing_attempts INTEGER NOT NULL DEFAULT 0,
+ routing_retry_at INTEGER,routing_state TEXT,routing_error TEXT,routing_model TEXT,
+ energy_budget INTEGER,energy_reserved INTEGER NOT NULL DEFAULT 0,
+ energy_spent INTEGER NOT NULL DEFAULT 0,energy_refunded INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
 CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
@@ -16,10 +20,6 @@ CREATE TABLE IF NOT EXISTS board_agents(
  task_id TEXT NOT NULL REFERENCES board_tasks(id),run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
  claimed_task_id TEXT REFERENCES board_tasks(id),processed INTEGER NOT NULL DEFAULT 0,
  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS board_commands(
- scope TEXT NOT NULL,key TEXT NOT NULL,fingerprint TEXT NOT NULL,response TEXT NOT NULL,
- PRIMARY KEY(scope,key)
 );
 CREATE TABLE IF NOT EXISTS board_reviews(
  task_id TEXT NOT NULL REFERENCES board_tasks(id),run_id TEXT NOT NULL REFERENCES runs(id),

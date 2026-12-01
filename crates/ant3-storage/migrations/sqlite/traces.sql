@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS preset_experience(
  failures INTEGER NOT NULL DEFAULT 0,
  energy_spent INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(preset_name,preset_version)
-);CREATE TABLE IF NOT EXISTS board_verifications(
+);
+CREATE TABLE IF NOT EXISTS board_verifications(
  id TEXT PRIMARY KEY,
  task_id TEXT NOT NULL REFERENCES board_tasks(id),
  attempt INTEGER NOT NULL,
@@ -47,28 +48,16 @@ CREATE TABLE IF NOT EXISTS preset_experience(
  created_at INTEGER NOT NULL,
  finished_at INTEGER,
  expires_at INTEGER NOT NULL,
+ read_ranges TEXT NOT NULL DEFAULT '[]',
  UNIQUE(task_id,attempt)
 );
 CREATE INDEX IF NOT EXISTS board_verifications_active ON board_verifications(state,task_id);
-CREATE TABLE IF NOT EXISTS board_verification_reads(
- verification_id TEXT NOT NULL REFERENCES board_verifications(id),
- start_pos INTEGER NOT NULL,
- end_pos INTEGER NOT NULL,
- PRIMARY KEY(verification_id,start_pos,end_pos)
-);
 CREATE TABLE IF NOT EXISTS board_peer_roots(
  instance_id TEXT NOT NULL REFERENCES instances(id),
  root_id TEXT NOT NULL REFERENCES board_tasks(id),
  via_message TEXT NOT NULL REFERENCES messages(id),
  created_at INTEGER NOT NULL,
  PRIMARY KEY(instance_id,root_id)
-);
-CREATE TABLE IF NOT EXISTS board_energy(
- root_id TEXT PRIMARY KEY REFERENCES board_tasks(id),
- budget INTEGER NOT NULL,
- reserved INTEGER NOT NULL DEFAULT 0,
- spent INTEGER NOT NULL DEFAULT 0,
- refunded INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS energy_ledger(
  seq INTEGER PRIMARY KEY AUTOINCREMENT,

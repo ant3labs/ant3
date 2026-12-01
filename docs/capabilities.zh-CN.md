@@ -188,6 +188,7 @@ crates/
 │   │   │   ├── chat.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── plugins.rs
+│   │   │   ├── schema32.rs
 │   │   │   └── sqlite.rs
 │   │   ├── workspaces/
 │   │   │   ├── mod.rs
@@ -269,7 +270,6 @@ crates/
 │   ├── migrations/
 │   │   └── sqlite/
 │   │       ├── board.sql
-│   │       ├── routing.sql
 │   │       ├── schema.sql
 │   │       └── traces.sql
 │   ├── src/

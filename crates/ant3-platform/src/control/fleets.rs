@@ -10,7 +10,7 @@ pub use ant3_domain::fleets::{FleetAction, FleetPlan};
 fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let row = tx
         .query_row(
-            "SELECT fingerprint,response FROM commands WHERE key=?",
+            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
             [command],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
@@ -44,7 +44,7 @@ fn receipt(
     tx.execute("INSERT INTO operations(id,fleet_id,kind,revision,target_count,state,created_at) VALUES(?,?,?,?,?,'pending',?)",params![op,fleet,kind,revision,target,now()])?;
     let response = json!({"operation_id":op,"fleet_id":fleet,"revision":revision,"desired_count":target,"state":"pending","links":{"operation":format!("/api/v1/operations/{op}"),"fleet":format!("/api/v1/agent-fleets/{fleet}")}});
     tx.execute(
-        "INSERT INTO commands(key,fingerprint,response) VALUES(?,?,?)",
+        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
         params![command, fingerprint, response.to_string()],
     )?;
     event(
@@ -235,10 +235,9 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
                 let created_at = now();
                 let expires_at = ttl.map(|seconds| created_at + seconds * 1000);
                 tx.execute(
-                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at) VALUES(?,?,?,?,'ready',?,?,?)",
-                    params![agent,fleet,name,version,snapshot,created_at,expires_at],
+                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,?)",
+                    params![agent,fleet,name,version,snapshot,created_at,expires_at,slot,generation],
                 )?;
-                tx.execute("INSERT INTO instance_allocations(instance_id,fleet_id,slot,generation) VALUES(?,?,?,?)",params![agent,fleet,slot,generation])?;
                 tx.execute("UPDATE fleet_slots SET generation=?,instance_id=?,fulfilled=1 WHERE fleet_id=? AND slot=?",params![generation,agent,fleet,slot])?;
                 event(
                     tx,
@@ -311,7 +310,7 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     }
     let legacy = tx
         .query_row(
-            "SELECT fingerprint,response FROM commands WHERE key=?",
+            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
             [format!("spawn:{key}")],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )

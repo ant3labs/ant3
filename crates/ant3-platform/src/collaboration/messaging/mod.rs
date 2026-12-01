@@ -15,7 +15,7 @@ pub enum Sender<'a> {
     Operator,
     AgentRun(&'a str),
 }
-const SELECT: &str = "SELECT json_object('seq',m.seq,'id',m.id,'sender_kind',m.sender_kind,'sender_instance_id',m.sender_instance_id,'source_run_id',m.source_run_id,'recipient_id',m.recipient_id,'text_preview',substr(m.text,1,160),'correlation_id',m.correlation_id,'causation_id',m.causation_id,'depth',m.depth,'created_at',m.created_at,'delivery_state',o.state,'delivery_attempts',o.attempts,'delivered_at',o.delivered_at,'delivery_error',o.error,'inbox_state',i.state,'run_id',i.run_id,'received_at',i.received_at,'ack_at',i.ack_at,'finished_at',i.finished_at,'error',i.error,'resolution',coalesce(i.resolution,o.resolution),'resolved_at',coalesce(i.resolved_at,o.resolved_at)) FROM messages m JOIN message_outbox o ON o.message_id=m.id LEFT JOIN message_inbox i ON i.message_id=m.id";
+const SELECT: &str = "SELECT json_object('seq',m.seq,'id',m.id,'sender_kind',m.sender_kind,'sender_instance_id',m.sender_instance_id,'source_run_id',m.source_run_id,'recipient_id',m.recipient_id,'text_preview',substr(m.text,1,160),'correlation_id',m.correlation_id,'causation_id',m.causation_id,'depth',m.depth,'created_at',m.created_at,'delivery_state',m.delivery_state,'delivery_attempts',m.delivery_attempts,'delivered_at',m.delivered_at,'delivery_error',m.delivery_error,'inbox_state',m.inbox_state,'run_id',m.inbox_run_id,'received_at',m.received_at,'ack_at',m.ack_at,'finished_at',m.finished_at,'error',m.inbox_error,'resolution',coalesce(m.inbox_resolution,m.delivery_resolution),'resolved_at',coalesce(m.inbox_resolved_at,m.delivery_resolved_at)) FROM messages m";
 fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body: String = tx
         .query_row(&format!("{SELECT} WHERE m.id=?"), [id], |r| r.get(0))
@@ -32,7 +32,7 @@ fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
 fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let old = tx
         .query_row(
-            "SELECT fingerprint,response FROM commands WHERE key=?",
+            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
             [key],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
@@ -50,7 +50,7 @@ fn save_command(
     response: &Value,
 ) -> PResult<()> {
     tx.execute(
-        "INSERT INTO commands(key,fingerprint,response) VALUES(?,?,?)",
+        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
         params![key, fingerprint, response.to_string()],
     )?;
     Ok(())
@@ -98,7 +98,7 @@ impl Store {
                 let source_state:String=tx.query_row("SELECT state FROM instances WHERE id=?",[&agent],|r|r.get(0))?;
                 let cancelled:bool=tx.query_row("SELECT cancel_requested FROM runs WHERE id=?",[run],|r|r.get(0))?;
                 if source_state!="busy"||cancelled {return Err(fault(409,"message_source_stopping"));}
-                let previous=tx.query_row("SELECT m.id,m.correlation_id,m.depth FROM message_inbox i JOIN messages m ON m.id=i.message_id WHERE i.run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).optional()?;
+                let previous=tx.query_row("SELECT id,correlation_id,depth FROM messages WHERE inbox_run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).optional()?;
                 if let Some((id,root,hops))=previous {cause=Some(id);correlation=Some(root);depth=hops+1;}
                 else {correlation=Some(run.to_owned());}
                 // Stigmergy recruitment: a board-engaged peer may hand off to
@@ -121,14 +121,13 @@ impl Store {
                 correlation=Some(root);depth=hops+1;
             }
             if depth>64 {return Err(fault(409,"message_hop_limit"));}
-            let pending:i64=tx.query_row("SELECT count(*) FROM messages m JOIN message_outbox o ON o.message_id=m.id LEFT JOIN message_inbox i ON i.message_id=m.id WHERE o.state='pending' OR i.state IN ('pending','queued','running') OR (i.state='unknown' AND i.resolved_at IS NULL)",[],|r|r.get(0))?;
-            let recipient_pending:i64=tx.query_row("SELECT count(*) FROM messages m JOIN message_outbox o ON o.message_id=m.id LEFT JOIN message_inbox i ON i.message_id=m.id WHERE m.recipient_id=? AND (o.state='pending' OR i.state IN ('pending','queued','running') OR (i.state='unknown' AND i.resolved_at IS NULL))",[recipient],|r|r.get(0))?;
+            let pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL)",[],|r|r.get(0))?;
+            let recipient_pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE recipient_id=? AND (delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL))",[recipient],|r|r.get(0))?;
             if pending>=8192||recipient_pending>=256 {return Err(fault(409,"message_backlog_full"));}
             let message=id("message");let correlation=correlation.unwrap_or_else(||message.clone());
             let count:i64=tx.query_row("SELECT count(*) FROM messages WHERE correlation_id=?",[&correlation],|r|r.get(0))?;
             if count>=2048 {return Err(fault(409,"message_correlation_quota_exceeded"));}
             tx.execute("INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,causation_id,depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",params![message,if sender_id.is_some(){"agent"}else{"operator"},sender_id,source_run,recipient,input.text,correlation,cause,depth,now()])?;
-            tx.execute("INSERT INTO message_outbox(message_id,state) VALUES(?,'pending')",[&message])?;
             event(tx,"message.accepted",&message,json!({"sender_instance_id":sender_id,"source_run_id":source_run,"recipient_id":recipient,"correlation_id":correlation,"causation_id":cause,"depth":depth}))?;
             if let Some(run)=source_run {
                 // Recruitment carries scope: the recipient joins the sender's
@@ -193,9 +192,9 @@ impl Store {
             let key=format!("message-action:{id}:{key}");let fingerprint=json!({"action":action.action,"note":action.note}).to_string();if let Some(response)=command(tx,&key,&fingerprint)? {return Ok(response);}
             let current=detail(tx,id)?;
             match action.action.as_str() {
-                "discard" if current["delivery_state"]=="pending"=>{tx.execute("UPDATE message_outbox SET state='discarded',error='operator_discarded',resolution=?,resolved_at=? WHERE message_id=?",params![action.note,now(),id])?;}
-                "discard" if current["inbox_state"]=="pending"=>{tx.execute("UPDATE message_inbox SET state='discarded',finished_at=?,resolution=?,resolved_at=? WHERE message_id=?",params![now(),action.note,now(),id])?;}
-                "resolve" if current["inbox_state"]=="unknown"&&current["resolved_at"].is_null()=>{tx.execute("UPDATE message_inbox SET resolution=?,resolved_at=? WHERE message_id=?",params![action.note,now(),id])?;}
+                "discard" if current["delivery_state"]=="pending"=>{tx.execute("UPDATE messages SET delivery_state='discarded',delivery_error='operator_discarded',delivery_resolution=?,delivery_resolved_at=? WHERE id=?",params![action.note,now(),id])?;}
+                "discard" if current["inbox_state"]=="pending"=>{tx.execute("UPDATE messages SET inbox_state='discarded',finished_at=?,inbox_resolution=?,inbox_resolved_at=? WHERE id=?",params![now(),action.note,now(),id])?;}
+                "resolve" if current["inbox_state"]=="unknown"&&current["resolved_at"].is_null()=>{tx.execute("UPDATE messages SET inbox_resolution=?,inbox_resolved_at=? WHERE id=?",params![action.note,now(),id])?;}
                 _=>return Err(fault(409,"message_action_state_conflict")),
             }
             event(tx,"message.operator_action",id,json!({"action":action.action,"note":action.note}))?;
@@ -209,7 +208,7 @@ impl Store {
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     crate::lifecycle::reconcile(tx)?;
-    let mut statement=tx.prepare("SELECT m.id,m.recipient_id,i.state FROM messages m JOIN message_outbox o ON o.message_id=m.id LEFT JOIN instances i ON i.id=m.recipient_id WHERE o.state='pending' ORDER BY m.seq LIMIT 32")?;
+    let mut statement=tx.prepare("SELECT m.id,m.recipient_id,i.state FROM messages m JOIN instances i ON i.id=m.recipient_id WHERE m.delivery_state='pending' ORDER BY m.seq LIMIT 32")?;
     let deliveries = statement
         .query_map([], |r| {
             Ok((
@@ -222,7 +221,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     drop(statement);
     for (id, recipient, state) in deliveries {
         if ["terminated", "draining"].contains(&state.as_str()) {
-            tx.execute("UPDATE message_outbox SET state='undeliverable',attempts=attempts+1,error='recipient_terminal' WHERE message_id=?",[&id])?;
+            tx.execute("UPDATE messages SET delivery_state='undeliverable',delivery_attempts=delivery_attempts+1,delivery_error='recipient_terminal' WHERE id=?",[&id])?;
             event(
                 tx,
                 "message.undeliverable",
@@ -231,8 +230,12 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             )?;
             continue;
         }
-        tx.execute("INSERT OR IGNORE INTO message_inbox(message_id,recipient_id,state,received_at) VALUES(?,?,'pending',?)",params![id,recipient,now()])?;
-        tx.execute("UPDATE message_outbox SET state='delivered',attempts=attempts+1,delivered_at=? WHERE message_id=?",params![now(),id])?;
+        tx.execute(
+            "UPDATE messages SET delivery_state='delivered',delivery_attempts=delivery_attempts+1,
+                delivered_at=?1,received_at=CASE WHEN inbox_state IS NULL THEN ?1 ELSE received_at END,
+                inbox_state=coalesce(inbox_state,'pending') WHERE id=?2",
+            params![now(), id],
+        )?;
         event(
             tx,
             "message.delivered",
@@ -240,7 +243,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             json!({"recipient_id":recipient}),
         )?;
     }
-    let mut statement=tx.prepare("SELECT i.message_id,r.state,r.report FROM message_inbox i JOIN runs r ON r.id=i.run_id WHERE i.state IN ('queued','running') AND i.state!=r.state ORDER BY i.received_at LIMIT 32")?;
+    let mut statement=tx.prepare("SELECT m.id,r.state,r.report FROM messages m JOIN runs r ON r.id=m.inbox_run_id WHERE m.inbox_state IN ('queued','running') AND m.inbox_state!=r.state ORDER BY m.received_at,m.id LIMIT 32")?;
     let settlements = statement
         .query_map([], |r| {
             Ok((
@@ -267,7 +270,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
         };
         let error = report["error"]["code"].as_str();
         tx.execute(
-            "UPDATE message_inbox SET state=?,error=?,finished_at=? WHERE message_id=?",
+            "UPDATE messages SET inbox_state=?,inbox_error=?,finished_at=? WHERE id=?",
             params![
                 state,
                 error,
@@ -286,7 +289,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             json!({"state":state,"error":error}),
         )?;
     }
-    let mut statement=tx.prepare("SELECT i.message_id,i.recipient_id,m.text,m.correlation_id,m.causation_id,m.sender_kind,m.sender_instance_id,m.source_run_id FROM message_inbox i JOIN messages m ON m.id=i.message_id JOIN instances a ON a.id=i.recipient_id WHERE i.state='pending' AND (a.state IN ('terminated','draining') OR (a.state='ready' AND NOT EXISTS(SELECT 1 FROM message_inbox blocked WHERE blocked.recipient_id=i.recipient_id AND blocked.state='unknown' AND blocked.resolved_at IS NULL))) ORDER BY m.seq LIMIT 32")?;
+    let mut statement=tx.prepare("SELECT m.id,m.recipient_id,m.text,m.correlation_id,m.causation_id,m.sender_kind,m.sender_instance_id,m.source_run_id FROM messages m JOIN instances a ON a.id=m.recipient_id WHERE m.inbox_state='pending' AND (a.state IN ('terminated','draining') OR (a.state='ready' AND NOT EXISTS(SELECT 1 FROM messages blocked WHERE blocked.recipient_id=m.recipient_id AND blocked.inbox_state='unknown' AND blocked.inbox_resolved_at IS NULL))) ORDER BY m.seq LIMIT 32")?;
     let pending = statement
         .query_map([], |r| {
             Ok((
@@ -310,7 +313,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             |r| r.get(0),
         )?;
         if ["terminated", "draining"].contains(&state.as_str()) {
-            tx.execute("UPDATE message_inbox SET state='failed',error='recipient_terminal',finished_at=? WHERE message_id=?",params![now(),id])?;
+            tx.execute("UPDATE messages SET inbox_state='failed',inbox_error='recipient_terminal',finished_at=? WHERE id=?",params![now(),id])?;
             event(
                 tx,
                 "message.consumption_updated",
@@ -322,7 +325,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
         if state != "ready" {
             continue;
         }
-        let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM message_inbox WHERE recipient_id=? AND state='unknown' AND resolved_at IS NULL)",[&recipient],|r|r.get(0))?;
+        let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE recipient_id=? AND inbox_state='unknown' AND inbox_resolved_at IS NULL)",[&recipient],|r|r.get(0))?;
         if blocked {
             continue;
         }
@@ -337,7 +340,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             params![run, recipient, input, now()],
         )?;
         tx.execute("UPDATE instances SET state='busy' WHERE id=?", [&recipient])?;
-        tx.execute("UPDATE message_inbox SET state='queued',run_id=?,ack_at=? WHERE message_id=? AND state='pending'",params![run,now(),id])?;
+        tx.execute("UPDATE messages SET inbox_state='queued',inbox_run_id=?,ack_at=? WHERE id=? AND inbox_state='pending'",params![run,now(),id])?;
         event(
             tx,
             "message.acknowledged",

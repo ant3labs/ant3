@@ -16,15 +16,15 @@ pub use ant3_domain::energy::*;
 
 pub(crate) fn init(tx: &Transaction<'_>, root: &str, budget: i64) -> PResult<()> {
     tx.execute(
-        "INSERT OR IGNORE INTO board_energy(root_id,budget) VALUES(?,?)",
-        params![root, budget],
+        "UPDATE board_tasks SET energy_budget=? WHERE id=? AND energy_budget IS NULL",
+        params![budget, root],
     )?;
     Ok(())
 }
 
 fn balance(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, i64, i64)> {
     tx.query_row(
-        "SELECT budget,reserved,spent,refunded FROM board_energy WHERE root_id=?",
+        "SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",
         [root],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
@@ -94,7 +94,7 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
         return Ok(());
     }
     let reserved: i64 = tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_ledger WHERE run_id=? AND kind='reserve'",[run],|r|r.get(0))?;
-    tx.execute("UPDATE board_energy SET reserved=max(0,reserved-?) WHERE root_id=?",params![reserved,root])?;
+    tx.execute("UPDATE board_tasks SET energy_reserved=max(0,energy_reserved-?) WHERE id=?",params![reserved,root])?;
     let settings = Settings::load(tx)?.energy;
     let billed:i64=tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_ledger WHERE run_id=? AND kind='model_usage'",[run],|r|r.get(0))?;
     let usage = &report["usage"];
@@ -107,7 +107,7 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
         (settings.unknown_cost, "settle_unknown")
     };
     tx.execute(
-        "UPDATE board_energy SET spent=spent+? WHERE root_id=?",
+        "UPDATE board_tasks SET energy_spent=energy_spent+? WHERE id=?",
         params![cost.saturating_sub(billed).max(0), root],
     )?;
     ledger(tx, &root, Some(run), kind, cost)?;
@@ -117,7 +117,7 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
 /// Verified success earns energy back.
 pub(crate) fn refund(tx: &Transaction<'_>, root: &str, run: Option<&str>, kind: &str, amount: i64) -> PResult<()> {
     tx.execute(
-        "UPDATE board_energy SET refunded=refunded+? WHERE root_id=?",
+        "UPDATE board_tasks SET energy_refunded=energy_refunded+? WHERE id=?",
         params![amount, root],
     )?;
     ledger(tx, root, run, kind, amount)
@@ -138,7 +138,7 @@ impl Store {
     pub fn energy_available(&self,root:&str)->PResult<i64>{self.transaction(|tx|available(tx,root))}
     pub fn charge_turn(&self,root:&str,run:&str,cost:i64)->PResult<()> {
         self.transaction(|tx| {
-            tx.execute("UPDATE board_energy SET spent=spent+? WHERE root_id=?",params![cost,root])?;
+            tx.execute("UPDATE board_tasks SET energy_spent=energy_spent+? WHERE id=?",params![cost,root])?;
             ledger(tx,root,Some(run),"model_usage",cost)
         })
     }
@@ -146,15 +146,15 @@ impl Store {
         if amount<=0 || key.is_empty() || key.len()>160{return Err(fault(400,"invalid_top_up"));}
         self.transaction(|tx|{
             let command=format!("energy:{root}:{key}");
-            if let Some((fingerprint,response))=tx.query_row("SELECT fingerprint,response FROM commands WHERE key=?",[&command],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            if let Some((fingerprint,response))=tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",[&command],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
                 if fingerprint!=amount.to_string(){return Err(fault(409,"idempotency_conflict"));}
                 return Ok(serde_json::from_str(&response)?);
             }
             let budget=balance(tx,root)?.0.checked_add(amount).filter(|v|*v<=ENERGY_MAX).ok_or_else(||fault(400,"invalid_energy_budget"))?;
-            tx.execute("UPDATE board_energy SET budget=? WHERE root_id=?",params![budget,root])?;
+            tx.execute("UPDATE board_tasks SET energy_budget=? WHERE id=?",params![budget,root])?;
             ledger(tx,root,None,"top_up",amount)?;
             let response=json!({"budget":budget,"available":available(tx,root)?});
-            tx.execute("INSERT INTO commands(key,fingerprint,response) VALUES(?,?,?)",params![command,amount.to_string(),response.to_string()])?;
+            tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",params![command,amount.to_string(),response.to_string()])?;
             Ok(response)
         })
     }
