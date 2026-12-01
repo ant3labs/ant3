@@ -1,9 +1,81 @@
-//! Read-only conversation projection of the existing board and execution ledger.
+//! Workspace messages and task conversations backed by the persistent event ledger.
 use crate::{domain::*, store::Store};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
+fn channel_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let mut message: Value = serde_json::from_str(&row.get::<_, String>(2)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    message["seq"] = row.get::<_, i64>(0)?.into();
+    message["at"] = row.get::<_, i64>(1)?.into();
+    Ok(message)
+}
+
 impl Store {
+    pub fn post_channel_message(
+        &self,
+        key: &str,
+        text: &str,
+        reply_to: Option<i64>,
+    ) -> PResult<Value> {
+        let text = text.trim();
+        if key.is_empty() || key.len() > 128 || text.is_empty() || text.len() > 8000 {
+            return Err(fault(400, "invalid_channel_message"));
+        }
+        self.transaction(|tx| {
+            let read = || {
+                tx.query_row(
+                    "SELECT seq,at,body FROM events WHERE kind='chat.message' AND subject=?",
+                    [key],
+                    channel_message,
+                )
+                .optional()
+            };
+            if let Some(prior) = read()? {
+                if prior["text"] != text || prior["reply_to"].as_i64() != reply_to {
+                    return Err(fault(409, "idempotency_conflict"));
+                }
+                return Ok(prior);
+            }
+            let quote = if let Some(seq) = reply_to {
+                Some(
+                    tx.query_row(
+                        "SELECT substr(json_extract(body,'$.text'),1,160)
+                         FROM events WHERE kind='chat.message' AND seq=?",
+                        [seq],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| fault(404, "channel_message_missing"))?,
+                )
+            } else {
+                None
+            };
+            super::sqlite::event(
+                tx,
+                "chat.message",
+                key,
+                json!({"text":text,"reply_to":reply_to,"quote":quote}),
+            )?;
+            read()?.ok_or_else(|| fault(500, "channel_message_missing"))
+        })
+    }
+
+    pub fn channel_messages(&self, before: Option<i64>) -> PResult<Value> {
+        let db = self.lock()?;
+        let mut query = db.prepare(
+            "SELECT seq,at,body FROM events
+             WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT 101",
+        )?;
+        let mut messages = query
+            .query_map([before.unwrap_or(i64::MAX)], channel_message)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_more = messages.len() > 100;
+        messages.truncate(100);
+        Ok(json!({"messages":messages,"has_more":has_more}))
+    }
+
     pub fn chat_events(
         &self,
         root: Option<&str>,
@@ -97,6 +169,42 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_messages_are_retry_safe_and_page_without_losing_history() {
+        let store = Store::memory().unwrap();
+        let first = store.post_channel_message("first", " 讨论 ", None).unwrap();
+        assert_eq!(
+            first,
+            store.post_channel_message("first", "讨论", None).unwrap()
+        );
+        assert!(store.post_channel_message("first", "other", None).is_err());
+        assert!(store.post_channel_message("empty", " ", None).is_err());
+        assert!(
+            store
+                .post_channel_message("reply", "回复", Some(-1))
+                .is_err()
+        );
+        for n in 0..100 {
+            store
+                .post_channel_message(&format!("m-{n}"), "继续", None)
+                .unwrap();
+        }
+        let latest = store.channel_messages(None).unwrap();
+        assert_eq!(latest["has_more"], true);
+        let rows = latest["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 100);
+        let older = store
+            .channel_messages(rows.last().unwrap()["seq"].as_i64())
+            .unwrap();
+        assert_eq!(older["messages"], json!([first]));
+        assert_eq!(older["has_more"], false);
+        let reply = store
+            .post_channel_message("reply", "回复", first["seq"].as_i64())
+            .unwrap();
+        assert_eq!(reply["quote"], "讨论");
+        assert_eq!(reply["reply_to"], first["seq"]);
+    }
 
     #[test]
     fn pagination_keeps_all_roots_of_an_event_together() {

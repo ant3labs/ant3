@@ -19,6 +19,10 @@ async fn spa_fallback(uri: Uri) -> Response {
 }
 pub fn router(app: App) -> Router {
     Router::new()
+        .route(
+            "/api/v1/chat/messages",
+            get(super::chat::messages).post(super::chat::post_message),
+        )
         .route("/api/chat/stream", get(super::chat::stream))
         .route("/api/chat/history", get(super::chat::history))
         .route(

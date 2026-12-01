@@ -1,11 +1,13 @@
 use crate::api::{App, router};
-use fs2::FileExt;
 use ant3::CancellationToken;
 use ant3_models::Models;
 use ant3_platform::store::Store;
 use ant3_worker as runtime;
-use std::{collections::HashMap, fs::OpenOptions, path::PathBuf, sync::Arc};
-use tokio::sync::Mutex;
+use fs2::FileExt;
+use std::{
+    collections::HashMap, fs::OpenOptions, future::Future, net::Ipv4Addr, path::PathBuf, sync::Arc,
+};
+use tokio::{sync::Mutex, task::JoinHandle};
 pub struct Options {
     pub port: u16,
     pub data_dir: PathBuf,
@@ -14,7 +16,38 @@ pub struct Options {
     pub allow_process_plugins: bool,
     pub acp_executors: Option<PathBuf>,
 }
+pub struct Daemon {
+    pub port: u16,
+    task: JoinHandle<crate::ServerResult<()>>,
+}
+
+impl Daemon {
+    pub async fn wait(self) -> crate::ServerResult<()> {
+        self.task.await?
+    }
+}
+
 pub async fn up(options: Options) -> crate::ServerResult<()> {
+    let data_dir = options.data_dir.clone();
+    let daemon = start(options, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
+    let port = daemon.port;
+    println!(
+        "Ant³ kernel preview: http://127.0.0.1:{port}\nData: {}\nLogin / API token file: {}\nWorker slots: 8 · instance quota: 256\nOpen the console and paste the local token to log in. Ctrl-C drains active runs.",
+        data_dir.display(),
+        data_dir.join("token").display()
+    );
+    daemon.wait().await
+}
+
+/// Start the loopback API and workers, then drain them when the host signals shutdown.
+/// Use port 0 to let the OS assign a free port.
+pub async fn start(
+    options: Options,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> crate::ServerResult<Daemon> {
     let Options {
         port,
         data_dir,
@@ -23,7 +56,13 @@ pub async fn up(options: Options) -> crate::ServerResult<()> {
         allow_process_plugins,
         acp_executors,
     } = options;
-    let acp = acp_executors.as_deref().map(runtime::AcpExecutors::load).transpose()?.unwrap_or_default();
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let port = listener.local_addr()?.port();
+    let acp = acp_executors
+        .as_deref()
+        .map(runtime::AcpExecutors::load)
+        .transpose()?
+        .unwrap_or_default();
     std::fs::create_dir_all(&data_dir)?;
     #[cfg(unix)]
     {
@@ -70,10 +109,20 @@ pub async fn up(options: Options) -> crate::ServerResult<()> {
     if let Some(root) = codex_config_dir {
         models.load_codex_responses(&root, &model)?;
     }
-    if !store.list("presets")?.iter().any(|p| p["name"]=="default-ant" && p["version"]=="1.0.0") {
-        let protocol = if models.responses.is_some() { "openai-responses" }
-            else if models.compatible.is_some() { "openai-compatible" }
-            else if models.anthropic.is_some() { "anthropic" } else { "openai-responses" };
+    if !store
+        .list("presets")?
+        .iter()
+        .any(|p| p["name"] == "default-ant" && p["version"] == "1.0.0")
+    {
+        let protocol = if models.responses.is_some() {
+            "openai-responses"
+        } else if models.compatible.is_some() {
+            "openai-compatible"
+        } else if models.anthropic.is_some() {
+            "anthropic"
+        } else {
+            "openai-responses"
+        };
         store.publish_definition(serde_json::json!({"name":"default-ant","version":"1.0.0","protocol":protocol,
             "purpose":"默认蚂蚁：认领并完成共享任务板中的工作。",
             "objective":"按验收条件完成任务，记录可核查的结果。",
@@ -89,18 +138,11 @@ pub async fn up(options: Options) -> crate::ServerResult<()> {
     runtime::recover(&store).await?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let actual = listener.local_addr()?;
     store.record(
         "platform.started",
         "daemon",
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
-    println!(
-        "Ant³ kernel preview: http://{actual}\nData: {}\nLogin / API token file: {}\nWorker slots: 8 · instance quota: 256\nOpen the console and paste the local token to log in. Ctrl-C drains active runs.",
-        data_dir.display(),
-        token_path.display()
-    );
     let worker = tokio::spawn(runtime::worker_loop_with_acp(
         store.clone(),
         models.clone(),
@@ -116,18 +158,21 @@ pub async fn up(options: Options) -> crate::ServerResult<()> {
         models,
         plugins,
     });
-    let stop = shutdown.clone();
+    let stop_token = shutdown.clone();
     let signal = async move {
-        let _ = tokio::signal::ctrl_c().await;
-        stop.cancel();
+        stop.await;
+        stop_token.cancel();
     };
-    let app=app.layer(axum::Extension(shutdown.clone()));
-    let result = axum::serve(listener, app)
-        .with_graceful_shutdown(signal)
-        .await;
-    shutdown.cancel();
-    worker.await?;
-    result?;
-    drop(lock);
-    Ok(())
+    let app = app.layer(axum::Extension(shutdown.clone()));
+    let task = tokio::spawn(async move {
+        let result = axum::serve(listener, app)
+            .with_graceful_shutdown(signal)
+            .await;
+        shutdown.cancel();
+        worker.await?;
+        result?;
+        drop(lock);
+        Ok(())
+    });
+    Ok(Daemon { port, task })
 }

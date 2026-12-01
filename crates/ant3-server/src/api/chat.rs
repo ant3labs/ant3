@@ -82,3 +82,28 @@ pub(super) async fn stream(
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
         .into_response()
 }
+
+#[derive(Deserialize)]
+pub(super) struct ChannelMessage {
+    text: String,
+    reply_to: Option<i64>,
+}
+
+pub(super) async fn messages(
+    State(app): State<App>,
+    Query(q): Query<FeedQuery>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.channel_messages(q.before)?))
+}
+
+pub(super) async fn post_message(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(msg): Json<ChannelMessage>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.post_channel_message(
+        super::handlers::key(&headers)?,
+        &msg.text,
+        msg.reply_to,
+    )?))
+}
