@@ -33,14 +33,18 @@ impl Daemon {
 }
 
 pub async fn up(options: Options) -> crate::ServerResult<()> {
-    up_with_sharing(options, &[], None).await
+    up_with_sharing(options, &[], None, &[]).await
 }
 
 pub async fn up_with_sharing(
     options: Options,
     binds: &[SocketAddr],
     relay: Option<&str>,
+    advertised: &[String],
 ) -> crate::ServerResult<()> {
+    if !advertised.is_empty() && binds.is_empty() {
+        return Err("advertised routes require a sharing listener".into());
+    }
     if relay.is_some()
         && !binds
             .iter()
@@ -72,7 +76,8 @@ pub async fn up_with_sharing(
             )
         };
         let launch = || -> anyhow::Result<_> {
-            let gateway = launch()?;
+            let mut gateway = launch()?;
+            gateway.set_advertised_routes(advertised)?;
             let relay = relay
                 .map(|address| {
                     let loopback = gateway

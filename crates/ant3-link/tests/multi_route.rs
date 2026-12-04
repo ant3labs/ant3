@@ -74,7 +74,9 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         panic!("expected two listeners")
     };
     let (primary, backup) = (*primary, *backup);
-    let routes = Routes::new([format!("http://{primary}"), format!("http://{backup}")]).unwrap();
+    let initial = format!("http://{primary}");
+    let alternate = format!("http://{backup}");
+    let routes = Routes::new([&initial]).unwrap();
     let link = access
         .create_invite(&routes, "", Permissions::default(), 300)
         .unwrap();
@@ -89,9 +91,37 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
             .is_err()
     );
 
-    let connector = Connector::new(routes, Some(host)).unwrap();
+    // The invitation has already been redeemed when the host adds its new route.
+    let fake_dir = DataDir::new();
+    let fake = Gateway::start(
+        &[ephemeral],
+        upstream_port,
+        "b".repeat(64),
+        AccessStore::open(&fake_dir.0).unwrap(),
+        &runtime,
+    )
+    .unwrap();
+    let wrong_host = format!("http://{}", fake.addresses()[0]);
+    gateway
+        .set_advertised_routes([&wrong_host, &alternate])
+        .unwrap();
     let client = Client::new();
+    let unauthenticated = client
+        .get(format!("{initial}{PREFIX}/routes"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let cache = dir.0.join("client-routes.json");
+    let connector = Connector::new(routes.clone(), Some(host.clone()))
+        .unwrap()
+        .with_discovery(pair.token.clone(), cache.clone());
     let endpoint = connector.endpoint().await.unwrap();
+    assert_eq!(
+        connector.discovered_routes(),
+        vec![wrong_host, alternate.clone()]
+    );
     let response = client
         .get(format!("{endpoint}{PREFIX}/api/v1/board"))
         .bearer_auth(&pair.token)
@@ -121,9 +151,12 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     })
     .await
     .unwrap();
-    connector.invalidate(&endpoint).await;
+    // Recreate the client after loss of the original route to exercise persisted discovery.
+    let connector = Connector::new(routes, Some(host))
+        .unwrap()
+        .with_discovery(pair.token.clone(), cache);
     let fallback = connector.endpoint().await.unwrap();
-    assert_eq!(fallback, format!("http://{backup}"));
+    assert_eq!(fallback, alternate);
     let response = client
         .get(format!("{fallback}{PREFIX}/session"))
         .bearer_auth(&pair.token)

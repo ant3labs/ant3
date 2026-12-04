@@ -63,6 +63,9 @@ enum Command {
         /// Maintain an outbound SSH tunnel to a relay's loopback port.
         #[arg(long, value_name = "SSH_URL")]
         share_relay: Option<String>,
+        /// Advertise a reachable HTTPS or SSH origin to paired devices. Repeat for multiple paths.
+        #[arg(long, value_name = "ORIGIN")]
+        share_route: Vec<String>,
     },
     /// Create invitations and manage paired devices.
     Share(sharing::ShareArgs),
@@ -136,6 +139,7 @@ async fn main() -> ant3_client::ClientResult<()> {
             acp_executors,
             share_bind,
             share_relay,
+            share_route,
         } => {
             ant3_server::up_with_sharing(
                 ant3_server::Options {
@@ -148,6 +152,7 @@ async fn main() -> ant3_client::ClientResult<()> {
                 },
                 &share_bind,
                 share_relay.as_deref(),
+                &share_route,
             )
             .await?;
         }

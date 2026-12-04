@@ -111,6 +111,30 @@ impl AccessStore {
         &self.host_id
     }
 
+    pub(crate) fn route_signer(&self) -> Result<ring::signature::Ed25519KeyPair> {
+        use ring::rand::{SecureRandom, SystemRandom};
+        let db = self.connect()?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS route_identity (
+            id INTEGER PRIMARY KEY CHECK (id = 1), seed BLOB NOT NULL
+        )",
+        )?;
+        let mut seed = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut seed)
+            .map_err(|_| anyhow::anyhow!("could not generate route identity"))?;
+        db.execute(
+            "INSERT OR IGNORE INTO route_identity (id, seed) VALUES (1, ?1)",
+            [&seed[..]],
+        )?;
+        let seed: Vec<u8> =
+            db.query_row("SELECT seed FROM route_identity WHERE id = 1", [], |row| {
+                row.get(0)
+            })?;
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed)
+            .map_err(|_| anyhow::anyhow!("invalid stored route identity"))
+    }
+
     pub fn import_desktop(&self, desktop_db: &Path) -> Result<()> {
         let db = self.connect()?;
         let imported: bool = db.query_row("SELECT imported_desktop FROM identity", [], |row| {

@@ -1,16 +1,20 @@
+use crate::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
 use crate::{AccessStore, Identity, PREFIX, PairRequest, Permissions, valid_secret};
+use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, OriginalUri, State},
+    extract::{DefaultBodyLimit, OriginalUri, Query, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use reqwest::{Client, redirect::Policy};
+use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener},
+    sync::{Arc, RwLock},
     time::Duration,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
@@ -19,6 +23,8 @@ pub struct Gateway {
     router: Router,
     runtime: Handle,
     listeners: Vec<Listener>,
+    discovery: Arc<RwLock<Vec<String>>>,
+    advertised: Vec<String>,
     addresses: Vec<SocketAddr>,
 }
 
@@ -33,6 +39,8 @@ struct GatewayState {
     access: AccessStore,
     upstream: String,
     upstream_token: String,
+    discovery: Arc<RwLock<Vec<String>>>,
+    signer: Arc<Ed25519KeyPair>,
     http: Client,
 }
 
@@ -55,7 +63,11 @@ impl Gateway {
             .redirect(Policy::none())
             .no_proxy()
             .build()?;
+        let discovery = Arc::new(RwLock::new(Vec::new()));
+        let signer = Arc::new(access.route_signer()?);
         let state = GatewayState {
+            discovery: discovery.clone(),
+            signer,
             upstream: format!("http://{}:{upstream_port}", Ipv4Addr::LOCALHOST),
             upstream_token,
             access,
@@ -63,6 +75,8 @@ impl Gateway {
         };
         let router = Router::new()
             .route("/ant3-share/identity", get(identity))
+            .route("/ant3-share/routes", get(route_catalog))
+            .route("/ant3-share/route-proof", get(route_proof))
             .route("/ant3-share/pair", post(exchange))
             .route("/ant3-share/api/{*path}", get(forward).post(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
@@ -73,6 +87,8 @@ impl Gateway {
             runtime: runtime.clone(),
             listeners: Vec::new(),
             addresses: Vec::new(),
+            discovery,
+            advertised: Vec::new(),
         };
         gateway.rebind(addresses)?;
         Ok(gateway)
@@ -130,7 +146,48 @@ impl Gateway {
             .iter()
             .map(|listener| listener.address)
             .collect();
+        self.update_catalog();
         Ok(())
+    }
+
+    pub fn set_advertised_routes(
+        &mut self,
+        origins: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<()> {
+        let mut routes = Vec::new();
+        for origin in origins {
+            let route = Route::new(origin.as_ref())?.endpoint;
+            if routes.contains(&route) {
+                continue;
+            }
+            ensure!(
+                routes.len() < MAX_DISCOVERED,
+                "too many advertised sharing paths"
+            );
+            routes.push(route);
+        }
+        self.advertised = routes;
+        self.update_catalog();
+        Ok(())
+    }
+
+    fn update_catalog(&self) {
+        let mut routes: Vec<_> = self
+            .addresses
+            .iter()
+            .filter(|address| !address.ip().is_loopback())
+            .map(|address| format!("http://{address}"))
+            .collect();
+        for origin in &self.advertised {
+            if !routes.contains(origin) {
+                routes.push(origin.clone());
+            }
+        }
+        routes.truncate(MAX_DISCOVERED);
+        *self
+            .discovery
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = routes;
     }
 
     pub fn addresses(&self) -> &[SocketAddr] {
@@ -161,6 +218,43 @@ async fn identity(State(gateway): State<GatewayState>) -> impl IntoResponse {
             host_id: gateway.access.host_id().into(),
         }),
     )
+}
+
+async fn route_catalog(State(gateway): State<GatewayState>, headers: HeaderMap) -> Response {
+    let Some(token) = session_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if authorized(&gateway, token, false).await.is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let routes = gateway
+        .discovery
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let catalog = RouteCatalog {
+        host_id: gateway.access.host_id().into(),
+        public_key: to_hex(gateway.signer.public_key().as_ref()),
+        routes,
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(catalog)).into_response()
+}
+
+async fn route_proof(
+    State(gateway): State<GatewayState>,
+    Query(request): Query<ProofRequest>,
+) -> Response {
+    if !valid_secret(&request.nonce) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let signature = gateway.signer.sign(challenge(&request.nonce).as_bytes());
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Proof {
+            signature: to_hex(signature.as_ref()),
+        }),
+    )
+        .into_response()
 }
 
 async fn exchange(

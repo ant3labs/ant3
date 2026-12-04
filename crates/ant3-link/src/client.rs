@@ -1,8 +1,11 @@
+use crate::discovery::Proof;
 use crate::ssh::Tunnel;
 use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
+use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use std::{
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -14,12 +17,21 @@ pub struct Connector {
     host_id: Option<String>,
     http: Client,
     current: Arc<Mutex<ConnectionState>>,
+    discovery: Option<Discovery>,
 }
 
 #[derive(Default)]
 struct ConnectionState {
     active: Option<ActiveRoute>,
     tunnel: Option<Tunnel>,
+    discovery_checked: Option<Instant>,
+    catalog: Option<RouteCatalog>,
+}
+
+#[derive(Clone)]
+struct Discovery {
+    token: String,
+    cache: PathBuf,
 }
 
 struct ActiveRoute {
@@ -40,23 +52,84 @@ impl Connector {
             host_id,
             http,
             current: Default::default(),
+            discovery: None,
         })
     }
 
+    /// Enable discovery for a paired client. The cache contains routes and a public key.
+    pub fn with_discovery(mut self, token: String, cache: PathBuf) -> Self {
+        self.discovery = Some(Discovery { token, cache });
+        self
+    }
+
     pub async fn endpoint(&self) -> Result<String> {
-        if self.host_id.is_none() {
-            return Ok(self.routes.list()[0].endpoint.clone());
-        }
         let mut current = self.current.lock().await;
-        if let Some(active) = current.active.as_ref() {
-            if active.checked.elapsed() < Duration::from_secs(4) {
-                return Ok(active.endpoint.clone());
-            }
+        if let Some(active) = current.active.as_ref()
+            && active.checked.elapsed() < Duration::from_secs(4)
+        {
+            return Ok(active.endpoint.clone());
+        }
+        if current.catalog.is_none()
+            && current.discovery_checked.is_none()
+            && let Some(discovery) = &self.discovery
+        {
+            current.catalog = read_catalog(discovery, self.host_id.as_deref()).await;
         }
         let route = self.probe(&mut current).await?;
         let endpoint = route.endpoint.clone();
+        if let Some(discovery) = &self.discovery
+            && current
+                .discovery_checked
+                .is_none_or(|checked| checked.elapsed() >= Duration::from_secs(15))
+        {
+            current.discovery_checked = Some(Instant::now());
+            self.refresh_catalog(discovery, &endpoint, &mut current)
+                .await;
+        }
         current.active = Some(route);
         Ok(endpoint)
+    }
+
+    pub fn discovered_routes(&self) -> Vec<String> {
+        self.current
+            .try_lock()
+            .ok()
+            .and_then(|state| state.catalog.as_ref().map(|catalog| catalog.routes.clone()))
+            .unwrap_or_default()
+    }
+
+    async fn refresh_catalog(
+        &self,
+        discovery: &Discovery,
+        endpoint: &str,
+        state: &mut ConnectionState,
+    ) {
+        let result = async {
+            let response = self
+                .http
+                .get(format!("{endpoint}{PREFIX}/routes"))
+                .bearer_auth(&discovery.token)
+                .timeout(Duration::from_millis(700))
+                .send()
+                .await?
+                .error_for_status()?;
+            response.json::<RouteCatalog>().await
+        }
+        .await;
+        let Ok(mut catalog) = result else { return };
+        if !catalog.validate(self.host_id.as_deref())
+            || state.catalog.as_ref().is_some_and(|old| {
+                old.public_key != catalog.public_key || old.host_id != catalog.host_id
+            })
+        {
+            return;
+        }
+        catalog.routes.retain(|origin| Route::new(origin).is_ok());
+        if state.catalog.as_ref() == Some(&catalog) {
+            return;
+        }
+        write_catalog(discovery, &catalog).await;
+        state.catalog = Some(catalog);
     }
 
     pub fn current_endpoint(&self) -> Option<String> {
@@ -89,40 +162,56 @@ impl Connector {
     }
 
     async fn probe(&self, state: &mut ConnectionState) -> Result<ActiveRoute> {
-        let expected = self.host_id.as_deref().context("missing host identity")?;
-        for route in self.routes.list() {
-            let endpoint = if route.endpoint.starts_with("ssh://") {
-                if !state.tunnel.as_mut().is_some_and(|existing| {
-                    existing.address == route.endpoint && existing.running()
-                }) {
-                    state.tunnel = Tunnel::start(&route.endpoint).await.ok();
+        let catalog = state.catalog.clone();
+        let additional = catalog
+            .iter()
+            .flat_map(|catalog| catalog.routes.iter())
+            .filter(|address| {
+                !self
+                    .routes
+                    .list()
+                    .iter()
+                    .any(|route| &route.endpoint == *address)
+            });
+        let candidates = self
+            .routes
+            .list()
+            .iter()
+            .map(|route| (&route.endpoint, false))
+            .chain(additional.map(|address| (address, true)));
+        for (address, learned) in candidates {
+            let endpoint = if address.starts_with("ssh://") {
+                if !state
+                    .tunnel
+                    .as_mut()
+                    .is_some_and(|existing| &existing.address == address && existing.running())
+                {
+                    state.tunnel = Tunnel::start(address).await.ok();
                 }
                 let Some(tunnel) = &state.tunnel else {
                     continue;
                 };
                 tunnel.endpoint.clone()
             } else {
-                route.endpoint.clone()
+                address.clone()
             };
-            let checked = async {
-                let identity = self
-                    .http
-                    .get(format!("{endpoint}{PREFIX}/identity"))
-                    .timeout(Duration::from_millis(900))
-                    .send()
-                    .await?
-                    .error_for_status()?
-                    .json::<Identity>()
-                    .await?;
-                Ok::<_, reqwest::Error>(identity.host_id == expected)
-            }
-            .await;
-            if matches!(checked, Ok(true)) {
-                if endpoint == route.endpoint {
-                    state.tunnel = None;
+            let verified = if learned {
+                match &catalog {
+                    Some(catalog) => self.prove_route(&endpoint, catalog).await,
+                    None => false,
                 }
+            } else if let Some(expected) = self
+                .host_id
+                .as_deref()
+                .or_else(|| catalog.as_ref().map(|entry| entry.host_id.as_str()))
+            {
+                self.match_identity(&endpoint, expected).await
+            } else {
+                true
+            };
+            if verified {
                 return Ok(ActiveRoute {
-                    address: route.endpoint.clone(),
+                    address: address.clone(),
                     endpoint,
                     checked: Instant::now(),
                 });
@@ -131,6 +220,45 @@ impl Connector {
         state.active = None;
         state.tunnel = None;
         bail!("无法通过已保存的路径连接此 Ant³ 环境");
+    }
+
+    async fn match_identity(&self, endpoint: &str, expected: &str) -> bool {
+        let checked = async {
+            let identity = self
+                .http
+                .get(format!("{endpoint}{PREFIX}/identity"))
+                .timeout(Duration::from_millis(900))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Identity>()
+                .await?;
+            Ok::<_, reqwest::Error>(identity.host_id == expected)
+        }
+        .await;
+        matches!(checked, Ok(true))
+    }
+
+    async fn prove_route(&self, endpoint: &str, catalog: &RouteCatalog) -> bool {
+        let nonce = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let checked = async {
+            let proof = self
+                .http
+                .get(format!("{endpoint}{PREFIX}/route-proof?nonce={nonce}"))
+                .timeout(Duration::from_millis(900))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Proof>()
+                .await?;
+            catalog.verify(&nonce, proof)
+        }
+        .await;
+        checked.is_ok()
     }
 
     pub async fn pair(invitation: &Invitation, name: String) -> Result<(PairResponse, String)> {
@@ -163,4 +291,27 @@ impl Connector {
             connector.active_endpoint().await.unwrap_or(endpoint),
         ))
     }
+}
+
+async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<RouteCatalog> {
+    let bytes = tokio::fs::read(&discovery.cache).await.ok()?;
+    let catalog: RouteCatalog = serde_json::from_slice(&bytes).ok()?;
+    catalog.validate(expected).then_some(catalog)
+}
+
+async fn write_catalog(discovery: &Discovery, catalog: &RouteCatalog) {
+    let Some(dir) = discovery.cache.parent() else {
+        return;
+    };
+    let Ok(bytes) = serde_json::to_vec(catalog) else {
+        return;
+    };
+    let tmp = dir.join(format!(".routes-{}", uuid::Uuid::new_v4()));
+    if tokio::fs::create_dir_all(dir).await.is_ok()
+        && tokio::fs::write(&tmp, bytes).await.is_ok()
+        && tokio::fs::rename(&tmp, &discovery.cache).await.is_ok()
+    {
+        return;
+    }
+    let _ = tokio::fs::remove_file(tmp).await;
 }

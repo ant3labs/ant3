@@ -1,11 +1,13 @@
 //! The scoped sharing endpoint and client route contract used by Ant³ hosts.
 mod client;
+mod discovery;
 mod gateway;
 mod routes;
 mod ssh;
 mod store;
 
 pub use client::Connector;
+pub use discovery::RouteCatalog;
 pub use gateway::Gateway;
 pub use routes::{Invitation, Route, Routes, normalize_endpoint};
 pub use ssh::OutboundRelay;
