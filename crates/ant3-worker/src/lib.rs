@@ -19,6 +19,7 @@ mod scheduler;
 #[cfg(feature = "test-support")]
 use fixture::DemoModel;
 pub use recovery::recover;
+pub use codex::find_local_codex;
 pub use acp::AcpExecutors;
 pub use scheduler::{worker_loop, worker_loop_with_acp, worker_loop_with_plugins, worker_loop_with_router};
 

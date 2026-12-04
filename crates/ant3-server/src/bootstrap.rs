@@ -190,6 +190,9 @@ pub async fn start(
     if let Some(root) = codex_config_dir {
         models.load_codex_responses(&root, &model)?;
     }
+    if !runtime::test_model_enabled() {
+        models.local_codex = runtime::find_local_codex().await;
+    }
     if !store
         .list("presets")?
         .iter()

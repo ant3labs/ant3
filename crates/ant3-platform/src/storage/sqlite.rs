@@ -217,6 +217,7 @@ impl Store {
         let cache = self.1.lock().unwrap();
         let overrides = &cache.1;
         (cache.0, ant3_models::Models {
+            local_codex: defaults.local_codex.clone(),
             compatible: overrides.compatible.clone().or_else(||defaults.compatible.clone()),
             responses: overrides.responses.clone().or_else(||defaults.responses.clone()),
             anthropic: overrides.anthropic.clone().or_else(||defaults.anthropic.clone()),

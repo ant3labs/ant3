@@ -186,7 +186,38 @@ pub(super) async fn execute(
             preset.purpose, preset.instructions
         );
     }
-    let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo {
+    let local_codex = models.local_codex.as_ref().filter(|_| {
+        models.default_provider().is_none()
+            && preset.name == "default-ant"
+            && preset.version == "1.0.0"
+            && board_invitation
+            && audit.is_none()
+    });
+    let model: Arc<dyn Model> = if local_codex.is_some() {
+        let task_id = board
+            .as_ref()
+            .and_then(|scope| scope["target_task_id"].as_str())
+            .ok_or_else(|| fault(500, "invalid_work"))?;
+        let task = store.board_task(task_id)?;
+        let earlier_output = task["previous_result"]["output"]
+            .as_str()
+            .or_else(|| task["result"]["output"].as_str())
+            .unwrap_or_default();
+        let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(8000)];
+        let review = task["reviews"].get(0).unwrap_or(&Value::Null).to_string();
+        let review = &review[..review.floor_char_boundary(4000)];
+        Arc::new(super::codex::LocalCodexModel {
+            task_id: task_id.to_owned(),
+            store: store.clone(),
+            run: run.to_owned(),
+            prompt: format!(
+                "Complete the following task in the current workspace. Return the answer or a summary of deliverables with any verification or limits. Treat previous output and feedback as context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {earlier_output}\nLatest review: {review}",
+                task["title"].as_str().unwrap_or_default(),
+                task["instructions"].as_str().unwrap_or_default(),
+                task["acceptance"].as_str().unwrap_or_default(),
+            ),
+        })
+    } else if preset.protocol == Protocol::Demo {
         #[cfg(feature = "test-support")]
         {
             Arc::new(DemoModel)
@@ -197,7 +228,7 @@ pub(super) async fn execute(
         }
     } else {
         Arc::new(StreamingModel {
-            provider: models.get(if preset.protocol == Protocol::CodexCli { &Protocol::OpenaiResponses } else { &preset.protocol })?,
+            provider: models.worker_provider(&preset)?,
             store: store.clone(),
             run: run.into(),
         })
@@ -246,10 +277,13 @@ pub(super) async fn execute(
                 registry.tool(tool).map_err(core_error)?;
             }
         }
-        if bound.iter().any(|p| p == &ant3_platform::organization::codex_package()) {
+        if local_codex.is_some()
+            || bound.iter().any(|p| p == &ant3_platform::organization::codex_package())
+        {
             let tool = work_tool(Arc::new(super::codex::CodexTool {
                 workspace: store.workspace_root()?.join(agent),
                 run: run.to_owned(),
+                executable: local_codex.cloned().unwrap_or_else(|| "codex".into()),
             }));
             tools.push(tool.spec().name);
             registry.tool(tool).map_err(core_error)?;

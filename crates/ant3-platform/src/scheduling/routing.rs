@@ -18,6 +18,7 @@ mod fixtures;
 pub struct Router {
     model: Option<Arc<dyn Model>>,
     shared_tool: Option<ToolSpec>,
+    local_codex: bool,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +53,7 @@ impl Router {
                     .map_err(|_| fault(400, "invalid_router_confidence"))?;
                 return Ok(Self {
                     shared_tool: None,
+                    local_codex: false,
                     model: Some(Arc::new(crate::decision::DecisionProvider::new(
                         base, model, key, confidence,
                     )?)),
@@ -69,29 +71,33 @@ impl Router {
             let key = std::env::var("ANT3_ROUTER_API_KEY").unwrap_or_default();
             return Ok(Self {
                 shared_tool: None,
+                local_codex: false,
                 model: Some(Arc::new(Provider::new(protocol, model, base, key)?)),
             });
         }
+        let model = models.default_provider().map(|model| model as Arc<dyn Model>);
         Ok(Self {
             shared_tool: None,
-            model: models
-                .responses
-                .clone()
-                .or_else(|| models.compatible.clone())
-                .or_else(|| models.anthropic.clone())
-                .map(|model| model as Arc<dyn Model>),
+            local_codex: model.is_none() && models.local_codex.is_some(),
+            model,
         })
     }
     pub fn describe(&self) -> Value {
-        json!({"mode":if self.model.is_some(){"model"}else{"unconfigured"},
-            "model":self.model.as_ref().map(|m|m.metadata()),"parallel_decisions":4})
+        let mode = if self.local_codex {
+            "local-codex"
+        } else if self.model.is_some() {
+            "model"
+        } else {
+            "unconfigured"
+        };
+        json!({"mode": mode, "model": self.model.as_ref().map(|m| m.metadata()), "parallel_decisions": 4})
     }
     pub fn with_model(model: Arc<dyn Model>) -> Self {
-        Self { model: Some(model), shared_tool: None }
+        Self { model: Some(model), shared_tool: None, local_codex: false }
     }
     #[cfg(feature = "test-support")]
     pub fn for_tests() -> Self {
-        Self { model: None, shared_tool: None }
+        Self { model: None, shared_tool: None, local_codex: false }
     }
 
     pub fn with_shared_tool(mut self, tool: Option<ToolSpec>) -> Self {
@@ -108,11 +114,15 @@ impl Router {
                 continue;
             };
             let preset = crate::presets::runtime_preset(&snapshot)?;
-            if preset.protocol == Protocol::Demo {
+            if self.local_codex {
+                if preset.name != "default-ant" || preset.version != "1.0.0" {
+                    continue;
+                }
+            } else if preset.protocol == Protocol::Demo {
                 if self.model.is_some() || !cfg!(feature = "test-support") {
                     continue;
                 }
-            } else if self.model.is_none() || models.get(if preset.protocol == Protocol::CodexCli { &Protocol::OpenaiResponses } else { &preset.protocol }).is_err() {
+            } else if self.model.is_none() || models.worker_provider(&preset).is_err() {
                 continue;
             }
             let bindings = crate::presets::bindings(&snapshot);
@@ -177,7 +187,21 @@ impl Router {
         cancel: CancellationToken,
     ) -> PResult<Selection> {
         if catalog.is_empty() {
+            if !cfg!(feature = "test-support") && !self.local_codex && self.model.is_none() {
+                return Err(fault(400, "model_not_configured"));
+            }
             return Err(fault(409, "board_no_eligible_preset"));
+        }
+        if self.local_codex {
+            if !task["verification"].is_null() {
+                return Err(fault(409, "board_no_suitable_preset"));
+            }
+            return Ok(Selection {
+                preset_name: "default-ant".into(),
+                preset_version: "1.0.0".into(),
+                reason: "Use the signed-in local Codex for the default worker.".into(),
+                evidence: Value::Null,
+            });
         }
         let Some(model) = &self.model else {
             #[cfg(not(feature = "test-support"))]

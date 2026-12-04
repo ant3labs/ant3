@@ -449,6 +449,7 @@ fn network_error(error: reqwest::Error) -> Error {
 
 #[derive(Clone, Default)]
 pub struct Models {
+    pub local_codex: Option<std::path::PathBuf>,
     pub compatible: Option<std::sync::Arc<Provider>>,
     pub responses: Option<std::sync::Arc<Provider>>,
     pub anthropic: Option<std::sync::Arc<Provider>>,
@@ -466,6 +467,7 @@ impl Models {
     }
     pub fn from_env() -> Self {
         Self {
+            local_codex: None,
             compatible: Provider::from_env(Protocol::OpenaiCompatible)
                 .ok()
                 .map(std::sync::Arc::new),
@@ -518,6 +520,25 @@ impl Models {
         )?));
         Ok(())
     }
+    pub fn default_provider(&self) -> Option<std::sync::Arc<Provider>> {
+        self.responses.clone().or_else(|| self.compatible.clone()).or_else(|| self.anthropic.clone())
+    }
+
+    pub fn worker_provider(&self, preset: &ant3_domain::Preset) -> PResult<std::sync::Arc<Provider>> {
+        let protocol = if preset.protocol == Protocol::CodexCli {
+            &Protocol::OpenaiResponses
+        } else {
+            &preset.protocol
+        };
+        self.get(protocol).or_else(|error| {
+            if preset.name == "default-ant" && preset.version == "1.0.0" {
+                self.default_provider().ok_or(error)
+            } else {
+                Err(error)
+            }
+        })
+    }
+
     pub fn get(&self, protocol: &Protocol) -> PResult<std::sync::Arc<Provider>> {
         match protocol {
             Protocol::OpenaiCompatible => self.compatible.clone(),
