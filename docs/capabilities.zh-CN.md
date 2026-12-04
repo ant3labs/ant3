@@ -111,7 +111,8 @@ crates/
 │   │   └── process-preset.json
 │   ├── src/
 │   │   ├── commands.rs
-│   │   └── main.rs
+│   │   ├── main.rs
+│   │   └── sharing.rs
 │   ├── tests/
 │   │   ├── entrances.rs
 │   │   └── startup.rs
@@ -149,6 +150,18 @@ crates/
 │   │   ├── messaging.rs
 │   │   ├── notes.rs
 │   │   └── traces.rs
+│   └── Cargo.toml
+├── ant3-link/
+│   ├── src/
+│   │   ├── client.rs
+│   │   ├── discovery.rs
+│   │   ├── gateway.rs
+│   │   ├── lib.rs
+│   │   ├── routes.rs
+│   │   ├── ssh.rs
+│   │   └── store.rs
+│   ├── tests/
+│   │   └── multi_route.rs
 │   └── Cargo.toml
 ├── ant3-models/
 │   ├── src/
