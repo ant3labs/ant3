@@ -1,6 +1,6 @@
 # Workspace 边界
 
-仓库根清单定义 12 个包。包名 `ant3` 对应独立执行内核；同名命令行二进制由 `ant3-cli` 提供。
+仓库根清单定义 13 个包。包名 `ant3` 对应独立执行内核；同名命令行二进制由 `ant3-cli` 提供。
 
 | Crate | 职责 | 项目内直接依赖 |
 | --- | --- | --- |
@@ -13,9 +13,10 @@
 | `ant3-storage` | SQLite 连接、schema、事务、SessionStore | core |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与插件存储适配 | core、domain、storage、models、plugins、plugin-protocol、builtin-plugins |
 | `ant3-worker` | Run 执行、恢复、队列消费与工具装配 | core、platform、models、plugins、builtin-plugins |
-| `ant3-server` | HTTP、认证、Web 嵌入与本地服务装配 | core、domain、platform、models、plugins、worker、client、builtin-plugins |
+| `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | 无 |
+| `ant3-server` | HTTP、认证、Web 嵌入与本地服务装配 | core、domain、platform、models、plugins、worker、client、link、builtin-plugins |
 | `ant3-client` | 类型化 HTTP 客户端 | domain |
-| `ant3-cli` | 命令解析、输出与启动服务入口 | domain、client、server |
+| `ant3-cli` | 命令解析、输出与启动服务入口 | domain、client、server、link |
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
 

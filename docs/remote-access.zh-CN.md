@@ -1,0 +1,37 @@
+# 跨设备访问 Ant³
+
+一个工作坊可以同时通过局域网、Tailscale、SSH 和 HTTPS 访问。一次性邀请携带最多八条有序路径。客户端核对工作坊 ID，选择第一条可用路径，并在后续重连时重新尝试首选路径。配对产生一份设备凭据，撤销后该设备的所有路径都会失效。
+
+## Mac 或 Linux 主机
+
+在 Mac App 的「设置 → 共享与访问」添加本机直连 IP 与入口地址，开启共享后创建一次性链接。Linux 或无需界面的 Mac 可用 daemon。例如在同一台主机上保留回环、局域网和 Tailnet 三个监听地址：
+
+```sh
+ant3 up --share-bind 127.0.0.1:7344 \
+  --share-bind 192.168.1.20:7344 --share-bind 100.80.20.1:7344
+ant3 share invite --route http://192.168.1.20:7344 \
+  --route http://100.80.20.1:7344 \
+  --route 'ssh://neo@linux.example.com?port=7344' --publish --review
+```
+
+将示例地址替换为实际地址。直连 HTTP 适用于可信局域网或已加密的 Tailnet。普通 API 和 Web 管理界面继续监听回环，独立的共享端口仅提供配对、设备会话与工作坊接口。
+
+Mac 客户端可打开 SSH 路径，并管理到远端回环共享端口的转发。SSH 路径使用 `ssh://用户@主机:SSH端口?port=共享端口`。默认端口为 22 和 7344。OpenSSH 使用已信任的主机密钥和非交互登录凭据。iOS 使用邀请里的局域网、Tailnet 或 HTTPS 路径。
+
+`ant3 share list` 列出未到期的邀请和设备。用 `ant3 share revoke ID --device` 撤销设备，或执行 `ant3 share revoke ID` 撤销邀请。邀请默认只读，可分别授予发布和验收权限。使用自定义运行时目录时，给 `up` 和 `share` 都传入同一个 `--data-dir`。
+
+## HTTPS 网关和出站中继
+
+可用 Tailscale Serve、HTTPS 反向代理或 Cloudflare Tunnel 把 `/ant3-share/` 原样转发到 `http://127.0.0.1:7344`。入口需保留请求路径、`Authorization`、`Idempotency-Key` 和 SSE 响应流。把这个 HTTPS 源地址加入邀请即可与局域网路径并用。
+
+已有一台 HTTPS 中继服务器时，Ant³ 可从工作坊主机发起 SSH 反向转发。工作坊主机只需出站连接：
+
+```sh
+ant3 up --share-bind 127.0.0.1:7344 \
+  --share-relay 'ssh://ant3@relay.example.com?port=17344'
+ant3 share invite --route https://relay.example.com
+```
+
+中继机需要允许该 SSH 账户做回环端口转发，并把它的 HTTPS 入口指向中继机上的 `127.0.0.1:17344`。Mac App 的「出站 SSH 中继」字段接受同样的 SSH 地址。退出 App 后仍需远程访问时，在宿主机以独立进程运行 daemon。
+
+Ant³ 的实现参考了 T3 Code 对 LAN、Tailnet、SSH 和云入口的路径组织。 [T3 Code Remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md)

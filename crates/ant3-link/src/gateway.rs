@@ -1,0 +1,340 @@
+use crate::{AccessStore, Identity, PREFIX, PairRequest, Permissions, valid_secret};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, OriginalUri, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use reqwest::{Client, redirect::Policy};
+use std::{
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    time::Duration,
+};
+use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
+
+pub struct Gateway {
+    router: Router,
+    runtime: Handle,
+    listeners: Vec<Listener>,
+    addresses: Vec<SocketAddr>,
+}
+
+struct Listener {
+    address: SocketAddr,
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+#[derive(Clone)]
+struct GatewayState {
+    access: AccessStore,
+    upstream: String,
+    upstream_token: String,
+    http: Client,
+}
+
+impl Gateway {
+    /// All listeners serve the same access store and a single local upstream.
+    pub fn start(
+        addresses: &[SocketAddr],
+        upstream_port: u16,
+        upstream_token: String,
+        access: AccessStore,
+        runtime: &Handle,
+    ) -> Result<Self> {
+        ensure!(
+            upstream_port != 0 && valid_secret(&upstream_token),
+            "invalid local upstream"
+        );
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(2))
+            .read_timeout(Duration::from_secs(30))
+            .redirect(Policy::none())
+            .no_proxy()
+            .build()?;
+        let state = GatewayState {
+            upstream: format!("http://{}:{upstream_port}", Ipv4Addr::LOCALHOST),
+            upstream_token,
+            access,
+            http,
+        };
+        let router = Router::new()
+            .route("/ant3-share/identity", get(identity))
+            .route("/ant3-share/pair", post(exchange))
+            .route("/ant3-share/api/{*path}", get(forward).post(forward))
+            .route("/ant3-share/session", get(session).delete(disconnect))
+            .layer(DefaultBodyLimit::max(128 * 1024))
+            .with_state(state);
+        let mut gateway = Self {
+            router,
+            runtime: runtime.clone(),
+            listeners: Vec::new(),
+            addresses: Vec::new(),
+        };
+        gateway.rebind(addresses)?;
+        Ok(gateway)
+    }
+
+    pub fn rebind(&mut self, addresses: &[SocketAddr]) -> Result<()> {
+        ensure!(
+            !addresses.is_empty() && addresses.len() <= 8,
+            "provide 1–8 sharing listeners"
+        );
+        let additions = {
+            let _runtime = self.runtime.enter();
+            addresses
+                .iter()
+                .filter(|address| {
+                    !self.listeners.iter().any(|listener| {
+                        listener.address == **address && !listener.task.is_finished()
+                    })
+                })
+                .map(|address| {
+                    ensure!(
+                        crate::routes::private_ip(address.ip()),
+                        "sharing must bind to a loopback or private IP"
+                    );
+                    let socket = TcpListener::bind(address)
+                        .with_context(|| format!("cannot bind sharing at {address}"))?;
+                    socket.set_nonblocking(true)?;
+                    Ok(tokio::net::TcpListener::from_std(socket)?)
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        self.listeners.retain(|listener| {
+            addresses.contains(&listener.address) && !listener.task.is_finished()
+        });
+        for socket in additions {
+            let address = socket.local_addr()?;
+            let (stop, stopped) = watch::channel(false);
+            let router = self.router.clone().layer(axum::Extension(stopped.clone()));
+            let task = self.runtime.spawn(async move {
+                if let Err(error) = axum::serve(socket, router)
+                    .with_graceful_shutdown(wait_until_stopped(stopped))
+                    .await
+                {
+                    eprintln!("Ant³ sharing listener stopped: {error}");
+                }
+            });
+            self.listeners.push(Listener {
+                address,
+                stop,
+                task,
+            });
+        }
+        self.addresses = self
+            .listeners
+            .iter()
+            .map(|listener| listener.address)
+            .collect();
+        Ok(())
+    }
+
+    pub fn addresses(&self) -> &[SocketAddr] {
+        &self.addresses
+    }
+
+    pub fn running(&self) -> bool {
+        self.listeners
+            .iter()
+            .all(|listener| !listener.task.is_finished())
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+    }
+}
+
+async fn wait_until_stopped(mut stop: watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
+}
+
+async fn identity(State(gateway): State<GatewayState>) -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Identity {
+            host_id: gateway.access.host_id().into(),
+        }),
+    )
+}
+
+async fn exchange(
+    State(gateway): State<GatewayState>,
+    axum::Extension(stop): axum::Extension<watch::Receiver<bool>>,
+    Json(input): Json<PairRequest>,
+) -> Response {
+    if *stop.borrow() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match tokio::task::spawn_blocking(move || gateway.access.redeem(input)).await {
+        Ok(Ok(Some(pairing))) => {
+            ([(header::CACHE_CONTROL, "no-store")], Json(pairing)).into_response()
+        }
+        Ok(Ok(None)) => StatusCode::UNAUTHORIZED.into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    let token = headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?;
+    valid_secret(token).then(|| token.to_owned())
+}
+
+async fn authorized(
+    gateway: &GatewayState,
+    token: String,
+    record_activity: bool,
+) -> Option<Permissions> {
+    let access = gateway.access.clone();
+    tokio::task::spawn_blocking(move || access.authorize(&token, record_activity))
+        .await
+        .ok()?
+        .ok()?
+}
+
+async fn session(State(gateway): State<GatewayState>, headers: HeaderMap) -> Response {
+    let Some(token) = session_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match authorized(&gateway, token, true).await {
+        Some(permissions) => {
+            ([(header::CACHE_CONTROL, "no-store")], Json(permissions)).into_response()
+        }
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn disconnect(State(gateway): State<GatewayState>, headers: HeaderMap) -> Response {
+    let Some(token) = session_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match tokio::task::spawn_blocking(move || gateway.access.disconnect(&token)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn shared_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/v1/board"
+            | "/api/v1/chat/messages"
+            | "/api/chat/history"
+            | "/api/chat/stream"
+            | "/api/v1/workspace-artifacts"
+    ) || ["/api/v1/board/tasks/", "/api/v1/workspace-artifacts/"]
+        .iter()
+        .any(|prefix| {
+            path.strip_prefix(prefix).is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+        })
+}
+
+async fn forward(
+    State(gateway): State<GatewayState>,
+    axum::Extension(stop): axum::Extension<watch::Receiver<bool>>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if *stop.borrow() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let Some(path) = uri.path().strip_prefix(PREFIX) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(token) = session_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(permissions) = authorized(&gateway, token.clone(), true).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if headers
+        .get("x-ant3-host")
+        .is_some_and(|id| id.as_bytes() != gateway.access.host_id().as_bytes())
+    {
+        return StatusCode::MISDIRECTED_REQUEST.into_response();
+    }
+    let allowed = match method {
+        Method::GET | Method::HEAD => shared_route(path),
+        Method::POST => {
+            (permissions.publish() && path == "/api/v1/board/tasks")
+                || (permissions.review()
+                    && path.strip_suffix("/review").is_some_and(|base| {
+                        base.starts_with("/api/v1/board/tasks/") && shared_route(base)
+                    }))
+        }
+        _ => false,
+    };
+    if !allowed {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let url = uri
+        .path_and_query()
+        .and_then(|value| value.as_str().strip_prefix(PREFIX))
+        .unwrap_or(path);
+    let response = async {
+        let mut request = gateway
+            .http
+            .request(method.clone(), format!("{}{url}", gateway.upstream))
+            .bearer_auth(&gateway.upstream_token);
+        if let Some(id) = headers.get("last-event-id") {
+            request = request.header("last-event-id", id);
+        }
+        if method == Method::POST {
+            request = request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body);
+            if let Some(id) = headers.get("idempotency-key") {
+                request = request.header("idempotency-key", id);
+            }
+        }
+        request.send().await
+    }
+    .await;
+    let Ok(response) = response else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = response.status();
+    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let body = if path == "/api/chat/stream" {
+        use futures_util::StreamExt as _;
+        let revoke = async move {
+            loop {
+                tokio::select! {
+                    _ = wait_until_stopped(stop.clone()) => break,
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                        if authorized(&gateway, token.clone(), false).await.is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
+        };
+        Body::from_stream(response.bytes_stream().take_until(revoke))
+    } else {
+        Body::from_stream(response.bytes_stream())
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    if let Some(content_type) = content_type {
+        headers.insert(header::CONTENT_TYPE, content_type);
+    }
+    response
+}

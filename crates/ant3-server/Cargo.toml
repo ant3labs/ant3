@@ -6,6 +6,8 @@ rust-version = "1.99"
 license = "MIT"
 
 [dependencies]
+anyhow = "1"
+ant3-link = { path = "../ant3-link" }
 ant3-client = { path = "../ant3-client" }
 ant3-platform = { path = "../ant3-platform" }
 ant3-domain = { path = "../ant3-domain" }

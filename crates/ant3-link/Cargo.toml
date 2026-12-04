@@ -1,0 +1,19 @@
+[package]
+name = "ant3-link"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Scoped multi-route access to an Ant³ runtime"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "sync", "net", "process", "rt", "time"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

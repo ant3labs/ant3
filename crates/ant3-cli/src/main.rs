@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::{net::SocketAddr, path::PathBuf};
 mod commands;
+mod sharing;
 use commands as cli;
 
 #[derive(Parser)]
@@ -56,7 +57,15 @@ enum Command {
         /// Load local ACP executor registrations for Ant runs from a JSON file.
         #[arg(long, value_name = "FILE")]
         acp_executors: Option<PathBuf>,
+        /// Listen for paired devices on a private or loopback address. Repeat for multiple interfaces.
+        #[arg(long, value_name = "IP:PORT")]
+        share_bind: Vec<SocketAddr>,
+        /// Maintain an outbound SSH tunnel to a relay's loopback port.
+        #[arg(long, value_name = "SSH_URL")]
+        share_relay: Option<String>,
     },
+    /// Create invitations and manage paired devices.
+    Share(sharing::ShareArgs),
     /// Check the running daemon's public health endpoint.
     Doctor {
         #[arg(long, default_value = "7333")]
@@ -117,6 +126,7 @@ async fn main() -> ant3_client::ClientResult<()> {
             let response = reqwest::get(format!("http://127.0.0.1:{port}/health")).await?;
             println!("{}", response.error_for_status()?.text().await?);
         }
+        Command::Share(args) => sharing::run(args)?,
         Command::Up {
             port,
             data_dir,
@@ -124,15 +134,21 @@ async fn main() -> ant3_client::ClientResult<()> {
             model,
             allow_process_plugins,
             acp_executors,
+            share_bind,
+            share_relay,
         } => {
-            ant3_server::up(ant3_server::Options {
-                port,
-                data_dir,
-                codex_config_dir,
-                model,
-                allow_process_plugins,
-                acp_executors,
-            })
+            ant3_server::up_with_sharing(
+                ant3_server::Options {
+                    port,
+                    data_dir,
+                    codex_config_dir,
+                    model,
+                    allow_process_plugins,
+                    acp_executors,
+                },
+                &share_bind,
+                share_relay.as_deref(),
+            )
             .await?;
         }
     }

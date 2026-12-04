@@ -1,0 +1,67 @@
+use ant3_link::{AccessStore, Permissions, Routes};
+use clap::{Args, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Args)]
+pub(crate) struct ShareArgs {
+    #[arg(long, default_value = ".ant3", global = true)]
+    data_dir: PathBuf,
+    #[command(subcommand)]
+    command: ShareCommand,
+}
+
+#[derive(Subcommand)]
+enum ShareCommand {
+    /// Create an invitation with ordered routes to the same host.
+    Invite {
+        #[arg(long = "route", required = true, value_name = "ORIGIN")]
+        routes: Vec<String>,
+        #[arg(long, default_value = "")]
+        label: String,
+        #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u16).range(1..=60))]
+        minutes: u16,
+        #[arg(long)]
+        publish: bool,
+        #[arg(long)]
+        review: bool,
+    },
+    /// List unexpired invitations and paired devices.
+    List,
+    /// Revoke an invitation or a paired device.
+    Revoke {
+        id: String,
+        #[arg(long)]
+        device: bool,
+    },
+    /// Revoke all invitations and devices.
+    RevokeAll,
+}
+
+pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
+    let access = AccessStore::open(&args.data_dir)?;
+    match args.command {
+        ShareCommand::Invite {
+            routes,
+            label,
+            minutes,
+            publish,
+            review,
+        } => {
+            let routes = Routes::new(&routes)?;
+            let invitation = access.create_invite(
+                &routes,
+                &label,
+                Permissions::new(publish, review),
+                i64::from(minutes) * 60,
+            )?;
+            println!("{}", invitation.url);
+        }
+        ShareCommand::List => println!(
+            "{}",
+            serde_json::to_string_pretty(&access.access_entries()?)?
+        ),
+        ShareCommand::Revoke { id, device } => access.revoke_access(&id, device)?,
+        ShareCommand::RevokeAll => access.revoke_all()?,
+    }
+    Ok(())
+}

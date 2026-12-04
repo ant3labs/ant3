@@ -5,7 +5,12 @@ use ant3_platform::store::Store;
 use ant3_worker as runtime;
 use fs2::FileExt;
 use std::{
-    collections::HashMap, fs::OpenOptions, future::Future, net::Ipv4Addr, path::PathBuf, sync::Arc,
+    collections::HashMap,
+    fs::OpenOptions,
+    future::Future,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
 };
 use tokio::{sync::Mutex, task::JoinHandle};
 pub struct Options {
@@ -28,18 +33,89 @@ impl Daemon {
 }
 
 pub async fn up(options: Options) -> crate::ServerResult<()> {
+    up_with_sharing(options, &[], None).await
+}
+
+pub async fn up_with_sharing(
+    options: Options,
+    binds: &[SocketAddr],
+    relay: Option<&str>,
+) -> crate::ServerResult<()> {
+    if relay.is_some()
+        && !binds
+            .iter()
+            .any(|address| address.ip() == Ipv4Addr::LOCALHOST)
+    {
+        return Err("an outbound relay requires a 127.0.0.1 sharing listener".into());
+    }
     let data_dir = options.data_dir.clone();
+    let (stop, stopping) = tokio::sync::oneshot::channel();
     let daemon = start(options, async {
-        let _ = tokio::signal::ctrl_c().await;
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = stopping => {}
+        }
     })
     .await?;
+    let sharing = if binds.is_empty() {
+        None
+    } else {
+        let launch = || -> anyhow::Result<_> {
+            let access = ant3_link::AccessStore::open(&data_dir)?;
+            let token = std::fs::read_to_string(data_dir.join("token"))?;
+            ant3_link::Gateway::start(
+                binds,
+                daemon.port,
+                token.trim().into(),
+                access,
+                &tokio::runtime::Handle::current(),
+            )
+        };
+        let launch = || -> anyhow::Result<_> {
+            let gateway = launch()?;
+            let relay = relay
+                .map(|address| {
+                    let loopback = gateway
+                        .addresses()
+                        .iter()
+                        .find(|address| address.ip() == Ipv4Addr::LOCALHOST)
+                        .ok_or_else(|| anyhow::anyhow!("missing loopback sharing address"))?;
+                    ant3_link::OutboundRelay::start(
+                        address,
+                        loopback.port(),
+                        &tokio::runtime::Handle::current(),
+                    )
+                })
+                .transpose()?;
+            Ok((gateway, relay))
+        };
+        match launch() {
+            Ok(sharing) => Some(sharing),
+            Err(error) => {
+                let _ = stop.send(());
+                daemon.wait().await?;
+                return Err(error.into());
+            }
+        }
+    };
     let port = daemon.port;
     println!(
         "Ant³ kernel preview: http://127.0.0.1:{port}\nData: {}\nLogin / API token file: {}\nWorker slots: 8 · instance quota: 256\nOpen the console and paste the local token to log in. Ctrl-C drains active runs.",
         data_dir.display(),
         data_dir.join("token").display()
     );
-    daemon.wait().await
+    if let Some((gateway, relay)) = &sharing {
+        for address in gateway.addresses() {
+            println!("Sharing listener: {address}");
+        }
+        if relay.is_some() {
+            println!("Outbound SSH relay configured");
+        }
+    }
+    let result = daemon.wait().await;
+    drop(sharing);
+    drop(stop);
+    result
 }
 
 /// Start the loopback API and workers, then drain them when the host signals shutdown.

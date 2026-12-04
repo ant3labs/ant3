@@ -61,6 +61,8 @@ The result is a local-first, single-binary Rust platform you can run, inspect, a
 
 ## Quick start
 
+[Cross-device access](docs/remote-access.zh-CN.md)
+
 Requires **Rust 1.99+** (latest stable recommended). Single binary, no external database or Node build.
 
 ```sh
