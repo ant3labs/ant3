@@ -89,11 +89,22 @@ pub(super) struct ChannelMessage {
     reply_to: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub(super) struct MessageQuery {
+    before: Option<i64>,
+    include_tasks: Option<bool>,
+}
+
 pub(super) async fn messages(
     State(app): State<App>,
-    Query(q): Query<FeedQuery>,
+    Query(q): Query<MessageQuery>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.channel_messages(q.before)?))
+    let page = if q.include_tasks.unwrap_or(false) {
+        app.store.channel_conversation(q.before)?
+    } else {
+        app.store.channel_messages(q.before)?
+    };
+    Ok(Json(page))
 }
 
 pub(super) async fn post_message(

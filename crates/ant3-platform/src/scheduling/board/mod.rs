@@ -85,7 +85,7 @@ pub(crate) fn record_review(
 pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     task(tx, id)
 }
-fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
+pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
@@ -282,7 +282,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
     }
     Ok(())
 }
-fn preview(mut task: Value) -> Value {
+pub(crate) fn preview(mut task: Value) -> Value {
     for field in ["result", "previous_result"] {
         if task[field].is_object() {
             let result = &task[field];

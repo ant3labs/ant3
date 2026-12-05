@@ -76,6 +76,47 @@ impl Store {
         Ok(json!({"messages":messages,"has_more":has_more}))
     }
 
+    pub fn channel_conversation(&self, before: Option<i64>) -> PResult<Value> {
+        self.transaction(|tx| {
+            let mut query = tx.prepare(
+                "SELECT e.seq,e.at,e.body,e.subject,e.kind FROM events e
+                 WHERE e.seq<? AND (e.kind='chat.message' OR (
+                     e.kind='board.task_published' AND EXISTS(
+                         SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL
+                     )
+                 ))
+                 ORDER BY e.seq DESC LIMIT 101",
+            )?;
+            let mut rows = query.query([before.unwrap_or(i64::MAX)])?;
+            let mut messages = Vec::new();
+            let mut tasks = Vec::new();
+            let mut newest = None;
+            let mut oldest = None;
+            let mut count = 0;
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if count == 100 {
+                    has_more = true;
+                    break;
+                }
+                let seq = row.get::<_, i64>(0)?;
+                newest.get_or_insert(seq);
+                oldest = Some(seq);
+                if row.get::<_, String>(4)? == "chat.message" {
+                    messages.push(channel_message(row)?);
+                } else {
+                    let id = row.get::<_, String>(3)?;
+                    tasks.push(crate::board::preview(crate::board::task(tx, &id)?));
+                }
+                count += 1;
+            }
+            Ok(json!({
+                "messages": messages, "tasks": tasks, "has_more": has_more,
+                "newest_seq": newest, "oldest_seq": oldest
+            }))
+        })
+    }
+
     pub fn chat_events(
         &self,
         root: Option<&str>,
@@ -202,6 +243,41 @@ mod tests {
             .unwrap();
         assert_eq!(reply["quote"], "讨论");
         assert_eq!(reply["reply_to"], first["seq"]);
+    }
+
+    #[test]
+    fn conversation_paginates_messages_and_task_pairs_with_one_cursor() {
+        let store = Store::memory().unwrap();
+        let task = store
+            .publish_board_task(
+                &crate::board::PublishInput {
+                    title: "Earlier request".into(),
+                    instructions: "Read the workspace".into(),
+                    acceptance: "Report findings".into(),
+                    verification: None,
+                    energy_budget: None,
+                },
+                "earlier-request",
+            )
+            .unwrap();
+        for n in 0..100 {
+            store
+                .post_channel_message(&format!("new-{n}"), "Later message", None)
+                .unwrap();
+        }
+
+        let latest = store.channel_conversation(None).unwrap();
+        assert_eq!(latest["messages"].as_array().unwrap().len(), 100);
+        assert_eq!(latest["tasks"], json!([]));
+        assert_eq!(latest["has_more"], true);
+        let older = store
+            .channel_conversation(latest["oldest_seq"].as_i64())
+            .unwrap();
+        assert_eq!(older["messages"], json!([]));
+        assert_eq!(older["tasks"][0]["id"], task["id"]);
+        assert_eq!(older["newest_seq"], older["oldest_seq"]);
+        assert_eq!(older["has_more"], false);
+        assert_eq!(store.channel_messages(None).unwrap()["has_more"], false);
     }
 
     #[test]
