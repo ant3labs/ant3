@@ -1,7 +1,11 @@
 use ant3_link::{AccessStore, Connector, Gateway, Invitation, PREFIX, Permissions, Route, Routes};
 use axum::{Json, Router, routing::get};
 use reqwest::{Client, StatusCode};
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::runtime::Handle;
 
 struct DataDir(PathBuf);
@@ -81,10 +85,29 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .create_invite(&routes, "", Permissions::default(), 300)
         .unwrap();
     let invitation: Invitation = link.url.parse().unwrap();
+    let clock = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let paired_after = clock();
     let (pair, selected) = Connector::pair(&invitation, "test client".into())
         .await
         .unwrap();
+    let paired_before = clock();
     assert_eq!(selected, format!("http://{primary}"));
+    let device = access
+        .access_entries()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.client)
+        .unwrap();
+    let year_in_seconds = 365 * 24 * 60 * 60;
+    assert!(
+        (paired_after + year_in_seconds..=paired_before + year_in_seconds)
+            .contains(&device.expires_at)
+    );
     assert!(
         Connector::pair(&invitation, "second client".into())
             .await

@@ -10,7 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
+const SESSION_SECONDS: i64 = 365 * 24 * 60 * 60;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
