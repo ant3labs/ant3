@@ -36,7 +36,11 @@ pub(super) enum TurnError {
 }
 
 impl Session {
-    pub async fn open(executor: &Executor, workspace: &Path) -> ProtocolResult<Self> {
+    pub async fn open(
+        executor: &Executor,
+        workspace: &Path,
+        choice: Option<&ant3_platform::presets::AgentChoice>,
+    ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
         command
             .args(&executor.args)
@@ -92,13 +96,45 @@ impl Session {
                 .map_err(|_| "acp_auth_failed")?;
         }
         let created = session
-            .request("session/new", json!({"cwd":workspace,"mcpServers":[]}))
+            .request("session/new", json!({"cwd":workspace,"mcpServers":choice.map_or(&[][..], |choice| choice.mcp_servers.as_slice())}))
             .await?;
         session.id = created["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 1024)
             .ok_or("acp_invalid_session_id")?
             .into();
+        if let Some(model) = choice.and_then(|choice| choice.model.as_deref()) {
+            if let Some(option) = created["configOptions"]
+                .as_array()
+                .and_then(|options| options.iter().find(|option| option["category"] == "model"))
+            {
+                if option["currentValue"] != model {
+                    session
+                        .request(
+                            "session/set_config_option",
+                            json!({
+                                "sessionId":session.id,"configId":option["id"],"value":model
+                            }),
+                        )
+                        .await
+                        .map_err(|_| "acp_model_not_available")?;
+                }
+            } else if created["models"].is_object() {
+                if created["models"]["currentModelId"] != model {
+                    session
+                        .request(
+                            "session/set_model",
+                            json!({
+                                "sessionId":session.id,"modelId":model
+                            }),
+                        )
+                        .await
+                        .map_err(|_| "acp_model_not_available")?;
+                }
+            } else {
+                return Err("acp_model_selection_unsupported");
+            }
+        }
         Ok(session)
     }
 

@@ -1,4 +1,8 @@
 //! Immutable single-parent publication, capability locks and instance parameters.
+mod config;
+pub use config::{AgentChoice, Configuration, ModelChoice};
+pub(crate) use config::instantiate_configured;
+
 use crate::{
     domain::*,
     store::{Store, event},
@@ -322,6 +326,7 @@ impl Store {
                 "DELETE FROM presets WHERE name=? AND version=?",
                 params![name, version],
             )?;
+            config::remove(tx, name, version)?;
             Ok(json!({"deleted":true,"name":name,"version":version}))
         })
     }

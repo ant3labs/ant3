@@ -108,6 +108,10 @@ pub fn router(app: App) -> Router {
         .route("/api/board/traces", get(board_traces))
         .route("/api/presets/experience", get(preset_experience))
         .route("/api/swarm/pool", get(swarm_pool))
+        .route(
+            "/api/v1/presets/{name}/{version}/configuration",
+            axum::routing::put(preset_configuration),
+        )
         .route("/api/v1/board", get(board_list))
         .route("/api/v1/board/tasks", post(board_create))
         .route("/api/v1/board/tasks/{id}", get(board_show))

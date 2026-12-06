@@ -3,7 +3,7 @@ mod transport;
 
 use crate::Mutex;
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
-use ant3_platform::store::Store;
+use ant3_platform::{presets::AgentChoice, store::Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -67,11 +67,16 @@ impl AcpExecutors {
     }
 
     pub(super) fn capability(&self) -> Option<ToolSpec> {
-        (!self.0.is_empty()).then(|| self.tool_spec())
+        (!self.0.is_empty()).then(|| self.tool_spec(None))
     }
 
-    fn tool_spec(&self) -> ToolSpec {
-        let executors: Vec<_> = self.0.keys().map(String::as_str).collect();
+    fn tool_spec(&self, choice: Option<&AgentChoice>) -> ToolSpec {
+        let executors: Vec<_> = self
+            .0
+            .keys()
+            .filter(|id| choice.is_none_or(|c| c.executor == **id))
+            .map(String::as_str)
+            .collect();
         ToolSpec {
             name: "external.acp".into(),
             description: format!(
@@ -94,15 +99,64 @@ impl AcpExecutors {
         }
     }
 
-    pub(super) fn tool(&self, store: Store, workspace: PathBuf) -> Option<Arc<dyn Tool>> {
-        (!self.0.is_empty()).then(|| {
-            Arc::new(AcpTool {
-                executors: self.clone(),
-                store,
-                workspace,
-                sessions: Mutex::default(),
-            }) as Arc<dyn Tool>
+    pub(super) fn tool(
+        &self,
+        store: Store,
+        workspace: PathBuf,
+        choice: Option<AgentChoice>,
+    ) -> Option<Arc<dyn Tool>> {
+        self.executor_tool(store, workspace, choice)
+            .map(|tool| Arc::new(tool) as Arc<dyn Tool>)
+    }
+
+    fn executor_tool(
+        &self,
+        store: Store,
+        workspace: PathBuf,
+        choice: Option<AgentChoice>,
+    ) -> Option<AcpTool> {
+        (!self.0.is_empty()
+            && choice
+                .as_ref()
+                .is_none_or(|c| self.0.contains_key(&c.executor)))
+        .then(|| AcpTool {
+            executors: self.clone(),
+            store,
+            workspace,
+            sessions: Mutex::default(),
+            choice,
         })
+    }
+    pub(super) fn contains(&self, executor: &str) -> bool {
+        self.0.contains_key(executor)
+    }
+
+    pub(super) async fn run_selected(
+        &self,
+        store: Store,
+        workspace: PathBuf,
+        choice: AgentChoice,
+        run: &str,
+        prompt: String,
+        cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        let executor = choice.executor.clone();
+        let tool = self
+            .executor_tool(store, workspace, Some(choice))
+            .ok_or_else(|| Error::new("acp_executor_not_registered"))?;
+        tool.execute(
+            &Context {
+                run_id: run.into(),
+                event_id: run.into(),
+                source: "platform".into(),
+                task: "agent".into(),
+                original_text: String::new(),
+                metadata: Value::Null,
+            },
+            json!({"executor":executor,"prompt":prompt}),
+            cancel,
+        )
+        .await
     }
 }
 
@@ -119,6 +173,7 @@ struct AcpTool {
     store: Store,
     workspace: PathBuf,
     sessions: Mutex<HashMap<String, (String, Session)>>,
+    choice: Option<AgentChoice>,
 }
 
 #[derive(Deserialize)]
@@ -132,7 +187,7 @@ struct Prompt {
 #[async_trait::async_trait]
 impl Tool for AcpTool {
     fn spec(&self) -> ToolSpec {
-        self.executors.tool_spec()
+        self.executors.tool_spec(self.choice.as_ref())
     }
 
     async fn execute(
@@ -145,6 +200,13 @@ impl Tool for AcpTool {
             serde_json::from_value(args).map_err(|_| Error::new("invalid_acp_input"))?;
         if input.prompt.trim().is_empty() || input.prompt.len() > MAX_PROMPT {
             return Err(Error::new("invalid_acp_prompt"));
+        }
+        if self
+            .choice
+            .as_ref()
+            .is_some_and(|choice| choice.executor != input.executor)
+        {
+            return Err(Error::new("acp_executor_not_allowed"));
         }
         let executor = self
             .executors
@@ -180,7 +242,7 @@ impl Tool for AcpTool {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let setup = Session::open(executor, &workspace);
+            let setup = Session::open(executor, &workspace, self.choice.as_ref());
             let session = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(Error::new("cancelled")),

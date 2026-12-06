@@ -455,7 +455,7 @@ impl Store {
             let current = crate::fleets::quota_used(tx)?;
             if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
             let template: String = tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![input.preset_name,input.preset_version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
-            let snapshot=crate::presets::instantiate(serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
+            let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
             let fleet = id("fleet");
             let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
             tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,'finite',?,'active',1,?,?)",params![fleet,input.preset_name,input.preset_version,snapshot,input.count,ttl_seconds,now()])?;
@@ -699,7 +699,7 @@ impl Store {
         let connection = self.lock()?;
         let sql = match table {
             "presets" => {
-                "SELECT json_object('name',name,'version',version,'definition',json(body),'created_at',created_at) FROM presets ORDER BY created_at DESC LIMIT 200"
+                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets ORDER BY CASE WHEN (name='default-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT 200"
             }
             "plugins" => {
                 "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT 200"

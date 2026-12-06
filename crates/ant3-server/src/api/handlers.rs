@@ -3,6 +3,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":ant3_platform::organization::packages(),"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":100,"collection_limit":200,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    value["model_services"] = json!(app.store.model_services()?);
     value["saved_providers"] = json!(app.store.saved_providers()?);
     value["board"] = board_value(&app)?;
     value["local_codex"] = json!(value["board"]["router"]["mode"] == "local-codex");
@@ -239,6 +240,14 @@ pub(super) async fn cancel(
     }
     Ok(Json(result))
 }
+pub(super) async fn preset_configuration(
+    State(app): State<App>,
+    Path((name, version)): Path<(String, String)>,
+    Json(input): Json<ant3_platform::presets::Configuration>,
+) -> PResult<Json<ant3_platform::presets::Configuration>> {
+    Ok(Json(app.store.update_preset_configuration(&name, &version, input)?))
+}
+
 pub(super) async fn preset_delete(
     State(app): State<App>,
     Path((name, version)): Path<(String, String)>,

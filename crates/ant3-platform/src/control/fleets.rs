@@ -343,7 +343,7 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
         )
         .optional()?
         .ok_or_else(|| fault(404, "preset_not_found"))?;
-    let snapshot = crate::presets::instantiate(serde_json::from_str(&template)?, &plan.parameters)?
+    let snapshot = crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &plan.parameters)?
         .to_string();
     let fleet = id("fleet");
     tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'provisioning',1,?,?)",params![fleet,plan.preset_name,plan.preset_version,snapshot,plan.mode,plan.count,plan.ttl_seconds,now()])?;

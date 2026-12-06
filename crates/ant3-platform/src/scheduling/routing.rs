@@ -108,8 +108,9 @@ impl Router {
     pub fn catalog(&self, store: &Store, models: &Models, processes: bool) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
         for row in store.list("presets")? {
-            let Ok(snapshot) =
-                crate::presets::instantiate(row["definition"].clone(), &Default::default())
+            let Ok(snapshot) = store.transaction(|tx|
+                crate::presets::instantiate_configured(tx, row["definition"].clone(), &Default::default())
+            )
             else {
                 continue;
             };
@@ -119,19 +120,21 @@ impl Router {
             if kind == Some(AntKind::Soldier) || identity == AntKind::LEGACY_DEFAULT {
                 continue;
             }
-            if self.local_codex {
-                if kind != Some(AntKind::Worker) {
-                    continue;
-                }
-            } else if preset.protocol == Protocol::Demo {
-                if self.model.is_some() || !cfg!(feature = "test-support") {
-                    continue;
-                }
-            } else if self.model.is_none() || models.worker_provider(&preset).is_err() {
+            let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
+            let agent = configuration.agent.as_ref().is_some_and(|agent| {
+                self.shared_tool.as_ref().and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
+                    .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
+            });
+            let local = self.local_codex && kind == Some(AntKind::Worker) && configuration.model.is_none();
+            let demo = preset.protocol == Protocol::Demo && cfg!(feature = "test-support") && self.model.is_none();
+            let has_model = configuration.model_provider(store, models, &preset).is_ok();
+            if (configuration.agent_only && !agent)
+                || (!configuration.agent_only && !(has_model || local || demo))
+            {
                 continue;
             }
             let queen = kind == Some(AntKind::Queen);
-            let bindings = if queen { Vec::new() } else { crate::presets::bindings(&snapshot) };
+            let bindings = if queen && configuration.plugins.is_none() { Vec::new() } else { crate::presets::bindings(&snapshot) };
             // Only board-compatible organization packages can run in a board session.
             if bindings
                 .iter()
@@ -159,15 +162,15 @@ impl Router {
             capabilities.extend(ordinary_tools.into_iter().filter(|tool| {
                 !queen || tool["name"].as_str().is_some_and(AntKind::queen_tool)
             }));
-            if self.local_codex {
+            if local {
                 capabilities.push(json!({"name":"external.codex","description":"Execute the claimed task using signed-in local Codex."}));
             }
             if store.workspace_root().is_ok() {
-                if let Some(tool) = &self.shared_tool && !queen {
+                if let Some(tool) = &self.shared_tool && (agent || (snapshot.get("configuration").is_none() && !queen)) {
                     capabilities.push(json!({"name":tool.name,"description":tool.description}));
                 }
                 for (name, description) in [("read","Read workspace files"),("write","Write workspace files"),("edit","Edit workspace files"),("bash","Execute local shell commands and installed CLI clients")]
-                    .into_iter().filter(|(name, _)| !queen || AntKind::queen_tool(name))
+                    .into_iter().filter(|(name, _)| !configuration.agent_only && configuration.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == name)) && (!queen || AntKind::queen_tool(name)))
                 {
                     capabilities.push(json!({"name":name,"description":description}));
                 }
@@ -182,7 +185,7 @@ impl Router {
             result.push(
                 json!({"preset_name":preset.name,"preset_version":preset.version,
                 "purpose":preset.purpose,"objective":preset.objective,"instructions":preset.instructions,"protocol":preset.protocol,
-                "ant_kind":kind,"capabilities":capabilities}),
+                "ant_kind":kind,"agent_only":configuration.agent_only,"capabilities":capabilities}),
             );
         }
         result.sort_by_key(|p| format!("{}@{}", p["preset_name"], p["preset_version"]));
@@ -208,15 +211,19 @@ impl Router {
             }
             return Err(fault(409, "board_no_eligible_preset"));
         }
-        if self.local_codex {
-            if !task["verification"].is_null() {
+        let ordinary = catalog.iter().find(|entry| entry["ant_kind"] == "worker");
+        let direct = task["collaboration"] == false;
+        let fallback = self.model.is_none() && (self.local_codex || !cfg!(feature = "test-support"));
+        if direct || fallback {
+            if fallback && !task["verification"].is_null() && self.local_codex {
                 return Err(fault(409, "board_no_suitable_preset"));
             }
-            let (name, version) = AntKind::Worker.preset();
+            let entry = ordinary.or_else(|| (!direct).then(|| catalog.first()).flatten())
+                .ok_or_else(|| fault(409, "board_no_eligible_preset"))?;
             return Ok(Selection {
-                preset_name: name.into(),
-                preset_version: version.into(),
-                reason: "Use the signed-in local Codex for the Worker preset.".into(),
+                preset_name: entry["preset_name"].as_str().unwrap().into(),
+                preset_version: entry["preset_version"].as_str().unwrap().into(),
+                reason: if direct { "Single-ant task".into() } else { "Available executor".into() },
                 evidence: Value::Null,
             });
         }
@@ -252,14 +259,10 @@ impl Router {
         processes: bool,
         cancel: CancellationToken,
     ) -> PResult<()> {
-        if store.settings_config()?.self_select.enabled {
-            // Self-selection mode: peers claim work themselves; the central
-            // classifier stands down entirely.
-            return Ok(());
-        }
+        let self_select = store.settings_config()?.self_select.enabled;
         let catalog = self.catalog(store, models, processes)?;
         let mut decisions = tokio::task::JoinSet::new();
-        for mut task in store.board_pending()? {
+        for mut task in store.routing_pending(!self_select)? {
             if decisions.len() >= 4 || cancel.is_cancelled() {
                 break;
             }
@@ -267,45 +270,47 @@ impl Router {
             if !store.begin_board_route(id, &self.describe())? {
                 continue;
             }
-            let mut context = Vec::new();
-            let mut parent = task["parent_id"].as_str().map(str::to_owned);
-            while let Some(id) = parent {
-                let ancestor = store.board_task(&id)?;
-                context.push(json!({"title":ancestor["title"],"instructions":ancestor["instructions"],"acceptance":ancestor["acceptance"]}));
-                parent = ancestor["parent_id"].as_str().map(str::to_owned);
-                if context.len() >= crate::limits::BOARD_SPLIT_DEPTH {
-                    break;
+            if task["collaboration"] == true {
+                let mut context = Vec::new();
+                let mut parent = task["parent_id"].as_str().map(str::to_owned);
+                while let Some(id) = parent {
+                    let ancestor = store.board_task(&id)?;
+                    context.push(json!({"title":ancestor["title"],"instructions":ancestor["instructions"],"acceptance":ancestor["acceptance"]}));
+                    parent = ancestor["parent_id"].as_str().map(str::to_owned);
+                    if context.len() >= crate::limits::BOARD_SPLIT_DEPTH {
+                        break;
+                    }
                 }
+                task["routing_context"] = json!(context);
+                // Pheromone evidence: the strongest trails on this root, so the
+                // selector can prefer Presets aligned with proven paths. Trails
+                // are untrusted data and never grant authority. Each trail carries
+                // its crowding-diluted stimulus (workers already on this root).
+                let root_id = task["root_id"].as_str().unwrap();
+                let crowd: usize = store.transaction(|tx| {
+                    Ok(tx.query_row(
+                        "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
+                        [root_id],
+                        |r| r.get(0),
+                    )?)
+                })?;
+                let trails = store.board_traces(root_id)?["traces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .take(8)
+                    .map(|trail| {
+                        let mut t = trail.clone();
+                        t["stimulus"] = json!(crate::division::stimulus(
+                            trail["strength"].as_f64().unwrap_or(0.0),
+                            crowd,
+                        ));
+                        t
+                    })
+                    .collect::<Vec<_>>();
+                task["trails"] = json!(trails);
+                task["crowd"] = json!(crowd);
             }
-            task["routing_context"] = json!(context);
-            // Pheromone evidence: the strongest trails on this root, so the
-            // selector can prefer Presets aligned with proven paths. Trails
-            // are untrusted data and never grant authority. Each trail carries
-            // its crowding-diluted stimulus (workers already on this root).
-            let root_id = task["root_id"].as_str().unwrap();
-            let crowd: usize = store.transaction(|tx| {
-                Ok(tx.query_row(
-                    "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
-                    [root_id],
-                    |r| r.get(0),
-                )?)
-            })?;
-            let trails = store.board_traces(root_id)?["traces"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .take(8)
-                .map(|trail| {
-                    let mut t = trail.clone();
-                    t["stimulus"] = json!(crate::division::stimulus(
-                        trail["strength"].as_f64().unwrap_or(0.0),
-                        crowd,
-                    ));
-                    t
-                })
-                .collect::<Vec<_>>();
-            task["trails"] = json!(trails);
-            task["crowd"] = json!(crowd);
             let router = self.clone();
             let store = store.clone();
             let catalog = catalog.clone();

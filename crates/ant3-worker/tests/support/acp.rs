@@ -44,10 +44,10 @@ async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
     let store = Store::memory().unwrap();
     let config = executors();
     let first_run = config
-        .tool(store.clone(), workspace.0.join("first"))
+        .tool(store.clone(), workspace.0.join("first"), None)
         .unwrap();
     let second_run = config
-        .tool(store.clone(), workspace.0.join("second"))
+        .tool(store.clone(), workspace.0.join("second"), None)
         .unwrap();
     let cancel = CancellationToken::new();
     let context = context();
@@ -123,7 +123,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
     std::fs::create_dir(&workspace.0).unwrap();
     let config = executors();
     let executor = &config.0["first"];
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap())
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None)
         .await
         .unwrap();
     let cancel = CancellationToken::new();
@@ -135,7 +135,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
         .await;
     assert!(matches!(outcome, Err(transport::TurnError::Cancelled)));
 
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap())
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None)
         .await
         .unwrap();
     let outcome = session
@@ -150,4 +150,104 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
         outcome,
         Err(transport::TurnError::Unknown("acp_disconnected"))
     ));
+}
+
+#[tokio::test]
+async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
+    use crate::Models;
+    use ant3_platform::{
+        board::PublishInput,
+        domain::{AntKind, Protocol},
+        routing::Router,
+    };
+
+    let workspace = Workspace::new();
+    let store = Store::memory().unwrap();
+    store.set_workspace_root(&workspace.0).unwrap();
+    store
+        .seed_builtin_presets(&Protocol::OpenaiCompatible)
+        .unwrap();
+    let (name, version) = AntKind::Worker.preset();
+    store
+        .update_preset_configuration(
+            name,
+            version,
+            ant3_platform::presets::Configuration {
+                instructions: Some("Single-ant fixture instructions".into()),
+                agent_only: true,
+                agent: Some(AgentChoice {
+                    executor: "first".into(),
+                    model: None,
+                    mcp_servers: vec![],
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(store.settings().unwrap()["collaboration"], true);
+    store
+        .update_settings(json!({"collaboration":false}))
+        .unwrap();
+    let task = store
+        .publish_board_task(
+            &PublishInput {
+                title: "Solo task".into(),
+                instructions: "Complete the fixture".into(),
+                acceptance: "Return the fixture result".into(),
+                verification: None,
+                energy_budget: None,
+            },
+            "solo-task",
+        )
+        .unwrap();
+    let task_id = task["id"].as_str().unwrap();
+    assert_eq!(task["collaboration"], false);
+    store
+        .update_settings(json!({"collaboration":true}))
+        .unwrap();
+
+    let acp = executors();
+    let models = Models::default();
+    let router = Router::from_env(&models)
+        .unwrap()
+        .with_shared_tool(acp.capability());
+    router
+        .route_pending(&store, &models, false, CancellationToken::new())
+        .await
+        .unwrap();
+    let work = store.claim().unwrap().unwrap();
+    let run = work["id"].as_str().unwrap();
+    let agent = work["instance_id"].as_str().unwrap();
+    let report = crate::runner::execute(
+        &store,
+        &models,
+        &work,
+        CancellationToken::new(),
+        &ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+        &acp,
+    )
+    .await
+    .unwrap();
+    let output = report["output"].as_str().unwrap();
+    assert!(output.starts_with("first: Single-ant fixture instructions"));
+    assert!(output.contains("Complete the fixture"));
+    assert!(!output.contains("platform.board"));
+    store.finish(run, agent, "completed", report).unwrap();
+    store.reconcile_board_with_soldier(true).unwrap();
+    let board = store.board_snapshot().unwrap();
+    assert_eq!(board["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(board["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(board["tasks"][0]["state"], "completed");
+    assert!(
+        store.board_audits(task_id).unwrap()["audits"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store.board_traces(task_id).unwrap()["traces"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }

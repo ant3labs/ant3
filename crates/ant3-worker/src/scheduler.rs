@@ -17,7 +17,15 @@ pub async fn worker_loop_with_plugins(
     shutdown: CancellationToken,
     plugins: ant3_plugins::ProcessHost,
 ) {
-    worker_loop_with_acp(store, models, cancellations, shutdown, plugins, AcpExecutors::default()).await;
+    worker_loop_with_acp(
+        store,
+        models,
+        cancellations,
+        shutdown,
+        plugins,
+        AcpExecutors::default(),
+    )
+    .await;
 }
 
 pub async fn worker_loop_with_acp(
@@ -46,7 +54,16 @@ pub async fn worker_loop_with_router(
     plugins: ant3_plugins::ProcessHost,
     router: ant3_platform::routing::Router,
 ) {
-    run_workers(store, models, cancellations, shutdown, plugins, router, AcpExecutors::default()).await;
+    run_workers(
+        store,
+        models,
+        cancellations,
+        shutdown,
+        plugins,
+        router,
+        AcpExecutors::default(),
+    )
+    .await;
 }
 
 async fn run_workers(
@@ -74,7 +91,10 @@ async fn run_workers(
             let (current, active_models) = route_store.configured_models(&route_models);
             if current != revision {
                 match ant3_platform::routing::Router::from_env(&active_models) {
-                    Ok(updated) => {router = updated.with_shared_tool(shared_tool.clone()); revision = current;}
+                    Ok(updated) => {
+                        router = updated.with_shared_tool(shared_tool.clone());
+                        revision = current;
+                    }
                     Err(error) => eprintln!("Router configuration: {error}"),
                 }
             }
@@ -106,7 +126,9 @@ async fn run_workers(
             eprintln!("Message reconciliation failed: {error}");
         }
         let (_, active_models) = store.configured_models(&models);
-        if let Err(error) = store.reconcile_board_with_soldier(active_models.default_provider().is_some()) {
+        if let Err(error) =
+            store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp))
+        {
             eprintln!("Task board reconciliation failed: {error}");
         }
         if tasks.len() < ant3_platform::limits::WORKERS {
@@ -166,7 +188,25 @@ async fn run_workers(
         }
     }
     let (_, active_models) = store.configured_models(&models);
-    if let Err(error) = store.reconcile_board_with_soldier(active_models.default_provider().is_some()) {
+    if let Err(error) =
+        store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp))
+    {
         eprintln!("Task board settlement failed: {error}");
     }
+}
+
+fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool {
+    let (name, version) = AntKind::Soldier.preset();
+    let Ok(configuration) = store.preset_configuration(name, version) else {
+        return false;
+    };
+    if configuration.agent_only {
+        return configuration
+            .agent
+            .is_some_and(|agent| acp.contains(&agent.executor));
+    }
+    configuration.model.as_ref().map_or_else(
+        || models.default_provider().is_some(),
+        |choice| store.preset_model(choice).is_ok(),
+    )
 }

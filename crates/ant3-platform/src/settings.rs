@@ -19,12 +19,24 @@ use serde_json::{Value, json};
 /// pool for long experiments; the ledger itself stays i64.
 pub const MAX_COLONY_BUDGET: i64 = 1_073_741_824;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub collaboration: bool,
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
     pub energy: EnergySettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            collaboration: true,
+            traces: TraceSettings::default(),
+            self_select: SelfSelectSettings::default(),
+            energy: EnergySettings::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,6 +122,7 @@ impl Settings {
             .collect::<Result<Vec<_>, _>>()?;
         for (key, body) in rows {
             match key.as_str() {
+                "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
                 "traces" => settings.traces = serde_json::from_str(&body)?,
                 "self_select" => settings.self_select = serde_json::from_str(&body)?,
                 "energy" => settings.energy = serde_json::from_str(&body)?,
@@ -122,6 +135,7 @@ impl Settings {
     pub(crate) fn save(tx: &Transaction<'_>, settings: &Self) -> PResult<()> {
         settings.validate()?;
         for (key, section) in [
+            ("collaboration", json!(settings.collaboration)),
             ("traces", serde_json::to_value(&settings.traces)?),
             ("self_select", serde_json::to_value(&settings.self_select)?),
             ("energy", serde_json::to_value(&settings.energy)?),
@@ -169,6 +183,7 @@ impl Settings {
     }
     pub fn to_json(&self) -> Value {
         json!({
+            "collaboration": self.collaboration,
             "traces": self.traces,
             "self_select": self.self_select,
             "energy": self.energy,

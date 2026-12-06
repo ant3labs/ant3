@@ -11,7 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 34;
+pub const SCHEMA_VERSION: i64 = 35;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -45,6 +45,18 @@ impl Database {
             )?;
             if !has {
                 connection.execute_batch("ALTER TABLE board_tasks ADD COLUMN verification TEXT;")?;
+            }
+        }
+        if version < 35 {
+            let has_collaboration: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_tasks') WHERE name='collaboration')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_collaboration {
+                connection.execute_batch(
+                    "ALTER TABLE board_tasks ADD COLUMN collaboration INTEGER NOT NULL DEFAULT 1;",
+                )?;
             }
         }
         if version < 4 {
