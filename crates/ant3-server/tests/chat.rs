@@ -305,3 +305,79 @@ async fn active_stream_survives_sixty_seconds_and_has_room_for_a_long_result() {
     assert_eq!(live.text_so_far(), reply.text);
     server.abort();
 }
+
+#[tokio::test]
+async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cursor() {
+    use axum::{body::{Body, to_bytes}, http::Request};
+
+    let (store, task, _) = fixture();
+    let token = "a".repeat(64);
+    let app = router(App {
+        store: store.clone(),
+        token: token.clone(),
+        cancellations: Default::default(),
+        models: Models::default(),
+        plugins: ant3_plugins::ProcessHost::disabled(store.clone()),
+    });
+    let get = |path: String| {
+        let app = app.clone();
+        let token = token.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("Host", "127.0.0.1:3000")
+                        .header("Authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(
+                &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+            )
+            .unwrap()
+        }
+    };
+
+    let initial = get("/api/v1/board?mobile_sync=true".into()).await;
+    let version = initial["board_version"].as_str().unwrap();
+    let cursor = initial["conversation"]["newest_seq"].as_i64().unwrap();
+    assert_eq!(initial["board"]["tasks"][0]["id"], task["id"]);
+
+    let mut sequences = Vec::new();
+    for index in 0..105 {
+        let entry = store
+            .post_channel_message(&format!("mobile-{index}"), "新消息", None)
+            .unwrap();
+        sequences.push(entry["seq"].as_i64().unwrap());
+    }
+
+    let sync_path = |cursor: i64| {
+        format!("/api/v1/board?mobile_sync=true&board_version={version}&after={cursor}")
+    };
+    let first = get(sync_path(cursor)).await;
+    assert!(first["board"].is_null());
+    assert_eq!(first["conversation"]["incremental"], true);
+    assert_eq!(first["conversation"]["has_more"], true);
+    assert_eq!(first["conversation"]["oldest_seq"], sequences[0]);
+    assert_eq!(first["conversation"]["newest_seq"], sequences[99]);
+
+    let second = get(sync_path(sequences[99])).await;
+    assert_eq!(second["conversation"]["has_more"], false);
+    assert_eq!(second["conversation"]["oldest_seq"], sequences[100]);
+    assert_eq!(second["conversation"]["newest_seq"], sequences[104]);
+
+    let empty = get(sync_path(sequences[104])).await;
+    assert_eq!(empty["conversation"]["messages"], json!([]));
+
+    let reset = get(sync_path(i64::MAX)).await;
+    assert_eq!(reset["conversation"]["incremental"], false);
+    assert_eq!(reset["conversation"]["newest_seq"], sequences[104]);
+
+    let history = get(format!("/api/chat/history?root_id={}&after=0", id(&task))).await;
+    assert_eq!(history["incremental"], true);
+    assert!(!history["events"].as_array().unwrap().is_empty());
+}

@@ -13,11 +13,16 @@ pub(super) async fn history(
     State(app): State<App>,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.chat_events(
-        q.root_id.as_deref(),
-        None,
-        q.before,
-    )?))
+    let after = q.after.filter(|cursor| *cursor >= 0 && q.before.is_none());
+    let mut page = app.store.chat_events(q.root_id.as_deref(), after, q.before)?;
+    if let Some(after) = after {
+        let incremental = page["cursor"].as_i64().is_some_and(|cursor| cursor >= after);
+        if !incremental {
+            page = app.store.chat_events(q.root_id.as_deref(), None, None)?;
+        }
+        page["incremental"] = json!(incremental);
+    }
+    Ok(Json(page))
 }
 pub(super) async fn stream(
     State(app): State<App>,

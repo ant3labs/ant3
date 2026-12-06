@@ -77,17 +77,29 @@ impl Store {
     }
 
     pub fn channel_conversation(&self, before: Option<i64>) -> PResult<Value> {
+        self.channel_conversation_page(before, None)
+    }
+
+    pub fn channel_conversation_page(&self, before: Option<i64>, after: Option<i64>) -> PResult<Value> {
         self.transaction(|tx| {
-            let mut query = tx.prepare(
+            let after = if let Some(cursor) = after {
+                let latest: i64 =
+                    tx.query_row("SELECT coalesce(max(seq),0) FROM events", [], |r| r.get(0))?;
+                (0..=latest).contains(&cursor).then_some(cursor)
+            } else {
+                None
+            };
+            let direction = if after.is_some() { "ASC" } else { "DESC" };
+            let mut query = tx.prepare(&format!(
                 "SELECT e.seq,e.at,e.body,e.subject,e.kind FROM events e
-                 WHERE e.seq<? AND (e.kind='chat.message' OR (
+                 WHERE e.seq<?1 AND e.seq>?2 AND (e.kind='chat.message' OR (
                      e.kind='board.task_published' AND EXISTS(
                          SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL
                      )
                  ))
-                 ORDER BY e.seq DESC LIMIT 101",
-            )?;
-            let mut rows = query.query([before.unwrap_or(i64::MAX)])?;
+                 ORDER BY e.seq {direction} LIMIT 101"
+            ))?;
+            let mut rows = query.query(params![before.unwrap_or(i64::MAX), after.unwrap_or(0)])?;
             let mut messages = Vec::new();
             let mut tasks = Vec::new();
             let mut newest = None;
@@ -110,9 +122,14 @@ impl Store {
                 }
                 count += 1;
             }
+            if after.is_some() {
+                std::mem::swap(&mut newest, &mut oldest);
+                messages.reverse();
+                tasks.reverse();
+            }
             Ok(json!({
                 "messages": messages, "tasks": tasks, "has_more": has_more,
-                "newest_seq": newest, "oldest_seq": oldest
+                "newest_seq": newest, "oldest_seq": oldest, "incremental": after.is_some()
             }))
         })
     }
