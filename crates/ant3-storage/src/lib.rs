@@ -11,7 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 33;
+pub const SCHEMA_VERSION: i64 = 34;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
