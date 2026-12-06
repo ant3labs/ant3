@@ -73,7 +73,8 @@ pub(crate) fn record_review(
             review_split_count=(SELECT count(*) FROM board_tasks WHERE parent_id=?1),
             review_author_kind=?5,review_created_at=?6,
             review_order=(SELECT coalesce(max(review_order),0)+1 FROM runs WHERE review_order IS NOT NULL)
-         WHERE id=?7 AND review_task_id IS NULL",
+         WHERE id=?7 AND (review_task_id IS NULL
+            OR (review_task_id=?1 AND ?5='operator' AND review_decision<>?2))",
         params![task, decision, feedback, result.to_string(), author, now(), run],
     )?;
     if changed != 1 {
@@ -408,21 +409,46 @@ impl Store {
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
             let t = task(tx, id)?;
             if !t["parent_id"].is_null() {return Err(fault(409, "board_review_root_required"));}
-            if t["state"] != "completed" || t["run_id"] != input.run_id {return Err(fault(409, "board_review_result_changed"));}
-            if t["reviews"].as_array().unwrap().iter().any(|r| r["run_id"] == input.run_id) {return Err(fault(409, "board_result_already_reviewed"));}
-            let decision = if input.decision == ReviewDecision::Accepted {"accepted"} else {"changes_requested"};
-            record_review(tx, id, &input.run_id, decision, &input.feedback, &t["result"], "operator")?;
-            if input.decision == ReviewDecision::Accepted {
-                crate::traces::deposit(tx,t["root_id"].as_str().unwrap(),id,crate::domain::traces::RESULT_TRACE_KIND,crate::domain::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
-            }
-            if input.decision == ReviewDecision::ChangesRequested {
-                let exhausted=rework_round(tx,id)?;
-                if exhausted {
-                    return Err(fault(409,"rework_chain_exhausted"));
+            let accepting = input.decision == ReviewDecision::Accepted;
+            let withdrawing_rejection = accepting && t["review_state"] == "changes_requested"
+                && t["previous_run_id"] == input.run_id && t["state"] == "pending"
+                && t["route_state"] == "unassigned";
+            let current_result = t["state"] == "completed" && t["run_id"] == input.run_id;
+            let result = if withdrawing_rejection {
+                &t["previous_result"]
+            } else if current_result {
+                &t["result"]
+            } else {
+                return Err(fault(409, "board_review_result_changed"));
+            };
+            let decision = if accepting { "accepted" } else { "changes_requested" };
+            record_review(tx, id, &input.run_id, decision, &input.feedback, result, "operator")?;
+            if accepting {
+                // The Event history retains the original deposit if an operator changes their
+                // mind twice. Credit each result once, even across decision changes.
+                let credited: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM events WHERE kind='board.trace_deposited'
+                     AND ledger_run_id=? AND json_extract(body,'$.reason')='accepted')",
+                    [&input.run_id],
+                    |row| row.get(0),
+                )?;
+                if !credited {
+                    crate::traces::deposit(tx,id,id,crate::domain::traces::RESULT_TRACE_KIND,crate::domain::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
+                }
+                if withdrawing_rejection {
+                    tx.execute(
+                        "UPDATE board_tasks SET state='completed',route_state='provisioned',run_id=?1,result=?2,
+                             (instance_id,finished_at)=(SELECT instance_id,finished_at FROM runs WHERE id=?1)
+                         WHERE id=?3",
+                        params![input.run_id, result.to_string(), id],
+                    )?;
+                }
+                tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [id])?;
+            } else {
+                if rework_round(tx, id)? {
+                    return Err(fault(409, "rework_chain_exhausted"));
                 }
                 tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?", [id])?;
-            } else {
-                tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [id])?;
             }
             event(tx, "board.task_reviewed", id, json!({"run_id":input.run_id,"decision":decision,"feedback":input.feedback,"author_kind":"operator"}))?;
             receipt(tx, &command_scope, key, &fingerprint, task(tx, id)?)

@@ -102,6 +102,44 @@ fn human_review_reopens_work_and_binds_approval_to_the_exact_result() {
 }
 
 #[test]
+fn operator_can_change_a_review_until_rework_is_routed() {
+    use ant3_platform::board::{ReviewDecision, ReviewInput};
+    let (s, task) = fixture();
+    let run = provision(&s, &task);
+    s.claim_board_task(id(&run), id(&task)).unwrap();
+    finish(&s, &run, "completed");
+    let accept = ReviewInput {
+        run_id: id(&run).into(),
+        decision: ReviewDecision::Accepted,
+        feedback: String::new(),
+    };
+    let reject = ReviewInput {
+        decision: ReviewDecision::ChangesRequested,
+        feedback: "Check the evidence again".into(),
+        ..accept.clone()
+    };
+    let accepted = s.review_board_task(id(&task), &accept, "accept").unwrap();
+    let rejected = s.review_board_task(id(&task), &reject, "reject").unwrap();
+    assert_eq!(rejected["review_state"], "changes_requested");
+    assert_eq!(rejected["previous_run_id"], run["id"]);
+    let restored = s.review_board_task(id(&task), &accept, "restore").unwrap();
+    for field in ["state", "run_id", "instance_id", "result", "review_state"] {
+        assert_eq!(restored[field], accepted[field], "{field}");
+    }
+    assert_eq!(restored["finished_at"], s.run(id(&run)).unwrap()["finished_at"]);
+    assert_eq!(restored["trace"]["deposits"], accepted["trace"]["deposits"]);
+    assert_eq!(s.review_board_task(id(&task), &reject, "reject").unwrap(), rejected);
+    assert_eq!(s.board_task(id(&task)).unwrap()["review_state"], "accepted");
+
+    s.review_board_task(id(&task), &reject, "reject-again").unwrap();
+    let _rework = provision(&s, &task);
+    assert_eq!(
+        s.review_board_task(id(&task), &accept, "too-late").unwrap_err().1,
+        "board_review_result_changed"
+    );
+}
+
+#[test]
 fn review_rework_can_split_again_without_reexecuting_old_children() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let (s, t) = fixture();
