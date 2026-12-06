@@ -48,7 +48,7 @@ impl Tool for LocalTool {
                 &["command"],
             ),
             "read" => (
-                "Read a text file in the instance workspace. Use bash to page longer files.",
+                "Read a text file in the instance workspace.",
                 &["path"],
             ),
             "write" => (

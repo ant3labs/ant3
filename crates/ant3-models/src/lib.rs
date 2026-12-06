@@ -531,7 +531,10 @@ impl Models {
             &preset.protocol
         };
         self.get(protocol).or_else(|error| {
-            if preset.name == "default-ant" && preset.version == "1.0.0" {
+            let identity = (preset.name.as_str(), preset.version.as_str());
+            if ant3_domain::AntKind::from_preset(identity.0, identity.1).is_some()
+                || identity == ant3_domain::AntKind::LEGACY_DEFAULT
+            {
                 self.default_provider().ok_or(error)
             } else {
                 Err(error)

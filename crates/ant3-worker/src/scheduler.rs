@@ -105,7 +105,8 @@ async fn run_workers(
         if let Err(error) = store.reconcile_messages() {
             eprintln!("Message reconciliation failed: {error}");
         }
-        if let Err(error) = store.reconcile_board() {
+        let (_, active_models) = store.configured_models(&models);
+        if let Err(error) = store.reconcile_board_with_soldier(active_models.default_provider().is_some()) {
             eprintln!("Task board reconciliation failed: {error}");
         }
         if tasks.len() < ant3_platform::limits::WORKERS {
@@ -120,7 +121,7 @@ async fn run_workers(
                         .insert(run.clone(), cancel.clone());
                     let store = store.clone();
                     let cancellations = cancellations.clone();
-                    let (_, models) = store.configured_models(&models);
+                    let models = active_models;
                     let plugins = plugins.clone();
                     let acp = acp.clone();
                     tasks.spawn(async move {
@@ -164,7 +165,8 @@ async fn run_workers(
             eprintln!("Worker failed: {error}");
         }
     }
-    if let Err(error) = store.reconcile_board() {
+    let (_, active_models) = store.configured_models(&models);
+    if let Err(error) = store.reconcile_board_with_soldier(active_models.default_provider().is_some()) {
         eprintln!("Task board settlement failed: {error}");
     }
 }

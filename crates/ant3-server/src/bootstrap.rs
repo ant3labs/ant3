@@ -1,5 +1,6 @@
 use crate::api::{App, router};
 use ant3::CancellationToken;
+use ant3_domain::Protocol;
 use ant3_models::Models;
 use ant3_platform::store::Store;
 use ant3_worker as runtime;
@@ -193,25 +194,17 @@ pub async fn start(
     if !runtime::test_model_enabled() {
         models.local_codex = runtime::find_local_codex().await;
     }
-    if !store
-        .list("presets")?
-        .iter()
-        .any(|p| p["name"] == "default-ant" && p["version"] == "1.0.0")
-    {
-        let protocol = if models.responses.is_some() {
-            "openai-responses"
-        } else if models.compatible.is_some() {
-            "openai-compatible"
-        } else if models.anthropic.is_some() {
-            "anthropic"
-        } else {
-            "openai-responses"
-        };
-        store.publish_definition(serde_json::json!({"name":"default-ant","version":"1.0.0","protocol":protocol,
-            "purpose":"默认蚂蚁：认领并完成共享任务板中的工作。",
-            "objective":"按验收条件完成任务，记录可核查的结果。",
-            "instructions":"先读任务板并认领工作。使用本机工具完成任务，按需通过消息与工作区共享证据。"}))?;
-    }
+    let (_, configured_models) = store.configured_models(&models);
+    let protocol = if configured_models.responses.is_some() {
+        Protocol::OpenaiResponses
+    } else if configured_models.compatible.is_some() {
+        Protocol::OpenaiCompatible
+    } else if configured_models.anthropic.is_some() {
+        Protocol::Anthropic
+    } else {
+        Protocol::OpenaiResponses
+    };
+    store.seed_builtin_presets(&protocol)?;
     // Reject incomplete classifier configuration before accepting work.
     ant3_platform::routing::Router::from_env(&models)?;
     let plugins = if allow_process_plugins {
@@ -219,7 +212,7 @@ pub async fn start(
     } else {
         ant3_plugins::ProcessHost::disabled(store.clone())
     };
-    runtime::recover(&store).await?;
+    runtime::recover_with_models(&store, &configured_models).await?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
     store.record(

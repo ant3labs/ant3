@@ -71,7 +71,17 @@ async fn fresh_start_is_empty_with_or_without_a_model() {
         })
         .await
         .expect("service readiness timeout");
-        assert_eq!(snapshot["presets"][0]["name"], "default-ant");
+        let presets = snapshot["presets"].as_array().unwrap();
+        assert_eq!(presets.len(), 3);
+        for (name, version, kind) in [
+            ("default-ant", "2.0.0", "queen"),
+            ("worker-ant", "1.0.0", "worker"),
+            ("soldier-ant", "1.0.0", "soldier"),
+        ] {
+            assert!(presets.iter().any(|p| {
+                p["name"] == name && p["version"] == version && p["definition"]["ant_kind"] == kind
+            }));
+        }
         assert_eq!(snapshot["builtin_plugins"][0]["id"], "external.codex");
         for collection in [ "instances", "runs", "fleets", "plugins"] {
             assert!(

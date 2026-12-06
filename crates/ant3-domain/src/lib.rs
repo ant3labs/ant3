@@ -47,6 +47,50 @@ pub enum Protocol {
     Anthropic,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AntKind {
+    Queen,
+    Worker,
+    Soldier,
+}
+
+impl AntKind {
+    pub const ALL: [Self; 3] = [Self::Queen, Self::Worker, Self::Soldier];
+    pub const LEGACY_DEFAULT: (&str, &str) = ("default-ant", "1.0.0");
+
+    pub const fn preset(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Queen => ("default-ant", "2.0.0"),
+            Self::Worker => ("worker-ant", "1.0.0"),
+            Self::Soldier => ("soldier-ant", "1.0.0"),
+        }
+    }
+
+    pub fn from_preset(name: &str, version: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.preset() == (name, version))
+    }
+
+    pub fn takes_ordinary_work(name: &str, version: &str) -> bool {
+        !matches!(Self::from_preset(name, version), Some(Self::Queen | Self::Soldier))
+            && (name, version) != Self::LEGACY_DEFAULT
+    }
+
+    pub fn queen_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "read"
+                | "write"
+                | "edit"
+                | "platform.board.read"
+                | "platform.board.claim"
+                | "platform.board.result"
+        )
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginRef {

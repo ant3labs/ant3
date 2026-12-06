@@ -234,12 +234,58 @@ pub fn instantiate(mut snapshot: Value, supplied: &Map<String, Value>) -> PResul
 }
 
 impl Store {
+    pub fn seed_builtin_presets(&self, protocol: &Protocol) -> PResult<()> {
+        for kind in AntKind::ALL {
+            let (name, version) = kind.preset();
+            let exists = self.transaction(|tx| {
+                Ok(tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
+                    params![name, version],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })?;
+            if exists {
+                continue;
+            }
+            let (purpose, objective, instructions) = match kind {
+                AntKind::Queen => (
+                    "蚁后（Queen）：蚁群的基础预设。",
+                    "使用实例工作区的基础读写能力完成简单请求。",
+                    "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result.",
+                ),
+                AntKind::Worker => (
+                    "工蚁（Worker）：执行蚁群的常规任务。",
+                    "按验收条件交付任务结果，并保留可供独立验收的证据。",
+                    "Claim your assigned work, use the available tools within its scope, and deliver the result with evidence and any remaining limitations.",
+                ),
+                AntKind::Soldier => (
+                    "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。",
+                    "根据冻结证据核对交付、验收条件和涉及的操作边界。",
+                    "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established.",
+                ),
+            };
+            self.publish(Preset {
+                name: name.into(),
+                version: version.into(),
+                purpose: purpose.into(),
+                objective: objective.into(),
+                instructions: instructions.into(),
+                protocol: protocol.clone(),
+                plugin: None,
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn publish_definition(&self, input: Value) -> PResult<Value> {
         self.publish_checked(input, |_| Ok(()))
     }
     // 版本不可变意味着没有"修改"，删除是唯一的出口。仍在服役（实例、Agent 池、
     // 进行中的任务或待执行的质检计划）的版本拒绝删除；历史快照与经验记录保留。
     pub fn delete_preset(&self, name: &str, version: &str) -> PResult<Value> {
+        if AntKind::from_preset(name, version).is_some() {
+            return Err(fault(409, "builtin_preset"));
+        }
         self.transaction(|tx| {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
@@ -314,6 +360,10 @@ impl Store {
                 if lineage.len()>16 || lineage.iter().any(|p|p["name"]==draft.name&&p["version"]==draft.version) {return Err(fault(400,"preset_inheritance_depth_or_cycle"));}
             }
             snapshot["name"]=draft.name.clone().into();snapshot["version"]=draft.version.clone().into();
+            snapshot.as_object_mut().unwrap().remove("ant_kind");
+            if let Some(kind)=AntKind::from_preset(&draft.name,&draft.version) {
+                snapshot["ant_kind"]=serde_json::to_value(kind)?;
+            }
             for (field,value) in [("purpose",draft.purpose.as_ref()),("objective",draft.objective.as_ref()),("instructions",draft.instructions.as_ref())] {
                 if let Some(value)=value {snapshot[field]=value.clone().into();}
                 if !snapshot[field].is_string() {return Err(fault(400,"preset_field_required"));}

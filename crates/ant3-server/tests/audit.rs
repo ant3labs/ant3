@@ -228,6 +228,37 @@ fn tasks_without_policy_keep_the_human_only_flow() {
 }
 
 #[test]
+fn default_soldier_verdict_preserves_operator_review() {
+    let (s, t) = fixture(None);
+    s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    let (name, version) = AntKind::Soldier.preset();
+    assert_eq!(
+        s.provision_board_task(id(&t), name, version, "ordinary work").unwrap_err().1,
+        "soldier_requires_audit_context"
+    );
+    let work = work(&s, &t);
+    s.claim_board_task(id(&work), id(&t)).unwrap();
+    s.finish(
+        id(&work),
+        work["instance_id"].as_str().unwrap(),
+        "completed",
+        json!({"output":"Evidence."}),
+    ).unwrap();
+    s.reconcile_board_with_soldier(true).unwrap();
+    let soldier = dispatch_audit(&s);
+    assert_ne!(soldier["instance_id"], work["instance_id"]);
+    assert_eq!(soldier["snapshot"]["ant_kind"], "soldier");
+    assert!(soldier["input"].as_str().unwrap().contains("Inspect root"));
+    read_all(&s, id(&soldier));
+    s.submit_board_audit(id(&soldier), &json!({"status":"passed","reason":"criteria met"})).unwrap();
+    finish(&s, &soldier, "Passed.");
+    let task = s.board_task(id(&t)).unwrap();
+    assert_eq!(task["audits"][0]["state"], "passed");
+    assert_eq!(task["review_state"], "pending");
+    assert_eq!(task["run_id"], work["id"]);
+}
+
+#[test]
 fn verdicts_are_immutable_and_evidence_is_scoped() {
     let (s, t) = fixture(Some(policy()));
     let r = work(&s, &t);

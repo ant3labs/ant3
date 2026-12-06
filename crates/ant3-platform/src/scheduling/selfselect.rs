@@ -20,14 +20,17 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
     // Only presets whose model protocol can actually run are eligible; the
     // demo protocol is test-only and handled by the caller's fixture path.
     let mut stmt = tx.prepare(
-        "SELECT p.name,coalesce(e.successes,0),coalesce(e.failures,0) FROM presets p LEFT JOIN preset_experience e ON e.preset_name=p.name AND e.preset_version=p.version ORDER BY p.name,p.version",
+        "SELECT p.name,p.version,coalesce(e.successes,0),coalesce(e.failures,0) FROM presets p LEFT JOIN preset_experience e ON e.preset_name=p.name AND e.preset_version=p.version ORDER BY p.name,p.version",
     )?;
     let rows = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u32>(2)?, r.get::<_, u32>(3)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(rows.into_iter()
+        .filter(|(name, version, _, _)| AntKind::takes_ordinary_work(name, version))
+        .map(|(name, _, successes, failures)| (name, successes, failures))
+        .collect())
 }
 
 /// Maintain the wandering pool toward reproduction targets. Returns the
@@ -176,6 +179,9 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         )?;
         let stim = crate::division::stimulus(strength, crowd);
         for (agent, preset, version) in &idle {
+            if !AntKind::takes_ordinary_work(preset, version) {
+                continue;
+            }
             // Still idle? A previous claim in this sweep may have taken it.
             let state: String = tx.query_row(
                 "SELECT state FROM instances WHERE id=?",

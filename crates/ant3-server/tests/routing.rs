@@ -137,6 +137,33 @@ fn classifier_catalog_includes_injected_board_capabilities_and_preset_constraint
     }
 }
 #[tokio::test]
+async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
+    let (store, models) = setup();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    store.set_workspace_root(std::env::temp_dir().as_path()).unwrap();
+    let router = Router::with_model(Arc::new(Classifier {
+        calls: Default::default(),
+        invalid: false,
+    }));
+    let catalog = router.catalog(&store, &models, false).unwrap();
+    let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
+    let tools = queen["capabilities"].as_array().unwrap();
+    assert_eq!(tools.len(), 6);
+    assert!(tools.iter().all(|tool| AntKind::queen_tool(tool["name"].as_str().unwrap())));
+    assert!(!catalog.iter().any(|p| p["ant_kind"] == "soldier"));
+
+    let models = Models {
+        local_codex: Some("test-codex".into()),
+        ..Default::default()
+    };
+    let router = Router::from_env(&models).unwrap();
+    let task = store.publish_board_task(&input("ordinary work"), "ordinary-work").unwrap();
+    router.route_pending(&store, &models, false, CancellationToken::new()).await.unwrap();
+    let task = store.board_task(task["id"].as_str().unwrap()).unwrap();
+    assert_eq!(task["preset_name"], AntKind::Worker.preset().0);
+}
+
+#[tokio::test]
 async fn classifier_selects_different_presets_but_does_not_claim() {
     let (store, models) = setup();
     let a = store.publish_board_task(&input("write"), "write").unwrap();

@@ -551,6 +551,9 @@ impl Store {
         if !valid_name(name) || !valid_name(version) || reason.len() > 2000 {
             return Err(fault(400, "invalid_board_route"));
         }
+        if AntKind::from_preset(name, version) == Some(AntKind::Soldier) {
+            return Err(fault(403, "soldier_requires_audit_context"));
+        }
         self.board_transaction(|tx| {
             let t=task(tx,task_id)?;
             if t["state"]!="pending"||t["route_state"]!="unassigned" {return Err(fault(409,"board_task_not_routable"));}
@@ -636,6 +639,9 @@ impl Store {
         })
     }
     pub fn reconcile_board(&self) -> PResult<()> {
+        self.reconcile_board_with_soldier(false)
+    }
+    pub fn reconcile_board_with_soldier(&self, soldier_available: bool) -> PResult<()> {
         self.board_transaction(|tx| {
             let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running') ORDER BY a.created_at,a.invitation_order")?;
             let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
@@ -668,7 +674,7 @@ impl Store {
                                 crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
                                 if t["parent_id"].is_null() {
                                     let fresh=task(tx,claimed)?;
-                                    crate::audit::maybe_start(tx,claimed,&fresh["verification"],fresh["acceptance"].as_str().unwrap(),&fresh["result"])?;
+                                    crate::audit::maybe_start(tx, &fresh, soldier_available)?;
                                 }
                             }
                         } else {
