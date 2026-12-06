@@ -54,6 +54,63 @@ impl Provider {
             client,
         })
     }
+    pub async fn discover_models(&self) -> PResult<Vec<String>> {
+        let request = self.client.get(format!("{}/models", self.base));
+        let response = self.settings_request(request).await?;
+        let models: Value = response.json().await.map_err(|_| fault(502, "invalid_model_list"))?;
+        let data = models["data"].as_array().ok_or_else(|| fault(502, "invalid_model_list"))?;
+        let mut result: Vec<_> = data.iter().filter_map(|model| model["id"].as_str())
+            .filter(|id| !id.is_empty() && id.len() <= 300).take(1000).map(str::to_owned).collect();
+        result.sort_unstable();
+        result.dedup();
+        Ok(result)
+    }
+
+    pub async fn test_connection(&self) -> PResult<()> {
+        let (path, body) = match self.protocol {
+            Protocol::OpenaiCompatible => ("chat/completions", json!({
+                "model":self.model,"messages":[{"role":"user","content":"Reply OK."}],"max_completion_tokens":32
+            })),
+            Protocol::OpenaiResponses => ("responses", json!({
+                "model":self.model,"input":"Reply OK.","max_output_tokens":32
+            })),
+            Protocol::Anthropic => ("messages", json!({
+                "model":self.model,"messages":[{"role":"user","content":"Reply OK."}],"max_tokens":32
+            })),
+            _ => return Err(fault(400, "invalid_provider_protocol")),
+        };
+        let request = self.client.post(format!("{}/{path}", self.base)).json(&body);
+        let reply: Value = self.settings_request(request).await?.json().await
+            .map_err(|_| fault(502, "invalid_model_response"))?;
+        // Some proxy services report upstream failures inside a 200 response.
+        let field = match self.protocol {
+            Protocol::OpenaiCompatible => "choices",
+            Protocol::OpenaiResponses => "output",
+            _ => "content",
+        };
+        if reply.get("error").is_some_and(|error| !error.is_null()) || !reply[field].is_array() {
+            return Err(fault(502, "invalid_model_response"));
+        }
+        Ok(())
+    }
+
+    async fn settings_request(&self, mut request: reqwest::RequestBuilder) -> PResult<reqwest::Response> {
+        if self.protocol == Protocol::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+            if !self.key.is_empty() {
+                request = request.header("x-api-key", &self.key);
+            }
+        } else if !self.key.is_empty() {
+            request = request.bearer_auth(&self.key);
+        }
+        let response = request.timeout(std::time::Duration::from_secs(15)).send().await
+            .map_err(|error| fault(502, if error.is_timeout() { "provider_timeout" } else { "provider_network_error" }))?;
+        if !response.status().is_success() {
+            return Err(fault(502, &format!("provider_http_{}", response.status().as_u16())));
+        }
+        Ok(response)
+    }
+
     pub fn request(&self, input: &ModelInput, limit: u64) -> Value {
         let mut history = vec![];
         // Core separates the first user message into `text`; `turns` is the suffix.
@@ -449,6 +506,7 @@ fn network_error(error: reqwest::Error) -> Error {
 
 #[derive(Clone, Default)]
 pub struct Models {
+    pub preferred: Option<std::sync::Arc<Provider>>,
     pub local_codex: Option<std::path::PathBuf>,
     pub compatible: Option<std::sync::Arc<Provider>>,
     pub responses: Option<std::sync::Arc<Provider>>,
@@ -467,6 +525,7 @@ impl Models {
     }
     pub fn from_env() -> Self {
         Self {
+            preferred: None,
             local_codex: None,
             compatible: Provider::from_env(Protocol::OpenaiCompatible)
                 .ok()
@@ -521,7 +580,7 @@ impl Models {
         Ok(())
     }
     pub fn default_provider(&self) -> Option<std::sync::Arc<Provider>> {
-        self.responses.clone().or_else(|| self.compatible.clone()).or_else(|| self.anthropic.clone())
+        self.preferred.clone().or_else(|| self.responses.clone()).or_else(|| self.compatible.clone()).or_else(|| self.anthropic.clone())
     }
 
     pub fn worker_provider(&self, preset: &ant3_domain::Preset) -> PResult<std::sync::Arc<Provider>> {
@@ -530,16 +589,13 @@ impl Models {
         } else {
             &preset.protocol
         };
-        self.get(protocol).or_else(|error| {
-            let identity = (preset.name.as_str(), preset.version.as_str());
-            if ant3_domain::AntKind::from_preset(identity.0, identity.1).is_some()
-                || identity == ant3_domain::AntKind::LEGACY_DEFAULT
-            {
-                self.default_provider().ok_or(error)
-            } else {
-                Err(error)
-            }
-        })
+        let identity = (preset.name.as_str(), preset.version.as_str());
+        if ant3_domain::AntKind::from_preset(identity.0, identity.1).is_some()
+            || identity == ant3_domain::AntKind::LEGACY_DEFAULT
+        {
+            return self.default_provider().ok_or_else(|| fault(400, "model_not_configured"));
+        }
+        self.get(protocol)
     }
 
     pub fn get(&self, protocol: &Protocol) -> PResult<std::sync::Arc<Provider>> {

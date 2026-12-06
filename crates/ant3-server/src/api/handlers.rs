@@ -258,6 +258,43 @@ pub(super) async fn save_provider(State(app): State<App>, Json(input):Json<Provi
     app.store.save_model_provider(input.protocol,input.model.trim().to_owned(),input.base_url.trim().to_owned(),input.api_key)?;
     Ok(Json(json!({"saved":true})))
 }
+use ant3_platform::storage::sqlite::ModelServiceInput;
+
+pub(super) async fn model_services(State(app): State<App>) -> PResult<Json<Value>> {
+    let models = app.store.configured_models(&app.models).1;
+    Ok(Json(json!({
+        "model_services": app.store.model_services()?,
+        "local_codex": models.default_provider().is_none() && models.local_codex.is_some(),
+    })))
+}
+
+pub(super) async fn save_model_service(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Value>> {
+    app.store.save_model_service(input)?;
+    model_services(State(app)).await
+}
+
+pub(super) async fn default_model_service(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+    app.store.update_model_service(&id, false)?;
+    model_services(State(app)).await
+}
+
+pub(super) async fn delete_model_service(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+    app.store.update_model_service(&id, true)?;
+    model_services(State(app)).await
+}
+
+pub(super) async fn discover_service_models(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Vec<String>>> {
+    Ok(Json(app.store.model_service_for_probe(input)?.discover_models().await?))
+}
+
+pub(super) async fn test_model_service(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Value>> {
+    if input.models.is_empty() {
+        return Err(fault(400, "model_required"));
+    }
+    app.store.model_service_for_probe(input)?.test_connection().await?;
+    Ok(Json(json!({"connected":true})))
+}
+
 pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.settings()?))
 }

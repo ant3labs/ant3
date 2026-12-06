@@ -62,9 +62,14 @@ CREATE TABLE IF NOT EXISTS settings(
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS model_providers (
-    protocol TEXT PRIMARY KEY,
-    model TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS model_services (
+    id TEXT PRIMARY KEY,
+    protocol TEXT NOT NULL,
+    name TEXT NOT NULL,
     base_url TEXT NOT NULL,
-    api_key TEXT NOT NULL
+    models TEXT NOT NULL CHECK (json_valid(models) AND json_array_length(models) > 0),
+    api_key TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS model_services_one_default
+ON model_services(is_default) WHERE is_default = 1;
