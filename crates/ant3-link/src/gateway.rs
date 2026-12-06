@@ -1,5 +1,5 @@
 use crate::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
-use crate::{AccessStore, Identity, PREFIX, PairRequest, Permissions, valid_secret};
+use crate::{AccessStore, Identity, PREFIX, PairRequest, store::LEGACY_FULL_ACCESS, valid_secret};
 use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -224,7 +224,7 @@ async fn route_catalog(State(gateway): State<GatewayState>, headers: HeaderMap) 
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if authorized(&gateway, token, false).await.is_none() {
+    if !authorized(&gateway, token, false).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let routes = gateway
@@ -283,27 +283,25 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     valid_secret(token).then(|| token.to_owned())
 }
 
-async fn authorized(
-    gateway: &GatewayState,
-    token: String,
-    record_activity: bool,
-) -> Option<Permissions> {
+async fn authorized(gateway: &GatewayState, token: String, record_activity: bool) -> bool {
     let access = gateway.access.clone();
     tokio::task::spawn_blocking(move || access.authorize(&token, record_activity))
         .await
-        .ok()?
-        .ok()?
+        .is_ok_and(|result| result.unwrap_or(false))
 }
 
 async fn session(State(gateway): State<GatewayState>, headers: HeaderMap) -> Response {
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    match authorized(&gateway, token, true).await {
-        Some(permissions) => {
-            ([(header::CACHE_CONTROL, "no-store")], Json(permissions)).into_response()
-        }
-        None => StatusCode::UNAUTHORIZED.into_response(),
+    if authorized(&gateway, token, true).await {
+        (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(LEGACY_FULL_ACCESS),
+        )
+            .into_response()
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
     }
 }
 
@@ -354,9 +352,9 @@ async fn forward(
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let Some(permissions) = authorized(&gateway, token.clone(), true).await else {
+    if !authorized(&gateway, token.clone(), true).await {
         return StatusCode::UNAUTHORIZED.into_response();
-    };
+    }
     if headers
         .get("x-ant3-host")
         .is_some_and(|id| id.as_bytes() != gateway.access.host_id().as_bytes())
@@ -366,11 +364,10 @@ async fn forward(
     let allowed = match method {
         Method::GET | Method::HEAD => shared_route(path),
         Method::POST => {
-            (permissions.publish() && path == "/api/v1/board/tasks")
-                || (permissions.review()
-                    && path.strip_suffix("/review").is_some_and(|base| {
-                        base.starts_with("/api/v1/board/tasks/") && shared_route(base)
-                    }))
+            path == "/api/v1/board/tasks"
+                || path.strip_suffix("/review").is_some_and(|base| {
+                    base.starts_with("/api/v1/board/tasks/") && shared_route(base)
+                })
         }
         _ => false,
     };
@@ -412,7 +409,7 @@ async fn forward(
                 tokio::select! {
                     _ = wait_until_stopped(stop.clone()) => break,
                     _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                        if authorized(&gateway, token.clone(), false).await.is_none() {
+                        if !authorized(&gateway, token.clone(), false).await {
                             break;
                         }
                     }

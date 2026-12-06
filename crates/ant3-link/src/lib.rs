@@ -11,7 +11,7 @@ pub use discovery::RouteCatalog;
 pub use gateway::Gateway;
 pub use routes::{Invitation, Route, Routes, normalize_endpoint};
 pub use ssh::OutboundRelay;
-pub use store::{AccessEntry, AccessStore, PairingLink, Permissions};
+pub use store::{AccessEntry, AccessStore, PairingLink};
 
 pub const PREFIX: &str = "/ant3-share";
 
@@ -32,7 +32,7 @@ pub struct PairRequest {
 pub struct PairResponse {
     pub token: String,
     #[serde(default)]
-    pub permissions: Permissions,
+    pub permissions: u8,
 }
 
 pub fn valid_secret(secret: &str) -> bool {

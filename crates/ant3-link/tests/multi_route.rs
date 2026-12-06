@@ -1,4 +1,4 @@
-use ant3_link::{AccessStore, Connector, Gateway, Invitation, PREFIX, Permissions, Route, Routes};
+use ant3_link::{AccessStore, Connector, Gateway, Invitation, PREFIX, Route, Routes};
 use axum::{Json, Router, routing::get};
 use reqwest::{Client, StatusCode};
 use std::{
@@ -61,7 +61,16 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     let upstream = tokio::spawn(async move {
         axum::serve(
             local,
-            Router::new().route("/api/v1/board", get(|| async { Json("same workshop") })),
+            Router::new()
+                .route("/api/v1/board", get(|| async { Json("same workshop") }))
+                .route(
+                    "/api/v1/board/tasks",
+                    axum::routing::post(|| async { StatusCode::CREATED }),
+                )
+                .route(
+                    "/api/v1/board/tasks/example/review",
+                    axum::routing::post(|| async { StatusCode::NO_CONTENT }),
+                ),
         )
         .await
         .unwrap();
@@ -81,9 +90,13 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     let initial = format!("http://{primary}");
     let alternate = format!("http://{backup}");
     let routes = Routes::new([&initial]).unwrap();
-    let link = access
-        .create_invite(&routes, "", Permissions::default(), 300)
-        .unwrap();
+    let link = access.create_invite(&routes, "", 1800).unwrap();
+    let reopened = AccessStore::open(&dir.0).unwrap();
+    for _ in 0..2 {
+        let row = reopened.access_entries().unwrap().pop().unwrap();
+        assert_eq!(row.invitation_url.as_deref(), Some(link.url.as_str()));
+        assert!(!serde_json::to_string(&row).unwrap().contains(&link.code));
+    }
     let invitation: Invitation = link.url.parse().unwrap();
     let clock = || {
         SystemTime::now()
@@ -97,6 +110,14 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     let paired_before = clock();
     assert_eq!(selected, format!("http://{primary}"));
+    assert_eq!(pair.permissions, 3);
+    assert!(
+        reopened
+            .access_entries()
+            .unwrap()
+            .iter()
+            .all(|row| row.invitation_url.is_none())
+    );
     let device = access
         .access_entries()
         .unwrap()
@@ -153,13 +174,19 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<String>().await.unwrap(), "same workshop");
-    let response = client
-        .post(format!("{endpoint}{PREFIX}/api/v1/board/tasks"))
-        .bearer_auth(&pair.token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    for (path, status) in [
+        ("tasks", StatusCode::CREATED),
+        ("tasks/example/review", StatusCode::NO_CONTENT),
+        ("tasks/example/delete", StatusCode::FORBIDDEN),
+    ] {
+        let response = client
+            .post(format!("{endpoint}{PREFIX}/api/v1/board/{path}"))
+            .bearer_auth(&pair.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
 
     gateway.rebind(&[backup]).unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {

@@ -1,4 +1,4 @@
-use ant3_link::{AccessStore, Permissions, Routes};
+use ant3_link::{AccessStore, Routes};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -18,11 +18,11 @@ enum ShareCommand {
         routes: Vec<String>,
         #[arg(long, default_value = "")]
         label: String,
-        #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u16).range(1..=60))]
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u16).range(1..=60))]
         minutes: u16,
-        #[arg(long)]
+        #[arg(long, hide = true)]
         publish: bool,
-        #[arg(long)]
+        #[arg(long, hide = true)]
         review: bool,
     },
     /// List unexpired invitations and paired devices.
@@ -44,16 +44,10 @@ pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
             routes,
             label,
             minutes,
-            publish,
-            review,
+            ..
         } => {
             let routes = Routes::new(&routes)?;
-            let invitation = access.create_invite(
-                &routes,
-                &label,
-                Permissions::new(publish, review),
-                i64::from(minutes) * 60,
-            )?;
+            let invitation = access.create_invite(&routes, &label, i64::from(minutes) * 60)?;
             println!("{}", invitation.url);
         }
         ShareCommand::List => println!(

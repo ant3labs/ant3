@@ -12,40 +12,7 @@ use uuid::Uuid;
 
 const SESSION_SECONDS: i64 = 365 * 24 * 60 * 60;
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Permissions(u8);
-
-impl Permissions {
-    pub fn new(publish: bool, review: bool) -> Self {
-        Self(u8::from(publish) | (u8::from(review) << 1))
-    }
-
-    pub fn bits(self) -> u8 {
-        self.0
-    }
-
-    pub fn from_bits(bits: u8) -> Self {
-        Self(bits & 3)
-    }
-
-    pub fn publish(self) -> bool {
-        self.0 & 1 != 0
-    }
-
-    pub fn review(self) -> bool {
-        self.0 & 2 != 0
-    }
-
-    pub fn label(self) -> &'static str {
-        match (self.publish(), self.review()) {
-            (true, true) => "查看、发布和验收",
-            (true, false) => "查看和发布",
-            (false, true) => "查看和验收",
-            (false, false) => "只读",
-        }
-    }
-}
+pub(crate) const LEGACY_FULL_ACCESS: u8 = 3;
 
 pub struct PairingLink {
     pub id: String,
@@ -61,7 +28,8 @@ pub struct AccessEntry {
     pub client: bool,
     pub expires_at: i64,
     pub last_seen: Option<i64>,
-    pub permissions: Permissions,
+    #[serde(skip)]
+    pub invitation_url: Option<String>,
 }
 
 #[derive(Clone)]
@@ -90,13 +58,27 @@ impl AccessStore {
             );
             CREATE TABLE IF NOT EXISTS pairing_links (
                 id TEXT PRIMARY KEY NOT NULL, secret_hash TEXT UNIQUE NOT NULL,
-                expires_at INTEGER NOT NULL, label TEXT, permissions INTEGER NOT NULL
+                expires_at INTEGER NOT NULL, label TEXT, permissions INTEGER NOT NULL, url TEXT
             );
             CREATE TABLE IF NOT EXISTS paired_clients (
                 id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, secret_hash TEXT UNIQUE NOT NULL,
                 expires_at INTEGER NOT NULL, permissions INTEGER NOT NULL, last_seen INTEGER
             );",
         )?;
+        let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
+        let has_url: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('pairing_links') WHERE name = 'url')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_url {
+            tx.execute("ALTER TABLE pairing_links ADD COLUMN url TEXT", [])?;
+        }
+        tx.execute(
+            "UPDATE pairing_links SET url = NULL WHERE expires_at <= ?1 AND url IS NOT NULL",
+            [now()],
+        )?;
+        tx.commit()?;
         db.execute(
             "INSERT OR IGNORE INTO identity (id, host_id) VALUES (1, ?1)",
             [Uuid::new_v4().to_string()],
@@ -184,29 +166,24 @@ impl AccessStore {
         redeem(&self.connect()?, request)
     }
 
-    pub(crate) fn authorize(
-        &self,
-        token: &str,
-        record_activity: bool,
-    ) -> Result<Option<Permissions>> {
+    pub(crate) fn authorize(&self, token: &str, record_activity: bool) -> Result<bool> {
         let db = self.connect()?;
         let hash = digest(token);
         let now = now();
-        let value: Option<u8> = db
+        let found: bool = db
             .query_row(
-                "SELECT permissions FROM paired_clients WHERE secret_hash = ?1 AND expires_at > ?2",
+                "SELECT EXISTS(SELECT 1 FROM paired_clients WHERE secret_hash = ?1 AND expires_at > ?2)",
                 params![hash, now],
                 |row| row.get(0),
-            )
-            .optional()?;
-        if record_activity && value.is_some() {
+            )?;
+        if record_activity && found {
             db.execute(
                 "UPDATE paired_clients SET last_seen = ?2
                  WHERE secret_hash = ?1 AND (last_seen IS NULL OR last_seen < ?2 - 60)",
                 params![hash, now],
             )?;
         }
-        Ok(value.map(Permissions))
+        Ok(found)
     }
 
     pub(crate) fn disconnect(&self, token: &str) -> Result<()> {
@@ -221,7 +198,6 @@ impl AccessStore {
         &self,
         routes: &Routes,
         label: &str,
-        permissions: Permissions,
         lifetime: i64,
     ) -> Result<PairingLink> {
         ensure!(
@@ -237,12 +213,19 @@ impl AccessStore {
         let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM pairing_links WHERE expires_at <= ?1", [now])?;
         tx.execute("DELETE FROM paired_clients WHERE expires_at <= ?1", [now])?;
-        tx.execute(
-            "INSERT INTO pairing_links (id, secret_hash, expires_at, label, permissions)
-             VALUES (?1, ?2, ?3, NULLIF(?4, ''), ?5)",
-            params![id, digest(&code), expires_at, label, permissions.0],
-        )?;
         let url = routes.invitation(&self.host_id, &code)?;
+        tx.execute(
+            "INSERT INTO pairing_links (id, secret_hash, expires_at, label, permissions, url)
+             VALUES (?1, ?2, ?3, NULLIF(?4, ''), ?5, ?6)",
+            params![
+                id,
+                digest(&code),
+                expires_at,
+                label,
+                LEGACY_FULL_ACCESS,
+                url
+            ],
+        )?;
         tx.commit()?;
         Ok(PairingLink {
             id,
@@ -255,9 +238,9 @@ impl AccessStore {
     pub fn access_entries(&self) -> Result<Vec<AccessEntry>> {
         let db = self.connect()?;
         let mut query = db.prepare(
-            "SELECT id, label, expires_at, 0 AS client, NULL, permissions
+            "SELECT id, label, expires_at, 0 AS client, NULL, url
              FROM pairing_links WHERE expires_at > ?1
-             UNION ALL SELECT id, name, expires_at, 1, last_seen, permissions
+             UNION ALL SELECT id, name, expires_at, 1, last_seen, NULL
              FROM paired_clients WHERE expires_at > ?1 ORDER BY expires_at",
         )?;
         Ok(query
@@ -268,7 +251,7 @@ impl AccessStore {
                     expires_at: row.get(2)?,
                     client: row.get(3)?,
                     last_seen: row.get(4)?,
-                    permissions: Permissions(row.get(5)?),
+                    invitation_url: row.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -329,12 +312,14 @@ fn clean_label(label: &str) -> String {
 fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
     let now = now();
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let invitation: Option<(u8, Option<String>)> = tx.query_row(
-        "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2 RETURNING permissions, label",
-        params![digest(&input.code), now],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let Some((permissions, label)) = invitation else {
+    let invitation: Option<Option<String>> = tx
+        .query_row(
+            "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2 RETURNING label",
+            params![digest(&input.code), now],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(label) = invitation else {
         return Ok(None);
     };
     let token = secret();
@@ -347,13 +332,13 @@ fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
             name,
             digest(&token),
             now + SESSION_SECONDS,
-            permissions,
+            LEGACY_FULL_ACCESS,
             now
         ],
     )?;
     tx.commit()?;
     Ok(Some(PairResponse {
         token,
-        permissions: Permissions(permissions),
+        permissions: LEGACY_FULL_ACCESS,
     }))
 }
