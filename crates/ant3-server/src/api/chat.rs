@@ -8,17 +8,23 @@ pub(super) struct FeedQuery {
     root_id: Option<String>,
     after: Option<i64>,
     before: Option<i64>,
+    milestones: Option<bool>,
 }
 pub(super) async fn history(
     State(app): State<App>,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Json<Value>> {
     let after = q.after.filter(|cursor| *cursor >= 0 && q.before.is_none());
-    let mut page = app.store.chat_events(q.root_id.as_deref(), after, q.before)?;
+    let milestones = q.milestones.unwrap_or_default();
+    let mut page = app
+        .store
+        .chat_activity(q.root_id.as_deref(), after, q.before, milestones)?;
     if let Some(after) = after {
         let incremental = page["cursor"].as_i64().is_some_and(|cursor| cursor >= after);
         if !incremental {
-            page = app.store.chat_events(q.root_id.as_deref(), None, None)?;
+            page = app
+                .store
+                .chat_activity(q.root_id.as_deref(), None, None, milestones)?;
         }
         page["incremental"] = json!(incremental);
     }
@@ -39,9 +45,10 @@ pub(super) async fn stream(
         .max(0);
     let stop = shutdown.map(|s| s.0).unwrap_or_default();
     let state = (app.store, q.root_id, cursor, VecDeque::<Value>::new(), stop);
+    let milestones = q.milestones.unwrap_or_default();
     let feed = unfold(
         state,
-        |(store, root, mut cursor, mut queue, stop)| async move {
+        move |(store, root, mut cursor, mut queue, stop)| async move {
             loop {
                 if stop.is_cancelled() {
                     return None;
@@ -63,7 +70,7 @@ pub(super) async fn stream(
                         (store, root, cursor, queue, stop),
                     ));
                 }
-                match store.chat_events(root.as_deref(), Some(cursor), None) {
+                match store.chat_activity(root.as_deref(), Some(cursor), None, milestones) {
                     Ok(chunk) => {
                         queue.extend(chunk["events"].as_array().into_iter().flatten().cloned());
                         if !queue.is_empty() {

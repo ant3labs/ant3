@@ -66,6 +66,13 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
             json!({"data":{"name":"web.fetch","arguments":{"secret":"hidden"}}}),
         )
         .unwrap();
+    store
+        .record(
+            "execution.command_started",
+            id(&work),
+            json!({"command":"git status --short"}),
+        )
+        .unwrap();
     let feed = store.chat_events(Some(id(&task)), None, None).unwrap();
     let events = feed["events"].as_array().unwrap();
     assert!(
@@ -81,6 +88,18 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
     assert_eq!(text["instance_id"], run["instance_id"]);
     assert!(!feed.to_string().contains("private reasoning"));
     assert!(!feed.to_string().contains("hidden"));
+    let milestones = store
+        .chat_activity(Some(id(&task)), None, None, true)
+        .unwrap();
+    let milestones = milestones["events"].as_array().unwrap();
+    assert!(milestones.iter().any(|e| {
+        e["kind"] == "execution.command_started" && e["data"]["command"] == "git status --short"
+    }));
+    assert!(
+        milestones
+            .iter()
+            .all(|e| e["kind"] != "execution.text_delta")
+    );
     let cursor = feed["cursor"].as_i64().unwrap();
     store
         .record(
@@ -308,7 +327,10 @@ async fn active_stream_survives_sixty_seconds_and_has_room_for_a_long_result() {
 
 #[tokio::test]
 async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cursor() {
-    use axum::{body::{Body, to_bytes}, http::Request};
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
 
     let (store, task, _) = fixture();
     let token = "a".repeat(64);

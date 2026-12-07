@@ -425,6 +425,7 @@ pub(super) async fn execute(
                 .any(|p| p == &ant3_platform::organization::codex_package())
         {
             let tool = work_tool(Arc::new(super::codex::CodexTool {
+                store: store.clone(),
                 workspace: store.workspace_root()?.join(agent),
                 run: run.to_owned(),
                 executable: local_codex.cloned().unwrap_or_else(|| "codex".into()),

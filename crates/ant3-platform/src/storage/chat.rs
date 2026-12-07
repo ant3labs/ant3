@@ -140,6 +140,16 @@ impl Store {
         after: Option<i64>,
         before: Option<i64>,
     ) -> PResult<Value> {
+        self.chat_activity(root, after, before, false)
+    }
+
+    pub fn chat_activity(
+        &self,
+        root: Option<&str>,
+        after: Option<i64>,
+        before: Option<i64>,
+        milestones: bool,
+    ) -> PResult<Value> {
         let db = self.lock()?;
         let mut stmt = db.prepare(
             "WITH run_links AS (
@@ -170,7 +180,14 @@ impl Store {
                     'board.task_reviewed','board.audit_settled','board.routing_deferred',
                     'execution.started','execution.model_started','execution.model_completed',
                     'execution.tool_started','execution.tool_completed','execution.finished',
-                    'execution.text_delta','execution.text_end')
+                    'execution.text_delta','execution.text_snapshot','execution.text_end',
+                    'execution.command_started','execution.command_completed',
+                    'execution.plan_updated','execution.files_changed')
+                AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_claimed','board.task_split',
+                    'board.peer_recruited','board.progress_updated','board.task_settled',
+                    'board.task_reviewed','board.routing_deferred','execution.tool_started',
+                    'execution.tool_completed','execution.command_started','execution.command_completed',
+                    'execution.plan_updated','execution.files_changed'))
             ), ranked AS (
                 SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
                 FROM projected
@@ -178,13 +195,15 @@ impl Store {
             SELECT * FROM ranked WHERE event_rank<=201
             ORDER BY event_rank,root_id"
         )?;
-        let mut events = stmt.query_map(params![root,after,before], |r| {
+        let mut events = stmt.query_map(params![root,after,before,milestones], |r| {
             Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?))
         })?.map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
             let body: Value = serde_json::from_str(&body)?;
             let data = match kind.as_str() {
-                "execution.text_delta" | "execution.text_end" => body,
+                "execution.text_delta" | "execution.text_snapshot" | "execution.text_end"
+                | "execution.command_started" | "execution.command_completed"
+                | "execution.plan_updated" | "execution.files_changed" => body,
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
                 "execution.tool_started" => json!({"name":body["data"]["name"]}),
                 "execution.tool_completed" => json!({"name":body["data"]["call"]["name"],"changed":body["data"]["output"]["changed"],"error":body["data"]["output"]["content"]["error"]}),
