@@ -31,7 +31,8 @@ fn executors() -> AcpExecutors {
     AcpExecutors::parse(
         &serde_json::to_vec(&json!([
             {"id":"first","command":"python3","args":[FIXTURE,"first"],"auth_method":"fixture"},
-            {"id":"second","command":"python3","args":[FIXTURE,"second"]}
+            {"id":"second","command":"python3","args":[FIXTURE,"second"]},
+            {"id":"memory","command":"python3","args":[FIXTURE,"memory"]}
         ]))
         .unwrap(),
     )
@@ -53,7 +54,7 @@ async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
     let context = context();
     assert_eq!(
         first_run.spec().parameters["properties"]["executor"]["enum"],
-        json!(["first", "second"])
+        json!(["first", "memory", "second"])
     );
     let first = first_run
         .execute(
@@ -123,7 +124,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
     std::fs::create_dir(&workspace.0).unwrap();
     let config = executors();
     let executor = &config.0["first"];
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None)
         .await
         .unwrap();
     let cancel = CancellationToken::new();
@@ -135,7 +136,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
         .await;
     assert!(matches!(outcome, Err(transport::TurnError::Cancelled)));
 
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None)
         .await
         .unwrap();
     let outcome = session
@@ -232,6 +233,29 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
     assert!(output.starts_with("first: Single-ant fixture instructions"));
     assert!(output.contains("Complete the fixture"));
     assert!(!output.contains("platform.board"));
+
+    let folder = workspace.0.join("shared");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("colony-fixture.txt"), "test").unwrap();
+    store.add_colony_folders(vec![folder]).unwrap();
+    let shutdown = CancellationToken::new();
+    let indexer = tokio::spawn(ant3_platform::colony_environment::index_colony_folders(
+        store.clone(), shutdown.clone(),
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while store.colony_folders().unwrap()[0].state != "ready" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    shutdown.cancel();
+    indexer.await.unwrap();
+    let from_memory = acp.run_selected(
+        store.clone(), workspace.0.join(agent),
+        AgentChoice { executor: "memory".into(), model: None, mcp_servers: vec![] },
+        run, "Find the indexed fixture".into(), CancellationToken::new(),
+    ).await.unwrap();
+    assert_eq!(from_memory.content["output"], "colony-fixture.txt");
+
     store.finish(run, agent, "completed", report).unwrap();
     store.reconcile_board_with_soldier(true).unwrap();
     let board = store.board_snapshot().unwrap();

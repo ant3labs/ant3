@@ -1,5 +1,6 @@
 //! Local control-plane preview around the independent Ant³ runtime.
 pub mod collaboration;
+pub mod colony_environment;
 pub mod control;
 pub mod domain;
 pub use ant3_domain::limits;

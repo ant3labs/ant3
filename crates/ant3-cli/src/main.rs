@@ -89,6 +89,11 @@ enum McpCommand {
 }
 #[tokio::main]
 async fn main() -> ant3_client::ClientResult<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new(ant3_server::COLONY_ENVIRONMENT_MCP_FLAG)) {
+        let url = args.next().and_then(|url| url.into_string().ok()).ok_or("missing MCP URL")?;
+        return ant3_server::colony_environment_mcp(&url).await;
+    }
     match Cli::parse().command {
         Command::Board(args) => cli::board(args).await?,
         Command::Messages(args) => cli::messages(args).await?,

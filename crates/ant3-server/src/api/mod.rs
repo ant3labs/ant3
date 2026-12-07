@@ -59,6 +59,7 @@ impl IntoResponse for ApiError {
 
 mod auth;
 mod chat;
+mod colony_environment;
 mod handlers;
 mod routes;
 mod status;

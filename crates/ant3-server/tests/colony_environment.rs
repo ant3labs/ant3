@@ -1,0 +1,176 @@
+use ant3_server::{Daemon, Options};
+use reqwest::{Client, RequestBuilder, StatusCode};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+const FOLDERS: &str = "/api/v1/colony/environment/folders";
+const SEARCH: &str = "/api/v1/colony/environment/search";
+
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn start(dir: &Path) -> (Daemon, oneshot::Sender<()>) {
+    let (stop, stopped) = oneshot::channel();
+    let daemon = ant3_server::start(
+        Options {
+            data_dir: dir.into(),
+            port: 0,
+            codex_config_dir: None,
+            model: String::new(),
+            allow_process_plugins: false,
+            acp_executors: None,
+        },
+        async {
+            let _ = stopped.await;
+        },
+    )
+    .await
+    .unwrap();
+    (daemon, stop)
+}
+
+async fn data(request: RequestBuilder) -> Value {
+    request
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn ready(client: &Client, base: &str, token: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            let folders = data(client.get(format!("{base}{FOLDERS}")).bearer_auth(token)).await;
+            if folders[0]["state"] == "ready" {
+                return folders;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
+    let temp =
+        TempDir(std::env::temp_dir().join(format!("ant3-environment-{}", uuid::Uuid::new_v4())));
+    let runtime = temp.0.join("runtime");
+    let project = temp.0.join("project");
+    let outside = temp.0.join("outside");
+    fs::create_dir_all(project.join("design")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("outside-secret.txt"), "outside fixture").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, project.join("linked")).unwrap();
+    for index in 0..40 {
+        fs::write(
+            project.join(format!("design/note-{index:02}.md")),
+            "fixture content",
+        )
+        .unwrap();
+    }
+
+    let (daemon, stop) = start(&runtime).await;
+    let base = format!("http://127.0.0.1:{}", daemon.port);
+    let client = Client::builder().no_proxy().build().unwrap();
+    let token = fs::read_to_string(runtime.join("token")).unwrap();
+    let unauthorized = client.get(format!("{base}{SEARCH}")).send().await.unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    let added = data(
+        client
+            .post(format!("{base}{FOLDERS}"))
+            .bearer_auth(&token)
+            .json(&json!({"paths":[project, project]})),
+    )
+    .await;
+    assert_eq!(added.as_array().unwrap().len(), 1);
+    let id = added[0]["id"].as_str().unwrap();
+    let indexed = ready(&client, &base, &token).await;
+    assert_eq!(indexed[0]["entry_count"], 41);
+    let first = data(
+        client
+            .get(format!("{base}{SEARCH}?query=note"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(first["entries"].as_array().unwrap().len(), 32);
+    assert_eq!(first["entries"][0]["name"], "note-00.md");
+    assert_eq!(first["entries"][0]["path"], "design/note-00.md");
+    assert_eq!(first["entries"][0]["kind"], "file");
+    assert!(first["entries"][0]["modified_at"].as_i64().unwrap() > 0);
+    assert!(!first.to_string().contains("fixture content"));
+    let next = first["next_offset"].as_u64().unwrap();
+    let second = data(
+        client
+            .get(format!("{base}{SEARCH}?query=note&offset={next}"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(second["entries"].as_array().unwrap().len(), 8);
+    assert!(second["next_offset"].is_null());
+
+    fs::remove_file(project.join("design/note-00.md")).unwrap();
+    fs::write(project.join("replacement.txt"), "").unwrap();
+    data(
+        client
+            .post(format!("{base}{FOLDERS}/{id}/scan"))
+            .bearer_auth(&token),
+    )
+    .await;
+    ready(&client, &base, &token).await;
+    let before_restart = data(
+        client
+            .get(format!("{base}{SEARCH}?query=replacement"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(before_restart["entries"][0]["path"], "replacement.txt");
+    let old = data(
+        client
+            .get(format!("{base}{SEARCH}?query=note-00"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(old["entries"], json!([]));
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
+
+    let (daemon, stop) = start(&runtime).await;
+    let base = format!("http://127.0.0.1:{}", daemon.port);
+    let after_restart = data(
+        client
+            .get(format!("{base}{SEARCH}?query=replacement"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(before_restart, after_restart);
+    let removed = data(
+        client
+            .delete(format!("{base}{FOLDERS}/{id}"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(removed, json!([]));
+    let after_removal = data(client.get(format!("{base}{SEARCH}")).bearer_auth(&token)).await;
+    assert_eq!(after_removal["entries"], json!([]));
+    assert!(project.join("replacement.txt").exists());
+
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
+}

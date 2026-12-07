@@ -134,6 +134,7 @@ pub(super) struct CodexTool {
     pub workspace: std::path::PathBuf,
     pub run: String,
     pub executable: PathBuf,
+    pub memory: Option<crate::colony_memory::Memory>,
 }
 
 #[async_trait::async_trait]
@@ -151,11 +152,17 @@ impl Tool for CodexTool {
             .as_str()
             .filter(|s| !s.trim().is_empty() && s.len() <= 32000)
             .ok_or_else(|| Error::new("invalid_codex_task"))?;
+        let bridge = match self.memory.clone() {
+            Some(memory) => Some(crate::colony_memory::Bridge::start(memory).await
+                .map_err(|_| Error::new("colony_memory_bridge_failed"))?),
+            None => None,
+        };
         let content = execute(
             &self.executable,
             &self.workspace,
             &self.run,
             task.into(),
+            bridge.as_ref(),
             cancel,
         )
         .await
@@ -172,13 +179,14 @@ async fn execute(
     workspace: &Path,
     run: &str,
     prompt: String,
+    bridge: Option<&crate::colony_memory::Bridge>,
     cancel: CancellationToken,
 ) -> PResult<Value> {
     std::fs::create_dir_all(workspace).map_err(|_| fault(500, "workspace_io_error"))?;
     let started = Instant::now();
     let operation = async {
-        let mut child = Command::new(executable)
-            .args([
+        let mut command = Command::new(executable);
+        command.args([
                 "exec",
                 "--ephemeral",
                 "--skip-git-repo-check",
@@ -189,8 +197,18 @@ async fn execute(
                 "skip_host_skill_discovery",
                 "-c",
                 "approval_policy=\"never\"",
-                "-",
-            ])
+            ]);
+        if let Some(bridge) = bridge {
+            let server = bridge.stdio_server()
+                .map_err(|_| fault(500, "colony_memory_bridge_failed"))?;
+            command.args([
+                "-c",
+                &format!("mcp_servers.ant3_colony_environment.command={}", server["command"]),
+                "-c",
+                &format!("mcp_servers.ant3_colony_environment.args={}", server["args"]),
+            ]);
+        }
+        let mut child = command.arg("-")
             .current_dir(workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

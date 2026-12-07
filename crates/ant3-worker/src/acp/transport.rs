@@ -1,5 +1,6 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
+use crate::colony_memory::{Bridge, Memory};
 use ant3::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -21,6 +22,7 @@ pub(super) struct Session {
     frame: Vec<u8>,
     next_id: u64,
     id: String,
+    _memory_bridge: Option<Bridge>,
 }
 
 pub(super) struct Reply {
@@ -113,6 +115,7 @@ impl Session {
         executor: &Executor,
         workspace: &Path,
         choice: Option<&ant3_platform::presets::AgentChoice>,
+        memory: Option<Memory>,
     ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
         command
@@ -143,6 +146,7 @@ impl Session {
             frame: Vec::new(),
             next_id: 0,
             id: String::new(),
+            _memory_bridge: None,
         };
         let initialized = session
             .request(
@@ -168,8 +172,21 @@ impl Session {
                 .await
                 .map_err(|_| "acp_auth_failed")?;
         }
+        let mut servers = choice.map(|choice| choice.mcp_servers.clone()).unwrap_or_default();
+        if let Some(memory) = memory {
+            let bridge = Bridge::start(memory).await.map_err(|_| "colony_memory_bridge_failed")?;
+            let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+            let server = if supports_http {
+                json!({"type":"http","name":"ant3_colony_environment","url":bridge.url,"headers":[]})
+            } else {
+                bridge.stdio_server().map_err(|_| "colony_memory_bridge_failed")?
+            };
+            servers.retain(|server| server["name"] != "ant3_colony_environment");
+            servers.push(server);
+            session._memory_bridge = Some(bridge);
+        }
         let created = session
-            .request("session/new", json!({"cwd":workspace,"mcpServers":choice.map_or(&[][..], |choice| choice.mcp_servers.as_slice())}))
+            .request("session/new", json!({"cwd":workspace,"mcpServers":servers}))
             .await?;
         session.id = created["sessionId"]
             .as_str()

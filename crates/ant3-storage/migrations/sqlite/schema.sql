@@ -73,3 +73,20 @@ CREATE TABLE IF NOT EXISTS model_services (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS model_services_one_default
 ON model_services(is_default) WHERE is_default = 1;
+
+CREATE TABLE IF NOT EXISTS colony_environment_folders (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    generation INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','scanning','ready','partial','failed')),
+    indexed_at INTEGER,
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE TABLE IF NOT EXISTS colony_environment_entries (
+    folder_id TEXT NOT NULL REFERENCES colony_environment_folders(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('file','directory')),
+    modified_at INTEGER,
+    PRIMARY KEY (folder_id, path)
+) WITHOUT ROWID;

@@ -300,6 +300,19 @@ pub fn router(app: App) -> Router {
             }),
         )
         .route("/api/v1/events", get(events))
+        .route(
+            "/api/v1/colony/environment/folders",
+            get(super::colony_environment::folders).post(super::colony_environment::add),
+        )
+        .route(
+            "/api/v1/colony/environment/folders/{id}",
+            delete(super::colony_environment::remove),
+        )
+        .route(
+            "/api/v1/colony/environment/folders/{id}/scan",
+            post(super::colony_environment::rescan),
+        )
+        .route("/api/v1/colony/environment/search", get(super::colony_environment::search))
         .route("/api/v1/settings/model-provider", post(save_provider))
         .route("/api/v1/settings/model-services", get(model_services).post(save_model_service))
         .route("/api/v1/settings/model-services/discover", post(discover_service_models))

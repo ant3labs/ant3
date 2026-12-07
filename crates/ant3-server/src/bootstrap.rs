@@ -241,12 +241,17 @@ pub async fn start(
     runtime::recover_with_models(&store, &configured_models).await?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
+    store.recover_colony_scans()?;
     store.record(
         "platform.started",
         "daemon",
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
     let work_gate = runtime::WorkGate::default();
+    let indexer = tokio::spawn(ant3_platform::colony_environment::index_colony_folders(
+        store.clone(),
+        shutdown.clone(),
+    ));
     let worker = tokio::spawn(runtime::worker_loop_with_work_gate(
         store.clone(),
         models.clone(),
@@ -274,7 +279,9 @@ pub async fn start(
             .with_graceful_shutdown(signal)
             .await;
         shutdown.cancel();
-        worker.await?;
+        let (worker_result, indexer_result) = tokio::join!(worker, indexer);
+        worker_result?;
+        indexer_result?;
         result?;
         drop(lock);
         Ok(())

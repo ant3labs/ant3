@@ -1,0 +1,319 @@
+use crate::{domain::*, store::Store};
+use ant3::CancellationToken;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+use walkdir::WalkDir;
+
+const MAX_ROOTS: usize = 128;
+const MAX_ENTRIES: usize = 100_000;
+const PAGE_SIZE: usize = 32;
+
+#[derive(Debug, Serialize)]
+pub struct Folder {
+    pub id: String,
+    pub path: String,
+    pub state: String,
+    pub indexed_at: Option<i64>,
+    pub entry_count: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct Entry {
+    path: String,
+    kind: &'static str,
+    modified_at: Option<i64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Search {
+    #[serde(default)]
+    pub query: String,
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+struct ScanJob {
+    id: String,
+    root: String,
+    generation: i64,
+}
+
+struct Scan {
+    entries: Vec<Entry>,
+    incomplete: bool,
+}
+
+fn timestamp(time: SystemTime) -> Option<i64> {
+    let seconds = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_secs()).ok()?,
+        Err(error) => -i64::try_from(error.duration().as_secs()).ok()?,
+    };
+    Some(seconds)
+}
+
+impl Store {
+    pub fn colony_folders(&self) -> PResult<Vec<Folder>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT id, path, state, indexed_at, entry_count, error
+             FROM colony_environment_folders ORDER BY path",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(Folder {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                state: row.get(2)?,
+                indexed_at: row.get(3)?,
+                entry_count: row.get(4)?,
+                error: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_colony_folders(&self, paths: Vec<PathBuf>) -> PResult<Vec<Folder>> {
+        if paths.is_empty() || paths.len() > MAX_ROOTS {
+            return Err(fault(400, "invalid_colony_folder_count"));
+        }
+        let paths = paths
+            .into_iter()
+            .map(|path| {
+                if !path.is_absolute() {
+                    return Err(fault(400, "invalid_colony_folder"));
+                }
+                let path = path
+                    .canonicalize()
+                    .map_err(|_| fault(400, "colony_folder_unavailable"))?;
+                if !path.is_dir() {
+                    return Err(fault(400, "invalid_colony_folder"));
+                }
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| fault(400, "invalid_colony_folder"))
+            })
+            .collect::<PResult<Vec<_>>>()?;
+        {
+            let mut connection = self.lock()?;
+            let transaction = connection.transaction()?;
+            for path in paths {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO colony_environment_folders (id, path) VALUES (?1, ?2)",
+                    params![Uuid::new_v4().to_string(), path],
+                )?;
+            }
+            let count: usize = transaction.query_row(
+                "SELECT count(*) FROM colony_environment_folders",
+                [],
+                |row| row.get(0),
+            )?;
+            if count > MAX_ROOTS {
+                return Err(fault(400, "colony_folder_limit"));
+            }
+            transaction.commit()?;
+        }
+        self.colony_folders()
+    }
+
+    pub fn queue_colony_scan(&self, id: &str) -> PResult<Vec<Folder>> {
+        let updated = self.lock()?.execute(
+            "UPDATE colony_environment_folders
+             SET generation = generation + 1, state = 'queued', error = NULL WHERE id = ?1",
+            [id],
+        )?;
+        if updated == 0 {
+            return Err(fault(404, "colony_folder_not_found"));
+        }
+        self.colony_folders()
+    }
+
+    pub fn remove_colony_folder(&self, id: &str) -> PResult<Vec<Folder>> {
+        self.lock()?
+            .execute("DELETE FROM colony_environment_folders WHERE id = ?1", [id])?;
+        self.colony_folders()
+    }
+
+    pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
+        if search.query.len() > 2048 || search.offset > i64::MAX as usize - PAGE_SIZE {
+            return Err(fault(400, "invalid_colony_search"));
+        }
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT e.folder_id, f.path, e.path, e.kind, e.modified_at
+             FROM colony_environment_entries e JOIN colony_environment_folders f ON f.id = e.folder_id
+             WHERE (?1 IS NULL OR e.folder_id = ?1)
+               AND (instr(lower(e.path), lower(?2)) > 0 OR instr(lower(f.path), lower(?2)) > 0)
+             ORDER BY e.folder_id, e.path LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = statement.query_map(
+            params![search.folder_id, search.query.trim(), PAGE_SIZE + 1, search.offset],
+            |row| Ok(serde_json::json!({
+                "folder_id": row.get::<_, String>(0)?,
+                "folder": row.get::<_, String>(1)?,
+                "path": row.get::<_, String>(2)?,
+                "name": Path::new(&row.get::<_, String>(2)?).file_name().and_then(|name| name.to_str()),
+                "kind": row.get::<_, String>(3)?,
+                "modified_at": row.get::<_, Option<i64>>(4)?,
+            })),
+        )?;
+        let mut entries: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        let next_offset = (entries.len() > PAGE_SIZE).then_some(search.offset + PAGE_SIZE);
+        entries.truncate(PAGE_SIZE);
+        Ok(serde_json::json!({"entries": entries, "next_offset": next_offset}))
+    }
+
+    pub fn search_colony_environment_for_run(
+        &self,
+        run: &str,
+        search: &Search,
+    ) -> PResult<serde_json::Value> {
+        self.board_transaction(|transaction| {
+            crate::board::active_scope(transaction, run)?;
+            Ok(())
+        })?;
+        self.colony_environment_search(search)
+    }
+
+    pub fn recover_colony_scans(&self) -> PResult<()> {
+        self.lock()?.execute(
+            "UPDATE colony_environment_folders SET state = 'queued' WHERE state = 'scanning'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    fn take_colony_scan(&self) -> PResult<Option<ScanJob>> {
+        let row = self.lock()?.query_row(
+            "UPDATE colony_environment_folders SET state = 'scanning'
+             WHERE id = (SELECT id FROM colony_environment_folders WHERE state = 'queued' ORDER BY rowid LIMIT 1)
+             RETURNING id, path, generation",
+            [],
+            |row| Ok(ScanJob { id: row.get(0)?, root: row.get(1)?, generation: row.get(2)? }),
+        ).optional()?;
+        Ok(row)
+    }
+
+    fn finish_colony_scan(&self, job: ScanJob, result: Result<Scan, &'static str>) -> PResult<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        let (state, error) = match &result {
+            Ok(scan) if scan.incomplete => ("partial", Some("colony_scan_incomplete")),
+            Ok(_) => ("ready", None),
+            Err(error) => ("failed", Some(*error)),
+        };
+        let matches = transaction.execute(
+            "UPDATE colony_environment_folders SET state = ?3, error = ?4
+             WHERE id = ?1 AND generation = ?2 AND state = 'scanning'",
+            params![job.id, job.generation, state, error],
+        )?;
+        if matches == 0 {
+            return Ok(());
+        }
+        if let Ok(scan) = result {
+            transaction.execute(
+                "DELETE FROM colony_environment_entries WHERE folder_id = ?1",
+                [&job.id],
+            )?;
+            {
+                let mut insert = transaction.prepare(
+                    "INSERT INTO colony_environment_entries (folder_id, path, kind, modified_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )?;
+                for entry in &scan.entries {
+                    insert.execute(params![job.id, entry.path, entry.kind, entry.modified_at])?;
+                }
+            }
+            transaction.execute(
+                "UPDATE colony_environment_folders SET indexed_at = ?2, entry_count = ?3 WHERE id = ?1",
+                params![job.id, timestamp(SystemTime::now()), scan.entries.len()],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+fn scan(root: &Path, shutdown: &CancellationToken) -> Result<Scan, &'static str> {
+    if !root
+        .canonicalize()
+        .is_ok_and(|path| path == root && path.is_dir())
+    {
+        return Err("colony_folder_unavailable");
+    }
+    let mut scan = Scan {
+        entries: Vec::new(),
+        incomplete: false,
+    };
+    for item in WalkDir::new(root).min_depth(1).follow_root_links(false) {
+        if shutdown.is_cancelled() {
+            return Err("colony_scan_interrupted");
+        }
+        let Ok(item) = item else {
+            scan.incomplete = true;
+            continue;
+        };
+        let kind = if item.file_type().is_dir() {
+            "directory"
+        } else if item.file_type().is_file() {
+            "file"
+        } else {
+            continue;
+        };
+        let Some(path) = item.path().strip_prefix(root).ok().and_then(Path::to_str) else {
+            scan.incomplete = true;
+            continue;
+        };
+        if scan.entries.len() == MAX_ENTRIES {
+            scan.incomplete = true;
+            break;
+        }
+        let modified_at = fs::symlink_metadata(item.path())
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(timestamp);
+        scan.entries.push(Entry {
+            path: path.to_owned(),
+            kind,
+            modified_at,
+        });
+    }
+    Ok(scan)
+}
+
+pub async fn index_colony_folders(store: Store, shutdown: CancellationToken) {
+    while !shutdown.is_cancelled() {
+        let indexed = {
+            let store = store.clone();
+            let shutdown = shutdown.clone();
+            tokio::task::spawn_blocking(move || {
+                let Some(job) = store.take_colony_scan()? else {
+                    return Ok(false);
+                };
+                let result = scan(Path::new(&job.root), &shutdown);
+                if !shutdown.is_cancelled() {
+                    store.finish_colony_scan(job, result)?;
+                }
+                Ok::<_, Fault>(true)
+            })
+            .await
+        };
+        match indexed {
+            Ok(Ok(true)) => continue,
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => eprintln!("colony index: {error}"),
+            Err(error) => eprintln!("colony index worker: {error}"),
+        }
+        tokio::select! {
+            _ = shutdown.cancelled() => break,
+            _ = tokio::time::sleep(Duration::from_millis(400)) => {}
+        }
+    }
+}

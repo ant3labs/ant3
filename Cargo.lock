@@ -160,6 +160,7 @@ dependencies = [
  "sha2",
  "tokio",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -242,7 +243,9 @@ dependencies = [
  "ant3-platform",
  "ant3-plugins",
  "async-trait",
+ "axum",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
