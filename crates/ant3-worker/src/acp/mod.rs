@@ -31,6 +31,8 @@ struct Executor {
     #[serde(default)]
     inherit_env: Vec<String>,
     auth_method: Option<String>,
+    #[serde(default)]
+    disabled_models: Vec<String>,
 }
 
 impl AcpExecutors {
@@ -49,6 +51,7 @@ impl AcpExecutors {
                 || entry.command.trim().is_empty()
                 || entry.command.contains('\0')
                 || entry.args.iter().any(|arg| arg.contains('\0'))
+                || entry.disabled_models.iter().any(String::is_empty)
                 || entry.inherit_env.iter().any(|name| {
                     name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 })

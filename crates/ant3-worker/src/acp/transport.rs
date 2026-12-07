@@ -35,6 +35,79 @@ pub(super) enum TurnError {
     Cancelled,
 }
 
+fn enabled_model<'a>(
+    preferred: Option<&'a str>,
+    option: Option<&'a Value>,
+    legacy: &'a Value,
+    disabled: &[String],
+) -> ProtocolResult<Option<&'a str>> {
+    let enabled = |model: &str| !disabled.iter().any(|id| id == model);
+    if let Some(preferred) = preferred {
+        return enabled(preferred)
+            .then_some(Some(preferred))
+            .ok_or("acp_model_disabled");
+    }
+    if disabled.is_empty() {
+        return Ok(None);
+    }
+    let current = option
+        .and_then(|option| option["currentValue"].as_str())
+        .or_else(|| legacy["currentModelId"].as_str());
+    if current.is_some_and(enabled) {
+        return Ok(None);
+    }
+    let available = option.map_or(&legacy["availableModels"], |option| &option["options"]);
+    available
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|entry| {
+            entry["options"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(entry))
+        })
+        .filter_map(|entry| {
+            entry["value"]
+                .as_str()
+                .or_else(|| entry["modelId"].as_str())
+        })
+        .find(|model| enabled(model))
+        .map(Some)
+        .ok_or("acp_no_enabled_models")
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_model_is_replaced_in_both_discovery_formats() {
+        let disabled = ["a".to_owned()];
+        let legacy =
+            json!({"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]});
+        let option =
+            json!({"currentValue":"a","options":[{"options":[{"value":"a"},{"value":"b"}]}]});
+        assert_eq!(enabled_model(None, None, &legacy, &disabled), Ok(Some("b")));
+        assert_eq!(
+            enabled_model(None, Some(&option), &Value::Null, &disabled),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(Some("a"), None, &legacy, &disabled),
+            Err("acp_model_disabled")
+        );
+        assert_eq!(
+            enabled_model(Some("b"), None, &legacy, &disabled),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(None, None, &legacy, &["a".into(), "b".into()]),
+            Err("acp_no_enabled_models")
+        );
+    }
+}
+
 impl Session {
     pub async fn open(
         executor: &Executor,
@@ -103,11 +176,15 @@ impl Session {
             .filter(|id| !id.is_empty() && id.len() <= 1024)
             .ok_or("acp_invalid_session_id")?
             .into();
-        if let Some(model) = choice.and_then(|choice| choice.model.as_deref()) {
-            if let Some(option) = created["configOptions"]
-                .as_array()
-                .and_then(|options| options.iter().find(|option| option["category"] == "model"))
-            {
+        let model_option = created["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|option| option["category"] == "model"));
+        let models = &created["models"];
+        let preferred = choice.and_then(|choice| choice.model.as_deref());
+        if let Some(model) =
+            enabled_model(preferred, model_option, models, &executor.disabled_models)?
+        {
+            if let Some(option) = model_option {
                 if option["currentValue"] != model {
                     session
                         .request(
@@ -119,8 +196,8 @@ impl Session {
                         .await
                         .map_err(|_| "acp_model_not_available")?;
                 }
-            } else if created["models"].is_object() {
-                if created["models"]["currentModelId"] != model {
+            } else if models.is_object() {
+                if models["currentModelId"] != model {
                     session
                         .request(
                             "session/set_model",
