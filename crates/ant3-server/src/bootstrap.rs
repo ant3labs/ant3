@@ -13,7 +13,11 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
-use tokio::{sync::Mutex, task::JoinHandle};
+use tokio::{
+    sync::{Mutex, OwnedRwLockWriteGuard},
+    task::JoinHandle,
+};
+#[derive(Clone)]
 pub struct Options {
     pub port: u16,
     pub data_dir: PathBuf,
@@ -25,9 +29,31 @@ pub struct Options {
 pub struct Daemon {
     pub port: u16,
     task: JoinHandle<crate::ServerResult<()>>,
+    store: Store,
+    work_gate: runtime::WorkGate,
 }
 
 impl Daemon {
+    /// Prevent new routing and claims while the host applies an idle change.
+    pub async fn reserve_idle(&self) -> crate::ServerResult<Option<OwnedRwLockWriteGuard<()>>> {
+        let Ok(guard) = tokio::time::timeout(
+            std::time::Duration::from_millis(150),
+            self.work_gate.clone().write_owned(),
+        )
+        .await
+        else {
+            return Ok(None);
+        };
+        let active = self.store.transaction(|tx| {
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE state IN ('queued', 'running'))",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })?;
+        Ok((!active).then_some(guard))
+    }
+
     pub async fn wait(self) -> crate::ServerResult<()> {
         self.task.await?
     }
@@ -220,16 +246,18 @@ pub async fn start(
         "daemon",
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
-    let worker = tokio::spawn(runtime::worker_loop_with_acp(
+    let work_gate = runtime::WorkGate::default();
+    let worker = tokio::spawn(runtime::worker_loop_with_work_gate(
         store.clone(),
         models.clone(),
         cancellations.clone(),
         shutdown.clone(),
         plugins.clone(),
         acp,
+        work_gate.clone(),
     ));
     let app = router(App {
-        store,
+        store: store.clone(),
         token,
         cancellations,
         models,
@@ -251,5 +279,10 @@ pub async fn start(
         drop(lock);
         Ok(())
     });
-    Ok(Daemon { port, task })
+    Ok(Daemon {
+        port,
+        task,
+        store,
+        work_gate,
+    })
 }

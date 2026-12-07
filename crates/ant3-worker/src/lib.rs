@@ -22,6 +22,7 @@ pub use recovery::{recover, recover_with_models};
 pub use codex::find_local_codex;
 pub use acp::AcpExecutors;
 pub use scheduler::{worker_loop, worker_loop_with_acp, worker_loop_with_plugins, worker_loop_with_router};
+pub use scheduler::{WorkGate, worker_loop_with_work_gate};
 
 /// Whether the offline regression model is compiled in (development tests only).
 pub const fn test_model_enabled() -> bool {

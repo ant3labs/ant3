@@ -36,6 +36,29 @@ pub async fn worker_loop_with_acp(
     plugins: ant3_plugins::ProcessHost,
     acp: AcpExecutors,
 ) {
+    worker_loop_with_work_gate(
+        store,
+        models,
+        cancellations,
+        shutdown,
+        plugins,
+        acp,
+        WorkGate::default(),
+    )
+    .await;
+}
+
+pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
+
+pub async fn worker_loop_with_work_gate(
+    store: Store,
+    models: Models,
+    cancellations: Cancellations,
+    shutdown: CancellationToken,
+    plugins: ant3_plugins::ProcessHost,
+    acp: AcpExecutors,
+    work_gate: WorkGate,
+) {
     let router = match ant3_platform::routing::Router::from_env(&models) {
         Ok(router) => router,
         Err(error) => {
@@ -43,7 +66,17 @@ pub async fn worker_loop_with_acp(
             return;
         }
     };
-    run_workers(store, models, cancellations, shutdown, plugins, router, acp).await;
+    run_workers(
+        store,
+        models,
+        cancellations,
+        shutdown,
+        plugins,
+        router,
+        acp,
+        work_gate,
+    )
+    .await;
 }
 
 pub async fn worker_loop_with_router(
@@ -62,6 +95,7 @@ pub async fn worker_loop_with_router(
         plugins,
         router,
         AcpExecutors::default(),
+        WorkGate::default(),
     )
     .await;
 }
@@ -74,17 +108,23 @@ async fn run_workers(
     plugins: ant3_plugins::ProcessHost,
     router: ant3_platform::routing::Router,
     acp: AcpExecutors,
+    work_gate: WorkGate,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let route_store = store.clone();
     let route_models = models.clone();
     let route_stop = shutdown.clone();
+    let route_gate = work_gate.clone();
     let processes = plugins.is_enabled();
     let shared_tool = acp.capability();
     let routing = tokio::spawn(async move {
         let mut router = router.with_shared_tool(shared_tool.clone());
         let mut revision = 0;
         loop {
+            let admission = tokio::select! {
+                _ = route_stop.cancelled() => break,
+                admission = route_gate.read() => admission,
+            };
             if route_stop.is_cancelled() {
                 break;
             }
@@ -104,6 +144,7 @@ async fn run_workers(
             {
                 eprintln!("Task routing failed: {error}");
             }
+            drop(admission);
             tokio::select! {_=route_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
         }
     });
@@ -132,7 +173,19 @@ async fn run_workers(
             eprintln!("Task board reconciliation failed: {error}");
         }
         if tasks.len() < ant3_platform::limits::WORKERS {
-            match store.claim() {
+            let claim = {
+                let admission = tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    admission = work_gate.read() => admission,
+                };
+                if shutdown.is_cancelled() {
+                    break;
+                }
+                let claim = store.claim();
+                drop(admission);
+                claim
+            };
+            match claim {
                 Ok(Some(work)) => {
                     let run = work["id"].as_str().unwrap_or_default().to_string();
                     let agent = work["instance_id"].as_str().unwrap_or_default().to_string();
