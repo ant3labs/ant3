@@ -177,6 +177,7 @@ crates/
 │   │   │   └── mod.rs
 │   │   ├── control/
 │   │   │   ├── presets/
+│   │   │   │   ├── config.rs
 │   │   │   │   └── mod.rs
 │   │   │   ├── fleets.rs
 │   │   │   ├── lifecycle.rs
@@ -186,6 +187,7 @@ crates/
 │   │   │   └── mod.rs
 │   │   ├── scheduling/
 │   │   │   ├── board/
+│   │   │   │   ├── attachments.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── tools.rs
 │   │   │   ├── audit.rs
@@ -207,6 +209,7 @@ crates/
 │   │   ├── workspaces/
 │   │   │   ├── mod.rs
 │   │   │   └── tools.rs
+│   │   ├── colony_environment.rs
 │   │   ├── lib.rs
 │   │   └── settings.rs
 │   ├── tests/
@@ -250,6 +253,7 @@ crates/
 │   │   ├── api/
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs
+│   │   │   ├── colony_environment.rs
 │   │   │   ├── handlers.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── routes.rs
@@ -264,6 +268,7 @@ crates/
 │   │   ├── board.rs
 │   │   ├── builtin_plugins.rs
 │   │   ├── chat.rs
+│   │   ├── colony_environment.rs
 │   │   ├── decision.rs
 │   │   ├── division.rs
 │   │   ├── energy.rs
@@ -299,6 +304,7 @@ crates/
     │   │   └── transport.rs
     │   ├── board-protocol.txt
     │   ├── codex.rs
+    │   ├── colony_memory.rs
     │   ├── lib.rs
     │   ├── local.rs
     │   ├── recovery.rs
