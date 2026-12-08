@@ -16,9 +16,11 @@ async fn recover_platform(store: &Store, soldier_available: bool) -> PResult<()>
     for agent in store.active_sessions()? {
         let session = store.load(&agent).await.map_err(core_error)?;
         if let Some(active) = session.active_run {
-            ant3::session::recover_interrupted(store, &agent, &active)
-                .await
-                .map_err(core_error)?;
+            if store.resuming_user_answer(&agent)? {
+                ant3::session::recover_before_dispatch(store, &agent, &active).await
+            } else {
+                ant3::session::recover_interrupted(store, &agent, &active).await
+            }.map_err(core_error)?;
         }
     }
     store.recover_startup()?;

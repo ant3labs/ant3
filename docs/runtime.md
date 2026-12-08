@@ -38,6 +38,12 @@ A host that enables `Ant::with_timer_wait` exposes `platform.run.wait`. The mode
 
 The platform parks the Run in SQLite, keeps its task claim and releases its worker slot. When the deadline is due, it claims the same Run and continues in the same session with a fresh delivery ID. Earlier outcomes remain in the conversation and in the final Run report. Recovery can park a completed timer receipt after a crash between the session checkpoint and the scheduler write. A resumed delivery without an admitted turn can be queued again. A running tool with an uncertain result still uses interrupted recovery. Cancellation clears a parked timer and preserves previous receipts.
 
+### Task questions and operator updates
+
+Native model runs can use `platform.run.ask_user` to ask one question with up to five optional choices. Only the asking run parks. A reply targets its question ID and records the answer and wakeup in one transaction. The same run resumes with the answer and its existing receipts. Duplicate submissions share the original command receipt. On restart an answered turn can be queued again if no tool dispatch was recorded.
+
+Task updates are persisted against the task root. The runtime merges new input before generation and checks its version together with the tool dispatch checkpoint. An update can cut short an in-flight model response. A tool already admitted runs to its receipt. Calls still awaiting dispatch are replanned against the update. The execution status endpoint reads recorded activity and can respond while a model or tool is still running.
+
 ## Conversation and recovery contract
 
 - User messages, complete assistant replies (including tool calls/continuation), and every tool result are persisted. A normal assistant question followed by a normal user message is a multi-turn interaction; no clarification state machine is required.

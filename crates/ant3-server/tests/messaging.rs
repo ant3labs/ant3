@@ -428,8 +428,8 @@ async fn responses_worker_sends_as_current_run_and_recipient_consumes_durable_en
         .unwrap();
     s.transaction(|tx| {
         tx.execute(
-            "INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at) VALUES(?,?,?,?,0)",
-            rusqlite::params![source_agent, root_id, root_id, src_run["id"].as_str().unwrap()],
+            "INSERT INTO board_members(instance_id,root_id,task_id,run_id,claimed_task_id,created_at) VALUES(?,?,?,?,?,0)",
+            rusqlite::params![source_agent, root_id, root_id, src_run["id"].as_str().unwrap(), root_id],
         )?;
         Ok(())
     })
@@ -438,9 +438,10 @@ async fn responses_worker_sends_as_current_run_and_recipient_consumes_durable_en
     let service=Router::new().route("/responses",post(move |Json(body):Json<Value>|{let target=target.clone();let fleet_id=fleet_id.to_owned();async move {
         if body["input"].as_array().unwrap().iter().any(|i|i["type"]=="function_call_output") {
             Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"sent durable handoff"}]}]}))
-        }else {
-            let tool=body["tools"].as_array().unwrap().iter().find(|t|t["description"].as_str().unwrap().starts_with("Send task data")).unwrap();
+        } else if let Some(tool) = body["tools"].as_array().into_iter().flatten().find(|tool| tool["description"].as_str().is_some_and(|d| d.starts_with("Send task data"))) {
             Json(json!({"status":"completed","output":[{"type":"function_call","call_id":"send-1","name":tool["name"],"arguments":json!({"recipient_id":target,"text":"检查交接凭据","key":format!("handoff-{fleet_id}")}).to_string()}]}))
+        } else {
+            Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"handoff received"}]}]}))
         }
     }}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

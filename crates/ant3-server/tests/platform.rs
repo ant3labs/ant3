@@ -249,6 +249,7 @@ async fn recovery_preserves_known_receipt_after_platform_settlement_crash() {
         serde_json::to_string(&("platform", run["id"].as_str().unwrap())).unwrap(),
         ant3::Report {
             wait: None,
+                question: None,
             run_id: "kernel-uuid".into(),
             output: Some("known output".into()),
             error: None,
@@ -694,6 +695,7 @@ async fn recovery_preserves_a_known_cancelled_receipt() {
         serde_json::to_string(&("platform", run["id"].as_str().unwrap())).unwrap(),
         ant3::Report {
             wait: None,
+                question: None,
             run_id: "kernel-cancelled".into(),
             output: None,
             error: Some(ant3::Error::new("cancelled")),

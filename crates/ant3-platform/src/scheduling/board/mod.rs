@@ -89,6 +89,17 @@ pub(crate) fn record_review(
 pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     task(tx, id)
 }
+fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Vec<Value>> {
+    let mut stmt = tx.prepare(
+        "SELECT json_extract(r.report,'$.question') FROM runs r JOIN board_members m ON m.run_id=r.id
+         JOIN run_waits w ON w.run_id=r.id WHERE m.root_id=? AND (?=? OR m.task_id=?)
+         AND r.state='waiting' AND w.wake_at IS NULL AND r.cancel_requested=0
+         AND json_extract(r.report,'$.question.id') IS NOT NULL ORDER BY r.created_at,r.rowid"
+    )?;
+    stmt.query_map(params![root,task,root,task], |r|r.get::<_,String>(0))?
+        .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect()
+}
+
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
@@ -100,6 +111,21 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         ).optional()?.flatten();
         if let Some(wait) = wait {
             value["run_wait"] = serde_json::from_str(&wait)?;
+        }
+    }
+    if matches!(value["state"].as_str(), Some("pending" | "running" | "waiting")) {
+        let root = value["root_id"].as_str().unwrap_or_default();
+        let can_continue: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
+             JOIN run_input_cursors c ON c.run_id=r.id
+             WHERE m.root_id=? AND r.state IN ('queued','running','waiting')
+               AND r.cancel_requested=0 AND c.closed=0)",
+            [root], |row| row.get(0),
+        )?;
+        let questions = pending_questions(tx, root, id)?;
+        value["can_continue"] = json!(can_continue);
+        if !questions.is_empty() {
+            value["questions"] = json!(questions);
         }
     }
     let attachments = attachments::metadata(tx, id)?;

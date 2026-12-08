@@ -45,6 +45,23 @@ pub(super) async fn board_list(
         "conversation": conversation,
     })))
 }
+pub(super) async fn task_execution_status(
+    State(app): State<App>,
+    Path(task): Path<String>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.task_execution_status(&task)?))
+}
+
+pub(super) async fn post_task_input(
+    State(app): State<App>,
+    Path(task): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<ant3_platform::storage::interaction::TaskInput>,
+) -> PResult<Json<Value>> {
+    app.store.post_task_input(&task, &input, key(&headers)?)?;
+    Ok(Json(app.store.board_task(&task)?))
+}
+
 pub(super) async fn board_create(
     State(app): State<App>,
     headers: HeaderMap,

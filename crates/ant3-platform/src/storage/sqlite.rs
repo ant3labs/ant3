@@ -564,16 +564,16 @@ impl Store {
         self.transaction(|tx| {
             crate::lifecycle::reconcile(tx)?;
             let row = tx.query_row(
-                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state
+                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id')
                  FROM runs r JOIN instances i ON i.id=r.instance_id
                  LEFT JOIN run_waits w ON w.run_id=r.id
                  WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
                  ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
                 [now()],
                 |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
-                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?)),
+                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?)),
             ).optional()?;
-            let Some((run, agent, input, snapshot, mut resume_count, state)) = row else {
+            let Some((run, agent, input, snapshot, mut resume_count, state, question)) = row else {
                 return Ok(None);
             };
             if state == "waiting" {
@@ -585,7 +585,7 @@ impl Store {
             event(tx,"run.started",&run,json!({"instance_id":agent}))?;
             Ok(Some(json!({
                 "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
-                "resume_count":resume_count,
+                "resume_count":resume_count,"user_answered":question.is_some(),
             })))
         })
     }
@@ -654,6 +654,17 @@ impl Store {
                     Self::run_delivery_id(&run, resume_count),
                 ))?;
                 let known = session.as_ref().and_then(|s| s.completed.get(&delivery));
+                if resume_count > 0 && known.is_some_and(|report| {
+                    report.error.as_ref().is_some_and(|e| e.code == "interrupted_before_dispatch")
+                }) && tx.query_row("SELECT cancel_requested=0 FROM runs WHERE id=?", [&run], |r| r.get::<_,bool>(0))? {
+                    // The answer is already in the task input log or session. Allocate
+                    // a fresh delivery for a model turn that started no tools.
+                    tx.execute("UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?", [&run])?;
+                    tx.execute("UPDATE runs SET state='queued' WHERE id=?", [&run])?;
+                    tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [&run])?;
+                    event(tx,"run.recovered",&run,json!({"state":"queued"}))?;
+                    continue;
+                }
                 let (state, report) = if let Some(report) = known {
                     let state = match report.error.as_ref().map(|e| e.code.as_str()) {
                         None => "completed",
@@ -810,10 +821,31 @@ fn finish_run(
     } else {
         report
     };
+    if state == "completed" && !report["question"].is_null() && !outcome_unknown(&report) {
+        let question: ant3::UserQuestion = serde_json::from_value(report["question"].clone())?;
+        if !cancelled {
+            let count: u32 = tx.query_row(
+                "SELECT coalesce((SELECT resume_count FROM run_waits WHERE run_id=?),0)",
+                [run], |row| row.get(0),
+            )?;
+            let id = format!("{run}:{count}");
+            report["question"] = json!({"id":id,"prompt":question.prompt,"choices":question.choices});
+            tx.execute(
+                "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL) ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
+                [run],
+            )?;
+            tx.execute("UPDATE runs SET state='waiting',report=? WHERE id=?",params![report.to_string(),run])?;
+            event(tx,"run.question",run,report["question"].clone())?;
+            return Ok(());
+        }
+        state = "cancelled";
+        report["error"] = json!({"code":"cancelled"});
+    }
     if outcome_unknown(&report) {
         state = "interrupted";
         if let Some(fields) = report.as_object_mut() {
             fields.remove("wait");
+        fields.remove("question");
         }
     } else if state == "completed" && !report["wait"].is_null() {
         let wait: ant3::TimerWait = serde_json::from_value(report["wait"].clone())?;
@@ -843,6 +875,7 @@ fn finish_run(
     }
     if let Some(fields) = report.as_object_mut() {
         fields.remove("wait");
+        fields.remove("question");
     }
     settle_run(tx, run, agent, state, &report)
 }
@@ -894,6 +927,7 @@ pub(crate) fn cancel_parked_run(tx: &Transaction<'_>, run: &str, agent: &str) ->
         .unwrap_or_else(|| json!({}));
     if let Some(fields) = report.as_object_mut() {
         fields.remove("wait");
+        fields.remove("question");
     }
     report["error"] = json!({"code":"cancelled"});
     tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [run])?;

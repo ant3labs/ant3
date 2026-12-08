@@ -8,10 +8,12 @@ use std::{
     time::Instant,
 };
 
+const ASK_TOOL: &str = "platform.run.ask_user";
 const WAIT_TOOL: &str = "platform.run.wait";
 
 pub struct Ant {
     timer_wait: bool,
+    user_input: bool,
     registry: Registry,
     limits: Limits,
     trace: trace::Trace,
@@ -37,6 +39,7 @@ impl Ant {
     pub fn new(registry: Registry, limits: Limits) -> Self {
         Self {
             timer_wait: false,
+            user_input: false,
             registry,
             limits,
             trace: trace::Trace::default(),
@@ -46,6 +49,10 @@ impl Ant {
     /// Enable durable timer requests for a host that can park and resume runs.
     pub fn with_timer_wait(mut self) -> Self {
         self.timer_wait = true;
+        self
+    }
+    pub fn with_user_input(mut self) -> Self {
+        self.user_input = true;
         self
     }
     pub fn with_context_budget(mut self, budget: context::ContextBudget) -> Self {
@@ -180,6 +187,20 @@ impl Ant {
                 mutates: false,
             });
         }
+        if self.user_input {
+            if available_tools.iter().any(|tool| tool.name == ASK_TOOL) {
+                return Err(Error::new("reserved_tool_name"));
+            }
+            tools.push(ToolSpec {
+                name: ASK_TOOL.into(),
+                description: "Ask the user for a missing decision needed to proceed. Call alone after any independent work. The run suspends and resumes with the answer. Include a question and optionally up to five choices. Request no credentials.".into(),
+                parameters: json!({"type":"object","properties":{
+                    "prompt":{"type":"string","minLength":1,"maxLength":2000},
+                    "choices":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":240}}
+                },"required":["prompt"],"additionalProperties":false}),
+                mutates: false,
+            });
+        }
         if task
             .required_tool
             .as_ref()
@@ -247,6 +268,7 @@ impl Ant {
         session.checkpoint(store, session_id).await?;
         let mut report = Report {
             wait: None,
+            question: None,
             run_id: ctx.run_id.clone(),
             output: None,
             error: None,
@@ -314,9 +336,25 @@ impl Ant {
                 }
             }
             let round_limit = u64::from(self.limits.rounds);
-            for round in (0u64..).take_while(|r| round_limit == u64::from(u32::MAX) || *r < round_limit) {
+            'rounds: for round in (0u64..).take_while(|r| round_limit == u64::from(u32::MAX) || *r < round_limit) {
                 if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                 self.remaining(start)?;
+                let mut input_cursor = 0;
+                if self.user_input {
+                    loop {
+                        let input = store.operator_input().await?;
+                        input_cursor = input.cursor;
+                        if input.messages.is_empty() {
+                            break;
+                        }
+                        let previous_turns = session.turns.len();
+                        session.turns.extend(input.messages.into_iter().map(Turn::User));
+                        if session.checkpoint_input(store, session_id, input_cursor, false).await? {
+                            break;
+                        }
+                        session.turns.truncate(previous_turns);
+                    }
+                }
                 let projected = session.projected_input(&instructions, &tools)?;
                 let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
                 self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
@@ -418,16 +456,29 @@ impl Ant {
                 let admitted_tools = input.tools.clone();
                 live.reset();
                 live_unreported = true;
-                let response = tokio::time::timeout(remaining, model.complete(input, &live, cancel.clone()));
+                let model_cancel = cancel.child_token();
+                let response = tokio::time::timeout(remaining, model.complete(input, &live, model_cancel.clone()));
                 tokio::pin!(response);
                 let heartbeat = Duration::from_secs(30);
                 let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let poll_period = Duration::from_millis(500);
+                let mut operator_poll = tokio::time::interval_at(tokio::time::Instant::now() + poll_period, poll_period);
+                operator_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 let outcome = loop {
                     tokio::select! {
                         biased;
                         _ = cancel.cancelled() => return Err(Error::new("cancelled")),
                         result = &mut response => break result.map_err(|_| Error::new("timeout"))?,
+                        _ = operator_poll.tick(), if self.user_input => {
+                            if store.operator_input().await?.cursor != input_cursor {
+                                model_cancel.cancel();
+                                let _ = tokio::time::timeout(Duration::from_secs(1), &mut response).await;
+                                generation += model_started.elapsed();
+                                live_unreported = false;
+                                continue 'rounds;
+                            }
+                        }
                         _ = interval.tick() => {
                             let _ = tokio::time::timeout(Duration::from_secs(1), self.emit(
                                 &ctx, &sequence, "model_progress",
@@ -474,7 +525,14 @@ impl Ant {
                 }
                 session.turns.push(Turn::Assistant(reply.clone()));
                 live_unreported = false;
-                session.checkpoint(store, session_id).await?;
+                if self.user_input {
+                    if !session.checkpoint_input(store, session_id, input_cursor, reply.calls.is_empty()).await? {
+                        session.turns.pop();
+                        continue;
+                    }
+                } else {
+                    session.checkpoint(store, session_id).await?;
+                }
                 // Reasoning is carried on the completed event so a later replay
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});
@@ -505,13 +563,25 @@ impl Ant {
                         if batch.len() > 1 {
                             // Admit the entire batch before polling any tool. A
                             // failed checkpoint/observer here starts no effects.
+                            if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
+                            self.remaining(start)?;
+                            let previous_dispatches = session.dispatches.len();
                             for call in &batch {
-                                if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
-                                self.remaining(start)?;
-                                self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
                                 session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:call.clone(), effective:call.clone(), denied:None });
                             }
-                            session.checkpoint(store,session_id).await?;
+                            if self.user_input {
+                                if !session.checkpoint_input(store, session_id, input_cursor, false).await? {
+                                    session.dispatches.truncate(previous_dispatches);
+                                    skipped_for_user_input(&mut session, &mut report, calls);
+                                    session.checkpoint(store, session_id).await?;
+                                    continue 'rounds;
+                                }
+                            } else {
+                                session.checkpoint(store,session_id).await?;
+                            }
+                            for call in &batch {
+                                self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
+                            }
                             for call in batch {
                                 calls.pop_front();
                                 count += 1;
@@ -551,14 +621,38 @@ impl Ant {
                         if self.limits.tool_calls != u32::MAX && count > u64::from(self.limits.tool_calls) { return Err(Error::new("tool_limit")); }
                         if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                         self.remaining(start)?;
-                        self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         if !admitted_tools.iter().any(|t| t.name == call.name) {
                             denied = Some(Self::tool_not_allowed(task, &call.name));
                         }
                         session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:original_call.clone(), effective:call.clone(), denied:denied.clone() });
-                        session.checkpoint(store,session_id).await?;
+                        if self.user_input {
+                            if !session.checkpoint_input(store, session_id, input_cursor, false).await? {
+                                session.dispatches.pop();
+                                calls.push_front(original_call);
+                                skipped_for_user_input(&mut session, &mut report, calls);
+                                session.checkpoint(store, session_id).await?;
+                                continue 'rounds;
+                            }
+                        } else {
+                            session.checkpoint(store,session_id).await?;
+                        }
+                        self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         let output = if let Some(error) = denied {
                             ToolOutput { changed:false, content:json!({"error":error.code,"message":error.message}) }
+                        } else if self.user_input && call.name == ASK_TOOL {
+                            let ready = task.required_tool.as_ref().is_none_or(|name| {
+                                report.observations.iter().any(|observation| {
+                                    &observation.call.name == name && observation.output.changed
+                                })
+                            });
+                            let question = serde_json::from_value::<UserQuestion>(call.arguments.clone()).ok()
+                                .filter(|question| single_call && ready && original_call.name == ASK_TOOL && question.valid());
+                            let content = match &question {
+                                Some(question) => json!({"state":"waiting_for_user","question":question}),
+                                None => json!({"error":"invalid_arguments","message":"Call ask_user alone with a valid question after completing any required tool."}),
+                            };
+                            report.question = question;
+                            ToolOutput { content, changed: false }
                         } else if self.timer_wait && call.name == WAIT_TOOL {
                             let ready = task.required_tool.as_ref().is_none_or(|name| {
                                 report.observations.iter().any(|observation| {
@@ -636,7 +730,7 @@ impl Ant {
                     let observation = Observation { call: original_call, output };
                     report.observations.push(observation.clone());
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
-                    if report.wait.is_some() {
+                    if report.wait.is_some() || report.question.is_some() {
                         // Persist the timer and its receipt together at settlement.
                         return Ok(());
                     }
@@ -691,8 +785,9 @@ impl Ant {
         session.completed.insert(delivery, report.clone());
         if let Err(error) = session.checkpoint(store, session_id).await {
             report.wait = None;
+            report.question = None;
             report.error.get_or_insert(error);
-        } else if report.wait.is_some() {
+        } else if report.wait.is_some() || report.question.is_some() {
             // The host publishes the wait after committing its scheduler state.
             return Ok(report);
         }
@@ -925,6 +1020,19 @@ impl Ant {
         }
         names
     }
+}
+
+fn skipped_for_user_input(
+    session: &mut session::Session,
+    report: &mut Report,
+    calls: VecDeque<Call>,
+) {
+    let observations: Vec<_> = calls.into_iter().map(|call| Observation {
+        call,
+        output: ToolOutput { content: json!({"error":"superseded_by_user_input","message":"This call was never dispatched. Replan using the user's latest instructions."}), changed: false },
+    }).collect();
+    report.observations.extend(observations.iter().cloned());
+    session.turns.push(Turn::Tools(observations));
 }
 
 fn timer_wait(arguments: &Value) -> Option<TimerWait> {

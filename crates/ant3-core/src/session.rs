@@ -81,12 +81,32 @@ pub struct Session {
     /// Delivery deduplication includes the source in the key, not just event ID.
     pub completed: BTreeMap<String, Report>,
 }
+#[derive(Default)]
+pub struct OperatorInput {
+    pub cursor: i64,
+    pub messages: Vec<String>,
+}
+
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn load(&self, id: &str) -> Result<Session>;
     /// Create at revision zero or replace exactly expected_revision. The stored
     /// revision must become expected_revision + 1, even for an empty session.
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> Result<()>;
+    async fn operator_input(&self) -> Result<OperatorInput> {
+        Ok(OperatorInput::default())
+    }
+    async fn save_with_input(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &Session,
+        _cursor: i64,
+        _closed: bool,
+    ) -> Result<bool> {
+        self.save(id, expected_revision, session).await?;
+        Ok(true)
+    }
 }
 #[derive(Default)]
 pub struct MemorySessionStore(Mutex<BTreeMap<String, Session>>);
@@ -338,6 +358,26 @@ impl Session {
         self.revision += 1;
         Ok(())
     }
+    pub(crate) async fn checkpoint_input(
+        &mut self,
+        store: &dyn SessionStore,
+        id: &str,
+        cursor: i64,
+        closed: bool,
+    ) -> Result<bool> {
+        let events_before = self.events.len();
+        self.seal()?;
+        if !store
+            .save_with_input(id, self.revision, self, cursor, closed)
+            .await?
+        {
+            self.events.truncate(events_before);
+            return Ok(false);
+        }
+        self.revision += 1;
+        Ok(true)
+    }
+
     /// Complete protocol pairs without pretending an interrupted tool succeeded.
     /// A persisted tool-start with no result is uncertain, never replayed here.
     pub(crate) fn settle_pending(&mut self, code: &str) {
@@ -374,11 +414,25 @@ fn json_prefix<T: Serialize>(values: &[T], prefix: &[T]) -> bool {
 /// live. Revision fencing prevents concurrent recovery from overwriting a run.
 /// This does NOT execute tools, discard receipts, or claim exactly-once effects.
 pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) -> Result<()> {
+    recover_interrupted_with(store, id, run, false).await
+}
+
+/// Settle a lost turn as safe to continue only when no tool dispatch was saved.
+pub async fn recover_before_dispatch(store: &dyn SessionStore, id: &str, run: &str) -> Result<()> {
+    recover_interrupted_with(store, id, run, true).await
+}
+
+async fn recover_interrupted_with(store: &dyn SessionStore, id: &str, run: &str, retry_safe: bool) -> Result<()> {
     let mut session = store.load(id).await?;
     session.ensure_supported()?;
     if session.active_run.as_deref() != Some(run) {
         return Err(Error::new("session_conflict"));
     }
+    let error = if retry_safe && !session.dispatches.iter().any(|dispatch| dispatch.run_id == run) {
+        "interrupted_before_dispatch"
+    } else {
+        "interrupted_outcome_unknown"
+    };
     let observations = session
         .turns
         .get(session.active_start..)
@@ -395,9 +449,10 @@ pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) 
             delivery,
             Report {
                 wait: None,
+                question: None,
                 run_id: run.into(),
                 output: None,
-                error: Some(Error::new("interrupted_outcome_unknown")),
+                error: Some(Error::new(error)),
                 observations,
                 usage: None,
                 generation_ms: 0,
@@ -405,7 +460,7 @@ pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) 
             },
         );
     }
-    session.settle_pending("interrupted_outcome_unknown");
+    session.settle_pending(error);
     session.active_run = None;
     session.checkpoint(store, id).await
 }

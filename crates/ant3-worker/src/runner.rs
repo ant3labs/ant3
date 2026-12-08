@@ -530,11 +530,22 @@ pub(super) async fn execute(
     } else {
         harness
     };
+    let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true)
+        && audit.is_none() && local_codex.is_none() && allows("platform.run.ask_user");
+    let interactive_store = InteractiveStore { store, run };
+    let (harness, session_store): (_, &dyn SessionStore) = if interactive {
+        store.enable_operator_input(run)?;
+        (harness.with_user_input(), &interactive_store)
+    } else {
+        (harness, store)
+    };
     let text = if resume_count == 0 {
         target
             .as_ref()
             .map(ant3_platform::board::task_prompt)
             .map_or_else(|| work["input"].clone(), Value::String)
+    } else if work["user_answered"] == true {
+        json!("The user answered your question. Continue the same task with the answer and the recorded tool results.")
     } else {
         json!(
             "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
@@ -542,7 +553,7 @@ pub(super) async fn execute(
     };
     let report = harness
         .run_session(
-            store,
+            session_store,
             agent,
             InboundEvent {
                 source: "platform".into(),
@@ -563,4 +574,26 @@ fn model_profile(metadata: &Value) -> Value {
         object.remove("stream");
     }
     profile
+}
+
+
+struct InteractiveStore<'a> {
+    store: &'a Store,
+    run: &'a str,
+}
+
+#[async_trait::async_trait]
+impl SessionStore for InteractiveStore<'_> {
+    async fn load(&self, id: &str) -> Result<ant3::session::Session> {
+        self.store.load(id).await
+    }
+    async fn save(&self, id: &str, revision: u64, session: &ant3::session::Session) -> Result<()> {
+        self.store.save(id, revision, session).await
+    }
+    async fn operator_input(&self) -> Result<ant3::session::OperatorInput> {
+        self.store.operator_input(self.run).map_err(|e| Error::new(e.1))
+    }
+    async fn save_with_input(&self, id: &str, revision: u64, session: &ant3::session::Session, cursor: i64, closed: bool) -> Result<bool> {
+        self.store.checkpoint_operator_input(self.run, id, revision, session, cursor, closed)
+    }
 }

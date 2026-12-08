@@ -320,9 +320,28 @@ pub struct TimerWait {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserQuestion {
+    pub prompt: String,
+    #[serde(default)]
+    pub choices: Vec<String>,
+}
+
+impl UserQuestion {
+    pub fn valid(&self) -> bool {
+        let label = |value: &str, limit| !value.trim().is_empty() && value.len() <= limit;
+        label(&self.prompt, 2000)
+            && self.choices.len() <= 5
+            && self.choices.iter().all(|choice| label(choice, 240))
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<TimerWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<UserQuestion>,
     pub run_id: String,
     pub output: Option<String>,
     pub error: Option<Error>,

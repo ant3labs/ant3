@@ -203,6 +203,7 @@ crates/
 │   │   │   └── traces.rs
 │   │   ├── storage/
 │   │   │   ├── chat.rs
+│   │   │   ├── interaction.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── plugins.rs
 │   │   │   ├── schema32.rs

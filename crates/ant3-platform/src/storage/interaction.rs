@@ -1,0 +1,271 @@
+use crate::{
+    domain::*,
+    store::{Store, event},
+};
+use ant3::session::Session;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskInput {
+    pub text: String,
+    pub question_id: Option<String>,
+}
+
+impl Store {
+    pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
+        let text = input.text.trim();
+        if text.is_empty() || text.len() > 8000 || key.is_empty() || key.len() > 160 {
+            return Err(fault(400, "invalid_task_input"));
+        }
+        self.transaction(|tx| {
+            let root: String = tx.query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
+                .optional()?.ok_or_else(|| fault(404, "board_task_not_found"))?;
+            if let Some((seq, previous, question)) = tx.query_row(
+                "SELECT seq,text,question_id FROM task_inputs WHERE root_id=? AND command_key=?",
+                params![root,key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)),
+            ).optional()? {
+                if previous != text || question != input.question_id {
+                    return Err(fault(409,"idempotency_conflict"));
+                }
+                return Ok(json!({"seq":seq,"task_id":root,"status":"received"}));
+            }
+            let run = if let Some(question_id) = &input.question_id {
+                let run: String = tx.query_row(
+                    "SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
+                     WHERE m.root_id=? AND r.state='waiting' AND r.cancel_requested=0
+                       AND json_extract(r.report,'$.question.id')=?
+                       AND NOT EXISTS(SELECT 1 FROM task_inputs i WHERE i.question_id=?)",
+                    params![root,question_id,question_id], |r| r.get(0),
+                ).optional()?.ok_or_else(||fault(409,"question_closed"))?;
+                tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?",params![now(),run])?;
+                Some(run)
+            } else {
+                let active: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
+                     JOIN run_input_cursors c ON c.run_id=r.id
+                     WHERE m.root_id=? AND r.state IN ('queued','running','waiting')
+                       AND r.cancel_requested=0 AND c.closed=0)",
+                    [&root], |r| r.get(0),
+                )?;
+                if !active {
+                    return Err(fault(409,"task_not_running"));
+                }
+                None
+            };
+            tx.execute(
+                "INSERT INTO task_inputs(root_id,run_id,question_id,command_key,text,created_at) VALUES(?,?,?,?,?,?)",
+                params![root,run,input.question_id,key,text,now()],
+            )?;
+            let seq = tx.last_insert_rowid();
+            event(tx,"task.input_received",&root,json!({"seq":seq,"text":text,"question_id":input.question_id,"run_id":run}))?;
+            Ok(json!({"seq":seq,"task_id":root,"status":"received"}))
+        })
+    }
+
+    pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {
+        Ok(self.lock()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs r JOIN run_waits w ON w.run_id=r.id
+             WHERE r.instance_id=? AND r.state='running' AND w.resume_count>0 AND r.cancel_requested=0
+               AND json_extract(r.report,'$.question.id') IS NOT NULL)",
+            [agent], |r| r.get(0),
+        )?)
+    }
+
+    pub fn enable_operator_input(&self, run: &str) -> PResult<()> {
+        self.transaction(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO run_input_cursors(run_id,seq) VALUES(?,0)",
+                [run],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn operator_input(&self, run: &str) -> PResult<ant3::session::OperatorInput> {
+        self.transaction(|tx| {
+            let cursor: i64 = tx
+                .query_row(
+                    "SELECT seq FROM run_input_cursors WHERE run_id=?",
+                    [run],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            let mut stmt = tx.prepare(
+                "SELECT i.seq,i.text,i.question_id FROM task_inputs i
+                 WHERE i.root_id=(SELECT root_id FROM board_members WHERE run_id=?)
+                   AND (i.run_id IS NULL OR i.run_id=?) AND i.seq>? ORDER BY i.seq",
+            )?;
+            let rows = stmt
+                .query_map(params![run, run, cursor], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let latest = rows.last().map_or(cursor, |row| row.0);
+            let messages = rows
+                .into_iter()
+                .map(|(_, text, question)| {
+                    if question.is_some() {
+                        format!("User answer to your question:\n{text}")
+                    } else {
+                        format!("User update for this task:\n{text}")
+                    }
+                })
+                .collect();
+            Ok(ant3::session::OperatorInput {
+                cursor: latest,
+                messages,
+            })
+        })
+    }
+
+    pub fn checkpoint_operator_input(
+        &self,
+        run: &str,
+        agent: &str,
+        revision: u64,
+        session: &Session,
+        cursor: i64,
+        closed: bool,
+    ) -> ant3::Result<bool> {
+        let mut db = self
+            .lock()
+            .map_err(|_| ant3::Error::new("session_storage"))?;
+        let tx = db
+            .transaction()
+            .map_err(|_| ant3::Error::new("session_storage"))?;
+        let latest = latest_input(&tx, run).map_err(|_| ant3::Error::new("session_storage"))?;
+        if latest != cursor {
+            return Ok(false);
+        }
+        ant3_storage::Database::save_session(&tx, agent, revision, session)?;
+        let previous: Option<i64> = tx
+            .query_row(
+                "SELECT seq FROM run_input_cursors WHERE run_id=?",
+                [run],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| ant3::Error::new("session_storage"))?;
+        tx.execute(
+            "INSERT INTO run_input_cursors(run_id,seq,closed) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET seq=excluded.seq,closed=excluded.closed",
+            params![run,cursor,closed],
+        ).map_err(|_|ant3::Error::new("session_storage"))?;
+        if cursor > previous.unwrap_or(0) {
+            event(
+                &tx,
+                "run.input_applied",
+                run,
+                json!({"through_input":cursor}),
+            )
+            .map_err(|_| ant3::Error::new("session_storage"))?;
+        }
+        tx.commit()
+            .map_err(|_| ant3::Error::new("session_storage"))?;
+        Ok(true)
+    }
+
+    pub fn task_execution_status(&self, task: &str) -> PResult<Value> {
+        self.transaction(|tx| {
+            let task = crate::board::task(tx, task)?;
+            let root = task["root_id"].as_str().unwrap_or_default();
+            let mut stmt = tx.prepare(
+                "SELECT json_object(
+                    'run_id',r.id,'task_id',m.task_id,'state',r.state,
+                    'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),
+                    'error',json_extract(r.report,'$.error.code'),
+                    'task_title',(SELECT title FROM board_tasks WHERE id=m.task_id),
+                    'last_failure',(SELECT json_object('tool', json_extract(f.body,'$.data.call.name'),
+                      'error',json_extract(f.body,'$.data.output.content.error'),'exit_code',json_extract(f.body,'$.data.output.content.exit_code'))
+                      FROM events f WHERE f.subject=r.id AND f.kind='execution.tool_completed'
+                      AND (json_extract(f.body,'$.data.output.content.error') IS NOT NULL OR json_extract(f.body,'$.data.output.content.exit_code')!=0)
+                      ORDER BY f.seq DESC LIMIT 1),
+                    'receipt_count',(SELECT count(*) FROM events e WHERE e.subject=r.id AND e.kind='execution.tool_completed'),
+                    'last_event',(SELECT json_object('kind',e.kind,'at',e.at,'tool',coalesce(json_extract(e.body,'$.data.name'),json_extract(e.body,'$.data.call.name')),
+                      'error',json_extract(e.body,'$.data.output.content.error'),'exit_code',json_extract(e.body,'$.data.output.content.exit_code'))
+                      FROM events e WHERE e.subject=r.id AND e.kind IN ('run.started','run.waiting','run.question','run.input_applied','run.resumed','run.settled','execution.model_started','execution.model_progress','execution.tool_started','execution.tool_progress','execution.tool_completed') ORDER BY e.seq DESC LIMIT 1))
+                 FROM board_members m JOIN runs r ON r.id=m.run_id
+                 WHERE m.root_id=? ORDER BY r.created_at DESC,r.rowid DESC LIMIT 64"
+            )?;
+            let rows = stmt.query_map([root], |r| r.get::<_,String>(0))?
+                .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;
+            let summary = execution_summary(&task, &rows);
+            Ok(json!({"task_id":task["id"],"state":task["state"],"runs":rows,"questions":task["questions"],"can_continue":task["can_continue"],"summary":summary}))
+        })
+    }
+}
+
+fn latest_input(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=(SELECT root_id FROM board_members WHERE run_id=?)
+         AND (run_id IS NULL OR run_id=?)",
+        params![run,run], |r| r.get(0),
+    )
+}
+
+fn execution_summary(task: &Value, runs: &[Value]) -> String {
+    let task_state = match task["state"].as_str() {
+        Some("completed") => "任务已完成",
+        Some("cancelled") => "任务已取消",
+        Some("failed") => "任务执行失败",
+        Some("interrupted") => "任务已中断，最后一步需核对",
+        Some("blocked") => "任务受阻",
+        Some("waiting") => "任务正在等待分工结果",
+        Some("pending") => "任务等待安排",
+        _ => "任务正在推进",
+    };
+    let mut lines = vec![task_state.to_owned()];
+    for run in runs.iter().take(12) {
+        let title = run["task_title"].as_str().unwrap_or("执行步骤");
+        let step = &run["last_event"];
+        let phase = match run["state"].as_str() {
+            Some("waiting") if run["question"].is_object() => "等待用户回答".to_owned(),
+            Some("waiting") => "定时等待".to_owned(),
+            Some("queued") => "等待执行".to_owned(),
+            Some("completed") => "已完成".to_owned(),
+            Some("cancelled") => "已取消".to_owned(),
+            Some("failed") => "失败".to_owned(),
+            Some("interrupted") => "结果待核对".to_owned(),
+            _ => match step["kind"].as_str() {
+                Some("execution.tool_started" | "execution.tool_progress") => {
+                    format!("正在执行 {}", step["tool"].as_str().unwrap_or("工具"))
+                }
+                Some("execution.model_started" | "execution.model_progress") => {
+                    "等待模型响应".to_owned()
+                }
+                _ => "执行中".to_owned(),
+            },
+        };
+        let receipts = run["receipt_count"].as_u64().unwrap_or(0);
+        let mut line = format!("{title} · {phase} · {receipts} 项工具回执");
+        if let Some(at) = step["at"].as_i64() {
+            // Use elapsed time rather than assuming the daemon timezone matches the client.
+            let elapsed = now().saturating_sub(at).max(0) / 1000;
+            line.push_str(&format!(" · {elapsed} 秒前更新"));
+        }
+        if let Some(reason) = run["question"]["prompt"]
+            .as_str()
+            .or_else(|| run["wait"]["reason"].as_str())
+        {
+            line.push_str(&format!(" · {reason}"));
+        }
+        let failure = &run["last_failure"];
+        if let Some(code) = failure["error"].as_str().or_else(|| run["error"].as_str()) {
+            line.push_str(&format!(" · 最近异常 {code}"));
+        } else if let Some(exit) = failure["exit_code"].as_i64() {
+            line.push_str(&format!(" · 最近命令退出码 {exit}"));
+        }
+        lines.push(line);
+    }
+    lines.join(
+        "
+",
+    )
+}

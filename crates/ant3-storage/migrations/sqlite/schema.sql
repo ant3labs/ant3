@@ -15,6 +15,22 @@ CREATE TABLE IF NOT EXISTS run_waits (
   wake_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS run_waits_due ON run_waits(wake_at) WHERE wake_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS task_inputs (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  root_id TEXT NOT NULL REFERENCES board_tasks(id),
+  run_id TEXT REFERENCES runs(id),
+  question_id TEXT UNIQUE,
+  command_key TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(root_id, command_key)
+);
+CREATE INDEX IF NOT EXISTS task_inputs_root ON task_inputs(root_id,seq);
+CREATE TABLE IF NOT EXISTS run_input_cursors (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  closed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(
   scope TEXT NOT NULL,

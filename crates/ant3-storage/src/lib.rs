@@ -11,7 +11,7 @@ use std::{
 
 pub mod error;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 36;
+pub const SCHEMA_VERSION: i64 = 37;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -44,7 +44,8 @@ impl Database {
                 |r| r.get(0),
             )?;
             if !has {
-                connection.execute_batch("ALTER TABLE board_tasks ADD COLUMN verification TEXT;")?;
+                connection
+                    .execute_batch("ALTER TABLE board_tasks ADD COLUMN verification TEXT;")?;
             }
         }
         if version < 35 {
@@ -130,6 +131,20 @@ impl SessionStore for Database {
         let tx = connection
             .transaction()
             .map_err(|_| Error::new("session_storage"))?;
+        Self::save_session(&tx, id, expected_revision, session)?;
+        tx.commit().map_err(|_| Error::new("session_storage"))?;
+        Ok(())
+    }
+}
+
+impl Database {
+    /// Write a session into a host transaction that can also fence task inputs.
+    pub fn save_session(
+        tx: &Transaction<'_>,
+        id: &str,
+        expected_revision: u64,
+        session: &Session,
+    ) -> HResult<()> {
         let previous = tx
             .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
                 r.get::<_, String>(0)
@@ -154,7 +169,6 @@ impl SessionStore for Database {
             .ok_or_else(|| Error::new("session_revision_overflow"))?;
         let body = serde_json::to_string(&saved).map_err(|_| Error::new("session_storage"))?;
         tx.execute("INSERT INTO sessions(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",params![id,body]).map_err(|_|Error::new("session_storage"))?;
-        tx.commit().map_err(|_| Error::new("session_storage"))?;
         Ok(())
     }
 }

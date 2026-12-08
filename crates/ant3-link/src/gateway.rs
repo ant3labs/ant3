@@ -363,10 +363,11 @@ async fn forward(
     }
     let attachments = method == Method::POST && path == "/api/v1/board/tasks/with-attachments";
     let allowed = match method {
-        Method::GET | Method::HEAD => shared_route(path),
+        Method::GET | Method::HEAD => shared_route(path) || path.strip_suffix("/interaction")
+            .is_some_and(|base| base.starts_with("/api/v1/board/tasks/") && shared_route(base)),
         Method::POST => {
             attachments || path == "/api/v1/board/tasks"
-                || ["/review", "/cancel"].into_iter().any(|suffix| {
+                || ["/review", "/cancel", "/interaction"].into_iter().any(|suffix| {
                     path.strip_suffix(suffix).is_some_and(|base| {
                         base.starts_with("/api/v1/board/tasks/") && shared_route(base)
                     })

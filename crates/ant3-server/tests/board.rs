@@ -1047,7 +1047,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        36
+        37
     );
     drop(db);
     drop(s);
@@ -1099,4 +1099,205 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
     )
     .unwrap();
     assert_eq!(s.board_task(id(&t)).unwrap()["review_state"], "accepted");
+}
+
+#[tokio::test]
+async fn waiting_child_survives_restart_and_answer_queues_only_that_run() {
+    use ant3_platform::storage::interaction::TaskInput;
+    let root = std::env::temp_dir().join(format!("ant3-question-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("ant3.db");
+    let store = Store::open(&path).unwrap();
+    store
+        .publish(Preset {
+            name: "reader".into(),
+            version: "1".into(),
+            purpose: "Read evidence".into(),
+            objective: "Report findings".into(),
+            instructions: "Inspect supplied evidence".into(),
+            protocol: Protocol::Demo,
+            plugin: None,
+        })
+        .unwrap();
+    let task = store.publish_board_task(&input("root"), "root").unwrap();
+    let parent = provision(&store, &task);
+    store.claim_board_task(id(&parent), id(&task)).unwrap();
+    store
+        .split_board_task(
+            id(&parent),
+            &SplitInput {
+                tasks: vec![input("Ask"), input("Independent")],
+            },
+            "split",
+        )
+        .unwrap();
+    finish(&store, &parent, "completed");
+    let children = store.board_pending().unwrap();
+    let child = provision(&store, &children[0]);
+    store
+        .claim_board_task(id(&child), id(&children[0]))
+        .unwrap();
+    store.enable_operator_input(id(&child)).unwrap();
+    store
+        .finish(
+            id(&child),
+            child["instance_id"].as_str().unwrap(),
+            "completed",
+            json!({
+                "question":{"prompt":"Which source?","choices":["A","B"]},
+                "observations":[{"output":{"content":{"job":"already done"}}}],
+            }),
+        )
+        .unwrap();
+    let independent = provision(&store, &children[1]);
+    store
+        .claim_board_task(id(&independent), id(&children[1]))
+        .unwrap();
+    finish(&store, &independent, "completed");
+    assert_eq!(store.run(id(&child)).unwrap()["state"], "waiting");
+    assert_eq!(
+        store.board_task(id(&children[1])).unwrap()["state"],
+        "completed"
+    );
+    assert!(store.claim().unwrap().is_none());
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    ant3_worker::recover(&store).await.unwrap();
+    let status = store.task_execution_status(id(&task)).unwrap();
+    let question = status["questions"][0]["id"].as_str().unwrap().to_owned();
+    assert!(
+        status["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Which source?")
+    );
+    let answer = TaskInput {
+        text: "B".into(),
+        question_id: Some(question),
+    };
+    let receipt = store.post_task_input(id(&task), &answer, "answer").unwrap();
+    assert_eq!(
+        receipt,
+        store.post_task_input(id(&task), &answer, "answer").unwrap()
+    );
+    assert_eq!(
+        store
+            .post_task_input(id(&task), &answer, "duplicate")
+            .unwrap_err()
+            .1,
+        "question_closed"
+    );
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    ant3_worker::recover(&store).await.unwrap();
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(id(&resumed), id(&child));
+    assert_eq!(resumed["user_answered"], true);
+    assert!(store.claim().unwrap().is_none());
+    assert_eq!(
+        store.operator_input(id(&child)).unwrap().messages,
+        ["User answer to your question:\nB"]
+    );
+    assert!(
+        store
+            .operator_input(id(&independent))
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+
+    // Crash after the answered delivery is admitted, before any tool dispatch.
+    use ant3::session::SessionStore;
+    let agent = child["instance_id"].as_str().unwrap();
+    let mut active = store.load(agent).await.unwrap();
+    let delivery = serde_json::to_string(&("platform", Store::run_delivery_id(id(&child), 1))).unwrap();
+    active.active_run = Some("answered-model-request".into());
+    active.active_delivery = Some(delivery.clone());
+    active.active_start = active.turns.len();
+    active.inputs.insert(delivery, "answered".into());
+    active.turns.push(ant3::Turn::User("Source B".into()));
+    store.save(agent, active.revision, &active).await.unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    ant3_worker::recover(&store).await.unwrap();
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(id(&resumed), id(&child));
+    assert_eq!(resumed["resume_count"], 2);
+    assert_eq!(resumed["user_answered"], true);
+    finish(&store, &child, "completed");
+    assert_eq!(
+        store.run(id(&child)).unwrap()["report"]["observations"][0]["output"]["content"]["job"],
+        "already done"
+    );
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn operator_update_fences_a_stale_dispatch_checkpoint() {
+    use ant3::{
+        Call,
+        session::{SessionStore, ToolDispatch},
+    };
+    use ant3_platform::storage::interaction::TaskInput;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    let agent = run["instance_id"].as_str().unwrap();
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    let mut session = store.load(agent).await.unwrap();
+    let old = store.operator_input(id(&run)).unwrap();
+    store
+        .post_task_input(
+            id(&task),
+            &TaskInput {
+                text: "Hold the write".into(),
+                question_id: None,
+            },
+            "steer",
+        )
+        .unwrap();
+    let call = Call {
+        id: "write".into(),
+        name: "bash".into(),
+        arguments: json!({"command":"write"}),
+    };
+    session.dispatches.push(ToolDispatch {
+        run_id: id(&run).into(),
+        original: call.clone(),
+        effective: call,
+        denied: None,
+    });
+    assert!(
+        !store
+            .checkpoint_operator_input(
+                id(&run),
+                agent,
+                session.revision,
+                &session,
+                old.cursor,
+                false
+            )
+            .unwrap()
+    );
+    assert!(store.load(agent).await.unwrap().dispatches.is_empty());
+    let new = store.operator_input(id(&run)).unwrap();
+    assert_eq!(new.messages, ["User update for this task:\nHold the write"]);
+    session.dispatches.clear();
+    assert!(
+        store
+            .checkpoint_operator_input(
+                id(&run),
+                agent,
+                session.revision,
+                &session,
+                new.cursor,
+                false
+            )
+            .unwrap()
+    );
+    assert!(store.operator_input(id(&run)).unwrap().messages.is_empty());
 }

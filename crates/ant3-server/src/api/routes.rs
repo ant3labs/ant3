@@ -117,6 +117,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/board/tasks/{id}", get(board_show))
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
+        .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
         .route("/api/v1/board/tasks/{id}/audits", get(board_audits))
         .route("/api/v1/board/tasks/{id}/energy", get(board_energy).post(board_top_up))
         .route("/api/v1/board/tasks/{id}/notes", get(board_notes))
