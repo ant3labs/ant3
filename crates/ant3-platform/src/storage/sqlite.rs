@@ -22,13 +22,25 @@ pub struct ModelServiceInput {
     pub name: String,
     pub base_url: String,
     pub models: Vec<String>,
+    pub default_model: Option<String>,
     pub api_key: Option<String>,
+}
+
+impl ModelServiceInput {
+    fn selected_model(&self) -> PResult<Option<&str>> {
+        match self.default_model.as_deref() {
+            Some(model) if !self.models.iter().any(|name| name == model) => {
+                Err(fault(400, "invalid_default_model"))
+            }
+            selected => Ok(selected),
+        }
+    }
 }
 
 fn load_model_services(tx: &Transaction<'_>) -> PResult<ant3_models::Models> {
     let mut models = ant3_models::Models::default();
     let mut query = tx.prepare(
-        "SELECT protocol, json_extract(models, '$[0]'), base_url, api_key, is_default
+        "SELECT protocol, default_model, base_url, api_key, is_default
          FROM model_services ORDER BY is_default, rowid"
     )?;
     let mut rows = query.query([])?;
@@ -214,6 +226,20 @@ impl Store {
                      DROP TABLE model_providers;"
                 )?;
             }
+            if version < 38 {
+                let has_default_model: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_services') WHERE name='default_model')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if !has_default_model {
+                    tx.execute_batch("ALTER TABLE model_services ADD COLUMN default_model TEXT;")?;
+                }
+                tx.execute(
+                    "UPDATE model_services SET default_model=json_extract(models, '$[0]') WHERE default_model IS NULL",
+                    [],
+                )?;
+            }
             // Provider outages do not measure a preset's ability. Keep billed
             // energy and run history while removing the old capability penalty.
             if version < 29 {
@@ -240,6 +266,7 @@ impl Store {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
             ).optional()?)
         })?;
+        let default_model = Some(model.clone());
         let (id, name, models) = if let Some((id, name, models)) = existing {
             let mut models: Vec<String> = serde_json::from_str(&models)?;
             models.retain(|existing| existing != &model);
@@ -248,37 +275,49 @@ impl Store {
         } else {
             (None, json!(protocol).as_str().unwrap_or_default().into(), vec![model])
         };
-        self.save_model_service(ModelServiceInput { id, name, protocol, base_url, models, api_key })
+        self.save_model_service(ModelServiceInput { id, name, protocol, base_url, models, default_model, api_key })
     }
 
     pub fn save_model_service(&self, input: ModelServiceInput) -> PResult<()> {
         let protocol = json!(input.protocol);
         let name = input.name.trim();
         let base = input.base_url.trim().trim_end_matches('/');
-        let models = input.models;
+        let models = &input.models;
         if name.is_empty() || models.is_empty() || models.len() > 1000
             || models.iter().any(|model| model.trim().is_empty() || model.len() > 300) {
             return Err(fault(400, "invalid_model_service"));
         }
+        let selected = input.selected_model()?.map(str::to_owned);
         let mut cache = self.1.lock().unwrap();
         let current = self.transaction(|tx| {
+            let existing_default = if selected.is_none() && let Some(id) = &input.id {
+                tx.query_row("SELECT default_model FROM model_services WHERE id=?", [id], |row| {
+                    row.get::<_, String>(0)
+                }).optional()?
+            } else {
+                None
+            };
+            let default_model = selected.as_deref()
+                .or_else(|| existing_default.as_ref().filter(|model| models.contains(model)).map(String::as_str))
+                .unwrap_or(&models[0]);
             let key = match input.api_key {
                 Some(key) => key,
                 None => inherited_key(tx, input.id.as_deref(), protocol.as_str().unwrap_or_default(), base)?,
             };
-            ant3_models::Provider::new(input.protocol, models[0].clone(), base.into(), key.clone())?;
+            ant3_models::Provider::new(input.protocol, default_model.into(), base.into(), key.clone())?;
             if let Some(id) = input.id {
                 let count = tx.execute(
-                    "UPDATE model_services SET protocol=?, name=?, base_url=?, models=?, api_key=? WHERE id=?",
-                    params![protocol.as_str(),name,base,json!(models).to_string(),key,id],
+                    "UPDATE model_services SET protocol=?, name=?, base_url=?, models=?, api_key=?, default_model=? WHERE id=?",
+                    params![protocol.as_str(),name,base,json!(models).to_string(),key,default_model,id],
                 )?;
                 if count == 0 {
                     return Err(fault(404, "model_service_missing"));
                 }
             } else {
                 tx.execute(
-                    "INSERT INTO model_services VALUES(?,?,?,?,?,?, NOT EXISTS(SELECT 1 FROM model_services))",
-                    params![uuid::Uuid::new_v4().to_string(),protocol.as_str(),name,base,json!(models).to_string(),key],
+                    "INSERT INTO model_services(id,protocol,name,base_url,models,api_key,default_model,is_default)
+                     VALUES(?,?,?,?,?,?,?, NOT EXISTS(SELECT 1 FROM model_services))",
+                    params![uuid::Uuid::new_v4().to_string(),protocol.as_str(),name,base,json!(models).to_string(),key,default_model],
                 )?;
             }
             load_model_services(tx)
@@ -313,24 +352,29 @@ impl Store {
 
     pub fn model_service_for_probe(&self, input: ModelServiceInput) -> PResult<ant3_models::Provider> {
         let base = input.base_url.trim().trim_end_matches('/');
+        let model = input.selected_model()?
+            .or_else(|| input.models.first().map(String::as_str))
+            .unwrap_or("discovery")
+            .to_owned();
         let key = match input.api_key {
             Some(key) => key,
             None => self.transaction(|tx| inherited_key(tx, input.id.as_deref(), json!(input.protocol).as_str().unwrap_or_default(), base))?,
         };
-        Ok(ant3_models::Provider::new(input.protocol, input.models.first().cloned().unwrap_or_else(|| "discovery".into()), base.into(), key)?)
+        Ok(ant3_models::Provider::new(input.protocol, model, base.into(), key)?)
     }
 
     pub fn model_services(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
-            let mut query = tx.prepare("SELECT id,protocol,name,base_url,models,api_key != '',is_default FROM model_services ORDER BY rowid")?;
+            let mut query = tx.prepare("SELECT id,protocol,name,base_url,models,api_key != '',is_default,default_model FROM model_services ORDER BY rowid")?;
             let rows = query.query_map([], |row| Ok((
                 row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,String>(2)?,
                 row.get::<_,String>(3)?, row.get::<_,String>(4)?, row.get::<_,bool>(5)?, row.get::<_,bool>(6)?,
+                row.get::<_,String>(7)?,
             )))?;
             rows.map(|row| {
-                let (id, protocol, name, base_url, models, has_key, is_default) = row?;
+                let (id, protocol, name, base_url, models, has_key, is_default, default_model) = row?;
                 let models: Vec<String> = serde_json::from_str(&models)?;
-                Ok(json!({"id":id,"protocol":protocol,"name":name,"base_url":base_url,"models":models,"has_key":has_key,"is_default":is_default}))
+                Ok(json!({"id":id,"protocol":protocol,"name":name,"base_url":base_url,"models":models,"has_key":has_key,"is_default":is_default,"default_model":default_model}))
             }).collect()
         })
     }
@@ -343,7 +387,7 @@ impl Store {
             if let Some(protocol) = service["protocol"].as_str() {
                 active.insert(protocol.to_owned(), json!({
                     "protocol":protocol, "base_url":service["base_url"],
-                    "model":service["models"][0], "has_key":service["has_key"],
+                    "model":service["default_model"], "has_key":service["has_key"],
                 }));
             }
         }
