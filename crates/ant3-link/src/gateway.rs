@@ -365,8 +365,10 @@ async fn forward(
         Method::GET | Method::HEAD => shared_route(path),
         Method::POST => {
             path == "/api/v1/board/tasks"
-                || path.strip_suffix("/review").is_some_and(|base| {
-                    base.starts_with("/api/v1/board/tasks/") && shared_route(base)
+                || ["/review", "/cancel"].into_iter().any(|suffix| {
+                    path.strip_suffix(suffix).is_some_and(|base| {
+                        base.starts_with("/api/v1/board/tasks/") && shared_route(base)
+                    })
                 })
         }
         _ => false,

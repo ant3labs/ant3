@@ -70,6 +70,10 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
                 .route(
                     "/api/v1/board/tasks/example/review",
                     axum::routing::post(|| async { StatusCode::NO_CONTENT }),
+                )
+                .route(
+                    "/api/v1/board/tasks/example/cancel",
+                    axum::routing::post(|| async { StatusCode::NO_CONTENT }),
                 ),
         )
         .await
@@ -177,6 +181,7 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     for (path, status) in [
         ("tasks", StatusCode::CREATED),
         ("tasks/example/review", StatusCode::NO_CONTENT),
+        ("tasks/example/cancel", StatusCode::NO_CONTENT),
         ("tasks/example/delete", StatusCode::FORBIDDEN),
     ] {
         let response = client
