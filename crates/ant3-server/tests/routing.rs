@@ -130,7 +130,7 @@ fn classifier_catalog_includes_injected_board_capabilities_and_preset_constraint
             .iter()
             .map(|c| c["name"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert!(names.contains(&"platform.board.claim"));
+        assert!(!names.contains(&"platform.board.claim"));
         assert!(names.contains(&"platform.board.split"));
         assert!(names.contains(&"platform.board.result"));
         assert!(!names.contains(&"text.inspect"));
@@ -148,7 +148,7 @@ async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
     let catalog = router.catalog(&store, &models, false).unwrap();
     let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
     let tools = queen["capabilities"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 5);
     assert!(tools.iter().all(|tool| AntKind::queen_tool(tool["name"].as_str().unwrap())));
     assert!(!catalog.iter().any(|p| p["ant_kind"] == "soldier"));
 
@@ -307,18 +307,24 @@ async fn shutdown_and_cancelled_tasks_never_start_agents() {
     assert!(store.list("instances").unwrap().is_empty());
 }
 #[tokio::test]
-async fn a_new_worker_receives_the_frozen_main_conversation() {
+async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
     use axum::{Json, body::Body, http::Request, routing::post};
     use std::time::Duration;
 
     let (store, _) = setup();
-    store.update_settings(json!({"collaboration":false})).unwrap();
+    store.update_settings(json!({"collaboration":true})).unwrap();
     let model_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let model_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
     let (observed, mut prompts) = tokio::sync::mpsc::unbounded_channel();
     let model_app = axum::Router::new().route("/v1/chat/completions", post(move |Json(request): Json<Value>| {
         let observed = observed.clone();
         async move {
+            assert!(request["tools"].as_array().unwrap().iter().all(|tool| {
+                !tool["function"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("ant3_platform_board_claim_")
+            }));
             let messages = request["messages"].to_string();
             let answer = if messages.contains("按刚才结果继续") {
                 "继续检查 TestService 的网络，保留先别重启的限制。"
@@ -384,6 +390,20 @@ async fn a_new_worker_receives_the_frozen_main_conversation() {
             worker.await.unwrap();
             let outcome = outcome.unwrap();
             assert_eq!(outcome["state"], "completed", "{outcome}");
+            let events = store.events(0).unwrap();
+            let claimed = events
+                .iter()
+                .find(|event| event["kind"] == "board.task_claimed" && event["subject"] == task)
+                .unwrap();
+            let model_calls: Vec<_> = events
+                .iter()
+                .filter(|event| {
+                    event["kind"] == "execution.model_started"
+                        && event["subject"] == outcome["run_id"]
+                })
+                .collect();
+            assert_eq!(model_calls.len(), 1);
+            assert!(claimed["seq"].as_i64().unwrap() < model_calls[0]["seq"].as_i64().unwrap());
             outcome
         }
     };

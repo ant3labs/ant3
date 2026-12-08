@@ -35,7 +35,6 @@ pub async fn find_local_codex() -> Option<PathBuf> {
 }
 
 pub(super) struct LocalCodexModel {
-    pub task_id: String,
     pub prompt: String,
     pub store: Store,
     pub run: String,
@@ -73,7 +72,7 @@ impl Model for LocalCodexModel {
                 _ => None,
             });
         let (name, arguments) = match last_outcome {
-            None => ("platform.board.claim", json!({"task_id": self.task_id})),
+            None => ("external.codex", json!({"task": self.prompt})),
             Some(step) => {
                 let output = &step.output.content;
                 if let Some(error) = output["error"].as_str() {

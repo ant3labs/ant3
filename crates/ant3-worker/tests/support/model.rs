@@ -13,7 +13,7 @@ impl Model for DemoModel {
     ) -> Result<ModelReply> {
         // A small interruptible delay makes the real execution phases inspectable.
         tokio::select! {_=cancel.cancelled()=>return Err(Error::new("cancelled")),_=tokio::time::sleep(Duration::from_millis(500))=>{}}
-        if input.tools.iter().any(|s| s.name == "platform.board.claim") {
+        if input.tools.iter().any(|s| s.name == "platform.board.read") {
             return demo_board(&input);
         }
         if let Some(spec) = input
@@ -433,11 +433,13 @@ fn demo_board(input: &ModelInput) -> Result<ModelReply> {
         .rev()
         .find(|o| o.call.name == "platform.board.read")
         .map(|o| &o.output.content);
-    let claimed = observations
-        .iter()
-        .rev()
-        .find(|o| o.call.name == "platform.board.claim")
-        .map(|o| &o.output.content);
+    let claimed = read.and_then(|board| {
+        let id = board["scope"]["claimed_task_id"].as_str()?;
+        board["tasks"]
+            .as_array()?
+            .iter()
+            .find(|task| task["id"] == id)
+    });
     let mut text = String::new();
     let next = if let Some(task) = claimed {
         let children: Vec<_> = read
@@ -472,32 +474,9 @@ fn demo_board(input: &ModelInput) -> Result<ModelReply> {
             text = format!("[确定性演示] {}。已读取 {} 个子任务贡献。", task["instructions"], children.len());
             None
         }
-    } else if let Some(board) = read {
-        let scope = &board["scope"];
-        let eligible = board["tasks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|t| {
-                t["preset_name"] == scope["preset_name"]
-                    && t["preset_version"] == scope["preset_version"]
-                    && ((t["state"] == "pending" && t["route_state"] == "provisioned")
-                        || (t["state"] == "running"
-                            && t["route_state"] == "self-selected"
-                            && t["run_id"] == scope["run_id"]))
-            })
-            .collect::<Vec<_>>();
-        let task = eligible
-            .iter()
-            .find(|t| t["id"] == scope["target_task_id"])
-            .or_else(|| eligible.first());
-        match task {
-            Some(task) => Some(("platform.board.claim", json!({"task_id":task["id"]}))),
-            None => {
-                text = "[确定性演示] 当前无可认领任务。".into();
-                None
-            }
-        }
+    } else if read.is_some() {
+        text = "[确定性演示] 已读取任务板。".into();
+        None
     } else {
         Some(("platform.board.read", json!({})))
     };

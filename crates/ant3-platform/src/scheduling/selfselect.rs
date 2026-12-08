@@ -220,7 +220,7 @@ fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
     let Claim { task_id, root, agent, preset, version, stimulus, threshold } = c;
     let run = id("run");
     let input = format!(
-        "Self-selected shared task board work. You responded to task {task_id} by your own response threshold; no controller assigned it. Read platform.board.read, then atomically claim it with platform.board.claim before acting. You are a peer Agent with no authority over other identities. Split only when independent work is useful; report progress; your final output is the durable contribution."
+        "Execute self-selected task {task_id}. Use the board to inspect its scope and any completed contributions."
     );
     // Insert the Run first: board_tasks.run_id references it. The task UPDATE
     // below is the atomic claim gate; a lost race rolls the Run back.
