@@ -1,5 +1,6 @@
 //! The scoped sharing endpoint and client route contract used by Ant³ hosts.
 mod client;
+pub mod database;
 mod discovery;
 mod gateway;
 mod routes;

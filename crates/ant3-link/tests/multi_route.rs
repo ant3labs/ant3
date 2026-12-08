@@ -25,6 +25,70 @@ impl Drop for DataDir {
 }
 
 #[test]
+fn migrates_platform_and_sharing_without_restoring_revoked_devices() {
+    let dir = DataDir::new();
+    let platform = dir.0.join("platform.sqlite");
+    let db = rusqlite::Connection::open(&platform).unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         PRAGMA user_version=35;
+         CREATE TABLE task_history (id INTEGER);
+         INSERT INTO task_history VALUES (42);",
+    )
+    .unwrap();
+    drop(db);
+    assert!(dir.0.join("platform.sqlite-wal").is_file());
+
+    let legacy = rusqlite::Connection::open(dir.0.join("sharing.sqlite")).unwrap();
+    legacy
+        .execute_batch(
+            "CREATE TABLE identity (id INTEGER PRIMARY KEY, host_id TEXT NOT NULL, imported_desktop INTEGER NOT NULL);
+             INSERT INTO identity VALUES (1, 'existing-host', 1);
+             CREATE TABLE pairing_links (id TEXT PRIMARY KEY, secret_hash TEXT UNIQUE,
+                 expires_at INTEGER, label TEXT, permissions INTEGER);
+             CREATE TABLE paired_clients (id TEXT PRIMARY KEY, name TEXT, secret_hash TEXT UNIQUE,
+                 expires_at INTEGER, permissions INTEGER, last_seen INTEGER);
+             INSERT INTO paired_clients VALUES ('existing-device', 'Phone', 'hash', 4102444800, 3, 23);
+             CREATE TABLE route_identity (id INTEGER PRIMARY KEY, seed BLOB NOT NULL);
+             INSERT INTO route_identity VALUES (1, zeroblob(32));",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let daemon = std::fs::File::create(dir.0.join("daemon.lock")).unwrap();
+    daemon.lock().unwrap();
+    assert!(AccessStore::open(&dir.0).is_err());
+    drop(daemon);
+    assert!(platform.exists());
+
+    let access = AccessStore::open(&dir.0).unwrap();
+    assert!(!platform.exists());
+    assert_eq!(access.host_id(), "existing-host");
+    let entries = access.access_entries().unwrap();
+    assert_eq!(entries[0].id, "existing-device");
+    assert_eq!(entries[0].last_seen, Some(23));
+    let db = ant3_link::database::open(&dir.0).unwrap();
+    for (sql, expected) in [
+        ("PRAGMA user_version", 35),
+        ("SELECT id FROM task_history", 42),
+        ("SELECT length(seed) FROM route_identity", 32),
+    ] {
+        assert_eq!(
+            db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(),
+            expected
+        );
+    }
+    access.revoke_access("existing-device", true).unwrap();
+    let reopened = AccessStore::open(&dir.0).unwrap();
+    assert!(reopened.access_entries().unwrap().is_empty());
+}
+
+#[test]
 fn invitations_preserve_order_and_validate_route_options() {
     let host = uuid::Uuid::new_v4().to_string();
     let routes = Routes::new([

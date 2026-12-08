@@ -1,12 +1,11 @@
-use crate::{PairRequest, PairResponse, Routes};
+use crate::{PairRequest, PairResponse, Routes, database};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
-    fs::OpenOptions,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -40,16 +39,18 @@ pub struct AccessStore {
 
 impl AccessStore {
     pub fn open(data_dir: &Path) -> Result<Self> {
-        let file = data_dir.join("sharing.sqlite");
-        let mut options = OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        options.open(&file)?;
-        let db = connect(&file)?;
+        let file = database::path(data_dir);
+        let db = database::open(data_dir)?;
+        database::import_legacy_tables(
+            &db,
+            &data_dir.join("sharing.sqlite"),
+            &[
+                "identity",
+                "pairing_links",
+                "paired_clients",
+                "route_identity",
+            ],
+        )?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -125,25 +126,50 @@ impl AccessStore {
         if imported || !desktop_db.is_file() {
             return Ok(());
         }
-        let path = desktop_db
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("invalid desktop database path"))?;
-        db.execute("ATTACH DATABASE ?1 AS desktop", [path])?;
+        database::attach_legacy(&db, desktop_db)?;
         let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
         let imported: bool = tx.query_row("SELECT imported_desktop FROM identity", [], |row| {
             row.get(0)
         })?;
         if !imported {
-            tx.execute(
-                "INSERT OR IGNORE INTO pairing_links (id, secret_hash, expires_at, label, permissions)
-                 SELECT id, secret_hash, expires_at, label, permissions FROM desktop.pairing_links WHERE expires_at > ?1",
-                [now()],
-            )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO paired_clients (id, name, secret_hash, expires_at, permissions, last_seen)
-                 SELECT id, name, secret_hash, expires_at, permissions, last_seen FROM desktop.paired_clients WHERE expires_at > ?1",
-                [now()],
-            )?;
+            for (table, required, optional) in [
+                (
+                    "pairing_links",
+                    "id, secret_hash, expires_at",
+                    [("label", "NULL"), ("permissions", "0")],
+                ),
+                (
+                    "paired_clients",
+                    "id, name, secret_hash, expires_at",
+                    [("last_seen", "NULL"), ("permissions", "0")],
+                ),
+            ] {
+                let mut columns = tx.prepare("SELECT name FROM pragma_table_info(?1, 'legacy')")?;
+                let columns = columns
+                    .query_map([table], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                if columns.is_empty() {
+                    continue;
+                }
+                let [(first, first_default), (second, second_default)] = optional;
+                let value = |column, default| {
+                    if columns.iter().any(|name| name == column) {
+                        column
+                    } else {
+                        default
+                    }
+                };
+                let first_value = value(first, first_default);
+                let second_value = value(second, second_default);
+                tx.execute(
+                    &format!(
+                        "INSERT OR IGNORE INTO main.{table} ({required}, {first}, {second})
+                              SELECT {required}, {first_value}, {second_value}
+                              FROM legacy.{table} WHERE expires_at > ?1"
+                    ),
+                    [now()],
+                )?;
+            }
             tx.execute("UPDATE identity SET imported_desktop = 1 WHERE id = 1", [])?;
         }
         tx.commit()?;
@@ -151,7 +177,7 @@ impl AccessStore {
     }
 
     fn connect(&self) -> Result<Connection> {
-        connect(&self.file)
+        database::connect(&self.file)
     }
 
     pub(crate) fn redeem(&self, request: PairRequest) -> Result<Option<PairResponse>> {
@@ -275,12 +301,6 @@ impl AccessStore {
         tx.commit()?;
         Ok(())
     }
-}
-
-fn connect(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(3))?;
-    Ok(db)
 }
 
 fn now() -> i64 {

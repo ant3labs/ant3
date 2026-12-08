@@ -211,7 +211,11 @@ pub async fn start(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid local token file".into());
     }
-    let store = Store::open(&data_dir.join("platform.sqlite"))?;
+    let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
+    let store = Store::open(&database)?;
+    if data_dir.join("sharing.sqlite").try_exists()? {
+        ant3_link::AccessStore::open(&data_dir)?;
+    }
     store.set_workspace_root(&data_dir.join("workspaces"))?;
     let mut models = Models::from_env();
     if let Some(root) = codex_config_dir {
