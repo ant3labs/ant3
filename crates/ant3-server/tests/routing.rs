@@ -307,6 +307,90 @@ async fn shutdown_and_cancelled_tasks_never_start_agents() {
     assert!(store.list("instances").unwrap().is_empty());
 }
 #[tokio::test]
+async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
+    use ant3_link::{AccessStore, Connector, Gateway, Routes};
+    use std::net::SocketAddr;
+
+    let (store, models) = setup();
+    let dir = std::env::temp_dir().join(format!("ant3-task-upload-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    store.set_workspace_root(&dir.join("workspaces")).unwrap();
+    let upstream_token = "b".repeat(64);
+    let app = router(App {
+        store: store.clone(),
+        token: upstream_token.clone(),
+        cancellations: Default::default(),
+        models,
+        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+    });
+    let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let upstream = tokio::net::TcpListener::bind(listen).await.unwrap();
+    let port = upstream.local_addr().unwrap().port();
+    let server = tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
+    let access = AccessStore::open(&dir).unwrap();
+    let gateway = Gateway::start(
+        &[listen], port, upstream_token, access.clone(), &tokio::runtime::Handle::current(),
+    ).unwrap();
+    let origin = format!("http://{}", gateway.addresses()[0]);
+    let invite = access.create_invite(&Routes::new([&origin]).unwrap(), "", 1800).unwrap();
+    let (pair, _) = Connector::pair(&invite.url.parse().unwrap(), "attachment test".into()).await.unwrap();
+    let task = serde_json::to_string(&input("write")).unwrap();
+    let files = [
+        ("资料.pdf", "application/pdf", vec![0, 255, 1]),
+        ("image.png", "image/png", vec![1, 0, 2]),
+        ("clip.mov", "video/quicktime", vec![128; 256 * 1024]),
+        ("voice.wav", "audio/wav", vec![3, 0, 4]),
+    ];
+    let mut body = format!("--attachment-test\r\nContent-Disposition: form-data; name=\"task\"\r\n\r\n{task}").into_bytes();
+    for (name, media_type, bytes) in &files {
+        body.extend_from_slice(format!(
+            "\r\n--attachment-test\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"{name}\"\r\nContent-Type: {media_type}\r\n\r\n",
+        ).as_bytes());
+        body.extend_from_slice(bytes);
+    }
+    body.extend_from_slice(b"\r\n--attachment-test--\r\n");
+    let client = reqwest::Client::new();
+    let url = format!("{origin}/ant3-share/api/v1/board/tasks/with-attachments");
+    let post = |token: &str, body: Vec<u8>| {
+        client.post(&url)
+            .bearer_auth(token)
+            .header("Idempotency-Key", "attachment-test")
+            .header("Content-Type", "multipart/form-data; boundary=attachment-test")
+            .body(body)
+    };
+    assert_eq!(post("invalid", body.clone()).send().await.unwrap().status(), 401);
+    let first = post(&pair.token, body.clone()).send().await.unwrap();
+    let status = first.status();
+    let created: Value = first.json().await.unwrap();
+    assert_eq!(status, 201, "{created}");
+    assert_eq!(created["attachments"].as_array().unwrap().len(), files.len());
+    let replay: Value = post(&pair.token, body.clone()).send().await.unwrap().json().await.unwrap();
+    assert_eq!(replay["id"], created["id"]);
+    let byte = body.iter().position(|&byte| byte == 255).unwrap();
+    body[byte] = 254;
+    assert_eq!(post(&pair.token, body).send().await.unwrap().status(), 409);
+
+    let task = created["id"].as_str().unwrap();
+    let provisioned = store.provision_board_task(task, "writer", "1", "upload test").unwrap();
+    let run = provisioned["run_id"].as_str().unwrap();
+    let workspace = dir.join("workspaces").join(provisioned["instance_id"].as_str().unwrap());
+    let prompt = store.prepare_board_attachments(run).unwrap();
+    let paths: Vec<String> = prompt.lines().filter_map(|line| {
+        let (path, _) = line.strip_prefix("- ")?.rsplit_once(" (")?;
+        serde_json::from_str(path).ok()
+    }).collect();
+    assert_eq!(paths.len(), files.len());
+    for (position, (name, media_type, bytes)) in files.iter().enumerate() {
+        assert_eq!(created["attachments"][position]["name"], *name);
+        assert_eq!(created["attachments"][position]["media_type"], *media_type);
+        assert_eq!(std::fs::read(workspace.join(&paths[position])).unwrap(), *bytes);
+    }
+    drop(gateway);
+    server.abort();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn board_api_auth_admission_idempotency_and_cancel() {
     let store = Store::memory().unwrap();
     let app = router(App {

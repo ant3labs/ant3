@@ -4,7 +4,7 @@ use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
+    body::{Body, to_bytes},
     extract::{DefaultBodyLimit, OriginalUri, Query, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
@@ -341,7 +341,7 @@ async fn forward(
     OriginalUri(uri): OriginalUri,
     method: Method,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     if *stop.borrow() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -361,10 +361,11 @@ async fn forward(
     {
         return StatusCode::MISDIRECTED_REQUEST.into_response();
     }
+    let attachments = method == Method::POST && path == "/api/v1/board/tasks/with-attachments";
     let allowed = match method {
         Method::GET | Method::HEAD => shared_route(path),
         Method::POST => {
-            path == "/api/v1/board/tasks"
+            attachments || path == "/api/v1/board/tasks"
                 || ["/review", "/cancel"].into_iter().any(|suffix| {
                     path.strip_suffix(suffix).is_some_and(|base| {
                         base.starts_with("/api/v1/board/tasks/") && shared_route(base)
@@ -380,6 +381,21 @@ async fn forward(
         .path_and_query()
         .and_then(|value| value.as_str().strip_prefix(PREFIX))
         .unwrap_or(path);
+    let post_body = if attachments {
+        let Some(content_type) = headers.get(header::CONTENT_TYPE).filter(|value| {
+            value.as_bytes().starts_with(b"multipart/form-data;")
+        }) else {
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+        };
+        Some((content_type.clone(), reqwest::Body::wrap_stream(body.into_data_stream())))
+    } else if method == Method::POST {
+        match to_bytes(body, 128 * 1024).await {
+            Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
+            Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        }
+    } else {
+        None
+    };
     let response = async {
         let mut request = gateway
             .http
@@ -388,9 +404,9 @@ async fn forward(
         if let Some(id) = headers.get("last-event-id") {
             request = request.header("last-event-id", id);
         }
-        if method == Method::POST {
+        if let Some((content_type, body)) = post_body {
             request = request
-                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_TYPE, content_type)
                 .body(body);
             if let Some(id) = headers.get("idempotency-key") {
                 request = request.header("idempotency-key", id);

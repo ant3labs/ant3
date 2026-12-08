@@ -321,6 +321,12 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/settings", get(settings).post(update_settings))
         .fallback(spa_fallback)
         .layer(DefaultBodyLimit::max(128 * 1024))
+        .route(
+            "/api/v1/board/tasks/with-attachments",
+            post(board_create_with_attachments).layer(DefaultBodyLimit::max(
+                ant3_platform::board::MAX_ATTACHMENT_BYTES + 128 * 1024,
+            )),
+        )
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

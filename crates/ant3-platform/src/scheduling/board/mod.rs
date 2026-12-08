@@ -1,5 +1,6 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod tools;
+mod attachments;
 use crate::{
     domain::*,
     settings::Settings,
@@ -8,6 +9,7 @@ use crate::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 pub use tools::tools;
+pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 
 pub use ant3_domain::board::{BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput};
 pub use ant3_domain::traces::TraceInput;
@@ -90,6 +92,10 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
+    let attachments = attachments::metadata(tx, id)?;
+    if !attachments.is_empty() {
+        value["attachments"] = json!(attachments);
+    }
     let progress: Option<String> = tx.query_row(
         "SELECT json_object('run_id',progress_run_id,'message',progress_message,'updated_at',progress_updated_at) FROM board_tasks WHERE id=? AND progress_run_id=?",
         params![id, value["run_id"].as_str()], |r| r.get(0),
@@ -337,14 +343,20 @@ impl Store {
         Ok(result)
     }
     pub fn publish_board_task(&self, input: &PublishInput, key: &str) -> PResult<Value> {
+        self.publish_board_task_with_attachments(input, key, &[])
+    }
+    pub fn publish_board_task_with_attachments(
+        &self, input: &PublishInput, key: &str, attachments: &[AttachmentInput],
+    ) -> PResult<Value> {
         input.validate()?;
         key_valid(key)?;
+        let fingerprint = attachments::fingerprint(input, attachments)?;
         self.board_transaction(|tx| {
-            let fingerprint=serde_json::to_string(input)?;
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             let active:usize=tx.query_row("SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",[],|r|r.get(0))?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=id("task");insert_task(tx,&id,&id,None,input,0,None)?;
+            attachments::insert(tx, &id, attachments)?;
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
         })
     }

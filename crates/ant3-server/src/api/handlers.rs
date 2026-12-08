@@ -61,6 +61,62 @@ pub(super) async fn board_show(
 ) -> PResult<Json<Value>> {
     Ok(Json(app.store.board_task(&id)?))
 }
+pub(super) async fn board_create_with_attachments(
+    State(app): State<App>,
+    headers: HeaderMap,
+    mut multipart: axum::extract::Multipart,
+) -> PResult<(StatusCode, Json<Value>)> {
+    use ant3_platform::board::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PublishInput};
+
+    let key = key(&headers)?.to_owned();
+    let multipart_error = |error: axum::extract::multipart::MultipartError| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            fault(413, "task_attachments_limit")
+        } else {
+            fault(400, "invalid_task_attachment")
+        }
+    };
+    let mut input = None;
+    let mut attachments = Vec::new();
+    let mut remaining = MAX_ATTACHMENT_BYTES;
+    while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
+        match field.name() {
+            Some("task") if input.is_none() && field.file_name().is_none() => {
+                let mut data = Vec::new();
+                while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+                    if data.len() + chunk.len() > 64 * 1024 {
+                        return Err(fault(413, "invalid_task_input"));
+                    }
+                    data.extend_from_slice(&chunk);
+                }
+                input = Some(serde_json::from_slice::<PublishInput>(&data)
+                    .map_err(|_| fault(400, "invalid_task_input"))?);
+            }
+            Some("attachment") => {
+                if attachments.len() == MAX_ATTACHMENTS {
+                    return Err(fault(413, "task_attachments_limit"));
+                }
+                let mut item = AttachmentInput {
+                    name: field.file_name().ok_or_else(|| fault(400, "invalid_task_attachment"))?.into(),
+                    media_type: field.content_type().unwrap_or("application/octet-stream").into(),
+                    content: Vec::new(),
+                };
+                while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+                    remaining = remaining.checked_sub(chunk.len())
+                        .ok_or_else(|| fault(413, "task_attachments_limit"))?;
+                    item.content.extend_from_slice(&chunk);
+                }
+                attachments.push(item);
+            }
+            _ => return Err(fault(400, "invalid_task_attachment")),
+        }
+    }
+    let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
+    let task = tokio::task::spawn_blocking(move || {
+        app.store.publish_board_task_with_attachments(&input, &key, &attachments)
+    }).await.map_err(|_| fault(500, "task_publish_failed"))??;
+    Ok((StatusCode::CREATED, Json(task)))
+}
 pub(super) async fn board_cancel(
     State(app): State<App>,
     Path(id): Path<String>,
