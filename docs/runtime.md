@@ -32,6 +32,12 @@ For progressive tools, register `Vec<String>` under the `progressive-tools` serv
 
 Installation functions passed to `Registry::register` must only register owned capabilities; registration is transactional, so a failing install leaves the previous registry intact. This does not roll back external effects or mutations inside shared objects. Rust `Arc`/`Drop` provide resource ownership; the runtime never unloads native code under a running future.
 
+## Durable timer waits
+
+A host that enables `Ant::with_timer_wait` exposes `platform.run.wait`. The model calls it alone after its previous tools return. It accepts a delay of 5 seconds to 24 hours and a short reason for the operator. The kernel checkpoints the tool receipt and a report containing the wake deadline in the same session revision.
+
+The platform parks the Run in SQLite, keeps its task claim and releases its worker slot. When the deadline is due, it claims the same Run and continues in the same session with a fresh delivery ID. Earlier outcomes remain in the conversation and in the final Run report. Recovery can park a completed timer receipt after a crash between the session checkpoint and the scheduler write. A resumed delivery without an admitted turn can be queued again. A running tool with an uncertain result still uses interrupted recovery. Cancellation clears a parked timer and preserves previous receipts.
+
 ## Conversation and recovery contract
 
 - User messages, complete assistant replies (including tool calls/continuation), and every tool result are persisted. A normal assistant question followed by a normal user message is a multi-turn interaction; no clarification state machine is required.

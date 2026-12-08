@@ -55,6 +55,7 @@ function boardBadgeClass(task){
 }
 function boardStatus(task,route){
   if(boardAuditing(task))return '独立质检中';
+  if(task.run_wait)return '定时等待';
   if(task.state==='completed')return task.review_state==='accepted'?'已交付':'等你验收';
   if(task.review_state==='changes_requested'&&task.state!=='cancelled')return '按意见修改中';
   if(task.state==='pending')return boardProvisioned(task)?'等待开工':route?.state==='routing'?'正在找合适的成员':route?.error?'安排受阻，稍后重试':'等待接活';

@@ -563,51 +563,57 @@ impl Store {
     pub fn claim(&self) -> PResult<Option<Value>> {
         self.transaction(|tx| {
             crate::lifecycle::reconcile(tx)?;
-            let row=tx.query_row("SELECT r.id,r.instance_id,r.input,i.snapshot FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.state='queued' ORDER BY r.created_at,r.rowid LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
-            let Some((run,agent,text,snapshot))=row else{return Ok(None)};
-            tx.execute("UPDATE runs SET state='running',started_at=? WHERE id=?",params![now(),run])?;
+            let row = tx.query_row(
+                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state
+                 FROM runs r JOIN instances i ON i.id=r.instance_id
+                 LEFT JOIN run_waits w ON w.run_id=r.id
+                 WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
+                 ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
+                [now()],
+                |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
+                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?)),
+            ).optional()?;
+            let Some((run, agent, input, snapshot, mut resume_count, state)) = row else {
+                return Ok(None);
+            };
+            if state == "waiting" {
+                resume_count += 1;
+                tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
+                event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
+            }
+            tx.execute("UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",params![now(),run])?;
             event(tx,"run.started",&run,json!({"instance_id":agent}))?;
-            Ok(Some(json!({"id":run,"instance_id":agent,"input":text,"snapshot":serde_json::from_str::<Value>(&snapshot)?})))
+            Ok(Some(json!({
+                "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
+                "resume_count":resume_count,
+            })))
         })
     }
-    pub fn finish(&self, run: &str, agent: &str, state: &str, report: Value) -> PResult<()> {
-        let state = if outcome_unknown(&report) {
-            "interrupted"
+    pub fn run_delivery_id(run: &str, resume_count: u32) -> String {
+        if resume_count == 0 {
+            run.to_owned()
         } else {
-            state
-        };
+            format!("{run}:resume:{resume_count}")
+        }
+    }
+    pub fn finish(&self, run: &str, agent: &str, state: &str, report: Value) -> PResult<()> {
         self.transaction(|tx| {
-            let changed = tx.execute(
-                "UPDATE runs SET state=?,report=?,finished_at=? WHERE id=? AND instance_id=? AND state='running'",
-                params![state, report.to_string(), now(), run, agent],
-            )?;
-            if changed != 1 {
-                return Err(fault(409, "run_not_owned"));
-            }
-            tx.execute(
-                "UPDATE instances SET state='ready' WHERE id=? AND state='busy'",
-                [agent],
-            )?;
-            event(
-                tx,
-                "run.settled",
-                run,
-                json!({"instance_id":agent,"state":state}),
-            )?;
-            crate::energy::settle(tx, run, &report)?;
-            crate::lifecycle::reconcile(tx)?;
-            Ok(())
+            finish_run(tx, run, agent, state, report)?;
+            crate::lifecycle::reconcile(tx)
         })
     }
     pub fn cancel(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx| {
             let (state,agent):(String,String)=tx.query_row("SELECT state,instance_id FROM runs WHERE id=?",[run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"run_not_found"))?;
-            if state=="queued" {
-                tx.execute("UPDATE runs SET state='cancelled',cancel_requested=1,finished_at=? WHERE id=?",params![now(),run])?;
-                tx.execute("UPDATE instances SET state='ready' WHERE id=? AND state='busy'",[&agent])?;
-            } else if state=="running" {tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?",[run])?;}
+            let cancelled = matches!(state.as_str(), "queued" | "waiting");
+            if cancelled {
+                cancel_parked_run(tx, run, &agent)?;
+            } else if state == "running" {
+                tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?",[run])?;
+            }
             event(tx,"run.cancel_requested",run,json!({"previous_state":state}))?;
-            Ok(json!({"id":run,"state":if state=="queued"{"cancelled"}else{&state},"cancel_requested":state=="queued"||state=="running"}))
+            crate::lifecycle::reconcile(tx)?;
+            Ok(json!({"id":run,"state":if cancelled {"cancelled"} else {&state},"cancel_requested":cancelled || state=="running"}))
         })
     }
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
@@ -620,13 +626,21 @@ impl Store {
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
             // Exclusive process lock must be held by the daemon before this method.
-            let mut statement =
-                tx.prepare("SELECT id,instance_id FROM runs WHERE state='running'")?;
+            let mut statement = tx.prepare(
+                "SELECT r.id,r.instance_id,coalesce(w.resume_count,0)
+                 FROM runs r LEFT JOIN run_waits w ON w.run_id=r.id WHERE r.state='running'",
+            )?;
             let rows = statement
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, u32>(2)?,
+                    ))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            for (run, agent) in rows {
+            for (run, agent, resume_count) in rows {
                 let existing = tx
                     .query_row("SELECT body FROM sessions WHERE id=?", [&agent], |r| {
                         r.get::<_, String>(0)
@@ -635,8 +649,10 @@ impl Store {
                 let session = existing
                     .map(|body| serde_json::from_str::<Session>(&body))
                     .transpose()?;
-                // If the harness settled before the platform crash, preserve its known outcome.
-                let delivery = serde_json::to_string(&("platform", &run))?;
+                let delivery = serde_json::to_string(&(
+                    "platform",
+                    Self::run_delivery_id(&run, resume_count),
+                ))?;
                 let known = session.as_ref().and_then(|s| s.completed.get(&delivery));
                 let (state, report) = if let Some(report) = known {
                     let state = match report.error.as_ref().map(|e| e.code.as_str()) {
@@ -645,29 +661,34 @@ impl Store {
                         Some("cancelled") => "cancelled",
                         Some(_) => "failed",
                     };
-                    let report = serde_json::to_value(report)?;
-                    (
-                        if outcome_unknown(&report) {
-                            "interrupted"
-                        } else {
-                            state
-                        },
-                        report,
-                    )
+                    (state, serde_json::to_value(report)?)
+                } else if resume_count > 0
+                    && session
+                        .as_ref()
+                        .is_some_and(|s| !s.inputs.contains_key(&delivery))
+                {
+                    // The timer was claimed, but the next model turn was never admitted.
+                    let cancelled: bool = tx.query_row(
+                        "SELECT cancel_requested FROM runs WHERE id=?",
+                        [&run],
+                        |r| r.get(0),
+                    )?;
+                    if cancelled {
+                        ("cancelled", json!({"error":{"code":"cancelled"}}))
+                    } else {
+                        tx.execute("UPDATE runs SET state='queued' WHERE id=?", [&run])?;
+                        event(tx, "run.recovered", &run, json!({"state":"queued"}))?;
+                        continue;
+                    }
                 } else {
                     (
                         "interrupted",
                         json!({"error":{"code":"interrupted_outcome_unknown"}}),
                     )
                 };
-                tx.execute(
-                    "UPDATE runs SET state=?,report=?,finished_at=? WHERE id=?",
-                    params![state, report.to_string(), now(), run],
-                )?;
-                tx.execute(
-                    "UPDATE instances SET state='ready' WHERE id=? AND state='busy'",
-                    [&agent],
-                )?;
+                finish_run(tx, &run, &agent, state, report)?;
+                let state: String =
+                    tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
                 event(tx, "run.recovered", &run, json!({"state":state}))?;
             }
             Ok(())
@@ -761,6 +782,150 @@ impl Store {
         self.transaction(|tx| event(tx, kind, subject, body))
     }
 }
+fn finish_run(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    mut state: &str,
+    report: Value,
+) -> PResult<()> {
+    let (cancelled, resumed, previous) = tx
+        .query_row(
+            "SELECT r.cancel_requested,coalesce(w.resume_count,0)>0,r.report FROM runs r
+         LEFT JOIN run_waits w ON w.run_id=r.id
+         WHERE r.id=? AND r.instance_id=? AND r.state='running'",
+            params![run, agent],
+            |r| {
+                Ok((
+                    r.get::<_, bool>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| fault(409, "run_not_owned"))?;
+    let mut report = if resumed {
+        merge_resumed_report(previous.as_deref(), report)?
+    } else {
+        report
+    };
+    if outcome_unknown(&report) {
+        state = "interrupted";
+        if let Some(fields) = report.as_object_mut() {
+            fields.remove("wait");
+        }
+    } else if state == "completed" && !report["wait"].is_null() {
+        let wait: ant3::TimerWait = serde_json::from_value(report["wait"].clone())?;
+        if !cancelled {
+            tx.execute(
+                "INSERT INTO run_waits(run_id,wake_at) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at",
+                params![run,wait.wake_at_ms],
+            )?;
+            tx.execute(
+                "UPDATE runs SET state='waiting',report=? WHERE id=?",
+                params![report.to_string(), run],
+            )?;
+            event(
+                tx,
+                "run.waiting",
+                run,
+                json!({"instance_id":agent,"wake_at_ms":wait.wake_at_ms,"reason":wait.reason}),
+            )?;
+            return Ok(());
+        }
+        state = "cancelled";
+        report
+            .as_object_mut()
+            .expect("wait is an object field")
+            .remove("wait");
+        report["error"] = json!({"code":"cancelled"});
+    }
+    if let Some(fields) = report.as_object_mut() {
+        fields.remove("wait");
+    }
+    settle_run(tx, run, agent, state, &report)
+}
+
+fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<Value> {
+    let previous: Value = previous
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or(Value::Null);
+    if let Some(mut observations) = previous["observations"].as_array().cloned() {
+        if let Some(current) = current["observations"].as_array() {
+            observations.extend(current.iter().cloned());
+        }
+        current["observations"] = json!(observations);
+    }
+    for field in ["generation_ms", "execution_ms"] {
+        if let Some(elapsed) = previous[field].as_u64() {
+            current[field] = json!(elapsed.saturating_add(current[field].as_u64().unwrap_or(0)));
+        }
+    }
+    if let Some(old) = previous["usage"].as_object() {
+        if let Some(usage) = current["usage"].as_object_mut() {
+            for field in ["input", "output", "cached_input"] {
+                let sum = old
+                    .get(field)
+                    .and_then(Value::as_u64)
+                    .zip(usage.get(field).and_then(Value::as_u64))
+                    .map(|(earlier, later)| earlier.saturating_add(later));
+                if let Some(sum) = sum {
+                    usage.insert(field.into(), json!(sum));
+                } else {
+                    usage.remove(field);
+                }
+            }
+        } else {
+            current["usage"] = previous["usage"].clone();
+        }
+    }
+    Ok(current)
+}
+
+pub(crate) fn cancel_parked_run(tx: &Transaction<'_>, run: &str, agent: &str) -> PResult<()> {
+    let previous: Option<String> =
+        tx.query_row("SELECT report FROM runs WHERE id=?", [run], |r| r.get(0))?;
+    let mut report: Value = previous
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_else(|| json!({}));
+    if let Some(fields) = report.as_object_mut() {
+        fields.remove("wait");
+    }
+    report["error"] = json!({"code":"cancelled"});
+    tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [run])?;
+    settle_run(tx, run, agent, "cancelled", &report)
+}
+
+fn settle_run(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    state: &str,
+    report: &Value,
+) -> PResult<()> {
+    tx.execute("DELETE FROM run_waits WHERE run_id=?", [run])?;
+    tx.execute(
+        "UPDATE runs SET state=?,report=?,finished_at=? WHERE id=?",
+        params![state, report.to_string(), now(), run],
+    )?;
+    tx.execute(
+        "UPDATE instances SET state='ready' WHERE id=? AND state='busy'",
+        [agent],
+    )?;
+    event(
+        tx,
+        "run.settled",
+        run,
+        json!({"instance_id":agent,"state":state}),
+    )?;
+    crate::energy::settle(tx, run, report)?;
+    Ok(())
+}
+
 pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value) -> PResult<()> {
     tx.execute(
         "INSERT INTO events(kind,subject,body,at) VALUES(?,?,?,?)",

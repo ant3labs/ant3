@@ -173,7 +173,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             .and_then(|v| v["strength"].as_f64())
             .unwrap_or(0.0);
         let crowd: usize = tx.query_row(
-            "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",
+            "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
             [root],
             |r| r.get(0),
         )?;

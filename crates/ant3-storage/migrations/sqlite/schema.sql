@@ -9,6 +9,12 @@ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,instance_id TEXT NOT NULL RE
   review_author_kind TEXT,review_created_at INTEGER,review_order INTEGER
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state,created_at);
+CREATE TABLE IF NOT EXISTS run_waits (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  resume_count INTEGER NOT NULL DEFAULT 0,
+  wake_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS run_waits_due ON run_waits(wake_at) WHERE wake_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(
   scope TEXT NOT NULL,

@@ -201,7 +201,12 @@ async fn real_harness_execution_is_persisted_and_agents_are_independent() {
     let settled = store.list("runs").unwrap();
     assert_eq!(settled[0]["state"], "completed");
     assert_eq!(settled[0]["report"]["observations"], json!([]));
-    assert!(settled[0]["report"]["output"].as_str().unwrap().contains("Ant³"));
+    assert!(
+        settled[0]["report"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("Ant³")
+    );
     assert_eq!(
         run,
         store
@@ -243,6 +248,7 @@ async fn recovery_preserves_known_receipt_after_platform_settlement_crash() {
     session.completed.insert(
         serde_json::to_string(&("platform", run["id"].as_str().unwrap())).unwrap(),
         ant3::Report {
+            wait: None,
             run_id: "kernel-uuid".into(),
             output: Some("known output".into()),
             error: None,
@@ -483,8 +489,8 @@ async fn provider_posts_real_http_with_expected_tool_protocol() {
 
 #[tokio::test]
 async fn qualified_tool_names_are_aliased_on_wire_and_restored_in_core() {
-    use axum::{Json, Router, routing::post};
     use ant3::{Model, ToolSpec};
+    use axum::{Json, Router, routing::post};
     let service=Router::new().route("/v1/responses",post(|Json(body):Json<Value>|async move{
         let name=body["tools"][0]["name"].as_str().unwrap();
         assert!(name.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b)));
@@ -593,8 +599,8 @@ async fn recovery_clears_a_crashed_active_harness_without_losing_receipts() {
 }
 #[tokio::test]
 async fn provider_error_messages_redact_credentials() {
-    use axum::{Json, Router, http::StatusCode, routing::post};
     use ant3::Model;
+    use axum::{Json, Router, http::StatusCode, routing::post};
     let service = Router::new().route(
         "/v1/responses",
         post(|| async {
@@ -687,6 +693,7 @@ async fn recovery_preserves_a_known_cancelled_receipt() {
     session.completed.insert(
         serde_json::to_string(&("platform", run["id"].as_str().unwrap())).unwrap(),
         ant3::Report {
+            wait: None,
             run_id: "kernel-cancelled".into(),
             output: None,
             error: Some(ant3::Error::new("cancelled")),
@@ -763,7 +770,10 @@ fn ttl_is_idempotent_cancels_queue_and_releases_quota() {
     let queued = store.enqueue(agent, &input("queued"), "ttl-run").unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
+            tx.execute(
+                "UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL",
+                [],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -821,7 +831,10 @@ fn expiry_requests_running_cancellation_without_fabricating_outcome() {
     store.claim().unwrap().unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
+            tx.execute(
+                "UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL",
+                [],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -875,7 +888,10 @@ async fn durable_expiry_reaches_live_worker_cancellation() {
         }
         store
             .transaction(|tx| {
-                tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
+                tx.execute(
+                    "UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL",
+                    [],
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -914,7 +930,10 @@ fn ttl_survives_database_reopen_and_reconciles_overdue_queue() {
         .unwrap();
     store
         .transaction(|tx| {
-            tx.execute("UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL", [])?;
+            tx.execute(
+                "UPDATE instances SET expires_at=0 WHERE expires_at IS NOT NULL",
+                [],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -942,4 +961,118 @@ fn ttl_survives_database_reopen_and_reconciles_overdue_queue() {
     );
     drop(store);
     std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn timer_receipt_survives_restart_and_resume_claim_is_recovered() {
+    let root = std::env::temp_dir().join(format!("ant3-timer-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let cleanup = Cleanup(root);
+    let path = cleanup.0.join("ant3.db");
+    let store = Store::open(&path).unwrap();
+    store.publish(preset()).unwrap();
+    let agents = spawn(&store, 2, "batch");
+    let agent = agents["instance_ids"][0].as_str().unwrap();
+    let other = agents["instance_ids"][1].as_str().unwrap();
+    let run = store
+        .enqueue(agent, &input("wait for job 123"), "timer")
+        .unwrap();
+    let run = run["id"].as_str().unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["id"], run);
+    let delivery = serde_json::to_string(&("platform", run)).unwrap();
+    let mut session = Session::default();
+    session.inputs.insert(delivery.clone(), "request".into());
+    let first_receipt = json!({
+        "run_id":"initial", "wait":{"wake_at_ms":now()+60_000,"reason":"Job 123 is pending"},
+        "observations":[{"call":{"id":"submit","name":"submit","arguments":{}},"output":{"changed":true,"content":{"job_id":123}}}],
+        "generation_ms":30,"execution_ms":40
+    });
+    session
+        .completed
+        .insert(delivery, serde_json::from_value(first_receipt).unwrap());
+    store.save(agent, 0, &session).await.unwrap();
+    drop(store);
+
+    // The first process stopped after writing the session but before parking the Run.
+    let store = Store::open(&path).unwrap();
+    runtime::recover(&store).await.unwrap();
+    assert_eq!(store.run(run).unwrap()["state"], "waiting");
+    assert!(store.claim().unwrap().is_none());
+    let other_run = store.enqueue(other, &input("other work"), "other").unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["id"], other_run["id"]);
+    store
+        .finish(
+            other_run["id"].as_str().unwrap(),
+            other,
+            "completed",
+            json!({"output":"done"}),
+        )
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE run_waits SET wake_at=0 WHERE run_id=?", [run])
+        .unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["resume_count"], 1);
+    drop(store);
+
+    // A second process stopped after claiming, before admitting the resumed turn.
+    let store = Store::open(&path).unwrap();
+    runtime::recover(&store).await.unwrap();
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(resumed["id"], run);
+    assert_eq!(resumed["resume_count"], 1);
+    store.finish(run, agent, "completed", json!({
+        "output":"Job 123 finished", "observations":[{"call":{"id":"read","name":"status"},"output":{"content":{"status":"done"}}}],
+        "generation_ms":20, "execution_ms":25
+    })).unwrap();
+    let settled = store.run(run).unwrap();
+    assert_eq!(settled["state"], "completed");
+    assert_eq!(
+        settled["report"]["observations"][0]["output"]["content"]["job_id"],
+        123
+    );
+    assert_eq!(
+        settled["report"]["observations"][1]["output"]["content"]["status"],
+        "done"
+    );
+    assert_eq!(settled["report"]["execution_ms"], 65);
+    assert!(store.claim().unwrap().is_none());
+}
+
+#[test]
+fn cancelling_a_parked_timer_keeps_its_receipts_and_removes_the_wakeup() {
+    let store = seeded();
+    let agents = spawn(&store, 1, "cancel-wait");
+    let agent = agents["instance_ids"][0].as_str().unwrap();
+    let run = store
+        .enqueue(agent, &input("wait for an existing operation"), "wait")
+        .unwrap();
+    let run = run["id"].as_str().unwrap();
+    store.claim().unwrap().unwrap();
+    store
+        .finish(
+            run,
+            agent,
+            "completed",
+            json!({
+                "wait":{"wake_at_ms":now()+60_000,"reason":"Wait for output"},
+                "observations":[{"output":{"content":{"operation":"existing"}}}]
+            }),
+        )
+        .unwrap();
+    assert_eq!(store.cancel(run).unwrap()["state"], "cancelled");
+    let report = store.run(run).unwrap();
+    assert!(report["report"]["wait"].is_null());
+    assert_eq!(
+        report["report"]["observations"][0]["output"]["content"]["operation"],
+        "existing"
+    );
+    assert!(store.claim().unwrap().is_none());
+    assert_eq!(store.list("instances").unwrap()[0]["state"], "ready");
 }

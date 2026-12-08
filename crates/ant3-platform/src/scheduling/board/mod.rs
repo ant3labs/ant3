@@ -93,6 +93,15 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
+    if value["state"] == "running" {
+        let wait: Option<String> = tx.query_row(
+            "SELECT json_extract(report,'$.wait') FROM runs WHERE id=? AND state='waiting'",
+            [value["run_id"].as_str()], |r| r.get(0),
+        ).optional()?.flatten();
+        if let Some(wait) = wait {
+            value["run_wait"] = serde_json::from_str(&wait)?;
+        }
+    }
     let attachments = attachments::metadata(tx, id)?;
     if !attachments.is_empty() {
         value["attachments"] = json!(attachments);
@@ -297,7 +306,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
         if ["staged", "pending", "running", "waiting"].contains(&t["state"].as_str().unwrap()) {
             settle(tx, &id, "cancelled", Some(reason))?;
         }
-        let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id FROM board_members a JOIN runs r ON r.id=a.run_id WHERE ((a.task_id=? AND a.claimed_task_id IS NULL) OR a.claimed_task_id=?) AND r.state IN ('queued','running')")?;
+        let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id FROM board_members a JOIN runs r ON r.id=a.run_id WHERE ((a.task_id=? AND a.claimed_task_id IS NULL) OR a.claimed_task_id=?) AND r.state IN ('queued','running','waiting')")?;
         let runs = stmt
             .query_map(params![id, id], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -305,7 +314,12 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
         for (run, agent) in runs {
-            tx.execute("UPDATE runs SET cancel_requested=1,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,finished_at=CASE WHEN state='queued' THEN ? ELSE finished_at END WHERE id=?",params![now(),run])?;
+            let state: String = tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
+            if state == "running" {
+                tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [&run])?;
+            } else {
+                crate::storage::sqlite::cancel_parked_run(tx, &run, &agent)?;
+            }
             crate::lifecycle::drain(tx, &agent, false)?;
         }
     }
@@ -408,7 +422,7 @@ impl Store {
                 let crowd=match crowds.get(root) {
                     Some(c)=>*c,
                     None=>{
-                        let c:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running')",[root],|r|r.get(0))?;
+                        let c:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",[root],|r|r.get(0))?;
                         crowds.insert(root.clone(),c);
                         c
                     }
@@ -606,7 +620,7 @@ impl Store {
             let t=task(tx,task_id)?;
             if t["state"]!="pending"||t["route_state"]!="unassigned" {return Err(fault(409,"board_task_not_routable"));}
             crate::lifecycle::reconcile(tx)?;
-            let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running')",[],|r|r.get(0))?;
+            let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
             if active>=crate::limits::WORKERS {return Err(fault(409,"board_worker_capacity"));}
             if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}
             let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
@@ -696,7 +710,7 @@ impl Store {
     }
     pub fn reconcile_board_with_soldier(&self, soldier_available: bool) -> PResult<()> {
         self.board_transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running') ORDER BY a.created_at,a.invitation_order")?;
+            let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running','waiting') ORDER BY a.created_at,a.invitation_order")?;
             let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             for (run,agent,target,claimed,state,report,preset_name,preset_version) in rows {

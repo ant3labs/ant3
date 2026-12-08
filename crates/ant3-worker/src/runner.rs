@@ -178,6 +178,7 @@ pub(super) async fn execute(
     let run = work["id"]
         .as_str()
         .ok_or_else(|| fault(500, "invalid_work"))?;
+    let resume_count = work["resume_count"].as_u64().unwrap_or(0) as u32;
     let snapshot = &work["snapshot"];
     let preset = ant3_platform::presets::runtime_preset(snapshot)?;
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
@@ -537,14 +538,30 @@ pub(super) async fn execute(
             timeout: Duration::MAX,
         },
     );
+    let harness = if board.as_ref().is_some_and(|scope| scope["handoff"] != true)
+        && audit.is_none()
+        && local_codex.is_none()
+        && allows("platform.run.wait")
+    {
+        harness.with_timer_wait()
+    } else {
+        harness
+    };
+    let text = if resume_count == 0 {
+        work["input"].clone()
+    } else {
+        json!(
+            "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
+        )
+    };
     let report = harness
         .run_session(
             store,
             agent,
             InboundEvent {
                 source: "platform".into(),
-                id: run.into(),
-                payload: json!({"text":work["input"]}),
+                id: Store::run_delivery_id(run, resume_count),
+                payload: json!({"text":text}),
             },
             "selected",
             cancel,

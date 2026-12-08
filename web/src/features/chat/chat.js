@@ -15,6 +15,8 @@ function chatEventText(event){
     case 'board.peer_recruited':return '通过同伴交接加入了这项工作。';
     case 'board.task_split':return `将工作拆成 ${d.task_ids?.length||0} 项，等待同伴接手。`;
     case 'board.progress_updated':return d.message||'';
+    case 'run.waiting':return `等待至 ${time(d.wake_at_ms)} · ${d.reason}`;
+    case 'run.resumed':return '等待结束，继续执行。';
     case 'execution.model_started':return '正在处理任务，等待模型返回。';
     case 'execution.model_progress':return `模型请求已运行 ${Math.floor(d.elapsed_ms/1000)} 秒。`;
     case 'execution.model_completed':return d.text||'';

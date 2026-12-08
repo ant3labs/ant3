@@ -8,7 +8,10 @@ use std::{
     time::Instant,
 };
 
+const WAIT_TOOL: &str = "platform.run.wait";
+
 pub struct Ant {
+    timer_wait: bool,
     registry: Registry,
     limits: Limits,
     trace: trace::Trace,
@@ -33,11 +36,17 @@ impl Ant {
     }
     pub fn new(registry: Registry, limits: Limits) -> Self {
         Self {
+            timer_wait: false,
             registry,
             limits,
             trace: trace::Trace::default(),
             context_budget: None,
         }
+    }
+    /// Enable durable timer requests for a host that can park and resume runs.
+    pub fn with_timer_wait(mut self) -> Self {
+        self.timer_wait = true;
+        self
     }
     pub fn with_context_budget(mut self, budget: context::ContextBudget) -> Self {
         self.context_budget = Some(budget);
@@ -157,6 +166,20 @@ impl Ant {
                 mutates: false,
             });
         }
+        if self.timer_wait {
+            if available_tools.iter().any(|tool| tool.name == WAIT_TOOL) {
+                return Err(Error::new("reserved_tool_name"));
+            }
+            tools.push(ToolSpec {
+                name: WAIT_TOOL.into(),
+                description: "Suspend this run until a timer elapses. Use for an external operation that is still pending. Call alone after receiving prior tool results. The same task resumes with its history and can recheck the existing operation. Include a short user-visible reason without credentials.".into(),
+                parameters: json!({"type":"object","properties":{
+                    "seconds":{"type":"integer","minimum":5,"maximum":86400},
+                    "reason":{"type":"string","minLength":1,"maxLength":240}
+                },"required":["seconds","reason"],"additionalProperties":false}),
+                mutates: false,
+            });
+        }
         if task
             .required_tool
             .as_ref()
@@ -223,6 +246,7 @@ impl Ant {
         }
         session.checkpoint(store, session_id).await?;
         let mut report = Report {
+            wait: None,
             run_id: ctx.run_id.clone(),
             output: None,
             error: None,
@@ -463,6 +487,7 @@ impl Ant {
                     report.output = Some(reply.text);
                     return Ok(());
                 }
+                let single_call = reply.calls.len() == 1;
                 let mut repeated_failure = false;
                 let mut calls = VecDeque::from(reply.calls);
                 let mut pending = Vec::new();
@@ -534,6 +559,20 @@ impl Ant {
                         session.checkpoint(store,session_id).await?;
                         let output = if let Some(error) = denied {
                             ToolOutput { changed:false, content:json!({"error":error.code,"message":error.message}) }
+                        } else if self.timer_wait && call.name == WAIT_TOOL {
+                            let ready = task.required_tool.as_ref().is_none_or(|name| {
+                                report.observations.iter().any(|observation| {
+                                    &observation.call.name == name && observation.output.changed
+                                })
+                            });
+                            let wait = (single_call && ready && original_call.name == WAIT_TOOL)
+                                .then(|| timer_wait(&call.arguments)).flatten();
+                            let content = match &wait {
+                                Some(timer) => json!({"state":"waiting","wake_at_ms":timer.wake_at_ms,"reason":timer.reason}),
+                                None => json!({"error":"invalid_arguments","message":"Call wait alone with valid arguments after completing any required tool."}),
+                            };
+                            report.wait = wait;
+                            ToolOutput { content, changed: false }
                         } else if progressive && call.name == "tool_load" {
                             let names = call.arguments.get("names").and_then(Value::as_array);
                             if call.arguments.as_object().is_some_and(|o| o.is_empty()) {
@@ -597,6 +636,10 @@ impl Ant {
                     let observation = Observation { call: original_call, output };
                     report.observations.push(observation.clone());
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
+                    if report.wait.is_some() {
+                        // Persist the timer and its receipt together at settlement.
+                        return Ok(());
+                    }
                     let recorded = async {
                         session.checkpoint(store,session_id).await?;
                         for policy in &self.registry.policies {
@@ -647,14 +690,18 @@ impl Ant {
         session.active_delivery = None;
         session.completed.insert(delivery, report.clone());
         if let Err(error) = session.checkpoint(store, session_id).await {
+            report.wait = None;
             report.error.get_or_insert(error);
+        } else if report.wait.is_some() {
+            // The host publishes the wait after committing its scheduler state.
+            return Ok(report);
         }
         if let Err(error) = self
             .emit(
                 &ctx,
                 &sequence,
                 "finished",
-                json!({"error":report.error,"output":report.output}),
+                json!({"error":report.error,"output":report.output,"wait":report.wait}),
             )
             .await
         {
@@ -878,6 +925,24 @@ impl Ant {
         }
         names
     }
+}
+
+fn timer_wait(arguments: &Value) -> Option<TimerWait> {
+    if arguments.as_object()?.len() != 2 {
+        return None;
+    }
+    let seconds = arguments.get("seconds")?.as_i64()?;
+    let reason = arguments.get("reason")?.as_str()?.trim();
+    if !(5..=86_400).contains(&seconds) || reason.is_empty() || reason.chars().count() > 240 {
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(TimerWait {
+        wake_at_ms: i64::try_from(now.as_millis()).ok()? + seconds * 1000,
+        reason: reason.to_owned(),
+    })
 }
 
 #[cfg(test)]

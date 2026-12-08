@@ -394,6 +394,7 @@ pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) 
         session.completed.insert(
             delivery,
             Report {
+                wait: None,
                 run_id: run.into(),
                 output: None,
                 error: Some(Error::new("interrupted_outcome_unknown")),

@@ -242,7 +242,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             json!({"recipient_id":recipient}),
         )?;
     }
-    let mut statement=tx.prepare("SELECT m.id,r.state,r.report FROM messages m JOIN runs r ON r.id=m.inbox_run_id WHERE m.inbox_state IN ('queued','running') AND m.inbox_state!=r.state ORDER BY m.received_at,m.id LIMIT 32")?;
+    let mut statement=tx.prepare("SELECT m.id,r.state,r.report FROM messages m JOIN runs r ON r.id=m.inbox_run_id WHERE m.inbox_state IN ('queued','running') AND r.state!='waiting' AND m.inbox_state!=r.state ORDER BY m.received_at,m.id LIMIT 32")?;
     let settlements = statement
         .query_map([], |r| {
             Ok((

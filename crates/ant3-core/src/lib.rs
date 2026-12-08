@@ -311,8 +311,18 @@ impl Default for Limits {
         }
     }
 }
+/// A host may park this execution until the UTC epoch deadline and resume
+/// with the same conversation and a fresh delivery ID.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TimerWait {
+    pub wake_at_ms: i64,
+    pub reason: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<TimerWait>,
     pub run_id: String,
     pub output: Option<String>,
     pub error: Option<Error>,
