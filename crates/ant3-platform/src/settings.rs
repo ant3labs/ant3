@@ -5,15 +5,16 @@
 //! switches (`ANT3_SELF_SELECT`, `ANT3_BOARD_EXPLORATION`) on first boot; once
 //! saved, the stored value wins.
 use crate::{domain::*, store::Store};
+use ant3_domain::division::{IDLE_BURN_PER_MIN, POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
 use ant3_domain::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT, ENERGY_RESERVE,
     ENERGY_UNKNOWN_COST, TOKENS_PER_ENERGY,
 };
-use ant3_domain::division::{IDLE_BURN_PER_MIN, POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
 use ant3_domain::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Upper bound for the colony energy pool (2^30). Operators may park a large
 /// pool for long experiments; the ledger itself stays i64.
@@ -26,6 +27,7 @@ pub struct Settings {
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
     pub energy: EnergySettings,
+    pub acp_default_models: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
             traces: TraceSettings::default(),
             self_select: SelfSelectSettings::default(),
             energy: EnergySettings::default(),
+            acp_default_models: BTreeMap::new(),
         }
     }
 }
@@ -126,6 +129,7 @@ impl Settings {
                 "traces" => settings.traces = serde_json::from_str(&body)?,
                 "self_select" => settings.self_select = serde_json::from_str(&body)?,
                 "energy" => settings.energy = serde_json::from_str(&body)?,
+                "acp_default_models" => settings.acp_default_models = serde_json::from_str(&body)?,
                 _ => {}
             }
         }
@@ -139,6 +143,10 @@ impl Settings {
             ("traces", serde_json::to_value(&settings.traces)?),
             ("self_select", serde_json::to_value(&settings.self_select)?),
             ("energy", serde_json::to_value(&settings.energy)?),
+            (
+                "acp_default_models",
+                serde_json::to_value(&settings.acp_default_models)?,
+            ),
         ] {
             tx.execute(
                 "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
@@ -154,6 +162,14 @@ impl Settings {
         serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))
     }
     pub fn validate(&self) -> PResult<()> {
+        if self.acp_default_models.iter().any(|(executor, model)| {
+            !valid_name(executor)
+                || model.trim().is_empty()
+                || model.len() > 512
+                || model.chars().any(char::is_control)
+        }) {
+            return Err(fault(400, "invalid_acp_default_model"));
+        }
         let t = &self.traces;
         if !(1..=1440).contains(&t.half_life_minutes)
             || !(1.0..=10_000.0).contains(&t.max_strength)
@@ -187,6 +203,7 @@ impl Settings {
             "traces": self.traces,
             "self_select": self.self_select,
             "energy": self.energy,
+            "acp_default_models": self.acp_default_models,
         })
     }
 }

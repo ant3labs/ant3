@@ -124,7 +124,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
     std::fs::create_dir(&workspace.0).unwrap();
     let config = executors();
     let executor = &config.0["first"];
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None)
         .await
         .unwrap();
     let cancel = CancellationToken::new();
@@ -136,7 +136,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
         .await;
     assert!(matches!(outcome, Err(transport::TurnError::Cancelled)));
 
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None)
         .await
         .unwrap();
     let outcome = session

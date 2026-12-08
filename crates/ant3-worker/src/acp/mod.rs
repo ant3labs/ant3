@@ -245,14 +245,36 @@ impl Tool for AcpTool {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let memory = if self.store.board_run(&context.event_id).ok().flatten().is_some()
-                && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none())
+            let memory = if self
+                .store
+                .board_run(&context.event_id)
+                .ok()
+                .flatten()
+                .is_some()
+                && self
+                    .store
+                    .board_audit_job(&context.event_id)
+                    .is_ok_and(|job| job.is_none())
             {
                 crate::colony_memory::Memory::new(&self.store, &context.event_id)
             } else {
                 None
             };
-            let setup = Session::open(executor, &workspace, self.choice.as_ref(), memory);
+            let settings = self
+                .store
+                .settings_config()
+                .map_err(|error| Error::new(error.1))?;
+            let default_model = settings
+                .acp_default_models
+                .get(&input.executor)
+                .map(String::as_str);
+            let setup = Session::open(
+                executor,
+                &workspace,
+                self.choice.as_ref(),
+                default_model,
+                memory,
+            );
             let session = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(Error::new("cancelled")),

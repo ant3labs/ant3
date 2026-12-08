@@ -39,6 +39,7 @@ pub(super) enum TurnError {
 
 fn enabled_model<'a>(
     preferred: Option<&'a str>,
+    default: Option<&'a str>,
     option: Option<&'a Value>,
     legacy: &'a Value,
     disabled: &[String],
@@ -49,17 +50,11 @@ fn enabled_model<'a>(
             .then_some(Some(preferred))
             .ok_or("acp_model_disabled");
     }
-    if disabled.is_empty() {
-        return Ok(None);
-    }
     let current = option
         .and_then(|option| option["currentValue"].as_str())
         .or_else(|| legacy["currentModelId"].as_str());
-    if current.is_some_and(enabled) {
-        return Ok(None);
-    }
     let available = option.map_or(&legacy["availableModels"], |option| &option["options"]);
-    available
+    let available = available
         .as_array()
         .into_iter()
         .flatten()
@@ -74,7 +69,19 @@ fn enabled_model<'a>(
                 .as_str()
                 .or_else(|| entry["modelId"].as_str())
         })
-        .find(|model| enabled(model))
+        .filter(|model| enabled(model));
+    if let Some(default) = default.filter(|default| {
+        enabled(default)
+            && (current == Some(*default) || available.clone().any(|model| model == *default))
+    }) {
+        return Ok((current != Some(default)).then_some(default));
+    }
+    if disabled.is_empty() || current.is_some_and(enabled) {
+        return Ok(None);
+    }
+    available
+        .into_iter()
+        .next()
         .map(Some)
         .ok_or("acp_no_enabled_models")
 }
@@ -84,6 +91,7 @@ impl Session {
         executor: &Executor,
         workspace: &Path,
         choice: Option<&ant3_platform::presets::AgentChoice>,
+        default_model: Option<&str>,
         memory: Option<Memory>,
     ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
@@ -141,14 +149,20 @@ impl Session {
                 .await
                 .map_err(|_| "acp_auth_failed")?;
         }
-        let mut servers = choice.map(|choice| choice.mcp_servers.clone()).unwrap_or_default();
+        let mut servers = choice
+            .map(|choice| choice.mcp_servers.clone())
+            .unwrap_or_default();
         if let Some(memory) = memory {
-            let bridge = Bridge::start(memory).await.map_err(|_| "colony_memory_bridge_failed")?;
+            let bridge = Bridge::start(memory)
+                .await
+                .map_err(|_| "colony_memory_bridge_failed")?;
             let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
             let server = if supports_http {
                 json!({"type":"http","name":"ant3_colony_environment","url":bridge.url,"headers":[]})
             } else {
-                bridge.stdio_server().map_err(|_| "colony_memory_bridge_failed")?
+                bridge
+                    .stdio_server()
+                    .map_err(|_| "colony_memory_bridge_failed")?
             };
             servers.retain(|server| server["name"] != "ant3_colony_environment");
             servers.push(server);
@@ -167,9 +181,13 @@ impl Session {
             .and_then(|options| options.iter().find(|option| option["category"] == "model"));
         let models = &created["models"];
         let preferred = choice.and_then(|choice| choice.model.as_deref());
-        if let Some(model) =
-            enabled_model(preferred, model_option, models, &executor.disabled_models)?
-        {
+        if let Some(model) = enabled_model(
+            preferred,
+            default_model,
+            model_option,
+            models,
+            &executor.disabled_models,
+        )? {
             if let Some(option) = model_option {
                 if option["currentValue"] != model {
                     session
@@ -392,22 +410,41 @@ mod model_tests {
             json!({"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]});
         let option =
             json!({"currentValue":"a","options":[{"options":[{"value":"a"},{"value":"b"}]}]});
-        assert_eq!(enabled_model(None, None, &legacy, &disabled), Ok(Some("b")));
         assert_eq!(
-            enabled_model(None, Some(&option), &Value::Null, &disabled),
+            enabled_model(None, None, None, &legacy, &disabled),
             Ok(Some("b"))
         );
         assert_eq!(
-            enabled_model(Some("a"), None, &legacy, &disabled),
+            enabled_model(None, None, Some(&option), &Value::Null, &disabled),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(Some("a"), None, None, &legacy, &disabled),
             Err("acp_model_disabled")
         );
         assert_eq!(
-            enabled_model(Some("b"), None, &legacy, &disabled),
+            enabled_model(Some("b"), None, None, &legacy, &disabled),
             Ok(Some("b"))
         );
         assert_eq!(
-            enabled_model(None, None, &legacy, &["a".into(), "b".into()]),
+            enabled_model(None, None, None, &legacy, &["a".into(), "b".into()]),
             Err("acp_no_enabled_models")
+        );
+        assert_eq!(
+            enabled_model(None, Some("b"), None, &legacy, &[]),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(Some("a"), Some("b"), None, &legacy, &[]),
+            Ok(Some("a"))
+        );
+        assert_eq!(
+            enabled_model(None, Some("missing"), None, &legacy, &[]),
+            Ok(None)
+        );
+        assert_eq!(
+            enabled_model(None, Some("b"), None, &legacy, &["b".into()]),
+            Ok(None)
         );
     }
 }
