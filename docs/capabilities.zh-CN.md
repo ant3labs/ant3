@@ -188,6 +188,7 @@ crates/
 │   │   ├── scheduling/
 │   │   │   ├── board/
 │   │   │   │   ├── attachments.rs
+│   │   │   │   ├── conversation.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── tools.rs
 │   │   │   ├── audit.rs
