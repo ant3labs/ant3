@@ -133,6 +133,8 @@ impl Model for LocalCodexModel {
     }
 }
 
+pub(super) const MAX_TASK: usize = 32_000;
+
 pub(super) struct CodexTool {
     pub store: Store,
     pub workspace: std::path::PathBuf,
@@ -154,7 +156,7 @@ impl Tool for CodexTool {
     ) -> Result<ToolOutput> {
         let task = args["task"]
             .as_str()
-            .filter(|s| !s.trim().is_empty() && s.len() <= 32000)
+            .filter(|s| !s.trim().is_empty() && s.len() <= MAX_TASK)
             .ok_or_else(|| Error::new("invalid_codex_task"))?;
         let bridge = match self.memory.clone() {
             Some(memory) => Some(

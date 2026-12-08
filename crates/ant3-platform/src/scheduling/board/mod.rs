@@ -1,6 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod tools;
 mod attachments;
+mod conversation;
 use crate::{
     domain::*,
     settings::Settings,
@@ -356,6 +357,7 @@ impl Store {
             let active:usize=tx.query_row("SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",[],|r|r.get(0))?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=id("task");insert_task(tx,&id,&id,None,input,0,None)?;
+            conversation::freeze(tx, &id, &input.instructions)?;
             attachments::insert(tx, &id, attachments)?;
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
         })

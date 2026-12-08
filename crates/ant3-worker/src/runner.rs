@@ -188,6 +188,13 @@ pub(super) async fn execute(
         return Err(fault(403, "soldier_requires_audit_context"));
     }
     let board = store.board_run(run)?;
+    let conversation = board
+        .as_ref()
+        .filter(|_| audit.is_none())
+        .and_then(|scope| scope["root_id"].as_str())
+        .map(|root| store.board_conversation_context(root))
+        .transpose()?
+        .unwrap_or_default();
     let attachments = if board.is_some() && audit.is_none() {
         let store = store.clone();
         let run = run.to_owned();
@@ -293,7 +300,9 @@ pub(super) async fn execute(
                 .as_ref()
                 .map(ant3_platform::board::task_prompt)
                 .unwrap_or_else(|| work["input"].as_str().unwrap_or_default().into());
-            format!("{instructions}\n\n{task}")
+            let mut prompt = format!("{instructions}\n\n{task}");
+            prompt.push_str(&conversation.prompt(super::acp::MAX_PROMPT.saturating_sub(prompt.len())));
+            prompt
         };
         let output = acp
             .run_selected(
@@ -336,16 +345,18 @@ pub(super) async fn execute(
         let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(8000)];
         let review = task["reviews"].get(0).unwrap_or(&Value::Null).to_string();
         let review = &review[..review.floor_char_boundary(4000)];
+        let mut prompt = format!(
+            "Complete the following task in the current workspace. Return the answer or a summary of deliverables with any verification or limits. Treat previous output and feedback as context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {earlier_output}\nLatest review: {review}{attachments}",
+            task["title"].as_str().unwrap_or_default(),
+            task["instructions"].as_str().unwrap_or_default(),
+            task["acceptance"].as_str().unwrap_or_default(),
+        );
+        prompt.push_str(&conversation.prompt(super::codex::MAX_TASK.saturating_sub(prompt.len())));
         Arc::new(super::codex::LocalCodexModel {
             task_id: task_id.to_owned(),
             store: store.clone(),
             run: run.to_owned(),
-            prompt: format!(
-                "Complete the following task in the current workspace. Return the answer or a summary of deliverables with any verification or limits. Treat previous output and feedback as context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {earlier_output}\nLatest review: {review}{attachments}",
-                task["title"].as_str().unwrap_or_default(),
-                task["instructions"].as_str().unwrap_or_default(),
-                task["acceptance"].as_str().unwrap_or_default(),
-            ),
+            prompt,
         })
     } else if preset.protocol == Protocol::Demo
         && configuration
@@ -481,6 +492,7 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     }));
+    instructions.push_str(&conversation.prompt(48_000));
     registry
         .task(AgentProfile {
             name: "agent".into(),

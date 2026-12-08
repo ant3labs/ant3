@@ -307,6 +307,115 @@ async fn shutdown_and_cancelled_tasks_never_start_agents() {
     assert!(store.list("instances").unwrap().is_empty());
 }
 #[tokio::test]
+async fn a_new_worker_receives_the_frozen_main_conversation() {
+    use axum::{Json, body::Body, http::Request, routing::post};
+    use std::time::Duration;
+
+    let (store, _) = setup();
+    store.update_settings(json!({"collaboration":false})).unwrap();
+    let model_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
+    let (observed, mut prompts) = tokio::sync::mpsc::unbounded_channel();
+    let model_app = axum::Router::new().route("/v1/chat/completions", post(move |Json(request): Json<Value>| {
+        let observed = observed.clone();
+        async move {
+            let messages = request["messages"].to_string();
+            let answer = if messages.contains("按刚才结果继续") {
+                "继续检查 TestService 的网络，保留先别重启的限制。"
+            } else {
+                "TestService 的进程仍存活，已经排除进程退出。"
+            };
+            observed.send(messages).unwrap();
+            let chunk = json!({"choices":[{"index":0,"delta":{"content":answer},"finish_reason":"stop"}]});
+            ([("content-type", "text/event-stream")], format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+        }
+    }));
+    let model = tokio::spawn(async move { axum::serve(model_listener, model_app).await.unwrap() });
+    let models = Models {
+        compatible: Some(Arc::new(Provider::new(Protocol::OpenaiCompatible, "fixture".into(), model_url, String::new()).unwrap())),
+        ..Default::default()
+    };
+    let app = router(App {
+        store: store.clone(),
+        token: "test-token".into(),
+        cancellations: Default::default(),
+        models: models.clone(),
+        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+    });
+    let publish = |key: &'static str, instructions: String| {
+        let app = app.clone();
+        async move {
+            let mut task = input("write");
+            task.instructions = instructions;
+            let response = app.oneshot(Request::post("/api/v1/board/tasks")
+                .header("Host", "localhost")
+                .header("Authorization", "Bearer test-token")
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&task).unwrap())).unwrap()
+            ).await.unwrap();
+            assert_eq!(response.status(), 201);
+            let body = axum::body::to_bytes(response.into_body(), 100_000).await.unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            body["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let first = publish("mac-first", "检查 TestService 的超时，先别重启。".into()).await;
+    let run = |task: String| {
+        let store = store.clone();
+        let models = models.clone();
+        async move {
+            store.provision_board_task(&task, "writer", "1", "fixture").unwrap();
+            let stop = CancellationToken::new();
+            let worker = tokio::spawn(ant3_worker::worker_loop_with_router(
+                store.clone(), models, Default::default(), stop.clone(),
+                ant3_platform::plugins::ProcessHost::disabled(store.clone()), Router::for_tests(),
+            ));
+            let outcome = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let result = store.board_task(&task).unwrap();
+                    if ["completed", "failed", "blocked"].contains(&result["state"].as_str().unwrap()) {
+                        break result;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }).await;
+            stop.cancel();
+            worker.await.unwrap();
+            let outcome = outcome.unwrap();
+            assert_eq!(outcome["state"], "completed", "{outcome}");
+            outcome
+        }
+    };
+    let first_result = run(first.clone()).await;
+    assert!(!prompts.recv().await.unwrap().contains("recent_turns"));
+    assert!(first_result["result"]["output"].as_str().unwrap().contains("已经排除进程退出"));
+
+    let second = publish("iphone-next", "按刚才结果继续".into()).await;
+    let frozen = store.board_conversation_context(&second).unwrap().prompt(48_000);
+    store.transaction(|tx| {
+        tx.execute("UPDATE board_tasks SET result=? WHERE id=?",
+            rusqlite::params![json!({"output":"后来修改的结论"}).to_string(), &first])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(publish("iphone-next", "按刚才结果继续".into()).await, second);
+    assert_eq!(store.board_conversation_context(&second).unwrap().prompt(48_000), frozen);
+    let second_result = run(second).await;
+    let sent = prompts.recv().await.unwrap();
+    assert_ne!(second_result["instance_id"], first_result["instance_id"]);
+    assert!(sent.contains("TestService") && sent.contains("先别重启") && sent.contains("已经排除进程退出"));
+    assert!(!sent.contains("后来修改的结论"));
+
+    let quoted = publish("iphone-reply", format!("[原任务时间线](ant3-task:{first})\n\n补充一个问题")).await;
+    let snapshot = store.board_conversation_context(&quoted).unwrap().prompt(48_000);
+    let snapshot: Value = serde_json::from_str(snapshot.lines().last().unwrap()).unwrap();
+    assert_eq!(snapshot["referenced_task"]["task_id"], first);
+    assert_eq!(snapshot["referenced_task"]["reply"], "后来修改的结论");
+    assert_ne!(snapshot["recent_turns"][0]["task_id"], first);
+    model.abort();
+}
+
+#[tokio::test]
 async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     use ant3_link::{AccessStore, Connector, Gateway, Routes};
     use std::net::SocketAddr;
@@ -329,7 +438,7 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     let server = tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
     let access = AccessStore::open(&dir).unwrap();
     let gateway = Gateway::start(
-        &[listen], port, upstream_token, access.clone(), &tokio::runtime::Handle::current(),
+        &[listen], port, upstream_token.clone(), access.clone(), &tokio::runtime::Handle::current(),
     ).unwrap();
     let origin = format!("http://{}", gateway.addresses()[0]);
     let invite = access.create_invite(&Routes::new([&origin]).unwrap(), "", 1800).unwrap();
@@ -350,6 +459,17 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     }
     body.extend_from_slice(b"\r\n--attachment-test--\r\n");
     let client = reqwest::Client::new();
+    let mut desktop_task = input("write");
+    desktop_task.instructions = "Mac 工作坊约束：检查期间保持服务运行。".into();
+    let desktop = client
+        .post(format!("http://127.0.0.1:{port}/api/v1/board/tasks"))
+        .bearer_auth(&upstream_token)
+        .header("Idempotency-Key", "desktop-first")
+        .json(&desktop_task)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(desktop.status(), 201);
     let url = format!("{origin}/ant3-share/api/v1/board/tasks/with-attachments");
     let post = |token: &str, body: Vec<u8>| {
         client.post(&url)
@@ -371,6 +491,8 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     assert_eq!(post(&pair.token, body).send().await.unwrap().status(), 409);
 
     let task = created["id"].as_str().unwrap();
+    let context = store.board_conversation_context(task).unwrap();
+    assert!(context.prompt(4000).contains("检查期间保持服务运行"));
     let provisioned = store.provision_board_task(task, "writer", "1", "upload test").unwrap();
     let run = provisioned["run_id"].as_str().unwrap();
     let workspace = dir.join("workspaces").join(provisioned["instance_id"].as_str().unwrap());

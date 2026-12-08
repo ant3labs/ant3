@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS board_tasks(
 );
 CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
 CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
+CREATE TABLE IF NOT EXISTS board_conversation_context(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ snapshot TEXT NOT NULL CHECK(json_valid(snapshot))
+);
 CREATE TABLE IF NOT EXISTS board_task_attachments(
  task_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
  position INTEGER NOT NULL,

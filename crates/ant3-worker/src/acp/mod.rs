@@ -15,7 +15,7 @@ use std::{
 use transport::Session;
 
 const MAX_SESSIONS: usize = 8;
-const MAX_PROMPT: usize = 32_000;
+pub(super) const MAX_PROMPT: usize = 32_000;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Default)]
