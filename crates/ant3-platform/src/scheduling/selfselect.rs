@@ -24,10 +24,16 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
     )?;
     let rows = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u32>(2)?, r.get::<_, u32>(3)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+                r.get::<_, u32>(3)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows.into_iter()
+    Ok(rows
+        .into_iter()
         .filter(|(name, version, _, _)| AntKind::takes_ordinary_work(name, version))
         .map(|(name, _, successes, failures)| (name, successes, failures))
         .collect())
@@ -47,7 +53,11 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
     for (agent, preset) in &idle {
-        let target = targets.iter().find(|(n, _)| n == preset).map(|(_, n)| *n).unwrap_or(0);
+        let target = targets
+            .iter()
+            .find(|(n, _)| n == preset)
+            .map(|(_, n)| *n)
+            .unwrap_or(0);
         let standing: usize = tx.query_row(
             "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
             [preset],
@@ -55,7 +65,12 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         )?;
         if standing > target {
             crate::lifecycle::drain(tx, agent, false)?;
-            event(tx, "swarm.peer_retired", agent, json!({"preset_name":preset,"reason":"reproduction_target"}))?;
+            event(
+                tx,
+                "swarm.peer_retired",
+                agent,
+                json!({"preset_name":preset,"reason":"reproduction_target"}),
+            )?;
         }
     }
     // Reproduce toward targets with fresh instances.
@@ -68,11 +83,13 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         if standing >= *target {
             continue;
         }
-        let version: Option<String> = tx.query_row(
-            "SELECT version FROM presets WHERE name=? ORDER BY created_at DESC LIMIT 1",
-            [preset],
-            |r| r.get(0),
-        ).optional()?;
+        let version: Option<String> = tx
+            .query_row(
+                "SELECT version FROM presets WHERE name=? ORDER BY created_at DESC LIMIT 1",
+                [preset],
+                |r| r.get(0),
+            )
+            .optional()?;
         let Some(version) = version else { continue };
         let quota = crate::fleets::quota_used(tx)?;
         if quota >= crate::limits::INSTANCES {
@@ -99,7 +116,12 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
                     "UPDATE fleets SET wandering=1 WHERE id=?",
                     [fleet["fleet_id"].as_str().unwrap()],
                 )?;
-                event(tx, "swarm.peer_spawned", fleet["fleet_id"].as_str().unwrap(), json!({"preset_name":preset,"target":target}))?;
+                event(
+                    tx,
+                    "swarm.peer_spawned",
+                    fleet["fleet_id"].as_str().unwrap(),
+                    json!({"preset_name":preset,"target":target}),
+                )?;
             }
             Err(_) => {
                 tx.execute_batch("ROLLBACK TO wander_spawn; RELEASE wander_spawn;")?;
@@ -148,7 +170,11 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
     )?;
     let idle = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
@@ -183,11 +209,10 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
                 continue;
             }
             // Still idle? A previous claim in this sweep may have taken it.
-            let state: String = tx.query_row(
-                "SELECT state FROM instances WHERE id=?",
-                [agent],
-                |r| r.get(0),
-            )?;
+            let state: String =
+                tx.query_row("SELECT state FROM instances WHERE id=?", [agent], |r| {
+                    r.get(0)
+                })?;
             if state != "ready" {
                 continue;
             }
@@ -197,7 +222,18 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             if !responds(stim.max(0.2), threshold, draw()) {
                 continue;
             }
-            match claim_open(tx, Claim { task_id, root, agent, preset, version, stimulus: stim, threshold }) {
+            match claim_open(
+                tx,
+                Claim {
+                    task_id,
+                    root,
+                    agent,
+                    preset,
+                    version,
+                    stimulus: stim,
+                    threshold,
+                },
+            ) {
                 Ok(()) => break,
                 Err(e) if e.1 == "board_task_already_claimed" => break,
                 Err(e) => return Err(e),
@@ -217,7 +253,15 @@ struct Claim<'a> {
     threshold: f64,
 }
 fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
-    let Claim { task_id, root, agent, preset, version, stimulus, threshold } = c;
+    let Claim {
+        task_id,
+        root,
+        agent,
+        preset,
+        version,
+        stimulus,
+        threshold,
+    } = c;
     let run = id("run");
     let input = format!(
         "Execute self-selected task {task_id}. Use the board to inspect its scope and any completed contributions."
@@ -239,8 +283,18 @@ fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
     tx.execute("UPDATE instances SET state='busy' WHERE id=?", [agent])?;
     crate::board::invite_member(tx, agent, root, task_id, &run)?;
     crate::energy::reserve(tx, root, &run)?;
-    event(tx, "swarm.self_selected", task_id, json!({"instance_id":agent,"preset_name":preset,"run_id":run,"stimulus":stimulus,"threshold":threshold}))?;
-    event(tx, "run.queued", &run, json!({"instance_id":agent,"board_task_id":task_id,"self_selected":true}))?;
+    event(
+        tx,
+        "swarm.self_selected",
+        task_id,
+        json!({"instance_id":agent,"preset_name":preset,"run_id":run,"stimulus":stimulus,"threshold":threshold}),
+    )?;
+    event(
+        tx,
+        "run.queued",
+        &run,
+        json!({"instance_id":agent,"board_task_id":task_id,"self_selected":true}),
+    )?;
     Ok(())
 }
 

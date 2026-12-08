@@ -90,11 +90,7 @@ impl Model for DemoModel {
                 reasoning: None,
             });
         }
-        if input
-            .tools
-            .iter()
-            .any(|s| s.name == "write")
-        {
+        if input.tools.iter().any(|s| s.name == "write") {
             return demo_team(&input);
         }
         if input
@@ -471,7 +467,11 @@ fn demo_board(input: &ModelInput) -> Result<ModelReply> {
                 ]}),
             ))
         } else {
-            text = format!("[确定性演示] {}。已读取 {} 个子任务贡献。", task["instructions"], children.len());
+            text = format!(
+                "[确定性演示] {}。已读取 {} 个子任务贡献。",
+                task["instructions"],
+                children.len()
+            );
             None
         }
     } else if read.is_some() {

@@ -75,7 +75,9 @@ impl Router {
                 model: Some(Arc::new(Provider::new(protocol, model, base, key)?)),
             });
         }
-        let model = models.default_provider().map(|model| model as Arc<dyn Model>);
+        let model = models
+            .default_provider()
+            .map(|model| model as Arc<dyn Model>);
         Ok(Self {
             shared_tool: None,
             local_codex: model.is_none() && models.local_codex.is_some(),
@@ -93,11 +95,19 @@ impl Router {
         json!({"mode": mode, "model": self.model.as_ref().map(|m| m.metadata()), "parallel_decisions": 4})
     }
     pub fn with_model(model: Arc<dyn Model>) -> Self {
-        Self { model: Some(model), shared_tool: None, local_codex: false }
+        Self {
+            model: Some(model),
+            shared_tool: None,
+            local_codex: false,
+        }
     }
     #[cfg(feature = "test-support")]
     pub fn for_tests() -> Self {
-        Self { model: None, shared_tool: None, local_codex: false }
+        Self {
+            model: None,
+            shared_tool: None,
+            local_codex: false,
+        }
     }
 
     pub fn with_shared_tool(mut self, tool: Option<ToolSpec>) -> Self {
@@ -108,10 +118,13 @@ impl Router {
     pub fn catalog(&self, store: &Store, models: &Models, processes: bool) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
         for row in store.list("presets")? {
-            let Ok(snapshot) = store.transaction(|tx|
-                crate::presets::instantiate_configured(tx, row["definition"].clone(), &Default::default())
-            )
-            else {
+            let Ok(snapshot) = store.transaction(|tx| {
+                crate::presets::instantiate_configured(
+                    tx,
+                    row["definition"].clone(),
+                    &Default::default(),
+                )
+            }) else {
                 continue;
             };
             let preset = crate::presets::runtime_preset(&snapshot)?;
@@ -122,11 +135,16 @@ impl Router {
             }
             let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
             let agent = configuration.agent.as_ref().is_some_and(|agent| {
-                self.shared_tool.as_ref().and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
+                self.shared_tool
+                    .as_ref()
+                    .and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
                     .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
             });
-            let local = self.local_codex && kind == Some(AntKind::Worker) && configuration.model.is_none();
-            let demo = preset.protocol == Protocol::Demo && cfg!(feature = "test-support") && self.model.is_none();
+            let local =
+                self.local_codex && kind == Some(AntKind::Worker) && configuration.model.is_none();
+            let demo = preset.protocol == Protocol::Demo
+                && cfg!(feature = "test-support")
+                && self.model.is_none();
             let has_model = configuration.model_provider(store, models, &preset).is_ok();
             if (configuration.agent_only && !agent)
                 || (!configuration.agent_only && !(has_model || local || demo))
@@ -134,7 +152,11 @@ impl Router {
                 continue;
             }
             let queen = kind == Some(AntKind::Queen);
-            let bindings = if queen && configuration.plugins.is_none() { Vec::new() } else { crate::presets::bindings(&snapshot) };
+            let bindings = if queen && configuration.plugins.is_none() {
+                Vec::new()
+            } else {
+                crate::presets::bindings(&snapshot)
+            };
             // Only board-compatible organization packages can run in a board session.
             if bindings
                 .iter()
@@ -158,26 +180,49 @@ impl Router {
                 json!({"name":"platform.board.notes","description":"Read the root blackboard: active findings and adjudicated history."}),
                 json!({"name":"platform.board.note","description":"Publish a CAS finding with evidence support; conflicts adjudicated by trace strength."}),
             ];
-            capabilities.extend(ordinary_tools.into_iter().filter(|tool| {
-                !queen || tool["name"].as_str().is_some_and(AntKind::queen_tool)
-            }));
+            capabilities.extend(
+                ordinary_tools.into_iter().filter(|tool| {
+                    !queen || tool["name"].as_str().is_some_and(AntKind::queen_tool)
+                }),
+            );
             if local {
                 capabilities.push(json!({"name":"external.codex","description":"Execute the claimed task using signed-in local Codex."}));
             }
             if store.workspace_root().is_ok() {
-                if let Some(tool) = &self.shared_tool && (agent || (snapshot.get("configuration").is_none() && !queen)) {
+                if let Some(tool) = &self.shared_tool
+                    && (agent || (snapshot.get("configuration").is_none() && !queen))
+                {
                     capabilities.push(json!({"name":tool.name,"description":tool.description}));
                 }
-                for (name, description) in [("read","Read workspace files"),("write","Write workspace files"),("edit","Edit workspace files"),("bash","Execute local shell commands and installed CLI clients")]
-                    .into_iter().filter(|(name, _)| !configuration.agent_only && configuration.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == name)) && (!queen || AntKind::queen_tool(name)))
-                {
+                for (name, description) in [
+                    ("read", "Read workspace files"),
+                    ("write", "Write workspace files"),
+                    ("edit", "Edit workspace files"),
+                    (
+                        "bash",
+                        "Execute local shell commands and installed CLI clients",
+                    ),
+                ]
+                .into_iter()
+                .filter(|(name, _)| {
+                    !configuration.agent_only
+                        && configuration
+                            .tools
+                            .as_ref()
+                            .is_none_or(|tools| tools.iter().any(|tool| tool == name))
+                        && (!queen || AntKind::queen_tool(name))
+                }) {
                     capabilities.push(json!({"name":name,"description":description}));
                 }
             }
             if !queen {
-                for package in crate::organization::system_packages().iter().chain(bindings.iter().filter(|p|p["kind"]=="builtin")) {
+                for package in crate::organization::system_packages()
+                    .iter()
+                    .chain(bindings.iter().filter(|p| p["kind"] == "builtin"))
+                {
                     for tool in package["tools"].as_array().into_iter().flatten() {
-                        capabilities.push(json!({"name":tool["name"],"description":tool["description"]}));
+                        capabilities
+                            .push(json!({"name":tool["name"],"description":tool["description"]}));
                     }
                 }
             }
@@ -194,7 +239,8 @@ impl Router {
         for entry in &mut result {
             let name = entry["preset_name"].as_str().unwrap().to_owned();
             let version = entry["preset_version"].as_str().unwrap().to_owned();
-            entry["experience"] = store.transaction(|tx| crate::division::evidence(tx, &name, &version))?;
+            entry["experience"] =
+                store.transaction(|tx| crate::division::evidence(tx, &name, &version))?;
         }
         Ok(result)
     }
@@ -212,17 +258,23 @@ impl Router {
         }
         let ordinary = catalog.iter().find(|entry| entry["ant_kind"] == "worker");
         let direct = task["collaboration"] == false;
-        let fallback = self.model.is_none() && (self.local_codex || !cfg!(feature = "test-support"));
+        let fallback =
+            self.model.is_none() && (self.local_codex || !cfg!(feature = "test-support"));
         if direct || fallback {
             if fallback && !task["verification"].is_null() && self.local_codex {
                 return Err(fault(409, "board_no_suitable_preset"));
             }
-            let entry = ordinary.or_else(|| (!direct).then(|| catalog.first()).flatten())
+            let entry = ordinary
+                .or_else(|| (!direct).then(|| catalog.first()).flatten())
                 .ok_or_else(|| fault(409, "board_no_eligible_preset"))?;
             return Ok(Selection {
                 preset_name: entry["preset_name"].as_str().unwrap().into(),
                 preset_version: entry["preset_version"].as_str().unwrap().into(),
-                reason: if direct { "Single-ant task".into() } else { "Available executor".into() },
+                reason: if direct {
+                    "Single-ant task".into()
+                } else {
+                    "Available executor".into()
+                },
                 evidence: Value::Null,
             });
         }

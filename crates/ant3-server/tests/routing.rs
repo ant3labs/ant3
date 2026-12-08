@@ -139,8 +139,12 @@ fn classifier_catalog_includes_injected_board_capabilities_and_preset_constraint
 #[tokio::test]
 async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
     let (store, models) = setup();
-    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
-    store.set_workspace_root(std::env::temp_dir().as_path()).unwrap();
+    store
+        .seed_builtin_presets(&Protocol::OpenaiCompatible)
+        .unwrap();
+    store
+        .set_workspace_root(std::env::temp_dir().as_path())
+        .unwrap();
     let router = Router::with_model(Arc::new(Classifier {
         calls: Default::default(),
         invalid: false,
@@ -149,7 +153,11 @@ async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
     let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
     let tools = queen["capabilities"].as_array().unwrap();
     assert_eq!(tools.len(), 5);
-    assert!(tools.iter().all(|tool| AntKind::queen_tool(tool["name"].as_str().unwrap())));
+    assert!(
+        tools
+            .iter()
+            .all(|tool| AntKind::queen_tool(tool["name"].as_str().unwrap()))
+    );
     assert!(!catalog.iter().any(|p| p["ant_kind"] == "soldier"));
 
     let models = Models {
@@ -157,8 +165,13 @@ async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
         ..Default::default()
     };
     let router = Router::from_env(&models).unwrap();
-    let task = store.publish_board_task(&input("ordinary work"), "ordinary-work").unwrap();
-    router.route_pending(&store, &models, false, CancellationToken::new()).await.unwrap();
+    let task = store
+        .publish_board_task(&input("ordinary work"), "ordinary-work")
+        .unwrap();
+    router
+        .route_pending(&store, &models, false, CancellationToken::new())
+        .await
+        .unwrap();
     let task = store.board_task(task["id"].as_str().unwrap()).unwrap();
     assert_eq!(task["preset_name"], AntKind::Worker.preset().0);
 }
@@ -312,7 +325,9 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
     use std::time::Duration;
 
     let (store, _) = setup();
-    store.update_settings(json!({"collaboration":true})).unwrap();
+    store
+        .update_settings(json!({"collaboration":true}))
+        .unwrap();
     let model_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let model_url = format!("http://{}/v1", model_listener.local_addr().unwrap());
     let (observed, mut prompts) = tokio::sync::mpsc::unbounded_channel();
@@ -320,10 +335,7 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
         let observed = observed.clone();
         async move {
             assert!(request["tools"].as_array().unwrap().iter().all(|tool| {
-                !tool["function"]["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with("ant3_platform_board_claim_")
+                !tool["function"]["name"].as_str().unwrap_or_default().starts_with("ant3_platform_board_claim_")
             }));
             let messages = request["messages"].to_string();
             let answer = if messages.contains("按刚才结果继续") {
@@ -338,7 +350,15 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
     }));
     let model = tokio::spawn(async move { axum::serve(model_listener, model_app).await.unwrap() });
     let models = Models {
-        compatible: Some(Arc::new(Provider::new(Protocol::OpenaiCompatible, "fixture".into(), model_url, String::new()).unwrap())),
+        compatible: Some(Arc::new(
+            Provider::new(
+                Protocol::OpenaiCompatible,
+                "fixture".into(),
+                model_url,
+                String::new(),
+            )
+            .unwrap(),
+        )),
         ..Default::default()
     };
     let app = router(App {
@@ -353,15 +373,22 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
         async move {
             let mut task = input("write");
             task.instructions = instructions;
-            let response = app.oneshot(Request::post("/api/v1/board/tasks")
-                .header("Host", "localhost")
-                .header("Authorization", "Bearer test-token")
-                .header("Idempotency-Key", key)
-                .header("Content-Type", "application/json")
-                .body(Body::from(serde_json::to_vec(&task).unwrap())).unwrap()
-            ).await.unwrap();
+            let response = app
+                .oneshot(
+                    Request::post("/api/v1/board/tasks")
+                        .header("Host", "localhost")
+                        .header("Authorization", "Bearer test-token")
+                        .header("Idempotency-Key", key)
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(serde_json::to_vec(&task).unwrap()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
             assert_eq!(response.status(), 201);
-            let body = axum::body::to_bytes(response.into_body(), 100_000).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 100_000)
+                .await
+                .unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap();
             body["id"].as_str().unwrap().to_owned()
         }
@@ -371,21 +398,30 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
         let store = store.clone();
         let models = models.clone();
         async move {
-            store.provision_board_task(&task, "writer", "1", "fixture").unwrap();
+            store
+                .provision_board_task(&task, "writer", "1", "fixture")
+                .unwrap();
             let stop = CancellationToken::new();
             let worker = tokio::spawn(ant3_worker::worker_loop_with_router(
-                store.clone(), models, Default::default(), stop.clone(),
-                ant3_platform::plugins::ProcessHost::disabled(store.clone()), Router::for_tests(),
+                store.clone(),
+                models,
+                Default::default(),
+                stop.clone(),
+                ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+                Router::for_tests(),
             ));
             let outcome = tokio::time::timeout(Duration::from_secs(8), async {
                 loop {
                     let result = store.board_task(&task).unwrap();
-                    if ["completed", "failed", "blocked"].contains(&result["state"].as_str().unwrap()) {
+                    if ["completed", "failed", "blocked"]
+                        .contains(&result["state"].as_str().unwrap())
+                    {
                         break result;
                     }
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
-            }).await;
+            })
+            .await;
             stop.cancel();
             worker.await.unwrap();
             let outcome = outcome.unwrap();
@@ -409,25 +445,57 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
     };
     let first_result = run(first.clone()).await;
     assert!(!prompts.recv().await.unwrap().contains("recent_turns"));
-    assert!(first_result["result"]["output"].as_str().unwrap().contains("已经排除进程退出"));
+    assert!(
+        first_result["result"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("已经排除进程退出")
+    );
 
     let second = publish("iphone-next", "按刚才结果继续".into()).await;
-    let frozen = store.board_conversation_context(&second).unwrap().prompt(48_000);
-    store.transaction(|tx| {
-        tx.execute("UPDATE board_tasks SET result=? WHERE id=?",
-            rusqlite::params![json!({"output":"后来修改的结论"}).to_string(), &first])?;
-        Ok(())
-    }).unwrap();
-    assert_eq!(publish("iphone-next", "按刚才结果继续".into()).await, second);
-    assert_eq!(store.board_conversation_context(&second).unwrap().prompt(48_000), frozen);
+    let frozen = store
+        .board_conversation_context(&second)
+        .unwrap()
+        .prompt(48_000);
+    store
+        .transaction(|tx| {
+            tx.execute(
+                "UPDATE board_tasks SET result=? WHERE id=?",
+                rusqlite::params![json!({"output":"后来修改的结论"}).to_string(), &first],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        publish("iphone-next", "按刚才结果继续".into()).await,
+        second
+    );
+    assert_eq!(
+        store
+            .board_conversation_context(&second)
+            .unwrap()
+            .prompt(48_000),
+        frozen
+    );
     let second_result = run(second).await;
     let sent = prompts.recv().await.unwrap();
     assert_ne!(second_result["instance_id"], first_result["instance_id"]);
-    assert!(sent.contains("TestService") && sent.contains("先别重启") && sent.contains("已经排除进程退出"));
+    assert!(
+        sent.contains("TestService")
+            && sent.contains("先别重启")
+            && sent.contains("已经排除进程退出")
+    );
     assert!(!sent.contains("后来修改的结论"));
 
-    let quoted = publish("iphone-reply", format!("[原任务时间线](ant3-task:{first})\n\n补充一个问题")).await;
-    let snapshot = store.board_conversation_context(&quoted).unwrap().prompt(48_000);
+    let quoted = publish(
+        "iphone-reply",
+        format!("[原任务时间线](ant3-task:{first})\n\n补充一个问题"),
+    )
+    .await;
+    let snapshot = store
+        .board_conversation_context(&quoted)
+        .unwrap()
+        .prompt(48_000);
     let snapshot: Value = serde_json::from_str(snapshot.lines().last().unwrap()).unwrap();
     assert_eq!(snapshot["referenced_task"]["task_id"], first);
     assert_eq!(snapshot["referenced_task"]["reply"], "后来修改的结论");
@@ -457,9 +525,15 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
     );
     let model = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
     let models = Models {
-        compatible: Some(Arc::new(Provider::new(
-            Protocol::OpenaiCompatible, "fixture".into(), base, String::new(),
-        ).unwrap())),
+        compatible: Some(Arc::new(
+            Provider::new(
+                Protocol::OpenaiCompatible,
+                "fixture".into(),
+                base,
+                String::new(),
+            )
+            .unwrap(),
+        )),
         ..Default::default()
     };
     let app = router(App {
@@ -472,19 +546,24 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
     let instructions = "请帮我检查同步失败的原因。具体日志见下文，记得给出验证步骤。";
     let body = json!({"instructions": instructions, "acceptance": "提供复核步骤"});
     let request = |method: &str, path: &str, body: Body| {
-        Request::builder().method(method).uri(path)
+        Request::builder()
+            .method(method)
+            .uri(path)
             .header("Host", "localhost")
             .header("Authorization", "Bearer test-token")
             .header("Idempotency-Key", "auto-title")
             .header("Content-Type", "application/json")
-            .body(body).unwrap()
+            .body(body)
+            .unwrap()
     };
     let send = |request: Request<Body>| {
         let app = app.clone();
         async move {
             let response = app.oneshot(request).await.unwrap();
             assert!(response.status().is_success(), "{}", response.status());
-            let bytes = axum::body::to_bytes(response.into_body(), 200_000).await.unwrap();
+            let bytes = axum::body::to_bytes(response.into_body(), 200_000)
+                .await
+                .unwrap();
             serde_json::from_slice::<Value>(&bytes).unwrap()
         }
     };
@@ -494,8 +573,18 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
     assert_eq!(created["instructions"], instructions);
     assert_eq!(send(publish()).await, created);
     let id = created["id"].as_str().unwrap();
-    let detail = send(request("GET", &format!("/api/v1/board/tasks/{id}"), Body::empty())).await;
-    let board = send(request("GET", "/api/v1/board?mobile_sync=true", Body::empty())).await;
+    let detail = send(request(
+        "GET",
+        &format!("/api/v1/board/tasks/{id}"),
+        Body::empty(),
+    ))
+    .await;
+    let board = send(request(
+        "GET",
+        "/api/v1/board?mobile_sync=true",
+        Body::empty(),
+    ))
+    .await;
     assert_eq!(detail["title"], created["title"]);
     assert_eq!(board["board"]["tasks"][0]["title"], created["title"]);
     assert_eq!(board["conversation"]["tasks"][0]["title"], created["title"]);
@@ -525,11 +614,20 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     let server = tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
     let access = AccessStore::open(&dir).unwrap();
     let gateway = Gateway::start(
-        &[listen], port, upstream_token.clone(), access.clone(), &tokio::runtime::Handle::current(),
-    ).unwrap();
+        &[listen],
+        port,
+        upstream_token.clone(),
+        access.clone(),
+        &tokio::runtime::Handle::current(),
+    )
+    .unwrap();
     let origin = format!("http://{}", gateway.addresses()[0]);
-    let invite = access.create_invite(&Routes::new([&origin]).unwrap(), "", 1800).unwrap();
-    let (pair, _) = Connector::pair(&invite.url.parse().unwrap(), "attachment test".into()).await.unwrap();
+    let invite = access
+        .create_invite(&Routes::new([&origin]).unwrap(), "", 1800)
+        .unwrap();
+    let (pair, _) = Connector::pair(&invite.url.parse().unwrap(), "attachment test".into())
+        .await
+        .unwrap();
     let task = serde_json::to_string(&input("write")).unwrap();
     let files = [
         ("资料.pdf", "application/pdf", vec![0, 255, 1]),
@@ -537,7 +635,9 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
         ("clip.mov", "video/quicktime", vec![128; 256 * 1024]),
         ("voice.wav", "audio/wav", vec![3, 0, 4]),
     ];
-    let mut body = format!("--attachment-test\r\nContent-Disposition: form-data; name=\"task\"\r\n\r\n{task}").into_bytes();
+    let mut body =
+        format!("--attachment-test\r\nContent-Disposition: form-data; name=\"task\"\r\n\r\n{task}")
+            .into_bytes();
     for (name, media_type, bytes) in &files {
         body.extend_from_slice(format!(
             "\r\n--attachment-test\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"{name}\"\r\nContent-Type: {media_type}\r\n\r\n",
@@ -559,19 +659,35 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     assert_eq!(desktop.status(), 201);
     let url = format!("{origin}/ant3-share/api/v1/board/tasks/with-attachments");
     let post = |token: &str, body: Vec<u8>| {
-        client.post(&url)
+        client
+            .post(&url)
             .bearer_auth(token)
             .header("Idempotency-Key", "attachment-test")
-            .header("Content-Type", "multipart/form-data; boundary=attachment-test")
+            .header(
+                "Content-Type",
+                "multipart/form-data; boundary=attachment-test",
+            )
             .body(body)
     };
-    assert_eq!(post("invalid", body.clone()).send().await.unwrap().status(), 401);
+    assert_eq!(
+        post("invalid", body.clone()).send().await.unwrap().status(),
+        401
+    );
     let first = post(&pair.token, body.clone()).send().await.unwrap();
     let status = first.status();
     let created: Value = first.json().await.unwrap();
     assert_eq!(status, 201, "{created}");
-    assert_eq!(created["attachments"].as_array().unwrap().len(), files.len());
-    let replay: Value = post(&pair.token, body.clone()).send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        created["attachments"].as_array().unwrap().len(),
+        files.len()
+    );
+    let replay: Value = post(&pair.token, body.clone())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(replay["id"], created["id"]);
     let byte = body.iter().position(|&byte| byte == 255).unwrap();
     body[byte] = 254;
@@ -580,21 +696,36 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     let task = created["id"].as_str().unwrap();
     let context = store.board_conversation_context(task).unwrap();
     assert!(context.prompt(4000).contains("检查期间保持服务运行"));
-    let provisioned = store.provision_board_task(task, "writer", "1", "upload test").unwrap();
+    let provisioned = store
+        .provision_board_task(task, "writer", "1", "upload test")
+        .unwrap();
     let run = provisioned["run_id"].as_str().unwrap();
-    let workspace = dir.join("workspaces").join(provisioned["instance_id"].as_str().unwrap());
+    let workspace = dir
+        .join("workspaces")
+        .join(provisioned["instance_id"].as_str().unwrap());
     let prompt = store.prepare_board_attachments(run).unwrap();
-    let paths: Vec<String> = prompt.lines().filter_map(|line| {
-        let (path, _) = line.strip_prefix("- ")?.rsplit_once(" (")?;
-        serde_json::from_str(path).ok()
-    }).collect();
+    let paths: Vec<String> = prompt
+        .lines()
+        .filter_map(|line| {
+            let (path, _) = line.strip_prefix("- ")?.rsplit_once(" (")?;
+            serde_json::from_str(path).ok()
+        })
+        .collect();
     assert_eq!(paths.len(), files.len());
     for (position, (name, media_type, bytes)) in files.iter().enumerate() {
         assert_eq!(created["attachments"][position]["name"], *name);
         assert_eq!(created["attachments"][position]["media_type"], *media_type);
-        assert_eq!(std::fs::read(workspace.join(&paths[position])).unwrap(), *bytes);
+        assert_eq!(
+            std::fs::read(workspace.join(&paths[position])).unwrap(),
+            *bytes
+        );
         let url = format!("{origin}/ant3-share/api/v1/board/tasks/{task}?attachment={position}");
-        let fetched = client.get(&url).bearer_auth(&pair.token).send().await.unwrap();
+        let fetched = client
+            .get(&url)
+            .bearer_auth(&pair.token)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(fetched.status(), 200);
         assert_eq!(fetched.bytes().await.unwrap().as_ref(), *bytes);
     }

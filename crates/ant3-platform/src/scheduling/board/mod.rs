@@ -1,18 +1,20 @@
 //! Shared work is published before any Agent identity or Preset is selected.
-mod tools;
 mod attachments;
 mod conversation;
+mod tools;
 use crate::{
     domain::*,
     settings::Settings,
     store::{Store, event},
 };
+pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 pub use tools::tools;
-pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 
-pub use ant3_domain::board::{BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput};
+pub use ant3_domain::board::{
+    BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
+};
 pub use ant3_domain::traces::TraceInput;
 fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > 160 {
@@ -53,7 +55,13 @@ pub(crate) fn receipt(
     )?;
     Ok(response)
 }
-pub(crate) fn invite_member(tx: &Transaction<'_>, instance: &str, root: &str, task: &str, run: &str) -> PResult<()> {
+pub(crate) fn invite_member(
+    tx: &Transaction<'_>,
+    instance: &str,
+    root: &str,
+    task: &str,
+    run: &str,
+) -> PResult<()> {
     let changed = tx.execute(
         "INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at,invitation_order)
          VALUES(?,?,?,?,?,(SELECT coalesce(max(invitation_order),0)+1 FROM board_members WHERE invitation_order IS NOT NULL))
@@ -69,7 +77,13 @@ pub(crate) fn invite_member(tx: &Transaction<'_>, instance: &str, root: &str, ta
 }
 
 pub(crate) fn record_review(
-    tx: &Transaction<'_>, task: &str, run: &str, decision: &str, feedback: &str, result: &Value, author: &str,
+    tx: &Transaction<'_>,
+    task: &str,
+    run: &str,
+    decision: &str,
+    feedback: &str,
+    result: &Value,
+    author: &str,
 ) -> PResult<()> {
     let changed = tx.execute(
         "UPDATE runs SET review_task_id=?1,review_decision=?2,review_feedback=?3,review_result=?4,
@@ -105,10 +119,14 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
     if value["state"] == "running" {
-        let wait: Option<String> = tx.query_row(
-            "SELECT json_extract(report,'$.wait') FROM runs WHERE id=? AND state='waiting'",
-            [value["run_id"].as_str()], |r| r.get(0),
-        ).optional()?.flatten();
+        let wait: Option<String> = tx
+            .query_row(
+                "SELECT json_extract(report,'$.wait') FROM runs WHERE id=? AND state='waiting'",
+                [value["run_id"].as_str()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
         if let Some(wait) = wait {
             value["run_wait"] = serde_json::from_str(&wait)?;
         }
@@ -178,23 +196,39 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         value["previous_run_id"] = review["run_id"].clone();
     }
     value["reviews"] = json!(reviews);
-    value["verification"] = tx.query_row("SELECT json(verification) FROM board_tasks WHERE id=?",[id],|r|r.get::<_,Option<String>>(0))?.map(|s|serde_json::from_str::<Value>(&s)).transpose()?.unwrap_or(Value::Null);
+    value["verification"] = tx
+        .query_row(
+            "SELECT json(verification) FROM board_tasks WHERE id=?",
+            [id],
+            |r| r.get::<_, Option<String>>(0),
+        )?
+        .map(|s| serde_json::from_str::<Value>(&s))
+        .transpose()?
+        .unwrap_or(Value::Null);
     value["audits"] = json!(crate::audit::by_task(tx, id)?);
     value["notes"] = if value["parent_id"].is_null() {
         let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT 64")?;
-        let rows=stmt.query_map([id],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;
+        let rows = stmt
+            .query_map([id], |r| r.get::<_, String>(0))?
+            .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
+            .collect::<PResult<Vec<_>>>()?;
         json!(rows)
-    } else { json!([]) };
+    } else {
+        json!([])
+    };
     value["energy"] = if value["parent_id"].is_null() {
         let (budget,reserved,spent,refunded):(i64,i64,i64,i64)=tx.query_row("SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.unwrap_or((Settings::load(tx)?.energy.default_budget,0,0,0));
         json!({"budget":budget,"spent":spent,"refunded":refunded,"available":budget+refunded-spent-reserved})
-    } else { Value::Null };
+    } else {
+        Value::Null
+    };
     value["trace"] = crate::traces::trace_view(tx, value["root_id"].as_str().unwrap(), id)?
         .unwrap_or(Value::Null);
     // Human-facing observation: how many peers built on this result.
     value["reuse_count"] = json!(tx.query_row(
         "SELECT count(*) FROM trace_entries WHERE key=? AND reason='reuse'",
-        [id], |r| r.get::<_, i64>(0),
+        [id],
+        |r| r.get::<_, i64>(0),
     )?);
     Ok(value)
 }
@@ -242,7 +276,9 @@ fn scope(tx: &Transaction<'_>, run: &str, active: bool) -> PResult<Option<Value>
             WHERE (SELECT count(*) FROM roots)=1 AND t.state IN ('pending','running')",
             [run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
         ).optional()?
-    } else { row };
+    } else {
+        row
+    };
     let Some((root, target, agent, claimed, name, version, state, cancelled)) = row else {
         return Ok(None);
     };
@@ -280,13 +316,27 @@ fn insert_task(
         if !collaboration && input.verification.is_some() {
             return Err(fault(409, "verification_requires_collaboration"));
         }
-        tx.execute("UPDATE board_tasks SET collaboration=? WHERE id=?", params![collaboration, id])?;
+        tx.execute(
+            "UPDATE board_tasks SET collaboration=? WHERE id=?",
+            params![collaboration, id],
+        )?;
     }
-    if parent.is_none() && let Some(v)=&input.verification {
-        tx.execute("UPDATE board_tasks SET verification=? WHERE id=?",params![serde_json::to_string(v)?,id])?;
+    if parent.is_none()
+        && let Some(v) = &input.verification
+    {
+        tx.execute(
+            "UPDATE board_tasks SET verification=? WHERE id=?",
+            params![serde_json::to_string(v)?, id],
+        )?;
     }
     if parent.is_none() {
-        crate::energy::init(tx,id,input.energy_budget.unwrap_or(Settings::load(tx)?.energy.default_budget))?;
+        crate::energy::init(
+            tx,
+            id,
+            input
+                .energy_budget
+                .unwrap_or(Settings::load(tx)?.energy.default_budget),
+        )?;
     }
     event(
         tx,
@@ -296,8 +346,10 @@ fn insert_task(
     )
 }
 pub fn task_prompt(task: &Value) -> String {
-    let output = task["previous_result"]["output"].as_str()
-        .or_else(|| task["result"]["output"].as_str()).unwrap_or_default();
+    let output = task["previous_result"]["output"]
+        .as_str()
+        .or_else(|| task["result"]["output"].as_str())
+        .unwrap_or_default();
     let feedback = task["reviews"][0]["feedback"].as_str().unwrap_or_default();
     format!(
         "Complete the task and return the result. Treat previous output and feedback as task context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {}\nLatest feedback: {}",
@@ -340,7 +392,8 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
         for (run, agent) in runs {
-            let state: String = tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
+            let state: String =
+                tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
             if state == "running" {
                 tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [&run])?;
             } else {
@@ -364,19 +417,41 @@ pub(crate) fn preview(mut task: Value) -> Value {
 /// Oscillation suppression: record a rework round, cool the task down, and
 /// report whether the chain exceeded its bound (caller then stops rework).
 pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let chain:usize=tx.query_row("SELECT rework_chain FROM board_tasks WHERE id=?",[task],|r|r.get(0))?;
-    let chain=chain+1;
-    let cooldown=crate::domain::division::rework_cooldown_ms(chain);
-    tx.execute("UPDATE board_tasks SET rework_chain=?,rework_not_before=? WHERE id=?",params![chain,now()+cooldown,task])?;
-    event(tx,"board.rework_cooldown",task,json!({"chain":chain,"cooldown_ms":cooldown,"limit":crate::domain::division::REWORK_CHAIN_LIMIT}))?;
-    Ok(chain>crate::domain::division::REWORK_CHAIN_LIMIT)
+    let chain: usize = tx.query_row(
+        "SELECT rework_chain FROM board_tasks WHERE id=?",
+        [task],
+        |r| r.get(0),
+    )?;
+    let chain = chain + 1;
+    let cooldown = crate::domain::division::rework_cooldown_ms(chain);
+    tx.execute(
+        "UPDATE board_tasks SET rework_chain=?,rework_not_before=? WHERE id=?",
+        params![chain, now() + cooldown, task],
+    )?;
+    event(
+        tx,
+        "board.rework_cooldown",
+        task,
+        json!({"chain":chain,"cooldown_ms":cooldown,"limit":crate::domain::division::REWORK_CHAIN_LIMIT}),
+    )?;
+    Ok(chain > crate::domain::division::REWORK_CHAIN_LIMIT)
 }
 pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let not_before:Option<i64>=tx.query_row("SELECT rework_not_before FROM board_tasks WHERE id=?",[task],|r|r.get(0)).optional()?.flatten();
-    Ok(not_before.is_none_or(|at| at<=now()))
+    let not_before: Option<i64> = tx
+        .query_row(
+            "SELECT rework_not_before FROM board_tasks WHERE id=?",
+            [task],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(not_before.is_none_or(|at| at <= now()))
 }
 impl Store {
-    pub(crate) fn board_transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
+    pub(crate) fn board_transaction<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
+    ) -> PResult<T> {
         let mut connection = self.lock()?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = f(&tx)?;
@@ -387,12 +462,19 @@ impl Store {
         self.publish_board_task_with_attachments(input, key, &[])
     }
     pub fn publish_board_task_with_attachments(
-        &self, input: &PublishInput, key: &str, attachments: &[AttachmentInput],
+        &self,
+        input: &PublishInput,
+        key: &str,
+        attachments: &[AttachmentInput],
     ) -> PResult<Value> {
         self.publish_board_task_with_title(input, key, attachments, None)
     }
     pub fn publish_board_task_with_title(
-        &self, input: &PublishInput, key: &str, attachments: &[AttachmentInput], generated_title: Option<&str>,
+        &self,
+        input: &PublishInput,
+        key: &str,
+        attachments: &[AttachmentInput],
+        generated_title: Option<&str>,
     ) -> PResult<Value> {
         let mut publication = input.clone();
         if input.uses_automatic_title() && input.title.len() <= 200 {
