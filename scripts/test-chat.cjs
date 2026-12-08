@@ -84,3 +84,37 @@ test('按调用标识合并长命令的进度，并显示独立的失败回执',
   assert.match(messages[0],/4 秒，已收到 16 字节/);
   assert.match(messages[1],/状态码 7/);
 });
+
+test('任务详情通过原任务入口发送回答和补充，并单独读取状态', async () => {
+  const context = fixture();
+  const requests = [];
+  const input = {value:'B'};
+  context.location.pathname = '/chat/root';
+  context.document = {querySelector: selector => selector === '#chat-input' ? input : {focus(){}}};
+  context.crypto = {randomUUID: () => 'frontend-input'};
+  context.refresh = async () => {};
+  context.api = async (path, body, method, key) => {
+    requests.push({path, body: body && {...body}, method, key});
+    return {summary:'有一项工具已完成'};
+  };
+  vm.runInContext(`
+    chatRender = () => {};
+    data.board.tasks[0].can_continue = true;
+    chat.question = {task:'root', id:'question-1'};
+  `, context);
+  await vm.runInContext('chatSend(null)', context);
+  assert.deepEqual(requests[0], {
+    path:'/api/v1/board/tasks/root/interaction',
+    body:{text:'B',question_id:'question-1'},
+    method:'POST', key:'frontend-input'
+  });
+  input.value = '请保留现有文件';
+  await vm.runInContext('chatSend(null)', context);
+  assert.equal(requests[1].path, requests[0].path);
+  assert.deepEqual(requests[1].body, {text:'请保留现有文件',question_id:null});
+  input.value = '现在怎么样？';
+  await vm.runInContext('chatSend(null)', context);
+  assert.equal(requests[2].path, requests[0].path);
+  assert.equal(requests[2].method, undefined);
+  assert.equal(vm.runInContext('chat.executionStatus.summary', context), '有一项工具已完成');
+});
