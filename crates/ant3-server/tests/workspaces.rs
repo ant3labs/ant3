@@ -73,6 +73,27 @@ fn fixture() -> Fixture {
 fn rid(run: &Value) -> &str {
     run["id"].as_str().unwrap()
 }
+
+#[test]
+fn binary_publication_keeps_exact_bytes_in_an_immutable_snapshot() {
+    let f = fixture();
+    let run = &f.runs[0];
+    let folder = f.root.join(run["instance_id"].as_str().unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    let original = [137, 80, 78, 71, 0, 255];
+    let path = folder.join("image.png");
+    std::fs::write(&path, original).unwrap();
+    let artifact = f.store.publish_workspace_artifact(rid(run), &PublishInput {
+        name: "image".into(), path: Some("image.png".into()), value: None,
+    }, "image").unwrap();
+    let id = artifact["id"].as_str().unwrap();
+    std::fs::write(path, b"changed").unwrap();
+    assert_eq!(f.store.workspace_artifact_bytes(id).unwrap(), original);
+    let metadata = f.store.workspace_artifact(id).unwrap();
+    assert_eq!(metadata["kind"], "binary");
+    assert_eq!(metadata["integrity_verified"], true);
+    assert!(metadata.get("content").is_none());
+}
 #[test]
 fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {
     let f = fixture();

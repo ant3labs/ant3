@@ -1,6 +1,6 @@
 use super::PublishInput;
 use crate::{domain::*, store::Store};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fmt::Write as _, fs};
@@ -90,6 +90,17 @@ pub(super) fn metadata(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Metadata
 }
 
 impl Store {
+    pub fn board_attachment(&self, task: &str, position: u32) -> PResult<Vec<u8>> {
+        self.lock()?
+            .query_row(
+                "SELECT content FROM board_task_attachments WHERE task_id=? AND position=?",
+                params![task, position],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| fault(404, "task_attachment_not_found"))
+    }
+
     /// Materialize only the attachments belonging to this run's board root.
     pub fn prepare_board_attachments(&self, run: &str) -> PResult<String> {
         let Some(scope) = self.board_run(run)? else {

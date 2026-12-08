@@ -573,6 +573,10 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
         assert_eq!(created["attachments"][position]["name"], *name);
         assert_eq!(created["attachments"][position]["media_type"], *media_type);
         assert_eq!(std::fs::read(workspace.join(&paths[position])).unwrap(), *bytes);
+        let url = format!("{origin}/ant3-share/api/v1/board/tasks/{task}?attachment={position}");
+        let fetched = client.get(&url).bearer_auth(&pair.token).send().await.unwrap();
+        assert_eq!(fetched.status(), 200);
+        assert_eq!(fetched.bytes().await.unwrap().as_ref(), *bytes);
     }
     drop(gateway);
     server.abort();

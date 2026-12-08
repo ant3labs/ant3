@@ -8,9 +8,11 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 pub use tools::{package, tools};
 const MAX_BYTES: usize = 1_048_576;
+const MAX_ARTIFACT_BYTES: usize = 100 * MAX_BYTES;
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,10 +32,10 @@ pub struct PublishInput {
 fn io(_: std::io::Error) -> Fault {
     fault(500, "workspace_io_error")
 }
-fn digest(content: &str) -> String {
+fn digest(content: impl AsRef<[u8]>) -> String {
     format!(
         "sha256:{}",
-        Sha256::digest(content.as_bytes())
+        Sha256::digest(content.as_ref())
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
@@ -92,6 +94,31 @@ fn read_file(path: &Path) -> PResult<String> {
         std::fs::read_to_string(path).map_err(|_| fault(400, "workspace_utf8_required"))?;
     if content.len() > MAX_BYTES {
         return Err(fault(400, "workspace_file_invalid"));
+    }
+    Ok(content)
+}
+fn read_publication(path: &Path) -> PResult<Vec<u8>> {
+    let meta = std::fs::metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            fault(404, "workspace_file_not_found")
+        } else {
+            io(error)
+        }
+    })?;
+    if !meta.is_file() {
+        return Err(fault(400, "workspace_file_invalid"));
+    }
+    if meta.len() > MAX_ARTIFACT_BYTES as u64 {
+        return Err(fault(400, "workspace_artifact_too_large"));
+    }
+    let mut content = Vec::new();
+    std::fs::File::open(path)
+        .map_err(io)?
+        .take(MAX_ARTIFACT_BYTES as u64 + 1)
+        .read_to_end(&mut content)
+        .map_err(io)?;
+    if content.len() > MAX_ARTIFACT_BYTES {
+        return Err(fault(400, "workspace_artifact_too_large"));
     }
     Ok(content)
 }
@@ -215,24 +242,34 @@ impl Store {
         }
         let (kind, media, content) = if let Some(path) = &input.path {
             let root = instance_root(self, &instance)?;
-            (
-                "file",
-                "text/plain; charset=utf-8",
-                read_file(&resolved(&root, path)?)?,
-            )
+            let bytes = read_publication(&resolved(&root, path)?)?;
+            match String::from_utf8(bytes) {
+                Ok(text) if text.len() <= MAX_BYTES && !text.contains('\0') => (
+                    "file", "text/plain; charset=utf-8", rusqlite::types::Value::Text(text),
+                ),
+                Ok(text) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(text.into_bytes())),
+                Err(error) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(error.into_bytes())),
+            }
         } else {
+            let text = serde_json::to_string_pretty(input.value.as_ref().unwrap())?;
+            if text.len() > MAX_BYTES {
+                return Err(fault(400, "workspace_artifact_too_large"));
+            }
             (
                 "json",
                 "application/json",
-                serde_json::to_string_pretty(input.value.as_ref().unwrap())?,
+                rusqlite::types::Value::Text(text),
             )
         };
-        if content.len() > MAX_BYTES {
-            return Err(fault(400, "workspace_artifact_too_large"));
-        }
+        let bytes = match &content {
+            rusqlite::types::Value::Text(text) => text.as_bytes(),
+            rusqlite::types::Value::Blob(bytes) => bytes.as_slice(),
+            _ => unreachable!(),
+        };
+        let checksum = digest(bytes);
         self.transaction(|tx|{
             let instance=scope(tx,run)?;if let Some(old)=prior(tx,run,key,&fingerprint)?{return Ok(old);}
-            let id=id("fileartifact");tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,digest(&content),content.len(),now()])?;
+            let id=id("fileartifact");tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,checksum,bytes.len(),now()])?;
             let value=artifact_in(tx,&id,false)?;receipt(tx,run,key,&fingerprint,&value)?;event(tx,"workspace.artifact_published",&id,json!({"run_id":run,"instance_id":instance,"kind":kind,"name":input.name}))?;Ok(value)
         })
     }
@@ -244,6 +281,15 @@ impl Store {
     }
     pub fn workspace_artifact(&self, id: &str) -> PResult<Value> {
         self.transaction(|tx| artifact_in(tx, id, true))
+    }
+    pub fn workspace_artifact_bytes(&self, id: &str) -> PResult<Vec<u8>> {
+        self.transaction(|tx| {
+            let (metadata, bytes) = artifact_data(tx, id)?;
+            if metadata["digest"] != digest(&bytes) {
+                return Err(fault(409, "workspace_artifact_integrity"));
+            }
+            Ok(bytes)
+        })
     }
     pub fn run_workspace_artifacts(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx|{
@@ -274,15 +320,23 @@ impl Store {
         })
     }
 }
+fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<(Value, Vec<u8>)> {
+    let (meta, content): (String, Vec<u8>) = tx.query_row(
+        &format!("SELECT {META},CAST(a.content AS BLOB) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),
+        [id], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?.ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
+    Ok((serde_json::from_str(&meta)?, content))
+}
+
 fn artifact_in(tx: &Transaction<'_>, id: &str, body: bool) -> PResult<Value> {
-    let (meta,content):(String,String)=tx.query_row(&format!("SELECT {META},a.content FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"workspace_artifact_not_found"))?;
-    let mut value: Value = serde_json::from_str(&meta)?;
+    let (mut value, content) = artifact_data(tx, id)?;
     value["integrity_verified"] = json!(value["digest"] == digest(&content));
     value["untrusted_content"] = json!(true);
-    if body {
-        value["content"] = json!(content);
+    if body && value["kind"] != "binary" {
+        let text = std::str::from_utf8(&content).map_err(|_| fault(409, "workspace_artifact_integrity"))?;
+        value["content"] = json!(text);
         if value["kind"] == "json" {
-            value["value"] = serde_json::from_str(&content)?;
+            value["value"] = serde_json::from_str(text)?;
         }
     }
     Ok(value)

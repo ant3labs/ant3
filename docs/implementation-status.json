@@ -392,7 +392,7 @@
     "phase": "P2",
     "status": "implemented",
     "scope": "current",
-    "detail": "实例独立目录、UTF-8 文件读写、文件/JSON 不可变快照；同一个根任务（邀请或招募）同伴可读取快照作为 stigmergy 交接，私有文件仍隔离；Web 预览/下载保留来源状态和摘要。只支持 UTF-8 文本与单文件 1 MB；执行隔离单列为独立能力。",
+    "detail": "实例独立目录、UTF-8 文件读写、文件/JSON 不可变快照；同一个根任务（邀请或招募）同伴可读取快照作为 stigmergy 交接，私有文件仍隔离；Web 预览/下载保留来源状态和摘要。工作区文本读写和 JSON 快照限 1 MiB；文件快照支持文本及二进制，单文件上限 100 MiB。执行隔离单列为独立能力。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
       "crates/ant3-platform/src/workspaces/tools.rs",

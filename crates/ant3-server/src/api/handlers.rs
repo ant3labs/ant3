@@ -95,11 +95,20 @@ async fn generate_task_title(
     result.ok()?.ok().filter(|reply| reply.calls.is_empty()).map(|reply| reply.text)
 }
 
+#[derive(Deserialize)]
+pub(super) struct BoardTaskQuery {
+    attachment: Option<u32>,
+}
+
 pub(super) async fn board_show(
     State(app): State<App>,
     Path(id): Path<String>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.board_task(&id)?))
+    Query(query): Query<BoardTaskQuery>,
+) -> PResult<Response> {
+    if let Some(position) = query.attachment {
+        return download(move || app.store.board_attachment(&id, position)).await;
+    }
+    Ok(Json(app.store.board_task(&id)?).into_response())
 }
 pub(super) async fn board_create_with_attachments(
     State(app): State<App>,
@@ -498,9 +507,36 @@ pub(super) async fn workspace_file(
 pub(super) async fn workspace_artifacts(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.workspace_artifacts()?))
 }
+
+#[derive(Deserialize)]
+pub(super) struct ArtifactQuery {
+    download: Option<bool>,
+}
+
 pub(super) async fn workspace_artifact(
     State(app): State<App>,
     Path(id): Path<String>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.workspace_artifact(&id)?))
+    Query(query): Query<ArtifactQuery>,
+) -> PResult<Response> {
+    if query.download == Some(true) {
+        return download(move || app.store.workspace_artifact_bytes(&id)).await;
+    }
+    Ok(Json(app.store.workspace_artifact(&id)?).into_response())
+}
+
+async fn download(
+    load: impl FnOnce() -> ant3_platform::domain::PResult<Vec<u8>> + Send + 'static,
+) -> PResult<Response> {
+    let bytes = tokio::task::spawn_blocking(load)
+        .await
+        .map_err(|_| fault(500, "file_read_failed"))??;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
+            (axum::http::header::CONTENT_DISPOSITION, "attachment"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
 }

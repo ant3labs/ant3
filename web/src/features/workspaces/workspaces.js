@@ -49,7 +49,8 @@ async function workspaceArtifactDetail(id){
  const request=++inspectionRequest;
  const a=await api(`/api/v1/workspace-artifacts/${encodeURIComponent(id)}`);
  if(request!==inspectionRequest)return;
- openModal(a.name,`<div class="inspector-summary"><div><span>内容格式</span><strong>${a.kind==='json'?'结构化 JSON':'文件快照'}</strong></div><div><span>完整性</span><strong>${a.integrity_verified?'摘要匹配':'摘要不匹配'}</strong></div><div><span>大小</span><strong>${a.bytes.toLocaleString()} B</strong></div></div><p>来源 ${badge(a.source_state)}</p><div class="inspector-actions">${button('检查来源 Run','run-detail',false,`data-id="${esc(a.run_id)}"`)}${button('下载原文','workspace-download',false,`data-id="${esc(id)}"`)}</div><div class="output">${esc(a.content)}</div>`,'不可变共享文件');
+ const content = a.kind === 'binary' ? '' : `<div class="output">${esc(a.content)}</div>`;
+ openModal(a.name,`<div class="inspector-summary"><div><span>内容格式</span><strong>${a.kind==='json'?'结构化 JSON':'文件快照'}</strong></div><div><span>完整性</span><strong>${a.integrity_verified?'摘要匹配':'摘要不匹配'}</strong></div><div><span>大小</span><strong>${a.bytes.toLocaleString()} B</strong></div></div><p>来源 ${badge(a.source_state)}</p><div class="inspector-actions">${button('检查来源 Run','run-detail',false,`data-id="${esc(a.run_id)}"`)}${button('下载原文','workspace-download',false,`data-id="${esc(id)}"`)}</div>${content}`,'不可变共享文件');
 }
 async function workspaceAction(action,element){
  const id=element.dataset.id;if(action==='workspace-refresh'){await loadWorkspaces();return true;}
@@ -58,7 +59,15 @@ async function workspaceAction(action,element){
  if(action==='workspace-artifact'){await workspaceArtifactDetail(id);return true;}
  if(action==='workspace-download'){
   const a=await api(`/api/v1/workspace-artifacts/${encodeURIComponent(id)}`);if(!a.integrity_verified)throw new Error('内容摘要不匹配，已停止下载。');
-  const url=URL.createObjectURL(new Blob([a.content],{type:a.media_type})),link=document.createElement('a');link.href=url;link.download=a.kind==='json'?`${a.name}.json`:a.path?.split('/').pop()||`${a.name}.txt`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return true;
+  let file;
+  if(a.kind==='binary'){
+   const response=await fetch(`/api/v1/workspace-artifacts/${encodeURIComponent(id)}?download=true`,{credentials:'same-origin'});
+   if(!response.ok)throw new Error(`HTTP ${response.status}`);
+   file=await response.blob();
+  }else{
+   file=new Blob([a.content],{type:a.media_type});
+  }
+  const url=URL.createObjectURL(file),link=document.createElement('a');link.href=url;link.download=a.kind==='json'?`${a.name}.json`:a.path?.split('/').pop()||a.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return true;
  }
  return false;
 }
