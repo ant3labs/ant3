@@ -48,7 +48,14 @@ impl Ant {
     pub fn trace_events(&self) -> Vec<trace::TraceEvent> {
         self.trace.events()
     }
-    async fn emit(&self, ctx: &Context, sequence: &mut u32, kind: &str, data: Value) -> Result<()> {
+    async fn emit(
+        &self,
+        ctx: &Context,
+        sequence: &tokio::sync::Mutex<u32>,
+        kind: &str,
+        data: Value,
+    ) -> Result<()> {
+        let mut sequence = sequence.lock().await;
         let event = Event {
             sequence: *sequence,
             kind: kind.into(),
@@ -224,7 +231,7 @@ impl Ant {
             generation_ms: 0,
             execution_ms: None,
         };
-        let mut sequence = 0;
+        let sequence = tokio::sync::Mutex::new(0);
         let start = Instant::now();
         let mut count = 0u64;
         let mut seen = BTreeSet::new();
@@ -248,7 +255,7 @@ impl Ant {
         let live = LiveOutput::default();
         let mut live_unreported = false;
         let result = async {
-            self.emit(&ctx, &mut sequence, "started", json!({"task":task.name,"session_id":session_id,"input":ctx.original_text})).await?;
+            self.emit(&ctx, &sequence, "started", json!({"task":task.name,"session_id":session_id,"input":ctx.original_text})).await?;
             let mut instructions = task.instructions.clone();
             let mut sections = self.registry.prompts.values().collect::<Vec<_>>();
             sections.sort_by_key(|section| (section.order(), section.name()));
@@ -344,7 +351,7 @@ impl Ant {
                 }
                 // The wait before the first token is the longest silent stretch
                 // of a turn; announce it so the surface can say what is happening.
-                self.emit(&ctx,&mut sequence,"model_started",json!({"round":round+1})).await?;
+                self.emit(&ctx,&sequence,"model_started",json!({"round":round+1})).await?;
                 session.requests.push(session::RequestRecord {
                     purpose:None,
                     run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
@@ -387,7 +394,24 @@ impl Ant {
                 let admitted_tools = input.tools.clone();
                 live.reset();
                 live_unreported = true;
-                let outcome = tokio::select! { biased; _=cancel.cancelled()=>return Err(Error::new("cancelled")), r=tokio::time::timeout(remaining,model.complete(input,&live,cancel.clone()))=>r.map_err(|_| Error::new("timeout"))? };
+                let response = tokio::time::timeout(remaining, model.complete(input, &live, cancel.clone()));
+                tokio::pin!(response);
+                let heartbeat = Duration::from_secs(30);
+                let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let outcome = loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+                        result = &mut response => break result.map_err(|_| Error::new("timeout"))?,
+                        _ = interval.tick() => {
+                            let _ = tokio::time::timeout(Duration::from_secs(1), self.emit(
+                                &ctx, &sequence, "model_progress",
+                                json!({"round": round + 1, "elapsed_ms": model_started.elapsed().as_millis() as u64}),
+                            )).await;
+                        }
+                    }
+                };
                 generation += model_started.elapsed();
                 let reply = match outcome {
                     Err(error) if error.code == "malformed_tool_json" && !tool_json_repair_attempted && round + 1 < round_limit => {
@@ -433,7 +457,7 @@ impl Ant {
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
                 }
-                self.emit(&ctx,&mut sequence,"model_completed",completed).await?;
+                self.emit(&ctx,&sequence,"model_completed",completed).await?;
                 if reply.calls.is_empty() {
                     if task.required_tool.as_ref().is_some_and(|n| !report.observations.iter().any(|o| &o.call.name == n && o.output.changed)) { return Err(Error::new("required_tool_not_completed")); }
                     report.output = Some(reply.text);
@@ -459,14 +483,14 @@ impl Ant {
                             for call in &batch {
                                 if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                                 self.remaining(start)?;
-                                self.emit(&ctx,&mut sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
+                                self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
                                 session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:call.clone(), effective:call.clone(), denied:None });
                             }
                             session.checkpoint(store,session_id).await?;
                             for call in batch {
                                 calls.pop_front();
                                 count += 1;
-                                pending.push(Box::pin(self.execute_call(&ctx, call, start, batch_cancel.clone())));
+                                pending.push(Box::pin(self.execute_call(&ctx, &sequence, call, start, batch_cancel.clone())));
                             }
                         }
                     }
@@ -502,7 +526,7 @@ impl Ant {
                         if self.limits.tool_calls != u32::MAX && count > u64::from(self.limits.tool_calls) { return Err(Error::new("tool_limit")); }
                         if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                         self.remaining(start)?;
-                        self.emit(&ctx,&mut sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
+                        self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         if !admitted_tools.iter().any(|t| t.name == call.name) {
                             denied = Some(Self::tool_not_allowed(task, &call.name));
                         }
@@ -542,14 +566,14 @@ impl Ant {
                                 let related = provider.tools();
                                 let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
                                 loaded_skills.insert(name.to_owned());
-                                self.emit(&ctx,&mut sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision})).await?;
+                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision})).await?;
                                 ToolOutput{content:json!({"name":loaded.info.name,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
                             let error = Self::tool_not_allowed(task, &call.name);
                             ToolOutput { content: json!({"error":error.code,"message":error.message}), changed:false }
                         } else {
-                            self.execute_call(&ctx, call.clone(), start, cancel.clone()).await.1
+                            self.execute_call(&ctx, &sequence, call.clone(), start, cancel.clone()).await.1
                         };
                         (original_call, call, output)
                     };
@@ -581,7 +605,7 @@ impl Ant {
                                 r=tokio::time::timeout(self.remaining(start)?, policy.after_tool(&ctx, &observation))=>r.map_err(|_|Error::new("timeout"))??
                             }
                         }
-                        self.emit(&ctx,&mut sequence,"tool_completed",serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?).await?;
+                        self.emit(&ctx,&sequence,"tool_completed",serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?).await?;
                         Ok::<_, Error>(())
                     }.await;
                     if let Err(error) = recorded {
@@ -628,7 +652,7 @@ impl Ant {
         if let Err(error) = self
             .emit(
                 &ctx,
-                &mut sequence,
+                &sequence,
                 "finished",
                 json!({"error":report.error,"output":report.output}),
             )
@@ -656,6 +680,7 @@ impl Ant {
     async fn execute_call(
         &self,
         ctx: &Context,
+        sequence: &tokio::sync::Mutex<u32>,
         call: Call,
         start: Instant,
         cancel: CancellationToken,
@@ -671,12 +696,47 @@ impl Ant {
                 .ok_or_else(|| Error::new("unknown_tool"))?;
             let child = cancel.child_token();
             let deadline = self.remaining(start)?;
-            let future = tool.execute(ctx, call.arguments.clone(), child.clone());
-            tokio::pin!(future);
-            // A deadline signals cancellation but still drains started tools.
-            tokio::select! {
-                r = &mut future => r,
-                _ = tokio::time::sleep(deadline) => { child.cancel(); future.await }
+            let progress = ToolProgress::default();
+            let future =
+                tool.execute_with_progress(ctx, call.arguments.clone(), child.clone(), &progress);
+            let started = tokio::time::Instant::now();
+            let mut interval =
+                tokio::time::interval_at(started + Duration::from_secs(2), Duration::from_secs(2));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let deadline = tokio::time::sleep(deadline);
+            tokio::pin!(future, deadline);
+            let mut last_event = None;
+            let mut last_bytes = 0;
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut future => break result,
+                    _ = &mut deadline => {
+                        // Signal cancellation and keep driving the tool to its receipt.
+                        child.cancel();
+                        break future.await;
+                    }
+                    _ = interval.tick() => {
+                        let now = tokio::time::Instant::now();
+                        let output_bytes = progress.output_bytes();
+                        if last_event.is_none_or(|at| now - at >= Duration::from_secs(30))
+                            || output_bytes != last_bytes
+                        {
+                            last_bytes = output_bytes;
+                            last_event = Some(now);
+                            let data = json!({
+                                "id": call.id, "name": call.name,
+                                "elapsed_ms": (now - started).as_millis() as u64,
+                                "output_bytes": output_bytes,
+                            });
+                            // Progress is advisory. A failing observer cannot replace a tool receipt.
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(1),
+                                self.emit(ctx, sequence, "tool_progress", data),
+                            ).await;
+                        }
+                    }
+                }
             }
         }
         .await;
@@ -817,5 +877,89 @@ impl Ant {
             }
         }
         names
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ProgressTool(tokio::sync::Notify);
+
+    #[async_trait::async_trait]
+    impl Tool for ProgressTool {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "progress".into(),
+                description: "Exercise live output delivery".into(),
+                parameters: json!({"type": "object"}),
+                mutates: false,
+            }
+        }
+
+        async fn execute(&self, _: &Context, _: Value, _: CancellationToken) -> Result<ToolOutput> {
+            unreachable!("the engine supplies a progress reporter")
+        }
+
+        async fn execute_with_progress(
+            &self,
+            _: &Context,
+            _: Value,
+            _: CancellationToken,
+            progress: &ToolProgress,
+        ) -> Result<ToolOutput> {
+            progress.record_output(42);
+            self.0.notified().await;
+            Ok(ToolOutput {
+                content: json!("complete"),
+                changed: false,
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Observer for ProgressTool {
+        async fn on_event(&self, _: &Context, event: &Event) -> Result<()> {
+            assert_eq!(event.kind, "tool_progress");
+            assert_eq!(event.data["id"], "call");
+            assert_eq!(event.data["output_bytes"], 42);
+            self.0.notify_one();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_reports_progress_before_its_receipt() {
+        let tool = std::sync::Arc::new(ProgressTool(tokio::sync::Notify::new()));
+        let mut registry = Registry::default();
+        registry.tool(tool.clone()).unwrap();
+        registry.observer(tool);
+        let ant = Ant::new(registry, Limits::default());
+        let context = Context {
+            run_id: "run".into(),
+            source: "test".into(),
+            event_id: "event".into(),
+            task: "task".into(),
+            original_text: String::new(),
+            metadata: Value::Null,
+        };
+        let call = Call {
+            id: "call".into(),
+            name: "progress".into(),
+            arguments: json!({}),
+        };
+        let (_, receipt) = tokio::time::timeout(
+            Duration::from_secs(10),
+            ant.execute_call(
+                &context,
+                &tokio::sync::Mutex::new(0),
+                call,
+                Instant::now(),
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("progress must arrive before the tool can finish");
+        assert_eq!(receipt.content, "complete");
     }
 }

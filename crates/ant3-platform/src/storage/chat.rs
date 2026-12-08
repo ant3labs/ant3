@@ -80,7 +80,11 @@ impl Store {
         self.channel_conversation_page(before, None)
     }
 
-    pub fn channel_conversation_page(&self, before: Option<i64>, after: Option<i64>) -> PResult<Value> {
+    pub fn channel_conversation_page(
+        &self,
+        before: Option<i64>,
+        after: Option<i64>,
+    ) -> PResult<Value> {
         self.transaction(|tx| {
             let after = if let Some(cursor) = after {
                 let latest: i64 =
@@ -179,14 +183,16 @@ impl Store {
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.audit_settled','board.routing_deferred',
                     'execution.started','execution.model_started','execution.model_completed',
-                    'execution.tool_started','execution.tool_completed','execution.finished',
+                    'execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished',
+                    'execution.model_progress',
                     'execution.text_delta','execution.text_snapshot','execution.text_end',
                     'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed')
                 AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
-                    'board.task_reviewed','board.routing_deferred','execution.tool_started',
-                    'execution.tool_completed','execution.command_started','execution.command_completed',
+                    'board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress',
+                    'execution.tool_completed','execution.model_started','execution.model_progress',
+                    'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed'))
             ), ranked AS (
                 SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
@@ -205,10 +211,21 @@ impl Store {
                 | "execution.command_started" | "execution.command_completed"
                 | "execution.plan_updated" | "execution.files_changed" => body,
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
-                "execution.tool_started" => json!({"name":body["data"]["name"]}),
-                "execution.tool_completed" => json!({"name":body["data"]["call"]["name"],"changed":body["data"]["output"]["changed"],"error":body["data"]["output"]["content"]["error"]}),
+                "execution.tool_started" => json!({"id":body["data"]["id"],"name":body["data"]["name"]}),
+                "execution.tool_progress" => json!({
+                    "id": body["data"]["id"], "name": body["data"]["name"],
+                    "elapsed_ms": body["data"]["elapsed_ms"], "output_bytes": body["data"]["output_bytes"],
+                }),
+                "execution.tool_completed" => json!({
+                    "id": body["data"]["call"]["id"], "name": body["data"]["call"]["name"],
+                    "changed": body["data"]["output"]["changed"], "error": body["data"]["output"]["content"]["error"],
+                    "exit_code": body["data"]["output"]["content"]["exit_code"],
+                }),
+                "execution.model_started" | "execution.model_progress" => json!({
+                    "round": body["data"]["round"], "elapsed_ms": body["data"]["elapsed_ms"],
+                }),
                 "execution.finished" => json!({"error":body["data"]["error"]}),
-                "execution.started" | "execution.model_started" => json!({}),
+                "execution.started" => json!({}),
                 _ => body,
             };
             Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"data":data}))
@@ -231,11 +248,17 @@ impl Store {
             events
                 .last()
                 .and_then(|e| e["seq"].as_i64())
-                .unwrap_or(
-                    db.query_row("SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0", [], |r| r.get(0))?,
-                )
+                .unwrap_or(db.query_row(
+                    "SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0",
+                    [],
+                    |r| r.get(0),
+                )?)
         } else {
-            db.query_row("SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0", [], |r| r.get(0))?
+            db.query_row(
+                "SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0",
+                [],
+                |r| r.get(0),
+            )?
         };
         Ok(json!({"events":events,"cursor":cursor,"has_more":has_more}))
     }

@@ -132,6 +132,10 @@ sequenceDiagram
 - 若配置 `required_tool`，最终结束前会检查本次报告里是否出现该工具的 `changed = true` 回执。它不是对所有业务目标的通用成功证明。
 - `run()` 每次建立新的临时内存会话；持续对话要用 `run_session()` 或 `AgentDriver::run_turn()`。
 
+### 运行时活动
+
+普通模型请求每等待 30 秒发出一次 `model_progress`。工具调用持续两秒后发出首条 `tool_progress`。有新的输出字节时最多每两秒更新一次，静默时每 30 秒更新一次耗时。工具可通过 `execute_with_progress` 上报输出量，仅实现 `execute` 的工具也会显示耗时。活动流展示计时和输出量，命令正文及退出状态仍由最终工具回执保存。
+
 ### 同批工具如何并行
 
 ```mermaid

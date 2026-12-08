@@ -70,3 +70,17 @@ test('服务端暂时失败时保留请求，明确拒绝后允许编辑',async(
     assert.equal(vm.runInContext('chat.pending?.key||null',c),status===503?'request-key':null);
   }
 });
+
+test('按调用标识合并长命令的进度，并显示独立的失败回执',()=>{
+  const context=fixture();
+  vm.runInContext(`chat.events=[
+    {seq:1,at:2,kind:'execution.tool_started',root_id:'root',run_id:'r',data:{id:'a',name:'bash'}},
+    {seq:2,at:3,kind:'execution.tool_progress',root_id:'root',run_id:'r',data:{id:'a',name:'bash',elapsed_ms:2000,output_bytes:8}},
+    {seq:3,at:4,kind:'execution.tool_progress',root_id:'root',run_id:'r',data:{id:'a',name:'bash',elapsed_ms:4000,output_bytes:16}},
+    {seq:4,at:5,kind:'execution.tool_completed',root_id:'root',run_id:'r',data:{id:'b',name:'bash',exit_code:7}}
+  ]`,context);
+  const messages=vm.runInContext('chatRows().slice(1).map(row=>chatEventText(row.event))',context);
+  assert.equal(messages.length,2);
+  assert.match(messages[0],/4 秒，已收到 16 字节/);
+  assert.match(messages[1],/状态码 7/);
+});

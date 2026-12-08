@@ -35,6 +35,16 @@ impl Tool for ClaimedTool {
         args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
+        self.execute_with_progress(context, args, cancel, &ToolProgress::default())
+            .await
+    }
+    async fn execute_with_progress(
+        &self,
+        context: &Context,
+        args: Value,
+        cancel: CancellationToken,
+        progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
         let board = self
             .store
             .read_board(&self.run)
@@ -45,7 +55,9 @@ impl Tool for ClaimedTool {
         {
             return Err(Error::new("board_claim_required"));
         }
-        self.inner.execute(context, args, cancel).await
+        self.inner
+            .execute_with_progress(context, args, cancel, progress)
+            .await
     }
 }
 struct RunObserver {
@@ -301,7 +313,9 @@ pub(super) async fn execute(
                 .map(ant3_platform::board::task_prompt)
                 .unwrap_or_else(|| work["input"].as_str().unwrap_or_default().into());
             let mut prompt = format!("{instructions}\n\n{task}");
-            prompt.push_str(&conversation.prompt(super::acp::MAX_PROMPT.saturating_sub(prompt.len())));
+            prompt.push_str(
+                &conversation.prompt(super::acp::MAX_PROMPT.saturating_sub(prompt.len())),
+            );
             prompt
         };
         let output = acp
@@ -390,6 +404,9 @@ pub(super) async fn execute(
     }
     let mut registry = Registry::default();
     registry.source(Arc::new(InputSource)).map_err(core_error)?;
+    registry
+        .prompt(Arc::new(ant3::prompt::InteractionPrinciples))
+        .map_err(core_error)?;
     registry.model("selected", model).map_err(core_error)?;
     let mut tools = Vec::new();
     if audit.is_some() {

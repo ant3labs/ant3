@@ -11,18 +11,9 @@ use tokio::{
 
 /// Finder launches with a short PATH. Also look in common user and package-manager locations.
 pub async fn find_local_codex() -> Option<PathBuf> {
-    let mut paths = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .unwrap_or_default();
-    if let Some(home) = std::env::home_dir() {
-        paths.push(home.join(".local/bin"));
-        paths.push(home.join(".bun/bin"));
-    }
-    #[cfg(target_os = "macos")]
-    paths.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     let executable = if cfg!(windows) { "codex.exe" } else { "codex" };
     let mut checked = Vec::new();
-    for dir in paths.into_iter().filter(|dir| dir.is_absolute()) {
+    for dir in super::local::executable_directories() {
         let path = dir.join(executable);
         if !path.is_file() || checked.contains(&path) {
             continue;

@@ -7,6 +7,7 @@ use ant3::{
 use ant3_domain::{PResult, Protocol, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 
 pub struct Provider {
@@ -44,6 +45,8 @@ impl Provider {
         }
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(120))
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
         Ok(Self {
@@ -436,6 +439,7 @@ impl Provider {
         let mut request = self
             .client
             .post(format!("{}/{path}", self.base))
+            .timeout(Duration::from_secs(600))
             .json(&body);
         if self.protocol == Protocol::Anthropic {
             request = request.header("anthropic-version", "2023-06-01");

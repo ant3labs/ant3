@@ -73,6 +73,16 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
             json!({"command":"git status --short"}),
         )
         .unwrap();
+    store
+        .record(
+            "execution.tool_progress",
+            id(&work),
+            json!({"data":{
+                "id":"call-1","name":"bash","elapsed_ms":2000,"output_bytes":128,
+                "stdout":"private command output"
+            }}),
+        )
+        .unwrap();
     let feed = store.chat_events(Some(id(&task)), None, None).unwrap();
     let events = feed["events"].as_array().unwrap();
     assert!(
@@ -95,6 +105,12 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
     assert!(milestones.iter().any(|e| {
         e["kind"] == "execution.command_started" && e["data"]["command"] == "git status --short"
     }));
+    assert!(milestones.iter().any(|event| {
+        event["kind"] == "execution.tool_progress"
+            && event["data"]
+                == json!({"id":"call-1","name":"bash","elapsed_ms":2000,"output_bytes":128})
+    }));
+    assert!(!feed.to_string().contains("private command output"));
     assert!(
         milestones
             .iter()

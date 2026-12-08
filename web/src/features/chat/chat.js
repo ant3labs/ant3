@@ -16,10 +16,17 @@ function chatEventText(event){
     case 'board.task_split':return `将工作拆成 ${d.task_ids?.length||0} 项，等待同伴接手。`;
     case 'board.progress_updated':return d.message||'';
     case 'execution.model_started':return '正在处理任务，等待模型返回。';
+    case 'execution.model_progress':return `模型请求已运行 ${Math.floor(d.elapsed_ms/1000)} 秒。`;
     case 'execution.model_completed':return d.text||'';
     case 'execution.text_live':return d.text||'';
     case 'execution.tool_started':return `正在${toolLabel(d.name||'')}。`;
-    case 'execution.tool_completed':return d.error?`${toolLabel(d.name||'')}未完成：${typeof d.error==='string'?d.error:d.error.code||'工具返回错误'}。`:'';
+    case 'execution.tool_progress':{
+      const output=d.output_bytes?`，已收到 ${d.output_bytes} 字节输出`:'';
+      return `${toolLabel(d.name||'')}已运行 ${Math.floor(d.elapsed_ms/1000)} 秒${output}。`;
+    }
+    case 'execution.tool_completed':
+      if(d.error)return `${toolLabel(d.name||'')}未完成：${typeof d.error==='string'?d.error:d.error.code||'工具返回错误'}。`;
+      return d.exit_code?`${toolLabel(d.name||'')}已退出，状态码 ${d.exit_code}。`:'';
     case 'execution.finished':return d.error?`${d.error.message||runErrorText(d.error.code||d.error)}。`:'';
     case 'board.task_reviewed':return d.decision==='accepted'?'人工验收通过。':`退回修改：${d.feedback||'按评审意见继续工作'}`;
     case 'board.task_settled':return d.state==='cancelled'?`${title}已取消，已有记录保留。`:d.state==='failed'?`${title}未完成${d.error==='energy_exhausted'?'，预算已耗尽':''}。`:d.state==='interrupted'?`${title}执行结果未知，需要核对。`:'';
@@ -27,12 +34,25 @@ function chatEventText(event){
     default:return '';
   }
 }
+function activityStep(event){
+  const d=event.data||{};
+  switch(event.kind){
+    case 'execution.model_started':
+    case 'execution.model_progress':return d.round==null?null:JSON.stringify([event.root_id,event.run_id,'model',d.round]);
+    case 'execution.tool_started':
+    case 'execution.tool_progress':
+    case 'execution.tool_completed':return d.id==null?null:JSON.stringify([event.root_id,event.run_id,'tool',d.id]);
+    default:return null;
+  }
+}
 function chatRows(){
   const selected=chatTaskId(),roots=chatRoots().filter(t=>!selected||t.id===selected);
   const rows=roots.map(task=>({key:`user-${task.id}`,at:task.created_at,seq:-1,task,user:true}));
   const ids=new Set(roots.map(t=>t.id));
-  const live=new Map(),ended=new Set();
+  const live=new Map(),ended=new Set(),latestStep=new Map();
   for(const event of chat.events){
+    const step=activityStep(event);
+    if(step)latestStep.set(step,Math.max(event.seq,latestStep.get(step)??event.seq));
     if(!ids.has(event.root_id)||!['execution.text_delta','execution.text_end'].includes(event.kind))continue;
     const key=`${event.run_id}:${event.data.generation}:${event.root_id}`;
     let message=live.get(key);
@@ -50,8 +70,10 @@ function chatRows(){
     if(!ids.has(event.root_id)||!chatEventText(event))continue;
     if(['execution.text_delta','execution.text_end'].includes(event.kind))continue;
     if(event.kind==='execution.model_completed'&&ended.has(`${event.run_id}:${event.data.text}`))continue;
-    if(event.kind==='execution.model_started'&&chat.events.some(e=>e.run_id===event.run_id&&e.seq>event.seq&&['execution.text_delta','execution.model_completed','execution.finished'].includes(e.kind)))continue;
-    if(event.kind==='execution.tool_started'&&chat.events.some(e=>e.run_id===event.run_id&&e.seq>event.seq&&e.kind==='execution.tool_completed'&&e.data.name===event.data.name))continue;
+    const step=activityStep(event);
+    if(step&&latestStep.get(step)!==event.seq)continue;
+    if(['execution.model_started','execution.model_progress'].includes(event.kind)&&chat.events.some(e=>e.run_id===event.run_id&&e.seq>event.seq&&['execution.text_delta','execution.model_completed','execution.finished'].includes(e.kind)))continue;
+    if(!step&&event.kind==='execution.tool_started'&&chat.events.some(e=>e.run_id===event.run_id&&e.seq>event.seq&&e.kind==='execution.tool_completed'&&e.data.name===event.data.name))continue;
     rows.push({key:`event-${event.seq}-${event.root_id}`,at:event.at,seq:event.seq,event});
   }
   return rows.sort((a,b)=>a.at-b.at||a.seq-b.seq);

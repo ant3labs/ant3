@@ -15,7 +15,10 @@ pub mod work;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 mod engine;
 mod registry;
@@ -225,6 +228,20 @@ impl LiveOutput {
         })
     }
 }
+/// Counts output observed during a tool call without exposing its contents.
+#[derive(Default)]
+pub struct ToolProgress(AtomicU64);
+
+impl ToolProgress {
+    pub fn record_output(&self, bytes: usize) {
+        self.0.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    fn output_bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
@@ -243,6 +260,17 @@ pub trait Tool: Send + Sync {
         arguments: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput>;
+
+    /// Override to report output as it arrives. Existing tools still receive heartbeats.
+    async fn execute_with_progress(
+        &self,
+        context: &Context,
+        arguments: Value,
+        cancel: CancellationToken,
+        _progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
+        self.execute(context, arguments, cancel).await
+    }
 }
 pub trait Source: Send + Sync {
     fn name(&self) -> &str;
