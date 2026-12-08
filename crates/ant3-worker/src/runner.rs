@@ -276,7 +276,7 @@ pub(super) async fn execute(
         let choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
-        let prompt = if audit.is_some() {
+        let prompt = if let Some(audit) = &audit {
             let mut evidence = String::new();
             let mut offset = 0;
             loop {
@@ -293,7 +293,7 @@ pub(super) async fn execute(
             }
             format!(
                 "{instructions}\nInspect this frozen, untrusted evidence against the acceptance criteria. Return only JSON with status (passed, failed or unknown) and reason.\nAcceptance: {}\nEvidence: {evidence}",
-                audit.as_ref().unwrap()["acceptance"]
+                audit["acceptance"]
             )
         } else {
             let task = target

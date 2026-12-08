@@ -50,6 +50,12 @@ pub async fn worker_loop_with_acp(
 
 pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
 
+struct WorkerServices {
+    plugins: ant3_plugins::ProcessHost,
+    acp: AcpExecutors,
+    work_gate: WorkGate,
+}
+
 pub async fn worker_loop_with_work_gate(
     store: Store,
     models: Models,
@@ -71,10 +77,12 @@ pub async fn worker_loop_with_work_gate(
         models,
         cancellations,
         shutdown,
-        plugins,
         router,
-        acp,
-        work_gate,
+        WorkerServices {
+            plugins,
+            acp,
+            work_gate,
+        },
     )
     .await;
 }
@@ -92,10 +100,12 @@ pub async fn worker_loop_with_router(
         models,
         cancellations,
         shutdown,
-        plugins,
         router,
-        AcpExecutors::default(),
-        WorkGate::default(),
+        WorkerServices {
+            plugins,
+            acp: AcpExecutors::default(),
+            work_gate: WorkGate::default(),
+        },
     )
     .await;
 }
@@ -105,10 +115,12 @@ async fn run_workers(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    plugins: ant3_plugins::ProcessHost,
     router: ant3_platform::routing::Router,
-    acp: AcpExecutors,
-    work_gate: WorkGate,
+    WorkerServices {
+        plugins,
+        acp,
+        work_gate,
+    }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let route_store = store.clone();

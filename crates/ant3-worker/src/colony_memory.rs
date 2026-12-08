@@ -138,10 +138,10 @@ async fn rpc(State(memory): State<Memory>, Json(request): Json<Value>) -> Respon
     };
     let result = match request["method"].as_str() {
         Some("initialize") => json!({
-            "protocolVersion": match request["params"]["protocolVersion"].as_str() {
-                Some(version @ ("2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25")) => version,
-                _ => "2025-03-26",
-            },
+            "protocolVersion": request["params"]["protocolVersion"]
+                .as_str()
+                .filter(|version| matches!(*version, "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25"))
+                .unwrap_or("2025-03-26"),
             "capabilities":{"tools":{}},
             "serverInfo":{"name":"ant3_colony_environment","version":env!("CARGO_PKG_VERSION")}
         }),

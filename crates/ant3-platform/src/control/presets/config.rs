@@ -71,16 +71,17 @@ impl Store {
             if configuration.agent_only && (configuration.agent.is_none() || configuration.model.is_some()) {
                 return Err(fault(400, "invalid_preset_provider_selection"));
             }
-            if let Some(agent) = &configuration.agent {
-                if !valid_name(&agent.executor)
-                    || agent.model.as_ref().is_some_and(|model| model.trim().is_empty() || model.len() > 256)
+            if configuration.agent.as_ref().is_some_and(|agent| {
+                !valid_name(&agent.executor)
+                    || agent.model.as_ref().is_some_and(|model| {
+                        model.trim().is_empty() || model.len() > 256
+                    })
                     || agent.mcp_servers.len() > 16
                     || agent.mcp_servers.iter().any(|server| {
                         !server.is_object() || server["name"].as_str().is_none_or(str::is_empty)
                     })
-                {
-                    return Err(fault(400, "invalid_preset_agent"));
-                }
+            }) {
+                return Err(fault(400, "invalid_preset_agent"));
             }
             if configuration.tools.as_ref().is_some_and(|tools| {
                 tools.len() > 4 || tools.iter().any(|tool| !matches!(tool.as_str(), "read" | "write" | "edit" | "bash"))

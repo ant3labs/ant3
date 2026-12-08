@@ -79,37 +79,6 @@ fn enabled_model<'a>(
         .ok_or("acp_no_enabled_models")
 }
 
-#[cfg(test)]
-mod model_tests {
-    use super::*;
-
-    #[test]
-    fn disabled_model_is_replaced_in_both_discovery_formats() {
-        let disabled = ["a".to_owned()];
-        let legacy =
-            json!({"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]});
-        let option =
-            json!({"currentValue":"a","options":[{"options":[{"value":"a"},{"value":"b"}]}]});
-        assert_eq!(enabled_model(None, None, &legacy, &disabled), Ok(Some("b")));
-        assert_eq!(
-            enabled_model(None, Some(&option), &Value::Null, &disabled),
-            Ok(Some("b"))
-        );
-        assert_eq!(
-            enabled_model(Some("a"), None, &legacy, &disabled),
-            Err("acp_model_disabled")
-        );
-        assert_eq!(
-            enabled_model(Some("b"), None, &legacy, &disabled),
-            Ok(Some("b"))
-        );
-        assert_eq!(
-            enabled_model(None, None, &legacy, &["a".into(), "b".into()]),
-            Err("acp_no_enabled_models")
-        );
-    }
-}
-
 impl Session {
     pub async fn open(
         executor: &Executor,
@@ -409,5 +378,36 @@ impl Session {
             response["error"] = json!({"code":-32601,"message":"Client method unavailable"});
         }
         self.send(response).await
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_model_is_replaced_in_both_discovery_formats() {
+        let disabled = ["a".to_owned()];
+        let legacy =
+            json!({"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]});
+        let option =
+            json!({"currentValue":"a","options":[{"options":[{"value":"a"},{"value":"b"}]}]});
+        assert_eq!(enabled_model(None, None, &legacy, &disabled), Ok(Some("b")));
+        assert_eq!(
+            enabled_model(None, Some(&option), &Value::Null, &disabled),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(Some("a"), None, &legacy, &disabled),
+            Err("acp_model_disabled")
+        );
+        assert_eq!(
+            enabled_model(Some("b"), None, &legacy, &disabled),
+            Ok(Some("b"))
+        );
+        assert_eq!(
+            enabled_model(None, None, &legacy, &["a".into(), "b".into()]),
+            Err("acp_no_enabled_models")
+        );
     }
 }
