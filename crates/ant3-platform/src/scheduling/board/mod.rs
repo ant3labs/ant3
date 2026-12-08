@@ -349,14 +349,24 @@ impl Store {
     pub fn publish_board_task_with_attachments(
         &self, input: &PublishInput, key: &str, attachments: &[AttachmentInput],
     ) -> PResult<Value> {
-        input.validate()?;
+        self.publish_board_task_with_title(input, key, attachments, None)
+    }
+    pub fn publish_board_task_with_title(
+        &self, input: &PublishInput, key: &str, attachments: &[AttachmentInput], generated_title: Option<&str>,
+    ) -> PResult<Value> {
+        let mut publication = input.clone();
+        if input.uses_automatic_title() && input.title.len() <= 200 {
+            publication.title = input.automatic_title(generated_title);
+        }
+        publication.validate()?;
         key_valid(key)?;
+        // The title may vary between model attempts, so retries use the original request.
         let fingerprint = attachments::fingerprint(input, attachments)?;
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             let active:usize=tx.query_row("SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",[],|r|r.get(0))?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
-            let id=id("task");insert_task(tx,&id,&id,None,input,0,None)?;
+            let id=id("task");insert_task(tx,&id,&id,None,&publication,0,None)?;
             conversation::freeze(tx, &id, &input.instructions)?;
             attachments::insert(tx, &id, attachments)?;
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)

@@ -416,6 +416,73 @@ async fn a_new_worker_receives_the_frozen_main_conversation() {
 }
 
 #[tokio::test]
+async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
+    use axum::{Json, body::Body, http::Request, routing::post};
+
+    let (store, _) = setup();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = attempts.clone();
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(input): Json<Value>| {
+            let attempt = observed.fetch_add(1, Ordering::SeqCst);
+            async move {
+                assert!(input["messages"].to_string().contains("检查同步"));
+                let content = if attempt == 0 { "排查同步失败" } else { "第二次生成的标题" };
+                Json(json!({"choices": [{"finish_reason": "stop", "message": {"content": content}}]}))
+            }
+        }),
+    );
+    let model = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let models = Models {
+        compatible: Some(Arc::new(Provider::new(
+            Protocol::OpenaiCompatible, "fixture".into(), base, String::new(),
+        ).unwrap())),
+        ..Default::default()
+    };
+    let app = router(App {
+        store: store.clone(),
+        token: "test-token".into(),
+        cancellations: Default::default(),
+        models,
+        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+    });
+    let instructions = "请帮我检查同步失败的原因。具体日志见下文，记得给出验证步骤。";
+    let body = json!({"instructions": instructions, "acceptance": "提供复核步骤"});
+    let request = |method: &str, path: &str, body: Body| {
+        Request::builder().method(method).uri(path)
+            .header("Host", "localhost")
+            .header("Authorization", "Bearer test-token")
+            .header("Idempotency-Key", "auto-title")
+            .header("Content-Type", "application/json")
+            .body(body).unwrap()
+    };
+    let send = |request: Request<Body>| {
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            assert!(response.status().is_success(), "{}", response.status());
+            let bytes = axum::body::to_bytes(response.into_body(), 200_000).await.unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    let publish = || request("POST", "/api/v1/board/tasks", Body::from(body.to_string()));
+    let created = send(publish()).await;
+    assert_eq!(created["title"], "排查同步失败");
+    assert_eq!(created["instructions"], instructions);
+    assert_eq!(send(publish()).await, created);
+    let id = created["id"].as_str().unwrap();
+    let detail = send(request("GET", &format!("/api/v1/board/tasks/{id}"), Body::empty())).await;
+    let board = send(request("GET", "/api/v1/board?mobile_sync=true", Body::empty())).await;
+    assert_eq!(detail["title"], created["title"]);
+    assert_eq!(board["board"]["tasks"][0]["title"], created["title"]);
+    assert_eq!(board["conversation"]["tasks"][0]["title"], created["title"]);
+    model.abort();
+}
+
+#[tokio::test]
 async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     use ant3_link::{AccessStore, Connector, Gateway, Routes};
     use std::net::SocketAddr;

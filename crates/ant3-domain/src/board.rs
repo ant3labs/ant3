@@ -2,6 +2,7 @@ use crate::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishInput {
+    #[serde(default)]
     pub title: String,
     pub instructions: String,
     pub acceptance: String,
@@ -15,6 +16,59 @@ pub struct PublishInput {
     pub energy_budget: Option<i64>,
 }
 impl PublishInput {
+    pub fn request_text(&self) -> &str {
+        let instructions = self.instructions.trim();
+        if instructions.starts_with("[原任务时间线](ant3-task:")
+            && let Some((_, request)) = instructions.split_once(")\n\n")
+        {
+            return request.trim();
+        }
+        instructions
+    }
+
+    pub fn uses_automatic_title(&self) -> bool {
+        // Released Mac and iOS clients submit the first 50 scalars as a placeholder.
+        let first_line = self.request_text().lines().next().unwrap_or_default();
+        self.title.trim().is_empty() || self.title.chars().eq(first_line.chars().take(50))
+    }
+
+    pub fn automatic_title(&self, generated: Option<&str>) -> String {
+        let cleaned = |text: &str| {
+            text.lines()
+                .map(|line| line.trim_matches(|c: char| c.is_whitespace() || "#*-「」“”\"".contains(c)))
+                .find(|line| line.chars().any(char::is_alphanumeric))
+                .unwrap_or_default()
+                .trim_end_matches(['。', '！', '？', '.', '!', '?'])
+                .trim_end()
+                .to_owned()
+        };
+        if let Some(generated) = generated.map(cleaned)
+            && !generated.is_empty() && generated.chars().count() <= 36
+        {
+            return generated;
+        }
+        let text = cleaned(self.request_text());
+        let text = ["麻烦你", "麻烦", "请帮我", "请你", "帮我", "请", "Could you ", "Can you ", "Please ", "please "]
+            .into_iter()
+            .find_map(|prefix| text.strip_prefix(prefix))
+            .map(str::trim_start)
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(&text);
+        let clause = text.split(['。', '！', '？', '；']).next().unwrap_or_default().trim();
+        if clause.is_empty() {
+            return "新任务".into();
+        }
+        if let Some((end, _)) = clause.char_indices().nth(36) {
+            let short = &clause[..end];
+            let short = short.rsplit_once(' ')
+                .map(|(words, _)| words)
+                .filter(|words| words.chars().count() >= 20 && clause[end..].starts_with(char::is_alphanumeric))
+                .unwrap_or(short);
+            return format!("{}…", short.trim_end_matches([',', '，', '、', ' ']));
+        }
+        clause.to_owned()
+    }
+
     pub fn validate(&self) -> PResult<()> {
         if self.title.trim().is_empty()
             || self.title.len() > 200
