@@ -26,19 +26,20 @@ fn prepare(data_dir: &Path, owns_daemon_lock: bool) -> Result<PathBuf> {
         return Ok(file);
     }
     fs::create_dir_all(data_dir)?;
+    let _daemon_lock = if owns_daemon_lock {
+        None
+    } else {
+        let lock = private_file(&data_dir.join("daemon.lock"))?;
+        lock.try_lock()
+            .context("stop the old Ant³ daemon before initializing ant3.db")?;
+        Some(lock)
+    };
+    if file.try_exists()? {
+        retire_obsolete_lock(data_dir);
+        return Ok(file);
+    }
     let legacy = data_dir.join("platform.sqlite");
     if legacy.try_exists()? {
-        let _daemon_lock = if owns_daemon_lock {
-            None
-        } else {
-            let lock = private_file(&data_dir.join("daemon.lock"))?;
-            lock.try_lock()
-                .context("stop the old Ant³ daemon before migrating platform.sqlite")?;
-            Some(lock)
-        };
-        if file.try_exists()? {
-            return Ok(file);
-        }
         // Leaving WAL mode checkpoints committed pages and requires other connections to be closed.
         let old = connect(&legacy)?;
         let journal: String = old.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
@@ -119,8 +120,13 @@ pub fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
 }
 
 /// Copy the named tables from an older component before initializing its schema.
-/// These tables and their data commit together. A subsequent open keeps the current data.
-pub fn import_legacy_tables(db: &Connection, file: &Path, tables: &[&str]) -> Result<()> {
+/// Append new records only for tables whose entries are never removed individually.
+pub fn import_legacy_tables(
+    db: &Connection,
+    file: &Path,
+    tables: &[&str],
+    append: &[&str],
+) -> Result<()> {
     if !file.try_exists()? {
         return Ok(());
     }
@@ -133,7 +139,7 @@ pub fn import_legacy_tables(db: &Connection, file: &Path, tables: &[&str]) -> Re
                 [table],
                 |row| row.get(0),
             )?;
-            if exists {
+            if exists && !append.contains(table) {
                 continue;
             }
             let create: Option<String> = tx
@@ -150,9 +156,14 @@ pub fn import_legacy_tables(db: &Connection, file: &Path, tables: &[&str]) -> Re
                         .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
                     "invalid legacy table name"
                 );
-                tx.execute(&create, [])?;
+                if !exists {
+                    tx.execute(&create, [])?;
+                }
                 tx.execute(
-                    &format!("INSERT INTO main.{table} SELECT * FROM legacy.{table}"),
+                    &format!(
+                        "INSERT INTO main.{table} SELECT * FROM legacy.{table} WHERE true
+                         ON CONFLICT DO NOTHING"
+                    ),
                     [],
                 )?;
             }

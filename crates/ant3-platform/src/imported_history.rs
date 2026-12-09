@@ -17,14 +17,13 @@ pub struct Lookup {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionRef {
-    provider_id: Option<String>,
+    provider_id: String,
     source: String,
     session_id: String,
 }
 
 struct Archive {
     db: Connection,
-    sessions: String,
 }
 
 impl Archive {
@@ -34,35 +33,23 @@ impl Archive {
         }
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(1))?;
-        let mut tables = db.prepare(
-            "SELECT name FROM sqlite_schema WHERE type='table'
-             AND name IN ('imported_sessions', 'agent_imported_sessions')",
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+             WHERE type='table' AND name='agent_imported_sessions')",
+            [],
+            |row| row.get(0),
         )?;
-        let names: Vec<String> = tables
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        drop(tables);
-        let sessions = names
-            .iter()
-            .map(|name| {
-                if name == "imported_sessions" {
-                    "SELECT NULL AS provider_id, source, session_id, project, modified_at, title, messages FROM imported_sessions"
-                } else {
-                    "SELECT provider_id, source, session_id, project, modified_at, title, messages FROM agent_imported_sessions"
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" UNION ALL ");
-        Ok((!sessions.is_empty()).then_some(Self { db, sessions }))
+        Ok(exists.then_some(Self { db }))
     }
 
     fn search(&self, query: &str, project: Option<&str>) -> PResult<Value> {
-        let mut statement = self.db.prepare(&format!(
-            "WITH sessions AS ({}), matches AS (
+        let mut statement = self.db.prepare(
+            "WITH matches AS (
                 SELECT s.provider_id, s.source, s.session_id, s.title, s.project, s.modified_at,
                        m.key AS message_index, m.value->>'role' AS role, m.value->>'text' AS text,
                        instr(lower(m.value->>'text'), lower(?1)) AS hit
-                FROM sessions s, json_each(CASE WHEN json_valid(s.messages) THEN s.messages ELSE '[]' END) m
+                FROM agent_imported_sessions s,
+                     json_each(CASE WHEN json_valid(s.messages) THEN s.messages ELSE '[]' END) m
                 WHERE (?2 IS NULL OR instr(lower(s.project), lower(?2)) > 0)
              ), ranked AS (
                 SELECT *, row_number() OVER (
@@ -74,12 +61,11 @@ impl Archive {
                     substr(text, max(hit - 160, 1), 480)
              FROM ranked WHERE rank = 1
              ORDER BY modified_at DESC, source, session_id LIMIT 8",
-            self.sessions,
-        ))?;
+        )?;
         let rows = statement.query_map(params![query, project], |row| {
             Ok(json!({
                 "session": {
-                    "provider_id": row.get::<_, Option<String>>(0)?,
+                    "provider_id": row.get::<_, String>(0)?,
                     "source": row.get::<_, String>(1)?,
                     "session_id": row.get::<_, String>(2)?,
                 },
@@ -95,16 +81,15 @@ impl Archive {
     }
 
     fn read(&self, session: SessionRef, message_index: u32) -> PResult<Value> {
-        let mut statement = self.db.prepare(&format!(
-            "WITH sessions AS ({})
-             SELECT s.title, s.project, m.key, m.value->>'role', substr(m.value->>'text', 1, 1600),
+        let mut statement = self.db.prepare(
+            "SELECT s.title, s.project, m.key, m.value->>'role', substr(m.value->>'text', 1, 1600),
                     length(m.value->>'text') > 1600
-             FROM sessions s, json_each(CASE WHEN json_valid(s.messages) THEN s.messages ELSE '[]' END) m
-             WHERE s.provider_id IS ?1 AND s.source = ?2 AND s.session_id = ?3
+             FROM agent_imported_sessions s,
+                  json_each(CASE WHEN json_valid(s.messages) THEN s.messages ELSE '[]' END) m
+             WHERE s.provider_id = ?1 AND s.source = ?2 AND s.session_id = ?3
                AND m.key BETWEEN ?4 AND ?5
              ORDER BY m.key",
-            self.sessions,
-        ))?;
+        )?;
         let mut rows = statement.query(params![
             session.provider_id,
             session.source,
@@ -138,7 +123,7 @@ impl Store {
             return Ok(false);
         };
         Ok(archive.db.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM ({}))", archive.sessions),
+            "SELECT EXISTS(SELECT 1 FROM agent_imported_sessions)",
             [],
             |row| row.get(0),
         )?)

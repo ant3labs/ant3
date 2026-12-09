@@ -291,10 +291,8 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
                INSERT INTO agent_imported_sessions VALUES
                  ('local', 'codex', 'phone-1', '/work/phone', 1, 'Pair the phone',
                   '[{"role":"User","text":"继续手机配对"},{"role":"Assistant","text":"Run a device smoke test."}]');
-               CREATE TABLE imported_sessions (source TEXT, session_id TEXT, project TEXT,
-                 modified_at INTEGER, title TEXT, messages TEXT);
-               INSERT INTO imported_sessions VALUES
-                 ('claude', 'tablet-1', '/work/tablet', 2, 'Pair the tablet',
+               INSERT INTO agent_imported_sessions VALUES
+                 ('', 'claude', 'tablet-1', '/work/tablet', 2, 'Pair the tablet',
                   '[{"role":"User","text":"继续平板配对"}]');"#,
         )?;
         Ok(())

@@ -142,11 +142,11 @@ impl Tool for History {
                         "type":"object",
                         "additionalProperties":false,
                         "properties":{
-                            "provider_id":{"type":["string","null"]},
+                            "provider_id":{"type":"string"},
                             "source":{"type":"string"},
                             "session_id":{"type":"string"}
                         },
-                        "required":["source","session_id"]
+                        "required":["provider_id","source","session_id"]
                     },
                     "message_index":{"type":"integer","minimum":0}
                 }

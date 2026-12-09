@@ -38,20 +38,25 @@ pub struct AccessStore {
 }
 
 impl AccessStore {
+    fn import_legacy_sharing(db: &Connection, legacy: &Path) -> Result<()> {
+        database::import_legacy_tables(
+            db,
+            legacy,
+            &["identity", "pairing_links", "paired_clients", "route_identity"],
+            &[],
+        )
+    }
+
+    pub fn migrate_legacy_sharing(data_dir: &Path, legacy: &Path) -> Result<()> {
+        Self::import_legacy_sharing(&database::open(data_dir)?, legacy)?;
+        database::archive_legacy_database(legacy, data_dir)
+    }
+
     pub fn open(data_dir: &Path) -> Result<Self> {
         let file = database::path(data_dir);
         let db = database::open(data_dir)?;
         let legacy = data_dir.join("sharing.sqlite");
-        database::import_legacy_tables(
-            &db,
-            &legacy,
-            &[
-                "identity",
-                "pairing_links",
-                "paired_clients",
-                "route_identity",
-            ],
-        )?;
+        Self::import_legacy_sharing(&db, &legacy)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -88,9 +93,7 @@ impl AccessStore {
         let host_id = db.query_row("SELECT host_id FROM identity WHERE id = 1", [], |row| {
             row.get(0)
         })?;
-        if let Err(error) = database::archive_legacy_database(&legacy, data_dir) {
-            eprintln!("could not archive legacy sharing database: {error:#}");
-        }
+        database::archive_legacy_database(&legacy, data_dir)?;
         Ok(Self { file, host_id })
     }
 
