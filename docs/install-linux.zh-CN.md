@@ -7,16 +7,18 @@
 ```sh
 chmod +x ./ant3
 ./ant3 install
-~/.local/bin/ant3 up --data-dir "$HOME/.local/share/ant3"
+~/.local/bin/ant3 up --data-dir "$HOME/.ant3"
 ```
 
 安装器会检查 Bash 和 Python 3.9+，在 APT 或 DNF 系统上按需安装缺少的依赖。内置 Harness 的自检通过后，二进制会安装到 `~/.local/bin/ant3`。
+
+数据和配对信息保存在 `~/.ant3`，每个工蚁的实例文件保存在 `~/.ant3/workspaces/<instance_id>/`。
 
 从源码安装时，在仓库根目录用 Rust 1.99+ 执行 `cargo build --locked --release -p ant3-cli`，再用 `target/release/ant3 install` 安装。
 
 ## 2. 配置模型并验证
 
-打开 `http://127.0.0.1:7333/providers`，用服务端 `~/.local/share/ant3/token` 的内容登录。在「模型提供商」选择协议，填写服务基础地址、模型 ID 和提供商要求的 API Key。基础地址通常以 `/v1` 结尾。
+打开 `http://127.0.0.1:7333/providers`，用服务端 `~/.ant3/token` 的内容登录。在「模型提供商」选择协议，填写服务基础地址、模型 ID 和提供商要求的 API Key。基础地址通常以 `/v1` 结尾。
 
 远程部署时，在访问端先建立 SSH 转发，再打开同一地址。将 `user@server` 换成实际 SSH 登录地址。
 
@@ -42,7 +44,7 @@ ssh -N -L 7333:127.0.0.1:7333 user@server
 Description=Ant3 Server
 
 [Service]
-ExecStart=%h/.local/bin/ant3 up --data-dir %h/.local/share/ant3
+ExecStart=%h/.local/bin/ant3 up --data-dir %h/.ant3
 Restart=on-failure
 KillSignal=SIGINT
 
@@ -57,4 +59,4 @@ systemctl --user enable --now ant3.service
 
 需要开机启动并在退出 SSH 后保持运行时，执行 `sudo loginctl enable-linger "$USER"`。重装时先停服务并备份整个数据目录，再安装新版并用原数据目录启动，以保留模型配置、任务和配对信息。
 
-内置 Bash 默认从工蚁的实例工作区启动。要从服务用户的家目录启动，在 systemd 的 `[Service]` 段加入 `Environment=ANT3_SHELL_CWD=%h`，然后重新加载并重启服务。Bash 中的 `$ANT3_WORKSPACE` 指向实例工作区，附件和文件工具也使用这个工作区。数据目录可用 `--data-dir "$HOME/.ant3"` 指定。
+内置 Bash 默认从工蚁的实例工作区启动。要从服务用户的家目录启动，在 systemd 的 `[Service]` 段加入 `Environment=ANT3_SHELL_CWD=%h`，然后重新加载并重启服务。Bash 中的 `$ANT3_WORKSPACE` 指向实例工作区，附件和文件工具也使用这个工作区。

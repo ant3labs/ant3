@@ -8,7 +8,7 @@ Ant³ 在本地管理 Preset、实例、任务和工具执行。默认流程从�
 
 ```sh
 ./ant3 install
-~/.local/bin/ant3 up --data-dir ~/.local/share/ant3
+~/.local/bin/ant3 up --data-dir "$HOME/.ant3"
 ```
 
 安装程序检查内置工具需要的 Bash 和 Python 3.9+，在使用 APT 或 DNF 的系统上按需安装缺少的包。随后用临时 SQLite 数据库执行一次内置 Harness 的模型与工具循环，验证通过才安装二进制。自检使用本地固定模型回执，无需模型凭证。可通过 `--bin-dir` 指定二进制安装目录。
