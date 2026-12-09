@@ -7,7 +7,7 @@ pub(super) async fn snapshot(
     State(app): State<App>,
     executors: Option<axum::Extension<AcpExecutors>>,
 ) -> PResult<Json<Value>> {
-    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":[],"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":[],"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
         "task_title": limits::TASK_TITLE_BYTES,
@@ -271,22 +271,6 @@ pub(super) async fn board_traces(
         .ok_or_else(|| fault(400, "root_id_required"))?;
     Ok(Json(app.store.board_traces(root)?))
 }
-pub(super) async fn board_audits(
-    State(app): State<App>,
-    Path(id): Path<String>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.board_audits(&id)?))
-}
-pub(super) async fn board_notes(
-    State(app): State<App>,
-    Path(id): Path<String>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.board_notes(&id)?))
-}
-pub(super) async fn board_top_up(State(app):State<App>,Path(id):Path<String>,headers:HeaderMap,Json(input):Json<Value>)->PResult<Json<Value>> {
-    let amount=input["amount"].as_i64().ok_or_else(||fault(400,"invalid_top_up"))?;
-    Ok(Json(app.store.top_up_energy(&id,amount,key(&headers)?)?))
-}
 pub(super) async fn board_energy(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -310,43 +294,6 @@ pub(super) async fn publish(
         }
         Ok(())
     })?))
-}
-pub(super) async fn install(
-    State(app): State<App>,
-    Json(bundle): Json<Bundle>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.install(bundle)?))
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ProcessInstall {
-    source_dir: std::path::PathBuf,
-}
-pub(super) async fn install_process(
-    State(app): State<App>,
-    Json(input): Json<ProcessInstall>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.plugins.install(input.source_dir).await?))
-}
-pub(super) async fn process_plugins(State(app): State<App>) -> PResult<Json<Value>> {
-    Ok(Json(
-        json!({"process_plugins":app.store.process_plugins()?,"execution_enabled":app.plugins.is_enabled()}),
-    ))
-}
-pub(super) async fn process_plugin(
-    State(app): State<App>,
-    Path((id, version)): Path<(String, String)>,
-) -> PResult<Json<Value>> {
-    Ok(Json(app.store.process_plugin(&id, &version)?))
-}
-pub(super) async fn process_plugin_action(
-    State(app): State<App>,
-    Path((id, version)): Path<(String, String)>,
-    Json(input): Json<Action>,
-) -> PResult<Json<Value>> {
-    Ok(Json(
-        app.plugins.action(&id, &version, &input.action).await?,
-    ))
 }
 pub(super) fn key(headers: &HeaderMap) -> PResult<&str> {
     headers
@@ -581,6 +528,25 @@ pub(super) async fn workspace_file(
 ) -> PResult<Json<Value>> {
     Ok(Json(app.store.workspace_read(&id, &q.path)?))
 }
+#[derive(Deserialize)]
+pub(super) struct DeliveryQuery {
+    before: Option<i64>,
+}
+
+pub(super) async fn completed_work(
+    State(app): State<App>,
+    Query(query): Query<DeliveryQuery>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.completed_work(query.before)?))
+}
+
+pub(super) async fn published_files(
+    State(app): State<App>,
+    Query(query): Query<DeliveryQuery>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.published_files(query.before)?))
+}
+
 pub(super) async fn workspace_artifacts(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.workspace_artifacts()?))
 }

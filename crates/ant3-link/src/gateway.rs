@@ -351,6 +351,8 @@ fn shared_route(path: &str) -> bool {
             | "/api/chat/history"
             | "/api/chat/stream"
             | "/api/v1/workspace-artifacts"
+            | "/api/v1/deliveries/work"
+            | "/api/v1/deliveries/files"
     ) || ["/api/v1/board/tasks/", "/api/v1/workspace-artifacts/"]
         .iter()
         .any(|prefix| {

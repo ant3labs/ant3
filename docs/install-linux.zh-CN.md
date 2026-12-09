@@ -18,19 +18,13 @@ chmod +x ./ant3
 
 ## 2. 配置模型并验证
 
-打开 `http://127.0.0.1:7333/providers`，用服务端 `~/.ant3/token` 的内容登录。在「模型提供商」选择协议，填写服务基础地址、模型 ID 和提供商要求的 API Key。基础地址通常以 `/v1` 结尾。
-
-远程部署时，在访问端先建立 SSH 转发，再打开同一地址。将 `user@server` 换成实际 SSH 登录地址。
-
-```sh
-ssh -N -L 7333:127.0.0.1:7333 user@server
-```
-
-在任务板提交「用内置 Bash 执行 `pwd -P`，并返回输出」，在执行记录中确认命令退出码为 `0`。在服务端也可用以下命令分别检查运行中的服务和内置 Harness。
+在运行服务的账户中设置[模型环境变量](getting-started.zh-CN.md#配置模型)，然后启动 daemon。用 SSH 登录服务器后，可以直接执行任务和诊断命令。
 
 ```sh
 ~/.local/bin/ant3 doctor
 ~/.local/bin/ant3 doctor --harness
+~/.local/bin/ant3 board --data-dir "$HOME/.ant3" list
+~/.local/bin/ant3 debug --data-dir "$HOME/.ant3" inbox
 ```
 
 已有 Responses 配置可直接引用，外部智能体可按需注册。[模型配置](getting-started.zh-CN.md#配置模型) · [ACP 执行器](acp-executors.zh-CN.md) · [App 配对](remote-access.zh-CN.md)

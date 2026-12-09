@@ -532,6 +532,30 @@ impl Store {
     pub fn board_task(&self, id: &str) -> PResult<Value> {
         self.board_transaction(|tx| task(tx, id))
     }
+    /// Page completed tasks independently of the bounded active board.
+    pub fn completed_work(&self, before: Option<i64>) -> PResult<Value> {
+        self.board_transaction(|tx| {
+            let mut stmt = tx.prepare(
+                "SELECT rowid, id FROM board_tasks WHERE state='completed'
+                 AND rowid < coalesce(?, 9223372036854775807)
+                 ORDER BY rowid DESC LIMIT 51",
+            )?;
+            let rows = stmt.query_map([before], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let next_before = rows.get(50).map(|_| rows[49].0);
+            let items = rows.iter().take(50).map(|(_, id)| {
+                let task = task(tx, id)?;
+                Ok(json!({
+                    "id": task["id"], "root_id": task["root_id"], "title": task["title"],
+                    "preset_name": task["preset_name"], "review_state": task["review_state"],
+                    "reuse_count": task["reuse_count"], "finished_at": task["finished_at"],
+                    "audit_state": task["audits"].as_array().and_then(|audits| audits.last()).map(|audit| &audit["state"]),
+                }))
+            }).collect::<PResult<Vec<_>>>()?;
+            Ok(json!({"items": items, "next_before": next_before}))
+        })
+    }
+
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
             let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT ?")?;

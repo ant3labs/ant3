@@ -42,13 +42,12 @@
     "detail": "固定版本单继承最多 16 层，参数 schema/默认值与创建时模板展开，最多 16 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。",
     "source": [
       "crates/ant3-platform/src/control/presets/mod.rs",
-      "web/src/features/presets/presets.js",
       "crates/ant3-server/tests/presets.rs"
     ],
     "target": [
       "crates/ant3-domain/src/presets/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "foundation"
   },
@@ -65,7 +64,7 @@
     "target": [
       "crates/ant3-platform/src/control/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "foundation"
   },
@@ -83,7 +82,7 @@
       "crates/ant3-platform/src/control/",
       "crates/ant3-domain/src/agents/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "foundation"
   },
@@ -95,14 +94,13 @@
     "detail": "Agent 池提供异步创建/扩缩容/终止、持久槽位与代际、容量预留和重启协调；没有排空期限、Operation 单独取消或远程执行配置。",
     "source": [
       "crates/ant3-platform/src/control/fleets.rs",
-      "web/src/features/agents/fleets.js",
       "crates/ant3-server/tests/fleets.rs"
     ],
     "target": [
       "crates/ant3-domain/src/operations/",
       "crates/ant3-platform/src/control/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "foundation"
   },
@@ -120,7 +118,7 @@
     "target": [
       "crates/ant3-platform/src/scheduling/board/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "foundation"
   },
@@ -137,7 +135,7 @@
     "target": [
       "crates/ant3-platform/src/scheduling/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "foundation"
   },
@@ -182,8 +180,12 @@
     "phase": "P1",
     "status": "implemented",
     "detail": "消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。",
-    "source": ["crates/ant3-platform/src/control/organization.rs"],
-    "target": ["crates/ant3-platform/"],
+    "source": [
+      "crates/ant3-platform/src/control/organization.rs"
+    ],
+    "target": [
+      "crates/ant3-platform/"
+    ],
     "verification": "existing-tests",
     "scope": "current",
     "path": "foundation"
@@ -194,8 +196,13 @@
     "phase": "P1",
     "status": "implemented",
     "detail": "daemon 统一加载执行器清单，普通任务板 Run 可通过系统工具 external.acp 在实例工作区委派、继续会话、记录进度和取消。会话在所属 Run 结束时回收。支持 ACP v1 stdio，见[注册与调用](acp-executors.zh-CN.md)。",
-    "source": ["crates/ant3-worker/src/acp/mod.rs", "crates/ant3-worker/src/acp/transport.rs"],
-    "target": ["crates/ant3-worker/src/acp/"],
+    "source": [
+      "crates/ant3-worker/src/acp/mod.rs",
+      "crates/ant3-worker/src/acp/transport.rs"
+    ],
+    "target": [
+      "crates/ant3-worker/src/acp/"
+    ],
     "verification": "existing-tests",
     "scope": "current",
     "path": "foundation"
@@ -219,7 +226,7 @@
       "crates/ant3-plugin-protocol/src/",
       "crates/ant3-plugin-sdk/src/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "support"
   },
@@ -228,19 +235,18 @@
     "name": "外部插件与热加载",
     "phase": "P2",
     "status": "partial",
-    "detail": "底层兼容接口支持本地进程包安装、内容寻址、调用前摘要检查、版本并存、Preset 快照、健康检查及禁用/取消。需显式启用，以系统用户运行；没有 MCP loader、watch、进程池、rollout、沙箱或作用域授权。",
+    "detail": "进程插件包契约、宿主、健康检查与禁用保留为内部实现。目前产品通过 ACP 接入外部智能体。插件安装、管理入口和作用域授权待规划。",
     "source": [
       "crates/ant3-plugins/src/lib.rs",
       "crates/ant3-plugins/src/package.rs",
       "crates/ant3-plugins/src/process.rs",
-      "web/src/features/plugins/plugins.js",
       "crates/ant3-server/tests/process_plugins.rs"
     ],
     "target": [
       "crates/ant3-plugins/src/loaders/",
       "crates/ant3-plugins/src/reload/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "support"
   },
@@ -256,7 +262,6 @@
       "crates/ant3-storage/migrations/sqlite/board.sql",
       "crates/ant3-platform/src/scheduling/routing.rs",
       "crates/ant3-platform/src/scheduling/decision.rs",
-      "web/src/features/board/board.js",
       "crates/ant3-server/tests/board.rs",
       "crates/ant3-server/tests/routing.rs",
       "crates/ant3-server/tests/decision.rs",
@@ -267,7 +272,7 @@
       "crates/ant3-platform/src/collaboration/",
       "crates/ant3-platform/src/scheduling/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "emergence"
   },
@@ -298,7 +303,7 @@
     "phase": "P2",
     "status": "implemented",
     "path": "emergence",
-    "detail": "根任务作用域共享黑板：Agent 以稳定键+CAS 修订发布发现（每 Run 8 次、每根 64 键），引用最多 8 个痕迹键作为证据支持。冲突写入按证据强度自动裁决而非先到先得：更强支持取代在位者，弱/平局（相对容差防蒸发抖动）保留在位者并记为 superseded 历史；裁决事件可审计。工具 platform.board.notes/note，操作员视图 /api/board/tasks/{id}/notes。黑板内容为不可信证据。",
+    "detail": "根任务作用域共享黑板：Agent 以稳定键+CAS 修订发布发现（每 Run 8 次、每根 64 键），引用最多 8 个痕迹键作为证据支持。冲突写入按证据强度自动裁决而非先到先得：更强支持取代在位者，弱/平局（相对容差防蒸发抖动）保留在位者并记为 superseded 历史；裁决事件可审计。工具 platform.board.notes/note，操作员视图 ant3 debug board TASK_ID。黑板内容为不可信证据。",
     "source": [
       "crates/ant3-domain/src/notes.rs",
       "crates/ant3-platform/src/scheduling/notes.rs",
@@ -316,7 +321,7 @@
     "phase": "P2",
     "status": "implemented",
     "path": "emergence",
-    "detail": "Preset 经验自适应响应阈值（成功×1/1.25、确定失败×1.25，夹[0.05,0.95]基线0.5；结果未知与取消不计经验），并按能量效率缩放（每成功均耗能/预留单位，夹0.25–4）：便宜专家响应更弱刺激，昂贵 Preset 需更强收益证据，经验统计随能力目录进入选型证据，操作员可查 /api/presets/experience。任务供给刺激=浓度/(1+同根活跃工作者数)，拥挤分支降权、跨分支分散；可选种子化概率探索（splitmix64）按刺激+1 抽样防锁死。选型接收最强 8 条痕迹的稀释刺激与拥挤数。阈值是证据不是权威，能力匹配优先。",
+    "detail": "Preset 经验自适应响应阈值（成功×1/1.25、确定失败×1.25，夹[0.05,0.95]基线0.5；结果未知与取消不计经验），并按能量效率缩放（每成功均耗能/预留单位，夹0.25–4）：便宜专家响应更弱刺激，昂贵 Preset 需更强收益证据，经验统计随能力目录进入选型证据，操作员可查 /api/v1/presets/experience。任务供给刺激=浓度/(1+同根活跃工作者数)，拥挤分支降权、跨分支分散；可选种子化概率探索（splitmix64）按刺激+1 抽样防锁死。选型接收最强 8 条痕迹的稀释刺激与拥挤数。阈值是证据不是权威，能力匹配优先。",
     "source": [
       "crates/ant3-domain/src/division.rs",
       "crates/ant3-platform/src/scheduling/division.rs",
@@ -335,7 +340,7 @@
     "phase": "P2",
     "status": "implemented",
     "path": "emergence",
-    "detail": "ANT3_SELF_SELECT=1 时中央选型分类器完全退位：游走待命池（上限 8）按验证经验繁殖（Laplace 平滑份额，持续失败 Preset 退役），空闲游走消耗群体能量（20/实例/分钟，群体池 20 万，耗尽退役全池）。每个待命个体按自己的成本调整阈值对开放任务做 s²/(s²+θ²) 概率响应（splitmix64 种子化），响应者原子竞争认领（先插 Run 后 UPDATE 门控，败者回滚）；控制面只保留容量/能量/原子性物理法则。自选 Run 幂等认领自己的工作；swarm.self_selected/peer_spawned/peer_retired/colony_starved 事件可审计；操作员视图 /api/swarm/pool。默认关闭，与选型模式可对照。",
+    "detail": "ANT3_SELF_SELECT=1 时中央选型分类器完全退位：游走待命池（上限 8）按验证经验繁殖（Laplace 平滑份额，持续失败 Preset 退役），空闲游走消耗群体能量（20/实例/分钟，群体池 20 万，耗尽退役全池）。每个待命个体按自己的成本调整阈值对开放任务做 s²/(s²+θ²) 概率响应（splitmix64 种子化），响应者原子竞争认领（先插 Run 后 UPDATE 门控，败者回滚）；控制面只保留容量/能量/原子性物理法则。自选 Run 幂等认领自己的工作；swarm.self_selected/peer_spawned/peer_retired/colony_starved 事件可审计；操作员视图 /api/v1/swarm/pool。默认关闭，与选型模式可对照。",
     "source": [
       "crates/ant3-domain/src/division.rs",
       "crates/ant3-platform/src/scheduling/selfselect.rs",
@@ -353,7 +358,7 @@
     "phase": "P2",
     "status": "implemented",
     "path": "emergence",
-    "detail": "根任务能量池（发布可配，默认 100000）：派发原子预留 2000/Run，结算按真实 usage 计费（10 token=1 能量，缓存输入免费；usage 缺失保守计 1500），完成回充 500、独立验收回充 4000——高效路径赚回预算，浪费路径饿死。可用能量不足预留的根停止供给，待认领任务显式淘汰（energy_exhausted）；结算幂等、账本与事件可审计，操作员视图 /api/board/tasks/{id}/energy。选择压力由此成为涌现机制而非会计治理。",
+    "detail": "根任务能量池（发布可配，默认 100000）：派发原子预留 2000/Run，结算按真实 usage 计费（10 token=1 能量，缓存输入免费；usage 缺失保守计 1500），完成回充 500、独立验收回充 4000——高效路径赚回预算，浪费路径饿死。可用能量不足预留的根停止供给，待认领任务显式淘汰（energy_exhausted）；结算幂等、账本与事件可审计，操作员视图 /api/v1/board/tasks/{id}/energy。选择压力由此成为涌现机制而非会计治理。",
     "source": [
       "crates/ant3-domain/src/energy.rs",
       "crates/ant3-platform/src/scheduling/energy.rs",
@@ -374,7 +379,6 @@
     "source": [
       "crates/ant3-platform/src/collaboration/messaging/mod.rs",
       "crates/ant3-platform/src/collaboration/messaging/tools.rs",
-      "web/src/features/messages/messages.js",
       "crates/ant3-server/tests/messaging.rs",
       "crates/ant3-server/tests/messaging.rs"
     ],
@@ -382,7 +386,7 @@
       "crates/ant3-storage/src/inbox_outbox/",
       "crates/ant3-domain/src/collaboration/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "emergence"
   },
@@ -392,38 +396,33 @@
     "phase": "P2",
     "status": "implemented",
     "scope": "current",
-    "detail": "实例独立目录、UTF-8 文件读写、文件/JSON 不可变快照；同一个根任务（邀请或招募）同伴可读取快照作为 stigmergy 交接，私有文件仍隔离；Web 预览/下载保留来源状态和摘要。工作区文本读写和 JSON 快照限 1 MiB；文件快照支持文本及二进制，单文件上限 100 MiB。执行隔离单列为独立能力。",
+    "detail": "实例独立目录、UTF-8 文件读写、文件/JSON 不可变快照；同一个根任务（邀请或招募）同伴可读取快照作为 stigmergy 交接，私有文件仍隔离；原生预览与下载使用带来源状态和摘要的快照。工作区文本读写和 JSON 快照限 1 MiB；文件快照支持文本及二进制，单文件上限 100 MiB。执行隔离单列为独立能力。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
       "crates/ant3-platform/src/workspaces/tools.rs",
-      "web/src/features/workspaces/workspaces.js",
       "crates/ant3-server/tests/workspaces.rs"
     ],
     "target": [
       "crates/ant3-platform/src/workspaces/",
       "crates/ant3-domain/src/artifacts/"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "path": "emergence"
   },
   {
-    "id": "web",
-    "name": "Web 执行证据检查",
+    "id": "inspection",
+    "name": "命令行运行诊断",
     "phase": "P1",
     "status": "implemented",
-    "detail": "控制台以\"人类观察蚁群\"视角组织：观察（工作现场默认/蚁群花名册+一句话群体动态+开销收敛/成果库）、工作（任务板人话状态+被参考次数/需要你处理聚合人类决策点带角标）、设置（Preset/插件/研究者视图）。机制参数（痕迹场/能量账本/裁决历史/原始 runs/events/实例/池/实现进度）默认折叠于研究者视图；旧 hash 重定向。任务板展示信息素痕迹浓度徽章与根任务痕迹场面板（按强度排序、沉积次数、半衰期），随轮询刷新；能力页按涌现路径分类展示进度。",
+    "detail": "ant3 debug 以 JSON 输出待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。",
     "source": [
-      "web/src/app/app.js",
-      "web/src/features/studio/studio.js",
-      "web/src/features/studio/studio.css",
-      "web/src/features/agents/fleets.js",
-      "web/src/features/messages/messages.js",
-      "web/src/features/workspaces/workspaces.js"
+      "crates/ant3-cli/src/debug.rs",
+      "crates/ant3-server/src/api/handlers.rs"
     ],
     "target": [
-      "web/src/features/"
+      "crates/ant3-cli/src/debug.rs"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "support"
   },
@@ -432,7 +431,7 @@
     "name": "API / CLI / MCP 入口",
     "phase": "P2",
     "status": "partial",
-    "detail": "HTTP/Web、共享本地客户端、CLI 与 MCP stdio 共用状态；40 个 MCP 工具，默认开放 20 个查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。",
+    "detail": "原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。",
     "source": [
       "crates/ant3-server/src/api/mod.rs",
       "crates/ant3-client/src/lib.rs",
@@ -447,7 +446,7 @@
       "crates/ant3-cli/src/",
       "crates/ant3-server/src/mcp.rs"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "extension",
     "path": "support"
   },
@@ -456,7 +455,7 @@
     "name": "实时事件与查询",
     "phase": "P2",
     "status": "partial",
-    "detail": "持久事件游标与 Web 轮询；没有 SSE、通用列表游标或统一事件订阅契约。",
+    "detail": "持久事件游标供 CLI 查询，工作坊用 SSE 接收活动并按游标补读。通用列表游标与统一订阅契约待扩展。",
     "source": [
       "crates/ant3-server/src/api/mod.rs"
     ],
@@ -487,7 +486,7 @@
     "name": "身份、授权与审批",
     "phase": "P3",
     "status": "partial",
-    "detail": "loopback、本地 token 与浏览器会话认证；没有 Principal/Grant、持久审批、租户隔离或插件作用域授权。",
+    "detail": "loopback、本地 token 认证；没有 Principal/Grant、持久审批、租户隔离或插件作用域授权。",
     "source": [
       "crates/ant3-server/src/api/mod.rs"
     ],
@@ -572,13 +571,12 @@
     "status": "implemented",
     "detail": "痕迹半衰期、上限与感知阈值，探索排序，自选池容量与待命消耗，能量默认值与回充等参数持久化；保存后从下一次调度、沉积或结算生效。",
     "source": [
-      "crates/ant3-platform/src/settings.rs",
-      "web/src/features/researcher/researcher.js"
+      "crates/ant3-platform/src/settings.rs"
     ],
     "target": [
       "crates/ant3-platform/src/settings.rs"
     ],
-    "verification": "native-tests-and-browser",
+    "verification": "native-tests",
     "scope": "current",
     "path": "support"
   },

@@ -28,7 +28,7 @@ ant3 share invite --route http://192.168.1.20:7344 \
   --route 'ssh://neo@linux.example.com?port=7344'
 ```
 
-将示例地址替换为实际地址。直连 HTTP 适用于可信局域网或已加密的 Tailnet。普通 API 和 Web 管理界面继续监听回环，独立的共享端口仅提供配对、设备会话与工作坊接口。
+将示例地址替换为实际地址。直连 HTTP 适用于可信局域网或已加密的 Tailnet。管理 API 继续监听回环，独立的共享端口仅提供配对、设备会话与工作坊接口。
 
 Mac 客户端可打开 SSH 路径，并管理到远端回环共享端口的转发。SSH 路径使用 `ssh://用户@主机:SSH端口?port=共享端口`。默认端口为 22 和 7344。OpenSSH 使用已信任的主机密钥和非交互登录凭据。iOS 使用邀请里的局域网、Tailnet 或 HTTPS 路径。
 

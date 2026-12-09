@@ -4,16 +4,7 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "));
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| {
-            s.split(';')
-                .find_map(|p| p.trim().strip_prefix("ant3_token="))
-        });
-    bearer
-        .or(cookie)
-        .is_some_and(|candidate| constant_time_eq(candidate.as_bytes(), token.as_bytes()))
+    bearer.is_some_and(|candidate| constant_time_eq(candidate.as_bytes(), token.as_bytes()))
 }
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -37,17 +28,12 @@ pub(super) async fn guard(State(app): State<App>, request: Request, next: Next) 
         return fault(403, "cross_origin_denied").into_response();
     }
     if request.uri().path().starts_with("/api/")
-        && request.uri().path() != "/api/login"
         && !authorized(headers, &app.token)
     {
         return fault(401, "authentication_required").into_response();
     }
     let mut response = next.run(request).await;
     for (name, value) in [
-        (
-            "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        ),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("cache-control", "no-store"),
@@ -58,35 +44,4 @@ pub(super) async fn guard(State(app): State<App>, request: Request, next: Next) 
         );
     }
     response
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Login {
-    token: String,
-}
-pub(super) async fn login(State(app): State<App>, Json(input): Json<Login>) -> PResult<Response> {
-    if !constant_time_eq(input.token.as_bytes(), app.token.as_bytes()) {
-        return Err(fault(401, "invalid_token"));
-    }
-    Ok((
-        [(
-            header::SET_COOKIE,
-            format!(
-                "ant3_token={}; HttpOnly; SameSite=Strict; Path=/",
-                app.token
-            ),
-        )],
-        Json(json!({"authenticated":true})),
-    )
-        .into_response())
-}
-pub(super) async fn logout() -> Response {
-    (
-        [(
-            header::SET_COOKIE,
-            "ant3_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-        )],
-        Json(json!({"authenticated":false})),
-    )
-        .into_response()
 }

@@ -754,7 +754,7 @@ async fn board_api_auth_admission_idempotency_and_cancel() {
     let request = |auth: bool, body: Value| {
         let mut r = axum::http::Request::builder()
             .method("POST")
-            .uri("/api/board/tasks")
+            .uri("/api/v1/board/tasks")
             .header("Host", "localhost")
             .header("Content-Type", "application/json")
             .header("Idempotency-Key", "same");

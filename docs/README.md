@@ -6,7 +6,7 @@
 
 - [Linux 安装说明](install-linux.zh-CN.md)涵盖安装、模型配置、验证和常驻运行。
 - [入门指南](getting-started.zh-CN.md)：本地启动、模型配置与任务发布。
-- 控制台以"人类观察蚁群"视角组织：观察（工作现场/蚁群/成果库）、工作（任务板/需要你处理）、设置（Preset/插件/研究者视图）；机制参数集中在研究者视图。
+- 原生客户端提供工作坊。服务器通过 `ant3` 管理，`ant3 debug` 提供观察与诊断。
 - [共享任务板](task-board.zh-CN.md)：任务先发布，控制面动态选型，Agent 认领、拆分与回投。
 - [客户端示例](../crates/ant3-cli/examples/)：CLI 计划文件与 MCP 配置。
 
@@ -23,7 +23,7 @@
 - [持久工作流职责](durable-workflows.zh-CN.md)：运行恢复与 Agent 协作的职责边界。
 - [运行契约](runtime.md)：检查点、恢复、授权、压缩、投递与追踪。
 - [Rust 内核导读](runtime-guide.zh-CN.md)：从输入到执行结果的源码路径与设计推理。
-- [控制台设计规范](../DESIGN.md)与[品牌规范](brand/README.md)。
+- [品牌规范](brand/README.md)。
 
 ## 协作与扩展参考
 

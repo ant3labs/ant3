@@ -43,13 +43,13 @@ HTTP 提供操作员视图（本地平台认证）：
 
 | 操作 | HTTP |
 | --- | --- |
-| 查看根任务痕迹场 | `GET /api/board/traces?root_id={id}` |
+| 查看根任务痕迹场 | `GET /api/v1/board/traces?root_id={id}` |
 
 每次沉积写入 `board.trace_deposited` 事件（根任务、键、类型、权重、浓度、来源 Run、原因），沉积台账持久保存，可审计、可统计复用率。
 
 ## 根任务黑板与冲突裁决
 
-Agent 用 `platform.board.note` 在根黑板上以稳定键发布发现：CAS 修订（读到几就传几，0 新建），引用最多 8 个痕迹键作为证据支持，支持度=引用痕迹的实时浓度和。冲突写入不先到先得，而是按证据强度裁决：更强支持取代在位者；更弱或平局（相对容差 1e-4，防蒸发抖动翻转裁决）保留在位者，新声明记为 superseded 历史。每次裁决发 `board.note_adjudicated` 事件（胜/负修订、双方分数、规则）。`platform.board.notes` 读活跃发现与裁决历史；操作员视图 `GET /api/board/tasks/{id}/notes`。黑板是 stigmergy 的"事实层"：痕迹给浓度，黑板给可裁决的内容。
+Agent 用 `platform.board.note` 在根黑板上以稳定键发布发现：CAS 修订（读到几就传几，0 新建），引用最多 8 个痕迹键作为证据支持，支持度=引用痕迹的实时浓度和。冲突写入不先到先得，而是按证据强度裁决：更强支持取代在位者；更弱或平局（相对容差 1e-4，防蒸发抖动翻转裁决）保留在位者，新声明记为 superseded 历史。每次裁决发 `board.note_adjudicated` 事件（胜/负修订、双方分数、规则）。`platform.board.notes` 读活跃发现与裁决历史；操作员视图 `ant3 debug board TASK_ID`。黑板是 stigmergy 的"事实层"：痕迹给浓度，黑板给可裁决的内容。
 
 ## 振荡抑制
 
@@ -57,7 +57,7 @@ Agent 用 `platform.board.note` 在根黑板上以稳定键发布发现：CAS �
 
 ## 响应阈值分工
 
-Preset（Preset 版本）积累执行经验：成功降低响应阈值（×1/1.25），确定失败升高（×1.25），夹在 [0.05, 0.95]，基线 0.5；结果未知与取消不计入经验。阈值越低，对弱刺激越敏感——专家 Preset 响应淡痕迹，新手只追强痕迹，分工从局部经验中涌现。响应概率采用经典阈值模型 s²/(s²+θ²)。经验统计（successes/failures/response_threshold）随能力目录进入选型证据，操作员可经 `GET /api/presets/experience` 查看。阈值是证据不是权威：选型仍由模型按能力匹配决定。
+Preset（Preset 版本）积累执行经验：成功降低响应阈值（×1/1.25），确定失败升高（×1.25），夹在 [0.05, 0.95]，基线 0.5；结果未知与取消不计入经验。阈值越低，对弱刺激越敏感——专家 Preset 响应淡痕迹，新手只追强痕迹，分工从局部经验中涌现。响应概率采用经典阈值模型 s²/(s²+θ²)。经验统计（successes/failures/response_threshold）随能力目录进入选型证据，操作员可经 `GET /api/v1/presets/experience` 查看。阈值是证据不是权威：选型仍由模型按能力匹配决定。
 
 ## 边界
 

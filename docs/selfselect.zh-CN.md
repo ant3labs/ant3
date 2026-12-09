@@ -16,7 +16,7 @@
 
 ## 查询与事件
 
-`GET /api/swarm/pool`：池成员、上限、群体能量。事件：`swarm.self_selected`（个体、刺激、阈值）、`swarm.peer_spawned/peer_retired`（繁殖/退役）、`swarm.colony_starved`。
+`GET /api/v1/swarm/pool`：池成员、上限、群体能量。事件：`swarm.self_selected`（个体、刺激、阈值）、`swarm.peer_spawned/peer_retired`（繁殖/退役）、`swarm.colony_starved`。
 
 ## 边界
 

@@ -1,25 +1,8 @@
 # 本地可执行插件
 
-> 本文描述本机进程插件的安装与调用。
+当前产品通过 ACP 接入外部智能体。进程插件包格式、宿主和测试保留作内部实现。后续再设计产品入口、安装来源、健康检查、授权和版本生命周期。
 
-本地进程插件提供外部工具，支持在线安装、能力发现、固定版本绑定、逐调用独立进程、健康检查、进度、取消与禁用。声明式提示词包使用 `/api/v1/plugins`；进程插件按以下包协议安装，不使用外部 MCP loader。
-
-## 启动与安装
-
-```sh
-cargo run --locked -p ant3-cli -- up --allow-process-plugins
-# 或在已有 Responses 配置启动参数后追加 --allow-process-plugins
-./target/debug/ant3 plugins install-process --source-dir /absolute/path/to/ant3/crates/ant3-plugins/examples/text-inspector
-./target/debug/ant3 plugins list
-./target/debug/ant3 plugins show-process local.text 1.0.0
-./target/debug/ant3 plugins action-process local.text 1.0.0 check
-```
-
-`--allow-process-plugins` 是本地操作者对执行自己信任代码的显式选择，默认关闭。安装检查会启动入口进程。插件以 daemon 的 OS 用户权限运行，环境变量清空后仅设置固定 PATH 和 LANG；平台不把模型密钥、平台 token、用户 HOME 或其他继承环境交给插件，但这不能阻止同一 OS 用户权限的代码主动读取本机文件、访问网络或启动其他程序。当前机制不适合不可信代码或多租户托管。
-
-daemon 与插件之间没有 shell；启动包内声明的入口。Unix 使用独立进程组，结束时杀死组内剩余进程并回收直接子进程。主动脱离进程组的子进程仍需 OS 沙箱治理。平台同时允许最多 8 个检查/调用进程；获取槽位最多等待 2 秒，满载返回 `plugin_process_capacity_busy`。
-
-Python 示例使用 `/usr/bin/python3`，不需要第三方包。其他语言可构建独立可执行文件并把它列入包。解释器、系统动态库及 OS 本身不在包摘要保证范围内。
+以下说明供内核实现和测试参考。进程插件由 daemon 用户执行。内核清理传给子进程的环境，但操作系统权限与宿主相同。
 
 ## 包与固定绑定
 
@@ -72,7 +55,7 @@ Web 的“插件与能力”可完成安装、检查契约、健康检查、启�
 
 取消或超时时，宿主发送无 id 的 `cancel` 通知并最多再等待 250 ms 的原调用回复。如果收到可验证成功回执，保留这个已知结果；否则强制清理，并将调用标记 `plugin_outcome_unknown`。断连、协议失败、工具 error 或不合法输出在调用发出后同样按结果未知处理。没有调用前失败则标记 not_called。平台不会自动重试任何插件工具；即使声明只读，也不能把断连解释为未执行。
 
-禁用先提交数据库状态，阻止新调用，然后取消已接纳的活动调用。重新启用必须再次通过摘要与健康检查。安装、启用和对外 MCP 写工具授权相互独立；MCP 默认只读，使用进程管理工具还需要 MCP `--allow-write` 和 daemon `--allow-process-plugins`。尚无按主体/工具/对象收窄的 Grant。
+禁用先提交数据库状态，阻止新调用，然后取消已接纳的活动调用。重新启用必须再次通过摘要与健康检查。按主体、工具和对象收窄的授权仍待设计。
 
 ## schema 子集与作者 SDK
 

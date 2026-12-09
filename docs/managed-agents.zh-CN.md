@@ -473,15 +473,14 @@ ant3/
 │   │       ├── openai_responses/      # Responses items、工具回传与 continuation
 │   │       ├── anthropic/             # Messages blocks、tool_use/result 与流式事件
 │   │       └── common/                # HTTP、密钥引用、能力配置、用量/错误映射
-│   ├── ant3-server/               # HTTP + SSE + Web 静态资源宿主
+│   ├── ant3-server/               # HTTP + SSE 宿主
 │   │   └── src/
 │   │       ├── mcp.rs                 # 对外 MCP Server，复用 HTTP client
 │   │       ├── bootstrap/             # 配置、存储、插件、Worker 与服务装配
 │   │       ├── api/v1/                # presets / fleets / instances / operations
 │   │       │                          # plugins / board / messages / workspaces
-│   │       ├── auth/                  # token/会话校验与 Principal 映射
-│   │       ├── events/                # SSE、游标、断线补读与快照接口
-│   │       └── web/                   # 嵌入资源、路由回退、首启登录引导
+│   │       ├── auth/                  # Bearer token 校验
+│   │       └── events/                # SSE、游标、断线补读与快照接口
 │   ├── ant3-client/               # CLI/MCP 共用的类型化 HTTP 客户端
 │   │   └── src/
 │   │       ├── commands.rs / queries.rs / auth.rs
@@ -490,26 +489,12 @@ ant3/
 │   │   └── src/
 │   │       ├── main.rs / config.rs
 │   │       ├── local/                 # up/down、doctor、数据目录、服务发现
-│   │       ├── commands/              # presets / agents / plugins / board / messages
+│   │       ├── commands/              # presets / agents / board / messages / debug
 │   │       └── output/                # 人类输出、JSON、watch 与退出码
 ├── presets/                           # 开箱可用的 Preset，可在用户空间衍生
 │   ├── coordinator/                   # 每项含 preset.yaml、instructions.md、参数 schema
 │   ├── researcher/
 │   └── reviewer/
-├── web/
-│   ├── package.json / lockfile
-│   └── src/
-│       ├── app/                       # 路由、认证、首启配置与通用布局
-│       ├── features/
-│       │   ├── presets/               # 定义、继承、版本、实例化表单
-│       │   ├── agents/                # 实例组扩缩容、生命周期、谱系、实例详情
-│       │   ├── plugins/               # 目录、授权、版本、热加载、rollout
-│       │   ├── board/                 # 任务树、痕迹场、评审与返工
-│       │   ├── studio/                # 工作现场：实例状态、消息与接力视图
-│       │   ├── messages/              # Inbox/Outbox、封套、消费 Run 与未知处置
-│       │   └── workspaces/            # 实例目录、文本预览、快照来源与下载
-│       ├── api/                       # OpenAPI 类型客户端、SSE 与游标恢复
-│       └── components/                # 状态、操作进度、权限/预算与错误展示
 ├── schemas/
 │   ├── presets/ / plugins/            # 发布的配置与 manifest JSON Schema
 │   └── api/                           # OpenAPI、公共对象与事件 schema

@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::{net::SocketAddr, path::PathBuf};
 mod commands;
+mod debug;
 mod install;
 mod sharing;
 use commands as cli;
@@ -24,12 +25,12 @@ enum Command {
     Runs(cli::RunArgs),
     /// List or publish immutable mother-agent Presets from JSON.
     Presets(cli::PresetArgs),
-    /// Manage prompt bundles and opt-in local process Tool packages.
-    Plugins(cli::PluginArgs),
     /// Inspect asynchronous operation completion.
     Operations(cli::OperationArgs),
     /// Inspect bounded state through the authenticated HTTP API.
     Snapshot(cli::Connection),
+    /// Inspect colony activity and diagnose task or runtime issues as JSON.
+    Debug(debug::Args),
     /// Read up to 200 persisted events after a sequence cursor.
     Events {
         #[command(flatten)]
@@ -48,7 +49,7 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         bin_dir: Option<PathBuf>,
     },
-    /// Start the local daemon, persistent workers and embedded Web console.
+    /// Start the local daemon and persistent workers.
     Up {
         #[arg(long, default_value = "7333")]
         port: u16,
@@ -58,8 +59,7 @@ enum Command {
         codex_config_dir: Option<PathBuf>,
         #[arg(long, default_value = "gpt-6-luna")]
         model: String,
-        /// Allow explicitly installed local process plugins to execute as this OS user.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         allow_process_plugins: bool,
         /// Load local ACP executor registrations for Ant runs from a JSON file.
         #[arg(long, value_name = "FILE")]
@@ -108,13 +108,13 @@ async fn main() -> ant3_client::ClientResult<()> {
         return ant3_server::colony_environment_mcp(&url).await;
     }
     match Cli::parse().command {
+        Command::Debug(args) => debug::run(args).await?,
         Command::Board(args) => cli::board(args).await?,
         Command::Messages(args) => cli::messages(args).await?,
         Command::Fleets(args) => cli::fleets(args).await?,
         Command::Instances(args) => cli::instances(args).await?,
         Command::Runs(args) => cli::runs(args).await?,
         Command::Presets(args) => cli::presets(args).await?,
-        Command::Plugins(args) => cli::plugins(args).await?,
         Command::Operations(args) => cli::operations(args).await?,
         Command::Snapshot(connection) => cli::print(
             connection

@@ -279,6 +279,30 @@ impl Store {
         let items=stmt.query_map([],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items}))
     })
     }
+    pub fn published_files(&self, before: Option<i64>) -> PResult<Value> {
+        self.transaction(|tx| {
+            let sql = format!(
+                "SELECT a.rowid, {META},
+                 coalesce((SELECT m.root_id FROM board_members m WHERE m.run_id=r.id LIMIT 1),
+                    (SELECT t.root_id FROM board_tasks t WHERE t.run_id = r.id LIMIT 1))
+                 FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id
+                 WHERE a.rowid < coalesce(?, 9223372036854775807)
+                 ORDER BY a.rowid DESC LIMIT 51"
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map([before], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
+            })?.collect::<Result<Vec<_>, _>>()?;
+            let next_before = rows.get(50).map(|_| rows[49].0);
+            let items = rows.iter().take(50).map(|(_, metadata, root)| {
+                let mut metadata: Value = serde_json::from_str(metadata)?;
+                metadata["root_id"] = json!(root);
+                Ok(metadata)
+            }).collect::<PResult<Vec<_>>>()?;
+            Ok(json!({"items": items, "next_before": next_before}))
+        })
+    }
+
     pub fn workspace_artifact(&self, id: &str) -> PResult<Value> {
         self.transaction(|tx| artifact_in(tx, id, true))
     }

@@ -19,6 +19,13 @@ pub struct PlatformClient {
 pub enum Command {
     Snapshot,
     BoardList,
+    BoardEnergy { id: String },
+    BoardTraces { root: String },
+    SwarmPool,
+    PresetExperience,
+    WorkspaceCatalog,
+    WorkspaceDirectory { id: String, path: String },
+    WorkspaceFile { id: String, path: String },
     BoardShow {
         id: String,
     },
@@ -59,22 +66,6 @@ pub enum Command {
     PresetsPublish {
         preset: Value,
     },
-    PluginsList,
-    ProcessPluginsInstall {
-        source_dir: String,
-    },
-    ProcessPluginsShow {
-        id: String,
-        version: String,
-    },
-    ProcessPluginsAction {
-        id: String,
-        version: String,
-        action: String,
-    },
-    PluginsInstall {
-        bundle: ant3_domain::Bundle,
-    },
     FleetsList,
     FleetsCreate {
         plan: ant3_domain::fleets::FleetPlan,
@@ -111,6 +102,7 @@ pub enum Command {
     RunsCancel {
         id: String,
     },
+    EventsTail,
     EventsList {
         #[serde(default)]
         after: u64,
@@ -121,19 +113,25 @@ impl Command {
         matches!(
             self,
             Self::BoardList
+                | Self::BoardEnergy { .. }
+                | Self::BoardTraces { .. }
+                | Self::SwarmPool
+                | Self::PresetExperience
+                | Self::WorkspaceCatalog
+                | Self::WorkspaceDirectory { .. }
+                | Self::WorkspaceFile { .. }
                 | Self::BoardShow { .. }
                 | Self::MessagesList { .. }
                 | Self::MessagesShow { .. }
                 | Self::Snapshot
                 | Self::PresetsList
-                | Self::PluginsList
-                | Self::ProcessPluginsShow { .. }
                 | Self::FleetsList
                 | Self::FleetsShow { .. }
                 | Self::OperationsShow { .. }
                 | Self::InstancesList
                 | Self::InstancesSession { .. }
                 | Self::RunsShow { .. }
+                | Self::EventsTail
                 | Self::EventsList { .. }
         )
     }
@@ -201,6 +199,22 @@ impl PlatformClient {
     pub async fn execute(&self, command: Command) -> ClientResult<Value> {
         use Command::*;
         let (method, path, body, key) = match command {
+            BoardEnergy { id } => (
+                Method::GET, object("board/tasks", &id, "/energy")?, None, None,
+            ),
+            BoardTraces { root } => (
+                Method::GET, format!("/board/traces?root_id={}", segment(&root)?), None, None,
+            ),
+            SwarmPool => (Method::GET, "/swarm/pool".into(), None, None),
+            PresetExperience => (Method::GET, "/presets/experience".into(), None, None),
+            WorkspaceCatalog => (Method::GET, "/workspaces".into(), None, None),
+            WorkspaceDirectory { ref id, ref path } | WorkspaceFile { ref id, ref path } => {
+                let suffix = if matches!(command, WorkspaceFile { .. }) { "/workspace/file" } else { "/workspace" };
+                let endpoint = object("agent-instances", id, suffix)?;
+                let query: String = reqwest::Url::parse("http://localhost")?
+                    .query_pairs_mut().append_pair("path", path).finish().query().unwrap_or_default().into();
+                (Method::GET, format!("{endpoint}?{query}"), None, None)
+            }
             BoardList => (Method::GET, "/board".into(), None, None),
             BoardShow { id } => (
                 Method::GET,
@@ -272,56 +286,18 @@ impl PlatformClient {
                 Some(key),
             ),
             Snapshot => (Method::GET, "/snapshot".into(), None, None),
-            PresetsList | PluginsList | InstancesList => {
+            PresetsList | InstancesList => {
                 let collection = match command {
                     PresetsList => "presets",
-                    PluginsList => "plugins",
                     _ => "instances",
                 };
                 let snapshot = self.request(Method::GET, "/snapshot", None, None).await?;
-                if collection == "plugins" {
-                    return Ok(
-                        json!({"builtin_plugins":snapshot["builtin_plugins"],"plugins":snapshot["plugins"],"process_plugins":snapshot["process_plugins"],"execution_enabled":snapshot["process_plugin_execution"]}),
-                    );
-                }
                 return Ok(json!({collection: snapshot[collection]}));
             }
             PresetsPublish { preset } => (
                 Method::POST,
                 "/presets".into(),
                 Some(serde_json::to_value(preset)?),
-                None,
-            ),
-            ProcessPluginsInstall { source_dir } => (
-                Method::POST,
-                "/process-plugins".into(),
-                Some(json!({"source_dir":source_dir})),
-                None,
-            ),
-            ProcessPluginsShow { id, version } => (
-                Method::GET,
-                object("process-plugins", &id, &format!("/{}", segment(&version)?))?,
-                None,
-                None,
-            ),
-            ProcessPluginsAction {
-                id,
-                version,
-                action,
-            } => (
-                Method::POST,
-                object(
-                    "process-plugins",
-                    &id,
-                    &format!("/{}/actions", segment(&version)?),
-                )?,
-                Some(json!({"action":action})),
-                None,
-            ),
-            PluginsInstall { bundle } => (
-                Method::POST,
-                "/plugins".into(),
-                Some(serde_json::to_value(bundle)?),
                 None,
             ),
             FleetsList => (Method::GET, "/agent-fleets".into(), None, None),
@@ -373,6 +349,7 @@ impl PlatformClient {
                 Some(json!({})),
                 None,
             ),
+            EventsTail => (Method::GET, "/events?tail=1".into(), None, None),
             EventsList { after } => (Method::GET, format!("/events?after={after}"), None, None),
         };
         self.request(method, &path, body, key.as_deref()).await

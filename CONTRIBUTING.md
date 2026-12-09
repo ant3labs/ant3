@@ -28,7 +28,6 @@ Offline regression models live in `crates/ant3-worker/tests/support` and are ena
 ```sh
 python3 scripts/render-progress.py --check
 python3 scripts/check-boundaries.py
-node --test scripts/test-*.cjs
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace

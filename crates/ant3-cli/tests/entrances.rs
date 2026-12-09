@@ -642,7 +642,7 @@ async fn board_review_via_cli_and_http_preserves_feedback_and_rejects_unauthenti
     assert_eq!(repeated, reopened);
     let unauthorized = reqwest::Client::new()
         .post(format!(
-            "http://127.0.0.1:{}/api/board/tasks/{task_id}/review",
+            "http://127.0.0.1:{}/api/v1/board/tasks/{task_id}/review",
             f.port
         ))
         .header("Idempotency-Key", "unauthorized")

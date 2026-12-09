@@ -24,7 +24,7 @@ Small agents. Shared work. Emergent outcomes.</p>
 - [Why Ant³](#why-ant)
 - [Swarm mechanisms](#swarm-mechanisms)
 - [Quick start](#quick-start)
-- [The console: watch a colony, not a dashboard](#the-console)
+- [Server diagnostics](#server-diagnostics)
 - [Architecture](#architecture)
 - [Use the runtime independently](#use-the-runtime-independently)
 - [Status \& boundaries](#status--boundaries)
@@ -71,21 +71,11 @@ cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
-Open [localhost:7333](http://127.0.0.1:7333) and sign in with the contents of `.ant3/token`. Then:
+For daily work, use the Mac or iPhone app. The Mac Deliveries tab collects completed work and shared files. Pairing instructions are in the [cross-device guide](docs/remote-access.zh-CN.md).
 
-1. Configure a model provider and publish a Preset in **Presets**.
-2. Publish work + acceptance criteria in **任务板** (Task Board).
-3. Watch the colony take it from there; collect results in **成果库** and handle the few things that need you in **需要你处理**.
+## Server diagnostics
 
-Ant³ speaks **OpenAI-compatible Chat Completions**, **OpenAI Responses**, and **Anthropic Messages**. Configuration, CLI/API/MCP usage, and local process plugins are in the [getting-started guide](docs/getting-started.zh-CN.md).
-
-## The console
-
-The UI is built for a human watching ants, not an operator reading gauges. You see behavior and outcomes in plain language — who took the work, that a result was referenced four times, that quality check passed, how much budget remains. The colony's coordination chemistry (concentrations, thresholds, ledgers, adjudication rules) stays collapsed in a **researcher view** for when you want to study the emergence itself.
-
-- **Observe** — worksite (animated colony), colony roster + one-sentence swarm narrative + spend/convergence, deliveries.
-- **Work** — task board (publish, track, accept), and an inbox aggregating exactly the decisions that need a human.
-- **Settings** — Presets, plugins, researcher view (raw runs/events/instances/mechanism parameters).
+Configure a model or register an ACP executor before publishing. On servers, use `ant3 board` to work with tasks and `ant3 debug` to inspect the colony, pending decisions, execution reports and logs. The debug commands return JSON. See the [getting-started guide](docs/getting-started.zh-CN.md).
 
 ## Architecture
 

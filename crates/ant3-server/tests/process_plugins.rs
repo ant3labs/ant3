@@ -492,88 +492,29 @@ async fn runtime_worker_dispatches_an_external_tool_and_preserves_model_and_tool
 }
 
 #[tokio::test]
-async fn executable_catalog_api_uses_existing_auth_and_exposes_real_enable_disable_state() {
-    use axum::{body::Body, http::Request};
+async fn process_plugin_management_is_internal() {
     use ant3_platform::models::Models;
     use ant3_server::api::{App, router};
+    use axum::{body::Body, http::Request};
     use std::{collections::HashMap, sync::Arc};
     use tokio::sync::Mutex;
     use tower::ServiceExt;
-    let f = Fixture::new();
-    let source = f.package("1", "normal", 2000);
+
+    let fixture = Fixture::new();
+    let token = "a".repeat(64);
     let app = router(App {
-        store: f.store.clone(),
-        plugins: f.host.clone(),
-        token: "a".repeat(64),
+        store: fixture.store.clone(),
+        plugins: fixture.host.clone(),
+        token: token.clone(),
         models: Models::default(),
         cancellations: Arc::new(Mutex::new(HashMap::new())),
     });
-    let request = |path: &str, body: Value, auth: bool| {
-        let mut builder = Request::builder()
-            .uri(path)
-            .method("POST")
-            .header("Host", "127.0.0.1")
-            .header("Content-Type", "application/json");
-        if auth {
-            builder = builder.header("Authorization", format!("Bearer {}", "a".repeat(64)));
-        }
-        builder.body(Body::from(body.to_string())).unwrap()
-    };
-    assert_eq!(
-        app.clone()
-            .oneshot(request(
-                "/api/v1/process-plugins",
-                json!({"source_dir":source}),
-                false
-            ))
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert!(f.store.process_plugins().unwrap().is_empty());
-    assert_eq!(
-        app.clone()
-            .oneshot(request(
-                "/api/v1/process-plugins",
-                json!({"source_dir":source}),
-                true
-            ))
-            .await
-            .unwrap()
-            .status(),
-        200
-    );
-    assert_eq!(
-        app.clone()
-            .oneshot(request(
-                "/api/v1/process-plugins/test.text/1/actions",
-                json!({"action":"disable"}),
-                true
-            ))
-            .await
-            .unwrap()
-            .status(),
-        200
-    );
-    assert_eq!(
-        f.store.process_plugin("test.text", "1").unwrap()["state"],
-        "disabled"
-    );
-    assert_eq!(
-        app.clone()
-            .oneshot(request(
-                "/api/v1/process-plugins/test.text/1/actions",
-                json!({"action":"enable"}),
-                true
-            ))
-            .await
-            .unwrap()
-            .status(),
-        200
-    );
-    assert_eq!(
-        f.store.process_plugin("test.text", "1").unwrap()["state"],
-        "enabled"
-    );
+    let response = app.oneshot(Request::builder()
+        .method("POST")
+        .uri("/api/v1/process-plugins")
+        .header("Host", "127.0.0.1")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 404);
+    assert!(fixture.store.process_plugins().unwrap().is_empty());
 }

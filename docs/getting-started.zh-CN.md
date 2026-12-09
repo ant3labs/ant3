@@ -2,7 +2,7 @@
 
 Ant³ 在本地管理 Preset、实例、任务和工具执行。默认流程从共享任务板发布工作开始：控制面动态选择 Preset 并启动实例，Agent 自行认领、执行或拆分。已有 Agent 池与单实例 Run 继续可用。入口共用同一个 daemon 与持久状态；运行时 crate `ant3` 也可独立使用。
 
-## 启动与登录
+## 启动
 
 在 Linux 上，用最终运行 Ant³ 的普通用户执行随二进制提供的安装入口。
 
@@ -13,7 +13,7 @@ Ant³ 在本地管理 Preset、实例、任务和工具执行。默认流程从�
 
 安装程序检查内置工具需要的 Bash 和 Python 3.9+，在使用 APT 或 DNF 的系统上按需安装缺少的包。随后用临时 SQLite 数据库执行一次内置 Harness 的模型与工具循环，验证通过才安装二进制。自检使用本地固定模型回执，无需模型凭证。可通过 `--bin-dir` 指定二进制安装目录。
 
-启动后打开终端输出的「模型提供商」页面，通过数据目录中的 `token` 登录，填写服务地址、模型 ID 和所需的 API Key。新部署从控制台首页进入时直接显示该页面。要使用机器上已有的智能体，可以[注册 ACP 执行器](acp-executors.zh-CN.md)，再在蚁种配置中选择对应智能体。
+服务器通过环境变量或已有的模型配置目录启动。也可以[注册 ACP 执行器](acp-executors.zh-CN.md)，再在蚁种配置中选择对应智能体。
 
 ```sh
 ant3 doctor --harness
@@ -22,7 +22,7 @@ ant3 doctor --harness --workspace /home/ubuntu
 
 第二条命令在指定目录运行只读的 `pwd`，文件工具仍在临时目录自检。普通任务使用相应蚁种的工具权限。启用内置 Bash 工具的工蚁可以用 `cd -- /home/ubuntu` 在服务账户可访问的目录内操作。
 
-Ant³ 默认使用内置 Harness，可在启动时打印的「模型提供商」页面配置模型，也可通过 ACP 注册并在蚁型预设里指定外部智能体。两种方式都可用时，按预设的优先执行方式选择；仅一种可用时使用该方式。
+Ant³ 默认使用内置 Harness，可在 Mac 的模型设置中配置本机模型，服务器通过环境变量或配置目录加载，也可通过 ACP 注册并在蚁型预设里指定外部智能体。两种方式都可用时，按预设的优先执行方式选择；仅一种可用时使用该方式。
 
 ### 从源码运行
 
@@ -32,11 +32,32 @@ Ant³ 默认使用内置 Harness，可在启动时打印的「模型提供商」
 cargo run --locked -p ant3-cli -- up
 ```
 
-打开 [http://127.0.0.1:7333](http://127.0.0.1:7333)，将 `.ant3/token` 的内容粘贴到登录框。平台 token 用于本地认证，与模型 API Key 分开。Web 使用 HttpOnly / SameSite=Strict 会话 cookie；API 支持 Bearer token。
+命令行从数据目录读取平台 token。直接调用 HTTP API 时使用 Bearer token。模型 API Key 由运行时配置单独加载。
 
 SQLite、token、插件缓存、实例文件和 daemon 独占锁保存在数据目录，默认 `.ant3/`。使用 `--data-dir` 和 `--port` 可调整目录和端口；同一数据目录只能运行一个 daemon。默认监听 loopback。首次启动提供蚁后、工蚁和兵蚁预设，实例和任务按需创建。等待执行配置的任务会在模型或指定的外部智能体可用后重新分派。
 
 Ctrl-C 停止派发新工作，并等待已开始运行协作取消、收尾。重启保留已提交状态和已知回执，排队工作可以继续处理；中断且结果未知的运行不会自动重放或续跑。备份时应包含数据库和工作区文件，不能只复制 SQLite。
+
+## 服务器诊断
+
+`ant3 debug` 读取 daemon 的持久状态并输出 JSON。服务器使用非默认数据目录或端口时，给命令传入与 `ant3 up` 相同的 `--data-dir` 和 `--port`。
+
+```sh
+ant3 debug --data-dir "$HOME/.ant3"
+ant3 debug inbox
+ant3 debug colony
+ant3 debug board TASK_ID
+ant3 debug runs RUN_ID
+ant3 debug events --after 120
+ant3 debug instances INSTANCE_ID
+ant3 debug fleets FLEET_ID
+ant3 debug messages MESSAGE_ID
+ant3 debug workspace INSTANCE_ID --path reports/summary.md --file
+ant3 debug settings
+ant3 debug capabilities
+```
+
+不带子命令时显示当前路由、容量和待处理事项。`inbox` 聚合待验收、质检未定论、预算耗尽、结果未知和执行方式配置问题。`board` 带任务 ID 时返回验收与质检、共识、根任务能量账本和信息素。`colony` 给出成员、蚁种经验、群体池和近期事件。发布、验收与取消仍使用 `ant3 board`，实例和池的管理使用 `ant3 instances` 与 `ant3 fleets`。
 
 ## 配置模型
 
@@ -68,7 +89,7 @@ cargo run --locked -p ant3-cli -- up \
 
 配置在 daemon 启动时固定，切换需重启。模型或端点改变后，有历史会话的旧实例可能拒绝继续运行；创建新实例可隔离供应商 continuation。UI 的“已配置”表示配置已读取，实际调用结果需从 Run 检查。
 
-适配器支持文本、函数工具调用、回传、用量和错误状态。Worker 支持三类协议的流式正文，控制面选型使用完整响应；兼容服务返回 JSON 时保留整轮回执。Responses 保留必要 output items 与 encrypted reasoning continuation。多模态、供应商内置搜索和通用自动重试不在当前适配范围。控制台新增[蚁群群聊](chat.zh-CN.md)入口，用户输入直接发布任务，执行进展与正文持续呈现。
+适配器支持文本、函数工具调用、回传、用量和错误状态。Worker 支持三类协议的流式正文，控制面选型使用完整响应；兼容服务返回 JSON 时保留整轮回执。Responses 保留必要 output items 与 encrypted reasoning continuation。多模态、供应商内置搜索和通用自动重试不在当前适配范围。原生工作坊通过[蚁群群聊协议](chat.zh-CN.md)显示执行进展与正文。
 
 ## 先发布一个任务
 
@@ -127,7 +148,7 @@ cargo run --locked -p ant3-cli -- up \
 
 ## HTTP、CLI 与 MCP
 
-需要认证的 HTTP 请求使用 `Authorization: Bearer <平台 token>`。新任务板入口为 `/api/board`，已有平台资源路径前缀为 `/api/v1`。创建与其他幂等写操作使用 `Idempotency-Key`：同作用域、同键、同内容返回原接纳回执，改内容返回 409。接纳后通过对象 ID 查询状态；超时重试保持原键与原内容。
+需要认证的 HTTP 请求使用 `Authorization: Bearer <平台 token>`。任务板入口为 `/api/v1/board`。创建与其他幂等写操作使用 `Idempotency-Key`：同作用域、同键、同内容返回原接纳回执，改内容返回 409。接纳后通过对象 ID 查询状态；超时重试保持原键与原内容。
 
 CLI 从 `--data-dir` 读取平台 token，只调用 loopback HTTP，不直接写数据库。各命令支持 `--port` 和 `--data-dir`，输出 JSON：
 
@@ -169,7 +190,7 @@ HTTP JSON 请求和 CLI 文件上限为 128 KiB，用户输入上限为 64,000 U
 
 全局最多 256 个非终结实例及预留容量，8 个本地 Worker；每个根任务树最多 64 项任务，活动根任务同样受该上限约束。递归拆分最多 6 层、一次 8 个子任务；这些是规模限制，当前不设团队费用预算账本。
 
-平台采用单 daemon、SQLite 与本地进程，未提供远程 Worker、多租户、任意任务图重写或操作系统沙箱。本地 token 具有整个平台访问权。进程插件以 daemon 所在 OS 用户权限执行，需显式启用 `--allow-process-plugins`；插件版本和能力绑定固定在 Preset，安装新版本不会改写已有实例。
+平台采用单 daemon、SQLite 与本地进程，未提供远程 Worker、多租户、任意任务图重写或操作系统沙箱。本地 token 具有整个平台访问权。进程插件宿主保留作内部实现，公开的插件管理体验待规划。
 
 持久接纳和幂等回执避免重复派发，不保证外部工具效果恰好一次。工具断连、超时或进程中断可能产生未知结果；平台保留证据并停止依赖传播，操作者需先核对实际效果。独立验证核查已有证据，不能自动证明外部事实。
 

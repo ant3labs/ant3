@@ -132,7 +132,7 @@ pub async fn up_with_sharing(
     };
     let port = daemon.port;
     println!(
-        "Ant³ kernel preview: http://127.0.0.1:{port}\nData: {}\nLogin / API token file: {}\nWorker slots: {} · instance quota: {}\nModel Providers for the built-in Harness: http://127.0.0.1:{port}/providers\nTo register external agents, use --acp-executors FILE. Ctrl-C drains active runs.",
+        "Ant³ API: http://127.0.0.1:{port}/api/v1\nData: {}\nAPI token file: {}\nWorker slots: {} · instance quota: {}\nRun ant3 debug --help for diagnostics. Configure model providers with environment variables or register external agents with --acp-executors FILE. Ctrl-C drains active runs.",
         data_dir.display(),
         data_dir.join("token").display(),
         ant3_domain::limits::WORKERS,
