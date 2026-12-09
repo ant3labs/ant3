@@ -22,14 +22,10 @@ pub fn prepare_for_daemon(data_dir: &Path) -> Result<PathBuf> {
 fn prepare(data_dir: &Path, owns_daemon_lock: bool) -> Result<PathBuf> {
     let file = path(data_dir);
     if file.try_exists()? {
+        retire_obsolete_lock(data_dir);
         return Ok(file);
     }
     fs::create_dir_all(data_dir)?;
-    let migration_lock = private_file(&data_dir.join("database.lock"))?;
-    migration_lock.lock()?;
-    if file.try_exists()? {
-        return Ok(file);
-    }
     let legacy = data_dir.join("platform.sqlite");
     if legacy.try_exists()? {
         let _daemon_lock = if owns_daemon_lock {
@@ -40,6 +36,9 @@ fn prepare(data_dir: &Path, owns_daemon_lock: bool) -> Result<PathBuf> {
                 .context("stop the old Ant³ daemon before migrating platform.sqlite")?;
             Some(lock)
         };
+        if file.try_exists()? {
+            return Ok(file);
+        }
         // Leaving WAL mode checkpoints committed pages and requires other connections to be closed.
         let old = connect(&legacy)?;
         let journal: String = old.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
@@ -54,10 +53,21 @@ fn prepare(data_dir: &Path, owns_daemon_lock: bool) -> Result<PathBuf> {
     } else {
         private_file(&file)?;
     }
+    retire_obsolete_lock(data_dir);
     Ok(file)
 }
 
-fn private_file(path: &Path) -> std::io::Result<File> {
+fn retire_obsolete_lock(data_dir: &Path) {
+    let file = data_dir.join("database.lock");
+    if fs::symlink_metadata(&file).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+        && let Ok(legacy) = OpenOptions::new().read(true).write(true).open(&file)
+        && legacy.try_lock().is_ok()
+    {
+        let _ = fs::remove_file(file);
+    }
+}
+
+pub fn private_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -74,12 +84,38 @@ pub(crate) fn connect(file: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-pub(crate) fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
+pub fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
     let mut uri = url::Url::from_file_path(file.canonicalize()?)
         .map_err(|_| anyhow::anyhow!("invalid legacy database path"))?;
     uri.set_query(Some("mode=ro"));
     db.execute("ATTACH DATABASE ?1 AS legacy", [uri.as_str()])?;
     Ok(())
+}
+
+pub fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
+    if !file.try_exists()? {
+        return Ok(());
+    }
+    let old = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    old.busy_timeout(Duration::from_secs(5))?;
+    let mode: String = old.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    ensure!(mode == "delete", "could not checkpoint {}", file.display());
+    old.close().map_err(|(_, error)| error)?;
+    let backups = data_dir.join("Backups");
+    let destination = if backups.is_dir() { &backups } else { data_dir };
+    let name = file
+        .file_name()
+        .context("missing legacy database filename")?;
+    let archive = destination.join(format!(
+        "{}.{}.bak",
+        name.to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    match fs::rename(file, archive) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Copy the named tables from an older component before initializing its schema.

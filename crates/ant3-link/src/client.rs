@@ -4,6 +4,7 @@ use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, val
 use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, StatusCode, redirect::Policy};
+use rusqlite::OptionalExtension as _;
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -33,7 +34,8 @@ struct ConnectionState {
 #[derive(Clone)]
 struct Discovery {
     token: String,
-    cache: PathBuf,
+    database: PathBuf,
+    environment_id: String,
 }
 
 struct ActiveRoute {
@@ -59,8 +61,17 @@ impl Connector {
     }
 
     /// Enable discovery for a paired client. The cache contains routes and a public key.
-    pub fn with_discovery(mut self, token: String, cache: PathBuf) -> Self {
-        self.discovery = Some(Discovery { token, cache });
+    pub fn with_discovery(
+        mut self,
+        token: String,
+        database: PathBuf,
+        environment_id: String,
+    ) -> Self {
+        self.discovery = Some(Discovery {
+            token,
+            database,
+            environment_id,
+        });
         self
     }
 
@@ -323,24 +334,42 @@ fn route_timeout(address: &str, direct_timeout: Duration) -> Duration {
 }
 
 async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<RouteCatalog> {
-    let bytes = tokio::fs::read(&discovery.cache).await.ok()?;
-    let catalog: RouteCatalog = serde_json::from_slice(&bytes).ok()?;
+    let database = discovery.database.clone();
+    let environment_id = discovery.environment_id.clone();
+    let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
+        let db = crate::database::connect(&database)?;
+        Ok(db
+            .query_row(
+                "SELECT route_catalog FROM linked_environments WHERE id=?1",
+                [environment_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    })
+    .await
+    .ok()?
+    .ok()??;
+    let catalog: RouteCatalog = serde_json::from_str(&bytes).ok()?;
     catalog.validate(expected).then_some(catalog)
 }
 
 async fn write_catalog(discovery: &Discovery, catalog: &RouteCatalog) {
-    let Some(dir) = discovery.cache.parent() else {
+    let Ok(json) = serde_json::to_string(catalog) else {
         return;
     };
-    let Ok(bytes) = serde_json::to_vec(catalog) else {
-        return;
-    };
-    let tmp = dir.join(format!(".routes-{}", uuid::Uuid::new_v4()));
-    if tokio::fs::create_dir_all(dir).await.is_ok()
-        && tokio::fs::write(&tmp, bytes).await.is_ok()
-        && tokio::fs::rename(&tmp, &discovery.cache).await.is_ok()
-    {
-        return;
+    let database = discovery.database.clone();
+    let environment_id = discovery.environment_id.clone();
+    let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let db = crate::database::connect(&database)?;
+        db.execute(
+            "UPDATE linked_environments SET route_catalog=?1 WHERE id=?2",
+            rusqlite::params![json, environment_id],
+        )?;
+        Ok(())
+    })
+    .await;
+    if let Ok(Err(error)) = saved {
+        eprintln!("could not save Ant³ route catalog: {error:#}");
     }
-    let _ = tokio::fs::remove_file(tmp).await;
 }

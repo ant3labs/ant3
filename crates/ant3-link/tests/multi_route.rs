@@ -225,10 +225,17 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 
-    let cache = dir.0.join("client-routes.json");
+    let cache = ant3_link::database::path(&dir.0);
+    ant3_link::database::open(&dir.0)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE linked_environments (id TEXT PRIMARY KEY, route_catalog TEXT);
+         INSERT INTO linked_environments(id) VALUES ('client');",
+        )
+        .unwrap();
     let connector = Connector::new(routes.clone(), Some(host.clone()))
         .unwrap()
-        .with_discovery(pair.token.clone(), cache.clone());
+        .with_discovery(pair.token.clone(), cache.clone(), "client".into());
     let endpoint = connector.endpoint().await.unwrap();
     assert_eq!(
         connector.discovered_routes(),
@@ -271,9 +278,11 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     .await
     .unwrap();
     // Recreate the client after loss of the original route to exercise persisted discovery.
-    let connector = Connector::new(routes, Some(host))
-        .unwrap()
-        .with_discovery(pair.token.clone(), cache);
+    let connector = Connector::new(routes, Some(host)).unwrap().with_discovery(
+        pair.token.clone(),
+        cache,
+        "client".into(),
+    );
     let fallback = connector.endpoint().await.unwrap();
     assert_eq!(fallback, alternate);
     let response = client
