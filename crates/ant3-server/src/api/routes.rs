@@ -317,6 +317,11 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/colony/environment/search", get(super::colony_environment::search))
         .route("/api/v1/colony/environment/memory",
             get(super::colony_environment::memory).put(super::colony_environment::save_memory))
+        .route("/api/v1/colony/environment/memory/documents",
+            get(super::colony_environment::memory_documents))
+        .route("/api/v1/colony/environment/memory/documents/{id}",
+            axum::routing::put(super::colony_environment::update_memory_document)
+                .delete(super::colony_environment::delete_memory_document))
         .route("/api/v1/settings/model-provider", post(save_provider))
         .route("/api/v1/settings/model-services", get(model_services).post(save_model_service))
         .route("/api/v1/settings/model-services/discover", post(discover_service_models))

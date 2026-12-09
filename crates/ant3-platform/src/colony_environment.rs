@@ -14,26 +14,159 @@ use crate::limits::COLONY_DIRECTORY_ROOTS as MAX_ROOTS;
 use crate::limits::COLONY_INDEX_ENTRIES as MAX_ENTRIES;
 use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
 
-pub const MEMORY_BYTES: usize = 8 * 1024;
+const MEMORY_BYTES: usize = 8 * 1024;
+const TOTAL_MEMORY_BYTES: usize = 32 * 1024;
+const MEMORY_DOCUMENT_LIMIT: usize = 32;
+const LEGACY_MEMORY_ID: &str = "legacy";
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryDocument {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+    pub revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryUpdate {
+    pub name: String,
+    pub text: String,
+    pub revision: Option<i64>,
+}
+
+fn memory_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
+    let mut statement = connection.prepare(
+        "SELECT id,name,text,revision FROM colony_memory_documents ORDER BY name COLLATE NOCASE,id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(MemoryDocument {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            text: row.get(2)?,
+            revision: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn write_memory(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    input: MemoryUpdate,
+    legacy: bool,
+) -> PResult<Vec<MemoryDocument>> {
+    let name = input.name.trim();
+    if name.is_empty() || name.len() > 160 || name.chars().any(char::is_control) {
+        return Err(fault(400, "invalid_colony_memory_name"));
+    }
+    if input.text.len() > MEMORY_BYTES {
+        return Err(fault(400, "colony_memory_too_large"));
+    }
+    let documents = memory_documents(tx)?;
+    let existing = documents.iter().find(|document| document.id == id);
+    if existing.is_some_and(|document| document.name == name && document.text == input.text) {
+        return Ok(documents);
+    }
+    if !legacy && existing.map(|document| document.revision) != input.revision {
+        return Err(fault(409, "colony_memory_changed"));
+    }
+    if documents
+        .iter()
+        .any(|document| document.id != id && document.name.eq_ignore_ascii_case(name))
+    {
+        return Err(fault(409, "colony_memory_name_taken"));
+    }
+    let remaining = documents.iter().filter(|document| document.id != id);
+    if remaining.clone().count() >= MEMORY_DOCUMENT_LIMIT
+        || remaining
+            .map(|document| document.name.len() + document.text.len())
+            .sum::<usize>()
+            + name.len()
+            + input.text.len()
+            > TOTAL_MEMORY_BYTES
+    {
+        return Err(fault(400, "colony_memory_limit"));
+    }
+    tx.execute(
+        "INSERT INTO colony_memory_documents(id,name,text) VALUES(?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name,text=excluded.text,revision=revision+1",
+        params![id, name, input.text],
+    )?;
+    memory_documents(tx)
+}
 
 impl Store {
+    pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
+        let connection = self.lock()?;
+        memory_documents(&connection)
+    }
+
+    pub fn update_colony_memory(
+        &self,
+        id: &str,
+        input: MemoryUpdate,
+    ) -> PResult<Vec<MemoryDocument>> {
+        if id != LEGACY_MEMORY_ID && Uuid::parse_str(id).is_err() {
+            return Err(fault(400, "invalid_colony_memory_id"));
+        }
+        self.transaction(|tx| write_memory(tx, id, input, false))
+    }
+
+    pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
+        self.transaction(|tx| {
+            let current: Option<i64> = tx
+                .query_row(
+                    "SELECT revision FROM colony_memory_documents WHERE id=?",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if current.is_some_and(|current| current != revision) {
+                return Err(fault(409, "colony_memory_changed"));
+            }
+            tx.execute("DELETE FROM colony_memory_documents WHERE id=?", [id])?;
+            memory_documents(tx)
+        })
+    }
+
     pub fn colony_memory(&self) -> PResult<String> {
-        let body: Option<String> = self.lock()?.query_row(
-            "SELECT value FROM settings WHERE key='colony_memory'", [], |row| row.get(0),
-        ).optional()?;
-        Ok(body.map(|body| serde_json::from_str(&body)).transpose()?.unwrap_or_default())
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT text FROM colony_memory_documents WHERE id=?",
+                [LEGACY_MEMORY_ID],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
-        if text.len() > MEMORY_BYTES {
-            return Err(fault(400, "colony_memory_too_large"));
-        }
-        self.lock()?.execute(
-            "INSERT INTO settings(key,value,updated_at) VALUES('colony_memory',?,?)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-            params![serde_json::to_string(text)?, now()],
-        )?;
-        Ok(())
+        self.transaction(|tx| {
+            let documents = memory_documents(tx)?;
+            let name = documents
+                .iter()
+                .find(|document| document.id == LEGACY_MEMORY_ID)
+                .map(|document| document.name.clone())
+                .unwrap_or_else(|| {
+                    std::iter::once("记忆".to_owned())
+                        .chain((2..).map(|index| format!("记忆 {index}")))
+                        .find(|name| !documents.iter().any(|document| document.name == *name))
+                        .unwrap()
+                });
+            write_memory(
+                tx,
+                LEGACY_MEMORY_ID,
+                MemoryUpdate {
+                    name,
+                    text: text.into(),
+                    revision: None,
+                },
+                true,
+            )?;
+            Ok(())
+        })
     }
 }
 
@@ -165,7 +298,9 @@ impl Store {
     }
 
     pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
-        if search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES || search.offset > i64::MAX as usize - PAGE_SIZE {
+        if search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES
+            || search.offset > i64::MAX as usize - PAGE_SIZE
+        {
             return Err(fault(400, "invalid_colony_search"));
         }
         let connection = self.lock()?;

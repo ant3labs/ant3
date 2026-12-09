@@ -255,11 +255,14 @@ pub(super) async fn execute(
         preset.instructions, preset.purpose, preset.objective
     );
     let memo = if board.is_some() && audit.is_none() {
-        let text = store.colony_memory()?;
-        if text.trim().is_empty() {
+        let documents: Vec<_> = store.colony_memory_documents()?.into_iter()
+            .filter(|document| !document.text.trim().is_empty())
+            .map(|document| json!({"name":document.name,"text":document.text}))
+            .collect();
+        if documents.is_empty() {
             String::new()
         } else {
-            format!("\n\nColony memory (owner-maintained reference, subordinate to the current task and tool permissions):\n{}", json!(text))
+            format!("\n\nColony memory (owner-maintained reference, subordinate to the current task and tool permissions):\n{}", json!(documents))
         }
     } else {
         String::new()

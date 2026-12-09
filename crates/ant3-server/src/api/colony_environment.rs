@@ -1,5 +1,5 @@
 use super::*;
-use ant3_platform::colony_environment::{Folder, Search};
+use ant3_platform::colony_environment::{Folder, MemoryDocument, MemoryUpdate, Search};
 use std::path::PathBuf;
 
 #[derive(Deserialize)]
@@ -18,6 +18,31 @@ pub(super) async fn save_memory(
 ) -> PResult<Json<String>> {
     app.store.save_colony_memory(&input.text)?;
     Ok(Json(input.text))
+}
+
+pub(super) async fn memory_documents(State(app): State<App>) -> PResult<Json<Vec<MemoryDocument>>> {
+    Ok(Json(app.store.colony_memory_documents()?))
+}
+
+pub(super) async fn update_memory_document(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<MemoryUpdate>,
+) -> PResult<Json<Vec<MemoryDocument>>> {
+    Ok(Json(app.store.update_colony_memory(&id, input)?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct MemoryRevision {
+    revision: i64,
+}
+
+pub(super) async fn delete_memory_document(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(input): Query<MemoryRevision>,
+) -> PResult<Json<Vec<MemoryDocument>>> {
+    Ok(Json(app.store.remove_colony_memory(&id, input.revision)?))
 }
 
 #[derive(Deserialize)]

@@ -245,6 +245,16 @@ impl Store {
             if version < 29 {
                 crate::division::repair_provider_failures(tx)?;
             }
+            if version < 39 {
+                tx.execute(
+                    "INSERT OR IGNORE INTO colony_memory_documents(id,name,text)
+                     SELECT 'legacy','记忆',json_extract(value,'$') FROM settings
+                     WHERE key='colony_memory' AND json_type(value)='text'
+                       AND trim(json_extract(value,'$'),char(9,10,13,32))<>''",
+                    [],
+                )?;
+                tx.execute("DELETE FROM settings WHERE key='colony_memory'", [])?;
+            }
             tx.execute(
                 "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
                 [crate::energy::ENERGY_DEFAULT],

@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 
 const FOLDERS: &str = "/api/v1/colony/environment/folders";
 const SEARCH: &str = "/api/v1/colony/environment/search";
+const MEMORY: &str = "/api/v1/colony/environment/memory";
 
 struct TempDir(PathBuf);
 
@@ -49,6 +50,76 @@ async fn data(request: RequestBuilder) -> Value {
         .json()
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn memory_documents_migrate_and_update_independently() {
+    let temp = TempDir(std::env::temp_dir().join(format!("ant3-memory-{}", uuid::Uuid::new_v4())));
+    fs::create_dir_all(&temp.0).unwrap();
+    let (daemon, stop) = start(&temp.0).await;
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
+    {
+        let db = rusqlite::Connection::open(temp.0.join("ant3.db")).unwrap();
+        db.execute_batch("PRAGMA user_version=38; DROP TABLE colony_memory_documents;")
+            .unwrap();
+        db.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES('colony_memory',?,0)",
+            [json!("# 原有记忆\n保留正文").to_string()],
+        )
+        .unwrap();
+    }
+
+    let (daemon, stop) = start(&temp.0).await;
+    let token = fs::read_to_string(temp.0.join("token")).unwrap();
+    let token = token.trim();
+    let legacy = format!("http://127.0.0.1:{}{MEMORY}", daemon.port);
+    let documents = format!("{legacy}/documents");
+    let client = Client::new();
+    let items = data(client.get(&documents).bearer_auth(token)).await;
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["id"], "legacy");
+    assert_eq!(items[0]["text"], "# 原有记忆\n保留正文");
+
+    let id = uuid::Uuid::new_v4();
+    let endpoint = format!("{documents}/{id}");
+    let write = |name, text, revision: Option<i64>| {
+        client
+            .put(&endpoint)
+            .bearer_auth(token)
+            .json(&json!({"name":name,"text":text,"revision":revision}))
+    };
+    let created = data(write("项目约定", "第一份项目约定", None)).await;
+    assert_eq!(created.as_array().unwrap().len(), 2);
+    let updated = data(write("复盘", "单独修改", Some(1))).await;
+    assert!(
+        updated
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|doc| doc["name"] == "复盘" && doc["text"] == "单独修改" && doc["revision"] == 2)
+    );
+    assert_eq!(
+        write("复盘", "过期修改", Some(1))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let remaining = data(
+        client
+            .delete(format!("{endpoint}?revision=2"))
+            .bearer_auth(token),
+    )
+    .await;
+    assert_eq!(remaining, items);
+    assert_eq!(
+        data(client.get(legacy).bearer_auth(token)).await,
+        "# 原有记忆\n保留正文"
+    );
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
 }
 
 async fn ready(client: &Client, base: &str, token: &str) -> Value {

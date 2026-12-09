@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS settings(
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS colony_memory_documents(
+ id TEXT PRIMARY KEY NOT NULL,
+ name TEXT NOT NULL,
+ text TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1
+);
 
 CREATE TABLE IF NOT EXISTS model_services (
     id TEXT PRIMARY KEY,
