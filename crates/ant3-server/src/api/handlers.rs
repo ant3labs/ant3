@@ -434,6 +434,20 @@ pub(super) async fn test_model_service(State(app): State<App>, Json(input): Json
     Ok(Json(json!({"connected":true})))
 }
 
+pub(super) async fn settings_catalog(
+    State(app): State<App>,
+    executors: Option<axum::Extension<AcpExecutors>>,
+) -> PResult<Json<Value>> {
+    let executors = executors.as_deref().cloned().unwrap_or_default();
+    Ok(Json(json!({
+        "presets": app.store.list("presets")?,
+        "models": app.store.configured_models(&app.models).1.describe(),
+        "model_services": app.store.model_services()?,
+        "plugins": app.store.list("plugins")?,
+        "agent_executors": executors.ids().collect::<Vec<_>>(),
+    })))
+}
+
 pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.settings()?))
 }

@@ -78,7 +78,7 @@ impl Gateway {
             .route("/ant3-share/routes", get(route_catalog))
             .route("/ant3-share/route-proof", get(route_proof))
             .route("/ant3-share/pair", post(exchange))
-            .route("/ant3-share/api/{*path}", get(forward).post(forward))
+            .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).delete(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
             .layer(DefaultBodyLimit::max(crate::limits::SHARED_JSON_BYTES))
             .with_state(state);
@@ -365,6 +365,30 @@ fn shared_route(path: &str) -> bool {
         })
 }
 
+fn settings_route(method: &Method, path: &str) -> bool {
+    fn segment(value: &str) -> bool {
+        !matches!(value, "" | "." | "..")
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    }
+
+    let parts: Vec<_> = path.split('/').collect();
+    match (method, parts.as_slice()) {
+        (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings"])
+        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings", "catalog"])
+        | (&Method::POST, ["", "api", "v1", "settings" | "presets"])
+        | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "settings", "model-services"])
+        | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "colony", "environment", "folders"])
+        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "memory", "documents"]) => true,
+        (&Method::POST | &Method::DELETE, ["", "api", "v1", "settings", "model-services", id])
+        | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
+        | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", id, "scan"])
+        | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "colony", "environment", "memory", "documents", id]) => segment(id),
+        (&Method::DELETE, ["", "api", "v1", "presets", name, version])
+        | (&Method::PUT, ["", "api", "v1", "presets", name, version, "configuration"]) => segment(name) && segment(version),
+        _ => false,
+    }
+}
+
 async fn forward(
     State(gateway): State<GatewayState>,
     axum::Extension(stop): axum::Extension<watch::Receiver<bool>>,
@@ -412,7 +436,7 @@ async fn forward(
         }
         _ => false,
     };
-    if !allowed {
+    if !allowed && !settings_route(&method, path) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let url = uri
@@ -430,7 +454,7 @@ async fn forward(
             content_type.clone(),
             reqwest::Body::wrap_stream(body.into_data_stream()),
         ))
-    } else if method == Method::POST {
+    } else if matches!(method, Method::POST | Method::PUT) {
         match to_bytes(body, crate::limits::SHARED_JSON_BYTES).await {
             Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
             Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),

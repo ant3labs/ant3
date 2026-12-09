@@ -85,6 +85,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/settings/model-services/discover", post(discover_service_models))
         .route("/api/v1/settings/model-services/test", post(test_model_service))
         .route("/api/v1/settings/model-services/{id}", delete(delete_model_service).post(default_model_service))
+        .route("/api/v1/settings/catalog", get(settings_catalog))
         .route("/api/v1/settings", get(settings).post(update_settings))
         .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
         .route(
