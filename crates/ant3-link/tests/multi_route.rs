@@ -300,3 +300,35 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     }
     upstream.abort();
 }
+
+#[tokio::test]
+async fn a_failed_bind_does_not_block_other_sharing_addresses() {
+    let dir = DataDir::new();
+    let access = AccessStore::open(&dir.0).unwrap();
+    let addresses = [0, 1].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let [primary, secondary] = addresses
+        .each_ref()
+        .map(|socket| socket.local_addr().unwrap());
+    drop(addresses);
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_address = busy.local_addr().unwrap();
+    let mut gateway =
+        Gateway::start(&[primary], 1, "a".repeat(64), access, &Handle::current()).unwrap();
+    let desired = [primary, busy_address, secondary];
+
+    assert!(gateway.refresh_listeners(&desired).is_err());
+    assert!(!gateway.listens_on(&desired));
+    let client = Client::new();
+    for address in [primary, secondary] {
+        let response = client
+            .get(format!("http://{address}{PREFIX}/identity"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    drop(busy);
+    gateway.refresh_listeners(&desired).unwrap();
+    assert!(gateway.listens_on(&desired));
+}

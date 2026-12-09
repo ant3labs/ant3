@@ -37,7 +37,7 @@ struct Discovery {
 struct ActiveRoute {
     address: String,
     endpoint: String,
-    checked: Instant,
+    checked: Option<Instant>,
 }
 
 impl Connector {
@@ -65,7 +65,9 @@ impl Connector {
     pub async fn endpoint(&self) -> Result<String> {
         let mut current = self.current.lock().await;
         if let Some(active) = current.active.as_ref()
-            && active.checked.elapsed() < Duration::from_secs(4)
+            && active
+                .checked
+                .is_some_and(|checked| checked.elapsed() < Duration::from_secs(30))
         {
             return Ok(active.endpoint.clone());
         }
@@ -80,7 +82,7 @@ impl Connector {
         if let Some(discovery) = &self.discovery
             && current
                 .discovery_checked
-                .is_none_or(|checked| checked.elapsed() >= Duration::from_secs(15))
+                .is_none_or(|checked| checked.elapsed() >= Duration::from_secs(60))
         {
             current.discovery_checked = Some(Instant::now());
             self.refresh_catalog(discovery, &endpoint, &mut current)
@@ -150,6 +152,14 @@ impl Connector {
             .map(|route| route.address.clone())
     }
 
+    pub async fn recheck(&self) {
+        let mut current = self.current.lock().await;
+        if let Some(active) = &mut current.active {
+            active.checked = None;
+        }
+        current.discovery_checked = None;
+    }
+
     pub async fn invalidate(&self, endpoint: &str) {
         let mut current = self.current.lock().await;
         if current
@@ -173,12 +183,20 @@ impl Connector {
                     .iter()
                     .any(|route| &route.endpoint == *address)
             });
-        let candidates = self
+        let mut candidates: Vec<_> = self
             .routes
             .list()
             .iter()
             .map(|route| (&route.endpoint, false))
-            .chain(additional.map(|address| (address, true)));
+            .chain(additional.map(|address| (address, true)))
+            .collect();
+        if let Some(active) = &state.active
+            && let Some(index) = candidates
+                .iter()
+                .position(|(address, _)| **address == active.address)
+        {
+            candidates[..=index].rotate_right(1);
+        }
         for (address, learned) in candidates {
             let endpoint = if address.starts_with("ssh://") {
                 if !state
@@ -213,7 +231,7 @@ impl Connector {
                 return Ok(ActiveRoute {
                     address: address.clone(),
                     endpoint,
-                    checked: Instant::now(),
+                    checked: Some(Instant::now()),
                 });
             }
         }

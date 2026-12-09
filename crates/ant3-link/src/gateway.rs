@@ -95,31 +95,51 @@ impl Gateway {
     }
 
     pub fn rebind(&mut self, addresses: &[SocketAddr]) -> Result<()> {
+        self.rebind_listeners(addresses, false)
+    }
+
+    /// Reconcile addresses discovered from the OS. Keep serving reachable interfaces
+    /// even if a different interface disappeared between discovery and bind.
+    pub fn refresh_listeners(&mut self, addresses: &[SocketAddr]) -> Result<()> {
+        self.rebind_listeners(addresses, true)
+    }
+
+    fn rebind_listeners(&mut self, addresses: &[SocketAddr], allow_partial: bool) -> Result<()> {
         ensure!(
             !addresses.is_empty() && addresses.len() <= 8,
             "provide 1–8 sharing listeners"
         );
-        let additions = {
-            let _runtime = self.runtime.enter();
+        ensure!(
             addresses
                 .iter()
-                .filter(|address| {
-                    !self.listeners.iter().any(|listener| {
-                        listener.address == **address && !listener.task.is_finished()
-                    })
-                })
-                .map(|address| {
-                    ensure!(
-                        crate::routes::private_ip(address.ip()),
-                        "sharing must bind to a loopback or private IP"
-                    );
+                .all(|address| crate::routes::private_ip(address.ip())),
+            "sharing must bind to a loopback or private IP"
+        );
+        let mut failures = Vec::new();
+        let mut additions = Vec::new();
+        {
+            let _runtime = self.runtime.enter();
+            for address in addresses {
+                if self
+                    .listeners
+                    .iter()
+                    .any(|listener| listener.address == *address && !listener.task.is_finished())
+                {
+                    continue;
+                }
+                let bind = || -> Result<tokio::net::TcpListener> {
                     let socket = TcpListener::bind(address)
                         .with_context(|| format!("cannot bind sharing at {address}"))?;
                     socket.set_nonblocking(true)?;
                     Ok(tokio::net::TcpListener::from_std(socket)?)
-                })
-                .collect::<Result<Vec<_>>>()?
-        };
+                };
+                match bind() {
+                    Ok(socket) => additions.push(socket),
+                    Err(error) if allow_partial => failures.push(error.to_string()),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
         self.listeners.retain(|listener| {
             addresses.contains(&listener.address) && !listener.task.is_finished()
         });
@@ -147,6 +167,7 @@ impl Gateway {
             .map(|listener| listener.address)
             .collect();
         self.update_catalog();
+        ensure!(failures.is_empty(), "{}", failures.join("; "));
         Ok(())
     }
 
@@ -194,10 +215,17 @@ impl Gateway {
         &self.addresses
     }
 
+    pub fn listens_on(&self, addresses: &[SocketAddr]) -> bool {
+        self.listeners.len() == addresses.len()
+            && self.listeners.iter().all(|listener| {
+                addresses.contains(&listener.address) && !listener.task.is_finished()
+            })
+    }
+
     pub fn running(&self) -> bool {
         self.listeners
             .iter()
-            .all(|listener| !listener.task.is_finished())
+            .any(|listener| !listener.task.is_finished())
     }
 }
 
@@ -363,15 +391,22 @@ async fn forward(
     }
     let attachments = method == Method::POST && path == "/api/v1/board/tasks/with-attachments";
     let allowed = match method {
-        Method::GET | Method::HEAD => shared_route(path) || path.strip_suffix("/interaction")
-            .is_some_and(|base| base.starts_with("/api/v1/board/tasks/") && shared_route(base)),
-        Method::POST => {
-            attachments || path == "/api/v1/board/tasks"
-                || ["/review", "/cancel", "/interaction"].into_iter().any(|suffix| {
-                    path.strip_suffix(suffix).is_some_and(|base| {
-                        base.starts_with("/api/v1/board/tasks/") && shared_route(base)
-                    })
+        Method::GET | Method::HEAD => {
+            shared_route(path)
+                || path.strip_suffix("/interaction").is_some_and(|base| {
+                    base.starts_with("/api/v1/board/tasks/") && shared_route(base)
                 })
+        }
+        Method::POST => {
+            attachments
+                || path == "/api/v1/board/tasks"
+                || ["/review", "/cancel", "/interaction"]
+                    .into_iter()
+                    .any(|suffix| {
+                        path.strip_suffix(suffix).is_some_and(|base| {
+                            base.starts_with("/api/v1/board/tasks/") && shared_route(base)
+                        })
+                    })
         }
         _ => false,
     };
@@ -383,12 +418,16 @@ async fn forward(
         .and_then(|value| value.as_str().strip_prefix(PREFIX))
         .unwrap_or(path);
     let post_body = if attachments {
-        let Some(content_type) = headers.get(header::CONTENT_TYPE).filter(|value| {
-            value.as_bytes().starts_with(b"multipart/form-data;")
-        }) else {
+        let Some(content_type) = headers
+            .get(header::CONTENT_TYPE)
+            .filter(|value| value.as_bytes().starts_with(b"multipart/form-data;"))
+        else {
             return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
         };
-        Some((content_type.clone(), reqwest::Body::wrap_stream(body.into_data_stream())))
+        Some((
+            content_type.clone(),
+            reqwest::Body::wrap_stream(body.into_data_stream()),
+        ))
     } else if method == Method::POST {
         match to_bytes(body, 128 * 1024).await {
             Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
