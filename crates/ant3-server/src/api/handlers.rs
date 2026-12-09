@@ -446,7 +446,46 @@ pub(super) async fn settings_catalog(
         "plugins": app.store.list("plugins")?,
         "agent_executors": executors.ids().collect::<Vec<_>>(),
         "agents": executors.display(),
+        "agent_connections": agent_connections(&app.store, &executors)?,
     })))
+}
+
+fn agent_connections(
+    store: &ant3_platform::store::Store,
+    executors: &AcpExecutors,
+) -> PResult<std::collections::BTreeMap<String, bool>> {
+    Ok(store.transaction(|tx| {
+        let mut connections = std::collections::BTreeMap::new();
+        // The embedded desktop keeps its last ACP checks in the shared database.
+        let has_preferences = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='desktop_preferences')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if has_preferences {
+            let mut query = tx.prepare(
+                "SELECT check_result.key,
+                        CASE json_extract(check_result.value, '$.status')
+                            WHEN 'Connected' THEN 1
+                            WHEN 'Unavailable' THEN 0
+                            WHEN 'LoginRequired' THEN 0
+                        END
+                 FROM desktop_preferences AS pref, json_each(
+                     CASE WHEN json_valid(pref.value) THEN pref.value ELSE '{}' END
+                 ) AS check_result
+                 WHERE pref.key='acp_provider_checks' AND check_result.type='object'",
+            )?;
+            for row in query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<bool>>(1)?))
+            })? {
+                let (id, status) = row?;
+                if let Some(connected) = status.filter(|_| executors.contains(&id)) {
+                    connections.insert(id, connected);
+                }
+            }
+        }
+        Ok(connections)
+    })?)
 }
 
 pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
