@@ -65,7 +65,8 @@ pub async fn worker_loop_with_work_gate(
     acp: AcpExecutors,
     work_gate: WorkGate,
 ) {
-    let router = match ant3_platform::routing::Router::from_env(&models) {
+    let (revision, active_models) = store.configured_models(&models);
+    let router = match ant3_platform::routing::Router::from_env(&active_models) {
         Ok(router) => router,
         Err(error) => {
             eprintln!("Task routing unavailable: {error}");
@@ -77,7 +78,7 @@ pub async fn worker_loop_with_work_gate(
         models,
         cancellations,
         shutdown,
-        router,
+        (revision, router),
         WorkerServices {
             plugins,
             acp,
@@ -100,7 +101,7 @@ pub async fn worker_loop_with_router(
         models,
         cancellations,
         shutdown,
-        router,
+        (0, router),
         WorkerServices {
             plugins,
             acp: AcpExecutors::default(),
@@ -115,7 +116,7 @@ async fn run_workers(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    router: ant3_platform::routing::Router,
+    (mut revision, router): (u64, ant3_platform::routing::Router),
     WorkerServices {
         plugins,
         acp,
@@ -131,7 +132,6 @@ async fn run_workers(
     let shared_tool = acp.capability();
     let routing = tokio::spawn(async move {
         let mut router = router.with_shared_tool(shared_tool.clone());
-        let mut revision = 0;
         loop {
             let admission = tokio::select! {
                 _ = route_stop.cancelled() => break,

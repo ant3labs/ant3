@@ -184,6 +184,49 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
 }
 
 #[tokio::test]
+async fn worker_uses_saved_router_model_after_reopening_database() {
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!("ant3-router-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let db = dir.join("ant3.db");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let store = Store::open(&db).unwrap();
+    store
+        .save_model_provider(
+            Protocol::OpenaiCompatible,
+            "saved-model".into(),
+            base_url,
+            None,
+        )
+        .unwrap();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    store
+        .publish_board_task(&input("resume routing"), "resume-routing")
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&db).unwrap();
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(ant3_worker::worker_loop(
+        store.clone(),
+        Models::default(),
+        Default::default(),
+        stop.clone(),
+    ));
+    let request = tokio::time::timeout(Duration::from_secs(3), listener.accept()).await;
+    stop.cancel();
+    worker.await.unwrap();
+    let routing = store.board_routing_status().unwrap();
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(routing[0]["model"]["mode"], "model");
+    assert_eq!(routing[0]["model"]["model"]["model"], "saved-model");
+    assert!(request.is_ok_and(|connection| connection.is_ok()));
+}
+
+#[tokio::test]
 async fn classifier_selects_different_presets_but_does_not_claim() {
     let (store, models) = setup();
     let a = store.publish_board_task(&input("write"), "write").unwrap();
