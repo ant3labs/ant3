@@ -1,3 +1,4 @@
+use ant3_platform::{colony_environment::Search, store::Store};
 use ant3_server::{Daemon, Options};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
@@ -155,6 +156,19 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
         )
         .unwrap();
     }
+    for dir in [
+        "nested/node_modules",
+        "nested/target",
+        "nested/vendor",
+        "nested/.cargo/registry",
+        "nested/go/pkg/mod",
+        "nested/.git",
+        "nested/.venv",
+    ] {
+        fs::create_dir_all(project.join(dir)).unwrap();
+        fs::write(project.join(dir).join("dependency-only.txt"), "").unwrap();
+    }
+    fs::write(project.join("nested/vendor-guide.txt"), "").unwrap();
 
     let (daemon, stop) = start(&runtime).await;
     let base = format!("http://127.0.0.1:{}", daemon.port);
@@ -173,7 +187,14 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     assert_eq!(added.as_array().unwrap().len(), 1);
     let id = added[0]["id"].as_str().unwrap();
     let indexed = ready(&client, &base, &token).await;
-    assert_eq!(indexed[0]["entry_count"], 41);
+    assert_eq!(indexed[0]["entry_count"], 46);
+    let excluded = data(
+        client
+            .get(format!("{base}{SEARCH}?query=dependency-only"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(excluded["entries"], json!([]));
     #[cfg(unix)]
     {
         let escaped = data(
@@ -241,6 +262,31 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     stop.send(()).unwrap();
     daemon.wait().await.unwrap();
 
+    {
+        let db = rusqlite::Connection::open(runtime.join("ant3.db")).unwrap();
+        db.execute_batch("PRAGMA user_version=40").unwrap();
+        db.execute(
+            "INSERT INTO colony_environment_entries(folder_id,path,kind) VALUES
+             (?1,'nested/vendor','directory'), (?1,'nested/vendor/dependency-only.txt','file')",
+            [id],
+        )
+        .unwrap();
+    }
+    {
+        let store = Store::open(&runtime.join("ant3.db")).unwrap();
+        let folders = store.colony_folders().unwrap();
+        assert_eq!(folders[0].state, "queued");
+        assert_eq!(folders[0].entry_count, 46);
+        let visible = store
+            .colony_environment_search(&Search {
+                query: "vendor".into(),
+                ..Search::default()
+            })
+            .unwrap();
+        assert_eq!(visible["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(visible["entries"][0]["path"], "nested/vendor-guide.txt");
+    }
+    fs::write(project.join("found-after-upgrade.txt"), "").unwrap();
     let (daemon, stop) = start(&runtime).await;
     let base = format!("http://127.0.0.1:{}", daemon.port);
     let after_restart = data(
@@ -250,6 +296,19 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     )
     .await;
     assert_eq!(before_restart, after_restart);
+    let indexed = ready(&client, &base, &token).await;
+    assert_eq!(indexed[0]["entry_count"], 47);
+    let after_upgrade = data(
+        client
+            .get(format!("{base}{SEARCH}?query=vendor"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(after_upgrade["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        after_upgrade["entries"][0]["path"],
+        "nested/vendor-guide.txt"
+    );
     let removed = data(
         client
             .delete(format!("{base}{FOLDERS}/{id}"))

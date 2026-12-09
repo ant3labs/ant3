@@ -1050,7 +1050,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        40
+        41
     );
     drop(db);
     drop(s);
@@ -1080,7 +1080,7 @@ fn schema_38_backfills_default_model_and_survives_reopen() {
             )?;
             assert_eq!(row, ("first".into(), "[\"first\",\"second\"]".into(), 1));
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 40);
+            assert_eq!(version, 41);
             let violations: i64 = tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
             assert_eq!(violations, 0);
             Ok(())

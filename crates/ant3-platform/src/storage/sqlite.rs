@@ -331,6 +331,9 @@ impl Store {
             if version < 40 {
                 retire_codex_presets(tx)?;
             }
+            if version < 41 {
+                crate::colony_environment::migrate_colony_index_exclusions(tx)?;
+            }
             tx.execute(
                 "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
                 [crate::energy::ENERGY_DEFAULT],

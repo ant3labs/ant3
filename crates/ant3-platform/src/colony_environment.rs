@@ -399,6 +399,89 @@ impl Store {
     }
 }
 
+fn skip_directory(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some(
+            "node_modules"
+                | "bower_components"
+                | ".pnpm-store"
+                | "vendor"
+                | "target"
+                | ".git"
+                | ".hg"
+                | ".svn"
+                | ".venv"
+                | "__pycache__"
+                | ".gradle"
+                | ".build"
+                | "DerivedData"
+                | "Pods"
+                | ".next"
+                | ".nuxt"
+                | ".dart_tool"
+        )
+    ) || [
+        ".cargo/registry",
+        ".cargo/git",
+        ".yarn/cache",
+        ".yarn/unplugged",
+        "go/pkg/mod",
+    ]
+    .iter()
+    .any(|suffix| path.ends_with(suffix))
+}
+
+pub(crate) fn migrate_colony_index_exclusions(tx: &rusqlite::Transaction<'_>) -> PResult<()> {
+    let mut folders =
+        tx.prepare("SELECT id, path FROM colony_environment_folders WHERE indexed_at IS NOT NULL")?;
+    let roots = folders.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut select = tx.prepare(
+        "SELECT path, kind = 'directory' FROM colony_environment_entries WHERE folder_id=?1",
+    )?;
+    let mut delete =
+        tx.prepare("DELETE FROM colony_environment_entries WHERE folder_id=?1 AND path=?2")?;
+    for root in roots {
+        let (folder_id, root) = root?;
+        let root = Path::new(&root);
+        let rows = select.query_map([&folder_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })?;
+        let mut excluded = Vec::new();
+        for row in rows {
+            let (relative, is_directory) = row?;
+            let path = root.join(&relative);
+            let directory = if is_directory {
+                Some(path.as_path())
+            } else {
+                path.parent()
+            };
+            if directory
+                .into_iter()
+                .flat_map(Path::ancestors)
+                .take_while(|path| *path != root)
+                .any(skip_directory)
+            {
+                excluded.push(relative);
+            }
+        }
+        for path in excluded {
+            delete.execute(params![folder_id, path])?;
+        }
+    }
+    // Rescan with the freed entry budget, retaining valid cached paths if a root is offline.
+    tx.execute(
+        "UPDATE colony_environment_folders AS f
+         SET entry_count = (SELECT count(*) FROM colony_environment_entries WHERE folder_id=f.id),
+             generation = generation + 1, state = 'queued', error = NULL
+         WHERE indexed_at IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 fn scan(root: &Path, shutdown: &CancellationToken) -> Result<Scan, &'static str> {
     if !root
         .canonicalize()
@@ -410,7 +493,12 @@ fn scan(root: &Path, shutdown: &CancellationToken) -> Result<Scan, &'static str>
         entries: Vec::new(),
         incomplete: false,
     };
-    for item in WalkDir::new(root).min_depth(1).follow_root_links(false) {
+    let walk = WalkDir::new(root)
+        .min_depth(1)
+        .follow_root_links(false)
+        .into_iter()
+        .filter_entry(|entry| !entry.file_type().is_dir() || !skip_directory(entry.path()));
+    for item in walk {
         if shutdown.is_cancelled() {
             return Err("colony_scan_interrupted");
         }
