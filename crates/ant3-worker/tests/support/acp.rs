@@ -124,7 +124,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
     std::fs::create_dir(&workspace.0).unwrap();
     let config = executors();
     let executor = &config.0["first"];
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let cancel = CancellationToken::new();
@@ -136,7 +136,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
         .await;
     assert!(matches!(outcome, Err(transport::TurnError::Cancelled)));
 
-    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None)
+    let mut session = Session::open(executor, &workspace.0.canonicalize().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let outcome = session
@@ -163,8 +163,10 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     };
 
     let workspace = Workspace::new();
-    let store = Store::memory().unwrap();
+    let mut store = Store::memory().unwrap();
     store.set_workspace_root(&workspace.0).unwrap();
+    let history_path = workspace.0.join("desktop.db");
+    store.set_imported_history_path(history_path.clone());
     store
         .seed_builtin_presets(&Protocol::OpenaiCompatible)
         .unwrap();
@@ -280,7 +282,38 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     ).await.unwrap();
     assert_eq!(from_memory.content["output"], "colony-fixture.txt");
 
+    assert!(crate::colony_memory::History::new(&store, run).is_none());
+    let desktop = Store::open(&history_path).unwrap();
+    desktop.transaction(|tx| {
+        tx.execute_batch(
+            r#"CREATE TABLE agent_imported_sessions (provider_id TEXT, source TEXT, session_id TEXT,
+                 project TEXT, modified_at INTEGER, title TEXT, messages TEXT);
+               INSERT INTO agent_imported_sessions VALUES
+                 ('local', 'codex', 'phone-1', '/work/phone', 1, 'Pair the phone',
+                  '[{"role":"User","text":"继续手机配对"},{"role":"Assistant","text":"Run a device smoke test."}]');
+               CREATE TABLE imported_sessions (source TEXT, session_id TEXT, project TEXT,
+                 modified_at INTEGER, title TEXT, messages TEXT);
+               INSERT INTO imported_sessions VALUES
+                 ('claude', 'tablet-1', '/work/tablet', 2, 'Pair the tablet',
+                  '[{"role":"User","text":"继续平板配对"}]');"#,
+        )?;
+        Ok(())
+    }).unwrap();
+    let history = crate::colony_memory::History::new(&store, run).unwrap();
+    let hits = history.execute(&context(), json!({"query":"配对"}), CancellationToken::new())
+        .await.unwrap().content;
+    assert_eq!(hits["matches"].as_array().unwrap().len(), 2);
+    assert_eq!(hits["matches"][0]["session"]["source"], "claude");
+    assert!(!history.spec().mutates);
+    let from_history = acp.run_selected(
+        store.clone(), workspace.0.join(agent),
+        AgentChoice { executor: "memory".into(), model: None, mcp_servers: vec![] },
+        run, "Resume the pairing task".into(), CancellationToken::new(),
+    ).await.unwrap();
+    assert_eq!(from_history.content["output"], "Run a device smoke test.");
+
     store.finish(run, agent, "completed", report).unwrap();
+    assert!(history.execute(&context(), json!({"query":"配对"}), CancellationToken::new()).await.is_err());
     store.reconcile_board_with_soldier(false).unwrap();
     let board = store.board_snapshot().unwrap();
     assert_eq!(board["tasks"].as_array().unwrap().len(), 1);

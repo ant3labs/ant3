@@ -249,7 +249,7 @@ impl Tool for AcpTool {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let memory = if self
+            let task_run = self
                 .store
                 .board_run(&context.event_id)
                 .ok()
@@ -258,11 +258,14 @@ impl Tool for AcpTool {
                 && self
                     .store
                     .board_audit_job(&context.event_id)
-                    .is_ok_and(|job| job.is_none())
-            {
-                crate::colony_memory::Memory::new(&self.store, &context.event_id)
+                    .is_ok_and(|job| job.is_none());
+            let (memory, history) = if task_run {
+                (
+                    crate::colony_memory::Memory::new(&self.store, &context.event_id),
+                    crate::colony_memory::History::new(&self.store, &context.event_id),
+                )
             } else {
-                None
+                (None, None)
             };
             let settings = self
                 .store
@@ -278,6 +281,7 @@ impl Tool for AcpTool {
                 self.choice.as_ref(),
                 default_model,
                 memory,
+                history,
             );
             let session = tokio::select! {
                 biased;

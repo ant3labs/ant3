@@ -25,6 +25,8 @@ pub struct Options {
     pub model: String,
     pub allow_process_plugins: bool,
     pub acp_executors: Option<PathBuf>,
+    /// An embedded desktop may keep imports in a separate local database.
+    pub imported_history_db: Option<PathBuf>,
 }
 pub struct Daemon {
     pub port: u16,
@@ -165,6 +167,7 @@ pub async fn start(
         model,
         allow_process_plugins,
         acp_executors,
+        imported_history_db,
     } = options;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
@@ -215,6 +218,9 @@ pub async fn start(
     }
     let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
     let mut store = Store::open(&database)?;
+    if let Some(path) = imported_history_db {
+        store.set_imported_history_path(path);
+    }
     if data_dir.join("sharing.sqlite").try_exists()? {
         ant3_link::AccessStore::open(&data_dir)?;
     }

@@ -180,6 +180,7 @@ async fn main() -> ant3_client::ClientResult<()> {
                     model,
                     allow_process_plugins,
                     acp_executors,
+                    imported_history_db: None,
                 },
                 &share_bind,
                 share_relay.as_deref(),

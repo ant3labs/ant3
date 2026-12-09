@@ -16,6 +16,7 @@ pub struct Store(
     ant3_storage::Database,
     Arc<Mutex<(u64, ant3_models::Models)>>,
     Option<Arc<Path>>,
+    Arc<Path>,
 );
 
 #[derive(serde::Deserialize)]
@@ -204,7 +205,7 @@ fn retire_codex_presets(tx: &Transaction<'_>) -> PResult<()> {
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        let store = Self(database, Default::default(), None);
+        let store = Self(database, Default::default(), None, path.into());
         store.board_transaction(|tx| {
             let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
             // The fixed research template was removed; retire its tables on legacy databases.
@@ -354,6 +355,14 @@ impl Store {
 
     pub fn shell_cwd(&self) -> Option<&Path> {
         self.2.as_deref()
+    }
+
+    pub fn set_imported_history_path(&mut self, path: PathBuf) {
+        self.3 = path.into();
+    }
+
+    pub(crate) fn imported_history_path(&self) -> &Path {
+        &self.3
     }
 
     pub fn save_model_provider(&self, protocol: Protocol, model: String, base_url: String, api_key: Option<String>) -> PResult<()> {

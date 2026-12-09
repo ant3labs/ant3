@@ -1,6 +1,6 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
-use crate::colony_memory::{Bridge, Memory};
+use crate::colony_memory::{Bridge, HISTORY_NAME, History, Memory};
 use ant3::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -23,6 +23,7 @@ pub(super) struct Session {
     next_id: u64,
     id: String,
     _memory_bridge: Option<Bridge>,
+    has_history: bool,
 }
 
 pub(super) struct Reply {
@@ -93,6 +94,7 @@ impl Session {
         choice: Option<&ant3_platform::presets::AgentChoice>,
         default_model: Option<&str>,
         memory: Option<Memory>,
+        history: Option<History>,
     ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
         command
@@ -124,6 +126,7 @@ impl Session {
             next_id: 0,
             id: String::new(),
             _memory_bridge: None,
+            has_history: false,
         };
         let initialized = session
             .request(
@@ -152,21 +155,29 @@ impl Session {
         let mut servers = choice
             .map(|choice| choice.mcp_servers.clone())
             .unwrap_or_default();
-        if let Some(memory) = memory {
-            let bridge = Bridge::start(memory)
-                .await
-                .map_err(|_| "colony_memory_bridge_failed")?;
+        let has_history = history.is_some();
+        let has_memory = memory.is_some();
+        if has_memory || has_history {
             let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
-            let server = if supports_http {
-                json!({"type":"http","name":"ant3_colony_environment","url":bridge.url,"headers":[]})
-            } else {
-                bridge
-                    .stdio_server()
-                    .map_err(|_| "colony_memory_bridge_failed")?
+            let setup = async {
+                let bridge = Bridge::start(memory, history).await?;
+                let server = if supports_http {
+                    json!({"type":"http","name":"ant3_colony_environment","url":bridge.url,"headers":[]})
+                } else {
+                    bridge.stdio_server()?
+                };
+                Ok::<_, std::io::Error>((bridge, server))
             };
-            servers.retain(|server| server["name"] != "ant3_colony_environment");
-            servers.push(server);
-            session._memory_bridge = Some(bridge);
+            match setup.await {
+                Ok((bridge, server)) => {
+                    servers.retain(|server| server["name"] != "ant3_colony_environment");
+                    servers.push(server);
+                    session._memory_bridge = Some(bridge);
+                    session.has_history = has_history;
+                }
+                Err(_) if has_memory => return Err("colony_memory_bridge_failed"),
+                Err(_) => {}
+            }
         }
         let created = session
             .request("session/new", json!({"cwd":workspace,"mcpServers":servers}))
@@ -229,6 +240,11 @@ impl Session {
         if cancel.is_cancelled() {
             return Err(TurnError::BeforePrompt("cancelled"));
         }
+        let prompt = if self.has_history {
+            std::borrow::Cow::Owned(format!("{prompt}{}", History::guidance(HISTORY_NAME)))
+        } else {
+            std::borrow::Cow::Borrowed(prompt)
+        };
         let deadline = tokio::time::Instant::now() + timeout;
         let send = self.start(
             "session/prompt",

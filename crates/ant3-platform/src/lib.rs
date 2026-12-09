@@ -3,6 +3,7 @@ pub mod collaboration;
 pub mod colony_environment;
 pub mod control;
 pub mod domain;
+pub mod imported_history;
 pub use ant3_domain::limits;
 pub use ant3_models as models;
 pub use ant3_plugins as plugins;

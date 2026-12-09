@@ -23,6 +23,19 @@ def update(kind, **fields):
     })
 
 
+def mcp_call(name, arguments):
+    request = urllib.request.Request(
+        memory_url,
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": name, "arguments": arguments}}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as reply:
+        result = json.load(reply)["result"]
+    assert not result.get("isError"), result
+    return json.loads(result["content"][0]["text"])
+
+
 for line in sys.stdin:
     message = json.loads(line)
     method = message["method"]
@@ -47,18 +60,19 @@ for line in sys.stdin:
         assert message["params"]["sessionId"] == "fixture"
         prompt = message["params"]["prompt"][0]["text"]
         if memory_url:
-            request = urllib.request.Request(
-                memory_url,
-                data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                 "params": {"name": "colony_environment_search",
-                                            "arguments": {"query": "colony-fixture"}}}).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(request, timeout=5) as reply:
-                result = json.load(reply)["result"]
-            entries = json.loads(result["content"][0]["text"])["entries"]
-            assert entries[0]["path"] == "colony-fixture.txt"
-            update("agent_message_chunk", content={"type": "text", "text": "colony-fixture.txt"})
+            if "Resume the pairing task" in prompt:
+                assert "imported_history_lookup" in prompt
+                matches = mcp_call("imported_history_lookup", {"project": "phone", "query": "配对"})["matches"]
+                assert len(matches) == 1 and matches[0]["session"]["source"] == "codex"
+                hit = matches[0]
+                nearby = mcp_call("imported_history_lookup", {
+                    "session": hit["session"], "message_index": hit["message_index"],
+                })
+                result = nearby["messages"][-1]["text"]
+            else:
+                entries = mcp_call("colony_environment_search", {"query": "colony-fixture"})["entries"]
+                result = entries[0]["path"]
+            update("agent_message_chunk", content={"type": "text", "text": result})
             response(message["id"], stopReason="end_turn")
             continue
         if prompt == "disconnect":
