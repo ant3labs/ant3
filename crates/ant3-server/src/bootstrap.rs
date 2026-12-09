@@ -81,9 +81,7 @@ pub async fn up_with_sharing(
     }
     let data_dir = options.data_dir.clone();
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let local_codex_fallback =
-        std::env::var("ANT3_LOCAL_CODEX_FALLBACK").as_deref() == Ok("1");
-    let daemon = start_with_codex_fallback(options, local_codex_fallback, async {
+    let daemon = start(options, async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = stopping => {}
@@ -158,14 +156,6 @@ pub async fn up_with_sharing(
 /// Use port 0 to let the OS assign a free port.
 pub async fn start(
     options: Options,
-    stop: impl Future<Output = ()> + Send + 'static,
-) -> crate::ServerResult<Daemon> {
-    start_with_codex_fallback(options, true, stop).await
-}
-
-async fn start_with_codex_fallback(
-    options: Options,
-    local_codex_fallback: bool,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> crate::ServerResult<Daemon> {
     let Options {
@@ -245,9 +235,6 @@ async fn start_with_codex_fallback(
     let mut models = Models::from_env();
     if let Some(root) = codex_config_dir {
         models.load_codex_responses(&root, &model)?;
-    }
-    if local_codex_fallback && !runtime::test_model_enabled() {
-        models.local_codex = runtime::find_local_codex().await;
     }
     let (_, configured_models) = store.configured_models(&models);
     let protocol = if configured_models.responses.is_some() {

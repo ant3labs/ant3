@@ -208,7 +208,21 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
         .unwrap();
 
     let acp = executors();
-    let models = Models::default();
+    let unconfigured = Models::default();
+    let router = Router::from_env(&unconfigured)
+        .unwrap()
+        .with_shared_tool(acp.capability());
+    assert!(router.catalog(&store, &unconfigured, false).unwrap().is_empty());
+
+    let mut models = Models::default();
+    models
+        .set_provider(ant3_models::Provider::new(
+            Protocol::OpenaiCompatible,
+            "harness-model".into(),
+            "http://127.0.0.1:1/v1".into(),
+            String::new(),
+        ).unwrap())
+        .unwrap();
     let router = Router::from_env(&models)
         .unwrap()
         .with_shared_tool(acp.capability());
@@ -219,12 +233,25 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
     let work = store.claim().unwrap().unwrap();
     let run = work["id"].as_str().unwrap();
     let agent = work["instance_id"].as_str().unwrap();
+    let plugins = ant3_platform::plugins::ProcessHost::disabled(store.clone());
+    let error = crate::runner::execute(
+        &store,
+        &unconfigured,
+        &work,
+        CancellationToken::new(),
+        &plugins,
+        &acp,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.1, "model_not_configured");
+
     let report = crate::runner::execute(
         &store,
         &models,
         &work,
         CancellationToken::new(),
-        &ant3_platform::plugins::ProcessHost::disabled(store.clone()),
+        &plugins,
         &acp,
     )
     .await

@@ -2,7 +2,7 @@ use super::status::capabilities;
 use super::*;
 use sha2::{Digest, Sha256};
 pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
-    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":ant3_platform::organization::packages(),"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":[],"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
         "task_title": limits::TASK_TITLE_BYTES,
@@ -31,12 +31,13 @@ pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
     value["model_services"] = json!(app.store.model_services()?);
     value["saved_providers"] = json!(app.store.saved_providers()?);
     value["board"] = board_value(&app)?;
-    value["local_codex"] = json!(value["board"]["router"]["mode"] == "local-codex");
     Ok(Json(value))
 }
 pub(super) fn board_value(app: &App) -> PResult<Value> {
     let mut board = app.store.board_snapshot()?;
-    board["router"] = match ant3_platform::routing::Router::from_env(&app.store.configured_models(&app.models).1) {
+    let (_, models) = app.store.configured_models(&app.models);
+    board["model_configured"] = json!(models.default_provider().is_some());
+    board["router"] = match ant3_platform::routing::Router::from_env(&models) {
         Ok(router) => router.describe(),
         Err(error) => json!({"mode":"unavailable","error":error.1}),
     };
@@ -290,7 +291,7 @@ pub(super) async fn publish(
 ) -> PResult<Json<Value>> {
     let (_, models) = app.store.configured_models(&app.models);
     Ok(Json(app.store.publish_checked(preset, |protocol| {
-        if *protocol != Protocol::CodexCli && (*protocol != Protocol::Demo || !ant3_worker::test_model_enabled()) {
+        if *protocol != Protocol::Demo || !ant3_worker::test_model_enabled() {
             models.get(protocol)?;
         }
         Ok(())
@@ -441,7 +442,7 @@ pub(super) async fn model_services(State(app): State<App>) -> PResult<Json<Value
     let models = app.store.configured_models(&app.models).1;
     Ok(Json(json!({
         "model_services": app.store.model_services()?,
-        "local_codex": models.default_provider().is_none() && models.local_codex.is_some(),
+        "model_configured": models.default_provider().is_some(),
     })))
 }
 

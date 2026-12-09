@@ -766,7 +766,7 @@ impl Store {
             let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
             if active>=crate::limits::WORKERS {return Err(fault(409,"board_worker_capacity"));}
             if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}
-            let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
+            let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
             let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?,&serde_json::Map::new())?;
             let fleet=id("fleet");let agent=id("agent");let run=id("run");
             tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;

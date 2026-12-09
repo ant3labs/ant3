@@ -37,7 +37,7 @@ struct Draft {
 
 /// Read legacy single bindings and current ordered multi-bindings uniformly.
 pub fn bindings(snapshot: &Value) -> Vec<Value> {
-    let mut plugins: Vec<Value> = snapshot
+    snapshot
         .get("plugin_snapshots")
         .and_then(Value::as_array)
         .cloned()
@@ -50,12 +50,28 @@ pub fn bindings(snapshot: &Value) -> Vec<Value> {
         })
         .into_iter()
         .filter(|p| !(p["kind"] == "organization" && matches!(p["id"].as_str(), Some("text" | "web.fetch" | "web.search"))))
-        .collect();
-    if (snapshot["codex_cli"] == true || snapshot["protocol"] == "codex-cli") && !plugins.iter().any(|p| p["id"] == "external.codex") {
-        plugins.push(crate::organization::codex_package());
-    }
-    plugins
+        .collect()
 }
+
+pub(crate) fn is_retired(snapshot: &Value) -> bool {
+    (snapshot["name"].as_str(), snapshot["version"].as_str())
+        == (Some(AntKind::LEGACY_DEFAULT.0), Some(AntKind::LEGACY_DEFAULT.1))
+        || snapshot["protocol"] == "codex-cli"
+        || snapshot["codex_cli"] == true
+        || snapshot["plugin"]["id"] == "external.codex"
+        || bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex")
+        || snapshot["configuration"]["plugins"]
+            .as_array()
+            .is_some_and(|plugins| plugins.iter().any(|plugin| plugin["id"] == "external.codex"))
+}
+
+fn ensure_active(snapshot: &Value) -> PResult<()> {
+    if is_retired(snapshot) {
+        return Err(fault(410, "preset_retired"));
+    }
+    Ok(())
+}
+
 fn core(snapshot: &Value) -> PResult<Preset> {
     let mut value = snapshot.clone();
     value
@@ -76,6 +92,9 @@ fn core(snapshot: &Value) -> PResult<Preset> {
     Ok(serde_json::from_value(value)?)
 }
 fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
+    if reference.id == "external.codex" {
+        return Err(fault(410, "preset_retired"));
+    }
     if let Some(package) = crate::organization::package(&reference.id) {
         return if package["version"] == reference.version {
             Ok(package)
@@ -203,6 +222,7 @@ fn parameter_contract(snapshot: &Value) -> PResult<()> {
 
 /// Resolve parameters once before fleet admission. Replacements are literal and never re-expanded.
 pub fn instantiate(mut snapshot: Value, supplied: &Map<String, Value>) -> PResult<Value> {
+    ensure_active(&snapshot)?;
     let mut parameters = snapshot
         .get("parameter_defaults")
         .and_then(Value::as_object)
@@ -347,8 +367,10 @@ impl Store {
         if !valid_name(&draft.name) || !valid_name(&draft.version) {
             return Err(fault(400, "invalid_preset"));
         }
+        ensure_active(&input)?;
         self.transaction(|tx| {
-            if let Some(body)=tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![draft.name,draft.version],|r|r.get::<_,String>(0)).optional()? {
+            if let Some((body, retired))=tx.query_row("SELECT body, retired FROM presets WHERE name=? AND version=?",params![draft.name,draft.version],|r|Ok((r.get::<_,String>(0)?, r.get::<_,bool>(1)?))).optional()? {
+                if retired { return Err(fault(410, "preset_retired")); }
                 let stored:Value=serde_json::from_str(&body)?;
                 let legacy=serde_json::to_value(core(&stored)?)?;
                 if stored.get("publication").unwrap_or(&legacy)!=&input {return Err(fault(409,"preset_version_immutable"));}
@@ -356,7 +378,7 @@ impl Store {
             }
             let mut snapshot=if let Some(parent)=&draft.extends {
                 if !valid_name(&parent.name)||!valid_name(&parent.version)||(parent.name==draft.name&&parent.version==draft.version) {return Err(fault(400,"invalid_preset_parent"));}
-                let body:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![parent.name,parent.version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"parent_preset_not_found"))?;
+                let body:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![parent.name,parent.version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"parent_preset_not_found"))?;
                 serde_json::from_str(&body)?
             } else {json!({"plugin":null})};
             let mut lineage=snapshot.get("lineage").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -380,8 +402,6 @@ impl Store {
             let references:Vec<PluginRef>=if let Some(plugins)=draft.plugins {plugins} else if replacing {draft.plugin.into_iter().collect()} else {
                 bindings(&snapshot).into_iter().map(|p|serde_json::from_value(json!({"id":p["id"],"version":p["version"]}))).collect::<Result<_,_>>()?
             };
-            if snapshot["protocol"]=="codex-cli" { return Err(fault(400,"select_model_protocol_for_codex_extension")); }
-            snapshot.as_object_mut().unwrap().remove("codex_cli");
             if references.len()>crate::limits::PRESET_PLUGIN_COUNT {return Err(fault(400,"too_many_plugin_bindings"));}
             let mut ids=BTreeSet::new();let mut locks=Vec::new();let mut tool_names=BTreeSet::new();let mut instruction_bytes=0;
             for reference in &references {
@@ -419,5 +439,6 @@ impl Store {
 }
 
 pub fn runtime_preset(snapshot: &Value) -> PResult<Preset> {
+    ensure_active(snapshot)?;
     core(snapshot)
 }

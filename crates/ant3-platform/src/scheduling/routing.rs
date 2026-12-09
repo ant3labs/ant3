@@ -18,7 +18,6 @@ mod fixtures;
 pub struct Router {
     model: Option<Arc<dyn Model>>,
     shared_tool: Option<ToolSpec>,
-    local_codex: bool,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +52,6 @@ impl Router {
                     .map_err(|_| fault(400, "invalid_router_confidence"))?;
                 return Ok(Self {
                     shared_tool: None,
-                    local_codex: false,
                     model: Some(Arc::new(crate::decision::DecisionProvider::new(
                         base, model, key, confidence,
                     )?)),
@@ -71,7 +69,6 @@ impl Router {
             let key = std::env::var("ANT3_ROUTER_API_KEY").unwrap_or_default();
             return Ok(Self {
                 shared_tool: None,
-                local_codex: false,
                 model: Some(Arc::new(Provider::new(protocol, model, base, key)?)),
             });
         }
@@ -80,14 +77,11 @@ impl Router {
             .map(|model| model as Arc<dyn Model>);
         Ok(Self {
             shared_tool: None,
-            local_codex: model.is_none() && models.local_codex.is_some(),
             model,
         })
     }
     pub fn describe(&self) -> Value {
-        let mode = if self.local_codex {
-            "local-codex"
-        } else if self.model.is_some() {
+        let mode = if self.model.is_some() {
             "model"
         } else {
             "unconfigured"
@@ -98,7 +92,6 @@ impl Router {
         Self {
             model: Some(model),
             shared_tool: None,
-            local_codex: false,
         }
     }
     #[cfg(feature = "test-support")]
@@ -106,7 +99,6 @@ impl Router {
         Self {
             model: None,
             shared_tool: None,
-            local_codex: false,
         }
     }
 
@@ -130,7 +122,7 @@ impl Router {
             let preset = crate::presets::runtime_preset(&snapshot)?;
             let identity = (preset.name.as_str(), preset.version.as_str());
             let kind = AntKind::from_preset(identity.0, identity.1);
-            if kind == Some(AntKind::Soldier) || identity == AntKind::LEGACY_DEFAULT {
+            if kind == Some(AntKind::Soldier) {
                 continue;
             }
             let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
@@ -140,14 +132,12 @@ impl Router {
                     .and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
                     .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
             });
-            let local =
-                self.local_codex && kind == Some(AntKind::Worker) && configuration.model.is_none();
             let demo = preset.protocol == Protocol::Demo
                 && cfg!(feature = "test-support")
                 && self.model.is_none();
             let has_model = configuration.model_provider(store, models, &preset).is_ok();
-            if (configuration.agent_only && !agent)
-                || (!configuration.agent_only && !(has_model || local || demo))
+            if (configuration.agent_only && !(agent && models.default_provider().is_some()))
+                || (!configuration.agent_only && !(has_model || demo))
             {
                 continue;
             }
@@ -185,9 +175,6 @@ impl Router {
                     !queen || tool["name"].as_str().is_some_and(AntKind::queen_tool)
                 }),
             );
-            if local {
-                capabilities.push(json!({"name":"external.codex","description":"Execute the claimed task using signed-in local Codex."}));
-            }
             if store.workspace_root().is_ok() {
                 if let Some(tool) = &self.shared_tool
                     && (agent || (snapshot.get("configuration").is_none() && !queen))
@@ -217,8 +204,6 @@ impl Router {
             }
             if !queen {
                 for package in crate::organization::system_packages()
-                    .iter()
-                    .chain(bindings.iter().filter(|p| p["kind"] == "builtin"))
                 {
                     for tool in package["tools"].as_array().into_iter().flatten() {
                         capabilities
@@ -251,30 +236,19 @@ impl Router {
         cancel: CancellationToken,
     ) -> PResult<Selection> {
         if catalog.is_empty() {
-            if !cfg!(feature = "test-support") && !self.local_codex && self.model.is_none() {
+            if !cfg!(feature = "test-support") && self.model.is_none() {
                 return Err(fault(400, "model_not_configured"));
             }
             return Err(fault(409, "board_no_eligible_preset"));
         }
         let ordinary = catalog.iter().find(|entry| entry["ant_kind"] == "worker");
         let direct = task["collaboration"] == false;
-        let fallback =
-            self.model.is_none() && (self.local_codex || !cfg!(feature = "test-support"));
-        if direct || fallback {
-            if fallback && !task["verification"].is_null() && self.local_codex {
-                return Err(fault(409, "board_no_suitable_preset"));
-            }
-            let entry = ordinary
-                .or_else(|| (!direct).then(|| catalog.first()).flatten())
-                .ok_or_else(|| fault(409, "board_no_eligible_preset"))?;
+        if direct {
+            let entry = ordinary.ok_or_else(|| fault(409, "board_no_eligible_preset"))?;
             return Ok(Selection {
                 preset_name: entry["preset_name"].as_str().unwrap().into(),
                 preset_version: entry["preset_version"].as_str().unwrap().into(),
-                reason: if direct {
-                    "Single-ant task".into()
-                } else {
-                    "Available executor".into()
-                },
+                reason: "Single-ant task".into(),
                 evidence: Value::Null,
             });
         }

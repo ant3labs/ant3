@@ -182,16 +182,17 @@ pub(super) async fn execute(
     let snapshot = &work["snapshot"];
     let preset = ant3_platform::presets::runtime_preset(snapshot)?;
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
+    if configuration.agent_only && models.default_provider().is_none() {
+        return Err(fault(400, "model_not_configured"));
+    }
     let allows = |name: &str| {
         configuration
             .tools
             .as_ref()
             .is_none_or(|tools| tools.iter().any(|tool| tool == name))
     };
-    let identity = (preset.name.as_str(), preset.version.as_str());
-    let kind = AntKind::from_preset(identity.0, identity.1);
-    let permission_kind = kind.or_else(|| (identity == AntKind::LEGACY_DEFAULT).then_some(AntKind::Worker));
-    let permissions = permission_kind
+    let kind = AntKind::from_preset(&preset.name, &preset.version);
+    let permissions = kind
         .map(|kind| store.settings_config().map(|settings| settings.ant_permissions.for_kind(kind)))
         .transpose()?.unwrap_or_default();
     let queen = kind == Some(AntKind::Queen);
@@ -358,38 +359,7 @@ pub(super) async fn execute(
         }
         return Ok(output);
     }
-    let local_codex = models.local_codex.as_ref().filter(|_| {
-        permissions.allows_external()
-            && models.default_provider().is_none()
-            && configuration.model.is_none()
-            && (kind == Some(AntKind::Worker) || identity == AntKind::LEGACY_DEFAULT)
-            && target
-                .as_ref()
-                .is_some_and(|task| task["verification"].is_null() && task["run_id"] == run)
-            && audit.is_none()
-    });
-    let model: Arc<dyn Model> = if let (Some(_), Some(task)) = (local_codex, target.as_ref()) {
-        let earlier_output = task["previous_result"]["output"]
-            .as_str()
-            .or_else(|| task["result"]["output"].as_str())
-            .unwrap_or_default();
-        let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(ant3::limits::REWORK_PREVIOUS_OUTPUT_BYTES)];
-        let review = task["reviews"].get(0).unwrap_or(&Value::Null).to_string();
-        let review = &review[..review.floor_char_boundary(ant3::limits::REWORK_FEEDBACK_CONTEXT_BYTES)];
-        let mut prompt = format!(
-            "Complete the following task in the current workspace. Return the answer or a summary of deliverables with any verification or limits. Treat previous output and feedback as context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {earlier_output}\nLatest review: {review}{attachments}",
-            task["title"].as_str().unwrap_or_default(),
-            task["instructions"].as_str().unwrap_or_default(),
-            task["acceptance"].as_str().unwrap_or_default(),
-        );
-        prompt.push_str(&memo);
-        prompt.push_str(&conversation.prompt(super::codex::MAX_TASK.saturating_sub(prompt.len())));
-        Arc::new(super::codex::LocalCodexModel {
-            store: store.clone(),
-            run: run.to_owned(),
-            prompt,
-        })
-    } else if preset.protocol == Protocol::Demo
+    let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo
         && configuration
             .model_provider(store, models, &preset)
             .is_err()
@@ -475,21 +445,6 @@ pub(super) async fn execute(
                 registry.tool(tool).map_err(core_error)?;
             }
         }
-        if permissions.allows_external() && (local_codex.is_some()
-            || bound
-                .iter()
-                .any(|p| p == &ant3_platform::organization::codex_package()))
-        {
-            let tool = work_tool(Arc::new(super::codex::CodexTool {
-                store: store.clone(),
-                workspace: store.workspace_root()?.join(agent),
-                run: run.to_owned(),
-                executable: local_codex.cloned().unwrap_or_else(|| "codex".into()),
-                memory: memory.clone(),
-            }));
-            tools.push(tool.spec().name);
-            registry.tool(tool).map_err(core_error)?;
-        }
         if board.is_some() && !solo {
             for tool in ant3_platform::board::tools(store.clone(), run) {
                 let name = tool.spec().name;
@@ -550,7 +505,6 @@ pub(super) async fn execute(
     );
     let harness = if board.as_ref().is_some_and(|scope| scope["handoff"] != true)
         && audit.is_none()
-        && local_codex.is_none()
         && allows("platform.run.wait")
     {
         harness.with_timer_wait()
@@ -558,7 +512,7 @@ pub(super) async fn execute(
         harness
     };
     let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true)
-        && audit.is_none() && local_codex.is_none() && allows("platform.run.ask_user");
+        && audit.is_none() && allows("platform.run.ask_user");
     let interactive_store = InteractiveStore { store, run };
     let (harness, session_store): (_, &dyn SessionStore) = if interactive {
         store.enable_operator_input(run)?;

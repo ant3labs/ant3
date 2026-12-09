@@ -168,7 +168,10 @@ function progressPage() {
 }
 let providerProtocol;
 function needsProviderSetup() {
-  return Array.isArray(data.models) && !data.models.some(model=>model.configured);
+  return data.board?.model_configured === false;
+}
+function modelProviderPrompt() {
+  return '<div class="callout" role="status">任务执行需要模型服务。<a href="/providers">配置模型提供商</a></div>';
 }
 function render() {
   if (!data || composing) return;
@@ -181,7 +184,7 @@ function render() {
   if(p==='chat'){chatRender();renderedPage=p;renderedMarkup='';return;}
   let html='';
   if(p==='board') html=`<div class="board-page">${boardPage()}</div>`;
-  if(p==='studio') html=studioPage();
+  if(p==='studio') html=(needsProviderSetup()?modelProviderPrompt():'')+studioPage();
   if(p==='colony') html=colonyPage();
   if(p==='deliveries') html=deliveriesPage();
   if(p==='inbox') html=inboxPage();
@@ -240,7 +243,7 @@ async function readState() {
     const firstLoad=data===null;
     data=await api('/api/v1/snapshot'); authenticated=true;
     if (firstLoad && routeParts().length===0 && needsProviderSetup()
-        && !data.local_codex && !data.board?.tasks?.length && !data.runs?.length) {
+        && !data.board?.tasks?.length && !data.runs?.length) {
       navigate('/providers',{replace:true});
     }
     if(boardId())await boardReadDetail();

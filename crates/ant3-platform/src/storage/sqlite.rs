@@ -132,6 +132,75 @@ fn migrate_inline_state(tx: &Transaction<'_>) -> PResult<()> {
     Ok(())
 }
 
+fn retire_codex_presets(tx: &Transaction<'_>) -> PResult<()> {
+    let has_retired: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('presets') WHERE name='retired')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_retired {
+        tx.execute_batch("ALTER TABLE presets ADD COLUMN retired INTEGER NOT NULL DEFAULT 0;")?;
+    }
+
+    let definitions = {
+        let mut statement = tx.prepare(
+            "SELECT p.name, p.version, p.body, s.value FROM presets p
+             LEFT JOIN settings s ON s.key='preset-configuration:' || p.name || '@' || p.version
+             WHERE p.retired=0",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (name, version, body, configuration) in definitions {
+        let mut definition: Value = serde_json::from_str(&body)?;
+        if let Some(configuration) = configuration {
+            let mut configuration: Value = serde_json::from_str(&configuration)?;
+            // Current built-in roles remain available with their other settings.
+            if AntKind::from_preset(&name, &version).is_some()
+                && let Some(plugins) = configuration["plugins"].as_array_mut()
+            {
+                let before = plugins.len();
+                plugins.retain(|plugin| plugin["id"] != "external.codex");
+                if before != plugins.len() {
+                    tx.execute(
+                        "UPDATE settings SET value=?,updated_at=? WHERE key=?",
+                        params![configuration.to_string(), now(), format!("preset-configuration:{name}@{version}")],
+                    )?;
+                }
+            }
+            definition["configuration"] = configuration;
+        }
+        if crate::presets::is_retired(&definition) {
+            tx.execute(
+                "UPDATE presets SET retired=1 WHERE name=? AND version=?",
+                params![name, version],
+            )?;
+        }
+    }
+
+    // Instances retain foreign keys to their original templates. Drain the fleet
+    // through the normal lifecycle and keep the stored definitions for history.
+    tx.execute_batch(
+        "UPDATE fleet_slots SET enabled=0 WHERE fleet_id IN (
+            SELECT f.id FROM fleets f JOIN presets p
+              ON p.name=f.preset_name AND p.version=f.preset_version
+            WHERE p.retired=1 AND f.state IN ('provisioning','active'));
+         UPDATE fleets SET state='draining', desired_count=0, revision=revision+1
+         WHERE state IN ('provisioning','active') AND EXISTS (
+            SELECT 1 FROM presets p
+            WHERE p.name=fleets.preset_name AND p.version=fleets.preset_version AND p.retired=1);",
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
@@ -258,6 +327,9 @@ impl Store {
                     [],
                 )?;
                 tx.execute("DELETE FROM settings WHERE key='colony_memory'", [])?;
+            }
+            if version < 40 {
+                retire_codex_presets(tx)?;
             }
             tx.execute(
                 "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
@@ -422,7 +494,6 @@ impl Store {
         let overrides = &cache.1;
         (cache.0, ant3_models::Models {
             preferred: overrides.preferred.clone(),
-            local_codex: defaults.local_codex.clone(),
             compatible: overrides.compatible.clone().or_else(||defaults.compatible.clone()),
             responses: overrides.responses.clone().or_else(||defaults.responses.clone()),
             anthropic: overrides.anthropic.clone().or_else(||defaults.anthropic.clone()),
@@ -521,7 +592,7 @@ impl Store {
             crate::lifecycle::reconcile(tx)?;
             let current = crate::fleets::quota_used(tx)?;
             if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
-            let template: String = tx.query_row("SELECT body FROM presets WHERE name=? AND version=?",params![input.preset_name,input.preset_version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
+            let template: String = tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![input.preset_name,input.preset_version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
             let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
             let fleet = id("fleet");
             let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
@@ -800,7 +871,7 @@ impl Store {
         let connection = self.lock()?;
         let sql = match table {
             "presets" => {
-                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets ORDER BY CASE WHEN (name='default-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT ?"
+                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets WHERE retired=0 ORDER BY CASE WHEN (name='default-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT ?"
             }
             "plugins" => {
                 "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT ?"

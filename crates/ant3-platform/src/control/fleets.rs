@@ -98,6 +98,14 @@ impl Store {
             let command=format!("fleet-action:{fleet}:{key}");let fingerprint=serde_json::to_string(action)?;
             if let Some(value)=replay(tx,&command,&fingerprint)? {return Ok(value);}
             let (state,revision):(String,i64)=tx.query_row("SELECT state,revision FROM fleets WHERE id=?",[fleet],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"fleet_not_found"))?;
+            if action.action == "scale" && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fleets f JOIN presets p
+                    ON p.name=f.preset_name AND p.version=f.preset_version WHERE f.id=? AND p.retired=1)",
+                [fleet],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(fault(410, "preset_retired"));
+            }
             if revision!=action.expected_revision {return Err(fault(409,"fleet_revision_conflict"));}
             if ["draining","terminated"].contains(&state.as_str()) {return Err(fault(409,"fleet_terminal"));}
             let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE operation_fleet_id=? AND operation_state IN ('pending','running'))",[fleet],|r|r.get(0))?;
@@ -337,7 +345,7 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     }
     let template: String = tx
         .query_row(
-            "SELECT body FROM presets WHERE name=? AND version=?",
+            "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
             params![plan.preset_name, plan.preset_version],
             |r| r.get(0),
         )

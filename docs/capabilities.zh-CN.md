@@ -30,7 +30,7 @@
 | 持久队列与取消 | 已实现 | 原生测试 + Web 联调 | 持久 Run 队列提供 8 个本地并发槽、单实例串行、幂等提交与协作取消。 |
 | SQLite 与恢复 | 部分实现 | 原生测试 | SQLite 事务、检查点、事件和 daemon 独占锁；恢复时保留已知回执，未知结果进入中断。没有完整备份运维、外部对账或事件分页。 |
 | 三类模型协议 | 部分实现 | 原生测试 | 提供 Chat Completions、Responses、Anthropic 工具循环与 Worker 流式正文；fixture 覆盖分片、终止、usage 与取消。真实供应商流式兼容性待验收；详情见[蚁群群聊](chat.zh-CN.md)。 |
-| 内置工具与提示词包 | 已实现 | 原生测试 | 消息与工作区是系统能力。默认蚂蚁预设为 default-ant。Codex CLI 作为可选内置插件按 Preset 绑定。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
+| 内置工具与提示词包 | 已实现 | 原生测试 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
 | ACP 外部执行器 | 已实现 | 原生测试 | daemon 统一加载执行器清单，普通任务板 Run 可通过系统工具 external.acp 在实例工作区委派、继续会话、记录进度和取消。会话在所属 Run 结束时回收。支持 ACP v1 stdio，见[注册与调用](acp-executors.zh-CN.md)。 |
 
 ## 支撑能力
@@ -310,7 +310,6 @@ crates/
     │   │   ├── mod.rs
     │   │   └── transport.rs
     │   ├── board-protocol.txt
-    │   ├── codex.rs
     │   ├── colony_memory.rs
     │   ├── lib.rs
     │   ├── local.rs

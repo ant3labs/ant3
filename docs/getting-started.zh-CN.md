@@ -22,7 +22,7 @@ ant3 doctor --harness --workspace /home/ubuntu
 
 第二条命令在指定目录运行只读的 `pwd`，文件工具仍在临时目录自检。普通任务使用相应蚁种的工具权限。启用内置 Bash 工具的工蚁可以用 `cd -- /home/ubuntu` 在服务账户可访问的目录内操作。
 
-独立 Server 默认使用内置 Harness。正式任务需配置下文的模型。在需要本机 Codex CLI 作为无模型配置时的后备执行器的部署上，可设置 `ANT3_LOCAL_CODEX_FALLBACK=1`。ACP 执行器和本地进程插件通过各自的配置启用。
+Ant³ 默认使用内置 Harness。任务执行前需配置模型提供商，可打开启动时打印的「模型提供商」页面。外部智能体通过 ACP 注册。
 
 ### 从源码运行
 
@@ -34,7 +34,7 @@ cargo run --locked -p ant3-cli -- up
 
 打开 [http://127.0.0.1:7333](http://127.0.0.1:7333)，将 `.ant3/token` 的内容粘贴到登录框。平台 token 用于本地认证，与模型 API Key 分开。Web 使用 HttpOnly / SameSite=Strict 会话 cookie；API 支持 Bearer token。
 
-SQLite、token、插件缓存、实例文件和 daemon 独占锁保存在数据目录，默认 `.ant3/`。使用 `--data-dir` 和 `--port` 可调整目录和端口；同一数据目录只能运行一个 daemon。默认监听 loopback。首次启动提供 default-ant @ 1.0.0 预设，实例和任务按需创建；未配置模型也可查看空白控制台，但不能执行模型任务。
+SQLite、token、插件缓存、实例文件和 daemon 独占锁保存在数据目录，默认 `.ant3/`。使用 `--data-dir` 和 `--port` 可调整目录和端口；同一数据目录只能运行一个 daemon。默认监听 loopback。首次启动提供蚁后、工蚁和兵蚁预设，实例和任务按需创建。等待模型配置的任务会在配置完成后重新分派。
 
 Ctrl-C 停止派发新工作，并等待已开始运行协作取消、收尾。重启保留已提交状态和已知回执，排队工作可以继续处理；中断且结果未知的运行不会自动重放或续跑。备份时应包含数据库和工作区文件，不能只复制 SQLite。
 

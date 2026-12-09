@@ -20,7 +20,7 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
     // Only presets whose model protocol can actually run are eligible; the
     // demo protocol is test-only and handled by the caller's fixture path.
     let mut stmt = tx.prepare(
-        "SELECT p.name,p.version,coalesce(e.successes,0),coalesce(e.failures,0) FROM presets p LEFT JOIN preset_experience e ON e.preset_name=p.name AND e.preset_version=p.version ORDER BY p.name,p.version",
+        "SELECT p.name,p.version,coalesce(e.successes,0),coalesce(e.failures,0) FROM presets p LEFT JOIN preset_experience e ON e.preset_name=p.name AND e.preset_version=p.version WHERE p.retired=0 ORDER BY p.name,p.version",
     )?;
     let rows = stmt
         .query_map([], |r| {
@@ -85,7 +85,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         }
         let version: Option<String> = tx
             .query_row(
-                "SELECT version FROM presets WHERE name=? ORDER BY created_at DESC LIMIT 1",
+                "SELECT version FROM presets WHERE name=? AND retired=0 ORDER BY created_at DESC LIMIT 1",
                 [preset],
                 |r| r.get(0),
             )

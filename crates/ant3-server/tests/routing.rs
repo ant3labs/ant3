@@ -137,7 +137,7 @@ fn classifier_catalog_includes_injected_board_capabilities_and_preset_constraint
     }
 }
 #[tokio::test]
-async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
+async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_configured() {
     let (store, models) = setup();
     store
         .seed_builtin_presets(&Protocol::OpenaiCompatible)
@@ -160,10 +160,7 @@ async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
     );
     assert!(!catalog.iter().any(|p| p["ant_kind"] == "soldier"));
 
-    let models = Models {
-        local_codex: Some("test-codex".into()),
-        ..Default::default()
-    };
+    let models = Models::default();
     let router = Router::from_env(&models).unwrap();
     let task = store
         .publish_board_task(&input("ordinary work"), "ordinary-work")
@@ -173,7 +170,17 @@ async fn builtin_roles_filter_tools_and_route_local_codex_to_worker() {
         .await
         .unwrap();
     let task = store.board_task(task["id"].as_str().unwrap()).unwrap();
-    assert_eq!(task["preset_name"], AntKind::Worker.preset().0);
+    assert!(task["preset_name"].is_null());
+    assert!(task["run_id"].is_null());
+    assert_eq!(task["state"], "pending");
+    assert_eq!(
+        store.board_routing_status().unwrap()[0]["error"],
+        if ant3_worker::test_model_enabled() {
+            "board_no_eligible_preset"
+        } else {
+            "model_not_configured"
+        }
+    );
 }
 
 #[tokio::test]

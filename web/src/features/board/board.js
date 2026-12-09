@@ -40,7 +40,7 @@ async function boardReadDetail(){
 }
 function boardData(snapshot=data){return snapshot.board||{tasks:[],agents:[]};}
 function boardRoute(id){return (boardData().routing||[]).find(route=>route.task_id===id);}
-function boardRoutingMessage(code){return ({board_no_suitable_preset:'暂时没有擅长这类工作的成员',board_no_eligible_preset:'暂无可用成员，请检查 Preset、模型和插件配置',decision_low_confidence:'还在斟酌由谁来做',board_worker_capacity:'成员都在忙，排队等待',instance_quota_exceeded:'成员数量已达上限，等待空位',decision_network_error:'安排工作的服务连接失败',decision_invalid_response:'安排工作的服务返回了无效结果'})[code]||'安排暂时受阻，稍后自动重试';}
+function boardRoutingMessage(code){return ({model_not_configured:'请配置模型提供商以开始执行',board_no_suitable_preset:'暂时没有擅长这类工作的成员',board_no_eligible_preset:'暂无可用成员，请检查 Preset、模型和插件配置',decision_low_confidence:'还在斟酌由谁来做',board_worker_capacity:'成员都在忙，排队等待',instance_quota_exceeded:'成员数量已达上限，等待空位',decision_network_error:'安排工作的服务连接失败',decision_invalid_response:'安排工作的服务返回了无效结果'})[code]||'安排暂时受阻，稍后自动重试';}
 function boardProvisioned(task){return task.route_state?task.route_state==='provisioned':Boolean(task.instance_id||task.preset_name);}
 function boardPreset(task){return task.state==='pending'&&!boardProvisioned(task)?null:task.preset_name;}
 function boardAuditing(task){const a=task.audits?.[task.audits.length-1];return a&&['pending','running'].includes(a.state)?a:null;}
@@ -107,7 +107,7 @@ function boardDetail(task,tasks){
     `<div class="goal-summary"><div><span>进度</span>${badge(boardBadgeClass(task),boardStatus(task,route))}</div><div><span>由谁负责</span><strong>${esc(boardPreset(task)?task.preset_name:'群体安排中')}</strong></div><div><span>子任务</span><strong>${children.filter(t=>t.state==='completed').length} / ${children.length}</strong></div>${boardEnergySummary(task)}</div>`+
     (!task.parent_id && task.energy && !boardTerminal.has(task.state)?`<div class="inspector-actions">${task.energy.available<=0?'预算耗尽，等待补充能量。':''}${button('补充能量','energy-top-up',false,`data-id="${esc(task.id)}"`)}</div>`:'')+
     (reuse?`<p class="hint">这份工作的成果已被同伴参考 ${reuse} 次。</p>`:'')+
-    (routingError?`<div class="callout" role="status">${esc(boardRoutingMessage(route.error))}${route.retry_at?`。下次尝试 ${esc(time(route.retry_at))}`:''}${route.attempts?`，已尝试 ${esc(route.attempts)} 次`:''}。</div>`:'')+
+    (routingError?`<div class="callout" role="status">${route.error==='model_not_configured'?'<a href="/providers">配置模型提供商</a>':esc(boardRoutingMessage(route.error))}${route.retry_at?`。下次尝试 ${esc(time(route.retry_at))}`:''}${route.attempts?`，已尝试 ${esc(route.attempts)} 次`:''}。</div>`:'')+
     (task.error?`<div class="callout" role="status">${task.error==='energy_exhausted'?'预算耗尽，工作已停止。可取消后以更高预算重新发布。':task.error==='board_run_failed'?'这次执行没有完成，工作已重新开放给群体。':task.error==='interrupted_outcome_unknown'?'执行结果无法确认，请核对后再决定。':task.error==='board_agent_did_not_claim'?'成员没有接下这项工作，已重新开放。':esc('这次工作未能完成，已记录以便排查。')}</div>`:'')+
     (task.progress?panel('工作进展',`<div class="panel-body record-text">${esc(task.progress.message)}</div>`):'')+
     panel('任务要求',`<div class="panel-body"><dl class="definition"><dt>目标</dt><dd>${esc(task.instructions)}</dd><dt>验收标准</dt><dd>${esc(task.acceptance)}</dd>${parent?`<dt>拆分来源</dt><dd><a href="/board/${esc(parent.id)}">${esc(parent.title)}</a></dd>`:''}</dl></div>`)+

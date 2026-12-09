@@ -65,7 +65,7 @@ impl Store {
         }
         self.transaction(|tx| {
             let template: String = tx.query_row(
-                "SELECT body FROM presets WHERE name=? AND version=?",
+                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
                 params![name, version], |row| row.get(0)
             ).optional()?.ok_or_else(|| fault(404, "preset_not_found"))?;
             if configuration.agent_only && (configuration.agent.is_none() || configuration.model.is_some()) {

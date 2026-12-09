@@ -345,7 +345,7 @@ mod tests {
     fn pagination_keeps_all_roots_of_an_event_together() {
         let store = Store::memory().unwrap();
         store.lock().unwrap().execute_batch(
-            "INSERT INTO presets VALUES('fixture','1','{}',0);
+            "INSERT INTO presets(name,version,body,created_at) VALUES('fixture','1','{}',0);
              INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at)
                 VALUES('sender','fleet','fixture','1','idle','{}',0),('recipient','fleet','fixture','1','idle','{}',0);
              INSERT INTO runs(id,instance_id,state,input,created_at) VALUES('source','sender','completed','',0),('shared','recipient','running','',0);

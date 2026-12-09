@@ -1050,7 +1050,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        39
+        40
     );
     drop(db);
     drop(s);
@@ -1080,8 +1080,58 @@ fn schema_38_backfills_default_model_and_survives_reopen() {
             )?;
             assert_eq!(row, ("first".into(), "[\"first\",\"second\"]".into(), 1));
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 39);
+            assert_eq!(version, 40);
             let violations: i64 = tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+            assert_eq!(violations, 0);
+            Ok(())
+        }).unwrap();
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn schema_40_retires_codex_presets_and_keeps_existing_instances() {
+    let path = std::env::temp_dir().join(format!("ant3-codex-v39-{}.sqlite", uuid::Uuid::new_v4()));
+    let store = Store::open(&path).unwrap();
+    store.seed_builtin_presets(&Protocol::OpenaiResponses).unwrap();
+    store.transaction(|tx| {
+        tx.execute_batch(
+            r#"ALTER TABLE presets DROP COLUMN retired;
+            INSERT INTO presets(name,version,body,created_at)
+            VALUES ('default-ant','1.0.0','{"name":"default-ant","version":"1.0.0","protocol":"openai-responses"}',0),
+                   ('legacy-tool','1','{"name":"legacy-tool","version":"1","protocol":"openai-responses","plugin_snapshots":[{"id":"external.codex"}]}',0),
+                   ('legacy-cli','1','{"name":"legacy-cli","version":"1","protocol":"codex-cli"}',0);
+            INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at)
+            VALUES ('old-fleet','default-ant','1.0.0','{}','maintain',1,'active',1,0);
+            INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation)
+            VALUES ('old-instance','old-fleet','default-ant','1.0.0','ready','{}',0,0,1);
+            INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id)
+            VALUES ('old-fleet',0,1,1,1,'old-instance');
+            INSERT INTO settings(key,value,updated_at)
+            VALUES ('preset-configuration:worker-ant@1.0.0','{"instructions":"Keep this","plugins":[{"id":"external.codex","version":"1.0.0"}]}',0);
+            PRAGMA user_version=39;"#,
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(store);
+
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        store.reconcile_fleets().unwrap();
+        assert_eq!(store.list("presets").unwrap().len(), 3);
+        let worker = store.preset_configuration("worker-ant", "1.0.0").unwrap();
+        assert_eq!(worker.instructions.as_deref(), Some("Keep this"));
+        assert_eq!(worker.plugins.unwrap().len(), 0);
+        assert_eq!(store.list("instances").unwrap()[0]["state"], "terminated");
+        assert_eq!(store.fleet("old-fleet").unwrap()["revision"], 2);
+        store.transaction(|tx| {
+            let archived: u32 = tx.query_row(
+                "SELECT count(*) FROM presets WHERE retired=1", [], |row| row.get(0),
+            )?;
+            assert_eq!(archived, 3);
+            let violations: u32 = tx.query_row(
+                "SELECT count(*) FROM pragma_foreign_key_check", [], |row| row.get(0),
+            )?;
             assert_eq!(violations, 0);
             Ok(())
         }).unwrap();

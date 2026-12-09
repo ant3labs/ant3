@@ -11,7 +11,6 @@ pub type Cancellations = Arc<Mutex<HashMap<String, CancellationToken>>>;
 #[path = "../tests/support/model.rs"]
 mod fixture;
 mod acp;
-mod codex;
 mod colony_memory;
 mod local;
 mod recovery;
@@ -21,7 +20,6 @@ mod self_check;
 #[cfg(feature = "test-support")]
 use fixture::DemoModel;
 pub use recovery::{recover, recover_with_models};
-pub use codex::find_local_codex;
 pub use acp::AcpExecutors;
 pub use colony_memory::{STDIO_FLAG as COLONY_ENVIRONMENT_MCP_FLAG, stdio_bridge as colony_environment_mcp};
 pub use scheduler::{worker_loop, worker_loop_with_acp, worker_loop_with_plugins, worker_loop_with_router};

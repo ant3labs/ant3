@@ -270,9 +270,8 @@ fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool
         return false;
     };
     if configuration.agent_only {
-        return configuration
-            .agent
-            .is_some_and(|agent| acp.contains(&agent.executor));
+        return models.default_provider().is_some()
+            && configuration.agent.is_some_and(|agent| acp.contains(&agent.executor));
     }
     configuration.model.as_ref().map_or_else(
         || models.default_provider().is_some(),

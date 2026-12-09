@@ -181,7 +181,7 @@
     "name": "内置工具与提示词包",
     "phase": "P1",
     "status": "implemented",
-    "detail": "消息与工作区是系统能力。默认蚂蚁预设为 default-ant。Codex CLI 作为可选内置插件按 Preset 绑定。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。",
+    "detail": "消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。",
     "source": ["crates/ant3-platform/src/control/organization.rs"],
     "target": ["crates/ant3-platform/"],
     "verification": "existing-tests",

@@ -82,7 +82,8 @@ async fn fresh_start_is_empty_with_or_without_a_model() {
                 p["name"] == name && p["version"] == version && p["definition"]["ant_kind"] == kind
             }));
         }
-        assert_eq!(snapshot["builtin_plugins"][0]["id"], "external.codex");
+        assert_eq!(snapshot["builtin_plugins"], serde_json::json!([]));
+        assert_eq!(snapshot["board"]["model_configured"], configured);
         for collection in [ "instances", "runs", "fleets", "plugins"] {
             assert!(
                 snapshot[collection].as_array().unwrap().is_empty(),
