@@ -11,6 +11,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
 #[derive(Clone)]
 pub struct Connector {
     routes: Routes,
@@ -85,8 +87,7 @@ impl Connector {
                 .is_none_or(|checked| checked.elapsed() >= Duration::from_secs(60))
         {
             current.discovery_checked = Some(Instant::now());
-            self.refresh_catalog(discovery, &endpoint, &mut current)
-                .await;
+            self.refresh_catalog(discovery, &route, &mut current).await;
         }
         current.active = Some(route);
         Ok(endpoint)
@@ -103,15 +104,15 @@ impl Connector {
     async fn refresh_catalog(
         &self,
         discovery: &Discovery,
-        endpoint: &str,
+        route: &ActiveRoute,
         state: &mut ConnectionState,
     ) {
         let result = async {
             let response = self
                 .http
-                .get(format!("{endpoint}{PREFIX}/routes"))
+                .get(format!("{}{PREFIX}/routes", route.endpoint))
                 .bearer_auth(&discovery.token)
-                .timeout(Duration::from_millis(700))
+                .timeout(route_timeout(&route.address, Duration::from_millis(700)))
                 .send()
                 .await?
                 .error_for_status()?;
@@ -198,6 +199,7 @@ impl Connector {
             candidates[..=index].rotate_right(1);
         }
         for (address, learned) in candidates {
+            let timeout = route_timeout(address, Duration::from_millis(900));
             let endpoint = if address.starts_with("ssh://") {
                 if !state
                     .tunnel
@@ -215,7 +217,7 @@ impl Connector {
             };
             let verified = if learned {
                 match &catalog {
-                    Some(catalog) => self.prove_route(&endpoint, catalog).await,
+                    Some(catalog) => self.prove_route(&endpoint, catalog, timeout).await,
                     None => false,
                 }
             } else if let Some(expected) = self
@@ -223,7 +225,7 @@ impl Connector {
                 .as_deref()
                 .or_else(|| catalog.as_ref().map(|entry| entry.host_id.as_str()))
             {
-                self.match_identity(&endpoint, expected).await
+                self.match_identity(&endpoint, expected, timeout).await
             } else {
                 true
             };
@@ -240,12 +242,12 @@ impl Connector {
         bail!("无法通过已保存的路径连接此 Ant³ 环境");
     }
 
-    async fn match_identity(&self, endpoint: &str, expected: &str) -> bool {
+    async fn match_identity(&self, endpoint: &str, expected: &str, timeout: Duration) -> bool {
         let checked = async {
             let identity = self
                 .http
                 .get(format!("{endpoint}{PREFIX}/identity"))
-                .timeout(Duration::from_millis(900))
+                .timeout(timeout)
                 .send()
                 .await?
                 .error_for_status()?
@@ -257,7 +259,7 @@ impl Connector {
         matches!(checked, Ok(true))
     }
 
-    async fn prove_route(&self, endpoint: &str, catalog: &RouteCatalog) -> bool {
+    async fn prove_route(&self, endpoint: &str, catalog: &RouteCatalog, timeout: Duration) -> bool {
         let nonce = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -267,7 +269,7 @@ impl Connector {
             let proof = self
                 .http
                 .get(format!("{endpoint}{PREFIX}/route-proof?nonce={nonce}"))
-                .timeout(Duration::from_millis(900))
+                .timeout(timeout)
                 .send()
                 .await?
                 .error_for_status()?
@@ -308,6 +310,15 @@ impl Connector {
             response,
             connector.active_endpoint().await.unwrap_or(endpoint),
         ))
+    }
+}
+
+fn route_timeout(address: &str, direct_timeout: Duration) -> Duration {
+    if address.starts_with("ssh://") {
+        // The loopback request still opens a channel over the remote SSH link.
+        SSH_PROBE_TIMEOUT
+    } else {
+        direct_timeout
     }
 }
 
