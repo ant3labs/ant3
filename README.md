@@ -165,4 +165,4 @@ See [development checks](CONTRIBUTING.md), [security reporting](SECURITY.md), an
 
 If Ant³'s take on emergent multi-agent coordination interests you, **star the repo** to follow along — issues and PRs are welcome.
 
-[MIT license](LICENSE).
+The Ant³ core runtime is distributed under the [MIT License](LICENSE). The copyright notice names Radar contributors, the attribution carried forward from the project's initial source release. See [brand history and attribution](docs/brand/README.md#license-and-attribution).

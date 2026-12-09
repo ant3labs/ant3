@@ -165,4 +165,4 @@ Ant³ 是**面向可信环境的 pre-1.0 本地平台**。本地默认：256 实
 
 如果你认同 Ant³ 对涌现式多智能体协调的探索，欢迎 **star 关注**——issue 与 PR 均开放。
 
-[MIT 许可证](LICENSE)。
+Ant³ 核心运行时采用 [MIT 许可证](LICENSE)。其中的 `Radar contributors` 是项目初次发布源码时使用的版权署名。详情见[品牌与归属说明](docs/brand/README.md#license-and-attribution)。
