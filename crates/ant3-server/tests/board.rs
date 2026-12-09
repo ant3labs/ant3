@@ -1335,3 +1335,70 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
     );
     assert!(store.operator_input(id(&run)).unwrap().messages.is_empty());
 }
+
+#[test]
+fn operator_pause_preserves_the_run_and_receipts_until_explicit_resume() {
+    use ant3_platform::storage::interaction::{RunControl, TaskInput};
+
+    let (store, task) = fixture();
+    let task_id = id(&task);
+    let run = provision(&store, &task);
+    let run_id = id(&run);
+    let agent = run["instance_id"].as_str().unwrap();
+    store.claim_board_task(run_id, task_id).unwrap();
+    store.enable_operator_input(run_id).unwrap();
+
+    let pause = RunControl { run_id: run_id.into(), pause: true };
+    assert_eq!(store.control_task_run(task_id, &pause, "pause").unwrap()["run_control"], "pausing");
+    assert!(store.run_should_stop(run_id).unwrap());
+    store.finish(run_id, agent, "cancelled", json!({
+        "observations":[{"output":{"content":{"receipt":"saved"}}}],
+        "error":{"code":"cancelled"}
+    })).unwrap();
+    assert_eq!(store.board_task(task_id).unwrap()["run_control"], "paused");
+    assert!(store.claim().unwrap().is_none());
+    store.post_task_input(task_id, &TaskInput {
+        text: "Use the revised requirements".into(),
+        question_id: None,
+    }, "revision").unwrap();
+
+    let resume = RunControl { run_id: run_id.into(), pause: false };
+    assert_eq!(store.control_task_run(task_id, &resume, "resume").unwrap()["run_control"], "resuming");
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(id(&resumed), run_id);
+    assert_eq!(resumed["operator_resume"], true);
+    assert_eq!(store.operator_input(run_id).unwrap().messages, ["User update for this task:\nUse the revised requirements"]);
+    store.control_task_run(task_id, &pause, "pause").unwrap();
+    assert!(!store.run_should_stop(run_id).unwrap());
+    store.finish(run_id, agent, "completed", json!({"output":"done"})).unwrap();
+    assert_eq!(store.run(run_id).unwrap()["report"]["observations"][0]["output"]["content"]["receipt"], "saved");
+}
+
+#[test]
+fn schedules_are_idempotent_and_skip_missed_repetitions() {
+    use ant3_platform::board::Schedule;
+    let (store, _) = fixture();
+    let (_, request) = Schedule::from_message("定时 每10分钟 检查报告").unwrap().unwrap();
+    let publication = input(request);
+    let schedule = Schedule::Every(600_000);
+    let task = store.schedule_board_task(&publication, &schedule, "repeat").unwrap();
+    let task_id = id(&task);
+    assert_eq!(task["state"], "scheduled");
+    assert_eq!(
+        store.schedule_board_task(&publication, &schedule, "repeat").unwrap()["id"],
+        task_id
+    );
+    let due = task["scheduled_at"].as_i64().unwrap();
+    assert_eq!(store.release_due_board_tasks(due - 1).unwrap(), 0);
+    assert_eq!(store.release_due_board_tasks(due + 1_200_010).unwrap(), 1);
+    assert_eq!(store.release_due_board_tasks(due + 1_800_000).unwrap(), 0);
+    assert_eq!(store.board_task(task_id).unwrap()["scheduled_at"], due + 1_800_000);
+    assert_eq!(store.cancel_board_task(task_id).unwrap()["state"], "cancelled");
+    assert_eq!(store.release_due_board_tasks(due + 1_800_000).unwrap(), 0);
+
+    let once = store.schedule_board_task(&publication, &Schedule::After(5000), "once").unwrap();
+    let due = once["scheduled_at"].as_i64().unwrap();
+    assert_eq!(store.release_due_board_tasks(due).unwrap(), 1);
+    assert_eq!(store.board_task(id(&once)).unwrap()["state"], "pending");
+    assert_eq!(store.release_due_board_tasks(due).unwrap(), 0);
+}

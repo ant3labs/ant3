@@ -1,6 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod attachments;
 mod conversation;
+mod schedules;
 mod tools;
 use crate::{
     domain::*,
@@ -11,12 +12,13 @@ pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 pub use tools::tools;
+pub use schedules::Schedule;
 
 pub use ant3_domain::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_domain::traces::TraceInput;
-fn key_valid(key: &str) -> PResult<()> {
+pub(crate) fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
     } else {
@@ -118,6 +120,29 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
+    if value["state"] == "scheduled" {
+        value["scheduled_at"] = json!(tx.query_row(
+            "SELECT due_at FROM board_schedules WHERE task_id=?", [id], |row| row.get::<_, i64>(0),
+        ).optional()?);
+    }
+    if let Some(run) = value["run_id"].as_str() {
+        let control: Option<String> = tx.query_row(
+            "SELECT CASE
+               WHEN p.run_id IS NOT NULL AND r.state='running' THEN 'pausing'
+               WHEN p.run_id IS NOT NULL AND r.state='waiting' AND w.wake_at IS NULL THEN 'paused'
+               WHEN p.run_id IS NOT NULL AND r.state='waiting' THEN 'resuming'
+               WHEN r.state='running' AND c.closed=0 THEN 'running'
+             END FROM runs r
+             LEFT JOIN run_pauses p ON p.run_id=r.id
+             LEFT JOIN run_input_cursors c ON c.run_id=r.id
+             LEFT JOIN run_waits w ON w.run_id=r.id
+             WHERE r.id=? AND r.cancel_requested=0",
+            [run], |row| row.get(0),
+        ).optional()?.flatten();
+        if let Some(control) = control {
+            value["run_control"] = json!(control);
+        }
+    }
     if value["state"] == "running" {
         let wait: Option<String> = tx
             .query_row(
@@ -381,7 +406,8 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
     drop(stmt);
     for id in ids {
         let t = task(tx, &id)?;
-        if ["staged", "pending", "running", "waiting"].contains(&t["state"].as_str().unwrap()) {
+        if ["scheduled", "staged", "pending", "running", "waiting"].contains(&t["state"].as_str().unwrap()) {
+            tx.execute("DELETE FROM board_schedules WHERE task_id=?", [&id])?;
             settle(tx, &id, "cancelled", Some(reason))?;
         }
         let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id FROM board_members a JOIN runs r ON r.id=a.run_id WHERE ((a.task_id=? AND a.claimed_task_id IS NULL) OR a.claimed_task_id=?) AND r.state IN ('queued','running','waiting')")?;
@@ -447,6 +473,15 @@ pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
         .flatten();
     Ok(not_before.is_none_or(|at| at <= now()))
 }
+fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND
+          (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(
+            SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",
+        [], |row| row.get(0),
+    )?)
+}
+
 impl Store {
     pub(crate) fn board_transaction<T>(
         &self,
@@ -486,7 +521,7 @@ impl Store {
         let fingerprint = attachments::fingerprint(input, attachments)?;
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
-            let active:usize=tx.query_row("SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",[],|r|r.get(0))?;
+            let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=id("task");insert_task(tx,&id,&id,None,&publication,0,None)?;
             conversation::freeze(tx, &id, &input.instructions)?;

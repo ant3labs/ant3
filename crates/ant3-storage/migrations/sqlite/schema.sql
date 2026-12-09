@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS run_waits (
   wake_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS run_waits_due ON run_waits(wake_at) WHERE wake_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS run_pauses (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS task_inputs (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   root_id TEXT NOT NULL REFERENCES board_tasks(id),

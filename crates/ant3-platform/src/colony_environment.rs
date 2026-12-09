@@ -14,6 +14,29 @@ use crate::limits::COLONY_DIRECTORY_ROOTS as MAX_ROOTS;
 use crate::limits::COLONY_INDEX_ENTRIES as MAX_ENTRIES;
 use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
 
+pub const MEMORY_BYTES: usize = 8 * 1024;
+
+impl Store {
+    pub fn colony_memory(&self) -> PResult<String> {
+        let body: Option<String> = self.lock()?.query_row(
+            "SELECT value FROM settings WHERE key='colony_memory'", [], |row| row.get(0),
+        ).optional()?;
+        Ok(body.map(|body| serde_json::from_str(&body)).transpose()?.unwrap_or_default())
+    }
+
+    pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
+        if text.len() > MEMORY_BYTES {
+            return Err(fault(400, "colony_memory_too_large"));
+        }
+        self.lock()?.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES('colony_memory',?,?)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![serde_json::to_string(text)?, now()],
+        )?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Folder {
     pub id: String,

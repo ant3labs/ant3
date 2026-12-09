@@ -28,6 +28,7 @@ pub struct Settings {
     pub self_select: SelfSelectSettings,
     pub energy: EnergySettings,
     pub acp_default_models: BTreeMap<String, String>,
+    pub ant_permissions: AntPermissions,
 }
 
 impl Default for Settings {
@@ -38,6 +39,53 @@ impl Default for Settings {
             self_select: SelfSelectSettings::default(),
             energy: EnergySettings::default(),
             acp_default_models: BTreeMap::new(),
+            ant_permissions: AntPermissions::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AntPermissions {
+    pub queen: ExecutionPermissions,
+    pub worker: ExecutionPermissions,
+    pub soldier: ExecutionPermissions,
+}
+
+impl AntPermissions {
+    pub fn for_kind(&self, kind: AntKind) -> ExecutionPermissions {
+        match kind {
+            AntKind::Queen => self.queen,
+            AntKind::Worker => self.worker,
+            AntKind::Soldier => self.soldier,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExecutionPermissions {
+    pub workspace_write: bool,
+    pub shell: bool,
+    pub external: bool,
+}
+
+impl Default for ExecutionPermissions {
+    fn default() -> Self {
+        Self { workspace_write: true, shell: true, external: true }
+    }
+}
+
+impl ExecutionPermissions {
+    pub fn allows_external(self) -> bool {
+        self.workspace_write && self.shell && self.external
+    }
+
+    pub fn allows(self, tool: &str) -> bool {
+        match tool {
+            "write" | "edit" | "platform.workspace.write" | "platform.workspace.publish" => self.workspace_write,
+            "bash" => self.shell && self.workspace_write,
+            _ => true,
         }
     }
 }
@@ -130,6 +178,7 @@ impl Settings {
                 "self_select" => settings.self_select = serde_json::from_str(&body)?,
                 "energy" => settings.energy = serde_json::from_str(&body)?,
                 "acp_default_models" => settings.acp_default_models = serde_json::from_str(&body)?,
+                "ant_permissions" => settings.ant_permissions = serde_json::from_str(&body)?,
                 _ => {}
             }
         }
@@ -143,6 +192,7 @@ impl Settings {
             ("traces", serde_json::to_value(&settings.traces)?),
             ("self_select", serde_json::to_value(&settings.self_select)?),
             ("energy", serde_json::to_value(&settings.energy)?),
+            ("ant_permissions", serde_json::to_value(settings.ant_permissions)?),
             (
                 "acp_default_models",
                 serde_json::to_value(&settings.acp_default_models)?,
@@ -204,6 +254,7 @@ impl Settings {
             "self_select": self.self_select,
             "energy": self.energy,
             "acp_default_models": self.acp_default_models,
+            "ant_permissions": self.ant_permissions,
         })
     }
 }

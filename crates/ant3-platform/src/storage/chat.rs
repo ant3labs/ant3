@@ -187,13 +187,15 @@ impl Store {
                     'execution.model_progress',
                     'execution.text_delta','execution.text_snapshot','execution.text_end',
                     'execution.command_started','execution.command_completed',
-                    'execution.plan_updated','execution.files_changed','run.waiting','run.resumed','run.settled','run.question','run.input_applied','task.input_received')
+                    'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
+                    'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
                 AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress',
                     'execution.tool_completed','execution.model_started','execution.model_progress',
                     'execution.command_started','execution.command_completed',
-                    'execution.plan_updated','execution.files_changed','run.waiting','run.resumed','run.settled','run.question','run.input_applied','task.input_received'))
+                    'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
+                    'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
             ), ranked AS (
                 SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
                 FROM projected

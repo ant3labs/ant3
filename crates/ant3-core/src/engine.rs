@@ -827,6 +827,7 @@ impl Ant {
         start: Instant,
         cancel: CancellationToken,
     ) -> (Call, ToolOutput) {
+        let mut mutating_dispatch = false;
         let result = async {
             if cancel.is_cancelled() {
                 return Err(Error::new("cancelled"));
@@ -839,6 +840,7 @@ impl Ant {
             let child = cancel.child_token();
             let deadline = self.remaining(start)?;
             let progress = ToolProgress::default();
+            mutating_dispatch = tool.spec().mutates;
             let future =
                 tool.execute_with_progress(ctx, call.arguments.clone(), child.clone(), &progress);
             let started = tokio::time::Instant::now();
@@ -884,10 +886,13 @@ impl Ant {
         .await;
         let output = match result {
             Ok(output) => output,
-            Err(error) => ToolOutput {
-                content: serde_json::json!({"error":error.code,"message":error.message,"details":error.details}),
-                changed: false,
-            },
+            Err(error) => {
+                let mut content = json!({"error":error.code,"message":error.message,"details":error.details});
+                if mutating_dispatch && error.code == "cancelled" {
+                    content["outcome_unknown"] = json!(true);
+                }
+                ToolOutput { content, changed: false }
+            }
         };
         (call, output)
     }

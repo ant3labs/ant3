@@ -87,12 +87,27 @@ pub(super) async fn post_task_input(
     Ok(Json(app.store.board_task(&task)?))
 }
 
+pub(super) async fn control_task_run(
+    State(app): State<App>,
+    Path(task): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<ant3_platform::storage::interaction::RunControl>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.control_task_run(&task, &input, key(&headers)?)?))
+}
+
 pub(super) async fn board_create(
     State(app): State<App>,
     headers: HeaderMap,
     Json(input): Json<ant3_platform::board::PublishInput>,
 ) -> PResult<(StatusCode, Json<Value>)> {
     let key = key(&headers)?;
+    if let Some((schedule, instructions)) = ant3_platform::board::Schedule::from_message(&input.instructions)? {
+        let mut publication = input.clone();
+        publication.instructions = instructions.to_owned();
+        publication.title = publication.automatic_title(None);
+        return Ok((StatusCode::CREATED, Json(app.store.schedule_board_task(&publication, &schedule, key)?)));
+    }
     let title = generate_task_title(&app, &input, &[]).await;
     Ok((
         StatusCode::CREATED,
@@ -205,6 +220,9 @@ pub(super) async fn board_create_with_attachments(
         }
     }
     let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
+    if ant3_platform::board::Schedule::from_message(&input.instructions)?.is_some() {
+        return Err(fault(400, "scheduled_task_attachments_not_supported"));
+    }
     let title = generate_task_title(&app, &input, &attachments).await;
     let task = tokio::task::spawn_blocking(move || {
         app.store.publish_board_task_with_title(&input, &key, &attachments, title.as_deref())

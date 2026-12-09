@@ -400,7 +400,7 @@ async fn forward(
         Method::POST => {
             attachments
                 || path == "/api/v1/board/tasks"
-                || ["/review", "/cancel", "/interaction"]
+                || ["/review", "/cancel", "/interaction", "/control"]
                     .into_iter()
                     .any(|suffix| {
                         path.strip_suffix(suffix).is_some_and(|base| {

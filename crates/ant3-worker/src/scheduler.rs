@@ -140,6 +140,9 @@ async fn run_workers(
             if route_stop.is_cancelled() {
                 break;
             }
+            if let Err(error) = route_store.release_due_board_tasks(now()) {
+                eprintln!("Scheduled task release failed: {error}");
+            }
             let (current, active_models) = route_store.configured_models(&route_models);
             if current != revision {
                 match ant3_platform::routing::Router::from_env(&active_models) {
@@ -170,7 +173,7 @@ async fn run_workers(
         {
             let tokens = cancellations.lock().await;
             for (run, token) in tokens.iter() {
-                if store.cancel_requested(run).unwrap_or(true) {
+                if store.run_should_stop(run).unwrap_or(true) {
                     token.cancel();
                 }
             }
@@ -212,7 +215,7 @@ async fn run_workers(
                     let plugins = plugins.clone();
                     let acp = acp.clone();
                     tasks.spawn(async move {
-                        if store.cancel_requested(&run).unwrap_or(true) {
+                        if store.run_should_stop(&run).unwrap_or(true) {
                             cancel.cancel();
                         }
                         let outcome = execute(&store, &models, &work, cancel, &plugins, &acp).await;
@@ -225,10 +228,11 @@ async fn run_workers(
                             Some("cancelled") => "cancelled",
                             Some(_) => "failed",
                         };
+                        let mut tokens = cancellations.lock().await;
+                        tokens.remove(&run);
                         if let Err(error) = store.finish(&run, &agent, state, report) {
                             eprintln!("Cannot settle {run}: {error}");
                         }
-                        cancellations.lock().await.remove(&run);
                     });
                     continue;
                 }

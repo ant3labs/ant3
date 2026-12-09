@@ -4,6 +4,24 @@ use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Memory {
+    text: String,
+}
+
+pub(super) async fn memory(State(app): State<App>) -> PResult<Json<String>> {
+    Ok(Json(app.store.colony_memory()?))
+}
+
+pub(super) async fn save_memory(
+    State(app): State<App>,
+    Json(input): Json<Memory>,
+) -> PResult<Json<String>> {
+    app.store.save_colony_memory(&input.text)?;
+    Ok(Json(input.text))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Add {
     paths: Vec<PathBuf>,
 }

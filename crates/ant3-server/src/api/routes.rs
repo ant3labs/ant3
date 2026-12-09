@@ -118,6 +118,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
         .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
+        .route("/api/v1/board/tasks/{id}/control", post(control_task_run))
         .route("/api/v1/board/tasks/{id}/audits", get(board_audits))
         .route("/api/v1/board/tasks/{id}/energy", get(board_energy).post(board_top_up))
         .route("/api/v1/board/tasks/{id}/notes", get(board_notes))
@@ -314,6 +315,8 @@ pub fn router(app: App) -> Router {
             post(super::colony_environment::rescan),
         )
         .route("/api/v1/colony/environment/search", get(super::colony_environment::search))
+        .route("/api/v1/colony/environment/memory",
+            get(super::colony_environment::memory).put(super::colony_environment::save_memory))
         .route("/api/v1/settings/model-provider", post(save_provider))
         .route("/api/v1/settings/model-services", get(model_services).post(save_model_service))
         .route("/api/v1/settings/model-services/discover", post(discover_service_models))

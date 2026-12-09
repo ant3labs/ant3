@@ -608,28 +608,30 @@ impl Store {
         self.transaction(|tx| {
             crate::lifecycle::reconcile(tx)?;
             let row = tx.query_row(
-                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id')
+                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
+                        coalesce(json_extract(r.report,'$.operator_paused'),0)
                  FROM runs r JOIN instances i ON i.id=r.instance_id
                  LEFT JOIN run_waits w ON w.run_id=r.id
                  WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
                  ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
                 [now()],
                 |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
-                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?)),
+                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
             ).optional()?;
-            let Some((run, agent, input, snapshot, mut resume_count, state, question)) = row else {
+            let Some((run, agent, input, snapshot, mut resume_count, state, question, operator_resume)) = row else {
                 return Ok(None);
             };
             if state == "waiting" {
                 resume_count += 1;
                 tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
+                tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
                 event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
             }
             tx.execute("UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",params![now(),run])?;
             event(tx,"run.started",&run,json!({"instance_id":agent}))?;
             Ok(Some(json!({
                 "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
-                "resume_count":resume_count,"user_answered":question.is_some(),
+                "resume_count":resume_count,"user_answered":question.is_some(),"operator_resume":operator_resume,
             })))
         })
     }
@@ -870,6 +872,32 @@ fn finish_run(
     } else {
         report
     };
+    let pause_requested: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
+        [run], |row| row.get(0),
+    )?;
+    if pause_requested && !cancelled && !outcome_unknown(&report)
+        && (state == "completed" || report["error"]["code"] == "cancelled")
+    {
+        if let Some(fields) = report.as_object_mut() {
+            fields.remove("error");
+            fields.remove("wait");
+            fields.remove("question");
+        }
+        report["operator_paused"] = json!(true);
+        tx.execute(
+            "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL)
+             ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
+            [run],
+        )?;
+        tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [run])?;
+        tx.execute(
+            "UPDATE runs SET state='waiting',report=? WHERE id=?",
+            params![report.to_string(), run],
+        )?;
+        event(tx, "run.paused", run, json!({"instance_id":agent}))?;
+        return Ok(());
+    }
     if state == "completed" && !report["question"].is_null() && !outcome_unknown(&report) {
         let question: ant3::UserQuestion = serde_json::from_value(report["question"].clone())?;
         if !cancelled {
@@ -991,6 +1019,7 @@ fn settle_run(
     report: &Value,
 ) -> PResult<()> {
     tx.execute("DELETE FROM run_waits WHERE run_id=?", [run])?;
+    tx.execute("DELETE FROM run_pauses WHERE run_id=?", [run])?;
     tx.execute(
         "UPDATE runs SET state=?,report=?,finished_at=? WHERE id=?",
         params![state, report.to_string(), now(), run],

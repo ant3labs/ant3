@@ -14,7 +14,57 @@ pub struct TaskInput {
     pub question_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunControl {
+    pub run_id: String,
+    pub pause: bool,
+}
+
 impl Store {
+    pub fn control_task_run(&self, task: &str, input: &RunControl, key: &str) -> PResult<Value> {
+        let run = &input.run_id;
+        crate::board::key_valid(key)?;
+        let scope = format!("run-control:{task}");
+        let fingerprint = format!("{run}:{}", input.pause);
+        self.transaction(|tx| {
+            if crate::board::replay(tx, &scope, key, &fingerprint)?.is_some() {
+                return crate::board::task(tx, task);
+            }
+            let changed = if input.pause {
+                tx.execute(
+                    "INSERT OR IGNORE INTO run_pauses(run_id)
+                     SELECT r.id FROM board_tasks t JOIN runs r ON r.id=t.run_id
+                     JOIN run_input_cursors c ON c.run_id=r.id
+                     WHERE t.id=? AND r.id=? AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
+                    params![task, run],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE run_waits SET wake_at=? WHERE run_id=? AND wake_at IS NULL
+                     AND EXISTS(SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
+                       JOIN run_pauses p ON p.run_id=r.id WHERE t.id=? AND r.id=run_waits.run_id
+                       AND r.state='waiting' AND r.cancel_requested=0)",
+                    params![now(), run, task],
+                )?
+            };
+            if changed != 1 {
+                return Err(fault(409, "run_control_unavailable"));
+            }
+            let kind = if input.pause { "run.pause_requested" } else { "run.resume_requested" };
+            event(tx, kind, run, json!({"task_id":task}))?;
+            crate::board::receipt(tx, &scope, key, &fingerprint, json!({}))?;
+            crate::board::task(tx, task)
+        })
+    }
+
+    pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
+        Ok(self.lock()?.query_row(
+            "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=runs.id)
+             FROM runs WHERE id=?", [run], |row| row.get(0),
+        )?)
+    }
+
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
         let text = input.text.trim();
         if text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
@@ -141,6 +191,13 @@ impl Store {
         let tx = db
             .transaction()
             .map_err(|_| ant3::Error::new("session_storage"))?;
+        let paused: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
+            [run], |row| row.get(0),
+        ).map_err(|_| ant3::Error::new("session_storage"))?;
+        if paused {
+            return Err(ant3::Error::new("cancelled"));
+        }
         let latest = latest_input(&tx, run).map_err(|_| ant3::Error::new("session_storage"))?;
         if latest != cursor {
             return Ok(false);
@@ -180,6 +237,7 @@ impl Store {
                 "SELECT json_object(
                     'run_id',r.id,'task_id',m.task_id,'state',r.state,
                     'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),
+                    'operator_paused',coalesce(json_extract(r.report,'$.operator_paused'),0),
                     'error',json_extract(r.report,'$.error.code'),
                     'task_title',(SELECT title FROM board_tasks WHERE id=m.task_id),
                     'last_failure',(SELECT json_object('tool', json_extract(f.body,'$.data.call.name'),
@@ -211,14 +269,18 @@ fn latest_input(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<i64> {
 }
 
 fn execution_summary(task: &Value, runs: &[Value]) -> String {
-    let task_state = match task["state"].as_str() {
-        Some("completed") => "任务已完成",
-        Some("cancelled") => "任务已取消",
-        Some("failed") => "任务执行失败",
-        Some("interrupted") => "任务已中断，最后一步需核对",
-        Some("blocked") => "任务受阻",
-        Some("waiting") => "任务正在等待分工结果",
-        Some("pending") => "任务等待安排",
+    let task_state = match (task["state"].as_str(), task["run_control"].as_str()) {
+        (_, Some("pausing")) => "任务正在打断",
+        (_, Some("paused")) => "任务已暂停",
+        (_, Some("resuming")) => "任务正在恢复",
+        (Some("scheduled"), _) => "任务等待定时触发",
+        (Some("completed"), _) => "任务已完成",
+        (Some("cancelled"), _) => "任务已取消",
+        (Some("failed"), _) => "任务执行失败",
+        (Some("interrupted"), _) => "任务已中断，最后一步需核对",
+        (Some("blocked"), _) => "任务受阻",
+        (Some("waiting"), _) => "任务正在等待分工结果",
+        (Some("pending"), _) => "任务等待安排",
         _ => "任务正在推进",
     };
     let mut lines = vec![task_state.to_owned()];
@@ -226,6 +288,7 @@ fn execution_summary(task: &Value, runs: &[Value]) -> String {
         let title = run["task_title"].as_str().unwrap_or("执行步骤");
         let step = &run["last_event"];
         let phase = match run["state"].as_str() {
+            Some("waiting") if run["operator_paused"] == 1 => "已暂停".to_owned(),
             Some("waiting") if run["question"].is_object() => "等待用户回答".to_owned(),
             Some("waiting") => "定时等待".to_owned(),
             Some("queued") => "等待执行".to_owned(),
