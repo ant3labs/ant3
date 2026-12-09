@@ -269,12 +269,10 @@ fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool
     let Ok(configuration) = store.preset_configuration(name, version) else {
         return false;
     };
-    if configuration.agent_only {
-        return models.default_provider().is_some()
-            && configuration.agent.is_some_and(|agent| acp.contains(&agent.executor));
-    }
-    configuration.model.as_ref().map_or_else(
+    let harness = configuration.model.as_ref().map_or_else(
         || models.default_provider().is_some(),
         |choice| store.preset_model(choice).is_ok(),
-    )
+    );
+    harness || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
+        && store.settings_config().is_ok_and(|settings| settings.ant_permissions.soldier.allows_external()))
 }

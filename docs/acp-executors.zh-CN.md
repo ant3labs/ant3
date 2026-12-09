@@ -17,9 +17,11 @@ Ant³ daemon 可以为蚂蚁装配 `external.acp` 系统工具。工具通过 Ag
 ]
 ```
 
-给原有 daemon 启动命令增加 `--acp-executors /path/to/executors.json`，保留 Ant³ 自身的模型参数。daemon 启动时加载清单。增加执行器时追加一条记录，再重启 daemon。每条记录使用唯一的 `id`，`command` 可以是绝对路径或 daemon 的 `PATH` 上的程序，`args` 是传给程序的参数数组。
+给 daemon 启动命令增加 `--acp-executors /path/to/executors.json`。daemon 启动时加载清单。增加执行器时追加一条记录，再重启 daemon。每条记录使用唯一的 `id`，`command` 可以是绝对路径或 daemon 的 `PATH` 上的程序，`args` 是传给程序的参数数组。
 
 执行器按 daemon 的系统用户运行。它会获得常用的运行环境变量和 `inherit_env` 明确列出的变量，可以使用对应的本机配置和认证。需要 ACP 协议认证时，`auth_method` 填适配器声明的方法 ID。认证值通过执行器自己的配置或环境读取。有权限请求时 Ant³ 选择拒绝，执行器可以在其自身权限策略内运行。
+
+在「蚁型预设」选定执行器，即可由该智能体直接执行任务。两种执行方式都可用时，默认由内置 Harness 执行，可在预设里改为优先使用外部智能体。
 
 ## 会话与任务记录
 

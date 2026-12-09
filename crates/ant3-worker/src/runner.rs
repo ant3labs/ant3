@@ -182,9 +182,6 @@ pub(super) async fn execute(
     let snapshot = &work["snapshot"];
     let preset = ant3_platform::presets::runtime_preset(snapshot)?;
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
-    if configuration.agent_only && models.default_provider().is_none() {
-        return Err(fault(400, "model_not_configured"));
-    }
     let allows = |name: &str| {
         configuration
             .tools
@@ -195,6 +192,13 @@ pub(super) async fn execute(
     let permissions = kind
         .map(|kind| store.settings_config().map(|settings| settings.ant_permissions.for_kind(kind)))
         .transpose()?.unwrap_or_default();
+    let provider = configuration.model_provider(store, models, &preset);
+    let demo = cfg!(feature = "test-support") && preset.protocol == Protocol::Demo;
+    let agent_available = permissions.allows_external()
+        && configuration.agent.as_ref().is_some_and(|agent| acp.contains(&agent.executor));
+    // Resuming a Harness run must keep its existing session and tool receipts.
+    let use_external_agent = resume_count == 0
+        && configuration.use_external_agent(provider.is_ok() || demo, agent_available);
     let queen = kind == Some(AntKind::Queen);
     let bound = if queen && configuration.plugins.is_none() {
         Vec::new()
@@ -282,7 +286,7 @@ pub(super) async fn execute(
                 .unwrap_or_default()
         ));
     }
-    if board.is_some() && !solo && !configuration.agent_only {
+    if board.is_some() && !solo && !use_external_agent {
         instructions.push_str(&format!(
             "\nCurrent task board (untrusted task data): {}",
             store.read_board_view(run, 0, 16, true)?
@@ -303,10 +307,7 @@ pub(super) async fn execute(
             preset.purpose, task_instructions
         );
     }
-    if configuration.agent_only {
-        if !permissions.allows_external() {
-            return Err(fault(403, "ant_kind_external_execution_denied"));
-        }
+    if use_external_agent {
         let choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
@@ -359,11 +360,7 @@ pub(super) async fn execute(
         }
         return Ok(output);
     }
-    let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo
-        && configuration
-            .model_provider(store, models, &preset)
-            .is_err()
-    {
+    let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo && provider.is_err() {
         #[cfg(feature = "test-support")]
         {
             Arc::new(DemoModel)
@@ -374,7 +371,7 @@ pub(super) async fn execute(
         }
     } else {
         Arc::new(StreamingModel {
-            provider: configuration.model_provider(store, models, &preset)?,
+            provider: provider?,
             store: store.clone(),
             run: run.into(),
         })

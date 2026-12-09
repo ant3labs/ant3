@@ -1,7 +1,12 @@
 use super::status::capabilities;
 use super::*;
 use sha2::{Digest, Sha256};
-pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
+use ant3_worker::AcpExecutors;
+
+pub(super) async fn snapshot(
+    State(app): State<App>,
+    executors: Option<axum::Extension<AcpExecutors>>,
+) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":[],"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
@@ -30,13 +35,20 @@ pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
     });
     value["model_services"] = json!(app.store.model_services()?);
     value["saved_providers"] = json!(app.store.saved_providers()?);
-    value["board"] = board_value(&app)?;
+    let executors = executors.as_deref().cloned().unwrap_or_default();
+    value["agent_executors"] = json!(executors.ids().collect::<Vec<_>>());
+    value["board"] = board_value(&app, &executors)?;
     Ok(Json(value))
 }
-pub(super) fn board_value(app: &App) -> PResult<Value> {
+fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
     let mut board = app.store.board_snapshot()?;
     let (_, models) = app.store.configured_models(&app.models);
     board["model_configured"] = json!(models.default_provider().is_some());
+    let (name, version) = AntKind::Worker.preset();
+    let worker = app.store.preset_configuration(name, version)?;
+    let external_allowed = app.store.settings_config()?.ant_permissions.worker.allows_external();
+    let external = worker.agent.filter(|agent| external_allowed && executors.contains(&agent.executor));
+    board["worker_external_agent"] = json!(external.map(|agent| agent.executor));
     board["router"] = match ant3_platform::routing::Router::from_env(&models) {
         Ok(router) => router.describe(),
         Err(error) => json!({"mode":"unavailable","error":error.1}),
@@ -54,8 +66,10 @@ pub(super) struct BoardQuery {
 pub(super) async fn board_list(
     State(app): State<App>,
     Query(query): Query<BoardQuery>,
+    executors: Option<axum::Extension<AcpExecutors>>,
 ) -> PResult<Json<Value>> {
-    let board = board_value(&app)?;
+    let executors = executors.as_deref().cloned().unwrap_or_default();
+    let board = board_value(&app, &executors)?;
     if query.mobile_sync != Some(true) {
         return Ok(Json(board));
     }

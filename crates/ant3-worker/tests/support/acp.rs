@@ -154,7 +154,7 @@ async fn cancellation_reaches_executor_and_disconnect_has_unknown_outcome() {
 }
 
 #[tokio::test]
-async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
+async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     use crate::Models;
     use ant3_platform::{
         board::PublishInput,
@@ -174,8 +174,7 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
             name,
             version,
             ant3_platform::presets::Configuration {
-                instructions: Some("Single-ant fixture instructions".into()),
-                agent_only: true,
+                instructions: Some("ACP-only fixture instructions".into()),
                 agent: Some(AgentChoice {
                     executor: "first".into(),
                     model: None,
@@ -186,36 +185,31 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
         )
         .unwrap();
     assert_eq!(store.settings().unwrap()["collaboration"], true);
-    store
-        .update_settings(json!({"collaboration":false}))
-        .unwrap();
     let task = store
         .publish_board_task(
             &PublishInput {
-                title: "Solo task".into(),
+                title: "Task with a configured ACP Agent".into(),
                 instructions: "Complete the fixture".into(),
                 acceptance: "Return the fixture result".into(),
                 verification: None,
                 energy_budget: None,
             },
-            "solo-task",
+            "acp-only-task",
         )
         .unwrap();
     let task_id = task["id"].as_str().unwrap();
-    assert_eq!(task["collaboration"], false);
-    store
-        .update_settings(json!({"collaboration":true}))
-        .unwrap();
-
+    assert_eq!(task["collaboration"], true);
     let acp = executors();
-    let unconfigured = Models::default();
-    let router = Router::from_env(&unconfigured)
+    let models = Models::default();
+    let router = Router::from_env(&models)
         .unwrap()
         .with_shared_tool(acp.capability());
-    assert!(router.catalog(&store, &unconfigured, false).unwrap().is_empty());
+    let catalog = router.catalog(&store, &models, false).unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0]["agent_only"], true);
 
-    let mut models = Models::default();
-    models
+    let mut harness_models = Models::default();
+    harness_models
         .set_provider(ant3_models::Provider::new(
             Protocol::OpenaiCompatible,
             "harness-model".into(),
@@ -223,9 +217,24 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
             String::new(),
         ).unwrap())
         .unwrap();
-    let router = Router::from_env(&models)
-        .unwrap()
-        .with_shared_tool(acp.capability());
+    let default_catalog = router.catalog(&store, &harness_models, false).unwrap();
+    assert_eq!(
+        default_catalog.iter().find(|entry| entry["ant_kind"] == "worker").unwrap()["agent_only"],
+        false
+    );
+    let mut preferred = store.preset_configuration(name, version).unwrap();
+    preferred.agent_only = true;
+    store.update_preset_configuration(name, version, preferred).unwrap();
+    let preferred_catalog = router.catalog(&store, &harness_models, false).unwrap();
+    assert_eq!(
+        preferred_catalog.iter().find(|entry| entry["ant_kind"] == "worker").unwrap()["agent_only"],
+        true
+    );
+
+    // Keep the default preference for execution. With no model provider, ACP is selected.
+    let mut default = store.preset_configuration(name, version).unwrap();
+    default.agent_only = false;
+    store.update_preset_configuration(name, version, default).unwrap();
     router
         .route_pending(&store, &models, false, CancellationToken::new())
         .await
@@ -234,18 +243,6 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
     let run = work["id"].as_str().unwrap();
     let agent = work["instance_id"].as_str().unwrap();
     let plugins = ant3_platform::plugins::ProcessHost::disabled(store.clone());
-    let error = crate::runner::execute(
-        &store,
-        &unconfigured,
-        &work,
-        CancellationToken::new(),
-        &plugins,
-        &acp,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.1, "model_not_configured");
-
     let report = crate::runner::execute(
         &store,
         &models,
@@ -257,7 +254,7 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
     .await
     .unwrap();
     let output = report["output"].as_str().unwrap();
-    assert!(output.starts_with("first: Single-ant fixture instructions"));
+    assert!(output.starts_with("first: ACP-only fixture instructions"));
     assert!(output.contains("Complete the fixture"));
     assert!(!output.contains("platform.board"));
 
@@ -284,19 +281,13 @@ async fn single_ant_mode_routes_and_completes_with_one_configured_executor() {
     assert_eq!(from_memory.content["output"], "colony-fixture.txt");
 
     store.finish(run, agent, "completed", report).unwrap();
-    store.reconcile_board_with_soldier(true).unwrap();
+    store.reconcile_board_with_soldier(false).unwrap();
     let board = store.board_snapshot().unwrap();
     assert_eq!(board["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(board["agents"].as_array().unwrap().len(), 1);
     assert_eq!(board["tasks"][0]["state"], "completed");
     assert!(
         store.board_audits(task_id).unwrap()["audits"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        store.board_traces(task_id).unwrap()["traces"]
             .as_array()
             .unwrap()
             .is_empty()

@@ -3,6 +3,40 @@ function presetBindings(definition) {
   const bindings=definition.plugin_snapshots || (definition.plugin_snapshot?[definition.plugin_snapshot]:[]);
   return bindings.filter(p=>p.id!=='platform.messaging' && p.id!=='platform.workspace');
 }
+function presetExecutionForm(preset) {
+  const configuration=preset.configuration||{};
+  const agents=new Set(data.agent_executors||[]);
+  const selectedAgent=configuration.agent?.executor;
+  const choices=[...agents].map(id=>({id,label:id}));
+  if(selectedAgent&&!agents.has(selectedAgent))choices.unshift({id:selectedAgent,label:selectedAgent+'（当前不可用）'});
+  const selectedModel=configuration.model;
+  const models=(data.model_services||[]).flatMap(service=>service.models.map(model=>({
+    service:service.id,model,label:service.name+' · '+model,
+  })));
+  if(selectedModel&&!models.some(m=>m.service===selectedModel.service&&m.model===selectedModel.model)) {
+    models.unshift({...selectedModel,label:selectedModel.model+'（当前不可用）'});
+  }
+  const modelOptions=models.map(({service,model,label})=>{
+    const selected=selectedModel?.service===service&&selectedModel.model===model;
+    return `<option value="${esc(JSON.stringify({service,model}))}" ${selected?'selected':''}>${esc(label)}</option>`;
+  }).join('');
+  openModal('执行方式',`<form data-form="preset-execution" data-id="${esc(preset.name)}" data-version="${esc(preset.version)}" data-configuration="${esc(JSON.stringify(configuration))}">
+    <label>模型服务<select name="model"><option value="">使用默认模型服务</option>${modelOptions}</select></label>
+    <label>外部智能体<select name="executor"><option value="">未选择</option>${choices.map(({id,label})=>`<option value="${esc(id)}" ${id===selectedAgent?'selected':''}>${esc(label)}</option>`).join('')}</select></label>
+    ${agents.size?'':'<p class="hint">请在运行时所在设备注册外部智能体。</p>'}
+    <label>优先执行方式<select name="preference"><option value="harness">内置 Harness（默认）</option><option value="agent" ${configuration.agent_only?'selected':''}>外部智能体</option></select></label>
+    <p class="hint">两种方式都可用时采用此设置。</p>
+    ${formEnd('保存执行方式')}</form>`,preset.name+' @ '+preset.version);
+}
+function presetExecutionPayload(form,values) {
+  const configuration=JSON.parse(form.dataset.configuration);
+  const agent=values.executor
+    ? configuration.agent?.executor===values.executor
+      ? configuration.agent
+      : {executor:values.executor,model:null,mcp_servers:[]}
+    : null;
+  return {...configuration,agent,model:values.model?JSON.parse(values.model):null,agent_only:Boolean(agent&&values.preference==='agent')};
+}
 function presetForm(source = null) {
   const parents=data.presets;
   const selected=source?JSON.stringify({name:source.name,version:source.version}):'';

@@ -8,6 +8,7 @@ pub struct Configuration {
     pub instructions: Option<String>,
     pub model: Option<ModelChoice>,
     pub agent: Option<AgentChoice>,
+    // Stored as agent_only for compatibility with existing clients and snapshots.
     pub agent_only: bool,
     pub tools: Option<Vec<String>>,
     pub plugins: Option<Vec<PluginRef>>,
@@ -30,6 +31,10 @@ pub struct AgentChoice {
 }
 
 impl Configuration {
+    pub fn use_external_agent(&self, harness_available: bool, agent_available: bool) -> bool {
+        agent_available && (self.agent_only || !harness_available)
+    }
+
     pub fn model_provider(
         &self,
         store: &Store,
@@ -68,7 +73,7 @@ impl Store {
                 "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
                 params![name, version], |row| row.get(0)
             ).optional()?.ok_or_else(|| fault(404, "preset_not_found"))?;
-            if configuration.agent_only && (configuration.agent.is_none() || configuration.model.is_some()) {
+            if configuration.agent_only && configuration.agent.is_none() {
                 return Err(fault(400, "invalid_preset_provider_selection"));
             }
             if configuration.agent.as_ref().is_some_and(|agent| {

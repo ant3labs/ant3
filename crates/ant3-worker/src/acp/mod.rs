@@ -130,7 +130,11 @@ impl AcpExecutors {
             choice,
         })
     }
-    pub(super) fn contains(&self, executor: &str) -> bool {
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    pub fn contains(&self, executor: &str) -> bool {
         self.0.contains_key(executor)
     }
 

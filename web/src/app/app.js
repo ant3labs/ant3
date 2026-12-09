@@ -171,7 +171,10 @@ function needsProviderSetup() {
   return data.board?.model_configured === false;
 }
 function modelProviderPrompt() {
-  return '<div class="callout" role="status">任务执行需要模型服务。<a href="/providers">配置模型提供商</a></div>';
+  if(data.board.worker_external_agent) {
+    return `<div class="callout" role="status">工蚁使用外部智能体 ${esc(data.board.worker_external_agent)}。</div>`;
+  }
+  return '<div class="callout" role="status">请选择任务的执行方式。<a href="/providers">配置模型提供商</a> · <a href="/presets">选择外部智能体</a></div>';
 }
 function render() {
   if (!data || composing) return;
@@ -189,14 +192,14 @@ function render() {
   if(p==='deliveries') html=deliveriesPage();
   if(p==='inbox') html=inboxPage();
   if(p==='researcher') html=researcherPage();
-  if(p==='presets') html=head('Presets', button('发布 Preset','preset-form',true))+panel('Preset 版本',data.presets.length?table(['Preset / 版本','用途与目标','模型协议','操作'],data.presets.map(p=>`<tr><td><div class="primary-text">${esc(p.name)}</div><div class="secondary-text mono">${esc(p.version)}</div></td><td><div class="primary-text">${esc(p.definition.purpose)}</div><div class="secondary-text wrap">${esc(p.definition.objective)}</div></td><td><span class="protocol">${esc(p.definition.protocol)}</span></td><td><button class="text-button" data-action="preset-detail" data-id="${esc(p.name)}" data-version="${esc(p.version)}">查看定义</button><button class="text-button" data-action="preset-clone" data-id="${esc(p.name)}" data-version="${esc(p.version)}">派生新版本</button><button class="text-button" data-action="spawn" data-id="${esc(p.name)}" data-version="${esc(p.version)}">创建实例</button><button class="text-button" data-action="preset-delete" data-id="${esc(p.name)}" data-version="${esc(p.version)}">删除版本</button></td></tr>`)):empty('尚无 Preset 版本','点击“发布 Preset”，填写用途、目标和模型协议。'),`<span class="board-count">${data.presets.length} 个版本</span>`);
+  if(p==='presets') html=head('Presets', button('发布 Preset','preset-form',true))+panel('Preset 版本',data.presets.length?table(['Preset / 版本','用途与目标','模型协议','操作'],data.presets.map(p=>`<tr><td><div class="primary-text">${esc(p.name)}</div><div class="secondary-text mono">${esc(p.version)}</div></td><td><div class="primary-text">${esc(p.definition.purpose)}</div><div class="secondary-text wrap">${esc(p.definition.objective)}</div></td><td><span class="protocol">${esc(p.definition.protocol)}</span></td><td><button class="text-button" data-action="preset-detail" data-id="${esc(p.name)}" data-version="${esc(p.version)}">查看定义</button><button class="text-button" data-action="preset-execution" data-id="${esc(p.name)}" data-version="${esc(p.version)}">执行方式</button><button class="text-button" data-action="preset-clone" data-id="${esc(p.name)}" data-version="${esc(p.version)}">派生新版本</button><button class="text-button" data-action="spawn" data-id="${esc(p.name)}" data-version="${esc(p.version)}">创建实例</button><button class="text-button" data-action="preset-delete" data-id="${esc(p.name)}" data-version="${esc(p.version)}">删除版本</button></td></tr>`)):empty('尚无 Preset 版本','点击“发布 Preset”，填写用途、目标和模型协议。'),`<span class="board-count">${data.presets.length} 个版本</span>`);
   if(p==='providers') {
     const profiles=data.saved_providers||[];
     const selected=providerProtocol||profiles[0]?.protocol;
     const saved=profiles.find(config=>config.protocol===selected);
     html=`<section class="provider-page">
     <h1>模型提供商</h1>
-    ${needsProviderSetup()?'<p>配置模型，启用 Ant³ 内置 Harness。</p>':''}
+    ${needsProviderSetup()?'<p>配置模型可使用 Ant³ 内置 Harness。</p>':''}
     <form data-form="model-provider" class="provider-form">
       <fieldset class="provider-protocol"><legend>接口协议</legend>
         <div class="provider-options">${[
@@ -240,12 +243,7 @@ async function refresh(force=false) {
 }
 async function readState() {
   try {
-    const firstLoad=data===null;
     data=await api('/api/v1/snapshot'); authenticated=true;
-    if (firstLoad && routeParts().length===0 && needsProviderSetup()
-        && !data.board?.tasks?.length && !data.runs?.length) {
-      navigate('/providers',{replace:true});
-    }
     if(boardId())await boardReadDetail();
     if(fleetId()) {
       try {selectedFleet=await api(`/api/v1/agent-fleets/${encodeURIComponent(fleetId())}`);}
@@ -393,6 +391,11 @@ async function handleAction(action, element) {
   if(action==='capabilities') {navigate('/researcher');return;}
   if(action==='spawn') return spawnForm(id,element.dataset.version);
   if(action==='preset-form') return presetForm();
+  if(action==='preset-execution') {
+    const preset=data.presets.find(p=>p.name===id&&p.version===element.dataset.version);
+    if(preset)presetExecutionForm(preset);
+    return;
+  }
   if(action==='agent-detail') return agentDetail(id);
   if(action==='run-detail') return runDetail(id);
   if(action==='refresh-run') {await refresh(true);return runDetail(id,true);}
@@ -519,6 +522,14 @@ document.addEventListener('submit',async event=>{
     if(form.dataset.form==='spawn') {const preset=JSON.parse(values.preset);result=await api('/api/v1/agent-fleets',{preset_name:preset.name,preset_version:preset.version,count:Number(values.count),mode:values.mode,parameters:instanceParameters(form),ttl_seconds:values.ttl_minutes?Number(values.ttl_minutes)*60:null},'POST',form.dataset.commandKey);navigate(`/fleet/${result.fleet_id}`);}
     if(form.dataset.form==='fleet-action') {result=await api(`/api/v1/agent-fleets/${encodeURIComponent(form.dataset.id)}/actions`,{action:form.dataset.operation,expected_revision:Number(form.dataset.revision),...(form.dataset.operation==='scale'?{count:Number(values.count)}:{})},'POST',form.dataset.commandKey);}
     if(form.dataset.form==='preset') {result=await api('/api/v1/presets',presetPayload(form));navigate('/presets');}
+    if(form.dataset.form==='preset-execution') {
+      const name=encodeURIComponent(form.dataset.id),version=encodeURIComponent(form.dataset.version);
+      await api(`/api/v1/presets/${name}/${version}/configuration`,presetExecutionPayload(form,values),'PUT');
+      $('#modal').close();
+      await refresh(true);
+      toast('执行方式已保存');
+      return;
+    }
     if(form.dataset.form==='preset-delete') {result=await api(`/api/v1/presets/${encodeURIComponent(form.dataset.id)}/${encodeURIComponent(form.dataset.version)}`,{},'DELETE',form.dataset.commandKey);navigate('/presets');}
     if(form.dataset.form==='process-state') {result=await api(`/api/v1/process-plugins/${encodeURIComponent(form.dataset.id)}/${encodeURIComponent(form.dataset.version)}/actions`,{action:form.dataset.state});}
     if(form.dataset.form==='process-install') {result=await api('/api/v1/process-plugins',{source_dir:values.source_dir});}

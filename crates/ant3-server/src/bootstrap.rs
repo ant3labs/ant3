@@ -274,7 +274,7 @@ pub async fn start(
         cancellations.clone(),
         shutdown.clone(),
         plugins.clone(),
-        acp,
+        acp.clone(),
         work_gate.clone(),
     ));
     let app = router(App {
@@ -289,7 +289,7 @@ pub async fn start(
         stop.await;
         stop_token.cancel();
     };
-    let app = app.layer(axum::Extension(shutdown.clone()));
+    let app = app.layer(axum::Extension(acp)).layer(axum::Extension(shutdown.clone()));
     let task = tokio::spawn(async move {
         let result = axum::serve(listener, app)
             .with_graceful_shutdown(signal)

@@ -109,6 +109,7 @@ impl Router {
 
     pub fn catalog(&self, store: &Store, models: &Models, processes: bool) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
+        let permissions = store.settings_config()?.ant_permissions;
         for row in store.list("presets")? {
             let Ok(snapshot) = store.transaction(|tx| {
                 crate::presets::instantiate_configured(
@@ -126,19 +127,19 @@ impl Router {
                 continue;
             }
             let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
-            let agent = configuration.agent.as_ref().is_some_and(|agent| {
-                self.shared_tool
-                    .as_ref()
-                    .and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
-                    .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
-            });
+            let agent = kind.is_none_or(|kind| permissions.for_kind(kind).allows_external())
+                && configuration.agent.as_ref().is_some_and(|agent| {
+                    self.shared_tool
+                        .as_ref()
+                        .and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
+                        .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
+                });
             let demo = preset.protocol == Protocol::Demo
                 && cfg!(feature = "test-support")
                 && self.model.is_none();
-            let has_model = configuration.model_provider(store, models, &preset).is_ok();
-            if (configuration.agent_only && !(agent && models.default_provider().is_some()))
-                || (!configuration.agent_only && !(has_model || demo))
-            {
+            let harness = demo || configuration.model_provider(store, models, &preset).is_ok();
+            let use_external_agent = configuration.use_external_agent(harness, agent);
+            if !harness && !use_external_agent {
                 continue;
             }
             let queen = kind == Some(AntKind::Queen);
@@ -192,7 +193,7 @@ impl Router {
                 ]
                 .into_iter()
                 .filter(|(name, _)| {
-                    !configuration.agent_only
+                    !use_external_agent
                         && configuration
                             .tools
                             .as_ref()
@@ -214,7 +215,7 @@ impl Router {
             result.push(
                 json!({"preset_name":preset.name,"preset_version":preset.version,
                 "purpose":preset.purpose,"objective":preset.objective,"instructions":preset.instructions,"protocol":preset.protocol,
-                "ant_kind":kind,"agent_only":configuration.agent_only,"capabilities":capabilities}),
+                "ant_kind":kind,"agent_only":use_external_agent,"capabilities":capabilities}),
             );
         }
         result.sort_by_key(|p| format!("{}@{}", p["preset_name"], p["preset_version"]));
@@ -253,6 +254,17 @@ impl Router {
             });
         }
         let Some(model) = &self.model else {
+            let external = ordinary
+                .filter(|entry| entry["agent_only"] == true)
+                .or_else(|| catalog.iter().find(|entry| entry["agent_only"] == true));
+            if let Some(entry) = external {
+                return Ok(Selection {
+                    preset_name: entry["preset_name"].as_str().unwrap().into(),
+                    preset_version: entry["preset_version"].as_str().unwrap().into(),
+                    reason: "Configured external agent".into(),
+                    evidence: Value::Null,
+                });
+            }
             #[cfg(not(feature = "test-support"))]
             return Err(fault(400, "model_not_configured"));
             #[cfg(feature = "test-support")]
