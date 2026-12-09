@@ -17,7 +17,7 @@ pub(crate) async fn run(bin_dir: Option<&Path>) -> ant3_client::ClientResult<()>
     let home = std::env::home_dir().ok_or("cannot determine the current user's home directory")?;
     let default_dir = home.join(".local/bin");
     let bin_dir = bin_dir.unwrap_or(&default_dir);
-    let status = Command::new("/bin/bash")
+    let status = Command::new("/bin/sh")
         .args(["-eu", "-c", INSTALL_BINARY, "ant3 install"])
         .arg(&executable)
         .arg(bin_dir)
@@ -36,7 +36,7 @@ pub(crate) async fn run(bin_dir: Option<&Path>) -> ant3_client::ClientResult<()>
 const INSTALL_BINARY: &str = r#"
 mkdir -p -- "$2"
 destination=$2/ant3
-if [[ ! "$1" -ef "$destination" ]]; then
+if ! [ "$1" -ef "$destination" ]; then
     staged=$(mktemp -- "$2/.ant3.XXXXXXXX")
     trap 'rm -f -- "$staged"' EXIT
     install -m 0755 -- "$1" "$staged"
