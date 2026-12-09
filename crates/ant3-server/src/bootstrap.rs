@@ -224,11 +224,24 @@ async fn start_with_codex_fallback(
         return Err("invalid local token file".into());
     }
     let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
-    let store = Store::open(&database)?;
+    let mut store = Store::open(&database)?;
     if data_dir.join("sharing.sqlite").try_exists()? {
         ant3_link::AccessStore::open(&data_dir)?;
     }
     store.set_workspace_root(&data_dir.join("workspaces"))?;
+    if let Some(path) = std::env::var_os("ANT3_SHELL_CWD") {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("ANT3_SHELL_CWD must be an absolute directory".into());
+        }
+        let cwd = path
+            .canonicalize()
+            .map_err(|error| format!("cannot resolve ANT3_SHELL_CWD {}: {error}", path.display()))?;
+        if !cwd.is_dir() {
+            return Err(format!("ANT3_SHELL_CWD {} is not a directory", cwd.display()).into());
+        }
+        store.set_shell_cwd(cwd);
+    }
     let mut models = Models::from_env();
     if let Some(root) = codex_config_dir {
         models.load_codex_responses(&root, &model)?;

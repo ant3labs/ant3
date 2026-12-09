@@ -15,6 +15,7 @@ use ant3::limits::COMMAND_OUTPUT_BYTES as OUTPUT_LIMIT;
 pub(super) struct LocalTool {
     pub name: &'static str,
     pub workspace: PathBuf,
+    pub shell_cwd: Option<PathBuf>,
 }
 
 fn tool_directories(path: Option<&OsStr>, home: Option<PathBuf>) -> Vec<PathBuf> {
@@ -107,9 +108,16 @@ impl Tool for LocalTool {
             .iter()
             .map(|k| (k.to_string(), json!({"type":"string"})))
             .collect();
+        let description = match (self.name, &self.shell_cwd) {
+            ("bash", Some(cwd)) => format!(
+                "Run a noninteractive Bash command starting in {}. Use \"$ANT3_WORKSPACE\" for instance files, including task attachments. Inspect exit_code, stdout and stderr.",
+                cwd.display()
+            ),
+            _ => description.into(),
+        };
         ToolSpec {
             name: self.name.into(),
-            description: description.into(),
+            description,
             mutates: self.name != "read",
             parameters: json!({"type":"object","properties":properties,"required":fields,"additionalProperties":false}),
         }
@@ -166,8 +174,13 @@ impl Tool for LocalTool {
         };
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
+        let cwd = match self.name {
+            "bash" => self.shell_cwd.as_ref().unwrap_or(&self.workspace),
+            _ => &self.workspace,
+        };
         let mut child = command
-            .current_dir(&self.workspace)
+            .current_dir(cwd)
+            .env("ANT3_WORKSPACE", &self.workspace)
             .env("PATH", execution_path())
             .process_group(0)
             .stdin(Stdio::null())

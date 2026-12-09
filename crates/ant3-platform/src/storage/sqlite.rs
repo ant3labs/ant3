@@ -8,11 +8,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
-    sync::MutexGuard,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 #[derive(Clone)]
-pub struct Store(ant3_storage::Database, std::sync::Arc<std::sync::Mutex<(u64, ant3_models::Models)>>);
+pub struct Store(
+    ant3_storage::Database,
+    Arc<Mutex<(u64, ant3_models::Models)>>,
+    Option<Arc<Path>>,
+);
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,7 +135,7 @@ fn migrate_inline_state(tx: &Transaction<'_>) -> PResult<()> {
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        let store = Self(database, Default::default());
+        let store = Self(database, Default::default(), None);
         store.board_transaction(|tx| {
             let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
             // The fixed research template was removed; retire its tables on legacy databases.
@@ -268,6 +272,15 @@ impl Store {
     pub fn set_workspace_root(&self, root: &Path) -> PResult<()> {
         self.0.set_workspace_root(root)
     }
+
+    pub fn set_shell_cwd(&mut self, cwd: PathBuf) {
+        self.2 = Some(cwd.into());
+    }
+
+    pub fn shell_cwd(&self) -> Option<&Path> {
+        self.2.as_deref()
+    }
+
     pub fn save_model_provider(&self, protocol: Protocol, model: String, base_url: String, api_key: Option<String>) -> PResult<()> {
         let existing = self.transaction(|tx| {
             Ok(tx.query_row(

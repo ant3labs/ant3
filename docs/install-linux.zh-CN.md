@@ -56,3 +56,5 @@ systemctl --user enable --now ant3.service
 ```
 
 需要开机启动并在退出 SSH 后保持运行时，执行 `sudo loginctl enable-linger "$USER"`。重装时先停服务并备份整个数据目录，再安装新版并用原数据目录启动，以保留模型配置、任务和配对信息。
+
+内置 Bash 默认从工蚁的实例工作区启动。要从服务用户的家目录启动，在 systemd 的 `[Service]` 段加入 `Environment=ANT3_SHELL_CWD=%h`，然后重新加载并重启服务。Bash 中的 `$ANT3_WORKSPACE` 指向实例工作区，附件和文件工具也使用这个工作区。数据目录可用 `--data-dir "$HOME/.ant3"` 指定。

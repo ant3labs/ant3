@@ -467,6 +467,7 @@ pub(super) async fn execute(
                     Arc::new(super::local::LocalTool {
                         name,
                         workspace: root.join(agent),
+                        shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
                     }),
                     queen,
                 );

@@ -25,7 +25,7 @@ impl Model for CheckModel {
                 Call {
                     id: "shell-check".into(),
                     name: "bash".into(),
-                    arguments: json!({"command":"pwd -P"}),
+                    arguments: json!({"command":"test -f \"$ANT3_WORKSPACE/marker\" && pwd -P"}),
                 },
                 Call {
                     id: "file-check".into(),
@@ -68,8 +68,12 @@ pub async fn check_harness(
     let mut registry = Registry::default();
     registry.source(Arc::new(InputSource))?;
     registry.model("self-check", Arc::new(CheckModel))?;
-    for (name, workspace) in [("bash", cwd.clone()), ("read", scratch.0.clone())] {
-        registry.tool(Arc::new(LocalTool { name, workspace }))?;
+    for name in ["bash", "read"] {
+        registry.tool(Arc::new(LocalTool {
+            name,
+            workspace: scratch.0.clone(),
+            shell_cwd: workspace.map(|_| cwd.clone()),
+        }))?;
     }
     registry.task(AgentProfile {
         name: "agent".into(),
