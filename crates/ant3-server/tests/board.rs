@@ -1047,10 +1047,42 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        37
+        38
     );
     drop(db);
     drop(s);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn schema_38_backfills_default_model_and_survives_reopen() {
+    let path = std::env::temp_dir().join(format!("ant3-model-v38-{}.sqlite", uuid::Uuid::new_v4()));
+    drop(Store::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        r#"ALTER TABLE model_services DROP COLUMN default_model;
+         INSERT INTO model_services(id,protocol,name,base_url,models,api_key,is_default)
+         VALUES('legacy','openai-compatible','Legacy','https://example.invalid',
+                '["first","second"]','key',1);
+         PRAGMA user_version=37;"#,
+    ).unwrap();
+    drop(db);
+
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        store.transaction(|tx| {
+            let row: (String, String, i64) = tx.query_row(
+                "SELECT default_model, models, is_default FROM model_services WHERE id='legacy'",
+                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(row, ("first".into(), "[\"first\",\"second\"]".into(), 1));
+            let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            assert_eq!(version, 38);
+            let violations: i64 = tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+            assert_eq!(violations, 0);
+            Ok(())
+        }).unwrap();
+    }
     std::fs::remove_file(path).unwrap();
 }
 

@@ -34,7 +34,7 @@ test('发布表单只收集任务；执行 Preset 不可选，验证器为可选
 test('空任务板提供发布入口，快照尚无 board 时可正常显示',()=>{
   context.data={};
   const html=vm.runInContext('boardPage()',context);
-  assert(html.includes('还没有发布任务'));
+  assert(!html.includes('board-task-row'));
   assert.equal((html.match(/data-action="board-publish"/g)||[]).length,1);
   assert(html.includes('0 项待完成'));
 });
@@ -72,6 +72,8 @@ test('成果、进度和人类评审意见可见且转义，评审绑定当前 R
   assert(html.includes('board-review'));
   assert(html.includes('data-run="run-current"'));
   assert(html.includes('&lt;b&gt;补充证据&lt;/b&gt;'));
+  assert(html.includes('&lt;img src=x&gt;成果'), '成果应显示并转义，而非被省略');
+  assert(html.includes('&lt;script&gt;进度&lt;/script&gt;'), '进度应显示并转义，而非被省略');
   assert(!html.includes('<img'));
   assert(!html.includes('<script>'));
 });

@@ -110,7 +110,11 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
             && event["data"]
                 == json!({"id":"call-1","name":"bash","elapsed_ms":2000,"output_bytes":128})
     }));
-    assert!(!feed.to_string().contains("private command output"));
+    assert!(
+        !milestones
+            .iter()
+            .any(|e| e.to_string().contains("private command output"))
+    );
     assert!(
         milestones
             .iter()
@@ -165,6 +169,15 @@ fn history_pages_do_not_lose_or_repeat_events() {
     let seqs = all.map(|e| e["seq"].as_i64().unwrap()).collect::<Vec<_>>();
     assert!(seqs.windows(2).all(|p| p[0] < p[1]));
     assert_eq!(seqs.len(), 216);
+    let offsets: Vec<_> = older["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(latest["events"].as_array().unwrap())
+        .filter(|event| event["kind"] == "execution.text_delta")
+        .map(|event| event["data"]["offset"].as_i64().unwrap())
+        .collect();
+    assert_eq!(offsets, (0..215).collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -302,10 +315,10 @@ async fn active_stream_survives_sixty_seconds_and_has_room_for_a_long_result() {
                 if n > 7 { return None; }
                 let frame = if n < 7 {
                     if n > 0 { tokio::time::sleep(Duration::from_secs(10)).await; }
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"文\"}}]}\n\n"
+                    format!("data: {}\n\n", json!({"choices":[{"delta":{"content":"文".repeat(2048)}}]}))
                 } else {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_owned()
                 };
                 Some((Ok::<_, Infallible>(frame), n + 1))
             });
@@ -336,7 +349,7 @@ async fn active_stream_survives_sixty_seconds_and_has_room_for_a_long_result() {
         )
         .await
         .unwrap();
-    assert_eq!(reply.text, "文".repeat(7));
+    assert_eq!(reply.text, "文".repeat(7 * 2048));
     assert_eq!(live.text_so_far(), reply.text);
     server.abort();
 }

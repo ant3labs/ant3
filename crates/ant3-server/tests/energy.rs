@@ -1,5 +1,5 @@
 //! Budget-as-energy: reservation, usage settlement, verified refunds,
-//! starvation culling — selection pressure on the swarm.
+//! starvation filtering and recovery.
 use ant3_platform::{
     board::PublishInput,
     domain::*,
@@ -48,7 +48,7 @@ fn dispatch_reserves_and_settlement_bills_actual_usage() {
     assert_eq!(pool["reserved"], ENERGY_RESERVE);
     assert_eq!(pool["available"], 10_000 - ENERGY_RESERVE);
     s.claim_board_task(id(&r), id(&t)).unwrap();
-    // 300 billable tokens -> 30 energy; reservation released.
+    // 300 billable tokens -> 300 energy; reservation released.
     finish_with(&s, &r, json!({"output":"done","usage":{"input":200,"output":100}}));
     let pool = s.board_energy(id(&t)).unwrap();
     assert_eq!(pool["reserved"], 0);
@@ -62,7 +62,7 @@ fn dispatch_reserves_and_settlement_bills_actual_usage() {
 }
 
 #[test]
-fn unknown_usage_bills_conservatively_and_cached_input_is_free() {
+fn unknown_usage_bills_conservatively_and_reported_input_is_charged() {
     let (s, t) = fixture(Some(10_000));
     let r = work(&s, &t);
     s.claim_board_task(id(&r), id(&t)).unwrap();
@@ -76,31 +76,31 @@ fn unknown_usage_bills_conservatively_and_cached_input_is_free() {
 }
 
 #[test]
-fn starved_roots_stop_being_offered_and_pending_tasks_are_culled() {
-    // Budget covers exactly one reservation; unknown usage exhausts the pool.
+fn starved_roots_are_not_offered_and_pending_work_recovers_after_top_up() {
+    // Unknown usage exhausts the pool.
     let (s, t) = fixture(Some(100));
     let r = work(&s, &t);
     s.claim_board_task(id(&r), id(&t)).unwrap();
     finish_with(&s, &r, json!({"output":"weak"}));
-    // Spent 1500 + refund 500 -> available 1000 < 2000: starved.
+    // Spent 1500, refunded 500: the 100 budget leaves -900 available.
     let pool = s.board_energy(id(&t)).unwrap();
     assert!(pool["available"].as_i64().unwrap() < ENERGY_RESERVE);
-    // A requeued task on this root is culled, not offered.
+    // Requeued work is retained but not offered while the root is starved.
     s.transaction(|tx| {
         tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',result=NULL,run_id=NULL,instance_id=NULL WHERE id=?", [id(&t)])?;
         Ok(())
     }).unwrap();
     s.reconcile_board().unwrap();
     assert!(s.board_pending().unwrap().is_empty());
-    // Explicit cull happens on the next settlement sweep via cull_if_starved;
-    // trigger by settling another run on the root is not possible (starved),
-    // so the offering filter alone keeps it out. Verify direct cull:
+    // Current cull implementation retains pending work; verify it remains filtered.
     s.cull_starved(id(&t)).unwrap();
     let task = s.board_task(id(&t)).unwrap();
     assert_eq!(task["state"], "pending");
+    assert!(s.board_pending().unwrap().is_empty());
     let top_up = s.top_up_energy(id(&t), 2000, "refill").unwrap();
     assert_eq!(s.top_up_energy(id(&t),2000,"refill").unwrap(),top_up);
-    assert!(!s.board_pending().unwrap().is_empty());
+    let pending = s.board_pending().unwrap();
+    assert!(pending.iter().any(|task| id(task) == id(&t)));
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn acceptance_refunds_more_than_completion() {
     assert_eq!(s.board_task(id(&t)).unwrap()["review_state"], "accepted");
     // Refunds: completion 500 + acceptance 4000.
     assert_eq!(pool["refunded"], ENERGY_COMPLETE_REFUND + ENERGY_ACCEPT_REFUND);
-    // Both runs billed actual usage: 15 + 6.
+    // Both runs billed actual usage: 150 + 60.
     assert_eq!(pool["spent"], 210);
 }
 

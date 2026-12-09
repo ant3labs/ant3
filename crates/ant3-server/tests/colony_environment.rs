@@ -103,6 +103,16 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     let id = added[0]["id"].as_str().unwrap();
     let indexed = ready(&client, &base, &token).await;
     assert_eq!(indexed[0]["entry_count"], 41);
+    #[cfg(unix)]
+    {
+        let escaped = data(
+            client
+                .get(format!("{base}{SEARCH}?query=outside-secret"))
+                .bearer_auth(&token),
+        )
+        .await;
+        assert_eq!(escaped["entries"], json!([]));
+    }
     let first = data(
         client
             .get(format!("{base}{SEARCH}?query=note"))
@@ -124,6 +134,15 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     .await;
     assert_eq!(second["entries"].as_array().unwrap().len(), 8);
     assert!(second["next_offset"].is_null());
+    let paths: Vec<_> = first["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["entries"].as_array().unwrap())
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: Vec<_> = (0..40).map(|n| format!("design/note-{n:02}.md")).collect();
+    assert_eq!(paths, expected);
 
     fs::remove_file(project.join("design/note-00.md")).unwrap();
     fs::write(project.join("replacement.txt"), "").unwrap();
