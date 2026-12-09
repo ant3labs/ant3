@@ -4,6 +4,28 @@ Ant³ 在本地管理 Preset、实例、任务和工具执行。默认流程从�
 
 ## 启动与登录
 
+在 Linux 上，用最终运行 Ant³ 的普通用户执行随二进制提供的安装入口。
+
+```sh
+./ant3 install
+~/.local/bin/ant3 up --data-dir ~/.local/share/ant3
+```
+
+安装程序检查内置工具需要的 Bash 和 Python 3.9+，在使用 APT 或 DNF 的系统上按需安装缺少的包。随后用临时 SQLite 数据库执行一次内置 Harness 的模型与工具循环，验证通过才安装二进制。自检使用本地固定模型回执，无需模型凭证。可通过 `--bin-dir` 指定二进制安装目录。
+
+启动后打开终端输出的「模型提供商」页面，通过数据目录中的 `token` 登录，填写服务地址、模型 ID 和所需的 API Key。新部署从控制台首页进入时直接显示该页面。要使用机器上已有的智能体，可以[注册 ACP 执行器](acp-executors.zh-CN.md)，再在蚁种配置中选择对应智能体。
+
+```sh
+ant3 doctor --harness
+ant3 doctor --harness --workspace /home/ubuntu
+```
+
+第二条命令在指定目录运行只读的 `pwd`，文件工具仍在临时目录自检。普通任务使用相应蚁种的工具权限。启用内置 Bash 工具的工蚁可以用 `cd -- /home/ubuntu` 在服务账户可访问的目录内操作。
+
+独立 Server 默认使用内置 Harness。正式任务需配置下文的模型。在需要本机 Codex CLI 作为无模型配置时的后备执行器的部署上，可设置 `ANT3_LOCAL_CODEX_FALLBACK=1`。ACP 执行器和本地进程插件通过各自的配置启用。
+
+### 从源码运行
+
 要求 Rust 1.99+，建议使用最新稳定版。在仓库根目录执行，无需 Node、外部数据库或前端开发服务器：
 
 ```sh

@@ -1,6 +1,6 @@
 use super::recovery::core_error;
 use super::*;
-struct InputSource;
+pub(super) struct InputSource;
 impl Source for InputSource {
     fn name(&self) -> &str {
         "platform"

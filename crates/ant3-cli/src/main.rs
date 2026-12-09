@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::{net::SocketAddr, path::PathBuf};
 mod commands;
+mod install;
 mod sharing;
 use commands as cli;
 
@@ -41,6 +42,12 @@ enum Command {
         #[command(subcommand)]
         command: McpCommand,
     },
+    /// Verify the built-in Harness and install the Linux server binary.
+    Install {
+        /// Install the binary in this directory. Defaults to ~/.local/bin.
+        #[arg(long, value_name = "DIR")]
+        bin_dir: Option<PathBuf>,
+    },
     /// Start the local daemon, persistent workers and embedded Web console.
     Up {
         #[arg(long, default_value = "7333")]
@@ -69,10 +76,16 @@ enum Command {
     },
     /// Create invitations and manage paired devices.
     Share(sharing::ShareArgs),
-    /// Check the running daemon's public health endpoint.
+    /// Check daemon health, or run the built-in Harness locally with --harness.
     Doctor {
         #[arg(long, default_value = "7333")]
         port: u16,
+        /// Verify local commands and file tools without a daemon or model credentials.
+        #[arg(long)]
+        harness: bool,
+        /// Directory in which to run the read-only shell check.
+        #[arg(long, requires = "harness", value_name = "DIR")]
+        workspace: Option<PathBuf>,
     },
 }
 #[derive(Subcommand)]
@@ -130,10 +143,23 @@ async fn main() -> ant3_client::ClientResult<()> {
                 )
                 .await?;
         }
-        Command::Doctor { port } => {
-            let response = reqwest::get(format!("http://127.0.0.1:{port}/health")).await?;
-            println!("{}", response.error_for_status()?.text().await?);
+        Command::Doctor {
+            port,
+            harness,
+            workspace,
+        } => {
+            if harness {
+                let cwd = ant3_server::check_harness(workspace.as_deref()).await?;
+                println!("Built-in Harness OK.");
+                if workspace.is_some() {
+                    println!("Shell working directory: {}", cwd.display());
+                }
+            } else {
+                let response = reqwest::get(format!("http://127.0.0.1:{port}/health")).await?;
+                println!("{}", response.error_for_status()?.text().await?);
+            }
         }
+        Command::Install { bin_dir } => install::run(bin_dir.as_deref()).await?,
         Command::Share(args) => sharing::run(args)?,
         Command::Up {
             port,

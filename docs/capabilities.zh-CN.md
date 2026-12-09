@@ -111,6 +111,8 @@ crates/
 │   │   └── process-preset.json
 │   ├── src/
 │   │   ├── commands.rs
+│   │   ├── install-dependencies.sh
+│   │   ├── install.rs
 │   │   ├── main.rs
 │   │   └── sharing.rs
 │   ├── tests/
@@ -192,6 +194,7 @@ crates/
 │   │   │   │   ├── attachments.rs
 │   │   │   │   ├── conversation.rs
 │   │   │   │   ├── mod.rs
+│   │   │   │   ├── schedules.rs
 │   │   │   │   └── tools.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── decision.rs
@@ -313,7 +316,8 @@ crates/
     │   ├── local.rs
     │   ├── recovery.rs
     │   ├── runner.rs
-    │   └── scheduler.rs
+    │   ├── scheduler.rs
+    │   └── self_check.rs
     ├── tests/
     │   ├── fixtures/
     │   │   └── acp.py

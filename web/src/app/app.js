@@ -167,6 +167,9 @@ function progressPage() {
   return head('实现进度')+progressBody();
 }
 let providerProtocol;
+function needsProviderSetup() {
+  return Array.isArray(data.models) && !data.models.some(model=>model.configured);
+}
 function render() {
   if (!data || composing) return;
   const p=page(), names={studio:'工作现场',colony:'蚁群',deliveries:'成果库',chat:'蚁群群聊',board:'任务板',inbox:'需要你处理',presets:'Presets',plugins:'插件与能力',providers:'模型提供商',researcher:'研究者视图'};
@@ -190,6 +193,7 @@ function render() {
     const saved=profiles.find(config=>config.protocol===selected);
     html=`<section class="provider-page">
     <h1>模型提供商</h1>
+    ${needsProviderSetup()?'<p>配置模型，启用 Ant³ 内置 Harness。</p>':''}
     <form data-form="model-provider" class="provider-form">
       <fieldset class="provider-protocol"><legend>接口协议</legend>
         <div class="provider-options">${[
@@ -233,7 +237,12 @@ async function refresh(force=false) {
 }
 async function readState() {
   try {
+    const firstLoad=data===null;
     data=await api('/api/v1/snapshot'); authenticated=true;
+    if (firstLoad && routeParts().length===0 && needsProviderSetup()
+        && !data.local_codex && !data.board?.tasks?.length && !data.runs?.length) {
+      navigate('/providers',{replace:true});
+    }
     if(boardId())await boardReadDetail();
     if(fleetId()) {
       try {selectedFleet=await api(`/api/v1/agent-fleets/${encodeURIComponent(fleetId())}`);}
