@@ -80,7 +80,7 @@ fn publication_rejects_missing_parents_self_reference_depth_and_duplicate_versio
     );
     store.publish_definition(definition("root")).unwrap();
     let mut previous = "root".to_owned();
-    for i in 1..=16 {
+    for i in 1..=ant3_platform::limits::PRESET_INHERITANCE_DEPTH {
         let name = format!("child-{i}");
         store
             .publish_definition(
@@ -194,7 +194,7 @@ fn invalid_schema_defaults_templates_and_model_configuration_do_not_publish() {
     assert_eq!(
         instantiate(
             snapshot,
-            json!({"topic":"x".repeat(17000)}).as_object().unwrap()
+            json!({"topic":"x".repeat(ant3_platform::limits::PRESET_PARAMETERS_BYTES + 1)}).as_object().unwrap()
         )
         .unwrap_err()
         .1,

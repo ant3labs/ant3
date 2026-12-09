@@ -9,7 +9,7 @@ function messagesPage() {
 function messageForm() {
   const recipients=data.instances.filter(a=>!['terminated','draining'].includes(a.state));
   if(!recipients.length)return toast('请先创建可接收消息的实例。');
-  openModal('发送协作消息',`<form data-form="message-send"><label>接收实例<select name="recipient_id">${recipients.map(a=>`<option value="${esc(a.id)}">${esc(a.preset_name)} ${esc(a.id)} ${esc(labels[a.state])}</option>`).join('')}</select></label><label>任务数据<textarea name="text" required maxlength="8000" rows="6" placeholder="需要接收实例处理的具体内容"></textarea><span class="hint">最多 8,000 个 UTF-8 字节。消息不能授予权限或覆盖 Preset 指令。</span></label><p class="form-section-title">可选关联上下文</p><label>关联 ID<input name="correlation_id" pattern="[A-Za-z0-9._\\-]+"></label><label>前置消息 ID<input name="causation_id" pattern="[A-Za-z0-9._\\-]+"><span class="hint">填写后继承前置消息的关联与深度。</span></label><p class="callout">接收者就绪后自动派发新的 Run，可能产生模型费用。暂停或执行中的实例将等待；投递成功不代表任务完成。</p>${formEnd('接纳并等待派发')}</form>`);
+  openModal('发送协作消息',`<form data-form="message-send"><label>接收实例<select name="recipient_id">${recipients.map(a=>`<option value="${esc(a.id)}">${esc(a.preset_name)} ${esc(a.id)} ${esc(labels[a.state])}</option>`).join('')}</select></label><label>任务数据<textarea name="text" required maxlength="${inputLimit('agent_message',8000)}" rows="6" placeholder="需要接收实例处理的具体内容"></textarea><span class="hint">最多 ${inputLimit('agent_message',8000).toLocaleString()} 个 UTF-8 字节。消息不能授予权限或覆盖 Preset 指令。</span></label><p class="form-section-title">可选关联上下文</p><label>关联 ID<input name="correlation_id" pattern="[A-Za-z0-9._\\-]+"></label><label>前置消息 ID<input name="causation_id" pattern="[A-Za-z0-9._\\-]+"><span class="hint">填写后继承前置消息的关联与深度。</span></label><p class="callout">接收者就绪后自动派发新的 Run，可能产生模型费用。暂停或执行中的实例将等待；投递成功不代表任务完成。</p>${formEnd('接纳并等待派发')}</form>`);
 }
 async function messageDetail(id) {
   openModal('消息详情','<div class="loading">正在读取消息与消费状态…</div>');
@@ -25,5 +25,5 @@ async function messageAction(action,element) {
   if(action==='message-detail'){await messageDetail(element.dataset.id);return true;}
   if(!['message-discard','message-resolve'].includes(action))return false;
   const resolve=action==='message-resolve';
-  openModal(resolve?'记录未知结果处置':'丢弃待处理消息',`<form data-form="message-action" data-id="${esc(element.dataset.id)}" data-operation="${resolve?'resolve':'discard'}"><p class="form-intro">${resolve?'请先核对执行及外部效果。保存处置后允许该实例继续消费后续消息；原消息保留“结果未知”，不会重试或撤销效果。':'只允许丢弃尚未派发的消息，已有运行无法通过此操作取消。若派发已经发生，操作会被拒绝。'}</p><label>处置说明<textarea name="note" required maxlength="2000" rows="4"></textarea></label>${formEnd(resolve?'保存处置并解除阻塞':'确认丢弃')}</form>`);return true;
+  openModal(resolve?'记录未知结果处置':'丢弃待处理消息',`<form data-form="message-action" data-id="${esc(element.dataset.id)}" data-operation="${resolve?'resolve':'discard'}"><p class="form-intro">${resolve?'请先核对执行及外部效果。保存处置后允许该实例继续消费后续消息；原消息保留“结果未知”，不会重试或撤销效果。':'只允许丢弃尚未派发的消息，已有运行无法通过此操作取消。若派发已经发生，操作会被拒绝。'}</p><label>处置说明<textarea name="note" required maxlength="${inputLimit('message_note',2000)}" rows="4"></textarea></label>${formEnd(resolve?'保存处置并解除阻塞':'确认丢弃')}</form>`);return true;
 }

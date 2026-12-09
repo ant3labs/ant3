@@ -257,7 +257,7 @@ fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
         .take(ant3_domain::limits::CLI_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > ant3_domain::limits::CLI_INPUT_BYTES {
-        return Err("input exceeds 128 KiB".into());
+        return Err(format!("input exceeds {} bytes", ant3_domain::limits::CLI_INPUT_BYTES).into());
     }
     Ok(bytes)
 }

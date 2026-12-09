@@ -355,7 +355,7 @@ impl McpServer {
                 return Ok(());
             }
             if bytes as u64 > MAX_FRAME {
-                return Err("MCP frame exceeds 1 MiB; connection closed".into());
+                return Err(format!("MCP frame exceeds {MAX_FRAME} bytes").into());
             }
             let response = match serde_json::from_slice(&line) {
                 Ok(value) => self.handle(value).await,

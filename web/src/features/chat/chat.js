@@ -109,7 +109,7 @@ function chatSummary(task){
 }
 function chatRender(){
   if(!$('#chat-surface')){
-    $('#content').innerHTML=`<div id="chat-surface"><div class="chat-heading"><h1>蚁群群聊</h1>${button('查看全部','chat-all')}${button('刷新','chat-refresh')}</div><div class="chat-layout"><aside class="chat-task-list" aria-label="对话中的任务"><h2>任务</h2><div id="chat-tasks"></div></aside><section class="chat-conversation" aria-label="蚁群对话"><div id="chat-current"></div><p id="chat-stream-status" role="status"></p><div id="chat-feed" tabindex="0" aria-label="对话记录"></div><div class="chat-composer"><form id="chat-form"><label for="chat-input">交给蚁群的任务</label><textarea id="chat-input" name="text" rows="3" maxlength="8000" placeholder="说说你想完成什么，蚁群会自行接单。" required></textarea><div id="chat-send-error" class="error" role="alert" tabindex="-1"></div><div class="chat-composer-bottom"><span class="hint">每次发送是一项任务，执行会调用模型并消耗能量。⌘ / Ctrl + Enter 发送</span><button class="button primary" type="submit">发送任务</button></div></form></div></section></div></div>`;
+    $('#content').innerHTML=`<div id="chat-surface"><div class="chat-heading"><h1>蚁群群聊</h1>${button('查看全部','chat-all')}${button('刷新','chat-refresh')}</div><div class="chat-layout"><aside class="chat-task-list" aria-label="对话中的任务"><h2>任务</h2><div id="chat-tasks"></div></aside><section class="chat-conversation" aria-label="蚁群对话"><div id="chat-current"></div><p id="chat-stream-status" role="status"></p><div id="chat-feed" tabindex="0" aria-label="对话记录"></div><div class="chat-composer"><form id="chat-form"><label for="chat-input">交给蚁群的任务</label><textarea id="chat-input" name="text" rows="3" maxlength="${inputLimit('task_text',8000)}" placeholder="说说你想完成什么，蚁群会自行接单。" required></textarea><div id="chat-send-error" class="error" role="alert" tabindex="-1"></div><div class="chat-composer-bottom"><span class="hint">每次发送是一项任务，执行会调用模型并消耗能量。⌘ / Ctrl + Enter 发送</span><button class="button primary" type="submit">发送任务</button></div></form></div></section></div></div>`;
     $('#chat-input').value=chat.draft;
     $('#chat-input').addEventListener('input',e=>{chat.draft=e.target.value;});
     $('#chat-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#chat-form').requestSubmit();}});
@@ -199,12 +199,14 @@ async function chatReadStatus(task){
 async function chatSend(event,choice){
   event?.preventDefault();if(chat.sending)return;
   const text=chat.pending?.text||choice||$('#chat-input').value.trim();
-  if(!text||new TextEncoder().encode(text).length>8000){chat.sendError='任务不能为空，最多 8,000 个 UTF-8 字节。';chatRender();$('#chat-send-error').focus();return;}
   const selected=chatTask(chatTaskId());
   const target=chat.question?.task===selected?.id?chat.question:null;
   if(!chat.pending&&selected&&!target&&/^(现在怎么样|现在进展怎么样|进度怎么样|查看进度)[？?。]?$/.test(text)){
     await chatReadStatus(selected.id);return;
   }
+  const replying=chat.pending ? Boolean(chat.pending.task) : Boolean(target||selected?.can_continue);
+  const limit=inputLimit(replying?'task_reply':'task_text',8000);
+  if(!text||new TextEncoder().encode(text).length>limit){chat.sendError=`请填写${replying?'回复':'任务正文'}，最多 ${limit.toLocaleString()} 个 UTF-8 字节。`;chatRender();$('#chat-send-error').focus();return;}
   chat.pending ||= {text,key:crypto.randomUUID(),task:target?.task||(selected?.can_continue?selected.id:null),question:target?.id||null};
   chat.sending=true;chat.sendError='';chatRender();
   try{

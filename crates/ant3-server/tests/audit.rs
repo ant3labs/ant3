@@ -299,7 +299,7 @@ fn invalid_policies_and_verdicts_are_rejected() {
     );
     assert_eq!(
         s.publish_board_task(
-            &input("bad2", Some(BoardVerification { preset_name: "auditor".into(), preset_version: "1".into(), max_auto_reworks: 3 })),
+            &input("bad2", Some(BoardVerification { preset_name: "auditor".into(), preset_version: "1".into(), max_auto_reworks: ant3_platform::limits::AUDIT_AUTO_REWORKS + 1 })),
             "bad2"
         )
         .unwrap_err()

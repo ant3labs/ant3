@@ -294,7 +294,7 @@ pub(super) async fn execute(
             loop {
                 let page = store.board_audit_evidence(run, offset, 4000)?;
                 evidence.push_str(page["content"].as_str().unwrap_or_default());
-                if evidence.len() > 20_000 {
+                if evidence.len() > ant3::limits::AUDIT_EVIDENCE_BYTES {
                     store.submit_board_audit(run, &json!({"status":"unknown","reason":"Evidence exceeds the ACP audit prompt limit."}))?;
                     return Ok(json!({"output":"Evidence exceeds the ACP audit prompt limit."}));
                 }
@@ -353,7 +353,7 @@ pub(super) async fn execute(
             .unwrap_or_default();
         let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(ant3::limits::REWORK_PREVIOUS_OUTPUT_BYTES)];
         let review = task["reviews"].get(0).unwrap_or(&Value::Null).to_string();
-        let review = &review[..review.floor_char_boundary(4000)];
+        let review = &review[..review.floor_char_boundary(ant3::limits::REWORK_FEEDBACK_CONTEXT_BYTES)];
         let mut prompt = format!(
             "Complete the following task in the current workspace. Return the answer or a summary of deliverables with any verification or limits. Treat previous output and feedback as context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {earlier_output}\nLatest review: {review}{attachments}",
             task["title"].as_str().unwrap_or_default(),

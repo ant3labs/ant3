@@ -188,7 +188,7 @@ mod tests {
             assert!(input.validate().is_err());
         }
         input.kind = "path".into();
-        input.note = "x".repeat(501);
+        input.note = "x".repeat(crate::limits::BOARD_TRACE_NOTE_BYTES + 1);
         assert!(input.validate().is_err());
         input.note = String::new();
         input.key = "bad key!".into();

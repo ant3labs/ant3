@@ -177,8 +177,8 @@ impl PlatformClient {
         }
         if let Some(body) = body {
             let bytes = serde_json::to_vec(&body)?;
-            if bytes.len() > 128 * 1024 {
-                return Err("request exceeds 128 KiB".into());
+            if bytes.len() > ant3_domain::limits::HTTP_JSON_BYTES {
+                return Err(format!("request exceeds {} bytes", ant3_domain::limits::HTTP_JSON_BYTES).into());
             }
             request = request
                 .header("Content-Type", "application/json")

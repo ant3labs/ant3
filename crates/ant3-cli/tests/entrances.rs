@@ -250,13 +250,13 @@ async fn stdio_framing_preserves_ids_and_does_not_reply_to_notifications() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["error"]["code"], -32700);
     assert_eq!(lines[1], json!({"jsonrpc":"2.0","id":"p","result":{}}));
-    let oversized = vec![b' '; 1024 * 1024 + 1];
+    let oversized = vec![b' '; ant3_domain::limits::MCP_FRAME_BYTES as usize + 1];
     assert!(
         mcp.serve(&oversized[..], Vec::new())
             .await
             .unwrap_err()
             .to_string()
-            .contains("1 MiB")
+            .contains("exceeds")
     );
 }
 #[tokio::test]

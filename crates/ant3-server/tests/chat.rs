@@ -432,3 +432,49 @@ async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cur
     assert_eq!(history["incremental"], true);
     assert!(!history["events"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn publishes_maximum_utf8_task_through_the_http_body_limit() {
+    use ant3_platform::limits;
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+
+    let (store, _, _) = fixture();
+    let token = "a".repeat(64);
+    let app = router(App {
+        store: store.clone(),
+        token: token.clone(),
+        cancellations: Default::default(),
+        models: Models::default(),
+        plugins: ant3_plugins::ProcessHost::disabled(store),
+    });
+    let mut instructions = "中".repeat(limits::TASK_INSTRUCTIONS_BYTES / "中".len());
+    instructions.push_str(&"x".repeat(limits::TASK_INSTRUCTIONS_BYTES - instructions.len()));
+    let publish = |instructions: &str, key: &str| {
+        let payload = json!({
+            "title": "Long task",
+            "instructions": instructions,
+            "acceptance": "a".repeat(limits::TASK_ACCEPTANCE_BYTES),
+        }).to_string();
+        assert!(payload.len() > 128 * 1024);
+        app.clone().oneshot(
+            Request::post("/api/v1/board/tasks")
+                .header("Host", "127.0.0.1:3000")
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", key)
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+    };
+    let accepted = publish(&instructions, "long-task").await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let body = to_bytes(accepted.into_body(), limits::HTTP_JSON_BYTES).await.unwrap();
+    let task: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(task["instructions"], instructions);
+    instructions.push('x');
+    let rejected = publish(&instructions, "too-long-task").await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+}

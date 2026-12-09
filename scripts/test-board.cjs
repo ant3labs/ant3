@@ -5,6 +5,7 @@ const {resolve}=require('node:path');
 const vm=require('node:vm');
 const context=vm.createContext({location:{pathname:'/board'},time:()=>'',short:value=>String(value??'').slice(0,15)});
 Object.assign(context,{
+  inputLimit:(name, fallback)=>context.data?.limits?.input?.[name]??fallback,
   esc:(value='')=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   badge:(state,text)=>`<span>${text}</span>`,button:(label,action,primary,attributes='')=>`<button data-action="${action}" ${attributes}>${label}</button>`,
   head:(_,title,description,actions)=>`<h1>${title}</h1><p>${description}</p>${actions}`,

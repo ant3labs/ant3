@@ -207,9 +207,9 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .unwrap_or(Value::Null);
     value["audits"] = json!(crate::audit::by_task(tx, id)?);
     value["notes"] = if value["parent_id"].is_null() {
-        let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT 64")?;
+        let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT ?")?;
         let rows = stmt
-            .query_map([id], |r| r.get::<_, String>(0))?
+            .query_map(params![id, crate::limits::BOARD_NOTES_PER_ROOT], |r| r.get::<_, String>(0))?
             .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
             .collect::<PResult<Vec<_>>>()?;
         json!(rows)
@@ -356,8 +356,8 @@ pub fn task_prompt(task: &Value) -> String {
         task["title"].as_str().unwrap_or_default(),
         task["instructions"].as_str().unwrap_or_default(),
         task["acceptance"].as_str().unwrap_or_default(),
-        &output[..output.floor_char_boundary(6000)],
-        &feedback[..feedback.floor_char_boundary(3000)],
+        &output[..output.floor_char_boundary(crate::limits::REWORK_PREVIOUS_OUTPUT_BYTES)],
+        &feedback[..feedback.floor_char_boundary(crate::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
     )
 }
 
@@ -509,7 +509,7 @@ impl Store {
                 agents.extend(stmt.query_map([root],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?);
             }
             let count:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE parent_id IS NULL",[],|r|r.get(0))?;
-            Ok(json!({"tasks":tasks,"agents":agents,"root_limit":100,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+            Ok(json!({"tasks":tasks,"agents":agents,"root_limit":crate::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
         })
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {

@@ -410,7 +410,7 @@ impl Store {
             if let Some(parent)=draft.extends {snapshot["extends"]=json!({"name":parent.name,"version":parent.version});snapshot["lineage"]=lineage.into();}
             snapshot["publication"]=input;
             let body=serde_json::to_string(&snapshot)?;
-            if body.len()>1024*1024 {return Err(fault(400,"preset_snapshot_too_large"));}
+            if body.len()>crate::limits::PRESET_SNAPSHOT_BYTES {return Err(fault(400,"preset_snapshot_too_large"));}
             tx.execute("INSERT INTO presets(name,version,body,created_at) VALUES(?,?,?,?)",params![draft.name,draft.version,body,now()])?;
             event(tx,"preset.published",&draft.name,json!({"version":draft.version,"extends":snapshot.get("extends"),"bindings":references.len()}))?;
             Ok(snapshot)

@@ -331,11 +331,13 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
     assert_eq!(s.board_task(id(&t)).unwrap()["state"], "completed");
 }
 #[test]
-fn a_single_split_is_bounded_and_depth_stops_at_six() {
+fn a_single_split_and_split_depth_use_configured_bounds() {
     let (s, t) = fixture();
     let r = provision(&s, &t);
+    let child_limit = ant3_platform::limits::BOARD_SPLIT_CHILDREN;
+    let depth_limit = ant3_platform::limits::BOARD_SPLIT_DEPTH;
     let too_many = SplitInput {
-        tasks: (0..65).map(|i| input(&format!("part {i}"))).collect(),
+        tasks: (0..=child_limit).map(|i| input(&format!("part {i}"))).collect(),
     };
     assert_eq!(
         s.split_board_task(id(&r), &too_many, "too-many")
@@ -344,17 +346,17 @@ fn a_single_split_is_bounded_and_depth_stops_at_six() {
         "invalid_board_split"
     );
     let max = SplitInput {
-        tasks: (0..64).map(|i| input(&format!("part {i}"))).collect(),
+        tasks: (0..child_limit).map(|i| input(&format!("part {i}"))).collect(),
     };
     s.claim_board_task(id(&r), id(&t)).unwrap();
     let receipt = s.split_board_task(id(&r), &max, "max").unwrap();
-    assert_eq!(receipt["task_ids"].as_array().unwrap().len(), 64);
+    assert_eq!(receipt["task_ids"].as_array().unwrap().len(), child_limit);
     finish(&s, &r, "completed");
     let mut current = s.board_pending().unwrap().remove(0);
-    for depth in 1..=3 {
+    for depth in 1..=depth_limit {
         let work = provision(&s, &current);
         s.claim_board_task(id(&work), id(&current)).unwrap();
-        if depth == 3 {
+        if depth == depth_limit {
             assert_eq!(
                 s.split_board_task(
                     id(&work),
@@ -682,15 +684,16 @@ fn result_previews_have_a_lossless_paged_read_path() {
 #[test]
 fn snapshot_keeps_active_roots_and_reports_omitted_history() {
     let (s, active) = fixture();
-    for i in 0..100 {
+    let limit = ant3_platform::limits::BOARD_SNAPSHOT_ROOTS;
+    for i in 0..limit {
         let t = s
             .publish_board_task(&input(&format!("archive {i}")), &format!("archive-{i}"))
             .unwrap();
         s.cancel_board_task(id(&t)).unwrap();
     }
     let snapshot = s.board_snapshot().unwrap();
-    assert_eq!(snapshot["roots_total"], 101);
-    assert_eq!(snapshot["roots_included"], 100);
+    assert_eq!(snapshot["roots_total"], limit + 1);
+    assert_eq!(snapshot["roots_included"], limit);
     assert_eq!(snapshot["history_truncated"], true);
     assert!(
         snapshot["tasks"]
@@ -1090,8 +1093,7 @@ fn schema_38_backfills_default_model_and_survives_reopen() {
 fn rework_chains_cool_down_and_stop_at_the_bound() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let (s, t) = fixture();
-    // Four rework rounds allowed; the fifth is refused (chain exhausted).
-    for round in 1..=4 {
+    for round in 1..=ant3_platform::limits::REWORK_CHAIN_LIMIT {
         let r = provision(&s, &t);
         s.claim_board_task(id(&r), id(&t)).unwrap();
         finish(&s, &r, "completed");
@@ -1117,7 +1119,7 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
         s.review_board_task(
             id(&t),
             &ReviewInput { run_id: id(&r).into(), decision: ReviewDecision::ChangesRequested, feedback: "once more".into() },
-            "rework-5",
+            "rework-overflow",
         )
         .unwrap_err()
         .1,

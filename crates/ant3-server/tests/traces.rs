@@ -112,15 +112,15 @@ fn agent_deposits_are_bounded_idempotent_and_quota_limited() {
             "invalid_board_trace"
         );
     }
-    // Eight deposits per Run, then quota.
-    for i in 2..=256 {
+    // Fill the Run quota after the first successful deposit.
+    for i in 2..=traces::TRACE_DEPOSITS_PER_RUN {
         deposit(&s, run, &format!("trail{i}"), "path", &format!("d{i}"));
     }
     assert_eq!(
         s.deposit_board_trace(
             run,
             &TraceInput { key: "ninth".into(), kind: "path".into(), note: String::new() },
-            "d257"
+            "overflow"
         )
         .unwrap_err()
         .1,
@@ -128,7 +128,7 @@ fn agent_deposits_are_bounded_idempotent_and_quota_limited() {
     );
     let view = s.read_board_traces(run, Some(0.0)).unwrap();
     assert_eq!(view["root_id"], t["id"]);
-    assert_eq!(view["traces"].as_array().unwrap().len(), 256);
+    assert_eq!(view["traces"].as_array().unwrap().len(), traces::TRACE_DEPOSITS_PER_RUN);
     assert_eq!(view["half_life_ms"], traces::TRACE_HALF_LIFE_MS);
     // Sorted by strength descending; equal strengths keep a stable order.
     let strengths: Vec<f64> = view["traces"]

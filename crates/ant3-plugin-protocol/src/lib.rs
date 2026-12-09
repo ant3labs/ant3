@@ -62,8 +62,8 @@ impl Manifest {
             || !self.id.contains('.')
             || !name(&self.version)
             || self.description.trim().is_empty()
-            || self.description.len() > 2000
-            || self.instructions.len() > 32000
+            || self.description.len() > crate::limits::PROCESS_PLUGIN_DESCRIPTION_BYTES
+            || self.instructions.len() > crate::limits::PROCESS_PLUGIN_INSTRUCTIONS_BYTES
             || !(100..=30000).contains(&self.timeout_ms)
             || self.files.is_empty()
             || self.files.len() > crate::limits::PLUGIN_FILES

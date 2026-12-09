@@ -132,9 +132,11 @@ pub async fn up_with_sharing(
     };
     let port = daemon.port;
     println!(
-        "Ant³ kernel preview: http://127.0.0.1:{port}\nData: {}\nLogin / API token file: {}\nWorker slots: 8 · instance quota: 256\nOpen the console and paste the local token to log in. Ctrl-C drains active runs.",
+        "Ant³ kernel preview: http://127.0.0.1:{port}\nData: {}\nLogin / API token file: {}\nWorker slots: {} · instance quota: {}\nOpen the console and paste the local token to log in. Ctrl-C drains active runs.",
         data_dir.display(),
-        data_dir.join("token").display()
+        data_dir.join("token").display(),
+        ant3_domain::limits::WORKERS,
+        ant3_domain::limits::INSTANCES,
     );
     if let Some((gateway, relay)) = &sharing {
         for address in gateway.addresses() {
