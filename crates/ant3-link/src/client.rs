@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Connector {
