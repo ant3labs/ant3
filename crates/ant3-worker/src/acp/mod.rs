@@ -19,12 +19,29 @@ pub(super) use ant3::limits::ACP_PROMPT_BYTES as MAX_PROMPT;
 use ant3::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
-pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>);
+pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
+
+#[derive(serde::Serialize)]
+pub struct AgentDisplay {
+    id: String,
+    name: String,
+    source: String,
+    accent: Option<u32>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Executor {
     id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    accent: Option<u32>,
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
+    #[serde(default)]
     command: String,
     #[serde(default)]
     args: Vec<String>,
@@ -33,6 +50,10 @@ struct Executor {
     auth_method: Option<String>,
     #[serde(default)]
     disabled_models: Vec<String>,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 impl AcpExecutors {
@@ -46,9 +67,11 @@ impl AcpExecutors {
         let entries: Vec<Executor> =
             serde_json::from_slice(bytes).map_err(|_| "invalid ACP executor configuration")?;
         let mut executors = BTreeMap::new();
+        let mut display = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
         for entry in entries {
             if !valid_id(&entry.id)
-                || entry.command.trim().is_empty()
+                || (entry.enabled && entry.command.trim().is_empty())
                 || entry.command.contains('\0')
                 || entry.args.iter().any(|arg| arg.contains('\0'))
                 || entry.disabled_models.iter().any(String::is_empty)
@@ -62,11 +85,24 @@ impl AcpExecutors {
             {
                 return Err("invalid ACP executor registration");
             }
-            if executors.insert(entry.id.clone(), entry).is_some() {
+            if !ids.insert(entry.id.clone()) {
                 return Err("duplicate ACP executor id");
             }
+            display.push(AgentDisplay {
+                id: entry.id.clone(),
+                name: entry.name.clone().unwrap_or_else(|| entry.id.clone()),
+                source: entry.source.clone().unwrap_or_else(|| entry.id.clone()),
+                accent: entry.accent,
+            });
+            if entry.enabled {
+                executors.insert(entry.id.clone(), entry);
+            }
         }
-        Ok(Self(Arc::new(executors)))
+        Ok(Self(Arc::new(executors), Arc::new(display)))
+    }
+
+    pub fn display(&self) -> &[AgentDisplay] {
+        &self.1
     }
 
     pub(super) fn capability(&self) -> Option<ToolSpec> {

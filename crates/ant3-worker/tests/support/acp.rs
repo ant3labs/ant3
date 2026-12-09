@@ -39,6 +39,26 @@ fn executors() -> AcpExecutors {
     .unwrap()
 }
 
+#[test]
+fn disabled_agent_is_visible_in_settings_but_cannot_execute() {
+    let executors = AcpExecutors::parse(
+        br#"[
+            {"id":"legacy","command":"python3"},
+            {"id":"custom","name":"My Codex","source":"codex-acp","accent":123,"enabled":false,"command":""}
+        ]"#,
+    )
+    .unwrap();
+    assert_eq!(executors.ids().collect::<Vec<_>>(), ["legacy"]);
+    assert!(!executors.contains("custom"));
+    assert_eq!(
+        serde_json::to_value(executors.display()).unwrap(),
+        json!([
+            {"id":"legacy","name":"legacy","source":"legacy","accent":null},
+            {"id":"custom","name":"My Codex","source":"codex-acp","accent":123}
+        ])
+    );
+}
+
 #[tokio::test]
 async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
     let workspace = Workspace::new();

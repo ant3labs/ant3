@@ -445,6 +445,7 @@ pub(super) async fn settings_catalog(
         "model_services": app.store.model_services()?,
         "plugins": app.store.list("plugins")?,
         "agent_executors": executors.ids().collect::<Vec<_>>(),
+        "agents": executors.display(),
     })))
 }
 
