@@ -56,7 +56,7 @@ pub fn prepare(cache: &Path, source: &Path) -> PResult<(Manifest, String)> {
         .canonicalize()
         .map_err(|_| fault(400, "plugin_source_unreadable"))?;
     let manifest: Manifest =
-        serde_json::from_slice(&read(&root.join("manifest.json"), 128 * 1024)?)
+        serde_json::from_slice(&read(&root.join("manifest.json"), ant3::limits::PLUGIN_MANIFEST_BYTES)?)
             .map_err(|_| fault(400, "invalid_plugin_manifest"))?;
     manifest
         .validate()
@@ -64,9 +64,9 @@ pub fn prepare(cache: &Path, source: &Path) -> PResult<(Manifest, String)> {
     let mut files = Vec::new();
     let mut total = 0;
     for (path, hash) in &manifest.files {
-        let bytes = read(&file(&root, path)?, 8 * 1024 * 1024)?;
+        let bytes = read(&file(&root, path)?, ant3::limits::PLUGIN_PACKAGE_BYTES as u64)?;
         total += bytes.len();
-        if total > 8 * 1024 * 1024 {
+        if total > ant3::limits::PLUGIN_PACKAGE_BYTES {
             return Err(fault(400, "plugin_package_too_large"));
         }
         if &digest(&bytes) != hash {
@@ -128,11 +128,11 @@ pub fn verify(cache: &Path, hash: &str, manifest: &Manifest) -> PResult<PathBuf>
     {
         return Err(fault(409, "plugin_cache_tampered"));
     }
-    if read(&root.join("manifest.json"), 128 * 1024)? != serde_json::to_vec(manifest)? {
+    if read(&root.join("manifest.json"), ant3::limits::PLUGIN_MANIFEST_BYTES)? != serde_json::to_vec(manifest)? {
         return Err(fault(409, "plugin_cache_tampered"));
     }
     for (path, hash) in &manifest.files {
-        if &digest(&read(&file(&root, path)?, 8 * 1024 * 1024)?) != hash {
+        if &digest(&read(&file(&root, path)?, ant3::limits::PLUGIN_PACKAGE_BYTES as u64)?) != hash {
             return Err(fault(409, "plugin_cache_tampered"));
         }
     }

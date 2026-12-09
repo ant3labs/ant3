@@ -74,9 +74,9 @@ impl Store {
             if configuration.agent.as_ref().is_some_and(|agent| {
                 !valid_name(&agent.executor)
                     || agent.model.as_ref().is_some_and(|model| {
-                        model.trim().is_empty() || model.len() > 256
+                        model.trim().is_empty() || model.len() > crate::limits::PRESET_AGENT_MODEL_BYTES
                     })
-                    || agent.mcp_servers.len() > 16
+                    || agent.mcp_servers.len() > crate::limits::PRESET_AGENT_MCP_SERVERS
                     || agent.mcp_servers.iter().any(|server| {
                         !server.is_object() || server["name"].as_str().is_none_or(str::is_empty)
                     })
@@ -95,7 +95,7 @@ impl Store {
             core(&snapshot)?.validate()?;
             parameter_contract(&snapshot)?;
             let body = serde_json::to_string(&configuration)?;
-            if body.len() > 64 * 1024 {
+            if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
                 return Err(fault(400, "preset_configuration_too_large"));
             }
             tx.execute(
@@ -175,7 +175,7 @@ fn apply(
     }
     if let Some(plugins) = &configuration.plugins {
         let mut ids = BTreeSet::new();
-        if plugins.len() > 16 || plugins.iter().any(|plugin| !ids.insert(&plugin.id)) {
+        if plugins.len() > crate::limits::PRESET_PLUGIN_COUNT || plugins.iter().any(|plugin| !ids.insert(&plugin.id)) {
             return Err(fault(400, "invalid_preset_plugin_bindings"));
         }
         let locks = plugins

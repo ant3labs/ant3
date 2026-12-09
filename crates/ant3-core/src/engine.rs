@@ -181,7 +181,7 @@ impl Ant {
                 name: WAIT_TOOL.into(),
                 description: "Suspend this run until a timer elapses. Use for an external operation that is still pending. Call alone after receiving prior tool results. The same task resumes with its history and can recheck the existing operation. Include a short user-visible reason without credentials.".into(),
                 parameters: json!({"type":"object","properties":{
-                    "seconds":{"type":"integer","minimum":5,"maximum":86400},
+                    "seconds":{"type":"integer","minimum":crate::limits::RUN_WAIT_MIN_SECONDS,"maximum":crate::limits::RUN_WAIT_MAX_SECONDS},
                     "reason":{"type":"string","minLength":1,"maxLength":240}
                 },"required":["seconds","reason"],"additionalProperties":false}),
                 mutates: false,
@@ -1041,7 +1041,7 @@ fn timer_wait(arguments: &Value) -> Option<TimerWait> {
     }
     let seconds = arguments.get("seconds")?.as_i64()?;
     let reason = arguments.get("reason")?.as_str()?.trim();
-    if !(5..=86_400).contains(&seconds) || reason.is_empty() || reason.chars().count() > 240 {
+    if !(crate::limits::RUN_WAIT_MIN_SECONDS..=crate::limits::RUN_WAIT_MAX_SECONDS).contains(&seconds) || reason.is_empty() || reason.chars().count() > crate::limits::RUN_WAIT_REASON_CHARS {
         return None;
     }
     let now = std::time::SystemTime::now()

@@ -283,8 +283,8 @@ impl Store {
         let name = input.name.trim();
         let base = input.base_url.trim().trim_end_matches('/');
         let models = &input.models;
-        if name.is_empty() || models.is_empty() || models.len() > 1000
-            || models.iter().any(|model| model.trim().is_empty() || model.len() > 300) {
+        if name.is_empty() || models.is_empty() || models.len() > crate::limits::MODEL_SERVICE_MODELS
+            || models.iter().any(|model| model.trim().is_empty() || model.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES) {
             return Err(fault(400, "invalid_model_service"));
         }
         let selected = input.selected_model()?.map(str::to_owned);
@@ -482,7 +482,7 @@ impl Store {
         if input.count == 0
             || input.count > crate::limits::INSTANCES
             || key.is_empty()
-            || key.len() > 160
+            || key.len() > crate::limits::COMMAND_KEY_BYTES
         {
             return Err(fault(400, "invalid_spawn_or_idempotency_key"));
         }
@@ -557,9 +557,9 @@ impl Store {
     #[cfg(feature = "test-support")]
     pub fn enqueue(&self, agent: &str, input: &RunInput, key: &str) -> PResult<Value> {
         if input.text.trim().is_empty()
-            || input.text.len() > 64000
+            || input.text.len() > crate::limits::RUN_INPUT_BYTES
             || key.is_empty()
-            || key.len() > 160
+            || key.len() > crate::limits::COMMAND_KEY_BYTES
         {
             return Err(fault(400, "invalid_run_or_idempotency_key"));
         }
@@ -775,22 +775,27 @@ impl Store {
         let connection = self.lock()?;
         let sql = match table {
             "presets" => {
-                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets ORDER BY CASE WHEN (name='default-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT 200"
+                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets ORDER BY CASE WHEN (name='default-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT ?"
             }
             "plugins" => {
-                "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT 200"
+                "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT ?"
             }
             "instances" => {
-                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',slot,'generation',generation) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT 200"
+                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',slot,'generation',generation) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT ?"
             }
             "runs" => {
-                "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT 100"
+                "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT ?"
             }
             _ => return Err(fault(404, "collection_not_found")),
         };
+        let limit = if table == "runs" {
+            crate::limits::SNAPSHOT_RUNS
+        } else {
+            crate::limits::SNAPSHOT_COLLECTION
+        };
         let mut stmt = connection.prepare(sql)?;
         let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
+            .query_map([limit], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         rows.into_iter()
             .map(|body| Ok(serde_json::from_str(&body)?))

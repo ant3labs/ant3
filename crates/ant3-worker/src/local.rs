@@ -10,7 +10,7 @@ use tokio::{
     process::Command,
 };
 
-const OUTPUT_LIMIT: usize = 128 * 1024;
+use ant3::limits::COMMAND_OUTPUT_BYTES as OUTPUT_LIMIT;
 
 pub(super) struct LocalTool {
     pub name: &'static str,

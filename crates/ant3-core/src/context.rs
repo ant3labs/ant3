@@ -24,12 +24,12 @@ pub struct ContextBudget {
 impl Default for ContextBudget {
     fn default() -> Self {
         Self {
-            window_tokens: 128_000,
-            trigger_percent: 80,
-            target_percent: 60,
-            max_summary_tokens: 8192,
-            output_reserve_tokens: 8192,
-            keep_recent_exchanges: 2,
+            window_tokens: crate::limits::CONTEXT_WINDOW_TOKENS,
+            trigger_percent: crate::limits::CONTEXT_TRIGGER_PERCENT,
+            target_percent: crate::limits::CONTEXT_TARGET_PERCENT,
+            max_summary_tokens: crate::limits::CONTEXT_SUMMARY_TOKENS,
+            output_reserve_tokens: crate::limits::CONTEXT_OUTPUT_RESERVE_TOKENS,
+            keep_recent_exchanges: crate::limits::CONTEXT_KEEP_RECENT_EXCHANGES,
         }
     }
 }

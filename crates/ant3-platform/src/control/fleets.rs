@@ -22,7 +22,7 @@ fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Opt
     }
 }
 fn key_valid(key: &str) -> PResult<()> {
-    if key.is_empty() || key.len() > 160 {
+    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_idempotency_key"));
     }
     Ok(())
@@ -299,7 +299,7 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
         || !["finite", "maintain"].contains(&plan.mode.as_str())
         || plan
             .ttl_seconds
-            .is_some_and(|ttl| ttl == 0 || ttl > 2_592_000)
+            .is_some_and(|ttl| ttl == 0 || ttl > crate::limits::FLEET_MAX_TTL_SECONDS)
     {
         return Err(fault(400, "invalid_fleet_plan"));
     }

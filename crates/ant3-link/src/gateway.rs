@@ -58,8 +58,8 @@ impl Gateway {
             "invalid local upstream"
         );
         let http = Client::builder()
-            .connect_timeout(Duration::from_secs(2))
-            .read_timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(crate::limits::SHARED_CONNECT_SECONDS))
+            .read_timeout(Duration::from_secs(crate::limits::SHARED_READ_SECONDS))
             .redirect(Policy::none())
             .no_proxy()
             .build()?;
@@ -80,7 +80,7 @@ impl Gateway {
             .route("/ant3-share/pair", post(exchange))
             .route("/ant3-share/api/{*path}", get(forward).post(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
-            .layer(DefaultBodyLimit::max(128 * 1024))
+            .layer(DefaultBodyLimit::max(crate::limits::SHARED_JSON_BYTES))
             .with_state(state);
         let mut gateway = Self {
             router,
@@ -429,7 +429,7 @@ async fn forward(
             reqwest::Body::wrap_stream(body.into_data_stream()),
         ))
     } else if method == Method::POST {
-        match to_bytes(body, 128 * 1024).await {
+        match to_bytes(body, crate::limits::SHARED_JSON_BYTES).await {
             Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
             Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         }

@@ -45,8 +45,8 @@ impl Provider {
         }
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(ant3_domain::limits::MODEL_CONNECT_SECONDS))
+            .read_timeout(Duration::from_secs(ant3_domain::limits::MODEL_READ_SECONDS))
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
         Ok(Self {
@@ -63,7 +63,7 @@ impl Provider {
         let models: Value = response.json().await.map_err(|_| fault(502, "invalid_model_list"))?;
         let data = models["data"].as_array().ok_or_else(|| fault(502, "invalid_model_list"))?;
         let mut result: Vec<_> = data.iter().filter_map(|model| model["id"].as_str())
-            .filter(|id| !id.is_empty() && id.len() <= 300).take(1000).map(str::to_owned).collect();
+            .filter(|id| !id.is_empty() && id.len() <= ant3_domain::limits::MODEL_SERVICE_MODEL_BYTES).take(ant3_domain::limits::MODEL_SERVICE_MODELS).map(str::to_owned).collect();
         result.sort_unstable();
         result.dedup();
         Ok(result)
@@ -439,7 +439,7 @@ impl Provider {
         let mut request = self
             .client
             .post(format!("{}/{path}", self.base))
-            .timeout(Duration::from_secs(600))
+            .timeout(Duration::from_secs(ant3_domain::limits::MODEL_REQUEST_SECONDS))
             .json(&body);
         if self.protocol == Protocol::Anthropic {
             request = request.header("anthropic-version", "2023-06-01");

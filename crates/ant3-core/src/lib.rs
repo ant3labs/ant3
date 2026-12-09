@@ -20,6 +20,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
+pub mod limits;
 mod engine;
 mod registry;
 pub use engine::Ant;
@@ -305,9 +306,9 @@ impl Default for Limits {
         // 一轮真实的整理任务（查人、读技能、写人物、再核对）很容易超过十次
         // 工具调用；上限放得宽一些，超时与“停止”按钮负责兜住成本。
         Self {
-            rounds: 256,
-            tool_calls: 1024,
-            timeout: Duration::from_secs(3600),
+            rounds: crate::limits::ENGINE_ROUNDS,
+            tool_calls: crate::limits::ENGINE_TOOL_CALLS,
+            timeout: Duration::from_secs(crate::limits::ENGINE_TIMEOUT_SECONDS),
         }
     }
 }

@@ -7,8 +7,8 @@ use std::{
 use url::{Host, Url};
 use uuid::Uuid;
 
-const MAX_ROUTES: usize = 8;
-const MAX_ENDPOINT_BYTES: usize = 512;
+use crate::limits::PAIRING_ROUTES as MAX_ROUTES;
+use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
 const PAIR_PATH: &str = "/ant3-share/pair";
 const MULTI_ROUTE_LINK: &str = "ant3://link/ant3-share/pair";
 
@@ -88,7 +88,7 @@ impl FromStr for Invitation {
     type Err = anyhow::Error;
 
     fn from_str(link: &str) -> Result<Self> {
-        ensure!(link.len() <= 8192, "pairing link is too long");
+        ensure!(link.len() <= crate::limits::PAIRING_LINK_BYTES, "pairing link is too long");
         let mut url = Url::parse(link.trim()).context("invalid Ant³ pairing link")?;
         ensure!(url.path() == PAIR_PATH, "invalid Ant³ pairing path");
         let envelope = url.scheme() == "ant3";

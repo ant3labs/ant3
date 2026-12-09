@@ -17,7 +17,7 @@ pub use ant3_domain::board::{
 };
 pub use ant3_domain::traces::TraceInput;
 fn key_valid(key: &str) -> PResult<()> {
-    if key.is_empty() || key.len() > 160 {
+    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
     } else {
         Ok(())
@@ -158,9 +158,9 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .map(|s| serde_json::from_str(&s))
         .transpose()?
         .unwrap_or(Value::Null);
-    let mut stmt = tx.prepare("SELECT json_object('run_id',id,'decision',review_decision,'feedback',review_feedback,'author_kind',review_author_kind,'created_at',review_created_at) FROM runs WHERE review_task_id=? ORDER BY review_created_at DESC,review_order DESC LIMIT 16")?;
+    let mut stmt = tx.prepare("SELECT json_object('run_id',id,'decision',review_decision,'feedback',review_feedback,'author_kind',review_author_kind,'created_at',review_created_at) FROM runs WHERE review_task_id=? ORDER BY review_created_at DESC,review_order DESC LIMIT ?")?;
     let reviews = stmt
-        .query_map([id], |r| r.get::<_, String>(0))?
+        .query_map(params![id, crate::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
         .collect::<PResult<Vec<_>>>()?;
     value["review_state"] = if value["parent_id"].is_null() {
@@ -499,8 +499,8 @@ impl Store {
     }
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT 100")?;
-            let roots=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT ?")?;
+            let roots=stmt.query_map([crate::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             let mut tasks=vec![];let mut agents=vec![];
             for root in &roots {
@@ -553,7 +553,7 @@ impl Store {
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > 2000 {
+        if message.trim().is_empty() || message.len() > crate::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
         self.board_transaction(|tx| {
@@ -628,7 +628,7 @@ impl Store {
         self.board_transaction(|tx| scope(tx, run, false))
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
-        self.read_board_page(run, 0, 16)
+        self.read_board_page(run, 0, crate::limits::BOARD_TOOL_PAGE)
     }
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
@@ -644,7 +644,7 @@ impl Store {
         limit: usize,
         neighborhood: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > 16 {
+        if limit == 0 || limit > crate::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
         self.board_transaction(|tx| {
@@ -691,7 +691,7 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> PResult<Value> {
-        if limit == 0 || limit > 16000 {
+        if limit == 0 || limit > crate::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
         self.board_transaction(|tx| {
@@ -718,7 +718,7 @@ impl Store {
         version: &str,
         reason: &str,
     ) -> PResult<Value> {
-        if !valid_name(name) || !valid_name(version) || reason.len() > 2000 {
+        if !valid_name(name) || !valid_name(version) || reason.len() > crate::limits::ROUTING_REASON_BYTES {
             return Err(fault(400, "invalid_board_route"));
         }
         if AntKind::from_preset(name, version) == Some(AntKind::Soldier) {

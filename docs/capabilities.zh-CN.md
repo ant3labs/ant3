@@ -130,6 +130,7 @@ crates/
 │   │   ├── engine.rs
 │   │   ├── interaction.md
 │   │   ├── lib.rs
+│   │   ├── limits.rs
 │   │   ├── policy.rs
 │   │   ├── prompt.rs
 │   │   ├── registry.rs

@@ -5,8 +5,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fmt::Write as _, fs};
 
-pub const MAX_ATTACHMENTS: usize = 10;
-pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
+pub use crate::limits::TASK_ATTACHMENT_COUNT as MAX_ATTACHMENTS;
+pub use crate::limits::TASK_ATTACHMENT_TOTAL_BYTES as MAX_ATTACHMENT_BYTES;
 
 pub struct AttachmentInput {
     pub name: String,
@@ -40,11 +40,11 @@ pub(super) fn fingerprint(
     let mut digests = Vec::with_capacity(attachments.len());
     for item in attachments {
         if item.name.trim().is_empty()
-            || item.name.len() > 255
+            || item.name.len() > crate::limits::ATTACHMENT_NAME_BYTES
             || matches!(item.name.as_str(), "." | "..")
             || item.name.contains(['/', '\\', ':'])
             || item.name.chars().any(char::is_control)
-            || item.media_type.len() > 127
+            || item.media_type.len() > crate::limits::ATTACHMENT_MEDIA_TYPE_BYTES
             || !item.media_type.contains('/')
             || item.media_type.chars().any(|c| !c.is_ascii_graphic())
         {

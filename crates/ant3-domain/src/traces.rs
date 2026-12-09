@@ -6,15 +6,15 @@
 use crate::*;
 
 /// Strength halves every 30 minutes without reinforcement.
-pub const TRACE_HALF_LIFE_MS: i64 = 30 * 60 * 1000;
+pub use crate::limits::TRACE_HALF_LIFE_MS;
 /// Saturation cap: positive feedback cannot grow without bound.
-pub const TRACE_MAX_STRENGTH: f64 = 100.0;
-pub const TRACES_PER_ROOT: usize = 4096;
+pub use crate::limits::TRACE_MAX_STRENGTH;
+pub use crate::limits::BOARD_TRACES_PER_ROOT as TRACES_PER_ROOT;
 /// Local perception: agent trace reads default to trails at or above this
 /// decayed strength. Weaker trails exist but stay below the agent's notice
 /// threshold unless it explicitly asks for everything.
-pub const PERCEPTION_THRESHOLD: f64 = 1.0;
-pub const TRACE_DEPOSITS_PER_RUN: usize = 256;
+pub use crate::limits::TRACE_PERCEPTION_THRESHOLD as PERCEPTION_THRESHOLD;
+pub use crate::limits::BOARD_TRACES_PER_RUN as TRACE_DEPOSITS_PER_RUN;
 /// Fixed deposit weights. Agents cannot choose amounts; only the platform
 /// decides how much a verified event is worth.
 pub const TRACE_AGENT_AMOUNT: f64 = 2.0;
@@ -46,7 +46,7 @@ impl TraceInput {
     pub fn validate(&self) -> PResult<()> {
         if !valid_name(&self.key)
             || !AGENT_TRACE_KINDS.contains(&self.kind.as_str())
-            || self.note.len() > 500
+            || self.note.len() > crate::limits::BOARD_TRACE_NOTE_BYTES
         {
             return Err(fault(400, "invalid_board_trace"));
         }

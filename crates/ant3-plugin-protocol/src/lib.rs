@@ -1,11 +1,15 @@
 //! Portable v1 manifest and strict, bounded JSON Schema subset.
+#[path = "../../ant3-core/src/limits.rs"]
+#[allow(dead_code)]
+mod limits;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROTOCOL: &str = "ant3-plugin-rpc/v1";
 pub const API: &str = "ant3.plugins/v1";
-pub const MAX_FRAME: u64 = 128 * 1024;
+pub use crate::limits::PLUGIN_FRAME_BYTES as MAX_FRAME;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +66,7 @@ impl Manifest {
             || self.instructions.len() > 32000
             || !(100..=30000).contains(&self.timeout_ms)
             || self.files.is_empty()
-            || self.files.len() > 32
+            || self.files.len() > crate::limits::PLUGIN_FILES
             || !self.files.contains_key(&self.runtime.entry)
             || !package_path(&self.runtime.entry)
             || self
@@ -76,7 +80,7 @@ impl Manifest {
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             })
             || self.tools.is_empty()
-            || self.tools.len() > 16
+            || self.tools.len() > crate::limits::PLUGIN_TOOLS
         {
             return Err("invalid_manifest".into());
         }
@@ -106,8 +110,8 @@ pub fn check_schema(schema: &Value) -> Result<(), String> {
     fn walk(s: &Value, depth: usize, nodes: &mut usize) -> Result<(), String> {
         *nodes += 1;
         let o = s.as_object().ok_or("schema_must_be_object")?;
-        if depth > 16
-            || *nodes > 512
+        if depth > crate::limits::PLUGIN_SCHEMA_DEPTH
+            || *nodes > crate::limits::PLUGIN_SCHEMA_NODES
             || o.keys().any(|k| {
                 ![
                     "type",
@@ -181,7 +185,7 @@ pub fn check_schema(schema: &Value) -> Result<(), String> {
                 let props = s["properties"]
                     .as_object()
                     .ok_or("schema_properties_required")?;
-                if props.len() > 64 {
+                if props.len() > crate::limits::PLUGIN_SCHEMA_PROPERTIES {
                     return Err("too_many_schema_properties".into());
                 }
                 for nested in props.values() {

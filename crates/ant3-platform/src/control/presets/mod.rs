@@ -165,11 +165,11 @@ fn parameter_contract(snapshot: &Value) -> PResult<()> {
     let properties = schema["properties"]
         .as_object()
         .ok_or_else(|| fault(400, "invalid_parameters_schema"))?;
-    if properties.len() > 32 || properties.keys().any(|k| !valid_name(k)) {
+    if properties.len() > crate::limits::PRESET_PARAMETER_COUNT || properties.keys().any(|k| !valid_name(k)) {
         return Err(fault(400, "invalid_parameter_names"));
     }
     if let Some(defaults) = defaults {
-        if serde_json::to_vec(defaults)?.len() > 16384 {
+        if serde_json::to_vec(defaults)?.len() > crate::limits::PRESET_PARAMETERS_BYTES {
             return Err(fault(400, "parameters_too_large"));
         }
         for (key, value) in defaults {
@@ -209,7 +209,7 @@ pub fn instantiate(mut snapshot: Value, supplied: &Map<String, Value>) -> PResul
         .cloned()
         .unwrap_or_default();
     parameters.extend(supplied.clone());
-    if serde_json::to_vec(&parameters)?.len() > 16384 {
+    if serde_json::to_vec(&parameters)?.len() > crate::limits::PRESET_PARAMETERS_BYTES {
         return Err(fault(400, "parameters_too_large"));
     }
     if let Some(schema) = snapshot.get("parameters_schema") {
@@ -362,7 +362,7 @@ impl Store {
             let mut lineage=snapshot.get("lineage").and_then(Value::as_array).cloned().unwrap_or_default();
             if let Some(parent)=&draft.extends {
                 lineage.push(json!({"name":parent.name,"version":parent.version}));
-                if lineage.len()>16 || lineage.iter().any(|p|p["name"]==draft.name&&p["version"]==draft.version) {return Err(fault(400,"preset_inheritance_depth_or_cycle"));}
+                if lineage.len()>crate::limits::PRESET_INHERITANCE_DEPTH || lineage.iter().any(|p|p["name"]==draft.name&&p["version"]==draft.version) {return Err(fault(400,"preset_inheritance_depth_or_cycle"));}
             }
             snapshot["name"]=draft.name.clone().into();snapshot["version"]=draft.version.clone().into();
             snapshot.as_object_mut().unwrap().remove("ant_kind");
@@ -382,7 +382,7 @@ impl Store {
             };
             if snapshot["protocol"]=="codex-cli" { return Err(fault(400,"select_model_protocol_for_codex_extension")); }
             snapshot.as_object_mut().unwrap().remove("codex_cli");
-            if references.len()>16 {return Err(fault(400,"too_many_plugin_bindings"));}
+            if references.len()>crate::limits::PRESET_PLUGIN_COUNT {return Err(fault(400,"too_many_plugin_bindings"));}
             let mut ids=BTreeSet::new();let mut locks=Vec::new();let mut tool_names=BTreeSet::new();let mut instruction_bytes=0;
             for reference in &references {
                 if !ids.insert(&reference.id) {return Err(fault(400,"duplicate_plugin_binding"));}
@@ -398,7 +398,7 @@ impl Store {
                 }
                 locks.push(lock);
             }
-            if instruction_bytes>64000 || tool_names.len()>64 {return Err(fault(400,"preset_capability_limit"));}
+            if instruction_bytes>crate::limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES || tool_names.len()>crate::limits::PRESET_TOOL_COUNT {return Err(fault(400,"preset_capability_limit"));}
             let object=snapshot.as_object_mut().ok_or_else(||fault(500,"invalid_preset_snapshot"))?;
             for key in ["plugin_snapshot","plugin_snapshots","plugins","extends","lineage","publication"] {object.remove(key);}
             snapshot["plugin"]=if references.len()==1 {serde_json::to_value(&references[0])?} else {Value::Null};

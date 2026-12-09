@@ -10,9 +10,9 @@ use std::{
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-const MAX_ROOTS: usize = 128;
-const MAX_ENTRIES: usize = 100_000;
-const PAGE_SIZE: usize = 32;
+use crate::limits::COLONY_DIRECTORY_ROOTS as MAX_ROOTS;
+use crate::limits::COLONY_INDEX_ENTRIES as MAX_ENTRIES;
+use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
 
 #[derive(Debug, Serialize)]
 pub struct Folder {
@@ -142,7 +142,7 @@ impl Store {
     }
 
     pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
-        if search.query.len() > 2048 || search.offset > i64::MAX as usize - PAGE_SIZE {
+        if search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES || search.offset > i64::MAX as usize - PAGE_SIZE {
             return Err(fault(400, "invalid_colony_search"));
         }
         let connection = self.lock()?;

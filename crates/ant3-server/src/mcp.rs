@@ -3,7 +3,7 @@ use ant3_client::{ClientResult, Command, PlatformClient};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-const MAX_FRAME: u64 = 1024 * 1024;
+use ant3_domain::limits::MCP_FRAME_BYTES as MAX_FRAME;
 const PROTOCOL: &str = "2025-11-25";
 
 pub fn tools(allow_write: bool) -> Vec<Value> {
@@ -15,7 +15,7 @@ pub fn tools(allow_write: bool) -> Vec<Value> {
     let plan = json!({"type":"object","additionalProperties":false,"properties":{
         "preset_name":id,"preset_version":id,"count":{"type":"integer","minimum":1,"maximum":256},
         "mode":{"type":"string","enum":["finite","maintain"],"default":"finite"},
-        "ttl_seconds":{"type":"integer","minimum":1,"maximum":2592000},
+        "ttl_seconds":{"type":"integer","minimum":1,"maximum":ant3_domain::limits::FLEET_MAX_TTL_SECONDS},
         "parameters":{"type":"object","description":"Values validated against the selected Preset parameter schema."}
     },"required":["preset_name","preset_version","count"]});
     let preset = json!({"type":"object","additionalProperties":false,"properties":{

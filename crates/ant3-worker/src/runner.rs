@@ -351,7 +351,7 @@ pub(super) async fn execute(
             .as_str()
             .or_else(|| task["result"]["output"].as_str())
             .unwrap_or_default();
-        let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(8000)];
+        let earlier_output = &earlier_output[..earlier_output.floor_char_boundary(ant3::limits::REWORK_PREVIOUS_OUTPUT_BYTES)];
         let review = task["reviews"].get(0).unwrap_or(&Value::Null).to_string();
         let review = &review[..review.floor_char_boundary(4000)];
         let mut prompt = format!(
@@ -503,7 +503,7 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     }));
-    instructions.push_str(&conversation.prompt(48_000));
+    instructions.push_str(&conversation.prompt(ant3::limits::CONVERSATION_PROMPT_BYTES));
     registry
         .task(AgentProfile {
             name: "agent".into(),

@@ -56,7 +56,7 @@ fn save_command(
     Ok(())
 }
 fn valid_key(key: &str) -> PResult<()> {
-    if key.is_empty() || key.len() > 160 {
+    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_idempotency_key"))
     } else {
         Ok(())
@@ -73,7 +73,7 @@ impl Store {
         valid_key(key)?;
         if !valid_name(recipient)
             || input.text.trim().is_empty()
-            || input.text.len() > 8000
+            || input.text.len() > crate::limits::AGENT_MESSAGE_BYTES
             || [&input.correlation_id, &input.causation_id]
                 .into_iter()
                 .flatten()
@@ -113,20 +113,20 @@ impl Store {
                     return Err(fault(403,"message_recipient_out_of_scope"));
                 }
                 let count:i64=tx.query_row("SELECT count(*) FROM messages WHERE source_run_id=?",[run],|r|r.get(0))?;
-                if count>=256 {return Err(fault(409,"message_run_quota_exceeded"));}
+                if count>=crate::limits::MESSAGES_PER_RUN {return Err(fault(409,"message_run_quota_exceeded"));}
                 sender_id=Some(agent);source_run=Some(run.to_owned());
             } else if let Some(parent)=&cause {
                 let (root,hops):(String,i64)=tx.query_row("SELECT correlation_id,depth FROM messages WHERE id=?",[parent],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"causation_message_not_found"))?;
                 if correlation.as_ref().is_some_and(|c|c!=&root) {return Err(fault(400,"message_causal_context_conflict"));}
                 correlation=Some(root);depth=hops+1;
             }
-            if depth>64 {return Err(fault(409,"message_hop_limit"));}
+            if depth>crate::limits::MESSAGE_CAUSAL_DEPTH {return Err(fault(409,"message_hop_limit"));}
             let pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL)",[],|r|r.get(0))?;
             let recipient_pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE recipient_id=? AND (delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL))",[recipient],|r|r.get(0))?;
-            if pending>=8192||recipient_pending>=256 {return Err(fault(409,"message_backlog_full"));}
+            if pending>=crate::limits::MESSAGES_PENDING_TOTAL||recipient_pending>=crate::limits::MESSAGES_PENDING_PER_RECIPIENT {return Err(fault(409,"message_backlog_full"));}
             let message=id("message");let correlation=correlation.unwrap_or_else(||message.clone());
             let count:i64=tx.query_row("SELECT count(*) FROM messages WHERE correlation_id=?",[&correlation],|r|r.get(0))?;
-            if count>=2048 {return Err(fault(409,"message_correlation_quota_exceeded"));}
+            if count>=crate::limits::MESSAGES_PER_CORRELATION {return Err(fault(409,"message_correlation_quota_exceeded"));}
             tx.execute("INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,causation_id,depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",params![message,if sender_id.is_some(){"agent"}else{"operator"},sender_id,source_run,recipient,input.text,correlation,cause,depth,now()])?;
             event(tx,"message.accepted",&message,json!({"sender_instance_id":sender_id,"source_run_id":source_run,"recipient_id":recipient,"correlation_id":correlation,"causation_id":cause,"depth":depth}))?;
             if let Some(run)=source_run {
@@ -149,9 +149,9 @@ impl Store {
         self.transaction(|tx| detail(tx, id))
     }
     pub fn messages(&self, query: &MessageQuery) -> PResult<Value> {
-        let limit = query.limit.unwrap_or(50);
+        let limit = query.limit.unwrap_or(crate::limits::MESSAGE_DEFAULT_PAGE);
         if query.after < 0
-            || !(1..=100).contains(&limit)
+            || !(1..=crate::limits::MESSAGE_MAX_PAGE).contains(&limit)
             || query.instance_id.as_ref().is_some_and(|id| !valid_name(id))
             || query
                 .direction
@@ -171,9 +171,9 @@ impl Store {
     }
     pub fn recent_messages(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
-            let mut statement = tx.prepare(&format!("{SELECT} ORDER BY m.seq DESC LIMIT 100"))?;
+            let mut statement = tx.prepare(&format!("{SELECT} ORDER BY m.seq DESC LIMIT ?"))?;
             let rows = statement
-                .query_map([], |r| r.get::<_, String>(0))?
+                .query_map([crate::limits::MESSAGE_MAX_PAGE], |r| r.get::<_, String>(0))?
                 .map(|v| Ok(serde_json::from_str::<Value>(&v?)?))
                 .collect::<PResult<Vec<_>>>()?;
             Ok(rows)
@@ -183,7 +183,7 @@ impl Store {
         valid_key(key)?;
         if !["discard", "resolve"].contains(&action.action.as_str())
             || action.note.trim().is_empty()
-            || action.note.len() > 2000
+            || action.note.len() > crate::limits::MESSAGE_DISPOSITION_BYTES
         {
             return Err(fault(400, "invalid_message_action"));
         }

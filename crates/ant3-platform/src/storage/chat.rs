@@ -20,7 +20,7 @@ impl Store {
         reply_to: Option<i64>,
     ) -> PResult<Value> {
         let text = text.trim();
-        if key.is_empty() || key.len() > 128 || text.is_empty() || text.len() > 8000 {
+        if key.is_empty() || key.len() > crate::limits::CHAT_COMMAND_KEY_BYTES || text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
             return Err(fault(400, "invalid_channel_message"));
         }
         self.transaction(|tx| {
@@ -66,13 +66,13 @@ impl Store {
         let db = self.lock()?;
         let mut query = db.prepare(
             "SELECT seq,at,body FROM events
-             WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT 101",
+             WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT ?",
         )?;
         let mut messages = query
-            .query_map([before.unwrap_or(i64::MAX)], channel_message)?
+            .query_map(params![before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1], channel_message)?
             .collect::<Result<Vec<_>, _>>()?;
-        let has_more = messages.len() > 100;
-        messages.truncate(100);
+        let has_more = messages.len() > crate::limits::CHAT_MESSAGE_PAGE;
+        messages.truncate(crate::limits::CHAT_MESSAGE_PAGE);
         Ok(json!({"messages":messages,"has_more":has_more}))
     }
 
@@ -101,9 +101,9 @@ impl Store {
                          SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL
                      )
                  ))
-                 ORDER BY e.seq {direction} LIMIT 101"
+                 ORDER BY e.seq {direction} LIMIT ?3"
             ))?;
-            let mut rows = query.query(params![before.unwrap_or(i64::MAX), after.unwrap_or(0)])?;
+            let mut rows = query.query(params![before.unwrap_or(i64::MAX), after.unwrap_or(0), crate::limits::CHAT_MESSAGE_PAGE + 1])?;
             let mut messages = Vec::new();
             let mut tasks = Vec::new();
             let mut newest = None;
@@ -111,7 +111,7 @@ impl Store {
             let mut count = 0;
             let mut has_more = false;
             while let Some(row) = rows.next()? {
-                if count == 100 {
+                if count == crate::limits::CHAT_MESSAGE_PAGE {
                     has_more = true;
                     break;
                 }
@@ -198,10 +198,10 @@ impl Store {
                 SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
                 FROM projected
             )
-            SELECT * FROM ranked WHERE event_rank<=201
+            SELECT * FROM ranked WHERE event_rank<=?5
             ORDER BY event_rank,root_id"
         )?;
-        let mut events = stmt.query_map(params![root,after,before,milestones], |r| {
+        let mut events = stmt.query_map(params![root,after,before,milestones,crate::limits::CHAT_EVENT_PAGE + 1], |r| {
             Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?))
         })?.map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
@@ -237,8 +237,8 @@ impl Store {
             .filter_map(|e| e["seq"].as_i64())
             .collect::<Vec<_>>();
         sequences.dedup();
-        let has_more = sequences.len() > 200;
-        if let Some(boundary) = sequences.get(200) {
+        let has_more = sequences.len() > crate::limits::CHAT_EVENT_PAGE;
+        if let Some(boundary) = sequences.get(crate::limits::CHAT_EVENT_PAGE) {
             events.retain(|e| e["seq"].as_i64() != Some(*boundary));
         }
         if after.is_none() {

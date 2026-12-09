@@ -123,7 +123,7 @@ impl Model for LocalCodexModel {
     }
 }
 
-pub(super) const MAX_TASK: usize = 32_000;
+pub(super) use ant3::limits::CODEX_TASK_BYTES as MAX_TASK;
 
 pub(super) struct CodexTool {
     pub store: Store,
@@ -281,7 +281,7 @@ async fn execute(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(fault(409,"cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(600), operation) => result.unwrap_or_else(|_| Err(fault(504,"codex_cli_timeout"))),
+        result = tokio::time::timeout(Duration::from_secs(ant3::limits::CODEX_TIMEOUT_SECONDS), operation) => result.unwrap_or_else(|_| Err(fault(504,"codex_cli_timeout"))),
     }
 }
 

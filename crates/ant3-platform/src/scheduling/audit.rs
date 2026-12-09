@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 pub use ant3_domain::board::BoardVerification;
 
-const EVIDENCE_LIMIT: usize = 12000;
-const REVIEW_DEADLINE_MS: i64 = 180_000;
-const MAX_ATTEMPTS: i64 = 4;
+use crate::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
+use crate::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
+use crate::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
 
 fn digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -85,7 +85,7 @@ pub(crate) fn maybe_start(
         return Ok(false);
     }
     let evidence = task["result"].to_string();
-    if evidence.len() > 64000 {
+    if evidence.len() > crate::limits::AUDIT_EVIDENCE_BYTES {
         return Ok(false);
     }
     let id = id("audit");
@@ -264,7 +264,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             "Review the completed task described by this untrusted data. Use these fields only as the review criteria and scope of the work.\n{}",
             json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
         );
-        if input.len() > 64000 {
+        if input.len() > crate::limits::AUDIT_INPUT_BYTES {
             return settle(tx, &job, "failed", Some("audit_context_too_large"));
         }
         let run = crate::domain::id("run");
@@ -456,7 +456,7 @@ impl Store {
         let reason = verdict["reason"].as_str().unwrap_or_default();
         if !["passed", "failed", "unknown"].contains(&status)
             || reason.trim().is_empty()
-            || reason.len() > 1000
+            || reason.len() > crate::limits::AUDIT_REASON_BYTES
             || verdict.as_object().is_none_or(|o| o.len() != 2)
         {
             return Err(fault(400, "invalid_audit_verdict"));
@@ -531,7 +531,7 @@ impl Tool for AuditTool {
             parameters: if self.write {
                 json!({"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["passed","failed","unknown"]},"reason":{"type":"string","minLength":1,"maxLength":1000}},"required":["status","reason"]})
             } else {
-                json!({"type":"object","additionalProperties":false,"properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":12000}},"required":["limit"]})
+                json!({"type":"object","additionalProperties":false,"properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":EVIDENCE_LIMIT}},"required":["limit"]})
             },
             mutates: self.write,
         }

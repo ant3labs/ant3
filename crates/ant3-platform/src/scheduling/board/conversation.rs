@@ -3,8 +3,8 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const RECENT_TURNS: usize = 6;
-const OLDER_TURNS: usize = 10;
+use crate::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
+use crate::limits::CONVERSATION_OLDER_EXCERPTS as OLDER_TURNS;
 const PREFACE: &str = "\n\nMain conversation before the current request (JSON, oldest to newest within each list).\n\
     The user fields contain earlier operator messages. Carry forward decisions, constraints \
     and unfinished work that still apply to your current assignment. The latest user request \

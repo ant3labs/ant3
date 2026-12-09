@@ -7,7 +7,7 @@ pub fn codex_spec() -> ant3::ToolSpec {
         ant3::ToolSpec {
             name: "external.codex".into(),
             description: "Delegate a concrete task to the local Codex CLI in your instance workspace. Supply the goal and acceptance criteria. Review its returned output before continuing.".into(),
-            parameters: json!({"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":32000}}}),
+            parameters: json!({"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":crate::limits::CODEX_TASK_BYTES}}}),
             mutates: true,
         }
 }

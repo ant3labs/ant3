@@ -31,7 +31,7 @@ pub fn id(prefix: &str) -> String {
 }
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty()
-        && s.len() <= 80
+        && s.len() <= crate::limits::IDENTIFIER_BYTES
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
@@ -117,9 +117,9 @@ impl Preset {
             || self.purpose.trim().is_empty()
             || self.objective.trim().is_empty()
             || self.instructions.trim().is_empty()
-            || self.purpose.len() > 2000
-            || self.objective.len() > 8000
-            || self.instructions.len() > 32000
+            || self.purpose.len() > crate::limits::PRESET_PURPOSE_BYTES
+            || self.objective.len() > crate::limits::PRESET_OBJECTIVE_BYTES
+            || self.instructions.len() > crate::limits::PRESET_INSTRUCTIONS_BYTES
         {
             return Err(fault(400, "invalid_preset"));
         }
@@ -140,9 +140,9 @@ impl Bundle {
         if !valid_name(&self.id)
             || !valid_name(&self.version)
             || self.description.trim().is_empty()
-            || self.description.len() > 2000
+            || self.description.len() > crate::limits::PROMPT_BUNDLE_DESCRIPTION_BYTES
             || self.instructions.trim().is_empty()
-            || self.instructions.len() > 32000
+            || self.instructions.len() > crate::limits::PROMPT_BUNDLE_INSTRUCTIONS_BYTES
         {
             return Err(fault(400, "invalid_prompt_bundle"));
         }

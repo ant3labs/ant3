@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Trace is a debugging window, not a log: older events are dropped.
-pub const CAPACITY: usize = 10_000;
+pub use crate::limits::TRACE_EVENT_CAPACITY as CAPACITY;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TraceEvent {

@@ -71,11 +71,11 @@ impl PublishInput {
 
     pub fn validate(&self) -> PResult<()> {
         if self.title.trim().is_empty()
-            || self.title.len() > 200
+            || self.title.len() > crate::limits::TASK_TITLE_BYTES
             || self.instructions.trim().is_empty()
-            || self.instructions.len() > 8000
+            || self.instructions.len() > crate::limits::TASK_INSTRUCTIONS_BYTES
             || self.acceptance.trim().is_empty()
-            || self.acceptance.len() > 8000
+            || self.acceptance.len() > crate::limits::TASK_ACCEPTANCE_BYTES
         {
             return Err(fault(400, "invalid_board_task"));
         }
@@ -104,7 +104,7 @@ impl BoardVerification {
     pub fn validate(&self) -> PResult<()> {
         if !valid_name(&self.preset_name)
             || !valid_name(&self.preset_version)
-            || self.max_auto_reworks > 2
+            || self.max_auto_reworks > crate::limits::AUDIT_AUTO_REWORKS
         {
             return Err(fault(400, "invalid_board_verification"));
         }
@@ -133,8 +133,8 @@ pub enum ReviewDecision {
 impl ReviewInput {
     pub fn validate(&self) -> PResult<()> {
         if self.run_id.is_empty()
-            || self.run_id.len() > 80
-            || self.feedback.len() > 8000
+            || self.run_id.len() > crate::limits::IDENTIFIER_BYTES
+            || self.feedback.len() > crate::limits::TASK_REVIEW_FEEDBACK_BYTES
             || (self.decision == ReviewDecision::ChangesRequested
                 && self.feedback.trim().is_empty())
         {

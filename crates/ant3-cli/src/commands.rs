@@ -254,9 +254,9 @@ pub async fn operations(args: OperationArgs) -> ClientResult<()> {
 fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
-        .take(128 * 1024 + 1)
+        .take(ant3_domain::limits::CLI_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() > 128 * 1024 {
+    if bytes.len() > ant3_domain::limits::CLI_INPUT_BYTES {
         return Err("input exceeds 128 KiB".into());
     }
     Ok(bytes)

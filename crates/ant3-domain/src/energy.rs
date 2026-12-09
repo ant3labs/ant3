@@ -9,19 +9,19 @@
 use crate::*;
 
 /// Default root energy when the publisher does not specify one.
-pub const ENERGY_DEFAULT: i64 = 100_000_000;
-pub const ENERGY_MAX: i64 = 1_000_000_000_000;
+pub use crate::limits::ENERGY_DEFAULT;
+pub use crate::limits::ENERGY_MAX;
 /// Reservation per dispatched Run (worker or auditor).
-pub const ENERGY_RESERVE: i64 = 0;
+pub use crate::limits::ENERGY_RESERVE;
 /// Conservative bill when the provider reports no usage.
-pub const ENERGY_UNKNOWN_COST: i64 = 1_500;
+pub use crate::limits::ENERGY_UNKNOWN_COST;
 /// Refund on independent-audit acceptance: verified success earns energy.
-pub const ENERGY_ACCEPT_REFUND: i64 = 4_000;
+pub use crate::limits::ENERGY_ACCEPT_REFUND;
 /// Refund on plain completion of a child contribution.
-pub const ENERGY_COMPLETE_REFUND: i64 = 500;
+pub use crate::limits::ENERGY_COMPLETE_REFUND;
 /// Tokens per energy unit (input and output weighted equally; cached input
 /// is free — providers bill it separately and it signals efficient reuse).
-pub const TOKENS_PER_ENERGY: i64 = 1;
+pub use crate::limits::TOKENS_PER_ENERGY;
 
 /// Energy cost of a model usage report. Unknown usage bills conservatively.
 pub fn usage_cost(input: u64, output: u64, cached_input: Option<u64>) -> i64 {

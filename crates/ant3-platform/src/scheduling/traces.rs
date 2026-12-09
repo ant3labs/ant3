@@ -248,7 +248,7 @@ impl Store {
         key: &str,
     ) -> PResult<Value> {
         input.validate()?;
-        if key.is_empty() || key.len() > 160 {
+        if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }
         self.board_transaction(|tx| {

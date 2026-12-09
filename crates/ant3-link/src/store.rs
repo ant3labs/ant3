@@ -9,7 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const SESSION_SECONDS: i64 = 365 * 24 * 60 * 60;
+use crate::limits::DEVICE_SESSION_SECONDS as SESSION_SECONDS;
 
 pub(crate) const LEGACY_FULL_ACCESS: u8 = 3;
 
@@ -227,7 +227,7 @@ impl AccessStore {
         lifetime: i64,
     ) -> Result<PairingLink> {
         ensure!(
-            (60..=3600).contains(&lifetime),
+            (crate::limits::PAIRING_INVITE_MIN_SECONDS..=crate::limits::PAIRING_INVITE_MAX_SECONDS).contains(&lifetime),
             "invite lifetime must be 1–60 minutes"
         );
         let code = secret();

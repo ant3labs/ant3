@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 /// Upper bound for the colony energy pool (2^30). Operators may park a large
 /// pool for long experiments; the ledger itself stays i64.
-pub const MAX_COLONY_BUDGET: i64 = 1_073_741_824;
+pub use crate::limits::MAX_COLONY_BUDGET;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -92,7 +92,7 @@ impl Default for SelfSelectSettings {
             enabled: env_on("ANT3_SELF_SELECT"),
             pool_max: SELF_SELECT_POOL_MAX as i64,
             idle_burn_per_min: IDLE_BURN_PER_MIN,
-            colony_budget: 200_000,
+            colony_budget: crate::limits::COLONY_BUDGET_DEFAULT,
             poor_failures: POOR_PRESET_FAILURES as i64,
         }
     }
@@ -171,14 +171,14 @@ impl Settings {
             return Err(fault(400, "invalid_acp_default_model"));
         }
         let t = &self.traces;
-        if !(1..=1440).contains(&t.half_life_minutes)
-            || !(1.0..=10_000.0).contains(&t.max_strength)
+        if !(1..=crate::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
+            || !(1.0..=crate::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
             || !(0.0..=t.max_strength).contains(&t.perception_threshold)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let s = &self.self_select;
-        if !(1..=64).contains(&s.pool_max)
+        if !(1..=crate::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
             || s.idle_burn_per_min != 0
             || !(0..=MAX_COLONY_BUDGET).contains(&s.colony_budget)
             || !(1..=100).contains(&s.poor_failures)
@@ -188,9 +188,9 @@ impl Settings {
         let e = &self.energy;
         if !(1..=ant3_domain::energy::ENERGY_MAX).contains(&e.default_budget)
             || e.reserve != 0
-            || !(0..=1_000_000).contains(&e.unknown_cost)
-            || !(0..=1_000_000).contains(&e.complete_refund)
-            || !(0..=1_000_000).contains(&e.accept_refund)
+            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
+            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
+            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
             || e.tokens_per_energy != 1
         {
             return Err(fault(400, "invalid_settings"));

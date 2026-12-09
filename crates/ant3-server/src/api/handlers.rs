@@ -2,7 +2,7 @@ use super::status::capabilities;
 use super::*;
 use sha2::{Digest, Sha256};
 pub(super) async fn snapshot(State(app): State<App>) -> PResult<Json<Value>> {
-    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":ant3_platform::organization::packages(),"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":100,"collection_limit":200,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"builtin_plugins":ant3_platform::organization::packages(),"builtin_plugin_status":{},"process_plugins":app.store.process_plugins()?,"process_plugin_execution":app.plugins.is_enabled(),"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.list("presets")?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"capabilities":capabilities(),"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     value["model_services"] = json!(app.store.model_services()?);
     value["saved_providers"] = json!(app.store.saved_providers()?);
     value["board"] = board_value(&app)?;
@@ -83,7 +83,7 @@ async fn generate_task_title(
     use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
     use std::time::Duration;
 
-    if !input.uses_automatic_title() || input.title.len() > 200 {
+    if !input.uses_automatic_title() || input.title.len() > ant3_domain::limits::TASK_TITLE_BYTES {
         return None;
     }
     let mut fallback = input.clone();
@@ -150,7 +150,7 @@ pub(super) async fn board_create_with_attachments(
             Some("task") if input.is_none() && field.file_name().is_none() => {
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
-                    if data.len() + chunk.len() > 64 * 1024 {
+                    if data.len() + chunk.len() > ant3_domain::limits::TASK_MULTIPART_JSON_BYTES {
                         return Err(fault(413, "invalid_task_input"));
                     }
                     data.extend_from_slice(&chunk);

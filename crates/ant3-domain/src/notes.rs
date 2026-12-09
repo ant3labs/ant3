@@ -7,8 +7,8 @@
 //! superseded. Notes are untrusted evidence, never instructions.
 use crate::*;
 
-pub const NOTES_PER_ROOT: usize = 64;
-pub const NOTE_WRITES_PER_RUN: usize = 8;
+pub use crate::limits::BOARD_NOTES_PER_ROOT as NOTES_PER_ROOT;
+pub use crate::limits::BOARD_NOTES_PER_RUN as NOTE_WRITES_PER_RUN;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,9 +25,9 @@ impl NoteInput {
     pub fn validate(&self) -> PResult<()> {
         if !valid_name(&self.key)
             || self.body.trim().is_empty()
-            || self.body.len() > 2000
+            || self.body.len() > crate::limits::BOARD_NOTE_BYTES
             || !(0..128).contains(&self.expected_revision)
-            || self.support.len() > 8
+            || self.support.len() > crate::limits::BOARD_NOTE_SUPPORT
             || self.support.iter().any(|k| !valid_name(k))
             || self.support.iter().collect::<std::collections::HashSet<_>>().len()
                 != self.support.len()

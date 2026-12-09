@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 pub use tools::{package, tools};
-const MAX_BYTES: usize = 1_048_576;
-const MAX_ARTIFACT_BYTES: usize = 100 * MAX_BYTES;
+use crate::limits::WORKSPACE_TEXT_BYTES as MAX_BYTES;
+use crate::limits::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +126,7 @@ fn scope(tx: &Transaction<'_>, run: &str) -> PResult<String> {
     tx.query_row("SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'", [run], |r| r.get(0)).optional()?.ok_or_else(||fault(403,"workspace_run_not_authorized"))
 }
 fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    if key.is_empty() || key.len() > 160 {
+    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_workspace_command_key"));
     }
     let old: Option<(String, String)> = tx

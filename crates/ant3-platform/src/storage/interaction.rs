@@ -17,7 +17,7 @@ pub struct TaskInput {
 impl Store {
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
         let text = input.text.trim();
-        if text.is_empty() || text.len() > 8000 || key.is_empty() || key.len() > 160 {
+        if text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_task_input"));
         }
         self.transaction(|tx| {

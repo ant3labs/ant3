@@ -321,11 +321,11 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/settings/model-services/{id}", delete(delete_model_service).post(default_model_service))
         .route("/api/v1/settings", get(settings).post(update_settings))
         .fallback(spa_fallback)
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
         .route(
             "/api/v1/board/tasks/with-attachments",
             post(board_create_with_attachments).layer(DefaultBodyLimit::max(
-                ant3_platform::board::MAX_ATTACHMENT_BYTES + 128 * 1024,
+                ant3_platform::board::MAX_ATTACHMENT_BYTES + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
         .layer(middleware::from_fn_with_state(app.clone(), guard))

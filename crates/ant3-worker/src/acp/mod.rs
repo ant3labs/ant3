@@ -14,9 +14,9 @@ use std::{
 };
 use transport::Session;
 
-const MAX_SESSIONS: usize = 8;
-pub(super) const MAX_PROMPT: usize = 32_000;
-const TURN_TIMEOUT: Duration = Duration::from_secs(600);
+use ant3::limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
+pub(super) use ant3::limits::ACP_PROMPT_BYTES as MAX_PROMPT;
+use ant3::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>);

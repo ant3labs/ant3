@@ -1,4 +1,8 @@
 //! The scoped sharing endpoint and client route contract used by Ant³ hosts.
+#[path = "../../ant3-core/src/limits.rs"]
+#[allow(dead_code)]
+mod limits;
+
 mod client;
 pub mod database;
 mod discovery;
