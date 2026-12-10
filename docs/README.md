@@ -25,6 +25,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | --- | --- |
 | [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
+| [测试效果记录](test-effectiveness.zh-CN.md) | 测试与 CI 的有效拦截、漏检、误报和改进结果 |
 | [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
 | [Managed Agents 架构](managed-agents.zh-CN.md) | 协作机制、领域边界及目标设计 |
 | [Workspace 边界](workspace.zh-CN.md) | Rust crate 职责、依赖方向与测试落点 |

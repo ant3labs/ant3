@@ -1,0 +1,26 @@
+# 测试效果记录
+
+记录实际发生的测试和 CI 检查结果，用于决定保留、补充或调整哪些用例。范围包括单元测试、集成测试、回归测试和 CI 脚本。
+
+| 判定 | 依据 |
+| --- | --- |
+| 有效拦截 | 测试因预期保护的行为或约束被破坏而失败，修复后通过。 |
+| 漏检 | 已确认存在回归，相关测试在故障版本上通过，或当时缺少覆盖该路径的用例。 |
+| 误报 | 失败来自过期断言、测试数据、环境或脚本，目标行为已核实符合预期。 |
+| 待验证 | 已观察到异常，仍缺少确认原因或判定效果的证据。 |
+
+新增记录时写明日期、用例或命令、预期、实际、证据和改进动作。证据可链接 CI 日志、提交或用例。补回归用例时，能复现就记录修复前失败与修复后通过。复验后更新原条目，保留最初的判定和证据。
+
+## 已记录案例
+
+### 2026-12-10 · 能力索引遗漏源码文件 · 有效拦截
+
+- **检查** `python3 .github/scripts/render-progress.py --check`。检查应在源码目录变化但能力索引未更新时失败。
+- **实际** CI 拦截过期索引，其中漏列了 `chat_execution.rs`、`desktop_acp.rs` 和 `timeline.rs`。[失败运行](https://github.com/ant3labs/ant3/actions/runs/48510263103)
+- **处理与复验** 重新生成索引后，CI 通过。保留检查以覆盖后续源码目录变更。[修复提交](https://github.com/ant3labs/ant3/commit/4586df77863c5d326570414192b55755a1c5a10e) · [通过运行](https://github.com/ant3labs/ant3/actions/runs/48510830306)
+
+### 2026-12-09 · 评审快照迁移测试写死版本号 · 误报
+
+- **用例** `schema_upgrade_preserves_completed_results_and_review_snapshots_survive_restart`，用于验证旧版数据库升级和重新打开后仍保留任务结果与评审快照。[测试源码](../crates/ant3-server/tests/board.rs)
+- **实际** 新迁移将数据库版本升级到 38，测试最后一条版本断言仍要求 37，前面的评审数据断言已通过。[失败运行](https://github.com/ant3labs/ant3/actions/runs/48192406025)
+- **处理与复验** 更新版本断言，同时新增 37→38 的默认模型回填和重新打开测试，后续 CI 通过。后续版本变更可检查哪些用例需要断言当前版本，哪些只需判定迁移后的业务数据。[修复提交](https://github.com/ant3labs/ant3/commit/f39613cc338fda245454c097a19c7e07dad5ec84) · [通过运行](https://github.com/ant3labs/ant3/actions/runs/48205605561)

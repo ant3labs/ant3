@@ -6,6 +6,10 @@ When handling a request about an Apple platform app, use the platform convention
 
 After completing and validating changes in this repository, commit them by default, push to the current branch's upstream, and verify that the remote contains the commit. Follow any explicit request to keep the commit local or skip the push.
 
+# Test Effectiveness
+
+Update [the test effectiveness log](docs/test-effectiveness.zh-CN.md) when a test or CI check catches a real issue, misses a confirmed regression, or fails for an unrelated reason. Record the test or command, the expected behavior, the observed result, and a link to the evidence. Track the follow-up and update the same entry when the test or check is improved and rerun. For regression fixes, record whether the test failed before the fix and passed afterward when both results are available.
+
 # Data Storage and Directories
 
 Use the existing `ant3.db` as the preferred store for Ant³ configuration, application data, state, and caches. Before adding a product data directory, tell the user its path and purpose, explain why the existing database cannot meet the requirement, and obtain explicit approval. This rule also applies to directories created by upgrade migrations or background tasks.
