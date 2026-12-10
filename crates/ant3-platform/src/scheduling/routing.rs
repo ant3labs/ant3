@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
+const PARALLEL_ROUTING_DECISIONS: usize = 8;
+
 #[cfg(feature = "test-support")]
 #[path = "../../tests/support/routing.rs"]
 mod fixtures;
@@ -86,7 +88,11 @@ impl Router {
         } else {
             "unconfigured"
         };
-        json!({"mode": mode, "model": self.model.as_ref().map(|m| m.metadata()), "parallel_decisions": 4})
+        json!({
+            "mode": mode,
+            "model": self.model.as_ref().map(|m| m.metadata()),
+            "parallel_decisions": PARALLEL_ROUTING_DECISIONS,
+        })
     }
     pub fn with_model(model: Arc<dyn Model>) -> Self {
         Self {
@@ -299,7 +305,7 @@ impl Router {
         let catalog = self.catalog(store, models, processes)?;
         let mut decisions = tokio::task::JoinSet::new();
         for mut task in store.routing_pending(!self_select)? {
-            if decisions.len() >= 4 || cancel.is_cancelled() {
+            if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {
                 break;
             }
             let id = task["id"].as_str().unwrap();
