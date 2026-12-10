@@ -122,7 +122,7 @@ fn classifier_catalog_includes_injected_board_capabilities_and_preset_constraint
         calls: Default::default(),
         invalid: false,
     }));
-    for preset in router.catalog(&store, &models, false).unwrap() {
+    for preset in router.catalog(&store, &models).unwrap() {
         assert_eq!(preset["instructions"], "Work on the claimed task");
         let names = preset["capabilities"]
             .as_array()
@@ -149,7 +149,7 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
         calls: Default::default(),
         invalid: false,
     }));
-    let catalog = router.catalog(&store, &models, false).unwrap();
+    let catalog = router.catalog(&store, &models).unwrap();
     let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
     let tools = queen["capabilities"].as_array().unwrap();
     assert_eq!(tools.len(), 5);
@@ -166,7 +166,7 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
         .publish_board_task(&input("ordinary work"), "ordinary-work")
         .unwrap();
     router
-        .route_pending(&store, &models, false, CancellationToken::new())
+        .route_pending(&store, &models, CancellationToken::new())
         .await
         .unwrap();
     let task = store.board_task(task["id"].as_str().unwrap()).unwrap();
@@ -240,8 +240,8 @@ async fn classifier_selects_different_presets_but_does_not_claim() {
     }));
     let cancel = CancellationToken::new();
     let (one, two) = tokio::join!(
-        classifier.route_pending(&store, &models, false, cancel.clone()),
-        classifier.route_pending(&store, &models, false, cancel)
+        classifier.route_pending(&store, &models, cancel.clone()),
+        classifier.route_pending(&store, &models, cancel)
     );
     one.unwrap();
     two.unwrap();
@@ -286,7 +286,7 @@ async fn child_routing_sees_the_same_ancestor_material_as_workers() {
         .unwrap();
     store.reconcile_board().unwrap();
     Router::with_model(Arc::new(ContextClassifier))
-        .route_pending(&store, &models, false, CancellationToken::new())
+        .route_pending(&store, &models, CancellationToken::new())
         .await
         .unwrap();
     assert!(store.board_pending().unwrap().is_empty());
@@ -309,7 +309,7 @@ async fn invalid_decision_keeps_work_pending_and_backs_off() {
     }));
     for _ in 0..2 {
         classifier
-            .route_pending(&store, &models, false, CancellationToken::new())
+            .route_pending(&store, &models, CancellationToken::new())
             .await
             .unwrap();
     }
@@ -334,7 +334,7 @@ async fn unavailable_worker_model_is_never_selected() {
         invalid: false,
     }));
     classifier
-        .route_pending(&store, &Models::default(), false, CancellationToken::new())
+        .route_pending(&store, &Models::default(), CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -356,14 +356,14 @@ async fn shutdown_and_cancelled_tasks_never_start_agents() {
     let cancel = CancellationToken::new();
     cancel.cancel();
     classifier
-        .route_pending(&store, &models, false, cancel)
+        .route_pending(&store, &models, cancel)
         .await
         .unwrap();
     store
         .cancel_board_task(task["id"].as_str().unwrap())
         .unwrap();
     classifier
-        .route_pending(&store, &models, false, CancellationToken::new())
+        .route_pending(&store, &models, CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -416,7 +416,6 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
         token: "test-token".into(),
         cancellations: Default::default(),
         models: models.clone(),
-        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
     });
     let publish = |key: &'static str, instructions: String| {
         let app = app.clone();
@@ -457,7 +456,6 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
                 models,
                 Default::default(),
                 stop.clone(),
-                ant3_platform::plugins::ProcessHost::disabled(store.clone()),
                 Router::for_tests(),
             ));
             let outcome = tokio::time::timeout(Duration::from_secs(8), async {
@@ -591,7 +589,6 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
         token: "test-token".into(),
         cancellations: Default::default(),
         models,
-        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
     });
     let instructions = "请帮我检查同步失败的原因。具体日志见下文，记得给出验证步骤。";
     let body = json!({"instructions": instructions, "acceptance": "提供复核步骤"});
@@ -656,7 +653,6 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
         token: upstream_token.clone(),
         cancellations: Default::default(),
         models,
-        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
     });
     let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let upstream = tokio::net::TcpListener::bind(listen).await.unwrap();
@@ -792,7 +788,6 @@ async fn board_api_auth_admission_idempotency_and_cancel() {
         token: "test-token".into(),
         cancellations: Default::default(),
         models: Models::default(),
-        plugins: ant3_platform::plugins::ProcessHost::disabled(store.clone()),
     });
     let request = |auth: bool, body: Value| {
         let mut r = axum::http::Request::builder()

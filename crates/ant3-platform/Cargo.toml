@@ -13,9 +13,7 @@ test-support = []
 ant3-storage = { path = "../ant3-storage" }
 ant3-domain = { path = "../ant3-domain" }
 ant3-models = { path = "../ant3-models" }
-ant3-plugins = { path = "../ant3-plugins" }
 ant3 = { path = "../ant3-core" }
-ant3-plugin-protocol = { path = "../ant3-plugin-protocol" }
 async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }

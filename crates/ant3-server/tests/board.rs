@@ -707,7 +707,7 @@ fn snapshot_keeps_active_roots_and_reports_omitted_history() {
 #[tokio::test]
 async fn worker_loop_completes_a_peer_board_split_and_continuation() {
     use ant3::CancellationToken;
-    use ant3_platform::{models::Models, plugins::ProcessHost, routing::Router};
+    use ant3_platform::{models::Models, routing::Router};
     use ant3_worker::worker_loop_with_router;
 
     let (s, t) = fixture();
@@ -717,7 +717,6 @@ async fn worker_loop_completes_a_peer_board_split_and_continuation() {
         Models::default(),
         Default::default(),
         stop.clone(),
-        ProcessHost::disabled(s.clone()),
         Router::for_tests(),
     ));
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(25), async {

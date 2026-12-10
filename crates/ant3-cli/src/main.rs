@@ -59,8 +59,6 @@ enum Command {
         codex_config_dir: Option<PathBuf>,
         #[arg(long, default_value = "gpt-6-luna")]
         model: String,
-        #[arg(long, hide = true)]
-        allow_process_plugins: bool,
         /// Load local ACP executor registrations for Ant runs from a JSON file.
         #[arg(long, value_name = "FILE")]
         acp_executors: Option<PathBuf>,
@@ -166,7 +164,6 @@ async fn main() -> ant3_client::ClientResult<()> {
             data_dir,
             codex_config_dir,
             model,
-            allow_process_plugins,
             acp_executors,
             share_bind,
             share_relay,
@@ -178,7 +175,6 @@ async fn main() -> ant3_client::ClientResult<()> {
                     data_dir,
                     codex_config_dir,
                     model,
-                    allow_process_plugins,
                     acp_executors,
                     imported_history_db: None,
                 },

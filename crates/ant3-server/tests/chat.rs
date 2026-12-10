@@ -224,14 +224,12 @@ async fn stream_is_authenticated_and_resumes_from_last_event_id() {
         )
         .unwrap();
     let token = "a".repeat(64);
-    let plugins = ant3_plugins::ProcessHost::disabled(store.clone());
     let stop = ant3::CancellationToken::new();
     let app = router(App {
         store,
         token: token.clone(),
         cancellations: Default::default(),
         models: Models::default(),
-        plugins,
     })
     .layer(axum::Extension(stop.clone()));
     let request = |auth: bool| {
@@ -398,7 +396,6 @@ async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cur
         token: token.clone(),
         cancellations: Default::default(),
         models: Models::default(),
-        plugins: ant3_plugins::ProcessHost::disabled(store.clone()),
     });
     let get = |path: String| {
         let app = app.clone();
@@ -478,7 +475,6 @@ async fn publishes_maximum_utf8_task_through_the_http_body_limit() {
         token: token.clone(),
         cancellations: Default::default(),
         models: Models::default(),
-        plugins: ant3_plugins::ProcessHost::disabled(store),
     });
     let mut instructions = "中".repeat(limits::TASK_INSTRUCTIONS_BYTES / "中".len());
     instructions.push_str(&"x".repeat(limits::TASK_INSTRUCTIONS_BYTES - instructions.len()));
@@ -528,7 +524,6 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     }])).unwrap()).unwrap();
     let token = "a".repeat(64);
     let app = router(App {
-        plugins: ant3_plugins::ProcessHost::disabled(store.clone()),
         store: store.clone(),
         token: token.clone(),
         cancellations: Default::default(),
@@ -562,7 +557,7 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     let shutdown = CancellationToken::new();
     let execution = tokio::spawn(ant3_worker::worker_loop_with_acp(
         store.clone(), Models::default(), Default::default(), shutdown.clone(),
-        ant3_plugins::ProcessHost::disabled(store.clone()), executors,
+        executors,
     ));
     for stream in [&mut desktop, &mut phone] {
         let progress = tokio::time::timeout(Duration::from_secs(5), async {

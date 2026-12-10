@@ -1,115 +1,17 @@
-//! Portable v1 manifest and strict, bounded JSON Schema subset.
-mod limits;
-
-use serde::{Deserialize, Serialize};
+//! Bounded JSON Schema subset for Preset parameters.
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-pub const PROTOCOL: &str = "ant3-plugin-rpc/v1";
-pub const API: &str = "ant3.plugins/v1";
-pub use crate::limits::PLUGIN_FRAME_BYTES as MAX_FRAME;
+const SCHEMA_PROPERTIES: usize = 64;
+const SCHEMA_DEPTH: usize = 16;
+const SCHEMA_NODES: usize = 512;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Manifest {
-    pub api_version: String,
-    pub id: String,
-    pub version: String,
-    pub description: String,
-    pub instructions: String,
-    pub runtime: Runtime,
-    /// Relative package path -> lowercase SHA-256 hex. All executable dependencies must be listed.
-    pub files: BTreeMap<String, String>,
-    pub tools: Vec<Tool>,
-    pub timeout_ms: u64,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Runtime {
-    pub protocol: String,
-    pub entry: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Tool {
-    pub name: String,
-    pub description: String,
-    pub input_schema: Value,
-    pub output_schema: Value,
-    pub mutates: bool,
-    #[serde(default)]
-    pub parallel_safe: bool,
-}
-fn name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 80
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-pub fn package_path(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 200
-        && s.split('/')
-            .all(|part| name(part) && part != "." && part != "..")
-}
-impl Manifest {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.api_version != API
-            || self.runtime.protocol != PROTOCOL
-            || !name(&self.id)
-            || !self.id.contains('.')
-            || !name(&self.version)
-            || self.description.trim().is_empty()
-            || self.description.len() > crate::limits::PROCESS_PLUGIN_DESCRIPTION_BYTES
-            || self.instructions.len() > crate::limits::PROCESS_PLUGIN_INSTRUCTIONS_BYTES
-            || !(100..=30000).contains(&self.timeout_ms)
-            || self.files.is_empty()
-            || self.files.len() > crate::limits::PLUGIN_FILES
-            || !self.files.contains_key(&self.runtime.entry)
-            || !package_path(&self.runtime.entry)
-            || self
-                .files
-                .keys()
-                .any(|p| !package_path(p) || p == "manifest.json")
-            || self.files.values().any(|h| {
-                h.len() != 64
-                    || !h
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
-            || self.tools.is_empty()
-            || self.tools.len() > crate::limits::PLUGIN_TOOLS
-        {
-            return Err("invalid_manifest".into());
-        }
-        let mut names = BTreeSet::new();
-        for tool in &self.tools {
-            if !name(&tool.name)
-                || tool.name.contains('.')
-                || !names.insert(&tool.name)
-                || format!("{}.{}", self.id, tool.name).len() > 100
-                || tool.description.trim().is_empty()
-                || tool.description.len() > 2000
-                || (tool.mutates && tool.parallel_safe)
-            {
-                return Err("invalid_tool_declaration".into());
-            }
-            check_schema(&tool.input_schema)?;
-            check_schema(&tool.output_schema)?;
-            if tool.input_schema["type"] != "object" {
-                return Err("tool_input_must_be_object".into());
-            }
-        }
-        Ok(())
-    }
-}
-/// Reject unsupported keywords instead of silently accepting a weaker contract.
 pub fn check_schema(schema: &Value) -> Result<(), String> {
     fn walk(s: &Value, depth: usize, nodes: &mut usize) -> Result<(), String> {
         *nodes += 1;
         let o = s.as_object().ok_or("schema_must_be_object")?;
-        if depth > crate::limits::PLUGIN_SCHEMA_DEPTH
-            || *nodes > crate::limits::PLUGIN_SCHEMA_NODES
+        if depth > SCHEMA_DEPTH
+            || *nodes > SCHEMA_NODES
             || o.keys().any(|k| {
                 ![
                     "type",
@@ -183,7 +85,7 @@ pub fn check_schema(schema: &Value) -> Result<(), String> {
                 let props = s["properties"]
                     .as_object()
                     .ok_or("schema_properties_required")?;
-                if props.len() > crate::limits::PLUGIN_SCHEMA_PROPERTIES {
+                if props.len() > SCHEMA_PROPERTIES {
                     return Err("too_many_schema_properties".into());
                 }
                 for nested in props.values() {
@@ -298,5 +200,27 @@ fn bounds(schema: &Value, value: f64, min: &str, max: &str) -> Result<(), String
         Err("schema_bound_exceeded".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    #[test]
+    fn schema_contract_rejects_unsupported_keywords_and_validates_nested_values() {
+        use super::{check_schema, validate_value};
+        assert!(check_schema(&json!({"type":"string","pattern":".*"})).is_err());
+        assert!(check_schema(&json!({"type":"string","maxItems":2})).is_err());
+        let schema = json!({"type":"object","properties":{"values":{"type":"array","maxItems":2,"items":{"type":"integer","minimum":0}}},"required":["values"],"additionalProperties":false});
+        check_schema(&schema).unwrap();
+        validate_value(&schema, &json!({"values":[0,1]})).unwrap();
+        for bad in [
+            json!({}),
+            json!({"values":[-1]}),
+            json!({"values":[0,1,2]}),
+            json!({"values":[],"extra":1}),
+        ] {
+            assert!(validate_value(&schema, &bad).is_err());
+        }
     }
 }

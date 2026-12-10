@@ -251,7 +251,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     let router = Router::from_env(&models)
         .unwrap()
         .with_shared_tool(acp.capability());
-    let catalog = router.catalog(&store, &models, false).unwrap();
+    let catalog = router.catalog(&store, &models).unwrap();
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0]["agent_only"], true);
 
@@ -264,7 +264,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
             String::new(),
         ).unwrap())
         .unwrap();
-    let default_catalog = router.catalog(&store, &harness_models, false).unwrap();
+    let default_catalog = router.catalog(&store, &harness_models).unwrap();
     assert_eq!(
         default_catalog.iter().find(|entry| entry["ant_kind"] == "worker").unwrap()["agent_only"],
         false
@@ -272,7 +272,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     let mut preferred = store.preset_configuration(name, version).unwrap();
     preferred.agent_only = true;
     store.update_preset_configuration(name, version, preferred).unwrap();
-    let preferred_catalog = router.catalog(&store, &harness_models, false).unwrap();
+    let preferred_catalog = router.catalog(&store, &harness_models).unwrap();
     assert_eq!(
         preferred_catalog.iter().find(|entry| entry["ant_kind"] == "worker").unwrap()["agent_only"],
         true
@@ -283,19 +283,17 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     default.agent_only = false;
     store.update_preset_configuration(name, version, default).unwrap();
     router
-        .route_pending(&store, &models, false, CancellationToken::new())
+        .route_pending(&store, &models, CancellationToken::new())
         .await
         .unwrap();
     let work = store.claim().unwrap().unwrap();
     let run = work["id"].as_str().unwrap();
     let agent = work["instance_id"].as_str().unwrap();
-    let plugins = ant3_platform::plugins::ProcessHost::disabled(store.clone());
     let report = crate::runner::execute(
         &store,
         &models,
         &work,
         CancellationToken::new(),
-        &plugins,
         &acp,
     )
     .await
@@ -343,11 +341,11 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
         Ok(())
     }).unwrap();
     let history = crate::colony_memory::History::new(&store, run).unwrap();
-    let hits = history.execute(&context(), json!({"query":"配对"}), CancellationToken::new())
+    let hits = crate::plugins::tool(history.capability()).execute(&context(), json!({"query":"配对"}), CancellationToken::new())
         .await.unwrap().content;
     assert_eq!(hits["matches"].as_array().unwrap().len(), 2);
     assert_eq!(hits["matches"][0]["session"]["source"], "claude");
-    assert!(!history.spec().mutates);
+    assert!(!history.capability().spec().mutates);
     let from_history = acp.run_selected(
         store.clone(), workspace.0.join(agent),
         AgentChoice { executor: "memory".into(), model: None, mcp_servers: vec![] },
@@ -356,7 +354,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     assert_eq!(from_history.content["output"], "Run a device smoke test.");
 
     store.finish(run, agent, "completed", report).unwrap();
-    assert!(history.execute(&context(), json!({"query":"配对"}), CancellationToken::new()).await.is_err());
+    assert!(crate::plugins::tool(history.capability()).execute(&context(), json!({"query":"配对"}), CancellationToken::new()).await.is_err());
     store.reconcile_board_with_soldier(false).unwrap();
     let board = store.board_snapshot().unwrap();
     assert_eq!(board["tasks"].as_array().unwrap().len(), 1);

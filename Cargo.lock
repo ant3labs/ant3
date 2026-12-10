@@ -76,7 +76,6 @@ dependencies = [
  "ant3-link",
  "ant3-models",
  "ant3-platform",
- "ant3-plugins",
  "ant3-server",
  "ant3-worker",
  "axum",
@@ -151,8 +150,6 @@ dependencies = [
  "ant3",
  "ant3-domain",
  "ant3-models",
- "ant3-plugin-protocol",
- "ant3-plugins",
  "ant3-storage",
  "async-trait",
  "reqwest",
@@ -166,34 +163,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "ant3-plugin-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "ant3-plugin-sdk"
-version = "0.1.0"
-dependencies = [
- "ant3-plugin-protocol",
- "serde_json",
-]
-
-[[package]]
 name = "ant3-plugins"
 version = "0.1.0"
 dependencies = [
- "ant3",
- "ant3-domain",
- "ant3-plugin-protocol",
- "async-trait",
- "libc",
- "serde",
+ "axum",
+ "reqwest",
  "serde_json",
- "sha2",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -207,8 +184,6 @@ dependencies = [
  "ant3-link",
  "ant3-models",
  "ant3-platform",
- "ant3-plugin-protocol",
- "ant3-plugins",
  "ant3-storage",
  "ant3-worker",
  "anyhow",
@@ -249,9 +224,7 @@ dependencies = [
  "ant3-platform",
  "ant3-plugins",
  "async-trait",
- "axum",
  "libc",
- "reqwest",
  "serde",
  "serde_json",
  "tokio",

@@ -29,7 +29,6 @@ async fn start(dir: &Path) -> (Daemon, oneshot::Sender<()>) {
             port: 0,
             codex_config_dir: None,
             model: String::new(),
-            allow_process_plugins: false,
             acp_executors: None,
             imported_history_db: None,
         },

@@ -264,7 +264,6 @@ mod tests {
                 data_dir: root.clone(),
                 codex_config_dir: None,
                 model: String::new(),
-                allow_process_plugins: false,
                 acp_executors: None,
                 imported_history_db: None,
             },

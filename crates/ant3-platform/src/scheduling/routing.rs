@@ -113,7 +113,7 @@ impl Router {
         self
     }
 
-    pub fn catalog(&self, store: &Store, models: &Models, processes: bool) -> PResult<Vec<Value>> {
+    pub fn catalog(&self, store: &Store, models: &Models) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
         let permissions = store.settings_config()?.ant_permissions;
         for row in store.list("presets")? {
@@ -149,24 +149,7 @@ impl Router {
                 continue;
             }
             let queen = kind == Some(AntKind::Queen);
-            let bindings = if queen && configuration.plugins.is_none() {
-                Vec::new()
-            } else {
-                crate::presets::bindings(&snapshot)
-            };
-            // Only board-compatible organization packages can run in a board session.
-            if bindings
-                .iter()
-                .any(|p| !processes && p["kind"] == "process")
-            {
-                continue;
-            }
-            let mut capabilities: Vec<_> = bindings
-                .iter()
-                .filter(|p| p["kind"] == "process")
-                .flat_map(|p| p["manifest"]["tools"].as_array().into_iter().flatten())
-                .map(|t| json!({"name":t["name"],"description":t["description"]}))
-                .collect();
+            let mut capabilities = Vec::new();
             let ordinary_tools = [
                 json!({"name":"platform.board.read","description":"Read shared task descriptions and peer contributions."}),
                 json!({"name":"platform.board.split","description":"Publish independent subtasks to the shared board; the control plane starts peers and reoffers the parent for integration after children finish."}),
@@ -298,11 +281,10 @@ impl Router {
         &self,
         store: &Store,
         models: &Models,
-        processes: bool,
         cancel: CancellationToken,
     ) -> PResult<()> {
         let self_select = store.settings_config()?.self_select.enabled;
-        let catalog = self.catalog(store, models, processes)?;
+        let catalog = self.catalog(store, models)?;
         let mut decisions = tokio::task::JoinSet::new();
         for mut task in store.routing_pending(!self_select)? {
             if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {

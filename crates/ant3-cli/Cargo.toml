@@ -25,7 +25,6 @@ doc = false
 ant3-platform = { path = "../ant3-platform" }
 ant3-worker = { path = "../ant3-worker", features = ["test-support"] }
 ant3-models = { path = "../ant3-models" }
-ant3-plugins = { path = "../ant3-plugins" }
 tower = { version = "0.5", features = ["util"] }
 axum = "0.8"
 uuid = { version = "1", features = ["v4"] }

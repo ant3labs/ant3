@@ -1,6 +1,7 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
-use crate::colony_memory::{Bridge, HISTORY_NAME, History, Memory};
+use crate::colony_memory::{HISTORY_NAME, History, Memory, STDIO_FLAG, mcp_tools};
+use ant3_plugins::mcp::Bridge;
 use ant3::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -190,11 +191,13 @@ impl Session {
         if has_memory || has_history {
             let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
             let setup = async {
-                let bridge = Bridge::start(memory, history).await?;
+                let name = "ant3_colony_environment";
+                let tools = mcp_tools(memory, history).map_err(std::io::Error::other)?;
+                let bridge = Bridge::start(name, tools).await?;
                 let server = if supports_http {
-                    json!({"type":"http","name":"ant3_colony_environment","url":bridge.url,"headers":[]})
+                    json!({"type":"http","name":name,"url":bridge.url(),"headers":[]})
                 } else {
-                    bridge.stdio_server()?
+                    json!({"name":name,"command":std::env::current_exe()?,"args":[STDIO_FLAG,bridge.url()],"env":[]})
                 };
                 Ok::<_, std::io::Error>((bridge, server))
             };

@@ -169,7 +169,6 @@ pub(super) async fn execute(
     models: &Models,
     work: &Value,
     cancel: CancellationToken,
-    plugins: &ant3_plugins::ProcessHost,
     acp: &AcpExecutors,
 ) -> PResult<Value> {
     let agent = work["instance_id"]
@@ -422,12 +421,12 @@ pub(super) async fn execute(
         };
         let work_tool = |inner| scope_tool(inner, false);
         if let Some(memory) = &memory {
-            let tool = work_tool(Arc::new(memory.clone()));
+            let tool = work_tool(super::plugins::tool(memory.capability()));
             tools.push(tool.spec().name);
             registry.tool(tool).map_err(core_error)?;
         }
         if let Some(history) = imported_history {
-            let tool = work_tool(Arc::new(history));
+            let tool = work_tool(super::plugins::tool(history.capability()));
             tools.push(tool.spec().name);
             registry.tool(tool).map_err(core_error)?;
         }
@@ -483,12 +482,6 @@ pub(super) async fn execute(
                         registry.tool(tool).map_err(core_error)?;
                     }
                 }
-            }
-        }
-        for snapshot in bound.into_iter().filter(|p| permissions.allows_external() && p["kind"] == "process") {
-            for tool in plugins.tools(serde_json::from_value(snapshot)?)? {
-                tools.push(tool.spec().name);
-                registry.tool(work_tool(tool)).map_err(core_error)?;
             }
         }
     }

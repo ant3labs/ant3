@@ -37,8 +37,7 @@
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 可执行插件契约与 SDK | 部分实现 | 原生测试 | 版本化 manifest/RPC、严格 schema 子集、握手、健康、进度、取消、错误分类、Rust SDK 与 Python 示例；示例覆盖统计、HTTP 读取和文件交接。没有配置/权限/依赖锁、多能力包或完整对账协议。 |
-| 外部插件与热加载 | 部分实现 | 原生测试 | 进程插件包契约、宿主、健康检查与禁用保留为内部实现。目前产品通过 ACP 接入外部智能体。插件安装、管理入口和作用域授权待规划。 |
+| 内部工具扩展 | 已实现 | 原生测试 | 独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。 |
 | 命令行运行诊断 | 已实现 | 原生测试 | ant3 debug 以 JSON 输出待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
 | API / CLI / MCP 入口 | 部分实现 | 原生测试 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。 |
 | 实时事件与查询 | 部分实现 | 原生测试 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
@@ -54,7 +53,7 @@
 | 身份、授权与审批 | 部分实现 | 原生测试 | 本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。 |
 | 监督 Worker 与所有权 fencing | 规划中 | 待实现 | 使用嵌入式本地 Worker；没有独立进程、所有权 fencing 或跨进程租约。 |
 | 远程控制面与 PostgreSQL | 规划中 | 待实现 | 没有多机器 Worker、网络分区对账、分布式背压或滚动升级兼容契约。 |
-| 工具与插件执行隔离 | 规划中 | 待实现 | 进程插件已使用独立子进程、清空环境、独立 cwd、超时与进程组终止，但仍以 daemon 系统用户身份运行，可访问宿主文件与网络。计划按平台接入 macOS Seatbelt、Linux Landlock+seccomp/namespace，或 WASM 运行时；默认拒绝文件与网络，仅授予实例工作区。 |
+| 宿主工具执行隔离 | 规划中 | 待实现 | 本机工具与 ACP 执行器按宿主用户权限执行。按平台接入操作系统级沙箱为后续工作。 |
 
 ## 当前模块 → 目标目录
 
@@ -72,8 +71,7 @@
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`crates/ant3-worker/src/acp/mod.rs`<br>`crates/ant3-worker/src/acp/timeline.rs`<br>`crates/ant3-worker/src/acp/transport.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-worker/src/acp/` |
-| 可执行插件契约与 SDK | `crates/ant3-plugin-protocol/src/lib.rs`<br>`crates/ant3-plugin-sdk/src/lib.rs`<br>`crates/ant3-plugin-sdk/tests/contract.rs`<br>`crates/ant3-plugins/examples/text-inspector/manifest.json`<br>`crates/ant3-plugins/examples/http-reader/manifest.json`<br>`crates/ant3-plugins/examples/http-reader/test_worker.py`<br>`crates/ant3-plugins/examples/workspace-preset/preset.json` | `crates/ant3-plugin-protocol/src/`<br>`crates/ant3-plugin-sdk/src/` |
-| 外部插件与热加载 | `crates/ant3-plugins/src/lib.rs`<br>`crates/ant3-plugins/src/package.rs`<br>`crates/ant3-plugins/src/process.rs`<br>`crates/ant3-server/tests/process_plugins.rs` | `crates/ant3-plugins/src/loaders/`<br>`crates/ant3-plugins/src/reload/` |
+| 内部工具扩展 | `crates/ant3-plugins/src/lib.rs`<br>`crates/ant3-plugins/src/mcp.rs`<br>`crates/ant3-plugins/tests/capabilities.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugins/src/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-server/tests/board.rs`<br>`crates/ant3-server/tests/routing.rs`<br>`crates/ant3-server/tests/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs`<br>`crates/ant3-server/tests/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
 | 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-server/tests/traces.rs`<br>`crates/ant3-server/tests/evaluation.rs` | `crates/ant3-platform/src/scheduling/` |
 | 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs`<br>`crates/ant3-server/tests/notes.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -93,7 +91,7 @@
 | 涌现评估基线 | `crates/ant3-server/tests/evaluation.rs`<br>`docs/evaluation.zh-CN.md` | `tests/evaluation/` |
 | 发行、生态与验收套件 | `.github/workflows/check.yml`<br>`docs/getting-started.zh-CN.md` | `deploy/`<br>`examples/`<br>`tests/`<br>`docs/` |
 | 运行时机制参数 | `crates/ant3-platform/src/settings.rs` | `crates/ant3-platform/src/settings.rs` |
-| 工具与插件执行隔离 | `crates/ant3-plugins/src/process.rs` | `crates/ant3-plugins/src/`<br>`crates/ant3-worker/src/` |
+| 宿主工具执行隔离 | `crates/ant3-worker/src/local.rs` | `crates/ant3-worker/src/` |
 
 ## 当前源码目录
 
@@ -108,9 +106,7 @@ crates/
 │   │   ├── composed-preset.json
 │   │   ├── fleet.json
 │   │   ├── mcp.json
-│   │   ├── parameterized-fleet.json
-│   │   ├── process-fleet.json
-│   │   └── process-preset.json
+│   │   └── parameterized-fleet.json
 │   ├── src/
 │   │   ├── commands.rs
 │   │   ├── debug.rs
@@ -157,6 +153,7 @@ crates/
 │   │   ├── notes.rs
 │   │   ├── permissions.rs
 │   │   ├── presets.rs
+│   │   ├── schema.rs
 │   │   └── traces.rs
 │   └── Cargo.toml
 ├── ant3-link/
@@ -231,39 +228,16 @@ crates/
 │   │   └── support/
 │   │       └── routing.rs
 │   └── Cargo.toml
-├── ant3-plugin-protocol/
-│   ├── src/
-│   │   ├── lib.rs
-│   │   └── limits.rs
-│   └── Cargo.toml
-├── ant3-plugin-sdk/
-│   ├── examples/
-│   │   └── text.rs
-│   ├── src/
-│   │   └── lib.rs
-│   ├── tests/
-│   │   ├── fixtures/
-│   │   │   └── text-inspector.manifest.json
-│   │   └── contract.rs
-│   └── Cargo.toml
 ├── ant3-plugins/
 │   ├── examples/
-│   │   ├── http-reader/
-│   │   │   ├── README.md
-│   │   │   ├── manifest.json
-│   │   │   ├── test_worker.py
-│   │   │   └── worker.py
-│   │   ├── text-inspector/
-│   │   │   ├── manifest.json
-│   │   │   └── worker.py
 │   │   └── workspace-preset/
 │   │       ├── README.md
 │   │       └── preset.json
 │   ├── src/
 │   │   ├── lib.rs
-│   │   ├── limits.rs
-│   │   ├── package.rs
-│   │   └── process.rs
+│   │   └── mcp.rs
+│   ├── tests/
+│   │   └── capabilities.rs
 │   └── Cargo.toml
 ├── ant3-server/
 │   ├── src/
@@ -296,7 +270,6 @@ crates/
 │   │   ├── notes.rs
 │   │   ├── platform.rs
 │   │   ├── presets.rs
-│   │   ├── process_plugins.rs
 │   │   ├── routing.rs
 │   │   ├── selfselect.rs
 │   │   ├── settings.rs
@@ -331,6 +304,7 @@ crates/
     │   ├── lib.rs
     │   ├── limits.rs
     │   ├── local.rs
+    │   ├── plugins.rs
     │   ├── recovery.rs
     │   ├── runner.rs
     │   ├── scheduler.rs

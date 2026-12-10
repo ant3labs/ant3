@@ -211,46 +211,23 @@
     "path": "foundation"
   },
   {
-    "id": "plugin-protocol",
-    "name": "可执行插件契约与 SDK",
-    "phase": "P2",
-    "status": "partial",
-    "detail": "版本化 manifest/RPC、严格 schema 子集、握手、健康、进度、取消、错误分类、Rust SDK 与 Python 示例；示例覆盖统计、HTTP 读取和文件交接。没有配置/权限/依赖锁、多能力包或完整对账协议。",
-    "source": [
-      "crates/ant3-plugin-protocol/src/lib.rs",
-      "crates/ant3-plugin-sdk/src/lib.rs",
-      "crates/ant3-plugin-sdk/tests/contract.rs",
-      "crates/ant3-plugins/examples/text-inspector/manifest.json",
-      "crates/ant3-plugins/examples/http-reader/manifest.json",
-      "crates/ant3-plugins/examples/http-reader/test_worker.py",
-      "crates/ant3-plugins/examples/workspace-preset/preset.json"
-    ],
-    "target": [
-      "crates/ant3-plugin-protocol/src/",
-      "crates/ant3-plugin-sdk/src/"
-    ],
-    "verification": "native-tests",
-    "scope": "extension",
-    "path": "support"
-  },
-  {
     "id": "plugin-runtime",
-    "name": "外部插件与热加载",
+    "name": "内部工具扩展",
     "phase": "P2",
-    "status": "partial",
-    "detail": "进程插件包契约、宿主、健康检查与禁用保留为内部实现。目前产品通过 ACP 接入外部智能体。插件安装、管理入口和作用域授权待规划。",
+    "status": "implemented",
+    "detail": "独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。",
     "source": [
       "crates/ant3-plugins/src/lib.rs",
-      "crates/ant3-plugins/src/package.rs",
-      "crates/ant3-plugins/src/process.rs",
-      "crates/ant3-server/tests/process_plugins.rs"
+      "crates/ant3-plugins/src/mcp.rs",
+      "crates/ant3-plugins/tests/capabilities.rs",
+      "crates/ant3-worker/src/plugins.rs",
+      "crates/ant3-worker/src/colony_memory.rs"
     ],
     "target": [
-      "crates/ant3-plugins/src/loaders/",
-      "crates/ant3-plugins/src/reload/"
+      "crates/ant3-plugins/src/"
     ],
     "verification": "native-tests",
-    "scope": "extension",
+    "scope": "current",
     "path": "support"
   },
   {
@@ -607,15 +584,14 @@
   },
   {
     "id": "execution-sandbox",
-    "name": "工具与插件执行隔离",
+    "name": "宿主工具执行隔离",
     "phase": "P3",
     "status": "planned",
-    "detail": "进程插件已使用独立子进程、清空环境、独立 cwd、超时与进程组终止，但仍以 daemon 系统用户身份运行，可访问宿主文件与网络。计划按平台接入 macOS Seatbelt、Linux Landlock+seccomp/namespace，或 WASM 运行时；默认拒绝文件与网络，仅授予实例工作区。",
+    "detail": "本机工具与 ACP 执行器按宿主用户权限执行。按平台接入操作系统级沙箱为后续工作。",
     "source": [
-      "crates/ant3-plugins/src/process.rs"
+      "crates/ant3-worker/src/local.rs"
     ],
     "target": [
-      "crates/ant3-plugins/src/",
       "crates/ant3-worker/src/"
     ],
     "verification": "not-implemented",

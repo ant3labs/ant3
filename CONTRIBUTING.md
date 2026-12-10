@@ -29,7 +29,7 @@ cargo run --locked -p ant3-cli -- debug
 
 The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](.github/scripts/check-boundaries.py)
 
-Keep process plugin examples in `crates/ant3-plugins/examples`, SDK examples in `crates/ant3-plugin-sdk/examples`, and CLI configuration examples in `crates/ant3-cli/examples`. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
+Keep CLI configuration examples in crates/ant3-cli/examples. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
 
 Offline regression models live in `crates/ant3-worker/tests/support`. Enable `test-support` through test dev-dependencies only. Keep service and release startup free of demo business data and implicit loads from developer-specific configuration directories.
 
@@ -46,7 +46,6 @@ python3 .github/scripts/check-boundaries.py
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-python3 crates/ant3-plugins/examples/http-reader/test_worker.py
 cargo run --locked --example quickstart
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```

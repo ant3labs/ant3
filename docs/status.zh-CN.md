@@ -33,4 +33,4 @@ Ant³ 的共享任务板负责多 Agent 协作。缺省由控制面选择 Preset
 
 现有原生测试覆盖任务拆分与认领、独立验证、文件交付、ACP 活动投影及群聊游标恢复。真实供应商兼容性、跨设备故障场景和等预算的涌现效果仍需持续验收。[验证清单与源码](capabilities.zh-CN.md) · [涌现评估](evaluation.zh-CN.md)
 
-平台由单个 daemon、SQLite 和本地 Worker 组成，面向可信环境。操作系统级执行隔离、多租户授权、远程 Worker 和跨根费用硬上限仍在路线图上。进程插件宿主保留为内部实现，外部智能体通过 ACP 接入。[安全政策](../SECURITY.md) · [路线图](roadmap.zh-CN.md)
+平台由单个 daemon、SQLite 和本地 Worker 组成，面向可信环境。操作系统级执行隔离、多租户授权、远程 Worker 和跨根费用硬上限仍在路线图上。目录与历史查询通过内部能力注册，外部智能体通过 ACP 接入。[安全政策](../SECURITY.md) · [路线图](roadmap.zh-CN.md)

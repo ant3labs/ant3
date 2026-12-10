@@ -90,7 +90,7 @@ cargo run --locked -p ant3-cli -- up
 
 未单独配置时，优先复用已配置的 Responses、OpenAI-compatible 或 Anthropic 服务。可用 ACP 执行器能直接承担符合条件的任务。缺少可用配置时，检查任务的选型状态。daemon 初始化蚁后、工蚁和兵蚁的内置 Preset，其他 Preset 可按需发布。
 
-候选目录只包含能够使用默认参数实例化、执行模型已配置且所需进程插件允许运行的 Preset。任务板的 `read`、`claim`、`split`、`result`、`progress` 工具由运行时统一注入，无需在 Preset 中额外绑定。
+候选目录只包含能够使用默认参数实例化、具备模型或 ACP 执行器的 Preset。任务板的 `read`、`claim`、`split`、`result`、`progress` 工具由运行时统一注入，无需在 Preset 中额外绑定。
 
 专用 Preset 发布后，符合可用条件的版本会进入选型范围。选型输入包含祖先材料与人类评审意见，Agent 通过任务板读取旧成果。
 

@@ -23,7 +23,7 @@ Ant³ is pre-1.0. Security fixes target the current `main` branch. Older revisio
 ## Integration boundaries
 
 - Treat model output and tool arguments as untrusted. Tools must validate arguments and check permissions on the target resource before acting.
-- Registered Rust tools run inside the host process. Local process plugins run with the daemon user’s OS permissions. Both require trusted code. [Process plugin execution](docs/process-plugins.zh-CN.md)
+- Registered Rust tools run inside the host process. ACP executors run with the daemon user’s OS permissions. Both require trusted code. The MCP session adapter exports selected read-only tools. [Internal tool extensions](docs/plugins.zh-CN.md)
 - Hosts manage identities, credentials, storage access, and outbound recipients. Before recovering an interrupted session, the host must establish exclusive ownership and verify that the previous run has stopped.
 - Tools need idempotency or transactions to make external writes safe to retry. Recovery preserves known receipts and leaves uncertain writes for the host to reconcile.
 - Trace events can contain model requests, tool arguments, and results. Hosts control redaction, access, retention, and safe rendering of those payloads.

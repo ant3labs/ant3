@@ -6,26 +6,7 @@ pub async fn worker_loop(
     cancellations: Cancellations,
     shutdown: CancellationToken,
 ) {
-    let plugins = ant3_plugins::ProcessHost::disabled(store.clone());
-    worker_loop_with_plugins(store, models, cancellations, shutdown, plugins).await
-}
-
-pub async fn worker_loop_with_plugins(
-    store: Store,
-    models: Models,
-    cancellations: Cancellations,
-    shutdown: CancellationToken,
-    plugins: ant3_plugins::ProcessHost,
-) {
-    worker_loop_with_acp(
-        store,
-        models,
-        cancellations,
-        shutdown,
-        plugins,
-        AcpExecutors::default(),
-    )
-    .await;
+    worker_loop_with_acp(store, models, cancellations, shutdown, AcpExecutors::default()).await;
 }
 
 pub async fn worker_loop_with_acp(
@@ -33,7 +14,6 @@ pub async fn worker_loop_with_acp(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    plugins: ant3_plugins::ProcessHost,
     acp: AcpExecutors,
 ) {
     worker_loop_with_work_gate(
@@ -41,7 +21,6 @@ pub async fn worker_loop_with_acp(
         models,
         cancellations,
         shutdown,
-        plugins,
         acp,
         WorkGate::default(),
     )
@@ -51,7 +30,6 @@ pub async fn worker_loop_with_acp(
 pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
 
 struct WorkerServices {
-    plugins: ant3_plugins::ProcessHost,
     acp: AcpSource,
     work_gate: WorkGate,
 }
@@ -61,7 +39,6 @@ pub async fn worker_loop_with_work_gate(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    plugins: ant3_plugins::ProcessHost,
     acp: impl Into<AcpSource>,
     work_gate: WorkGate,
 ) {
@@ -80,7 +57,6 @@ pub async fn worker_loop_with_work_gate(
         shutdown,
         (revision, router),
         WorkerServices {
-            plugins,
             acp: acp.into(),
             work_gate,
         },
@@ -93,7 +69,6 @@ pub async fn worker_loop_with_router(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    plugins: ant3_plugins::ProcessHost,
     router: ant3_platform::routing::Router,
 ) {
     run_workers(
@@ -103,7 +78,6 @@ pub async fn worker_loop_with_router(
         shutdown,
         (0, router),
         WorkerServices {
-            plugins,
             acp: AcpExecutors::default().into(),
             work_gate: WorkGate::default(),
         },
@@ -118,7 +92,6 @@ async fn run_workers(
     shutdown: CancellationToken,
     (mut revision, router): (u64, ant3_platform::routing::Router),
     WorkerServices {
-        plugins,
         acp,
         work_gate,
     }: WorkerServices,
@@ -128,7 +101,6 @@ async fn run_workers(
     let route_models = models.clone();
     let route_stop = shutdown.clone();
     let route_gate = work_gate.clone();
-    let processes = plugins.is_enabled();
     let route_acp = acp.clone();
     let routing = tokio::spawn(async move {
         let mut router = router;
@@ -155,7 +127,7 @@ async fn run_workers(
             }
             router = router.with_shared_tool(route_acp.snapshot().capability());
             if let Err(error) = router
-                .route_pending(&route_store, &active_models, processes, route_stop.clone())
+                .route_pending(&route_store, &active_models, route_stop.clone())
                 .await
             {
                 eprintln!("Task routing failed: {error}");
@@ -214,12 +186,11 @@ async fn run_workers(
                     let store = store.clone();
                     let cancellations = cancellations.clone();
                     let models = active_models;
-                    let plugins = plugins.clone();
                     tasks.spawn(async move {
                         if store.run_should_stop(&run).unwrap_or(true) {
                             cancel.cancel();
                         }
-                        let outcome = execute(&store, &models, &work, cancel, &plugins, &executors).await;
+                        let outcome = execute(&store, &models, &work, cancel, &executors).await;
                         let report = match outcome {
                             Ok(report) => report,
                             Err(error) => json!({"error":{"code":error.1}}),

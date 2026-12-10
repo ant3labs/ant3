@@ -33,12 +33,12 @@ for name, package in packages.items():
 
 for name in graph:
     closure(name)
-for name in ['ant3-domain', 'ant3-client', 'ant3-models', 'ant3-plugins']:
+for name in ['ant3-domain', 'ant3-client', 'ant3-models']:
     dependencies = closure(name)
     assert not dependencies & {'rusqlite', 'axum', 'ant3-platform', 'ant3-worker', 'ant3-server'}, (name, dependencies)
 assert not closure('ant3-client') & {'ant3', 'ant3-plugins', 'ant3-models'}
 assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
-assert not closure('ant3-plugin-protocol') & packages.keys()
+assert not closure('ant3-plugins') & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-link') & {'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli'}
 assert not closure('ant3-platform') & {'ant3-client', 'ant3-worker', 'ant3-server', 'ant3-cli'}
 assert not closure('ant3-server') & {'ant3-cli'}

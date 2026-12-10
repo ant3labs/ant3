@@ -258,68 +258,11 @@ Agent 可通过获准的组织插件调用 `agents.spawn`，引用允许的 Pres
 
 父实例终止时如何处理子实例由预先授权的 `cascade` 或 `detach` 策略决定，detach 需要新的明确责任者和预算归属。子实例创建必须有明确的任务来源和授权，不引入脱离任务的自动繁殖。
 
-## 8. 一切能力皆插件：契约与热加载
+## 8. 内部工具扩展
 
-### 8.1 扩展面与核心边界
+工具注册与执行由一个独立的 Rust 包提供。调用者显式注入业务依赖，通过结构化参数与回执执行工具。Worker 决定哪些能力可供当前 Run 使用。内置 Harness 通过 Tool 适配器运行，ACP 会话通过 MCP 调用已导出的只读能力。业务事务、身份检查与执行权限归调用方。[内部工具扩展](plugins.zh-CN.md)
 
-插件统一安装与管理，可以贡献 Model、Tool、Skill、PromptSection、Source、Transport、Policy、Observer/TraceSink，以及组织工具和验证器。存储、Worker 执行环境等基础设施后端也通过受控 Provider 接口注册，正在使用的数据库迁移需要独立维护流程，不纳入能力热加载。
-
-插件声明“提供什么能力、需要什么权限”；平台决定“哪些能力可以绑定给哪些实例”。组织消息、任务认领、产物提交可以由第一方插件暴露给 Agent，底层事务、状态校验与身份检查仍由组织服务执行。策略插件可以进一步收窄权限，不能关闭平台强制授权、预算、fencing 与审计。
-
-插件包不要求 Rust 编写。外部作者可提供声明式资源、实现版本化 RPC 的独立进程，或声明远程 MCP/HTTP 服务。官方内置 Rust 能力也经过相同 manifest、版本与绑定目录，以便用户理解统一的发现和权限模型。技能包允许只包含资源，无需可执行文件。
-
-### 8.2 包格式与运行方式
-
-插件 manifest 至少包含 ID、不可变版本、插件协议版本、宿主兼容范围、入口/运行方式、能力与输入输出 schema、配置 schema、权限需求、依赖、内容摘要及健康检查约定。名字以发布者命名空间限定，能力以 `plugin_id/capability` 引用，避免不同作者的工具重名。
-
-```yaml
-api_version: ant3.plugins/v1
-id: community.research-tools
-version: 1.2.0
-host_compatibility: ">=0.3,<1.0"
-runtime:
-  type: process
-  command: ./bin/research-tools
-  protocol: ant3-plugin-rpc/v1
-capabilities:
-  - name: tools.read_document
-    kind: tool
-    schema: ./schemas/read_document.json
-  - name: tools.submit_contribution
-    kind: tool
-    schema: ./schemas/submit_contribution.json
-config_schema: ./schemas/config.json
-permissions:
-  workspace: read
-  services: [artifacts.read, contributions.submit]
-```
-
-上例表达插件包的完整目标结构；可执行进程包格式见[进程插件规范](process-plugins.zh-CN.md)。安装时对完整包计算 digest 并写入依赖锁；配置与密钥使用引用，密钥本体不写入插件锁或会话快照。安装包、启动插件进程和给 Agent 授权是不同操作，安装完成不自动产生实例调用权限。
-
-| 运行方式 | 用途 | 热加载与隔离边界 |
-| --- | --- | --- |
-| 声明式资源包 | Presets、技能、提示词、schema | 校验并生成不可变资源快照，新绑定引用新版本 |
-| 独立插件进程 | 外部工具、服务与可执行能力 | 建立新版本进程与版本化 RPC，旧调用排空后回收；仅分进程不等于沙箱 |
-| 远程 MCP / HTTP | 外部工具目录与服务 | 固定发现的 schema/能力快照，连接和凭证由平台托管；远端代码不可由平台锁定，需记录服务版本或标记版本保证范围 |
-| 内置 Rust Provider | 三类模型协议、存储与核心运行集成 | 随宿主二进制发布；配置和绑定可热更新，变更编译代码需要升级宿主 |
-
-外部代码热加载采用独立进程/远程协议。Rust 动态库缺少可依赖的稳定 Rust ABI，运行中卸载也有 future、线程与资源生命周期风险，因此不把 `dlopen/dlclose` 作为默认插件机制。将来如引入 Wasm 或稳定 C ABI 插件，应有独立适配器和契约测试。
-
-进程插件 RPC 至少定义握手/能力发现、调用、进度、取消、健康检查与关闭，以及 invocation_id、deadline、授权上下文、schema 版本和错误分类。每项外部能力另声明副作用类别、幂等与对账支持、并行安全性，默认按有副作用且不可安全重放处理；声明不能代替平台授权或工具自身验证。重连后的查询/对账是独立能力；RPC 中断不会自动意味着远端工具没有执行。插件使用平台下发的最小能力凭证，不能自行声称调用者身份。
-
-### 8.3 热加载、切换与回滚
-
-热加载表示 daemon 无需重启即可安装、激活和绑定新的外部插件版本。推荐流程为：发现文件变化/收到安装命令 → 暂存不可变包 → 校验 manifest、digest、schema 与依赖 → 启动并检查健康 → 构建候选注册快照 → 原子发布新版本 → 对获准实例显式切换 → 排空旧调用 → 回收无引用运行资源。
-
-开发模式可 watch 插件目录并发布候选版本；发布失败保留旧快照。生产实例默认固定 PresetVersion 与插件锁，安装新版本不会自动修改全部实例。用户通过 activate/rollout 选择新实例默认版本或指定实例组升级，状态与进度由控制面暴露。
-
-一次 Run 固定使用同一注册与 schema 快照。跨 Run 的 Session 默认保留绑定，切换前检查已加载工具定义、历史回执与供应商 continuation 的兼容性；不兼容时创建新的会话 revision/新 Session，保留旧历史。Registry 与资源内容都必须在绑定层物化为不可变版本，不能让一次运行前后读到不同文件内容。
-
-旧插件进程在最后一个调用/引用释放后退出，但插件包、schema、digest 和历史绑定按保留策略保存，以支持请求重建。回滚恢复旧版本绑定，只影响后续运行，不能撤销新版本已产生的外部效果。禁用/撤销权限属于紧急控制：先阻止新调用，再取消或隔离进行中的调用，保留已发生或未知的结果；不能等待下一次常规 rollout 才生效。
-
-远程服务重新发现时若 schema 或服务版本与绑定不符，应阻止不兼容调用并生成候选绑定，不能静默覆盖实例使用的工具目录；保存本地快照不能保证第三方远端行为永远不变。
-
-版本发布本身原子完成，大规模实例 rollout 可分批并有部分成功，不能宣称同时切换全部实例。平台应显示期望版本、实际版本、健康、失败原因和可回滚范围。
+Preset 参数校验位于领域层。接入外部智能体时，ACP 管理会话与执行器配置。
 
 ## 9. 模型接入范围：三类协议
 
@@ -331,7 +274,7 @@ permissions:
 | `openai-responses` | OpenAI Responses | 输入/输出 item、工具调用与回传、流式事件、usage、continuation 及可移植历史边界；不作为 Chat Completions 的简单 URL 替换 |
 | `anthropic` | Anthropic Messages | system/messages、content blocks、tool_use/tool_result、流式块与增量 JSON、usage/stop reason 与错误映射 |
 
-统一 `Model` 端口保留三类协议的必要信息；不支持的能力显式拒绝，避免静默降级。官方适配器按插件 Provider 注册，Preset 引用平台模型 profile；实例化时解析为非秘密配置快照与密钥引用。供应商 continuation 只能由对应适配器解释，不能直接跨协议/模型重用。
+统一 `Model` 端口保留三类协议的必要信息；不支持的能力显式拒绝，避免静默降级。官方适配器按 Model 接口注册，Preset 引用平台模型 profile；实例化时解析为非秘密配置快照与密钥引用。供应商 continuation 只能由对应适配器解释，不能直接跨协议/模型重用。
 
 共同契约覆盖工具 schema 支持范围、tool call ID、流式中断、取消、输出上限、上下文窗口、缓存用量、超时与错误分类。usage 缺失保持未知，脱敏的 provider metadata 与可重建输入分开处理。重试采用明确的分层策略，工具外部效果与结果未知不会因为模型适配器存在重试能力而被自动重放。
 
@@ -364,7 +307,7 @@ daemon 装配 SQLite、进程内 Worker 池、执行适配器与内置 Preset。
 
 ## 12. 源码结构与模块职责
 
-Workspace 包含 13 个 crate。独立运行时 `ant3` 处理模型/工具循环与会话，`ant3-cli` 构建名为 `ant3` 的命令。领域类型与运行时状态约束、平台业务事务、SQLite 机制和应用入口各有落点。[完整依赖表](workspace.zh-CN.md)
+Workspace 包含 11 个 crate。独立运行时 `ant3` 处理模型/工具循环与会话，`ant3-cli` 构建名为 `ant3` 的命令。领域类型与运行时状态约束、平台业务事务、SQLite 机制和应用入口各有落点。[完整依赖表](workspace.zh-CN.md)
 
 | 源码落点 | 职责 |
 | --- | --- |
@@ -372,7 +315,7 @@ Workspace 包含 13 个 crate。独立运行时 `ant3` 处理模型/工具循环
 | [ant3-domain](../crates/ant3-domain/) · [ant3-platform](../crates/ant3-platform/) | 领域契约、控制面、业务事务、任务板、痕迹与能量 |
 | [ant3-storage](../crates/ant3-storage/) | SQLite、schema、事务与会话存储 |
 | [ant3-worker](../crates/ant3-worker/) · [ant3-models](../crates/ant3-models/) | 运行调度、恢复、模型协议、内置工具和 ACP |
-| [ant3-plugin-protocol](../crates/ant3-plugin-protocol/) · [ant3-plugin-sdk](../crates/ant3-plugin-sdk/) · [ant3-plugins](../crates/ant3-plugins/) | 插件协议、作者 SDK、进程宿主 |
+| [ant3-plugins](../crates/ant3-plugins/) | 内部工具注册、调用与 MCP 适配 |
 | [ant3-server](../crates/ant3-server/) · [ant3-client](../crates/ant3-client/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
 
 逐项能力的当前源码、后续落点与验证范围见[能力与源码索引](capabilities.zh-CN.md)。列表由能力 JSON 和源码目录生成。

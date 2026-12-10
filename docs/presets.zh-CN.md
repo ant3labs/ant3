@@ -13,8 +13,7 @@
   "extends": {"name": "researcher", "version": "1.0.0"},
   "objective": "检查 {{topic}}，只依据工具回执报告统计结果",
   "plugins": [
-    {"id": "local.evidence-guide", "version": "1.0.0"},
-    {"id": "local.text", "version": "1.0.0"}
+    {"id": "platform.workspace", "version": "1.0.0"}
   ],
   "parameters_schema": {
     "type": "object",
@@ -26,14 +25,14 @@
 }
 ```
 
-安装示例包后发布：
+发布父级后：
 
 ```sh
 ./target/debug/ant3 presets publish --file crates/ant3-cli/examples/composed-preset.json
 ./target/debug/ant3 fleets create --file crates/ant3-cli/examples/parameterized-fleet.json --key topic-inspector-1
 ```
 
-示例依赖已发布 `researcher@1.0.0`、`local.evidence-guide@1.0.0` 和 `local.text@1.0.0`；目录中缺失任一依赖时发布会明确失败。示例进程包用于内核测试。包协议见[进程插件](process-plugins.zh-CN.md)。无需供应商凭证的验证可使用 `ant3 doctor --harness` 或测试 fixture。
+示例依赖已发布的 `researcher@1.0.0`。`platform.workspace@1.0.0` 由运行时内置。无需供应商凭证的验证可使用 `ant3 doctor --harness` 或测试 fixture。
 
 ## 继承与能力锁
 
@@ -45,7 +44,7 @@
 
 ## 参数 schema、默认值与模板
 
-parameters_schema 使用与插件协议相同的严格有界 JSON Schema 子集，根必须为 object 且 additionalProperties=false，最多 64 个顶级参数。支持的关键词与拒绝规则见 [schema 子集](process-plugins.zh-CN.md#schema-子集与作者-sdk)。参数名遵循平台名称字符规则。schema 不接受 default 关键词，默认值单独放在 parameter_defaults。
+parameters_schema 使用严格有界的 JSON Schema 子集，根必须为 object 且 additionalProperties=false，最多 64 个顶级参数。支持的关键词与拒绝规则见 [领域校验实现](../crates/ant3-domain/src/schema.rs)。参数名遵循平台名称字符规则。schema 不接受 default 关键词，默认值单独放在 parameter_defaults。
 
 参数 schema 与默认值分别按整字段继承/替换。子级替换 schema 后必须保证继承的默认值仍合法；要清空默认值，显式提交 `{}`。默认值逐项校验；required 可由创建时输入补齐。未声明参数时，不允许创建者传入非空参数对象。
 

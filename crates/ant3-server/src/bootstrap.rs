@@ -24,7 +24,6 @@ pub struct Options {
     pub data_dir: PathBuf,
     pub codex_config_dir: Option<PathBuf>,
     pub model: String,
-    pub allow_process_plugins: bool,
     pub acp_executors: Option<PathBuf>,
     /// An embedded desktop may keep imports in a separate local database.
     pub imported_history_db: Option<PathBuf>,
@@ -174,7 +173,6 @@ pub async fn start_with_desktop_preferences(
         data_dir,
         codex_config_dir,
         model,
-        allow_process_plugins,
         acp_executors,
         imported_history_db,
     } = options;
@@ -263,11 +261,6 @@ pub async fn start_with_desktop_preferences(
     store.seed_builtin_presets(&protocol)?;
     // Reject incomplete classifier configuration before accepting work.
     ant3_platform::routing::Router::from_env(&models)?;
-    let plugins = if allow_process_plugins {
-        ant3_plugins::ProcessHost::enabled(store.clone(), data_dir.join("plugins"))?
-    } else {
-        ant3_plugins::ProcessHost::disabled(store.clone())
-    };
     runtime::recover_with_models(&store, &configured_models).await?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
@@ -287,7 +280,6 @@ pub async fn start_with_desktop_preferences(
         models.clone(),
         cancellations.clone(),
         shutdown.clone(),
-        plugins.clone(),
         acp.clone(),
         work_gate.clone(),
     ));
@@ -296,7 +288,6 @@ pub async fn start_with_desktop_preferences(
         token,
         cancellations,
         models,
-        plugins,
     });
     let stop_token = shutdown.clone();
     let signal = async move {

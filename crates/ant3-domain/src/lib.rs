@@ -189,6 +189,7 @@ pub mod fleets;
 pub mod limits;
 pub mod messaging;
 pub mod notes;
+pub mod schema;
 pub mod permissions;
 pub mod presets;
 pub mod traces;

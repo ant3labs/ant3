@@ -16,7 +16,7 @@
 
 ## 身份与第一方组织插件
 
-Preset 可显式绑定 `platform.messaging@1.0.0`，内置目录返回种类 `organization`、工具契约及内容摘要。发布时固定完整快照；同 ID 的外部包会被拒绝。无需开启 `--allow-process-plugins`，但没有绑定的 Agent 不会获得发送工具。
+Preset 可显式绑定 `platform.messaging@1.0.0`，内置目录返回种类 `organization`、工具契约及内容摘要。发布时固定完整快照；同 ID 的外部包会被拒绝。
 
 `platform.messaging.send({recipient_id,text,key})` 只接受接收者、正文和幂等 key。发送实例、来源 Run 与因果关系由宿主推导；Agent 不能在参数中自称其他身份。当前来源必须为未请求取消的运行中 Run，实例为 busy，并绑定宿主支持的精确能力快照。
 

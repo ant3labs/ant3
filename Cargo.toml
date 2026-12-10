@@ -4,8 +4,6 @@ members = [
     "crates/ant3-domain",
     "crates/ant3-platform",
     "crates/ant3-storage",
-    "crates/ant3-plugin-protocol",
-    "crates/ant3-plugin-sdk",
     "crates/ant3-plugins",
     "crates/ant3-models",
     "crates/ant3-worker",

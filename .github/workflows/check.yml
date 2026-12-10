@@ -47,9 +47,6 @@ jobs:
       - name: Test the workspace
         run: cargo test --locked --workspace
 
-      - name: Test the HTTP reader example
-        run: python3 crates/ant3-plugins/examples/http-reader/test_worker.py
-
       - name: Run the offline quickstart
         run: cargo run --locked --example quickstart
 

@@ -17,7 +17,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 
 - [信息素痕迹场](traces.zh-CN.md) · [个体自选](selfselect.zh-CN.md) · [根任务能量](energy.zh-CN.md) · [涌现评估](evaluation.zh-CN.md)
 - [Preset 组合](presets.zh-CN.md) · [点对点消息](messaging.zh-CN.md) · [实例工作区与文件交付](workspaces.zh-CN.md)
-- [CLI 请求和 MCP 配置示例](../crates/ant3-cli/examples/) · [进程插件实现参考](process-plugins.zh-CN.md)
+- [CLI 请求和 MCP 配置示例](../crates/ant3-cli/examples/) · [内部工具扩展](plugins.zh-CN.md)
 
 ## 状态、设计与开发
 

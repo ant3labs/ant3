@@ -7,7 +7,7 @@ use crate::{
     domain::*,
     store::{Store, event},
 };
-use ant3_plugin_protocol::{check_schema, validate_value};
+use ant3_domain::schema::{check_schema, validate_value};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -59,7 +59,7 @@ pub(crate) fn is_retired(snapshot: &Value) -> bool {
         || snapshot["protocol"] == "codex-cli"
         || snapshot["codex_cli"] == true
         || snapshot["plugin"]["id"] == "external.codex"
-        || bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex")
+        || bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
         || snapshot["configuration"]["plugins"]
             .as_array()
             .is_some_and(|plugins| plugins.iter().any(|plugin| plugin["id"] == "external.codex"))
@@ -117,24 +117,7 @@ fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
         value["digest"] = digest.into();
         return Ok(value);
     }
-    let (body, state): (String, String) = tx
-        .query_row(
-            "SELECT body,state FROM plugins WHERE id=? AND version=? AND kind='process'",
-            params![reference.id, reference.version],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| fault(404, "plugin_not_found"))?;
-    if state != "enabled" {
-        return Err(fault(403, "plugin_disabled"));
-    }
-    let value: Value = serde_json::from_str(&body)?;
-    let process: crate::plugins::Snapshot = serde_json::from_value(value.clone())?;
-    process
-        .manifest
-        .validate()
-        .map_err(|_| fault(500, "invalid_plugin_snapshot"))?;
-    Ok(value)
+    Err(fault(404, "plugin_not_found"))
 }
 fn template(text: &str, mut replace: impl FnMut(&str) -> PResult<String>) -> PResult<String> {
     let mut remaining = text;
@@ -407,15 +390,8 @@ impl Store {
             for reference in &references {
                 if !ids.insert(&reference.id) {return Err(fault(400,"duplicate_plugin_binding"));}
                 let lock=lock_plugin(tx,reference)?;
-                instruction_bytes+=lock["instructions"].as_str().or_else(||lock["manifest"]["instructions"].as_str()).unwrap_or_default().len();
+                instruction_bytes+=lock["instructions"].as_str().unwrap_or_default().len();
                 if lock["kind"]=="organization" || lock["kind"]=="builtin" {for tool in lock["tools"].as_array().unwrap(){if !tool_names.insert(tool["name"].as_str().unwrap().to_owned()){return Err(fault(400,"plugin_tool_name_collision"));}}}
-                if lock["kind"]=="process" {
-                    let manifest:&Value=&lock["manifest"];
-                    if let Some(tools)=manifest["tools"].as_array() {for tool in tools {
-                        let name=format!("{}.{}",reference.id,tool["name"].as_str().unwrap_or_default());
-                        if !tool_names.insert(name) {return Err(fault(400,"plugin_tool_name_collision"));}
-                    }}
-                }
                 locks.push(lock);
             }
             if instruction_bytes>crate::limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES || tool_names.len()>crate::limits::PRESET_TOOL_COUNT {return Err(fault(400,"preset_capability_limit"));}

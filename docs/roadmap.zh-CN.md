@@ -17,7 +17,7 @@
 
 - [ ] **跨根团队费用硬上限**：能量池目前按根任务；团队/账户级硬上限与供应商限价对账、进行中请求的结算边界。
 - [ ] **监督 Worker 与所有权 fencing**：独立进程 Worker、所有权 fencing 与跨进程租约。
-- [ ] **工具与插件执行隔离**：为进程插件和工具调用接入 OS 沙箱（macOS Seatbelt、Linux Landlock+seccomp）或 WASM 运行时，默认拒绝文件与网络，只授予实例工作区。
+- [ ] **工具与插件执行隔离**：为宿主工具调用接入 OS 沙箱（macOS Seatbelt、Linux Landlock+seccomp）或 WASM 运行时，默认拒绝文件与网络，只授予实例工作区。
 - [ ] **身份、授权与审批**：Principal/Grant、持久审批、租户隔离、插件作用域授权。
 
 ## 运行内核
