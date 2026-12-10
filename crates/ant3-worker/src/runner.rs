@@ -513,7 +513,8 @@ pub(super) async fn execute(
             tool_calls: u32::MAX,
             timeout: Duration::MAX,
         },
-    );
+    )
+    .with_provider_managed_context();
     let harness = if board.as_ref().is_some_and(|scope| scope["handoff"] != true)
         && audit.is_none()
         && allows("platform.run.wait")

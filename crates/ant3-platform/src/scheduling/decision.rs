@@ -2,7 +2,6 @@
 use crate::domain::{PResult, fault};
 use ant3::{Call, CancellationToken, Error, LiveOutput, Model, ModelInput, ModelReply, Result};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 pub struct DecisionProvider {
     endpoint: String,
@@ -34,7 +33,6 @@ impl DecisionProvider {
             format!("{path}/systemone")
         });
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(crate::limits::ROUTING_REQUEST_SECONDS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;

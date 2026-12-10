@@ -18,6 +18,7 @@ pub struct Ant {
     limits: Limits,
     trace: trace::Trace,
     context_budget: Option<context::ContextBudget>,
+    compact_context: bool,
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
@@ -44,6 +45,7 @@ impl Ant {
             limits,
             trace: trace::Trace::default(),
             context_budget: None,
+            compact_context: true,
         }
     }
     /// Enable durable timer requests for a host that can park and resume runs.
@@ -57,6 +59,12 @@ impl Ant {
     }
     pub fn with_context_budget(mut self, budget: context::ContextBudget) -> Self {
         self.context_budget = Some(budget);
+        self.compact_context = true;
+        self
+    }
+    /// Leave context window enforcement to the model service.
+    pub fn with_provider_managed_context(mut self) -> Self {
+        self.compact_context = false;
         self
     }
     /// Every event this harness produced, newest last. Trace is owned by the
@@ -138,11 +146,12 @@ impl Ant {
             .models
             .get(model)
             .ok_or_else(|| Error::new("unknown_model"))?;
-        let budget = self
-            .context_budget
-            .clone()
-            .unwrap_or_else(|| model.context_budget());
-        budget.validate()?;
+        let budget = self.compact_context.then(|| {
+            self.context_budget.clone().unwrap_or_else(|| model.context_budget())
+        });
+        if let Some(budget) = &budget {
+            budget.validate()?;
+        }
         let model_metadata = model.metadata();
         let mut tools = task
             .tools
@@ -355,60 +364,62 @@ impl Ant {
                         session.turns.truncate(previous_turns);
                     }
                 }
-                let projected = session.projected_input(&instructions, &tools)?;
-                let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
-                self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
-                if used >= budget.trigger_tokens() {
-                    while used > budget.target_tokens() {
-                        let before = used;
-                        let Some((through, mut input)) = budget.plan(&session)? else {
-                            if before <= budget.input_limit() { break; }
-                            return Err(Error::new("context_limit"));
-                        };
-                        for policy in &self.registry.policies {
-                            tokio::select! { biased;
-                                _=cancel.cancelled()=>return Err(Error::new("cancelled")),
-                                r=tokio::time::timeout(self.remaining(start)?, policy.before_step(&ctx, &mut input))=>r.map_err(|_|Error::new("timeout"))??
+                if let Some(budget) = &budget {
+                    let projected = session.projected_input(&instructions, &tools)?;
+                    let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
+                    self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
+                    if used >= budget.trigger_tokens() {
+                        while used > budget.target_tokens() {
+                            let before = used;
+                            let Some((through, mut input)) = budget.plan(&session)? else {
+                                if before <= budget.input_limit() { break; }
+                                return Err(Error::new("context_limit"));
+                            };
+                            for policy in &self.registry.policies {
+                                tokio::select! { biased;
+                                    _=cancel.cancelled()=>return Err(Error::new("cancelled")),
+                                    r=tokio::time::timeout(self.remaining(start)?, policy.before_step(&ctx, &mut input))=>r.map_err(|_|Error::new("timeout"))??
+                                }
                             }
+                            if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
+                            if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
+                            session.requests.push(session::RequestRecord {
+                                purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
+                                system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
+                                model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
+                            });
+                            session.checkpoint(store, session_id).await?;
+                            self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
+                            let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64);
+                            internal.set_metadata(Self::call_metadata(&session, &[], "compaction")?);
+                            let began = Instant::now();
+                            let outcome = tokio::select! { biased;
+                                _=cancel.cancelled()=>Err(Error::new("cancelled")),
+                                r=tokio::time::timeout(self.remaining(start)?, model.complete(input,&internal,cancel.clone()))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
+                            };
+                            generation += began.elapsed();
+                            self.trace(&ctx,"compaction_reply",json!({"reply":outcome.as_ref().ok(),"error":outcome.as_ref().err()})).await;
+                            let reply = outcome?;
+                            if let Some(tokens) = &reply.usage {
+                                saw_usage = true;
+                                total_input += tokens.input;
+                                total_output += tokens.output;
+                                total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
+                            } else { total_cached = None; }
+                            if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
+                            let proposed = budget.proposed(through, &reply)?;
+                            let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools)?;
+                            let after = context::estimated_tokens(&next)?;
+                            if after >= before { return Err(Error::new("compaction_no_progress")); }
+                            let previous = session.compaction.replace(proposed);
+                            if let Err(error) = session.checkpoint(store, session_id).await {
+                                session.compaction = previous;
+                                return Err(error);
+                            }
+                            self.trace(&ctx,"compaction_completed",json!({"through":through,"before_tokens":before,"after_tokens_estimate":after})).await;
+                            loaded_skills = Self::visible_skill_names(&session);
+                            used = after;
                         }
-                        if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
-                        if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
-                        session.requests.push(session::RequestRecord {
-                            purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
-                            system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
-                            model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
-                        });
-                        session.checkpoint(store, session_id).await?;
-                        self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
-                        let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64);
-                        internal.set_metadata(Self::call_metadata(&session, &[], "compaction")?);
-                        let began = Instant::now();
-                        let outcome = tokio::select! { biased;
-                            _=cancel.cancelled()=>Err(Error::new("cancelled")),
-                            r=tokio::time::timeout(self.remaining(start)?, model.complete(input,&internal,cancel.clone()))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
-                        };
-                        generation += began.elapsed();
-                        self.trace(&ctx,"compaction_reply",json!({"reply":outcome.as_ref().ok(),"error":outcome.as_ref().err()})).await;
-                        let reply = outcome?;
-                        if let Some(tokens) = &reply.usage {
-                            saw_usage = true;
-                            total_input += tokens.input;
-                            total_output += tokens.output;
-                            total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
-                        } else { total_cached = None; }
-                        if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
-                        let proposed = budget.proposed(through, &reply)?;
-                        let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools)?;
-                        let after = context::estimated_tokens(&next)?;
-                        if after >= before { return Err(Error::new("compaction_no_progress")); }
-                        let previous = session.compaction.replace(proposed);
-                        if let Err(error) = session.checkpoint(store, session_id).await {
-                            session.compaction = previous;
-                            return Err(error);
-                        }
-                        self.trace(&ctx,"compaction_completed",json!({"through":through,"before_tokens":before,"after_tokens_estimate":after})).await;
-                        loaded_skills = Self::visible_skill_names(&session);
-                        used = after;
                     }
                 }
                 // The wait before the first token is the longest silent stretch
@@ -440,7 +451,9 @@ impl Ant {
                     session.requests.pop();
                     return Err(Error::new("policy_tool_not_allowed"));
                 }
-                if budget.used_tokens(&session, &input, &model_id, &model_metadata)? > budget.input_limit() {
+                if let Some(budget) = &budget
+                    && budget.used_tokens(&session, &input, &model_id, &model_metadata)? > budget.input_limit()
+                {
                     session.requests.pop();
                     return Err(Error::new("context_limit"));
                 }

@@ -86,10 +86,6 @@ pub const SHARED_READ_SECONDS: u64 = 120;
 pub const CLI_INPUT_BYTES: usize = HTTP_JSON_BYTES;
 pub const MCP_FRAME_BYTES: u64 = 4 * 1024 * 1024;
 pub const MODEL_CONNECT_SECONDS: u64 = 15;
-pub const MODEL_READ_SECONDS: u64 = 300;
-pub const MODEL_REQUEST_SECONDS: u64 = 1_800;
-pub const ROUTING_REQUEST_SECONDS: u64 = 20;
-pub const ROUTING_OUTPUT_TOKENS: u64 = 2_048;
 
 // Device sharing
 pub const PAIRING_ROUTES: usize = 8;

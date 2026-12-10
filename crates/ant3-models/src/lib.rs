@@ -46,7 +46,6 @@ impl Provider {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(ant3_domain::limits::MODEL_CONNECT_SECONDS))
-            .read_timeout(Duration::from_secs(ant3_domain::limits::MODEL_READ_SECONDS))
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
         Ok(Self {
@@ -115,6 +114,10 @@ impl Provider {
     }
 
     pub fn request(&self, input: &ModelInput, limit: u64) -> Value {
+        self.request_body(input, Some(limit))
+    }
+
+    fn request_body(&self, input: &ModelInput, limit: Option<u64>) -> Value {
         let mut history = vec![];
         // Core separates the first user message into `text`; `turns` is the suffix.
         let mut turns = vec![Turn::User(input.text.clone())];
@@ -134,7 +137,10 @@ impl Provider {
                         Turn::Tools(observations)=>for observation in observations {history.push(json!({"role":"tool","tool_call_id":observation.call.id,"content":observation.output.content.to_string()}));}
                     }
                 }
-                let mut body = json!({"model":self.model,"messages":history,"max_completion_tokens":limit,"stream":false});
+                let mut body = json!({"model":self.model,"messages":history,"stream":false});
+                if let Some(limit) = limit {
+                    body["max_completion_tokens"] = json!(limit);
+                }
                 if !input.tools.is_empty() {
                     body["tools"]=json!(input.tools.iter().map(|tool|json!({"type":"function","function":{"name":wire_tool_name(&tool.name),"description":tool.description,"parameters":tool.parameters}})).collect::<Vec<_>>());
                 }
@@ -155,7 +161,10 @@ impl Provider {
                         Turn::Tools(observations)=>for observation in observations {history.push(json!({"type":"function_call_output","call_id":observation.call.id,"output":observation.output.content.to_string()}));}
                     }
                 }
-                let mut body = json!({"model":self.model,"instructions":input.system,"input":history,"max_output_tokens":limit,"stream":false,"store":false,"include":["reasoning.encrypted_content"]});
+                let mut body = json!({"model":self.model,"instructions":input.system,"input":history,"stream":false,"store":false,"include":["reasoning.encrypted_content"]});
+                if let Some(limit) = limit {
+                    body["max_output_tokens"] = json!(limit);
+                }
                 if !input.tools.is_empty() {
                     body["tools"]=json!(input.tools.iter().map(|tool|json!({"type":"function","name":wire_tool_name(&tool.name),"description":tool.description,"parameters":tool.parameters,"strict":false})).collect::<Vec<_>>());
                 }
@@ -206,7 +215,8 @@ impl Provider {
                         history.push(message);
                     }
                 }
-                let mut body = json!({"model":self.model,"system":input.system,"messages":history,"max_tokens":limit,"stream":false});
+                let max_tokens = limit.unwrap_or(self.context_budget().output_reserve_tokens as u64);
+                let mut body = json!({"model":self.model,"system":input.system,"messages":history,"max_tokens":max_tokens,"stream":false});
                 if !input.tools.is_empty() {
                     body["tools"]=json!(input.tools.iter().map(|tool|json!({"name":wire_tool_name(&tool.name),"description":tool.description,"input_schema":tool.parameters})).collect::<Vec<_>>());
                 }
@@ -427,11 +437,7 @@ impl Provider {
         if unique.len() != names.len() {
             return Err(Error::new("provider_tool_alias_collision"));
         }
-        let mut body = self.request(
-            &input,
-            live.max_output_tokens()
-                .unwrap_or(self.context_budget().output_reserve_tokens as u64),
-        );
+        let mut body = self.request_body(&input, live.max_output_tokens());
         body["stream"] = json!(streaming);
         if streaming && self.protocol == Protocol::OpenaiCompatible {
             body["stream_options"] = json!({"include_usage":true});
@@ -439,7 +445,6 @@ impl Provider {
         let mut request = self
             .client
             .post(format!("{}/{path}", self.base))
-            .timeout(Duration::from_secs(ant3_domain::limits::MODEL_REQUEST_SECONDS))
             .json(&body);
         if self.protocol == Protocol::Anthropic {
             request = request.header("anthropic-version", "2023-06-01");

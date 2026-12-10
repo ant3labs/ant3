@@ -277,14 +277,12 @@ impl Router {
                 parameters:json!({"type":"object","additionalProperties":false,"properties":{"preset_name":{"type":"string"},"preset_version":{"type":"string"},"reason":{"type":"string","maxLength":crate::limits::ROUTING_REASON_BYTES}},"required":["preset_name","preset_version","reason"]}) }],
         };
         let child = cancel.child_token();
-        let output =
-            LiveOutput::internal().with_max_output_tokens(crate::limits::ROUTING_OUTPUT_TOKENS);
+        let output = LiveOutput::internal();
         let result = tokio::select! {
-            _=cancel.cancelled()=>Err(fault(409,"routing_cancelled")),
-            result=tokio::time::timeout(Duration::from_secs(crate::limits::ROUTING_REQUEST_SECONDS),model.complete(input,&output,child.clone()))=>match result {
-                Ok(Ok(reply))=>decode(reply,catalog),
-                Ok(Err(error))=>Err(fault(502,&error.code)),
-                Err(_)=>Err(fault(504,"routing_timeout")),
+            _ = cancel.cancelled() => Err(fault(409, "routing_cancelled")),
+            reply = model.complete(input, &output, child.clone()) => {
+                reply.map_err(|error| fault(502, &error.code))
+                    .and_then(|reply| decode(reply, catalog))
             }
         };
         child.cancel();
@@ -305,9 +303,9 @@ impl Router {
                 break;
             }
             let id = task["id"].as_str().unwrap();
-            if !store.begin_board_route(id, &self.describe())? {
+            let Some(attempt) = store.begin_board_route(id, &self.describe())? else {
                 continue;
-            }
+            };
             if task["collaboration"] == true {
                 let mut context = Vec::new();
                 let mut parent = task["parent_id"].as_str().map(str::to_owned);
@@ -355,7 +353,19 @@ impl Router {
             let cancel = cancel.clone();
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();
-                let result = match router.select(&task, &catalog, cancel).await {
+                let selection = router.select(&task, &catalog, cancel);
+                tokio::pin!(selection);
+                let choice = loop {
+                    tokio::select! {
+                        result = &mut selection => break result,
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                            if !store.renew_board_route(id, attempt)? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                };
+                let result = match choice {
                     Ok(choice) => {
                         if !choice.evidence.is_null() {
                             store.record("board.routing_decided", id, choice.evidence)?;
@@ -371,7 +381,7 @@ impl Router {
                     }
                     Err(error) => Err(error),
                 };
-                store.finish_board_route(id, result.err().as_ref())
+                store.finish_board_route(id, attempt, result.err().as_ref())
             });
         }
         while let Some(result) = decisions.join_next().await {
@@ -408,44 +418,57 @@ fn decode(reply: ModelReply, catalog: &[Value]) -> PResult<Selection> {
     Ok(selection)
 }
 impl Store {
-    fn begin_board_route(&self, task: &str, model: &Value) -> PResult<bool> {
+    fn begin_board_route(&self, task: &str, model: &Value) -> PResult<Option<u32>> {
         self.transaction(|tx| {
             let eligible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state='pending' AND route_state='unassigned')",[task],|r|r.get(0))?;
-            if !eligible {return Ok(false);}
+            if !eligible {return Ok(None);}
             let retry:Option<i64>=tx.query_row("SELECT routing_retry_at FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",[task],|r|r.get(0)).optional()?;
-            if retry.is_some_and(|at|at>now()) {return Ok(false);}
+            if retry.is_some_and(|at|at>now()) {return Ok(None);}
             // Oscillation cooldown: reworked tasks wait before re-routing.
-            if !crate::board::cooled(tx,task)? {return Ok(false);}
+            if !crate::board::cooled(tx,task)? {return Ok(None);}
             let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
             let routing:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",[now()],|r|r.get(0))?;
-            if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(false);}
+            if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(None);}
             tx.execute("UPDATE board_tasks SET routing_order=coalesce(routing_order,(SELECT coalesce(max(routing_order),0)+1 FROM board_tasks)), routing_attempts=routing_attempts+1,routing_retry_at=?,routing_state='routing',routing_error=NULL,routing_model=? WHERE id=?",params![now()+35000,model.to_string(),task])?;
             event(tx,"board.routing_started",task,model.clone())?;
-            Ok(true)
+            let attempt = tx.query_row(
+                "SELECT routing_attempts FROM board_tasks WHERE id=?",
+                [task],
+                |row| row.get(0),
+            )?;
+            Ok(Some(attempt))
         })
     }
-    fn finish_board_route(&self, task: &str, error: Option<&Fault>) -> PResult<()> {
+    fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
         self.transaction(|tx| {
-            let attempts: u32 = tx.query_row(
-                "SELECT routing_attempts FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",
-                [task],
-                |r| r.get(0),
+            let updated = tx.execute(
+                "UPDATE board_tasks SET routing_retry_at=?
+                 WHERE id=? AND routing_attempts=? AND routing_state='routing'
+                   AND state='pending' AND route_state='unassigned'",
+                params![now()+35000, task, attempt],
             )?;
+            Ok(updated == 1)
+        })
+    }
+    fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
+        self.transaction(|tx| {
             let delay = if error.is_some() {
-                (5000_i64 * 2_i64.pow(attempts.saturating_sub(1).min(4))).min(60000)
+                (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)
             } else {
                 0
             };
-            tx.execute(
-                "UPDATE board_tasks SET routing_state=?,routing_error=?,routing_retry_at=? WHERE id=?",
+            let updated = tx.execute(
+                "UPDATE board_tasks SET routing_state=?,routing_error=?,routing_retry_at=?
+                 WHERE id=? AND routing_attempts=? AND routing_state='routing'",
                 params![
                     if error.is_some() { "waiting" } else { "routed" },
                     error.map(|e| e.1.as_str()),
                     now() + delay,
-                    task
+                    task,
+                    attempt,
                 ],
             )?;
-            if let Some(error) = error {
+            if updated == 1 && let Some(error) = error {
                 event(
                     tx,
                     "board.routing_deferred",
