@@ -1,17 +1,17 @@
-# 需求理解
+# Interpreting Requests
 
-处理 Apple 平台应用需求时，须先结合平台规范、项目上下文和现有实现，将用户的表述对应到准确的专业术语，并保留原有目标、预期行为和约束。仅当不同解释会实质影响任务范围或结果，且现有上下文不足以判断时，才向用户确认。
+When handling a request about an Apple platform app, use the platform conventions, project context, and existing implementation to identify the precise technical terminology. Preserve the user's goal, expected behavior, and constraints. Ask for clarification only when different interpretations would materially affect the scope or outcome and the available context cannot resolve the ambiguity.
 
-# 提交与推送
+# Committing and Pushing
 
-完成并验证本仓库的改动后，默认提交并推送到当前分支对应的远端分支，并确认远端已收到提交。用户明确要求只保留本地提交或跳过推送时，以当次要求为准。
+After completing and validating changes in this repository, commit them by default, push to the current branch's upstream, and verify that the remote contains the commit. Follow any explicit request to keep the commit local or skip the push.
 
-# 数据存储与目录
+# Data Storage and Directories
 
-Ant³ 的配置、业务数据、状态和缓存优先存入现有的 `ant3.db`。新增产品数据目录前，必须先向用户说明目录路径、用途和现有数据库为何无法满足需求，并获得明确批准。此规则也适用于升级迁移和后台任务创建的目录。
+Use the existing `ant3.db` as the preferred store for Ant³ configuration, application data, state, and caches. Before adding a product data directory, tell the user its path and purpose, explain why the existing database cannot meet the requirement, and obtain explicit approval. This rule also applies to directories created by upgrade migrations or background tasks.
 
-# 内核更新与 macOS 安装
+# Kernel Updates and macOS Installation
 
-修改或同步本仓库的内核代码后，默认使用对应的内核检出重新构建并安装本机 Ant³ macOS App。该要求同样适用于仅更新内核的情况。根据相邻 `ant3-app` 仓库的 `AGENTS.md` 完成 release 构建、安装和验证，并确认 Cargo 使用本次检出的内核源码路径。
+After changing or syncing the kernel code in this repository, rebuild and install the Ant³ macOS app locally from the corresponding kernel checkout by default. This also applies to kernel-only updates. Follow `AGENTS.md` in the adjacent `ant3-app` repository for the release build, installation, and verification. Confirm that Cargo resolves the kernel dependencies to the updated checkout.
 
-若 Mac App 连接独立运行的本机 Ant³ daemon，使用同一内核修订重新构建 daemon。待任务空闲后，沿用现有启动配置和数据目录重启 daemon，并检查 `/health`。用户明确要求跳过本机安装时，以当次要求为准。
+If the macOS app connects to a separately running local Ant³ daemon, rebuild the daemon from the same kernel revision. Wait for active tasks to finish, then restart the daemon with its existing launch configuration and data directory and verify `/health`. Follow any explicit request to skip local installation.
