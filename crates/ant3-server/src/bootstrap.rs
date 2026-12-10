@@ -96,32 +96,13 @@ pub async fn up_with_sharing(
         let launch = || -> anyhow::Result<_> {
             let access = ant3_link::AccessStore::open(&data_dir)?;
             let token = std::fs::read_to_string(data_dir.join("token"))?;
-            ant3_link::Gateway::start(
-                binds,
+            ant3_link::Sharing::start(
+                ant3_link::ShareOptions { addresses: binds, advertised, relay, discovered: false },
                 daemon.port,
                 token.trim().into(),
                 access,
                 &tokio::runtime::Handle::current(),
             )
-        };
-        let launch = || -> anyhow::Result<_> {
-            let mut gateway = launch()?;
-            gateway.set_advertised_routes(advertised)?;
-            let relay = relay
-                .map(|address| {
-                    let loopback = gateway
-                        .addresses()
-                        .iter()
-                        .find(|address| address.ip() == Ipv4Addr::LOCALHOST)
-                        .ok_or_else(|| anyhow::anyhow!("missing loopback sharing address"))?;
-                    ant3_link::OutboundRelay::start(
-                        address,
-                        loopback.port(),
-                        &tokio::runtime::Handle::current(),
-                    )
-                })
-                .transpose()?;
-            Ok((gateway, relay))
         };
         match launch() {
             Ok(sharing) => Some(sharing),
@@ -140,11 +121,11 @@ pub async fn up_with_sharing(
         ant3_domain::limits::WORKERS,
         ant3_domain::limits::INSTANCES,
     );
-    if let Some((gateway, relay)) = &sharing {
-        for address in gateway.addresses() {
+    if let Some(sharing) = &sharing {
+        for address in sharing.gateway().addresses() {
             println!("Sharing listener: {address}");
         }
-        if relay.is_some() {
+        if sharing.relay_configured() {
             println!("Outbound SSH relay configured");
         }
     }

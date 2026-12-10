@@ -337,7 +337,7 @@ async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<R
     let database = discovery.database.clone();
     let environment_id = discovery.environment_id.clone();
     let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
-        let db = crate::database::connect(&database)?;
+        let db = ant3_storage::database::connect(&database)?;
         Ok(db
             .query_row(
                 "SELECT route_catalog FROM linked_environments WHERE id=?1",
@@ -361,7 +361,7 @@ async fn write_catalog(discovery: &Discovery, catalog: &RouteCatalog) {
     let database = discovery.database.clone();
     let environment_id = discovery.environment_id.clone();
     let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let db = crate::database::connect(&database)?;
+        let db = ant3_storage::database::connect(&database)?;
         db.execute(
             "UPDATE linked_environments SET route_catalog=?1 WHERE id=?2",
             rusqlite::params![json, environment_id],

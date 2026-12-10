@@ -2,11 +2,10 @@
 mod limits;
 
 mod client;
-// Retain the old public import for callers migrating to ant3_storage.
-pub use ant3_storage::database;
 mod discovery;
 mod gateway;
 mod routes;
+mod sharing;
 mod ssh;
 mod store;
 
@@ -14,6 +13,7 @@ pub use client::Connector;
 pub use discovery::RouteCatalog;
 pub use gateway::Gateway;
 pub use routes::{Invitation, Route, Routes, normalize_endpoint};
+pub use sharing::{ShareOptions, Sharing};
 pub use ssh::OutboundRelay;
 pub use store::{AccessEntry, AccessStore, PairingLink};
 

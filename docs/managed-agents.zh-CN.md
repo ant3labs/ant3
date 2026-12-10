@@ -307,7 +307,7 @@ daemon 装配 SQLite、进程内 Worker 池、执行适配器与内置 Preset。
 
 ## 12. 源码结构与模块职责
 
-Workspace 包含 11 个 crate。独立运行时 `ant3` 处理模型/工具循环与会话，`ant3-cli` 构建名为 `ant3` 的命令。领域类型与运行时状态约束、平台业务事务、SQLite 机制和应用入口各有落点。[完整依赖表](workspace.zh-CN.md)
+Workspace 的包及其依赖以根清单和[能力与源码索引](capabilities.zh-CN.md)为准。独立运行时 `ant3` 处理模型/工具循环与会话，`ant3-cli` 构建名为 `ant3` 的命令。领域类型与运行时状态约束、平台业务事务、SQLite 机制和应用入口各有落点。[完整依赖表](workspace.zh-CN.md)
 
 | 源码落点 | 职责 |
 | --- | --- |

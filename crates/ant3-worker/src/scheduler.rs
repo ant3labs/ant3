@@ -4,6 +4,7 @@ use ant3_platform::scheduling::leases::ClaimedRun;
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
+#[cfg(feature = "test-support")]
 pub async fn worker_loop(
     store: Store,
     models: Models,
@@ -13,6 +14,7 @@ pub async fn worker_loop(
     worker_loop_with_acp(store, models, cancellations, shutdown, AcpExecutors::default()).await;
 }
 
+#[cfg(feature = "test-support")]
 pub async fn worker_loop_with_acp(
     store: Store,
     models: Models,
@@ -68,6 +70,7 @@ pub async fn worker_loop_with_work_gate(
     .await;
 }
 
+#[cfg(feature = "test-support")]
 pub async fn worker_loop_with_router(
     store: Store,
     models: Models,

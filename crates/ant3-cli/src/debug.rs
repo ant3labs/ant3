@@ -108,7 +108,7 @@ pub async fn run(args: Args) -> ClientResult<()> {
         }
         Some(View::Workspace { id: None, .. }) => client.execute(Command::WorkspaceCatalog).await?,
         Some(View::Settings) => client.execute(Command::Snapshot).await?["settings"].take(),
-        Some(View::Capabilities) => client.execute(Command::Snapshot).await?["capabilities"].take(),
+        Some(View::Capabilities) => client.capabilities().await?,
     };
     print(result)
 }

@@ -175,6 +175,24 @@ impl Gateway {
         &mut self,
         origins: impl IntoIterator<Item = impl AsRef<str>>,
     ) -> Result<()> {
+        self.advertised = Self::advertised_routes(origins)?;
+        self.update_catalog();
+        Ok(())
+    }
+
+    pub(crate) fn rebind_with_advertised_routes(
+        &mut self,
+        addresses: &[SocketAddr],
+        origins: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<()> {
+        let routes = Self::advertised_routes(origins)?;
+        self.rebind(addresses)?;
+        self.advertised = routes;
+        self.update_catalog();
+        Ok(())
+    }
+
+    fn advertised_routes(origins: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Vec<String>> {
         let mut routes = Vec::new();
         for origin in origins {
             let route = Route::new(origin.as_ref())?.endpoint;
@@ -187,9 +205,7 @@ impl Gateway {
             );
             routes.push(route);
         }
-        self.advertised = routes;
-        self.update_catalog();
-        Ok(())
+        Ok(routes)
     }
 
     fn update_catalog(&self) {

@@ -321,12 +321,22 @@ async fn a_failed_bind_does_not_block_other_sharing_addresses() {
     drop(addresses);
     let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy_address = busy.local_addr().unwrap();
-    let mut gateway =
-        Gateway::start(&[primary], 1, "a".repeat(64), access, &Handle::current()).unwrap();
     let desired = [primary, busy_address, secondary];
-
-    assert!(gateway.refresh_listeners(&desired).is_err());
-    assert!(!gateway.listens_on(&desired));
+    let options = |discovered| ant3_link::ShareOptions {
+        addresses: &desired,
+        advertised: &[],
+        relay: None,
+        discovered,
+    };
+    assert!(ant3_link::Sharing::start(
+        options(false), 1, "a".repeat(64), access.clone(), &Handle::current(),
+    ).is_err());
+    let mut sharing = ant3_link::Sharing::start(
+        options(true), 1, "a".repeat(64), access, &Handle::current(),
+    ).unwrap();
+    assert!(!sharing.gateway().listens_on(&desired));
+    assert!(sharing.rebind(&[primary], &["ftp://example.test".into()], None).is_err());
+    assert!(sharing.gateway().addresses().contains(&secondary));
     let client = Client::new();
     for address in [primary, secondary] {
         let response = client
@@ -338,6 +348,6 @@ async fn a_failed_bind_does_not_block_other_sharing_addresses() {
     }
 
     drop(busy);
-    gateway.refresh_listeners(&desired).unwrap();
-    assert!(gateway.listens_on(&desired));
+    sharing.refresh_listeners(&desired).unwrap();
+    assert!(sharing.gateway().listens_on(&desired));
 }

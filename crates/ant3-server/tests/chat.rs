@@ -595,3 +595,117 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     execution.await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn client_contract_matches_task_and_history_responses() {
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use std::{env, fs, time::Duration};
+
+    let (store, task, run) = fixture();
+    let task_id = id(&task);
+    let run_id = id(&run);
+    let token = "a".repeat(64);
+    let app = router(App {
+        store: store.clone(),
+        token: token.clone(),
+        cancellations: Default::default(),
+        models: Models::default(),
+    });
+    let request = |method: &'static str, path: String, payload: Option<Value>| {
+        let app = app.clone();
+        let token = token.clone();
+        async move {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("Host", "127.0.0.1:7333")
+                .header("Authorization", format!("Bearer {token}"));
+            let body = match payload {
+                Some(payload) => {
+                    request = request
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "chat-task");
+                    Body::from(payload.to_string())
+                }
+                None => Body::empty(),
+            };
+            let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
+            assert!(response.status().is_success(), "{}", response.status());
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap()
+        }
+    };
+
+    let publication = json!({
+        "title": task["title"],
+        "instructions": task["instructions"],
+        "acceptance": task["acceptance"],
+    });
+    for _ in 0..2 {
+        let response = request("POST", "/api/v1/board/tasks".into(), Some(publication.clone())).await;
+        assert_eq!(response["id"], task_id);
+    }
+
+    let claimed = store.claim_run_lease("contract-worker", Duration::from_secs(30))
+        .unwrap().unwrap();
+    assert_eq!(claimed.lease.run_id, run_id);
+    store.begin_run_dispatch(&claimed.lease).unwrap();
+    store.claim_board_task(run_id, task_id).unwrap();
+
+    let history_path = format!("/api/chat/history?root_id={task_id}");
+    let initial = request("GET", history_path.clone(), None).await;
+    let cursor = initial["cursor"].as_i64().unwrap();
+    for (kind, body) in [
+        ("execution.text_delta", json!({"generation":"g","text":"已经","offset":0})),
+        ("execution.text_delta", json!({"generation":"g","text":"完成","offset":6})),
+        ("execution.text_end", json!({"generation":"g","text":"已经完成"})),
+        ("execution.model_completed", json!({"data":{"text":"已经完成"}})),
+    ] {
+        store.record(kind, run_id, body).unwrap();
+    }
+    let incremental = request("GET", format!("{history_path}&after={cursor}"), None).await;
+    assert_eq!(incremental["incremental"], true);
+    assert_eq!(incremental["has_more"], false);
+    let rows = incremental["events"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(incremental["cursor"], rows[3]["seq"]);
+    assert!(rows.windows(2).all(|pair| pair[0]["seq"].as_i64() < pair[1]["seq"].as_i64()));
+
+    store.finish_run_lease(&claimed.lease, "completed", json!({"output":"已经完成"})).unwrap();
+    store.reconcile_board().unwrap();
+    let result = request("GET", format!("/api/v1/board/tasks/{task_id}"), None).await;
+    assert_eq!(result["state"], "completed");
+    assert_eq!(result["review_state"], "pending");
+    assert_eq!(result["result"]["output"], "已经完成");
+
+    // Stabilize generated identifiers, sequence numbers and times. Preserve
+    // the API fields read by both client projections.
+    let events = rows.iter().enumerate().map(|(index, event)| {
+        assert_eq!(event["root_id"], task_id);
+        assert_eq!(event["run_id"], run_id);
+        json!({
+            "seq": index + 1, "at": index + 1, "kind": event["kind"],
+            "root_id": "root", "run_id": "run", "data": event["data"],
+        })
+    }).collect::<Vec<_>>();
+    let sample = json!({
+        "task": {
+            "id": "root", "root_id": "root", "run_id": "run", "title": result["title"],
+            "instructions": result["instructions"], "state": result["state"],
+            "review_state": result["review_state"], "result": result["result"],
+            "created_at": 1, "finished_at": 9,
+        },
+        "history": {
+            "events": events, "cursor": rows.len(), "has_more": incremental["has_more"],
+            "incremental": incremental["incremental"],
+        },
+        "expected": {"status":"待验收", "text":"已经完成", "first_sequence":1, "cursor":4},
+    });
+    if let Some(path) = env::var_os("ANT3_GENERATE_CLIENT_CONTRACT") {
+        fs::write(path, format!("{}\n", serde_json::to_string_pretty(&sample).unwrap())).unwrap();
+    }
+    if let Some(path) = env::var_os("ANT3_CHECK_CLIENT_CONTRACT") {
+        let fixture: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(sample, fixture, "shared/runtime-contract.json has drifted from runtime HTTP");
+    }
+}

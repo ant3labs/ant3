@@ -13,6 +13,12 @@
 
 ## 已记录案例
 
+### 2026-12-10 · iOS 单方法筛选未运行 Swift Testing 用例 · 漏检
+
+- **命令** `xcodebuild test -only-testing:Ant3Tests/ClientTests/runtimeContract`，预期执行跨端协议测试。
+- **实际** Xcode 返回成功，执行用例数为 0。
+- **处理与复验** 使用 `-only-testing:Ant3Tests` 运行整个测试目标，并检查输出中存在 `runtimeContract()` 的通过记录。实际运行 5 项，全部通过。[内核协议用例](../crates/ant3-server/tests/chat.rs)
+
 ### 2026-12-10 · 跨机器摘要测试使用了错误的预期输入 · 误报
 
 - **用例** `run_lease_cross_host_ssh` 验证 Linux 计算的摘要能随 Run 回到原任务。[测试源码](../crates/ant3-server/tests/board.rs)

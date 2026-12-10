@@ -1,6 +1,6 @@
 # Workspace 边界
 
-仓库根清单定义 10 个包。包名 `ant3` 对应独立执行内核；同名命令行二进制由 `ant3-cli` 提供。
+仓库根清单定义 workspace 成员。包名 `ant3` 对应独立执行内核；同名命令行二进制由 `ant3-cli` 提供。
 
 | Crate | 职责 | 项目内直接依赖 |
 | --- | --- | --- |
@@ -51,3 +51,5 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 
 Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `acp/`。离线回归模型在 `tests/support`，由测试依赖启用 `test-support`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。
+
+对外 HTTP `GET /api/v1/diagnostics/capabilities` 提供开发能力索引，供 `ant3 debug capabilities` 按需查询。Run 的生产执行入口使用租约领取、续租和结算，测试可通过 `test-support` 注入执行器与路由。

@@ -3,6 +3,7 @@ pub mod board;
 pub mod decision;
 pub mod division;
 pub mod energy;
+pub mod interaction;
 pub mod notes;
 pub mod routing;
 pub mod leases;

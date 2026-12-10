@@ -230,24 +230,6 @@ impl Store {
         })
     }
 
-    pub fn saved_providers(&self) -> PResult<Vec<Value>> {
-        let mut services = self.model_services()?;
-        services.sort_by_key(|service| service["is_default"].as_bool().unwrap_or(false));
-        let mut active = std::collections::BTreeMap::new();
-        for service in services {
-            if let Some(protocol) = service["protocol"].as_str() {
-                active.insert(
-                    protocol.to_owned(),
-                    json!({
-                        "protocol":protocol, "base_url":service["base_url"],
-                        "model":service["default_model"], "has_key":service["has_key"],
-                    }),
-                );
-            }
-        }
-        Ok(active.into_values().collect())
-    }
-
     pub fn configured_models(&self, defaults: &ant3_models::Models) -> (u64, ant3_models::Models) {
         let cache = self.model_services.lock().unwrap();
         let overrides = &cache.1;

@@ -1,4 +1,5 @@
-use crate::{PairRequest, PairResponse, Routes, database};
+use crate::{PairRequest, PairResponse, Routes};
+use ant3_storage::database;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};

@@ -136,6 +136,20 @@ impl Command {
         )
     }
 }
+#[derive(Debug)]
+struct HttpError {
+    status: reqwest::StatusCode,
+    code: String,
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "HTTP {}: {}", self.status.as_u16(), self.code)
+    }
+}
+
+impl std::error::Error for HttpError {}
+
 impl PlatformClient {
     pub fn local(port: u16, data_dir: &Path) -> ClientResult<Self> {
         let token = std::fs::read_to_string(data_dir.join("token"))?;
@@ -187,15 +201,26 @@ impl PlatformClient {
         let status = response.status();
         if !status.is_success() {
             let body = response.json::<Value>().await.unwrap_or(Value::Null);
-            return Err(format!(
-                "HTTP {}: {}",
-                status.as_u16(),
-                body["error"]["code"].as_str().unwrap_or("request_failed")
-            )
+            return Err(HttpError {
+                status,
+                code: body["error"]["code"].as_str().unwrap_or("request_failed").into(),
+            }
             .into());
         }
         Ok(response.json().await?)
     }
+    pub async fn capabilities(&self) -> ClientResult<Value> {
+        let result = self.request(Method::GET, "/diagnostics/capabilities", None, None).await;
+        match result {
+            Err(error) if error.downcast_ref::<HttpError>()
+                .is_some_and(|error| error.status == reqwest::StatusCode::NOT_FOUND) =>
+            {
+                Ok(self.execute(Command::Snapshot).await?["capabilities"].take())
+            }
+            result => result,
+        }
+    }
+
     pub async fn execute(&self, command: Command) -> ClientResult<Value> {
         use Command::*;
         let (method, path, body, key) = match command {

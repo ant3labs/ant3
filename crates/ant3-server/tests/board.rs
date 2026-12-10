@@ -1186,7 +1186,7 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
 
 #[tokio::test]
 async fn waiting_child_survives_restart_and_answer_queues_only_that_run() {
-    use ant3_platform::storage::interaction::TaskInput;
+    use ant3_platform::scheduling::interaction::TaskInput;
     let root = std::env::temp_dir().join(format!("ant3-question-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();
     let path = root.join("ant3.db");
@@ -1325,7 +1325,7 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
         Call,
         session::{SessionStore, ToolDispatch},
     };
-    use ant3_platform::storage::interaction::TaskInput;
+    use ant3_platform::scheduling::interaction::TaskInput;
     let (store, task) = fixture();
     let run = provision(&store, &task);
     let agent = run["instance_id"].as_str().unwrap();
@@ -1387,7 +1387,7 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
 
 #[test]
 fn operator_pause_preserves_the_run_and_receipts_until_explicit_resume() {
-    use ant3_platform::storage::interaction::{RunControl, TaskInput};
+    use ant3_platform::scheduling::interaction::{RunControl, TaskInput};
 
     let (store, task) = fixture();
     let task_id = id(&task);

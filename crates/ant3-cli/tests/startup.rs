@@ -82,7 +82,16 @@ async fn fresh_start_is_empty_with_or_without_a_model() {
                 p["name"] == name && p["version"] == version && p["definition"]["ant_kind"] == kind
             }));
         }
-        assert_eq!(snapshot["builtin_plugins"], serde_json::json!([]));
+        assert!(snapshot.get("capabilities").is_none());
+        assert!(snapshot.get("builtin_plugins").is_none());
+        assert!(snapshot.get("saved_providers").is_none());
+        let diagnostics = ant3_cli::client::PlatformClient::local(port, &service.root)
+            .unwrap()
+            .capabilities()
+            .await
+            .unwrap();
+        assert!(diagnostics.as_array().unwrap().iter().any(|feature| feature["id"] == "entrances"));
+
         assert_eq!(snapshot["board"]["model_configured"], configured);
         for collection in [ "instances", "runs", "fleets", "plugins"] {
             assert!(

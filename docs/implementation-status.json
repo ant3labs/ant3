@@ -440,7 +440,7 @@
     "detail": "通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。",
     "source": [
       "crates/ant3-server/src/api/chat.rs",
-      "crates/ant3-platform/src/storage/chat_execution.rs",
+      "crates/ant3-platform/src/collaboration/chat_execution.rs",
       "crates/ant3-server/tests/chat.rs"
     ],
     "target": [

@@ -55,7 +55,7 @@ impl Store {
             } else {
                 None
             };
-            super::sqlite::event(
+            crate::store::event(
                 tx,
                 "chat.message",
                 key,

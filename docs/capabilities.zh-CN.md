@@ -82,7 +82,7 @@
 | 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs`<br>`crates/ant3-server/tests/workspaces.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
 | API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/tests/entrances.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
-| 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/storage/chat_execution.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-server/src/events/` |
+| 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-server/src/events/` |
 | 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-link/src/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
 | 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-link/src/gateway.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
@@ -163,6 +163,7 @@ crates/
 │   │   ├── lib.rs
 │   │   ├── limits.rs
 │   │   ├── routes.rs
+│   │   ├── sharing.rs
 │   │   ├── ssh.rs
 │   │   └── store.rs
 │   ├── tests/
@@ -179,6 +180,8 @@ crates/
 │   │   │   ├── messaging/
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── tools.rs
+│   │   │   ├── chat.rs
+│   │   │   ├── chat_execution.rs
 │   │   │   └── mod.rs
 │   │   ├── control/
 │   │   │   ├── presets/
@@ -201,6 +204,7 @@ crates/
 │   │   │   ├── decision.rs
 │   │   │   ├── division.rs
 │   │   │   ├── energy.rs
+│   │   │   ├── interaction.rs
 │   │   │   ├── leases.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── notes.rs
@@ -209,9 +213,6 @@ crates/
 │   │   │   ├── selfselect.rs
 │   │   │   └── traces.rs
 │   │   ├── storage/
-│   │   │   ├── chat.rs
-│   │   │   ├── chat_execution.rs
-│   │   │   ├── interaction.rs
 │   │   │   ├── migrations.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── model_services.rs
