@@ -69,6 +69,8 @@ Native Rust plugin composition, instruction/resource bundles and automatic seman
 
 ## Context budget
 
+The standalone runtime supports host-managed compaction by default. A host can delegate context handling to the provider with `Ant::with_provider_managed_context()`, as the platform Worker does. In that mode the runtime skips its compaction and local context-limit checks. The OpenAI-compatible and Responses adapters use the service's generation limits when the request carries no explicit cap. Anthropic's required `max_tokens` field uses the provider's output reserve as a fallback.
+
 Every model round checks `used_tokens / window_tokens`. The latest matching model reply's `usage.input + usage.output` is the baseline; cached input is already included, and earlier calls are not accumulated. New content and growing instructions/schemas are estimated at serialized UTF-8 bytes / 3. Without matching usage (first request, changed model, or freshly compacted history), the full input uses that estimate. This is an occupancy heuristic, not exact tokenization or billing. `context_usage` traces record the count, percentage and effective configuration.
 
 `Model::context_budget()` provides model defaults, with `Ant::with_context_budget` as an explicit host override. Defaults trigger at 80%, target 60%, allow an 8192-token summary, reserve 8192 output tokens and retain the two most recent complete exchanges. Unknown models default to a 128,000-token window. Host model adapters supply their actual context limits without changing the runtime.

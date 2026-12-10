@@ -1,6 +1,6 @@
 # Preset 组合与实例参数
 
-已发布 Preset 是不可变快照，支持固定版本单继承、多个插件绑定、严格参数 schema 与创建时展开。API、CLI、MCP 和 Web 使用相同发布与 Agent 池契约；控制接口继续使用 Fleet / fleets 名称。Preset 按本地操作者明确选择的插件运行，不进行按主体的权限收窄，也不在线升级已有实例。
+已发布 Preset 是不可变快照，支持固定版本单继承、多个插件绑定、严格参数 schema 与创建时展开。API、CLI 与 MCP 使用相同发布与 Agent 池契约；控制接口继续使用 Fleet / fleets 名称。Preset 按本地操作者明确选择的插件运行，不进行按主体的权限收窄，也不在线升级已有实例。
 
 ## 定义与发布
 
@@ -33,7 +33,7 @@
 ./target/debug/ant3 fleets create --file crates/ant3-cli/examples/parameterized-fleet.json --key topic-inspector-1
 ```
 
-示例依赖已发布 `researcher@1.0.0`、`local.evidence-guide@1.0.0` 和 `local.text@1.0.0`；目录中缺失任一依赖时发布会明确失败。示例进程包用于内核测试。包协议见[进程插件](process-plugins.zh-CN.md)。无需供应商账号时，可把父级替换成 `demo-inspector@1.0.0` 验证控制面；Demo 固定调用内置工具，不能用其输出证明外部工具执行。
+示例依赖已发布 `researcher@1.0.0`、`local.evidence-guide@1.0.0` 和 `local.text@1.0.0`；目录中缺失任一依赖时发布会明确失败。示例进程包用于内核测试。包协议见[进程插件](process-plugins.zh-CN.md)。无需供应商凭证的验证可使用 `ant3 doctor --harness` 或测试 fixture。
 
 ## 继承与能力锁
 
@@ -67,12 +67,12 @@ parameters_schema 使用与插件协议相同的严格有界 JSON Schema 子集�
 
 ## 删除版本
 
-已发布版本不可修改；撤下旧版本使用 `DELETE /api/v1/presets/{name}/{version}`，或 Web 目录中的“删除版本”。仍在服役的版本拒绝删除（409 `preset_in_use`）：还有未终止实例、未终止 Agent 池、进行中的板任务，或板任务尚未执行的独立质检计划引用该版本。删除成功后不能再创建该版本的实例；已创建实例的会话快照、执行记录与 Preset 经验数据保留。
+已发布版本不可修改；撤下旧版本使用 `DELETE /api/v1/presets/{name}/{version}`。仍在服役的版本拒绝删除（409 `preset_in_use`）：还有未终止实例、未终止 Agent 池、进行中的板任务，或板任务尚未执行的独立质检计划引用该版本。删除成功后不能再创建该版本的实例；已创建实例的会话快照、执行记录与 Preset 经验数据保留。
 
-## Web 与入口
+## 配置与入口
 
-“Presets → 发布 Preset”可选择父级、覆盖文本与协议、选择多个插件、定义文本/数字/布尔参数。“创建实例”随所选 Preset 展示参数控件，空值省略并使用默认值；复杂 object/array 参数可输入 JSON。详情显示继承来源、全部能力摘要及参数 schema，实例详情另显示实际参数与展开后的目标。
+`ant3 presets publish --file preset.json` 发布版本，`ant3 fleets create --file fleet.json --key pool-create-1` 创建实例池。MCP 的 `presets_publish` 和 `fleets_create` 接受相同对象，使用写工具时为本机 MCP 入口显式启用 `--allow-write`。
 
-CLI 的 presets publish / fleets create 使用上述 JSON。MCP presets_publish / fleets_create 接受相同对象；写工具仍需 --allow-write。HTTP 发布使用 `POST /api/v1/presets`；创建 Agent 池使用 `POST /api/v1/agent-fleets`，返回 202 接纳回执与异步 Operation。
+HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/agent-fleets` 并返回 202 和 Operation。原生蚁型设置通过 `PUT /api/v1/presets/{name}/{version}/configuration` 保存执行配置。该配置用于后续执行，已发布版本与已保存的运行快照仍可追溯。
 
-当前没有细粒度权限系统，不能据此宣称子级能力已经通过按主体的授权收窄；控制面只执行本地操作者显式提交的绑定替换。Web 参数编辑器只创建扁平标量 schema，API 可发布协议允许的嵌套 schema；UI 默认值留空代表未设置，需要默认空字符串时使用 API/CLI。
+任务可选择内置 Harness 或已注册的 ACP 执行器。按 Preset 的执行偏好与可用配置选择。[ACP 执行器](acp-executors.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)

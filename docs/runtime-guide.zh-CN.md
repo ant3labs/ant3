@@ -363,7 +363,9 @@ sequenceDiagram
 
 对应代码：[context.rs](../crates/ant3-core/src/context.rs) 与 [session.rs](../crates/ant3-core/src/session.rs) 的 `project`。
 
-默认配置是 128,000 Token 窗口，80% 触发，尝试压到 60%，为输出预留 8,192 Token，摘要最多 8,192 Token，保留最近两个完整交换单元。模型适配器或宿主可以覆盖这些值。
+单独嵌入 `ant3` 时，内核默认负责上下文预算与压缩。平台 Worker 通过 `Ant::with_provider_managed_context()` 将上下文管理交给供应商。普通 OpenAI-compatible 和 Responses 请求交由服务端确定生成上限，Anthropic 仍会填协议必需的 `max_tokens`。
+
+内核负责预算时，默认配置是 128,000 Token 窗口，80% 触发，尝试压到 60%，为输出预留 8,192 Token，摘要最多 8,192 Token，保留最近两个完整交换单元。模型适配器或宿主可以覆盖这些值。
 
 这里的“交换单元”不是固定的一问一答：一条助手工具调用和对应的所有结果也构成一个完整边界，所以长工具循环中也可以压缩。不能把一个调用与它的结果拆开，只保留其中一半。
 

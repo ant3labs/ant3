@@ -25,7 +25,7 @@ Ant 是包含模型 / 工具循环、会话和回执的标准运行件；Preset 
 | 组织服务 | 共享任务板、原子认领、任务来源与结果；根任务内的消息、痕迹、工作区快照与验收 | 直接读写模型私有推理、跳过平台状态校验 |
 | 调度与执行 | 持久队列、执行容量、所有权、等待/恢复 | 将进程或 Worker 身份等同于 Agent 身份 |
 | 插件宿主 | 包校验、版本快照、装配、调用、健康与撤销 | 允许外部代码自行声明平台权限 |
-| 入口适配器 | HTTP、CLI、MCP、Web 的命令与查询映射 | 各自创建数据库、执行循环或独立状态 |
+| 入口适配器 | 原生 App、HTTP、CLI 和 MCP 的命令与查询映射 | 各自创建数据库、执行循环或独立状态 |
 
 领域中立的运行内核保留独立使用方式。平台协调逻辑通过应用服务和端口组合，不进入单 Agent 执行循环。
 
@@ -97,7 +97,7 @@ flowchart TB
     C --> CapC[模型与绑定工具]
 ```
 
-入口通过同一控制面服务，共用应用命令、权限检查、对象 ID、幂等和错误语义。新任务板提供 Web、HTTP 与 CLI；已有 MCP 提供其已声明的命令，不应自行创建 Registry、数据库或另一个执行循环。
+入口通过同一控制面服务，共用应用命令、权限检查、对象 ID、幂等和错误语义。原生 App 与 CLI 使用同一宿主的 HTTP 接口。MCP stdio 复用 HTTP 客户端与 daemon 的持久状态。
 
 控制面负责“按当前任务需要启动哪些能力”；组织服务负责“工作如何被认领、拆分、共享和结算”；Ant 负责“一次执行如何与模型和工具交互并留下可信回执”。选型模型输出已发布 Preset 的名称、版本和理由，平台校验后才创建实例。模型决定不能绕过容量、权限与状态检查。
 
@@ -339,213 +339,43 @@ permissions:
 
 ## 10. 统一入口与协议映射
 
-应用命令至少包含 PublishPreset、SpawnFleet、ScaleFleet、TransitionInstance、InstallPlugin、ActivatePlugin、RolloutBindings、PublishBoardTask、SubmitMessage、CancelBoardTask、ReviewBoardTask、ResolveApproval，以及 Get/List/Watch 查询。创建/扩缩容/插件切换都是可追踪 Operation，执行不占用一个长时间同步请求。
+原生工作坊、CLI 与 MCP stdio 通过同一个 daemon 操作任务和实例。Linux 可独立运行服务，macOS App 也可启动本机 daemon。配对客户端通过共享网关访问获授权的工作坊功能。macOS 和 iOS App 正在开发中。[配对与路径](remote-access.zh-CN.md)
 
-| 操作 | HTTP 目标接口 | CLI 目标命令 | MCP 目标工具 | Web |
-| --- | --- | --- | --- | --- |
-| 发布 Preset 版本 | `POST /v1/presets/{name}/versions` | `presets publish -f preset.yaml` | `presets_publish` | Preset 编辑、版本比较 |
-| 批量启动 N 个实例 | `POST /v1/agent-fleets` | `agents spawn --preset researcher@1.0.0 --count 20` | `agents_spawn` | Preset 选择、数量、实例参数 |
-| 查询实例组 | `GET /v1/agent-fleets/{id}` | `agents fleet inspect ID` | `agent_fleets_get` | 期望/当前数量、就绪进度 |
-| 扩缩容 | `POST /v1/agent-fleets/{id}/scale` | `agents scale ID --count 5` | `agents_scale` | 数量调整、drain 进度 |
-| 查询实例 | `GET /v1/agent-instances/{id}` | `agents inspect ID` | `agents_get` | 身份、Preset 版本、生命周期 |
-| 实例生命周期动作 | `POST /v1/agent-instances/{id}/actions` | `agents suspend/resume/stop/start/terminate ID` | `agents_transition` | 暂停、恢复、终止与操作进度 |
-| 安装/发布插件 | `POST /v1/plugins` | `plugins install ./plugin` | `plugins_install` | 来源、版本、能力、权限审查 |
-| 切换插件绑定 | `POST /v1/plugin-rollouts` | `plugins rollout --fleet ID --lock bindings.lock` | `plugins_rollout` | 分批切换、排空、回滚 |
-| 发布任务 | `POST /board/tasks` | `board publish -f board-task.json` | 任务板工具（规划中） | 任务输入与验收标准 |
-| 查看任务 | `GET /board/tasks/{id}` | `board show ID` | 任务板工具（规划中） | 任务详情与拆分树 |
-| 观察事件 | `GET /v1/events?after=CURSOR`（SSE） | `events --after 0` | `events_list`，可选订阅资源 | 时间线、任务图 |
-| 给实例发消息 | `POST /v1/agent-instances/{id}/messages` | `messages send ID` | `messages_send` | 协作消息页 |
-| 取消任务 | `POST /board/tasks/{id}/cancel` | `board cancel ID` | 任务板工具（规划中） | 取消与收尾状态 |
-| 读取工作区快照 | `GET /v1/workspace-artifacts/{id}` | 暂未提供 | 暂未提供 | 预览、下载、来源 |
+| 操作 | HTTP | CLI |
+| --- | --- | --- |
+| 发布 Preset | `POST /api/v1/presets` | `ant3 presets publish --file preset.json` |
+| 创建 Agent 池 | `POST /api/v1/agent-fleets` | `ant3 fleets create --file fleet.json --key KEY` |
+| 发布任务 | `POST /api/v1/board/tasks` | `ant3 board publish --file task.json --key KEY` |
+| 查看任务与执行证据 | `GET /api/v1/board/tasks/{id}` | `ant3 board show ID`、`ant3 debug board ID` |
+| 提交验收 | `POST /api/v1/board/tasks/{id}/review` | `ant3 board review ID --file review.json --key KEY` |
+| 按游标读取事件 | `GET /api/v1/events?after=CURSOR` | `ant3 events --after CURSOR` |
+| 读取工作坊时间线 | `GET /api/chat/history`、`GET /api/chat/stream` | `ant3 debug events` 查看持久事件 |
+| 浏览实例文件 | `GET /api/v1/agent-instances/{id}/workspace` | `ant3 debug workspace ID` |
 
-安装插件、发布 Preset、扩缩容与运行任务分别授权。MCP 客户端获得普通任务权限时不能顺带获得插件进程启动或平台管理权限。客户端可查询 `GET /v1/operations/{id}` 并通过持久事件追踪操作结果。
+创建或扩缩容 Agent 池的接纳回执包含 Operation ID。用 `ant3 operations show ID` 或 `GET /api/v1/operations/{id}` 查询进度。Run、任务和 Operation 各自保存执行或接纳状态。工作坊时间线通过 SSE 续读，跨资源的统一订阅仍待设计。[群聊与时间线](chat.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
-写命令返回 receipt 与对象 ID；后续查询负责读取运行结果。HTTP 对异步接受返回 202，MCP tool call 返回结构化 receipt，CLI 可通过 `--wait` 追踪；三者不能混淆“已接受”和“已完成”。错误结构统一包含 code、message、retryability、operation_id，区分确定失败和结果未知。
-
-SSE 使用持久平台事件游标和重连补读，明确保留期；过期游标返回需要重新取快照的错误。Trace 可以附加在执行详情中，但不能驱动可靠任务状态或唤醒。
-
-MCP Server 的 stdio 与 Streamable HTTP 传输映射到同一应用服务。stdio 可以作为本地守护进程的 HTTP 客户端，复用 token 和权限体系。平台“向外暴露 MCP 能力”与“通过插件调用外部 MCP 工具”分别由入口适配器与插件加载器负责，复用各自的权限和错误契约。
+MCP stdio 用本地平台 token 访问 daemon，默认开放查询，`--allow-write` 开放已注册的写工具。远程 MCP 工具加载、插件 rollout、细粒度授权与审批是后续设计。[MCP 入口实现](../crates/ant3-server/src/mcp.rs) · [路线图](roadmap.zh-CN.md)
 
 ## 11. 本地启动与首次体验
 
-本地交付以单个守护进程装配 SQLite、嵌入式 Worker pool、静态 Web、插件宿主和演示 Preset。默认监听 loopback，生成或复用本地访问凭证；重复启动复用数据目录，重启保留已提交状态。平台 token 与模型 API Key 分离，不把长期凭证放入 URL、启动日志或对象快照。启动不依赖外部数据库、Node 开发服务器、云账号或向量库。
+daemon 装配 SQLite、进程内 Worker 池、执行适配器与内置 Preset。独立启动时默认监听 loopback，使用数据目录内的平台 token 和长久状态。模型服务凭证与平台访问凭证承担不同职责。[启动与模型配置](getting-started.zh-CN.md)
 
-确定性演示与真实模型使用同一控制面、调度和证据链路，但界面必须明确区分：演示验证执行契约，真实模型执行研究或行动。模型配置限定三类协议，密钥从环境变量或受保护配置读取。可执行启动命令见[使用指南](getting-started.zh-CN.md)。
+内置 Harness 支持三类模型协议。外部智能体通过 ACP v1 stdio 接入，原生客户端的任务时间线可读取两类执行方式的活动及来源。确定性测试验证任务拆分、证据交接和验收契约，真实供应商与设备场景按各自环境继续验收。[ACP 执行器](acp-executors.zh-CN.md) · [当前状态](status.zh-CN.md)
 
-Web 面向桌面操作，按 **场景 → 协作 → 运行 → 配置** 分层。默认从任务板发布工作，观察选型、启动、认领、拆分和结果。详情按需下钻到实例、Run、工具回执和事件。同一个根任务的消息、工作区快照与独立验证在对应页面展示。Agent 池表达同一 Preset 实例的供应与生命周期。
+## 12. 源码结构与模块职责
 
-首个体验应覆盖目标提交、并行执行、证据交接、验证与验收，并可检查取消和重启后的状态。界面区分操作已接纳、正在执行、等待依赖、待验收和结果未知，提供来源 Run 与不可变产物链接。API、CLI、MCP 与 Web 使用相同对象 ID，不能为演示维护另一套业务状态。
+Workspace 包含 13 个 crate。独立运行时 `ant3` 处理模型/工具循环与会话，`ant3-cli` 构建名为 `ant3` 的命令。领域类型与运行时状态约束、平台业务事务、SQLite 机制和应用入口各有落点。[完整依赖表](workspace.zh-CN.md)
 
-## 12. 目标目录结构与模块职责
+| 源码落点 | 职责 |
+| --- | --- |
+| [ant3-core](../crates/ant3-core/) | 单 Agent 模型/工具循环、策略、会话和检查点 |
+| [ant3-domain](../crates/ant3-domain/) · [ant3-platform](../crates/ant3-platform/) | 领域契约、控制面、业务事务、任务板、痕迹与能量 |
+| [ant3-storage](../crates/ant3-storage/) | SQLite、schema、事务与会话存储 |
+| [ant3-worker](../crates/ant3-worker/) · [ant3-models](../crates/ant3-models/) | 运行调度、恢复、模型协议、内置工具和 ACP |
+| [ant3-plugin-protocol](../crates/ant3-plugin-protocol/) · [ant3-plugin-sdk](../crates/ant3-plugin-sdk/) · [ant3-plugins](../crates/ant3-plugins/) | 插件协议、作者 SDK、进程宿主 |
+| [ant3-server](../crates/ant3-server/) · [ant3-client](../crates/ant3-client/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
 
-以下目录表达职责与依赖边界；可以先以 crate 内子模块实现，再按规模拆分，无需建立空包。实际代码落点及完整源码树见[模块映射](capabilities.zh-CN.md#当前模块--目标目录)。
-
-当前 workspace 有 12 个包：core、domain、platform、storage、plugin-protocol、plugin-sdk、plugins 宿主、models、worker、server、client、cli。独立内核包名为 `ant3`，命令行二进制为 `ant3`；源码启动使用 `cargo run --locked -p ant3-cli -- up`。domain 保存共享类型与纯校验；storage 保存连接、schema、事务和会话；platform 保留业务 SQL 与应用回填。client 只负责 HTTP 客户端，对外 MCP stdio Server 位于 server/src/mcp.rs。下文统一安装、热加载等为目标设计。控制台位于根目录 web/src/app 与 web/src/features，无前端打包依赖。依赖约束和导入迁移见 [workspace 边界](workspace.zh-CN.md)。
-
-```text
-ant3/
-├── Cargo.toml                         # workspace、统一依赖与 feature 管理
-├── Cargo.lock
-├── README.md / README.zh-CN.md
-├── CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / LICENSE
-├── .github/
-│   ├── workflows/                     # core/protocol/e2e、发行物构建、容器与升级检查
-│   ├── ISSUE_TEMPLATE/
-│   └── pull_request_template.md
-├── crates/
-│   ├── ant3-core/                 # Cargo 包名保留 ant3，领域中立的单 Agent 内核
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── lib.rs                 # 公共 traits 与执行数据类型
-│   │       ├── engine.rs / driver.rs  # 模型工具循环、可替换执行入口
-│   │       ├── registry.rs            # 一次运行使用的能力注册快照
-│   │       ├── session.rs / context.rs # 会话、回执、投影、上下文压缩
-│   │       ├── skills.rs / prompt.rs / interaction.md
-│   │       └── policy.rs / trace.rs / transport.rs / work.rs
-│   ├── ant3-domain/               # 平台对象、状态机、不变量；不依赖 HTTP/SQL
-│   │   └── src/
-│   │       ├── presets/               # Preset、版本、继承、参数与发布规则
-│   │       ├── agents/                # 实例、实例组、谱系与生命周期状态
-│   │       ├── operations/            # 批量创建、扩缩容、升级等异步操作
-│   │       ├── board/                 # BoardTask、拆分来源、认领与评审状态
-│   │       ├── collaboration/         # 消息、贡献、Review
-│   │       │   └── provenance.rs / snapshots.rs # 来源与证据、派发/验收版本
-│   │       ├── plugins/               # 包版本、能力声明、绑定锁与 rollout 状态
-│   │       ├── identity/              # Principal、Grant、scope 与凭证引用
-│   │       ├── budgets/               # 额度、预留、用量结算与未知用量
-│   │       └── events/                # 平台事件、审计事实、幂等键与错误分类
-│   ├── ant3-platform/             # 应用服务与控制面协调，不直接实现入口协议
-│   │   └── src/
-│   │       ├── commands/              # 发布 Preset、SpawnFleet、ScaleFleet 等用例
-│   │       ├── queries/               # 列表、详情、分页、快照与操作进度
-│   │       ├── control/
-│   │       │   ├── presets.rs / spawn.rs / lineage.rs
-│   │       │   └── reconciler.rs / lifecycle.rs / rollout.rs
-│   │       ├── scheduling/            # 队列、公平性、容量、租约、续租、背压
-│   │       │   └── board/             # 选型、认领、拆分、痕迹场与独立验证
-│   │       ├── collaboration/         # 消息交接与根任务招募用例
-│   │       │   ├── messaging.rs / inbox.rs / outbox.rs
-│   │       │   └── contributions.rs
-│   │       ├── workspaces/            # 实例目录、UTF-8 文件和不可变文件/JSON 快照
-│   │       │   └── mod.rs / tools.rs
-│   │       ├── limits.rs             # 本地实例、Worker、任务及拆分技术容量
-│   │       ├── wakeups/               # Inbox、依赖、定时器、审批唤醒
-│   │       ├── recovery/              # 所有权确认、结果对账、显式续行
-│   │       ├── authorization/         # 各入口共用的授权与能力收窄
-│   │       ├── accounting/            # 配额预留、预算与费用账本服务
-│   │       └── ports/                 # repository、队列、clock、插件/Worker 管理端口
-│   ├── ant3-storage/              # 平台持久化适配器
-│   │   ├── migrations/sqlite/         # 初始表、索引、schema 版本与升级迁移
-│   │   └── src/
-│   │       ├── sqlite/                # 连接、事务、仓储、revision/fencing 校验
-│   │       ├── sessions/              # SessionStore 的持久实现
-│   │       ├── inbox_outbox/          # 原子写入、投递状态、消费去重
-│   │       ├── event_log/             # 平台事件、审计、游标与保留期
-│   │       ├── blob_store/            # 本地与对象存储中的产物/插件包
-│   │       └── maintenance/           # 备份、迁移、GC、历史与包版本保留
-│   ├── ant3-worker/               # Agent 运行装配、执行容量与监督
-│   │   └── src/
-│   │       ├── supervisor/            # 启停、心跳、失联与子进程监管
-│   │       ├── runner/                # 实例快照 → Registry/Ant → Run 结算
-│   │       ├── ownership/             # lease/generation、撤销与收尾
-│   │       ├── workspace/             # 私有目录、路径约束、产物访问
-│   │       └── backends/              # embedded / process / container 后端
-│   ├── ant3-plugin-protocol/      # 对外发布的稳定、版本化插件协议类型
-│   │   └── src/
-│   │       ├── manifest.rs / capabilities.rs / schemas.rs
-│   │       └── rpc.rs / handshake.rs / invocation.rs / errors.rs
-│   ├── ant3-plugin-sdk/           # Rust 插件作者 SDK，依赖协议而非内部存储
-│   │   └── src/
-│   │       ├── authoring/             # 能力声明、配置与工具实现 helper
-│   │       ├── runtime/               # stdio RPC 服务、进度、取消与健康检查
-│   │       └── testing/               # 插件契约测试夹具与测试宿主
-│   ├── ant3-plugins/              # 宿主侧插件管理器
-│   │   └── src/
-│   │       ├── catalog/               # 已安装版本、来源、digest、依赖锁
-│   │       ├── installation/          # 包校验、暂存、依赖解析、发布
-│   │       ├── loaders/               # builtin / resources / process / mcp / http
-│   │       ├── bindings/              # 配置、授权、Registry 快照、会话兼容检查
-│   │       ├── reload/                # watch、候选验证、原子激活、排空、回滚
-│   │       └── supervision/           # 插件健康、进程池、关闭、对账与引用回收
-│   ├── ant3-models/               # 官方模型 Provider；只实现三类协议
-│   │   └── src/
-│   │       ├── openai_compatible/     # Chat Completions 请求/响应与 SSE 映射
-│   │       ├── openai_responses/      # Responses items、工具回传与 continuation
-│   │       ├── anthropic/             # Messages blocks、tool_use/result 与流式事件
-│   │       └── common/                # HTTP、密钥引用、能力配置、用量/错误映射
-│   ├── ant3-server/               # HTTP + SSE 宿主
-│   │   └── src/
-│   │       ├── mcp.rs                 # 对外 MCP Server，复用 HTTP client
-│   │       ├── bootstrap/             # 配置、存储、插件、Worker 与服务装配
-│   │       ├── api/v1/                # presets / fleets / instances / operations
-│   │       │                          # plugins / board / messages / workspaces
-│   │       ├── auth/                  # Bearer token 校验
-│   │       └── events/                # SSE、游标、断线补读与快照接口
-│   ├── ant3-client/               # CLI/MCP 共用的类型化 HTTP 客户端
-│   │   └── src/
-│   │       ├── commands.rs / queries.rs / auth.rs
-│   │       └── events.rs / pagination.rs / errors.rs
-│   ├── ant3-cli/                  # 发布二进制 ant3
-│   │   └── src/
-│   │       ├── main.rs / config.rs
-│   │       ├── local/                 # up/down、doctor、数据目录、服务发现
-│   │       ├── commands/              # presets / agents / board / messages / debug
-│   │       └── output/                # 人类输出、JSON、watch 与退出码
-├── presets/                           # 开箱可用的 Preset，可在用户空间衍生
-│   ├── coordinator/                   # 每项含 preset.yaml、instructions.md、参数 schema
-│   ├── researcher/
-│   └── reviewer/
-├── schemas/
-│   ├── presets/ / plugins/            # 发布的配置与 manifest JSON Schema
-│   └── api/                           # OpenAPI、公共对象与事件 schema
-├── specs/
-│   ├── agents/                        # Preset/继承、批量创建、生命周期、谱系
-│   ├── plugins/                       # 包/RPC/绑定、热加载、撤销、兼容与回滚
-│   ├── models/                        # 三类协议行为契约与兼容能力矩阵
-│   ├── collaboration/                 # 任务、消息、委派、贡献、评审与验收
-│   ├── reliability/                   # 所有权、故障矩阵、事务、幂等与恢复
-│   └── governance/                    # 身份、预算、审计、保留期与评估协议
-├── crates/ant3-core/examples/
-│   ├── quickstart.rs                  # 保留独立内核示例
-│   ├── presets/researcher/            # 自定义 Preset、参数与发布/启动示例
-│   ├── plugins/
-│   │   ├── text-inspector/           # 本地进程文本统计示例
-│   │   │   └── worker.py / manifest.json
-│   │   ├── http-reader/              # 基本 HTTP 文本读取、重定向与 HTML 提取
-│   │   │   └── worker.py / manifest.json / test_worker.py / README.md
-│   │   └── workspace-preset/         # 工作区工具绑定、文件/JSON 交接示例
-│   │       └── preset.json / README.md
-│   ├── managed-agents/board/          # 任务板协作示例、离线资料、验收定义
-│   └── clients/                       # API curl、MCP 配置与 CLI 等价操作
-├── tests/
-│   ├── contracts/                     # Preset、插件 RPC、三类模型协议、存储端口
-│   ├── e2e/                           # 批量创建、生命周期、协作、四入口同源
-│   ├── fault_injection/               # 所有权丢失、崩溃、重复消息、插件失联
-│   ├── reload/                        # 运行中切换、排空、回滚、schema 兼容
-│   ├── evaluation/                    # 单/多 Agent 等预算对照与质量指标
-│   └── fixtures/                      # 模拟协议流、插件包、预置资料、损坏快照
-├── scripts/                           # 构建 Web、打包、首启/e2e 冒烟、发布校验
-├── deploy/
-│   ├── docker/                        # Dockerfile 与本地 Compose
-│   └── examples/                      # 配置、服务托管、多进程 Worker 示例
-└── docs/
-    ├── managed-agents.zh-CN.md / runtime.md / brand/
-    ├── README.md / getting-started.zh-CN.md / runtime-guide.zh-CN.md
-    ├── status.zh-CN.md                # 当前可用能力、限制与验证范围
-    ├── implementation-status.json / capabilities.zh-CN.md
-    ├── task-board.zh-CN.md / traces.zh-CN.md / workspaces.zh-CN.md
-    ├── getting-started/               # 安装、demo、三类模型配置、真实模型运行
-    ├── concepts/                      # Preset/实例/Worker/会话/插件/组织模型
-    ├── guides/                        # 批量启动、衍生、扩缩容、插件开发/热加载
-    ├── reference/                     # API、CLI、MCP、配置与错误码
-    └── operations/                    # 备份、恢复、升级、预算与故障处置
-```
-
-依赖方向：入口适配器依赖 client/应用服务，platform 依赖 domain、core 与 ports；storage、worker、plugins 和 models 实现相应端口，由 server bootstrap 装配。插件作者只依赖公开协议/SDK；外部插件通过协议访问受授权平台能力，不依赖内部 SQL 表或 platform 私有 Rust 类型。Web 只依赖公开 HTTP/事件契约。
-
-models 是官方三类协议的实现，plugins 是统一发现、授权、版本绑定与热加载的宿主机制，两者职责不同。对外 MCP Server 属于入口，远程 MCP 工具属于插件 loader，两者不共用一套未经区分的权限。
-
-拆分时先建立最小 workspace 和版本化协议，再按实现规模拆出 crate；以上目录不要求一次性建立空壳。迁移核心路径时保留 Cargo 包 `ant3`、现有公开 API 和独立示例，避免平台演进迫使只用运行时的用户引入数据库、HTTP、插件进程或 Web 构建依赖。
+逐项能力的当前源码、后续落点与验证范围见[能力与源码索引](capabilities.zh-CN.md)。列表由能力 JSON 和源码目录生成。
 
 ## 13. 验证策略与质量约束
 
@@ -554,7 +384,7 @@ models 是官方三类协议的实现，plugins 是统一发现、授权、版�
 | 验证面 | 质量约束 |
 | --- | --- |
 | 可复现交付 | 干净环境可构建和启动；离线演示无需账号；三类模型有协议 fixture，真实服务检查通过显式配置启用 |
-| 版本与入口 | Preset/插件版本不可变；升级不静默修改旧实例；API、CLI、MCP 与 Web 共用对象、幂等和错误语义 |
+| 版本与入口 | Preset/插件版本不可变；升级不静默修改旧实例；原生 App、CLI 与 MCP 使用同一服务的对象、幂等和错误语义 |
 | 调度与生命周期 | 单一有效所有者、原子认领、代际校验、取消传播及重启协调；批量创建和扩缩容不重复生成实例 |
 | 外部效果与恢复 | 已知回执保留，未知结果显式对账；在派发、执行、回执与结算边界注入中断，不把回滚平台状态当作撤销外部操作 |
 | 权限与资源 | 工作区、消息和凭证不越权；委派不能扩大能力；启用预算治理的后端在并发预留及未知 usage 时保留明确费用边界 |

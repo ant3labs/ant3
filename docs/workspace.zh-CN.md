@@ -10,11 +10,11 @@
 | `ant3-plugin-sdk` | 插件作者 SDK | plugin-protocol |
 | `ant3-models` | 三类模型协议、配置加载与 Provider | core、domain |
 | `ant3-plugins` | 插件安装、摘要验证、进程管理、执行与取消 | core、domain、plugin-protocol |
-| `ant3-storage` | SQLite 连接、schema、事务、SessionStore | core |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与插件存储适配 | core、domain、storage、models、plugins、plugin-protocol、builtin-plugins |
-| `ant3-worker` | Run 执行、恢复、队列消费与工具装配 | core、platform、models、plugins、builtin-plugins |
+| `ant3-storage` | SQLite 连接、schema、事务、SessionStore | core、domain |
+| `ant3-platform` | 控制面、协作、任务调度、业务事务与插件存储适配 | core、domain、storage、models、plugins、plugin-protocol |
+| `ant3-worker` | Run 执行、恢复、队列消费与工具装配 | core、platform、models、plugins |
 | `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | 无 |
-| `ant3-server` | HTTP、认证、Web 嵌入与本地服务装配 | core、domain、platform、models、plugins、worker、client、link、builtin-plugins |
+| `ant3-server` | HTTP、认证、工作坊活动流、MCP 与 daemon 装配 | core、domain、platform、models、plugins、worker、client、link |
 | `ant3-client` | 类型化 HTTP 客户端 | domain |
 | `ant3-cli` | 命令解析、输出与启动服务入口 | domain、client、server、link |
 
@@ -34,7 +34,7 @@ cargo run --locked --example quickstart
 cargo test --locked --workspace
 ```
 
-已有构建产物路径 `target/debug/ant3`、HTTP 资源 URL、数据库位置、MCP 启动参数和协议保持不变。原 `cargo run -p ant3-platform` 入口移至 `ant3-cli`。
+CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入口实现为准。[HTTP 路由](../crates/ant3-server/src/api/routes.rs) · [MCP stdio](../crates/ant3-server/src/mcp.rs)
 
 | 原 Rust 导入 | 当前导入 |
 | --- | --- |
@@ -48,6 +48,6 @@ cargo test --locked --workspace
 
 storage 负责连接、schema 初始化、事务和会话持久化；platform::storage::Store 保留应用查询、业务事务与历史数据回填。Worker 通过 Store 使用应用用例，尚未抽象为完整 Repository 接口。
 
-对外 MCP Server 位于 server/src/mcp.rs，通过 client 调用 HTTP；未来 MCP 客户端接入应放在 client 内。无需独立 MCP 包或目录。
+对外 MCP Server 位于 `ant3-server/src/mcp.rs`，通过 `ant3-client` 调用本机 HTTP。跨设备配对与共享网关在 `ant3-link`，通过受设备授权的入口访问同一宿主。
 
-worker 按 runner、recovery、scheduler 分文件；离线回归模型放在 tests/support，仅 test-support 特性启用时编译；server/api 按 routes、auth、handlers、status 分文件。仅在模块具有独立职责时继续拆分，不为目标树预建空目录。
+Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `acp/`。离线回归模型在 `tests/support`，由测试依赖启用 `test-support`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。

@@ -1,5 +1,7 @@
 # 跨设备访问 Ant³
 
+macOS 和 iOS App 正在开发中。以下说明适用于支持配对与路径发现的开发版本及当前 Linux daemon。
+
 一个工作坊可以同时通过局域网、Tailscale、SSH 和 HTTPS 访问。一次性邀请携带最多八条有序路径。客户端核对工作坊 ID，选择第一条可用路径，并在后续重连时重新尝试首选路径。配对产生一份设备凭据，撤销后该设备的所有路径都会失效。
 
 ## 一次配对，自动发现备用路径
@@ -46,6 +48,6 @@ ant3 up --share-bind 127.0.0.1:7344 \
 ant3 share invite --route https://relay.example.com
 ```
 
-中继机需要允许该 SSH 账户做回环端口转发，并把它的 HTTPS 入口指向中继机上的 `127.0.0.1:17344`。Mac App 的「出站 SSH 中继」字段接受同样的 SSH 地址。退出 App 后仍需远程访问时，在宿主机以独立进程运行 daemon。
+中继机需要允许该 SSH 账户做回环端口转发，并把它的 HTTPS 入口指向中继机上的 `127.0.0.1:17344`。Mac App 的「出站 SSH 中继」字段接受同样的 SSH 地址。macOS App 启动的本机 daemon 可在退出 App 后继续在当前登录会话运行。Linux 的常驻部署见[安装指南](install-linux.zh-CN.md)。
 
 Ant³ 的实现参考了 T3 Code 对 LAN、Tailnet、SSH 和云入口的路径组织。 [T3 Code Remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md)

@@ -21,13 +21,17 @@
 
 任务板同时维护[信息素痕迹场](traces.zh-CN.md)：完成、验收与复用自动增强任务痕迹，Agent 可沉积有界的 finding/path/blocker 信号，浓度随时间蒸发，供后来者按浓度分配注意力。痕迹场、能量账本与黑板裁决历史不内嵌于任务详情，通过 `ant3 debug board TASK_ID` 查看。
 
+## 附件
+
+`POST /api/v1/board/tasks/with-attachments` 使用 multipart，`task` 字段为任务 JSON，每个文件使用一个名为 `attachment` 的带文件名字段。请求携带 `Idempotency-Key`。单个任务最多 32 个附件，总计最多 256 MiB。定时任务目前不接受附件。Worker 将附件准备到当前实例工作区，已发布的交付文件由相应的文件接口读取。[实例工作区](workspaces.zh-CN.md)
+
 ## 原生任务默认值
 
 工作坊发任务时，从正文生成标题，使用内置验收标准与运行时默认能量预算。单独填写验收要求、设置或追加预算、指定独立质检蚁种和自动返工上限列为后续开放项。任务存在质检结果时，Mac 成果库显示质检状态，完整记录可用 `ant3 debug board TASK_ID` 查询。
 
 ## 发布与查询
 
-Web 的“任务板”和 CLI 提供发布、列表、详情和取消。HTTP 使用本地平台认证，创建请求需要 `Idempotency-Key`：同键同内容重放原回执，改内容返回冲突。
+原生工作坊和 CLI 提供任务入口。使用 `ant3 board publish`、`list`、`show` 或 `cancel` 进行对应操作。HTTP 使用本地平台认证，创建请求需要 `Idempotency-Key`：同键同内容重放原回执，改内容返回冲突。
 
 | 操作 | HTTP |
 | --- | --- |
@@ -84,13 +88,13 @@ export ANT3_ROUTER_BASE_URL=http://127.0.0.1:8000/v1
 cargo run --locked -p ant3-cli -- up
 ```
 
-未单独配置时，优先复用已配置的 Responses、OpenAI-compatible 或 Anthropic 服务。没有可用模型时显示未配置，不会回退到演示路由。启动不自动发布 Preset，需先在 Preset 页发布适合任务的 Preset。
+未单独配置时，优先复用已配置的 Responses、OpenAI-compatible 或 Anthropic 服务。可用 ACP 执行器能直接承担符合条件的任务。缺少可用配置时，检查任务的选型状态。daemon 初始化蚁后、工蚁和兵蚁的内置 Preset，其他 Preset 可按需发布。
 
 候选目录只包含能够使用默认参数实例化、执行模型已配置且所需进程插件允许运行的 Preset。任务板的 `read`、`claim`、`split`、`result`、`progress` 工具由运行时统一注入，无需在 Preset 中额外绑定。
 
-启动为空白工作区，不自动发布通用 Preset。人类发布专业 Preset 后，后续任务可进入该类型的选型范围。选型输入包含祖先材料与人类评审意见，Agent 通过任务板读取旧成果。
+专用 Preset 发布后，符合可用条件的版本会进入选型范围。选型输入包含祖先材料与人类评审意见，Agent 通过任务板读取旧成果。
 
-单次选型最多等待 20 秒，最多并发 4 项决策。超时、无效响应或目录之外的选择会保留待路由任务，按 5 秒起步、上限 60 秒指数退避，错误记录可以查询；任务仍可取消。Rust 可减少实例装配和并发管理的开销；模型推理延迟仍取决于选型模型，具体执行还受工具和网络耗时影响。
+控制面最多并行处理 8 项选型决策。超时、无效响应或目录之外的选择会保留任务，并按退避计划重试。使用 `ant3 debug board TASK_ID` 查询选型状态和原因。
 
 ### 百炼 decision-model-preview
 
@@ -126,7 +130,7 @@ cargo run --locked -p ant3-cli -- up
 
 ## 人类评审与返工
 
-Web 根任务详情提供评审入口。HTTP 与 CLI 沿用本地认证，评审必须携带 `Idempotency-Key`，请求绑定当前成果的 `run_id`，旧 Run 返回冲突，避免过期页面批准新结果。Agent 工具不提供评审操作。通过示例：
+原生客户端的根任务详情提供评审入口。HTTP 与 CLI 沿用本地认证，评审必须携带 `Idempotency-Key`，请求绑定当前成果的 `run_id`，旧 Run 返回冲突，避免过期页面批准新结果。Agent 工具不提供评审操作。通过示例：
 
 ```json
 {"run_id":"run-...","decision":"accepted","feedback":"证据完整，符合验收标准"}

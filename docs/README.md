@@ -1,49 +1,33 @@
 # Ant³ 文档
 
-先运行平台，再根据操作需求查阅专题。设计文档描述目标与约束；当前状态和能力索引描述实际落地范围。
+macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI 管理任务或连接原生客户端。
 
-## 启动与使用
+## 使用 Ant³
 
-- [Linux 安装说明](install-linux.zh-CN.md)涵盖安装、模型配置、验证和常驻运行。
-- [入门指南](getting-started.zh-CN.md)：本地启动、模型配置与任务发布。
-- 原生客户端提供工作坊。服务器通过 `ant3` 管理，`ant3 debug` 提供观察与诊断。
-- [共享任务板](task-board.zh-CN.md)：任务先发布，控制面动态选型，Agent 认领、拆分与回投。
-- [客户端示例](../crates/ant3-cli/examples/)：CLI 计划文件与 MCP 配置。
-
-## 当前状态
-
-- [平台状态](status.zh-CN.md)：可用链路、容量限制与验证边界。
-- [路线图](roadmap.zh-CN.md)：唯一前瞻清单，只列未完成方向。
-- [能力与源码索引](capabilities.zh-CN.md)：逐项实现状态、当前模块与目标目录映射、完整源码树。修改能力 JSON 后运行 `python3 scripts/render-progress.py` 更新。
-
-## 设计与内核
-
-- [Managed Agents 架构](managed-agents.zh-CN.md)：设计目标、理论基础、对象与状态约束、插件范式和完整目标目录树。
-- [Workspace 边界](workspace.zh-CN.md)：当前 crate 职责、依赖检查与源码导入迁移。
-- [持久工作流职责](durable-workflows.zh-CN.md)：运行恢复与 Agent 协作的职责边界。
-- [跨轮次工作区续接](workspace-continuation.zh-CN.md)记录历史文件读取、工作区分支和成果版本的设计讨论。
-- [运行契约](runtime.md)：检查点、恢复、授权、压缩、投递与追踪。
-- [Rust 内核导读](runtime-guide.zh-CN.md)：从输入到执行结果的源码路径与设计推理。
-- [品牌规范](brand/README.md)。
-
-## 协作与扩展参考
-
-| 主题 | 内容 |
+| 任务 | 文档 |
 | --- | --- |
-| [Preset 组合](presets.zh-CN.md) | 固定版本继承、参数和插件绑定 |
-| [共享任务板](task-board.zh-CN.md) | 无实例绑定发布、Preset 选型、原子认领与拆分 |
-| [信息素痕迹场](traces.zh-CN.md) | 浓度、增强、蒸发与有界 Agent 信号 |
-| [涌现评估基线](evaluation.zh-CN.md) | 单/多 Agent 同任务对照与信息复用指标 |
-| [预算即能量](energy.zh-CN.md) | 预留、usage 结算、验收回充与饥饿淘汰 |
-| [个体自选认领](selfselect.zh-CN.md) | 选型下沉：游走池、阈值响应、原子竞争 |
-| [点对点消息](messaging.zh-CN.md) | 投递、派发、消费和恢复 |
-| [文件工作区](workspaces.zh-CN.md) | 私有文件与同一个根任务快照共享 |
-| [进程插件](process-plugins.zh-CN.md) | 包格式、安装、绑定与执行契约 |
-| [ACP 外部执行器](acp-executors.zh-CN.md) | 注册 Codex 等执行器并在 Run 内交互 |
+| 启动服务、配置模型、发布首个任务 | [入门指南](getting-started.zh-CN.md) |
+| 在 Linux 安装并配置常驻服务 | [Linux 安装](install-linux.zh-CN.md) |
+| 配对设备并配置局域网、Tailnet、SSH 或 HTTPS 路径 | [跨设备访问](remote-access.zh-CN.md) |
+| 接入外部智能体 | [ACP 执行器](acp-executors.zh-CN.md) |
+| 查询群聊活动、执行时间线和历史记录 | [蚁群群聊](chat.zh-CN.md) |
+| 查看任务来源、执行记录和验收结果 | [共享任务板](task-board.zh-CN.md) |
 
-插件示例：[文本统计](../crates/ant3-plugins/examples/text-inspector/)、[HTTP 读取](../crates/ant3-plugins/examples/http-reader/)、[文件交接 Preset](../crates/ant3-plugins/examples/workspace-preset/)。
+## 协作机制
 
-消息与工作区工具由平台提供，可在 Preset 中绑定。
+- [信息素痕迹场](traces.zh-CN.md) · [个体自选](selfselect.zh-CN.md) · [根任务能量](energy.zh-CN.md) · [涌现评估](evaluation.zh-CN.md)
+- [Preset 组合](presets.zh-CN.md) · [点对点消息](messaging.zh-CN.md) · [实例工作区与文件交付](workspaces.zh-CN.md)
+- [CLI 请求和 MCP 配置示例](../crates/ant3-cli/examples/) · [进程插件实现参考](process-plugins.zh-CN.md)
 
-开发流程见[参与贡献](../CONTRIBUTING.md)。公共 API 文档通过 `cargo doc --locked --workspace --no-deps --open` 生成。
+## 状态、设计与开发
 
+| 文档 | 内容 |
+| --- | --- |
+| [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
+| [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
+| [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
+| [Managed Agents 架构](managed-agents.zh-CN.md) | 协作机制、领域边界及目标设计 |
+| [Workspace 边界](workspace.zh-CN.md) | Rust crate 职责、依赖方向与测试落点 |
+| [运行契约](runtime.md) · [内核导读](runtime-guide.zh-CN.md) | 检查点、恢复、工具授权、上下文压缩与追踪 |
+| [持久工作流](durable-workflows.zh-CN.md) · [跨轮次工作区续接](workspace-continuation.zh-CN.md) | 持久协作职责与工作区分支设计 |
+| [参与贡献](../CONTRIBUTING.md) · [品牌规范](brand/README.md) | 开发检查、文档维护与品牌资产 |

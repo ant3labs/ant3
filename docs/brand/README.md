@@ -56,7 +56,7 @@ The ant has three body segments, six legs, and two bent antennae. The banner con
 | Secondary text | `#62665B` |
 | Dividers / trail bed | `#D9D4C8` |
 
-Keep at least one sixth of the mark's width as clear space. Use the mark at 24 px or larger; use the full banner at 720 px or larger. Keep its aspect ratio. Use the ink mark on light backgrounds and the orange mark on dark backgrounds. Provide the display name in adjacent text or alt text. Operational console content keeps its neutral palette; orange identifies the brand without replacing semantic status colors.
+Keep at least one sixth of the mark's width as clear space. Use the mark at 24 px or larger; use the full banner at 720 px or larger. Keep its aspect ratio. Use the ink mark on light backgrounds and the orange mark on dark backgrounds. Provide the display name in adjacent text or alt text. Product interfaces use the brand orange alongside their semantic status colors.
 
 Product screenshots must show the current interface. Historical screenshots remain labeled as historical examples and do not substitute for the current task-board screenshot. The first workspace is empty; brand visuals do not imply preloaded agents or tasks.
 
