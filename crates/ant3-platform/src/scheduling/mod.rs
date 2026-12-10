@@ -5,6 +5,7 @@ pub mod division;
 pub mod energy;
 pub mod notes;
 pub mod routing;
+pub mod leases;
 pub(crate) mod runs;
 pub mod selfselect;
 pub mod traces;

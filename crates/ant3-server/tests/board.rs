@@ -1049,7 +1049,7 @@ fn schema_upgrade_preserves_completed_results_and_review_snapshots_survive_resta
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        41
+        42
     );
     drop(db);
     drop(s);
@@ -1079,7 +1079,7 @@ fn schema_38_backfills_default_model_and_survives_reopen() {
             )?;
             assert_eq!(row, ("first".into(), "[\"first\",\"second\"]".into(), 1));
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 41);
+            assert_eq!(version, 42);
             let violations: i64 = tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
             assert_eq!(violations, 0);
             Ok(())
@@ -1450,4 +1450,146 @@ fn schedules_are_idempotent_and_skip_missed_repetitions() {
     assert_eq!(store.release_due_board_tasks(due).unwrap(), 1);
     assert_eq!(store.board_task(id(&once)).unwrap()["state"], "pending");
     assert_eq!(store.release_due_board_tasks(due).unwrap(), 0);
+}
+
+#[test]
+#[ignore = "requires an explicitly configured SSH-accessible Linux host"]
+fn run_lease_cross_host_ssh() {
+    use sha2::{Digest, Sha256};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let host = std::env::var("ANT3_LEASE_TEST_SSH_HOST").expect("SSH user and host");
+    let port = std::env::var("ANT3_LEASE_TEST_SSH_PORT").unwrap_or_else(|_| "22".into());
+    let remote = r#"
+import hashlib
+import json
+import platform
+import sys
+
+def call(operation, **fields):
+    print(json.dumps(dict(operation=operation, **fields)), flush=True)
+    answer = json.loads(sys.stdin.readline())
+    if "error" in answer:
+        raise RuntimeError(answer["error"])
+    return answer
+
+assert platform.system() == "Linux"
+task = call("claim")
+call("dispatch")
+call("renew")
+digest = hashlib.sha256(task["input"].encode()).hexdigest()
+report = {"output": digest, "system": platform.system(), "machine": platform.machine()}
+call("progress", message="Linux checksum computed")
+call("publish", report=report)
+call("settle", report=report)
+"#;
+    let command = format!("timeout 30s python3 -u -c '{}'", remote.replace('\'', "'\\''"));
+    let mut child = Command::new("ssh")
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-p", &port, "--", &host, &command])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut request = |expected| {
+        let request: Value = serde_json::from_str(&reader.next().unwrap().unwrap()).unwrap();
+        assert_eq!(request["operation"], expected);
+        request
+    };
+    let mut reply = |value: Value| {
+        writeln!(stdin, "{value}").unwrap();
+        stdin.flush().unwrap();
+    };
+
+    let (store, root) = fixture();
+    let initial = provision(&store, &root);
+    store.claim_board_task(id(&initial), id(&root)).unwrap();
+    let split = store.split_board_task(
+        id(&initial),
+        &SplitInput { tasks: vec![input("abc"), input("local contribution")] },
+        "cross-host",
+    ).unwrap();
+    finish(&store, &initial, "completed");
+    let remote_task = split["task_ids"][0].as_str().unwrap();
+    let local_task = split["task_ids"][1].as_str().unwrap();
+    store.provision_board_task(remote_task, "reader", "1", "Linux checksum").unwrap();
+    let duration = Duration::from_secs(30);
+
+    request("claim");
+    let claimed = store.claim_run_lease("oracle-linux", duration).unwrap().unwrap();
+    assert!(store.claim_run_lease("mac-worker", duration).unwrap().is_none());
+    let remote_input = store.board_task(remote_task).unwrap()["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply(json!({"input":remote_input}));
+
+    request("dispatch");
+    store.begin_run_dispatch(&claimed.lease).unwrap();
+    store.claim_board_task(&claimed.lease.run_id, remote_task).unwrap();
+    reply(json!({}));
+    store.provision_board_task(local_task, "reader", "1", "Mac contribution").unwrap();
+    let local = store.claim_run_lease("mac-worker", duration).unwrap().unwrap();
+    store.begin_run_dispatch(&local.lease).unwrap();
+    store.claim_board_task(&local.lease.run_id, local_task).unwrap();
+
+    request("renew");
+    store.renew_run_lease(&claimed.lease, duration).unwrap();
+    reply(json!({}));
+    let progress = request("progress");
+    store.update_board_progress(
+        &claimed.lease.run_id,
+        progress["message"].as_str().unwrap(),
+        "oracle-progress",
+    ).unwrap();
+    assert_eq!(
+        store.board_task(remote_task).unwrap()["progress"]["message"],
+        "Linux checksum computed",
+    );
+    reply(json!({}));
+    let publication = request("publish");
+    let artifact = store.publish_workspace_artifact(
+        &claimed.lease.run_id,
+        &ant3_platform::workspaces::PublishInput {
+            name: "linux-checksum".into(),
+            path: None,
+            value: Some(publication["report"].clone()),
+        },
+        "oracle-artifact",
+        |_, _| unreachable!("structured artifact has no workspace file"),
+    ).unwrap();
+    reply(json!({}));
+    let result = request("settle");
+    store.finish_run_lease(&claimed.lease, "completed", result["report"].clone()).unwrap();
+    reply(json!({}));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    store.finish_run_lease(&local.lease, "completed", json!({"output":"local contribution"})).unwrap();
+
+    store.reconcile_board().unwrap();
+    let report = store.board_task(remote_task).unwrap()["result"].clone();
+    assert_eq!(report["system"], "Linux");
+    let expected: String = Sha256::digest(remote_input.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(report["output"], expected);
+    let files = store.published_files(None).unwrap();
+    let published = &files["items"][0];
+    assert_eq!(published["id"], artifact["id"]);
+    assert_eq!(published["root_id"], root["id"]);
+    assert_eq!(store.workspace_artifact(id(&artifact)).unwrap()["value"], report);
+    assert_eq!(store.board_task(local_task).unwrap()["result"]["output"], "local contribution");
+
+    // Integrate both settled child results in the original task for review.
+    let integration = provision(&store, &root);
+    store.claim_board_task(id(&integration), id(&root)).unwrap();
+    let evidence = store.read_board(id(&integration)).unwrap();
+    assert_eq!(evidence["tasks"].as_array().unwrap().iter().filter(|task| task["state"] == "completed").count(), 2);
+    finish(&store, &integration, "completed");
+    assert_eq!(store.board_task(id(&root)).unwrap()["review_state"], "pending");
+    println!("Mac and Linux returned results to the same root task. Remote architecture {}", report["machine"]);
 }

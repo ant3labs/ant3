@@ -13,6 +13,12 @@
 
 ## 已记录案例
 
+### 2026-12-10 · 跨机器摘要测试使用了错误的预期输入 · 误报
+
+- **用例** `run_lease_cross_host_ssh` 验证 Linux 计算的摘要能随 Run 回到原任务。[测试源码](../crates/ant3-server/tests/board.rs)
+- **实际** 测试任务发送 `Inspect abc`，断言却使用 `abc` 的固定摘要。Linux 返回的是实际输入的摘要。
+- **处理与复验** 协调端独立计算发送内容的摘要。复验通过，保留该测试验证跨机器回传。
+
 ### 2026-12-10 · 能力索引遗漏源码文件 · 有效拦截
 
 - **检查** `python3 .github/scripts/render-progress.py --check`。检查应在源码目录变化但能力索引未更新时失败。

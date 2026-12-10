@@ -1077,3 +1077,85 @@ fn cancelling_a_parked_timer_keeps_its_receipts_and_removes_the_wakeup() {
     assert!(store.claim().unwrap().is_none());
     assert_eq!(store.list("instances").unwrap()[0]["state"], "ready");
 }
+
+#[test]
+fn run_lease_has_one_owner_across_database_connections() {
+    let file = std::env::temp_dir().join(format!("ant3-lease-{}.db", uuid::Uuid::new_v4()));
+    let store = Store::open(&file).unwrap();
+    store.publish(preset()).unwrap();
+    let agent = spawn(&store, 1, "lease")["instance_ids"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = store.enqueue(&agent, &input("one owner"), "lease").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let claimers = ["mac-worker", "linux-worker"].map(|worker| {
+        let connection = Store::open(&file).unwrap();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            connection.claim_run_lease(worker, Duration::from_secs(30)).unwrap()
+        })
+    });
+    let mut claims = claimers.into_iter().filter_map(|task| task.join().unwrap());
+    let winner = claims.next().unwrap();
+    assert_eq!(winner.lease.run_id, run);
+    assert!(claims.next().is_none());
+    assert_eq!(fault_code(store.finish(&run, &agent, "completed", json!({}))), "run_lease_required");
+    store.begin_run_dispatch(&winner.lease).unwrap();
+    store
+        .finish_run_lease(&winner.lease, "completed", json!({"output":"once"}))
+        .unwrap();
+    assert_eq!(store.run(&run).unwrap()["report"]["output"], "once");
+    drop(store);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn only_undispatched_runs_are_reclaimed_after_a_worker_disconnect() {
+    let store = seeded();
+    let instance = spawn(&store, 1, "lease")["instance_ids"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = store.enqueue(&instance, &input("write once"), "lease").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let duration = Duration::from_secs(30);
+    let first = store.claim_run_lease("mac-worker", duration).unwrap().unwrap();
+    let expire = || {
+        store.transaction(|tx| {
+            tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?", [&run])?;
+            Ok(())
+        }).unwrap();
+    };
+
+    expire();
+    let second = store.claim_run_lease("linux-worker", duration).unwrap().unwrap();
+    assert_eq!(second.lease.run_id, run);
+    assert_eq!(fault_code(store.begin_run_dispatch(&first.lease)), "run_lease_lost");
+    assert_eq!(fault_code(store.renew_run_lease(&first.lease, duration)), "run_lease_lost");
+    assert_eq!(
+        fault_code(store.finish_run_lease(&first.lease, "completed", json!({"output":"late"}))),
+        "run_lease_lost"
+    );
+
+    store.begin_run_dispatch(&second.lease).unwrap();
+    store.renew_run_lease(&second.lease, duration).unwrap();
+    assert_eq!(fault_code(store.begin_run_dispatch(&second.lease)), "run_already_dispatched");
+    expire();
+    assert_eq!(
+        fault_code(store.finish_run_lease(&second.lease, "completed", json!({"output":"too late"}))),
+        "run_lease_lost"
+    );
+    store.recover_expired_run_leases().unwrap();
+    assert!(store.claim_run_lease("third-worker", duration).unwrap().is_none());
+    let settled = store.run(&run).unwrap();
+    assert_eq!(settled["state"], "interrupted");
+    assert_eq!(settled["report"]["error"]["code"], "interrupted_outcome_unknown");
+}

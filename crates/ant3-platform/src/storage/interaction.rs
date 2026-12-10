@@ -60,7 +60,7 @@ impl Store {
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
         Ok(self.lock()?.query_row(
-            "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=runs.id)
+            "SELECT state!='running' OR cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=runs.id)
              FROM runs WHERE id=?", [run], |row| row.get(0),
         )?)
     }

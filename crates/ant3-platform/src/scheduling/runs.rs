@@ -63,36 +63,9 @@ impl Store {
             Ok(response)
         })
     }
+    #[cfg(feature = "test-support")]
     pub fn claim(&self) -> PResult<Option<Value>> {
-        self.transaction(|tx| {
-            crate::lifecycle::reconcile(tx)?;
-            let row = tx.query_row(
-                "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
-                        coalesce(json_extract(r.report,'$.operator_paused'),0)
-                 FROM runs r JOIN instances i ON i.id=r.instance_id
-                 LEFT JOIN run_waits w ON w.run_id=r.id
-                 WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
-                 ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
-                [now()],
-                |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
-                    row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
-            ).optional()?;
-            let Some((run, agent, input, snapshot, mut resume_count, state, question, operator_resume)) = row else {
-                return Ok(None);
-            };
-            if state == "waiting" {
-                resume_count += 1;
-                tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
-                tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
-                event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
-            }
-            tx.execute("UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",params![now(),run])?;
-            event(tx,"run.started",&run,json!({"instance_id":agent}))?;
-            Ok(Some(json!({
-                "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
-                "resume_count":resume_count,"user_answered":question.is_some(),"operator_resume":operator_resume,
-            })))
-        })
+        self.board_transaction(|tx| Ok(claim_run(tx, now())?.map(|(_, payload)| payload)))
     }
     pub fn run_delivery_id(run: &str, resume_count: u32) -> String {
         if resume_count == 0 {
@@ -101,8 +74,16 @@ impl Store {
             format!("{run}:resume:{resume_count}")
         }
     }
+    #[cfg(feature = "test-support")]
     pub fn finish(&self, run: &str, agent: &str, state: &str, report: Value) -> PResult<()> {
         self.transaction(|tx| {
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM run_leases WHERE run_id=? AND expires_at IS NOT NULL)",
+                [run],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(fault(409, "run_lease_required"));
+            }
             finish_run(tx, run, agent, state, report)?;
             crate::lifecycle::reconcile(tx)
         })
@@ -131,6 +112,8 @@ impl Store {
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
             // Exclusive process lock must be held by the daemon before this method.
+            super::leases::recover_unstarted_leases(tx)?;
+            tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
             let mut statement = tx.prepare(
                 "SELECT r.id,r.instance_id,coalesce(w.resume_count,0)
                  FROM runs r LEFT JOIN run_waits w ON w.run_id=r.id WHERE r.state='running'",
@@ -234,7 +217,36 @@ impl Store {
         Ok(serde_json::from_str(&body)?)
     }
 }
-fn finish_run(
+pub(super) fn claim_run(tx: &Transaction<'_>, at: i64) -> PResult<Option<(String, Value)>> {
+    crate::lifecycle::reconcile(tx)?;
+    let row = tx.query_row(
+        "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
+                coalesce(json_extract(r.report,'$.operator_paused'),0)
+         FROM runs r JOIN instances i ON i.id=r.instance_id
+         LEFT JOIN run_waits w ON w.run_id=r.id
+         WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
+         ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
+        [at],
+        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
+            row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
+    ).optional()?;
+    let Some((run, agent, input, snapshot, mut resume_count, state, question, operator_resume)) = row else {
+        return Ok(None);
+    };
+    if state == "waiting" {
+        resume_count += 1;
+        tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
+        tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
+        event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
+    }
+    tx.execute("UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",params![at,run])?;
+    event(tx,"run.started",&run,json!({"instance_id":agent}))?;
+    Ok(Some((run.clone(), json!({
+        "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
+        "resume_count":resume_count,"user_answered":question.is_some(),"operator_resume":operator_resume,
+    }))))
+}
+pub(super) fn finish_run(
     tx: &Transaction<'_>,
     run: &str,
     agent: &str,

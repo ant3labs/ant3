@@ -21,3 +21,6 @@ uuid = { version = "1", features = ["v4"] }
 
 libc = "0.2"
 walkdir = "2"
+
+[dev-dependencies]
+ant3-platform = { path = "../ant3-platform", features = ["test-support"] }

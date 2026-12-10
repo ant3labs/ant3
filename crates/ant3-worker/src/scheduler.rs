@@ -1,5 +1,9 @@
 use super::runner::execute;
 use super::*;
+use ant3_platform::scheduling::leases::ClaimedRun;
+
+const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
+const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
 pub async fn worker_loop(
     store: Store,
     models: Models,
@@ -97,6 +101,7 @@ async fn run_workers(
     }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
+    let worker_id = id("worker");
     let route_store = store.clone();
     let route_models = models.clone();
     let route_stop = shutdown.clone();
@@ -111,6 +116,9 @@ async fn run_workers(
             };
             if route_stop.is_cancelled() {
                 break;
+            }
+            if let Err(error) = route_store.recover_expired_run_leases() {
+                eprintln!("Run lease recovery failed: {error}");
             }
             if let Err(error) = route_store.release_due_board_tasks(now()) {
                 eprintln!("Scheduled task release failed: {error}");
@@ -170,27 +178,49 @@ async fn run_workers(
                 if shutdown.is_cancelled() {
                     break;
                 }
-                let claim = store.claim();
+                let claim = store.claim_run_lease(&worker_id, RUN_LEASE_DURATION);
                 drop(admission);
                 claim
             };
             match claim {
-                Ok(Some(work)) => {
-                    let run = work["id"].as_str().unwrap_or_default().to_string();
-                    let agent = work["instance_id"].as_str().unwrap_or_default().to_string();
+                Ok(Some(ClaimedRun { lease, payload })) => {
+                    let run = lease.run_id.clone();
                     let cancel = shutdown.child_token();
-                    cancellations
-                        .lock()
-                        .await
-                        .insert(run.clone(), cancel.clone());
+                    cancellations.lock().await.insert(run.clone(), cancel.clone());
                     let store = store.clone();
                     let cancellations = cancellations.clone();
                     let models = active_models;
                     tasks.spawn(async move {
-                        if store.run_should_stop(&run).unwrap_or(true) {
-                            cancel.cancel();
-                        }
-                        let outcome = execute(&store, &models, &work, cancel, &executors).await;
+                        let outcome = match store.begin_run_dispatch(&lease) {
+                            Err(error) if error.1 == "run_dispatch_cancelled" => {
+                                Err(fault(409, "cancelled"))
+                            }
+                            Err(error) => {
+                                eprintln!("Cannot dispatch {run}: {error}");
+                                cancellations.lock().await.remove(&run);
+                                return;
+                            }
+                            Ok(()) => {
+                                let execution = execute(&store, &models, &payload, cancel.clone(), &executors);
+                                tokio::pin!(execution);
+                                let mut heartbeat = tokio::time::interval_at(
+                                    tokio::time::Instant::now() + RUN_LEASE_HEARTBEAT,
+                                    RUN_LEASE_HEARTBEAT,
+                                );
+                                heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                                loop {
+                                    tokio::select! {
+                                        result = &mut execution => break result,
+                                        _ = heartbeat.tick() => {
+                                            if let Err(error) = store.renew_run_lease(&lease, RUN_LEASE_DURATION) {
+                                                cancel.cancel();
+                                                eprintln!("Cannot renew lease for {run}: {error}");
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
                         let report = match outcome {
                             Ok(report) => report,
                             Err(error) => json!({"error":{"code":error.1}}),
@@ -200,9 +230,8 @@ async fn run_workers(
                             Some("cancelled") => "cancelled",
                             Some(_) => "failed",
                         };
-                        let mut tokens = cancellations.lock().await;
-                        tokens.remove(&run);
-                        if let Err(error) = store.finish(&run, &agent, state, report) {
+                        cancellations.lock().await.remove(&run);
+                        if let Err(error) = store.finish_run_lease(&lease, state, report) {
                             eprintln!("Cannot settle {run}: {error}");
                         }
                     });

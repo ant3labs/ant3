@@ -9,6 +9,15 @@ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,instance_id TEXT NOT NULL RE
   review_author_kind TEXT,review_created_at INTEGER,review_order INTEGER
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state,created_at);
+CREATE TABLE IF NOT EXISTS run_leases (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  worker_id TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  expires_at INTEGER,
+  dispatched INTEGER NOT NULL DEFAULT 0 CHECK(dispatched IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS run_leases_due ON run_leases(expires_at) WHERE expires_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS run_waits (
   run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
   resume_count INTEGER NOT NULL DEFAULT 0,

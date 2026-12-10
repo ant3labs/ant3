@@ -21,7 +21,7 @@ path = "src/main.rs"
 doc = false
 
 [dev-dependencies]
-ant3-platform = { path = "../ant3-platform" }
+ant3-platform = { path = "../ant3-platform", features = ["test-support"] }
 ant3-worker = { path = "../ant3-worker", features = ["test-support"] }
 ant3-models = { path = "../ant3-models" }
 tower = { version = "0.5", features = ["util"] }
