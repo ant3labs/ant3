@@ -271,7 +271,7 @@ pub async fn start_with_desktop_preferences(
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
     let work_gate = runtime::WorkGate::default();
-    let indexer = tokio::spawn(ant3_platform::colony_environment::index_colony_folders(
+    let indexer = tokio::spawn(runtime::colony_index::index_colony_folders(
         store.clone(),
         shutdown.clone(),
     ));

@@ -297,7 +297,7 @@ Preset 参数校验位于领域层。接入外部智能体时，ACP 管理会话
 
 创建或扩缩容 Agent 池的接纳回执包含 Operation ID。用 `ant3 operations show ID` 或 `GET /api/v1/operations/{id}` 查询进度。Run、任务和 Operation 各自保存执行或接纳状态。工作坊时间线通过 SSE 续读，跨资源的统一订阅仍待设计。[群聊与时间线](chat.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
-MCP stdio 用本地平台 token 访问 daemon，默认开放查询，`--allow-write` 开放已注册的写工具。远程 MCP 工具加载、插件 rollout、细粒度授权与审批是后续设计。[MCP 入口实现](../crates/ant3-server/src/mcp.rs) · [路线图](roadmap.zh-CN.md)
+MCP stdio 用本地平台 token 访问 daemon，默认开放查询，`--allow-write` 开放已注册的写工具。远程 MCP 工具加载、插件 rollout、细粒度授权与审批是后续设计。[MCP 入口实现](../crates/ant3-cli/src/mcp.rs) · [路线图](roadmap.zh-CN.md)
 
 ## 11. 本地启动与首次体验
 
@@ -316,7 +316,7 @@ Workspace 包含 11 个 crate。独立运行时 `ant3` 处理模型/工具循环
 | [ant3-storage](../crates/ant3-storage/) | SQLite、schema、事务与会话存储 |
 | [ant3-worker](../crates/ant3-worker/) · [ant3-models](../crates/ant3-models/) | 运行调度、恢复、模型协议、内置工具和 ACP |
 | [ant3-plugins](../crates/ant3-plugins/) | 内部工具注册、调用与 MCP 适配 |
-| [ant3-server](../crates/ant3-server/) · [ant3-client](../crates/ant3-client/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
+| [ant3-server](../crates/ant3-server/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
 
 逐项能力的当前源码、后续落点与验证范围见[能力与源码索引](capabilities.zh-CN.md)。列表由能力 JSON 和源码目录生成。
 

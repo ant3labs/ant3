@@ -1,11 +1,11 @@
-use ant3_client::{Command, PlatformClient};
+use ant3_cli::client::{Command, PlatformClient};
 use ant3_platform::{
     domain::{Preset, Protocol},
     models::Models,
     store::Store,
 };
 use ant3_server::api::{App, router};
-use ant3_server::mcp::McpServer;
+use ant3_cli::mcp::McpServer;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::{io::AsyncReadExt, sync::Mutex};

@@ -379,11 +379,14 @@
     "detail": "每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 256 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
-      "crates/ant3-platform/src/workspaces/tools.rs",
+      "crates/ant3-platform/src/workspaces/specs.rs",
+      "crates/ant3-worker/src/workspaces/mod.rs",
+      "crates/ant3-worker/src/workspaces/tools.rs",
       "crates/ant3-server/tests/workspaces.rs"
     ],
     "target": [
       "crates/ant3-platform/src/workspaces/",
+      "crates/ant3-worker/src/workspaces/",
       "crates/ant3-domain/src/artifacts/"
     ],
     "verification": "native-tests",
@@ -414,17 +417,16 @@
     "detail": "原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。",
     "source": [
       "crates/ant3-server/src/api/mod.rs",
-      "crates/ant3-client/src/lib.rs",
+      "crates/ant3-cli/src/client.rs",
       "crates/ant3-cli/src/main.rs",
       "crates/ant3-cli/src/commands.rs",
-      "crates/ant3-server/src/mcp.rs",
+      "crates/ant3-cli/src/mcp.rs",
       "crates/ant3-cli/tests/entrances.rs",
       "crates/ant3-cli/examples/mcp.json"
     ],
     "target": [
-      "crates/ant3-client/src/",
       "crates/ant3-cli/src/",
-      "crates/ant3-server/src/mcp.rs"
+      "crates/ant3-cli/src/mcp.rs"
     ],
     "verification": "native-tests",
     "scope": "extension",

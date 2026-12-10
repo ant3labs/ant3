@@ -749,7 +749,7 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
     let workspace = dir
         .join("workspaces")
         .join(provisioned["instance_id"].as_str().unwrap());
-    let prompt = store.prepare_board_attachments(run).unwrap();
+    let prompt = ant3_worker::workspaces::prepare_board_attachments(&store, run).unwrap();
     let paths: Vec<String> = prompt
         .lines()
         .filter_map(|line| {

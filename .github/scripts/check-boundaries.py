@@ -33,16 +33,15 @@ for name, package in packages.items():
 
 for name in graph:
     closure(name)
-for name in ['ant3-domain', 'ant3-client', 'ant3-models']:
+for name in ['ant3-domain', 'ant3-models']:
     dependencies = closure(name)
     assert not dependencies & {'rusqlite', 'axum', 'ant3-platform', 'ant3-worker', 'ant3-server'}, (name, dependencies)
-assert not closure('ant3-client') & {'ant3', 'ant3-plugins', 'ant3-models'}
 assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
 assert not closure('ant3-plugins') & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-link') & {'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli'}
-assert not closure('ant3-platform') & {'ant3-client', 'ant3-worker', 'ant3-server', 'ant3-cli'}
+assert not closure('ant3-platform') & {'ant3-worker', 'ant3-server', 'ant3-cli', 'walkdir'}
 assert not closure('ant3-server') & {'ant3-cli'}
-assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-client', 'ant3-worker', 'ant3-plugins'}
+assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugins'}
 assert any(t['name'] == 'ant3' and 'bin' in t['kind']
            for t in packages['ant3-cli']['targets'])
 print('Workspace dependency boundaries PASS')

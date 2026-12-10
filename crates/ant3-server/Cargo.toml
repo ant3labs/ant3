@@ -9,7 +9,6 @@ license = "MIT"
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
 ant3-link = { path = "../ant3-link" }
-ant3-client = { path = "../ant3-client" }
 ant3-platform = { path = "../ant3-platform" }
 ant3-domain = { path = "../ant3-domain" }
 ant3-models = { path = "../ant3-models" }

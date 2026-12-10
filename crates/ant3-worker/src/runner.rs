@@ -235,7 +235,7 @@ pub(super) async fn execute(
     let attachments = if board.is_some() && audit.is_none() {
         let store = store.clone();
         let run = run.to_owned();
-        tokio::task::spawn_blocking(move || store.prepare_board_attachments(&run))
+        tokio::task::spawn_blocking(move || crate::workspaces::prepare_board_attachments(&store, &run))
             .await
             .map_err(|_| fault(500, "task_attachment_workspace_error"))??
     } else {
@@ -471,16 +471,15 @@ pub(super) async fn execute(
                     registry.tool(tool).map_err(core_error)?;
                 }
             }
-            for system in ant3_platform::organization::system_packages()
-                .into_iter()
-                .filter(|package| !solo || package["id"] == "platform.workspace")
-            {
-                for tool in ant3_platform::organization::tools(&system, store.clone(), run)? {
-                    let name = tool.spec().name;
-                    if permissions.allows(&name) {
-                        tools.push(name);
-                        registry.tool(tool).map_err(core_error)?;
-                    }
+            let mut organization_tools = crate::workspaces::tools(store.clone(), run);
+            if !solo {
+                organization_tools.push(ant3_platform::messaging::tool(store.clone(), run));
+            }
+            for tool in organization_tools {
+                let name = tool.spec().name;
+                if permissions.allows(&name) {
+                    tools.push(name);
+                    registry.tool(tool).map_err(core_error)?;
                 }
             }
         }

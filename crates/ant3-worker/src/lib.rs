@@ -13,12 +13,14 @@ mod fixture;
 mod limits;
 mod acp;
 mod colony_memory;
+pub mod colony_index;
 mod local;
 mod plugins;
 mod recovery;
 mod runner;
 mod scheduler;
 mod self_check;
+pub mod workspaces;
 #[cfg(feature = "test-support")]
 use fixture::DemoModel;
 pub use recovery::{recover, recover_with_models};

@@ -8,7 +8,6 @@ members = [
     "crates/ant3-models",
     "crates/ant3-worker",
     "crates/ant3-server",
-    "crates/ant3-client",
     "crates/ant3-link",
     "crates/ant3-cli",
 ]

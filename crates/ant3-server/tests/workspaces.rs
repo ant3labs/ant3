@@ -1,3 +1,4 @@
+use ant3_worker::workspaces::LocalWorkspace;
 use ant3_platform::{
     domain::*,
     store::Store,
@@ -83,7 +84,7 @@ fn binary_publication_keeps_exact_bytes_in_an_immutable_snapshot() {
     let original = [137, 80, 78, 71, 0, 255];
     let path = folder.join("image.png");
     std::fs::write(&path, original).unwrap();
-    let artifact = f.store.publish_workspace_artifact(rid(run), &PublishInput {
+    let artifact = LocalWorkspace::new(&f.store).publish_workspace_artifact(rid(run), &PublishInput {
         name: "image".into(), path: Some("image.png".into()), value: None,
     }, "image").unwrap();
     let id = artifact["id"].as_str().unwrap();
@@ -103,18 +104,16 @@ fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {
         path: "research/evidence.md".into(),
         content: "证据甲🙂\nsource: supplied material".into(),
     };
-    let saved = f.store.workspace_write(a, &write, "write").unwrap();
-    assert_eq!(f.store.workspace_write(a, &write, "write").unwrap(), saved);
-    let listing = f.store.run_workspace_files(a, "research").unwrap();
+    let saved = LocalWorkspace::new(&f.store).workspace_write(a, &write, "write").unwrap();
+    assert_eq!(LocalWorkspace::new(&f.store).workspace_write(a, &write, "write").unwrap(), saved);
+    let listing = LocalWorkspace::new(&f.store).run_workspace_files(a, "research").unwrap();
     assert_eq!(listing["entries"][0]["path"], write.path);
     let publication = PublishInput {
         name: "research evidence".into(),
         path: Some(write.path.clone()),
         value: None,
     };
-    let artifact = f
-        .store
-        .publish_workspace_artifact(a, &publication, "publish")
+    let artifact = LocalWorkspace::new(&f.store).publish_workspace_artifact(a, &publication, "publish")
         .unwrap();
     assert_eq!(artifact["source_state"], "running");
     assert_eq!(
@@ -123,9 +122,8 @@ fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {
             .unwrap()["content"],
         write.content
     );
-    assert!(f.store.run_workspace_read(b, &write.path).is_err());
-    f.store
-        .workspace_write(
+    assert!(LocalWorkspace::new(&f.store).run_workspace_read(b, &write.path).is_err());
+    LocalWorkspace::new(&f.store).workspace_write(
             a,
             &WriteInput {
                 path: write.path.clone(),
@@ -135,8 +133,7 @@ fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {
         )
         .unwrap();
     assert_eq!(
-        f.store
-            .publish_workspace_artifact(a, &publication, "publish")
+        LocalWorkspace::new(&f.store).publish_workspace_artifact(a, &publication, "publish")
             .unwrap()["id"],
         artifact["id"]
     );
@@ -177,9 +174,7 @@ fn structured_json_publication_keeps_value_and_rejects_mutating_the_receipt() {
         path: None,
         value: Some(json!({"answer":42,"uncertainties":["source missing"]})),
     };
-    let p = f
-        .store
-        .publish_workspace_artifact(a, &input, "json")
+    let p = LocalWorkspace::new(&f.store).publish_workspace_artifact(a, &input, "json")
         .unwrap();
     let read = f
         .store
@@ -194,8 +189,7 @@ fn structured_json_publication_keeps_value_and_rejects_mutating_the_receipt() {
         value: Some(json!({"answer":0})),
     };
     assert_eq!(
-        f.store
-            .publish_workspace_artifact(a, &changed, "json")
+        LocalWorkspace::new(&f.store).publish_workspace_artifact(a, &changed, "json")
             .unwrap_err()
             .1,
         "idempotency_conflict"
@@ -211,8 +205,7 @@ fn file_paths_stay_relative_and_cancelled_runs_cannot_write() {
         "nested/../../escape.txt",
     ] {
         assert_eq!(
-            f.store
-                .workspace_write(
+            LocalWorkspace::new(&f.store).workspace_write(
                     a,
                     &WriteInput {
                         path: path.into(),
@@ -227,8 +220,7 @@ fn file_paths_stay_relative_and_cancelled_runs_cannot_write() {
     }
     f.store.cancel(a).unwrap();
     assert_eq!(
-        f.store
-            .workspace_write(
+        LocalWorkspace::new(&f.store).workspace_write(
                 a,
                 &WriteInput {
                     path: "late.txt".into(),

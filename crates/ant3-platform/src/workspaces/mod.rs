@@ -1,5 +1,5 @@
-//! Per-instance local files and immutable, attributable shared file/JSON snapshots.
-mod tools;
+//! Workspace authorization, write receipts and immutable artifact records.
+mod specs;
 use crate::{
     domain::*,
     store::{Store, event},
@@ -8,9 +8,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
-pub use tools::{package, tools};
+pub use specs::{package, tool_specs};
 use crate::limits::WORKSPACE_TEXT_BYTES as MAX_BYTES;
 use crate::limits::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
@@ -29,10 +27,7 @@ pub struct PublishInput {
     #[serde(default)]
     pub value: Option<Value>,
 }
-fn io(_: std::io::Error) -> Fault {
-    fault(500, "workspace_io_error")
-}
-fn digest(content: impl AsRef<[u8]>) -> String {
+pub fn digest(content: impl AsRef<[u8]>) -> String {
     format!(
         "sha256:{}",
         Sha256::digest(content.as_ref())
@@ -40,87 +35,6 @@ fn digest(content: impl AsRef<[u8]>) -> String {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     )
-}
-fn relative(path: &str) -> PResult<PathBuf> {
-    let p = Path::new(path);
-    if p.is_absolute()
-        || path.len() > 512
-        || path.contains('\\')
-        || p.components()
-            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-    {
-        return Err(fault(400, "invalid_workspace_path"));
-    }
-    Ok(p.components()
-        .filter(|c| !matches!(c, Component::CurDir))
-        .collect())
-}
-fn instance_root(s: &Store, instance: &str) -> PResult<PathBuf> {
-    if !valid_name(instance) {
-        return Err(fault(400, "invalid_instance_id"));
-    }
-    if !s.instance_exists(instance)? {
-        return Err(fault(404, "instance_not_found"));
-    }
-    let root = s.workspace_root()?.join(instance);
-    std::fs::create_dir_all(&root).map_err(io)?;
-    Ok(root)
-}
-fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
-    let p = relative(path)?;
-    let mut current = root.to_path_buf();
-    for c in p.components() {
-        current.push(c);
-        if let Ok(meta) = std::fs::symlink_metadata(&current)
-            && meta.file_type().is_symlink()
-        {
-            return Err(fault(400, "workspace_symlink_not_supported"));
-        }
-    }
-    Ok(current)
-}
-fn read_file(path: &Path) -> PResult<String> {
-    let meta = std::fs::metadata(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            fault(404, "workspace_file_not_found")
-        } else {
-            io(e)
-        }
-    })?;
-    if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
-        return Err(fault(400, "workspace_file_invalid"));
-    }
-    let content =
-        std::fs::read_to_string(path).map_err(|_| fault(400, "workspace_utf8_required"))?;
-    if content.len() > MAX_BYTES {
-        return Err(fault(400, "workspace_file_invalid"));
-    }
-    Ok(content)
-}
-fn read_publication(path: &Path) -> PResult<Vec<u8>> {
-    let meta = std::fs::metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            fault(404, "workspace_file_not_found")
-        } else {
-            io(error)
-        }
-    })?;
-    if !meta.is_file() {
-        return Err(fault(400, "workspace_file_invalid"));
-    }
-    if meta.len() > MAX_ARTIFACT_BYTES as u64 {
-        return Err(fault(400, "workspace_artifact_too_large"));
-    }
-    let mut content = Vec::new();
-    std::fs::File::open(path)
-        .map_err(io)?
-        .take(MAX_ARTIFACT_BYTES as u64 + 1)
-        .read_to_end(&mut content)
-        .map_err(io)?;
-    if content.len() > MAX_ARTIFACT_BYTES {
-        return Err(fault(400, "workspace_artifact_too_large"));
-    }
-    Ok(content)
 }
 fn scope(tx: &Transaction<'_>, run: &str) -> PResult<String> {
     tx.query_row("SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'", [run], |r| r.get(0)).optional()?.ok_or_else(||fault(403,"workspace_run_not_authorized"))
@@ -169,57 +83,43 @@ impl Store {
             json!({"configured":configured,"instances":instances,"file_limit_bytes":MAX_BYTES,"text_only":true}),
         )
     }
-    pub fn workspace_files(&self, instance: &str, path: &str) -> PResult<Value> {
-        let root = instance_root(self, instance)?;
-        let directory = resolved(&root, path)?;
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(directory).map_err(io)?.take(201) {
-            let entry = entry.map_err(io)?;
-            let meta = entry.metadata().map_err(io)?;
-            let symlink = entry.file_type().map_err(io)?.is_symlink();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = entry
-                .path()
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            entries.push(json!({"name":name,"path":relative,"kind":if symlink{"symlink"}else if meta.is_dir(){"directory"}else{"file"},"bytes":meta.len(),"readable":!symlink&&meta.is_file()&&meta.len()<=MAX_BYTES as u64}));
-        }
-        let truncated = entries.len() > 200;
-        entries.truncate(200);
-        entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-        Ok(json!({"instance_id":instance,"path":path,"entries":entries,"truncated":truncated}))
+    pub fn workspace_instance_for_run(&self, run: &str) -> PResult<String> {
+        self.transaction(|tx| scope(tx, run))
     }
-    pub fn workspace_read(&self, instance: &str, path: &str) -> PResult<Value> {
-        let root = instance_root(self, instance)?;
-        let content = read_file(&resolved(&root, path)?)?;
-        Ok(
-            json!({"instance_id":instance,"path":path,"content":content,"bytes":content.len(),"digest":digest(&content),"untrusted_content":true}),
-        )
-    }
-    pub fn run_workspace_files(&self, run: &str, path: &str) -> PResult<Value> {
-        let instance = self.transaction(|tx| scope(tx, run))?;
-        self.workspace_files(&instance, path)
-    }
-    pub fn run_workspace_read(&self, run: &str, path: &str) -> PResult<Value> {
-        let instance = self.transaction(|tx| scope(tx, run))?;
-        self.workspace_read(&instance, path)
-    }
-    pub fn workspace_write(&self, run: &str, input: &WriteInput, key: &str) -> PResult<Value> {
+
+    /// Apply a local write only after authorizing the Run and checking its receipt.
+    pub fn workspace_write(
+        &self,
+        run: &str,
+        input: &WriteInput,
+        key: &str,
+        write_file: impl FnOnce(&str) -> PResult<()>,
+    ) -> PResult<Value> {
         if input.path.trim().is_empty() || input.content.len() > MAX_BYTES {
             return Err(fault(400, "invalid_workspace_write"));
         }
         let fingerprint = format!("write:{}", serde_json::to_string(input)?);
-        let instance = self.transaction(|tx| scope(tx, run))?;
-        let root = instance_root(self, &instance)?;
-        self.transaction(|tx|{
-            let instance=scope(tx,run)?;if let Some(v)=prior(tx,run,key,&fingerprint)?{return Ok(v);}
-            let path=resolved(&root,&input.path)?;std::fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
-            // Repeating a write after a crash restores the same bytes; no append/delete command exists.
-            std::fs::write(&path,input.content.as_bytes()).map_err(io)?;
-            let value=json!({"instance_id":instance,"path":input.path,"bytes":input.content.len(),"digest":digest(&input.content),"saved":true});receipt(tx,run,key,&fingerprint,&value)?;
-            event(tx,"workspace.file_written",&instance,json!({"run_id":run,"path":input.path,"bytes":input.content.len()}))?;Ok(value)
+        self.transaction(|tx| {
+            let instance = scope(tx, run)?;
+            if let Some(saved) = prior(tx, run, key, &fingerprint)? {
+                return Ok(saved);
+            }
+            write_file(&instance)?;
+            let value = json!({
+                "instance_id": instance,
+                "path": input.path,
+                "bytes": input.content.len(),
+                "digest": digest(&input.content),
+                "saved": true,
+            });
+            receipt(tx, run, key, &fingerprint, &value)?;
+            event(
+                tx,
+                "workspace.file_written",
+                &instance,
+                json!({"run_id":run,"path":input.path,"bytes":input.content.len()}),
+            )?;
+            Ok(value)
         })
     }
     pub fn publish_workspace_artifact(
@@ -227,6 +127,7 @@ impl Store {
         run: &str,
         input: &PublishInput,
         key: &str,
+        read_file: impl FnOnce(&str, &str) -> PResult<Vec<u8>>,
     ) -> PResult<Value> {
         if input.name.trim().is_empty()
             || input.name.len() > 200
@@ -241,8 +142,10 @@ impl Store {
             return Ok(old);
         }
         let (kind, media, content) = if let Some(path) = &input.path {
-            let root = instance_root(self, &instance)?;
-            let bytes = read_publication(&resolved(&root, path)?)?;
+            let bytes = read_file(&instance, path)?;
+            if bytes.len() > MAX_ARTIFACT_BYTES {
+                return Err(fault(400, "workspace_artifact_too_large"));
+            }
             match String::from_utf8(bytes) {
                 Ok(text) if text.len() <= MAX_BYTES && !text.contains('\0') => (
                     "file", "text/plain; charset=utf-8", rusqlite::types::Value::Text(text),

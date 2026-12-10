@@ -573,14 +573,14 @@ pub(super) async fn workspace_files(
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.workspace_files(&id, &q.path)?))
+    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_files(&id, &q.path)?))
 }
 pub(super) async fn workspace_file(
     State(app): State<App>,
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.workspace_read(&id, &q.path)?))
+    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_read(&id, &q.path)?))
 }
 #[derive(Deserialize)]
 pub(super) struct DeliveryQuery {

@@ -1,6 +1,6 @@
 use std::{path::Path, process::Command};
 
-pub(crate) async fn run(bin_dir: Option<&Path>) -> ant3_client::ClientResult<()> {
+pub(crate) async fn run(bin_dir: Option<&Path>) -> ant3_cli::client::ClientResult<()> {
     if !cfg!(target_os = "linux") {
         return Err("ant3 install is supported on Linux".into());
     }

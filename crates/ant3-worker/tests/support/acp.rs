@@ -306,9 +306,9 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     let folder = workspace.0.join("shared");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("colony-fixture.txt"), "test").unwrap();
-    store.add_colony_folders(vec![folder]).unwrap();
+    crate::colony_index::add_colony_folders(&store, vec![folder]).unwrap();
     let shutdown = CancellationToken::new();
-    let indexer = tokio::spawn(ant3_platform::colony_environment::index_colony_folders(
+    let indexer = tokio::spawn(crate::colony_index::index_colony_folders(
         store.clone(), shutdown.clone(),
     ));
     tokio::time::timeout(Duration::from_secs(5), async {

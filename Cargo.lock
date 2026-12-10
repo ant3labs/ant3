@@ -71,7 +71,6 @@ dependencies = [
 name = "ant3-cli"
 version = "0.1.0"
 dependencies = [
- "ant3-client",
  "ant3-domain",
  "ant3-link",
  "ant3-models",
@@ -86,17 +85,6 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
-]
-
-[[package]]
-name = "ant3-client"
-version = "0.1.0"
-dependencies = [
- "ant3-domain",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -159,7 +147,6 @@ dependencies = [
  "sha2",
  "tokio",
  "uuid",
- "walkdir",
 ]
 
 [[package]]
@@ -179,7 +166,6 @@ name = "ant3-server"
 version = "0.1.0"
 dependencies = [
  "ant3",
- "ant3-client",
  "ant3-domain",
  "ant3-link",
  "ant3-models",
@@ -229,6 +215,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]

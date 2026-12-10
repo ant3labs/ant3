@@ -1,5 +1,5 @@
 //! Outward MCP stdio adapter. No database or execution runtime is created here.
-use ant3_client::{ClientResult, Command, PlatformClient};
+use crate::client::{ClientResult, Command, PlatformClient};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 

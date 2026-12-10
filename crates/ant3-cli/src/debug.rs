@@ -1,5 +1,5 @@
 use crate::commands::{Connection, print};
-use ant3_client::{ClientResult, Command, PlatformClient};
+use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use clap::Subcommand;
 use serde_json::{Value, json};
 

@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand, ValueEnum};
-use ant3_client::{ClientResult, Command, PlatformClient};
+use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{io::Read, path::PathBuf};

@@ -79,9 +79,9 @@
 | 个体自选认领（选型下沉） | `crates/ant3-domain/src/division.rs`<br>`crates/ant3-platform/src/scheduling/selfselect.rs`<br>`crates/ant3-server/tests/selfselect.rs` | `crates/ant3-platform/src/scheduling/` |
 | 预算即能量 | `crates/ant3-domain/src/energy.rs`<br>`crates/ant3-platform/src/scheduling/energy.rs`<br>`crates/ant3-server/tests/energy.rs` | `crates/ant3-platform/src/scheduling/` |
 | 可靠协作消息 | `crates/ant3-platform/src/collaboration/messaging/mod.rs`<br>`crates/ant3-platform/src/collaboration/messaging/tools.rs`<br>`crates/ant3-server/tests/messaging.rs`<br>`crates/ant3-server/tests/messaging.rs` | `crates/ant3-storage/src/inbox_outbox/`<br>`crates/ant3-domain/src/collaboration/` |
-| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/tools.rs`<br>`crates/ant3-server/tests/workspaces.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
+| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs`<br>`crates/ant3-server/tests/workspaces.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
-| API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-client/src/lib.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-server/src/mcp.rs`<br>`crates/ant3-cli/tests/entrances.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-client/src/`<br>`crates/ant3-cli/src/`<br>`crates/ant3-server/src/mcp.rs` |
+| API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/tests/entrances.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
 | 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/storage/chat_execution.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-server/src/events/` |
 | 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-link/src/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
@@ -108,19 +108,18 @@ crates/
 │   │   ├── mcp.json
 │   │   └── parameterized-fleet.json
 │   ├── src/
+│   │   ├── client.rs
 │   │   ├── commands.rs
 │   │   ├── debug.rs
 │   │   ├── install-dependencies.sh
 │   │   ├── install.rs
+│   │   ├── lib.rs
 │   │   ├── main.rs
+│   │   ├── mcp.rs
 │   │   └── sharing.rs
 │   ├── tests/
 │   │   ├── entrances.rs
 │   │   └── startup.rs
-│   └── Cargo.toml
-├── ant3-client/
-│   ├── src/
-│   │   └── lib.rs
 │   └── Cargo.toml
 ├── ant3-core/
 │   ├── examples/
@@ -219,7 +218,7 @@ crates/
 │   │   │   └── sqlite.rs
 │   │   ├── workspaces/
 │   │   │   ├── mod.rs
-│   │   │   └── tools.rs
+│   │   │   └── specs.rs
 │   │   ├── colony_environment.rs
 │   │   ├── imported_history.rs
 │   │   ├── lib.rs
@@ -251,8 +250,7 @@ crates/
 │   │   │   └── status.rs
 │   │   ├── bootstrap.rs
 │   │   ├── desktop_acp.rs
-│   │   ├── lib.rs
-│   │   └── mcp.rs
+│   │   └── lib.rs
 │   ├── tests/
 │   │   ├── fixtures/
 │   │   │   └── process-plugin.py
@@ -299,7 +297,11 @@ crates/
     │   │   ├── mod.rs
     │   │   ├── timeline.rs
     │   │   └── transport.rs
+    │   ├── workspaces/
+    │   │   ├── mod.rs
+    │   │   └── tools.rs
     │   ├── board-protocol.txt
+    │   ├── colony_index.rs
     │   ├── colony_memory.rs
     │   ├── lib.rs
     │   ├── limits.rs

@@ -99,7 +99,7 @@ enum McpCommand {
     },
 }
 #[tokio::main]
-async fn main() -> ant3_client::ClientResult<()> {
+async fn main() -> ant3_cli::client::ClientResult<()> {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new(ant3_server::COLONY_ENVIRONMENT_MCP_FLAG)) {
         let url = args.next().and_then(|url| url.into_string().ok()).ok_or("missing MCP URL")?;
@@ -117,13 +117,13 @@ async fn main() -> ant3_client::ClientResult<()> {
         Command::Snapshot(connection) => cli::print(
             connection
                 .client()?
-                .execute(ant3_client::Command::Snapshot)
+                .execute(ant3_cli::client::Command::Snapshot)
                 .await?,
         )?,
         Command::Events { connection, after } => cli::print(
             connection
                 .client()?
-                .execute(ant3_client::Command::EventsList { after })
+                .execute(ant3_cli::client::Command::EventsList { after })
                 .await?,
         )?,
         Command::Mcp {
@@ -134,7 +134,7 @@ async fn main() -> ant3_client::ClientResult<()> {
                     ..
                 },
         } => {
-            ant3_server::mcp::McpServer::new(connection.client()?, allow_write)
+            ant3_cli::mcp::McpServer::new(connection.client()?, allow_write)
                 .serve(
                     tokio::io::BufReader::new(tokio::io::stdin()),
                     tokio::io::stdout(),
