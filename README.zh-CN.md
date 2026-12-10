@@ -4,8 +4,7 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>用 Rust 构建的 AI Agent 群体智能平台。</strong><br>
-个体专注，群体协作，涌现成果。</p>
+<p align="center"><strong>用 Rust 构建的 AI Agent 群体智能平台。</strong></p>
 
 <p align="center">
   <a href="https://github.com/ant3labs/ant3/actions/workflows/check.yml"><img src="https://github.com/ant3labs/ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
@@ -15,33 +14,9 @@
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-lightgrey.svg" alt="English"></a>
 </p>
 
-**Ant³（Ant3）是用 Rust 构建的本地优先多智能体平台。** 发布任务与验收标准后，对等 AI Agent 像蚁群一样在共享任务板上认领、拆分、复用并整合成果。它们通过 **stigmergy（间接协作）** 协调，让已验证的路径在信息素痕迹场中增强。分工与招募由局部规则形成。开启个体自选后，Agent 自主选择任务，控制面负责容量、能量预算和原子认领。
+Ant³ 是本地优先的对等 Agent 平台。Agent 在共享任务板上认领、拆分和整合工作，通过持久痕迹复用彼此的成果，这种协调方式称为间接协作（stigmergy）。用户制定验收标准，并保留最终决定权。
 
-[English](README.md) · [文档导航](docs/README.md) · [架构设计](docs/managed-agents.zh-CN.md) · [当前状态](docs/status.zh-CN.md) · [路线图](docs/roadmap.zh-CN.md) · [参与贡献](CONTRIBUTING.md) · [Ant³ Labs](https://github.com/ant3labs)
-
-## 目录
-
-- [为什么选 Ant³](#为什么选-ant)
-- [群体机制](#群体机制)
-- [快速开始](#快速开始)
-- [服务器诊断](#服务器诊断)
-- [架构](#架构)
-- [独立使用运行时](#独立使用运行时)
-- [状态与边界](#状态与边界)
-- [参与贡献](#参与贡献)
-
-## 为什么选 Ant³
-
-多数多智能体框架给你的是一套固定流程——规划者、研究员、汇总者，用脚本串起来。那是编排，不是智能。
-
-Ant³ 做了相反的押注，灵感来自蚂蚁在没有中央指挥的情况下解决难题的方式：
-
-- **没有固定角色。** 规划和整合是任何对等实例都能认领的*任务*，不是写死在内核里的身份。
-- **通过环境协调。** Agent 留下持久痕迹，后来者沿着被验证有效的路径走。这就是 [stigmergy（间接协作）](https://en.wikipedia.org/wiki/Stigmergy)，蚁群路径背后的机制。
-- **选择压力。** 验证过的成功赚回能量，浪费的路径饿死淘汰。预算是涌现机制，不只是会计。
-- **可度量的涌现。** 内置评估基线在同一任务、同一能量预算下对照单 Agent 与群体，让"群体更优"成为可验证的结论，而非预设。
-
-结果是一个本地优先、单二进制的 Rust 平台，可运行、可审查、可扩展——模型/工具循环还能作为独立 crate 使用。
+**macOS 和 iOS App 正在开发中。**
 
 ## 群体机制
 
@@ -57,13 +32,11 @@ Ant³ 做了相反的押注，灵感来自蚂蚁在没有中央指挥的情况�
 | **预算即能量** | 派发预留能量，结算按真实 usage，验收回充；饥饿根停止供给并淘汰待认领工作。 |
 | **独立验证** | 全新验证实例按验收标准审计冻结结果；通过自动归档（验证器署名），退回附意见返工，证据不足交回人类。 |
 
-> Ant³ 以持久、可审计的记录和有界控制面实现 stigmergy，而非蚁群优化求解器。见[痕迹场](docs/traces.zh-CN.md)、[能量](docs/energy.zh-CN.md)、[自选](docs/selfselect.zh-CN.md)与[评估](docs/evaluation.zh-CN.md)设计。
+评估框架在相同任务和能量预算下对照单 Agent 与群体。[痕迹场](docs/traces.zh-CN.md) · [能量](docs/energy.zh-CN.md) · [个体自选](docs/selfselect.zh-CN.md) · [评估](docs/evaluation.zh-CN.md)
 
 ## 快速开始
 
-[跨设备访问](docs/remote-access.zh-CN.md)
-
-需要 **Rust 1.99+**（建议最新稳定版）。单二进制，无需外部数据库或 Node 构建。
+需要 **Rust 1.99+**。服务端以单二进制运行，内置 SQLite。
 
 ```sh
 git clone https://github.com/ant3labs/ant3.git
@@ -71,98 +44,46 @@ cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
-日常任务通过 Mac 或 iPhone App 发布与验收。Mac 的成果库汇集已完成的工作和共享文件。跨设备配对见[连接指南](docs/remote-access.zh-CN.md)。
+发布任务前先配置模型或注册 ACP 执行器。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看 JSON 诊断信息。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
 
-## 服务器诊断
-
-发布任务前先配置模型或注册 ACP 执行器。服务器使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看蚁群、待处理事项、执行回执和日志。诊断结果采用 JSON，命令示例见[入门指南](docs/getting-started.zh-CN.md)。
+执行 `cargo run --locked --example quickstart` 即可体验独立的 `ant3` 运行时，无需 daemon 或模型凭证。[离线示例](crates/ant3-core/examples/quickstart.rs) · [运行契约](docs/runtime.md)
 
 ## 架构
 
 ```mermaid
-flowchart LR
-    Human(["人类<br/>发布任务 + 验收标准"]):::human
-    Review(["人类评审<br/>最终决定权"]):::human
+---
+config:
+  flowchart:
+    rankSpacing: 26
+    padding: 10
+    wrappingWidth: 320
+---
+flowchart TB
+    accTitle: Ant³ 架构
+    accDescr: 访问层接入控制面。对等 Agent 通过共享环境交换任务、成果和痕迹。SQLite 保存协作记录、会话和执行回执。
 
-    subgraph Physics["控制面 — 只保留物理法则：容量、能量、原子性"]
-        Pool["游走池 / 实例供应<br/>按经验繁殖"]:::control
-    end
+    Access("<b>访问层</b><br/>macOS 和 iOS App（开发中）<br/>CLI · HTTP API · MCP"):::entry
+    Control("<b>控制面</b><br/>Preset 选型 · Agent 池<br/>容量 · 权限 · 能量预算"):::control
+    Agents("<b>对等 Agent</b><br/>认领 · 拆分 · 整合 · 验证<br/>Ant 运行时或 ACP 执行器"):::execution
+    Shared("<b>共享环境</b><br/>任务板 · 信息素痕迹场<br/>根任务黑板 · 能量账本"):::shared
+    Store[("<b>SQLite</b><br/>任务 · 痕迹 · 会话 · 回执")]:::storage
 
-    subgraph Swarm["对等 Agent — 同一协议，无固定角色"]
-        A["Ant A<br/>认领 · 执行 · 拆分"]:::agent
-        B["Ant B<br/>认领 · 执行 · 拆分"]:::agent
-        C["Ant C<br/>整合 · 验证"]:::agent
-    end
+    Access -->|发布 · 验收| Control
+    Control -->|按约束供应实例| Agents
+    Agents <-->|任务 · 成果 · 痕迹| Shared
+    Shared -->|持久化状态| Store
 
-    subgraph Env["共享环境 — stigmergy"]
-        Board["任务板<br/>原子认领 · 子任务"]:::env
-        Traces["痕迹场 + 黑板<br/>增强 · 蒸发 · 裁决"]:::trace
-        Energy["能量池<br/>预留 · 结算 · 回充 · 淘汰"]:::energy
-        State[("SQLite")]:::store
-    end
-
-    Human --> Board
-    Board --> Pool
-    Pool -->|个体按阈值响应| A
-    Pool --> B
-    Pool --> C
-    A -->|认领 / 成果 / 痕迹| Board
-    B -->|认领 / 成果 / 痕迹| Board
-    C -->|整合 / 审计| Board
-    A -.-> Traces
-    B -.-> Traces
-    C -.-> Traces
-    Traces -.->|刺激| Pool
-    Board --> Energy
-    Energy -.->|饥饿淘汰| Board
-    Board --> State
-    Traces --> State
-    Energy --> State
-    Board --> Review
-    Review -.->|验收回充能量| Energy
-
-    classDef human fill:#fde68a,stroke:#b45309,color:#1f2937;
-    classDef control fill:#dbeafe,stroke:#2563eb,color:#1e3a8a;
-    classDef agent fill:#dcfce7,stroke:#16a34a,color:#14532d;
-    classDef env fill:#cffafe,stroke:#0891b2,color:#164e63;
-    classDef trace fill:#fce7f3,stroke:#db2777,color:#831843;
-    classDef energy fill:#ffedd5,stroke:#ea580c,color:#7c2d12;
-    classDef store fill:#e5e7eb,stroke:#6b7280,color:#111827;
+    classDef entry fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
+    classDef control fill:#EDF1F9,stroke:#A1AFCB,color:#25334B,stroke-width:1px
+    classDef shared fill:#FFF0E7,stroke:#DA7952,color:#552B1B,stroke-width:2px
+    classDef execution fill:#EAF4EF,stroke:#8BAFA0,color:#234337,stroke-width:1px
+    classDef storage fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
 ```
 
-实线为任务流，虚线为 stigmergy 反馈。独立 Ant 拥有模型/工具执行、策略、会话检查点、取消与回执。检查点不保证外部效果恰好一次：工具自行提供幂等或事务契约。见[运行契约](docs/runtime.md)与[目标架构](docs/managed-agents.zh-CN.md)。
+每个 Agent 拥有独立的会话、权限和工作区。对等 Agent 使用同一协议，可随任务进展承担不同角色。[架构设计](docs/managed-agents.zh-CN.md)
 
-## 独立使用运行时
+## 项目状态
 
-模型/工具循环是独立 crate，可脱离平台使用：
+Ant³ 是面向可信环境的 pre-1.0 平台。[文档导航](docs/README.md) · [能力与边界](docs/capabilities.zh-CN.md) · [路线图](docs/roadmap.zh-CN.md)
 
-```sh
-cargo run --locked --example quickstart
-```
-
-```toml
-[dependencies]
-ant3 = { git = "https://github.com/ant3labs/ant3.git", branch = "main" }
-```
-
-```rust
-use ant3::{Ant, Limits, Registry};
-
-let agent = Ant::new(Registry::default(), Limits::default());
-```
-
-[离线示例](crates/ant3-core/examples/quickstart.rs)运行模型 → 工具 → 模型循环，并重投同一事件演示会话去重。固定 Git revision 以获得可复现构建。API 参考：`cargo doc --locked --workspace --no-deps --open`。
-
-## 状态与边界
-
-Ant³ 是**面向可信环境的 pre-1.0 本地平台**。本地默认：256 实例、8 执行槽、每根任务 64 任务，属于配置限制，非实测容量声明。[蚁群群聊](docs/chat.zh-CN.md)提供执行事件与模型正文流式展示，真实供应商兼容性待验收。尚未提供：远程 MCP 插件加载、分布式调度、托管部署、强多租户隔离、跨根团队费用硬上限、OS 级执行隔离。唯一前瞻清单见[路线图](docs/roadmap.zh-CN.md)；逐能力精确边界见[能力索引](docs/capabilities.zh-CN.md)。
-
-显示名为 **Ant³**，仓库为 **Ant3**，技术标识用 `ant3`（CLI、Cargo 包、协议、`.ant3/` 数据目录）。**³** 表达协作闭环：**认领 → 贡献 → 接力**。[品牌资产](docs/brand/README.md)。
-
-## 参与贡献
-
-见[开发检查](CONTRIBUTING.md)、[安全报告](SECURITY.md)与[行为准则](CODE_OF_CONDUCT.md)。[文档导航](docs/README.md)链接启动、设计、能力与路线图。
-
-如果你认同 Ant³ 对涌现式多智能体协调的探索，欢迎 **star 关注**——issue 与 PR 均开放。
-
-Ant³ 核心运行时采用 [MIT 许可证](LICENSE)。其中的 `Radar contributors` 是项目初次发布源码时使用的版权署名。详情见[品牌与归属说明](docs/brand/README.md#license-and-attribution)。
+[参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md) · [MIT 许可证](LICENSE) · [品牌与归属](docs/brand/README.md)
