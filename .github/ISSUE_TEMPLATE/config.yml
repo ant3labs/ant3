@@ -2,4 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability / 安全漏洞
     url: https://github.com/ant3labs/ant3/security/advisories/new
-    about: Report vulnerabilities privately; do not publish exploit details in an issue.
+    about: Report suspected vulnerabilities privately. / 通过 GitHub 私密报告疑似漏洞。
+  - name: Documentation / 文档
+    url: https://github.com/ant3labs/ant3/blob/main/docs/README.md
+    about: Find setup instructions, runtime contracts, and the project roadmap. / 查看入门指南、运行契约和项目路线图。

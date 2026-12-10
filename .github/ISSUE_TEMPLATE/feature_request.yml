@@ -1,25 +1,23 @@
 name: Feature proposal / 功能提案
-description: Propose a capability or a change to an execution contract.
-title: "[Proposal]: "
+description: Propose a capability or a runtime contract change. / 提议新能力或调整运行契约。
+title: "[Proposal] "
 body:
   - type: textarea
     id: problem
     attributes:
       label: Use case / 使用场景
-      description: What concrete host or agent workflow needs this capability?
+      description: Describe the workflow and where it gets blocked today. / 说明具体工作流程及目前遇到的阻碍。
     validations:
       required: true
   - type: textarea
     id: design
     attributes:
-      label: Proposed design / 方案
-      description: Explain the core or adapter boundary and alternatives considered.
+      label: Desired behavior / 预期行为
+      description: Describe the result you need. Include a proposed design or alternatives if relevant. / 说明预期结果，有具体方案或备选做法时一并说明。
     validations:
       required: true
   - type: textarea
     id: compatibility
     attributes:
       label: Contracts and compatibility / 契约与兼容性
-      description: Consider public APIs, stored sessions, authority, cancellation, and unknown outcomes.
-    validations:
-      required: true
+      description: Identify effects on APIs, stored sessions, permissions, cancellation, or recovery if relevant. / 如涉及 API、已有会话、权限、取消或恢复流程，请说明影响。

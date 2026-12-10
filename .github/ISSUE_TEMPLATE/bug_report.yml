@@ -1,35 +1,38 @@
 name: Bug report / 缺陷报告
-description: Report a reproducible runtime or documentation defect.
-title: "[Bug]: "
+description: Report a reproducible defect. / 报告可复现的缺陷。
+title: "[Bug] "
 body:
   - type: markdown
     attributes:
-      value: "For vulnerabilities, follow [SECURITY.md](https://github.com/ant3labs/ant3/blob/main/SECURITY.md). Remove secrets and private trace content. English and Chinese reports are welcome."
+      value: |
+        Use synthetic data and remove credentials, private conversations, and sensitive traces. Report vulnerabilities privately. [Security policy](https://github.com/ant3labs/ant3/blob/main/SECURITY.md)
+
+        请使用合成数据，移除凭证、私人对话和敏感追踪记录。安全漏洞请私密报告。[安全政策](https://github.com/ant3labs/ant3/blob/main/SECURITY.md)
   - type: input
     id: revision
     attributes:
       label: Revision and environment / 版本与环境
-      description: Git commit, rustc --version, OS, and relevant host adapters.
+      description: Git commit or build, operating system, and the affected command or integration. / 填写 Git 提交或构建版本、操作系统，以及受影响的命令或集成入口。
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Minimal reproduction / 最小复现
-      description: Include runnable code or exact steps and synthetic inputs.
+      description: Provide the shortest steps or runnable example with synthetic inputs. / 提供最短复现步骤或使用合成输入的可运行示例。
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected behavior / 预期行为
-      description: Link the affected runtime contract when applicable.
+      description: Describe what should happen and link the relevant runtime contract if available. / 说明预期结果，有相关运行契约时附上链接。
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: Actual behavior / 实际行为
-      description: Include sanitized errors and whether external effects occurred.
+      description: Include redacted errors and any observed external effects. / 附上脱敏后的错误和已观察到的外部影响。
     validations:
       required: true
