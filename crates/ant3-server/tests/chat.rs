@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 fn fixture() -> (Store, Value, Value) {
+    fixture_with_agent(None)
+}
+
+fn fixture_with_agent(executor: Option<&str>) -> (Store, Value, Value) {
     let store = Store::memory().unwrap();
     store
         .publish(Preset {
@@ -16,11 +20,19 @@ fn fixture() -> (Store, Value, Value) {
             plugin: None,
         })
         .unwrap();
+    if let Some(executor) = executor {
+        let mut configuration = store.preset_configuration("reader", "1").unwrap();
+        configuration.agent_only = true;
+        configuration.agent = Some(ant3_platform::presets::AgentChoice {
+            executor: executor.into(), model: None, mcp_servers: Vec::new(),
+        });
+        store.update_preset_configuration("reader", "1", configuration).unwrap();
+    }
     let task = store
         .publish_board_task(
             &PublishInput {
                 title: "群聊任务".into(),
-                instructions: "检查证据".into(),
+                instructions: executor.map_or("检查证据", |_| "stream-live").into(),
                 acceptance: "返回依据".into(),
                 verification: None,
                 energy_budget: None,
@@ -83,6 +95,8 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
             }}),
         )
         .unwrap();
+    let acp_update = json!({"executor":"fixture","update":{"sessionUpdate":"tool_call_update","status":"completed","rawOutput":{"status":"ok"}}});
+    store.record("execution.acp_update", id(&work), acp_update.clone()).unwrap();
     let feed = store.chat_events(Some(id(&task)), None, None).unwrap();
     let events = feed["events"].as_array().unwrap();
     assert!(
@@ -96,6 +110,7 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
         .unwrap();
     assert_eq!(text["root_id"], task["id"]);
     assert_eq!(text["instance_id"], run["instance_id"]);
+    assert!(events.iter().any(|event| event["kind"] == "execution.acp_update" && event["data"]["update"] == acp_update["update"] && event["data"]["summary"] == "fixture · 工具执行 · 已完成"));
     assert!(!feed.to_string().contains("private reasoning"));
     assert!(!feed.to_string().contains("hidden"));
     let milestones = store
@@ -477,4 +492,95 @@ async fn publishes_maximum_utf8_task_through_the_http_body_limit() {
     instructions.push('x');
     let rejected = publish(&instructions, "too-long-task").await.unwrap();
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
+    use ant3::CancellationToken;
+    use ant3_link::{AccessStore, Connector, Gateway, Routes};
+    use ant3_worker::AcpExecutors;
+    use futures_util::StreamExt;
+    use std::{path::Path, time::Duration};
+
+    let (store, task, run) = fixture_with_agent(Some("fixture"));
+    let task_id = id(&task);
+    let root = std::env::temp_dir().join(format!("ant3-acp-stream-{}", uuid::Uuid::new_v4()));
+    store.set_workspace_root(&root).unwrap();
+    let workspace = root.join(run["instance_id"].as_str().unwrap());
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ant3-worker/tests/fixtures/acp.py");
+    let executors = AcpExecutors::parse(&serde_json::to_vec(&json!([{
+        "id": "fixture", "command": "python3", "args": [fixture_path, "stream"]
+    }])).unwrap()).unwrap();
+    let token = "a".repeat(64);
+    let app = router(App {
+        plugins: ant3_plugins::ProcessHost::disabled(store.clone()),
+        store: store.clone(),
+        token: token.clone(),
+        cancellations: Default::default(),
+        models: Models::default(),
+    });
+    let local = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = local.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(local, app).await.unwrap() });
+    let access = AccessStore::open(&root).unwrap();
+    let gateway = Gateway::start(
+        &["127.0.0.1:0".parse().unwrap()], address.port(), token.clone(),
+        access.clone(), &tokio::runtime::Handle::current(),
+    ).unwrap();
+    let pairing = access.create_invite(
+        &Routes::new([format!("http://{}", gateway.addresses()[0])]).unwrap(), "", 60,
+    ).unwrap();
+    let (paired, route) = Connector::pair(&pairing.url.parse().unwrap(), "iPhone fixture".into()).await.unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let stream = async |endpoint: &str, token: &str| {
+        let response = client
+            .get(format!("{endpoint}/api/chat/stream?root_id={task_id}"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        response.bytes_stream()
+    };
+    let mut desktop = Box::pin(stream(&format!("http://{address}"), &token).await);
+    let mut phone = Box::pin(stream(&format!("{route}{}", ant3_link::PREFIX), &paired.token).await);
+    let shutdown = CancellationToken::new();
+    let execution = tokio::spawn(ant3_worker::worker_loop_with_acp(
+        store.clone(), Models::default(), Default::default(), shutdown.clone(),
+        ant3_plugins::ProcessHost::disabled(store.clone()), executors,
+    ));
+    for stream in [&mut desktop, &mut phone] {
+        let progress = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut progress = String::new();
+            while let Some(chunk) = stream.next().await {
+                progress.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+                if progress.contains("正在") && progress.contains("检查进度") && progress.contains("先检查再回答") {
+                    return progress;
+                }
+            }
+            panic!("chat stream ended before the ACP update arrived");
+        }).await.unwrap();
+        assert!(progress.contains("execution.text_delta") && progress.contains("execution.acp_update"));
+        assert!(!progress.contains("execution.acp_result"));
+    }
+    std::fs::write(workspace.join("finish-fixture"), "").unwrap();
+    for stream in [&mut desktop, &mut phone] {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut output = String::new();
+            while let Some(chunk) = stream.next().await {
+                output.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+                if output.contains("execution.text_end") && output.contains("正在完成") {
+                    return;
+                }
+            }
+            panic!("chat stream ended before the final ACP text arrived");
+        }).await.unwrap();
+    }
+    drop(desktop);
+    drop(phone);
+    drop(gateway);
+    server.abort();
+    shutdown.cancel();
+    execution.await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

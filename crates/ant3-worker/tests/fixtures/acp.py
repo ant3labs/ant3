@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 import urllib.request
 
 label = sys.argv[1]
@@ -80,6 +81,35 @@ for line in sys.stdin:
         if prompt == "wait":
             active = message["id"]
             update("plan", entries=[])
+            continue
+        if prompt == "final-only":
+            response(message["id"], stopReason="end_turn",
+                     content=[{"type": "text", "text": "非流式结果"}], usage={"outputTokens": 4})
+            continue
+        if prompt == "details":
+            update("agent_thought_chunk", content={"type": "text", "text": "思考"})
+            update("plan", entries=[{"content": "检查输出", "status": "in_progress", "priority": "medium"}])
+            update("tool_call", toolCallId="check", title="检查输出", status="in_progress")
+            update("tool_call_update", toolCallId="check", status="completed", rawOutput={"ok": True})
+            update("agent_message_chunk", content={"type": "text", "text": "已经"})
+            update("agent_message_chunk", content={"type": "text", "text": "完成"})
+            response(message["id"], stopReason="end_turn")
+            continue
+        if "stream-live" in prompt:
+            update("agent_thought_chunk", content={"type": "text", "text": "先检查再回答"})
+            update("agent_message_chunk", content={"type": "text", "text": "正在"})
+            update("tool_call", toolCallId="check", title="检查进度", status="in_progress")
+            deadline = time.monotonic() + 10
+            while not os.path.exists("finish-fixture"):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+            update("tool_call_update", toolCallId="check", status="completed")
+            update("agent_message_chunk", content={"type": "text", "text": "完成"})
+            response(message["id"], stopReason="end_turn")
+            continue
+        if prompt == "turn-error":
+            update("agent_message_chunk", content={"type": "text", "text": "部分输出"})
+            emit(id=message["id"], error={"code": -32000, "message": "fixture failure", "data": {"retryable": False}})
             continue
         emit(id="permission", method="session/request_permission", params={
             "sessionId": "fixture", "options": [

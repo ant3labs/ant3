@@ -129,13 +129,38 @@ async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
     let count: i64 = store
         .transaction(|tx| {
             Ok(tx.query_row(
-                "SELECT count(*) FROM events WHERE subject=? AND kind='execution.acp_progress'",
+                "SELECT count(*) FROM events WHERE subject=? AND kind='execution.text_delta'",
                 [&context.event_id],
                 |row| row.get(0),
             )?)
         })
         .unwrap();
-    assert_eq!(count, 3);
+    assert_eq!(count, 6);
+}
+
+#[tokio::test]
+async fn acp_records_streaming_details_final_only_results_and_partial_errors() {
+    let workspace = Workspace::new();
+    let store = Store::memory().unwrap();
+    let tool = executors().tool(store.clone(), workspace.0.join("fixture"), None).unwrap();
+    let context = context();
+    for (prompt, expected) in [("details", "已经完成"), ("final-only", "非流式结果")] {
+        let result = tool.execute(&context, json!({"executor":"first","prompt":prompt}), CancellationToken::new()).await.unwrap();
+        assert_eq!(result.content["output"], expected);
+    }
+    let error = tool.execute(&context, json!({"executor":"first","prompt":"turn-error"}), CancellationToken::new()).await.err().unwrap();
+    assert_eq!(error.code, "acp_outcome_unknown");
+    let events = store.events(0).unwrap();
+    let emitted = |kind: &str, check: &dyn Fn(&Value) -> bool| {
+        events.iter().any(|event| event["kind"] == kind && check(&event["data"]))
+    };
+    assert!(emitted("execution.text_delta", &|data| data["text"] == "完成" && data["offset"] == 6));
+    assert!(emitted("execution.text_end", &|data| data["text"] == "思考" && data["stream"] == "thought"));
+    assert!(emitted("execution.acp_update", &|data| data["update"]["entries"][0]["content"] == "检查输出"));
+    assert!(emitted("execution.acp_update", &|data| data["update"]["rawOutput"]["ok"] == true));
+    assert!(emitted("execution.acp_result", &|data| data["result"]["usage"]["outputTokens"] == 4));
+    assert!(emitted("execution.acp_error", &|data| data["error"]["message"] == "fixture failure"));
+    assert!(emitted("execution.text_end", &|data| data["text"] == "部分输出" && data["error"] == "acp_remote_error"));
 }
 
 #[tokio::test]

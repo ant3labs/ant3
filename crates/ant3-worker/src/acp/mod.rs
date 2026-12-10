@@ -1,4 +1,5 @@
 //! Run-scoped system plugin for operator-registered ACP executors.
+mod timeline;
 mod transport;
 
 use crate::Mutex;
@@ -279,6 +280,8 @@ impl Tool for AcpTool {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
+        let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
+            .map_err(Error::new)?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
             if !sessions
                 .get(&handle)
@@ -340,43 +343,22 @@ impl Tool for AcpTool {
             );
             let session = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+                _ = cancel.cancelled() => Err("cancelled"),
                 result = tokio::time::timeout(Duration::from_secs(30), setup) => {
-                    result.map_err(|_| Error::new("acp_setup_timeout"))?.map_err(Error::new)?
+                    result.unwrap_or(Err("acp_setup_timeout"))
                 }
             };
+            let session = session.map_err(|error| {
+                let _ = timeline.failure(error);
+                Error::new(error)
+            })?;
             (uuid::Uuid::new_v4().to_string(), session)
         };
 
-        let mut progress_at = None;
-        let progress = |update: &Value| {
-            let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-            if !matches!(
-                kind,
-                "agent_message_chunk" | "plan" | "tool_call" | "tool_call_update"
-            ) {
-                return Ok(());
-            }
-            let now = std::time::Instant::now();
-            if progress_at
-                .is_some_and(|previous| now.duration_since(previous) < Duration::from_millis(250))
-            {
-                return Ok(());
-            }
-            progress_at = Some(now);
-            self.store
-                .record(
-                    "execution.acp_progress",
-                    &context.event_id,
-                    json!({
-                        "executor":input.executor, "session_id":handle, "update":kind
-                    }),
-                )
-                .map_err(|_| "acp_progress_storage_error")
-        };
         let turn = session
-            .turn(&input.prompt, cancel, TURN_TIMEOUT, progress)
+            .turn(&input.prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
             .await;
+        timeline.finish(&turn).map_err(Error::new)?;
         match turn {
             Ok(reply) => {
                 sessions.insert(handle.clone(), (input.executor.clone(), session));

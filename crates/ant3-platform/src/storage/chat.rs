@@ -186,6 +186,8 @@ impl Store {
                     'execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished',
                     'execution.model_progress',
                     'execution.text_delta','execution.text_snapshot','execution.text_end',
+                    'execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification',
+                    'execution.acp_result','execution.acp_error','execution.acp_failed',
                     'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
                     'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
@@ -195,6 +197,8 @@ impl Store {
                     'execution.tool_completed','execution.model_started','execution.model_progress',
                     'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
+                    'execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification',
+                    'execution.acp_result','execution.acp_error','execution.acp_failed',
                     'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
             ), ranked AS (
                 SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
@@ -212,6 +216,7 @@ impl Store {
                 "execution.text_delta" | "execution.text_snapshot" | "execution.text_end"
                 | "execution.command_started" | "execution.command_completed"
                 | "execution.plan_updated" | "execution.files_changed" => body,
+                kind if kind.starts_with("execution.acp_") => acp_activity(kind, body),
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
                 "execution.tool_started" => json!({"id":body["data"]["id"],"name":body["data"]["name"]}),
                 "execution.tool_progress" => json!({
@@ -264,6 +269,70 @@ impl Store {
         };
         Ok(json!({"events":events,"cursor":cursor,"has_more":has_more}))
     }
+}
+
+fn acp_activity(kind: &str, mut body: Value) -> Value {
+    let executor = body["executor"].as_str().unwrap_or("外部智能体");
+    let (summary, detail) = match kind {
+        "execution.acp_started" => (format!("正在运行 {executor}"), Value::Null),
+        "execution.acp_update" => {
+            let update = &body["update"];
+            let update_kind = update["sessionUpdate"].as_str().unwrap_or("收到更新");
+            let label = match update_kind {
+                "plan" => "执行计划",
+                "tool_call" | "tool_call_update" => update["title"].as_str().unwrap_or("工具执行"),
+                "agent_message_chunk" => "回复内容",
+                "agent_thought_chunk" => "思考内容",
+                "user_message_chunk" => "输入回显",
+                _ => update_kind,
+            };
+            let mut summary = format!("{executor} · {label}");
+            if let Some(status) = update["status"].as_str() {
+                let status = match status {
+                    "pending" => "等待执行",
+                    "in_progress" => "执行中",
+                    "completed" => "已完成",
+                    "failed" => "失败",
+                    status => status,
+                };
+                summary.push_str(&format!(" · {status}"));
+            }
+            (summary, update.clone())
+        }
+        "execution.acp_request" | "execution.acp_notification" => {
+            let method = match body["method"].as_str() {
+                Some("session/request_permission") => "请求权限",
+                Some(method) => method,
+                None => "收到更新",
+            };
+            (format!("{executor} · {method}"), body["params"].clone())
+        }
+        "execution.acp_result" => {
+            let mut result = body["result"].clone();
+            if let Some(fields) = result.as_object_mut() {
+                for field in ["output", "text", "content", "message"] {
+                    if fields.get(field).is_some_and(|value| value.is_string()) {
+                        fields.remove(field);
+                    }
+                }
+            }
+            (format!("{executor} · 执行回执"), result)
+        }
+        "execution.acp_error" => {
+            let message = body["error"]["message"].as_str().unwrap_or("返回错误");
+            (format!("{executor} · {message}"), body["error"].clone())
+        }
+        "execution.acp_failed" => {
+            let error = body["error"].as_str().unwrap_or("执行未完成");
+            (format!("{executor} · {error}"), Value::Null)
+        }
+        _ => return body,
+    };
+    body["summary"] = json!(summary);
+    if !detail.is_null() && detail.as_object().is_none_or(|fields| !fields.is_empty()) {
+        body["detail_text"] = json!(serde_json::to_string_pretty(&detail).unwrap_or_default());
+    }
+    body
 }
 
 #[cfg(test)]

@@ -38,6 +38,36 @@ pub(super) enum TurnError {
     Cancelled,
 }
 
+pub(super) enum TurnEvent<'a> {
+    Update(&'a Value),
+    Notification { method: &'a str, params: &'a Value },
+    Request { method: &'a str, params: &'a Value },
+    Result(&'a Value),
+    Error(&'a Value),
+}
+
+fn final_text(result: &Value) -> Option<String> {
+    for field in ["output", "text", "content", "message"] {
+        let value = &result[field];
+        if let Some(text) = value.as_str().or_else(|| value["text"].as_str())
+            && !text.is_empty()
+        {
+            return Some(text.into());
+        }
+        if let Some(blocks) = value.as_array().or_else(|| value["content"].as_array()) {
+            let text: String = blocks
+                .iter()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
 fn enabled_model<'a>(
     preferred: Option<&'a str>,
     default: Option<&'a str>,
@@ -235,7 +265,7 @@ impl Session {
         prompt: &str,
         cancel: CancellationToken,
         timeout: Duration,
-        mut progress: impl FnMut(&Value) -> ProtocolResult<()>,
+        mut progress: impl FnMut(TurnEvent<'_>) -> ProtocolResult<()>,
     ) -> Result<Reply, TurnError> {
         if cancel.is_cancelled() {
             return Err(TurnError::BeforePrompt("cancelled"));
@@ -265,8 +295,9 @@ impl Session {
             truncated: false,
             reason: String::new(),
         };
-        let mut collect = |update: &Value| {
+        let mut collect = |event: TurnEvent<'_>| {
             if !reply.truncated
+                && let TurnEvent::Update(update) = event
                 && update["sessionUpdate"] == "agent_message_chunk"
                 && update["content"]["type"] == "text"
                 && let Some(text) = update["content"]["text"].as_str()
@@ -276,7 +307,7 @@ impl Session {
                 reply.text.push_str(&text[..end]);
                 reply.truncated |= end < text.len();
             }
-            progress(update)
+            progress(event)
         };
         let finished = tokio::select! {
             biased;
@@ -318,6 +349,11 @@ impl Session {
         if reply.reason == "cancelled" {
             return Err(TurnError::Cancelled);
         }
+        if let Some(text) = final_text(&receipt) {
+            let end = text.floor_char_boundary(MAX_OUTPUT.min(text.len()));
+            reply.text = text[..end].into();
+            reply.truncated = end < text.len();
+        }
         Ok(reply)
     }
 
@@ -347,7 +383,7 @@ impl Session {
         &mut self,
         id: u64,
         cancelling: bool,
-        mut update: impl FnMut(&Value) -> ProtocolResult<()>,
+        mut event: impl FnMut(TurnEvent<'_>) -> ProtocolResult<()>,
     ) -> ProtocolResult<Value> {
         loop {
             let n = (&mut self.output)
@@ -370,10 +406,17 @@ impl Session {
             if let Some(method) = message["method"].as_str() {
                 let params = &message["params"];
                 if let Some(request_id) = message.get("id") {
+                    if params["sessionId"] == self.id.as_str() {
+                        event(TurnEvent::Request { method, params })?;
+                    }
                     self.respond_to_client_request(request_id, method, params, cancelling)
                         .await?;
                 } else if method == "session/update" && params["sessionId"] == self.id.as_str() {
-                    update(&params["update"])?;
+                    event(TurnEvent::Update(&params["update"]))?;
+                } else if method != "session/update"
+                    && (params["sessionId"].is_null() || params["sessionId"] == self.id.as_str())
+                {
+                    event(TurnEvent::Notification { method, params })?;
                 }
                 continue;
             }
@@ -382,9 +425,11 @@ impl Session {
             {
                 return Err("acp_protocol_error");
             }
-            if message.get("error").is_some() {
+            if let Some(error) = message.get("error") {
+                event(TurnEvent::Error(error))?;
                 return Err("acp_remote_error");
             }
+            event(TurnEvent::Result(&message["result"]))?;
             return Ok(message["result"].clone());
         }
     }
