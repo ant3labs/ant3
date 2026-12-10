@@ -1,19 +1,31 @@
-# Security policy
+# Security Policy
 
-Ant³ is pre-1.0. Security fixes target the current `main` branch; older revisions do not have a separate maintenance commitment.
+## Report a vulnerability
 
-## Report a vulnerability privately
+Submit suspected vulnerabilities through GitHub’s private reporting form. This includes unauthorized access to tasks or workspaces, exposure of credentials or private data, and recovery errors that can corrupt state or repeat an external action. Reports in English or Chinese are welcome. [Report a vulnerability privately](https://github.com/ant3labs/ant3/security/advisories/new)
 
-Use [GitHub private vulnerability reporting](https://github.com/ant3labs/ant3/security/advisories/new) for suspected authorization bypasses, checkpoint corruption, credential exposure, or unsafe recovery behavior. Do not include an unpatched exploit or private trace in a public issue.
+### What to include
 
-Include the affected revision, a minimal reproduction, impact, and any proposed mitigation. Use synthetic data and redact tokens, credentials, conversation content, and provider continuations. Maintainers will assess the report and coordinate a fix through the private advisory; no response-time SLA is promised.
+- The affected Git commit or build, operating system, and relevant adapters or configuration.
+- The shortest reproduction using synthetic data, with expected and observed behavior.
+- The potential impact and any known workaround.
+
+Replace tokens, credentials, private conversations, and sensitive trace or provider data with placeholders.
+
+### Triage and disclosure
+
+Keep vulnerability details in the private report while maintainers investigate. Maintainers use that thread to assess impact, coordinate a fix and discuss disclosure timing with the reporter. Response times depend on maintainer availability. For ordinary defects, use the public bug report form. [File a bug report](https://github.com/ant3labs/ant3/issues/new?template=bug_report.yml)
+
+## Supported revisions
+
+Ant³ is pre-1.0. Security fixes target the current `main` branch. Older revisions have no separate maintenance commitment.
 
 ## Integration boundaries
 
-- Models and their tool arguments are untrusted input. Tools must validate arguments and enforce resource-level authority before effects.
-- Registered tools and plugins are trusted in-process Rust code. The runtime does not sandbox them.
-- Hosts own identities, credentials, storage access, outbound recipients, and exclusive session ownership during recovery.
-- Tool-side idempotency or transactions are required for reliable external writes. Unknown outcomes must not be blindly retried.
-- Trace events can contain model requests, tool arguments, and results. Hosts control redaction, access, retention, and rendering of those payloads.
+- Treat model output and tool arguments as untrusted. Tools must validate arguments and check permissions on the target resource before acting.
+- Registered Rust tools run inside the host process. Local process plugins run with the daemon user’s OS permissions. Both require trusted code. [Process plugin execution](docs/process-plugins.zh-CN.md)
+- Hosts manage identities, credentials, storage access, and outbound recipients. Before recovering an interrupted session, the host must establish exclusive ownership and verify that the previous run has stopped.
+- Tools need idempotency or transactions to make external writes safe to retry. Recovery preserves known receipts and leaves uncertain writes for the host to reconcile.
+- Trace events can contain model requests, tool arguments, and results. Hosts control redaction, access, retention, and safe rendering of those payloads.
 
-Read the [runtime contracts](docs/runtime.md) for recovery, delivery, and policy semantics. For ordinary defects without security impact, use the public bug-report template.
+See the runtime contracts for recovery, delivery, and policy semantics. [Runtime contracts](docs/runtime.md)
