@@ -652,3 +652,84 @@ async fn board_review_via_cli_and_http_preserves_feedback_and_rejects_unauthenti
     assert_eq!(unauthorized.status(), 401);
     assert_eq!(f.store.board_task(task_id).unwrap()["state"], "pending");
 }
+
+#[tokio::test]
+async fn worker_cli_joins_and_answers_a_portable_child() {
+    use ant3_link::{AccessStore, Gateway, Routes};
+    use ant3_platform::board::{PublishInput, SplitInput};
+    use axum::{Json, Router, routing::post};
+    use std::{io::Write, process::{Command as Process, Stdio}, time::Duration};
+
+    let fixture = Fixture::new().await;
+    let gateway = Gateway::start(
+        &["127.0.0.1:0".parse().unwrap()],
+        fixture.port, "a".repeat(64), AccessStore::open(&fixture.root).unwrap(),
+        &tokio::runtime::Handle::current(),
+    ).unwrap();
+    let access = AccessStore::open(&fixture.root).unwrap();
+    let routes = Routes::new([format!("http://{}", gateway.addresses()[0])]).unwrap();
+    let invitation = access.create_worker_invite(&routes, "CLI test", 60).unwrap();
+
+    let model = Router::new().route("/v1/chat/completions", post(|Json(body): Json<Value>| async move {
+        assert!(body["messages"].to_string().contains("Portable child"));
+        Json(json!({"choices":[{"message":{"content":"Answer from the execution device"},"finish_reason":"stop"}]}))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_server = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+
+    let store = &fixture.store;
+    let task = |title: &str| PublishInput {
+        title: title.into(), instructions: "Read the supplied prompt".into(),
+        acceptance: "Return evidence".into(), verification: None, energy_budget: None,
+    };
+    let root = store.publish_board_task(&task("Owner board"), "root").unwrap();
+    let root = root["id"].as_str().unwrap();
+    store.provision_board_task(root, "worker", "1", "test").unwrap();
+    let run = store.claim().unwrap().unwrap();
+    let run_id = run["id"].as_str().unwrap();
+    store.claim_board_task(run_id, root).unwrap();
+    let split = store.split_board_task_with_portability(
+        run_id, &SplitInput { tasks: vec![task("Portable child")] }, "split", &[0],
+    ).unwrap();
+    store.finish(run_id, run["instance_id"].as_str().unwrap(), "completed", json!({})).unwrap();
+    store.reconcile_board().unwrap();
+    let child = split["task_ids"][0].as_str().unwrap();
+    store.provision_board_task(child, "worker", "1", "test").unwrap();
+
+    let data = fixture.root.join("execution-device");
+    let executable = env!("CARGO_BIN_EXE_ant3");
+    let join_data = data.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut process = Process::new(executable)
+            .args(["worker", "join", "--data-dir"])
+            .arg(join_data).stdin(Stdio::piped()).spawn().unwrap();
+        writeln!(process.stdin.take().unwrap(), "{}", invitation.url).unwrap();
+        assert!(process.wait().unwrap().success());
+    }).await.unwrap();
+
+    let mut worker = Process::new(executable)
+        .args(["worker", "run", "--data-dir"]).arg(data)
+        .env("ANT3_OPENAI_COMPATIBLE_MODEL", "test-worker")
+        .env("ANT3_OPENAI_COMPATIBLE_BASE_URL", model_url)
+        .env("ANT3_OPENAI_COMPATIBLE_API_KEY", "mock")
+        .env_remove("ANT3_OPENAI_RESPONSES_MODEL")
+        .env_remove("ANT3_ANTHROPIC_MODEL")
+        .spawn().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            store.reconcile_board().unwrap();
+            let task = store.board_task(child).unwrap();
+            if task["state"] == "completed" {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }).await;
+    let _ = worker.kill();
+    let _ = worker.wait();
+    model_server.abort();
+    let task = result.unwrap();
+    assert_eq!(task["root_id"], root);
+    assert_eq!(task["result"]["output"], "Answer from the execution device");
+}

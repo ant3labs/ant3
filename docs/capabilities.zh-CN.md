@@ -27,7 +27,7 @@
 | 实例生命周期与 TTL | 部分实现 | 原生测试 | 支持暂停、恢复、终止、排空和 TTL，Agent 池支持 finite/maintain 扩缩容。没有空闲策略、stop/start、配置升级或单实例 Operation。 |
 | Agent 池与异步 Operation | 部分实现 | 原生测试 | Agent 池提供异步创建/扩缩容/终止、持久槽位与代际、容量预留和重启协调；没有排空期限、Operation 单独取消或远程执行配置。 |
 | 受限子任务拆分 | 已实现 | 原生测试 | Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。 |
-| 持久队列与取消 | 已实现 | 原生测试 | 持久 Run 队列提供 8 个本地并发槽、单实例串行、幂等提交与协作取消。 |
+| 持久队列与取消 | 已实现 | 原生测试 | 持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。 |
 | SQLite 与恢复 | 部分实现 | 原生测试 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
 | 三类模型协议 | 部分实现 | 原生测试 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。 |
 | 内置工具与提示词包 | 已实现 | 原生测试 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
@@ -66,7 +66,7 @@
 | 实例生命周期与 TTL | `crates/ant3-platform/src/control/lifecycle.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-domain/src/agents/` |
 | Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs`<br>`crates/ant3-server/tests/fleets.rs` | `crates/ant3-domain/src/operations/`<br>`crates/ant3-platform/src/control/` |
 | 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-server/tests/board.rs` | `crates/ant3-platform/src/scheduling/board/` |
-| 持久队列与取消 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
+| 持久队列与取消 | `crates/ant3-platform/src/scheduling/leases.rs`<br>`crates/ant3-server/src/api/worker.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
 | SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs`<br>`crates/ant3-storage/tests/database.rs` | `crates/ant3-storage/src/` |
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
@@ -250,10 +250,12 @@ crates/
 │   │   │   ├── handlers.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── routes.rs
-│   │   │   └── status.rs
+│   │   │   ├── status.rs
+│   │   │   └── worker.rs
 │   │   ├── bootstrap.rs
 │   │   ├── desktop_acp.rs
-│   │   └── lib.rs
+│   │   ├── lib.rs
+│   │   └── remote_worker.rs
 │   ├── tests/
 │   │   ├── fixtures/
 │   │   │   └── process-plugin.py

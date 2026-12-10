@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"portable":{"type":"boolean","description":"Allow an attached execution device to answer this self-contained text-only leaf. Leave false for files, attachments, commands, tools, external agents, or follow-up questions."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "platform.board.read",
@@ -19,7 +19,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         2 => (
             "platform.board.split",
-            "Split your claimed task into independent subtasks described only by title, instructions and acceptance. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
+            "Split your claimed task into independent subtasks with title, instructions and acceptance. Mark self-contained text-only leaf tasks portable so the scheduler can send them to an available execution device. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
             json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
         ),
         4 => (
@@ -74,8 +74,15 @@ struct Claim {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Split {
-    tasks: Vec<super::PublishInput>,
+    tasks: Vec<SplitTask>,
     command_key: String,
+}
+#[derive(Deserialize)]
+struct SplitTask {
+    #[serde(default)]
+    portable: bool,
+    #[serde(flatten)]
+    publication: super::PublishInput,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,10 +165,14 @@ impl Tool for BoardTool {
             2 => {
                 let input: Split =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                self.store.split_board_task(
+                let portable = input.tasks.iter().enumerate()
+                    .filter_map(|(index, task)| task.portable.then_some(index))
+                    .collect::<Vec<_>>();
+                self.store.split_board_task_with_portability(
                     &self.run,
-                    &SplitInput { tasks: input.tasks },
+                    &SplitInput { tasks: input.tasks.into_iter().map(|task| task.publication).collect() },
                     &input.command_key,
+                    &portable,
                 )
             }
             4 => {

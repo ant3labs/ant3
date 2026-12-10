@@ -65,7 +65,7 @@ impl Store {
     }
     #[cfg(feature = "test-support")]
     pub fn claim(&self) -> PResult<Option<Value>> {
-        self.board_transaction(|tx| Ok(claim_run(tx, now())?.map(|(_, payload)| payload)))
+        self.board_transaction(|tx| Ok(claim_run(tx, now(), false)?.map(|(_, payload)| payload)))
     }
     pub fn run_delivery_id(run: &str, resume_count: u32) -> String {
         if resume_count == 0 {
@@ -217,16 +217,26 @@ impl Store {
         Ok(serde_json::from_str(&body)?)
     }
 }
-pub(super) fn claim_run(tx: &Transaction<'_>, at: i64) -> PResult<Option<(String, Value)>> {
+pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<Option<(String, Value)>> {
     crate::lifecycle::reconcile(tx)?;
     let row = tx.query_row(
         "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
                 coalesce(json_extract(r.report,'$.operator_paused'),0)
          FROM runs r JOIN instances i ON i.id=r.instance_id
          LEFT JOIN run_waits w ON w.run_id=r.id
-         WHERE r.state='queued' OR (r.state='waiting' AND w.wake_at<=? AND r.cancel_requested=0)
+         LEFT JOIN board_members m ON m.run_id=r.id
+         LEFT JOIN board_tasks t ON t.id=m.task_id
+         LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
+              AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
+              AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL
+              AND NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
+              AND NOT EXISTS(SELECT 1 FROM board_task_attachments a WHERE a.task_id=t.root_id)
+              AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
+         WHERE (r.state='queued' OR (r.state='waiting' AND w.wake_at<=?1 AND r.cancel_requested=0))
+           AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
+             OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1) END
          ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
-        [at],
+        params![at, remote],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
             row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
     ).optional()?;

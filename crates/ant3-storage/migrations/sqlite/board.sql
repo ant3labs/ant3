@@ -16,6 +16,17 @@ CREATE TABLE IF NOT EXISTS board_tasks(
 );
 CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
 CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
+CREATE TABLE IF NOT EXISTS board_portable_tasks(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS remote_run_dispatches(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+ generation INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_worker_polls(
+ worker_id TEXT PRIMARY KEY,
+ available_until INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS board_title_jobs(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
  initial_title TEXT NOT NULL

@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RunLease {
     pub run_id: String,
     worker_id: String,
@@ -27,6 +27,23 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
+        self.claim_execution(worker_id, duration, false)
+    }
+
+    pub fn claim_remote_run(
+        &self,
+        worker_id: &str,
+        duration: Duration,
+    ) -> PResult<Option<ClaimedRun>> {
+        self.claim_execution(worker_id, duration, true)
+    }
+
+    fn claim_execution(
+        &self,
+        worker_id: &str,
+        duration: Duration,
+        remote: bool,
+    ) -> PResult<Option<ClaimedRun>> {
         if !valid_name(worker_id) {
             return Err(fault(400, "invalid_run_worker"));
         }
@@ -34,9 +51,30 @@ impl Store {
             let at = now();
             let expires_at = deadline(at, duration)?;
             recover_leases(tx, at, false)?;
-            let Some((run_id, payload)) = claim_run(tx, at)? else {
+            if remote {
+                let busy: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM run_leases l JOIN runs r ON r.id=l.run_id
+                     WHERE l.worker_id=? AND l.expires_at>? AND r.state='running')",
+                    params![worker_id, at], |row| row.get(0),
+                )?;
+                if busy {
+                    return Ok(None);
+                }
+                tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
+            }
+            let Some((run_id, payload)) = claim_run(tx, at, remote)? else {
+                if remote {
+                    tx.execute(
+                        "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)
+                         ON CONFLICT(worker_id) DO UPDATE SET available_until=excluded.available_until",
+                        params![worker_id, at + 4_000],
+                    )?;
+                }
                 return Ok(None);
             };
+            if remote {
+                tx.execute("DELETE FROM remote_worker_polls WHERE worker_id=?", [worker_id])?;
+            }
             let token = uuid::Uuid::new_v4().simple().to_string();
             let generation = tx.query_row(
                 "INSERT INTO run_leases(run_id,worker_id,generation,token,expires_at)
@@ -65,23 +103,25 @@ impl Store {
     }
 
     pub fn begin_run_dispatch(&self, lease: &RunLease) -> PResult<()> {
+        self.board_transaction(|tx| dispatch(tx, lease))
+    }
+
+    pub fn begin_remote_dispatch(&self, lease: &RunLease) -> PResult<()> {
         self.board_transaction(|tx| {
             let (_, dispatched) = lease_owner(tx, lease, now())?;
             if dispatched {
-                return Err(fault(409, "run_already_dispatched"));
+                return Ok(());
             }
-            let stopping: bool = tx.query_row(
-                "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses WHERE run_id=runs.id)
-                 FROM runs WHERE id=?",
-                [&lease.run_id],
-                |row| row.get(0),
-            )?;
-            if stopping {
-                return Err(fault(409, "run_dispatch_cancelled"));
-            }
+            let task: String = tx.query_row(
+                "SELECT m.task_id FROM board_members m JOIN board_portable_tasks p ON p.task_id=m.task_id
+                 WHERE m.run_id=?",
+                [&lease.run_id], |row| row.get(0),
+            ).optional()?.ok_or_else(|| fault(403, "run_not_portable"))?;
+            dispatch(tx, lease)?;
+            crate::board::claim_task(tx, &lease.run_id, &task)?;
             tx.execute(
-                "UPDATE run_leases SET dispatched=1 WHERE run_id=?",
-                [&lease.run_id],
+                "INSERT INTO remote_run_dispatches(run_id,generation) VALUES(?,?)",
+                params![lease.run_id, lease.generation],
             )?;
             Ok(())
         })
@@ -114,9 +154,89 @@ impl Store {
         })
     }
 
+    pub fn finish_remote_dispatch(
+        &self,
+        lease: &RunLease,
+        state: &str,
+        report: Value,
+    ) -> PResult<()> {
+        if !matches!(state, "completed" | "cancelled" | "failed") {
+            return Err(fault(400, "invalid_run_outcome"));
+        }
+        self.board_transaction(|tx| {
+            let key = format!("{}:{}", lease.run_id, lease.generation);
+            let fingerprint = json!({"state":state,"report":report}).to_string();
+            let saved = tx.query_row(
+                "SELECT c.fingerprint FROM commands c JOIN run_leases l ON l.run_id=c.run_id
+                 WHERE c.scope='remote.settle' AND c.key=? AND l.worker_id=?
+                   AND l.generation=? AND l.token=?",
+                params![key, lease.worker_id, lease.generation, lease.token],
+                |row| row.get::<_, String>(0),
+            ).optional()?;
+            if let Some(saved) = saved {
+                return if saved == fingerprint { Ok(()) } else { Err(fault(409, "idempotency_conflict")) };
+            }
+            let (agent, dispatched) = lease_owner(tx, lease, now())?;
+            if !dispatched && state != "cancelled" {
+                return Err(fault(409, "run_dispatch_required"));
+            }
+            if state == "failed" && !dispatch_stopping(tx, &lease.run_id)? {
+                requeue(tx, &lease.run_id)?;
+            } else {
+                let (state, report) = if state == "failed" {
+                    ("cancelled", json!({"error":{"code":"cancelled"}}))
+                } else {
+                    (state, report)
+                };
+                finish_run(tx, &lease.run_id, &agent, state, report)?;
+            }
+            release(tx, &lease.run_id)?;
+            tx.execute(
+                "INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('remote.settle',?,?,'{}',?)",
+                params![key, fingerprint, lease.run_id],
+            )?;
+            crate::lifecycle::reconcile(tx)
+        })
+    }
+
     pub fn recover_expired_run_leases(&self) -> PResult<()> {
         self.board_transaction(|tx| recover_leases(tx, now(), false))
     }
+}
+
+impl RunLease {
+    pub fn belongs_to(&self, worker_id: &str) -> bool {
+        self.worker_id == worker_id
+    }
+}
+
+fn dispatch(tx: &Transaction<'_>, lease: &RunLease) -> PResult<()> {
+    let (_, dispatched) = lease_owner(tx, lease, now())?;
+    if dispatched {
+        return Err(fault(409, "run_already_dispatched"));
+    }
+    if dispatch_stopping(tx, &lease.run_id)? {
+        return Err(fault(409, "run_dispatch_cancelled"));
+    }
+    tx.execute(
+        "UPDATE run_leases SET dispatched=1 WHERE run_id=?",
+        [&lease.run_id],
+    )?;
+    Ok(())
+}
+
+fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses WHERE run_id=runs.id)
+         FROM runs WHERE id=?",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+fn requeue(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE runs SET state='queued' WHERE id=?", [run])?;
+    Ok(())
 }
 
 fn deadline(at: i64, duration: Duration) -> PResult<i64> {
@@ -161,8 +281,8 @@ fn release(tx: &Transaction<'_>, run_id: &str) -> PResult<()> {
     Ok(())
 }
 
-/// On local daemon restart, undispatched claims can be released immediately.
-/// The existing session recovery still resolves dispatched Runs and their receipts.
+/// On coordinator restart, release claims with no dispatch and recover
+/// remote text Runs. The existing session recovery resolves local dispatches.
 pub(super) fn recover_unstarted_leases(tx: &Transaction<'_>) -> PResult<()> {
     recover_leases(tx, i64::MAX, true)
 }
@@ -170,9 +290,12 @@ pub(super) fn recover_unstarted_leases(tx: &Transaction<'_>) -> PResult<()> {
 fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResult<()> {
     let rows = {
         let mut statement = tx.prepare(
-            "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched
+            "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched,d.run_id IS NOT NULL,
+                     EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
              FROM run_leases l JOIN runs r ON r.id=l.run_id
-             WHERE l.expires_at<=? AND r.state='running' AND (NOT ? OR l.dispatched=0)
+             LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation
+             WHERE l.expires_at<=? AND r.state='running'
+               AND (NOT ? OR l.dispatched=0 OR d.run_id IS NOT NULL)
              ORDER BY l.expires_at,l.run_id",
         )?;
         statement
@@ -182,12 +305,14 @@ fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResul
                     row.get::<_, String>(1)?,
                     row.get::<_, bool>(2)?,
                     row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, bool>(5)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
     };
-    for (run, agent, cancelled, dispatched) in rows {
-        if dispatched {
+    for (run, agent, cancelled, dispatched, remote, paused) in rows {
+        if dispatched && !remote {
             finish_run(
                 tx,
                 &run,
@@ -195,7 +320,7 @@ fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResul
                 "interrupted",
                 json!({"error":{"code":"interrupted_outcome_unknown"}}),
             )?;
-        } else if cancelled {
+        } else if cancelled || (remote && paused) {
             finish_run(
                 tx,
                 &run,
@@ -204,14 +329,14 @@ fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResul
                 json!({"error":{"code":"cancelled"}}),
             )?;
         } else {
-            tx.execute("UPDATE runs SET state='queued' WHERE id=?", [&run])?;
+            requeue(tx, &run)?;
         }
         release(tx, &run)?;
         event(
             tx,
             "run.lease_released",
             &run,
-            json!({"dispatched":dispatched}),
+            json!({"dispatched":dispatched,"remote":remote}),
         )?;
     }
     Ok(())

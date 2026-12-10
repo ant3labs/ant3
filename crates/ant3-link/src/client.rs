@@ -292,6 +292,26 @@ impl Connector {
         checked.is_ok()
     }
 
+    pub async fn worker_request(
+        &self, token: &str, operation: &impl serde::Serialize,
+    ) -> Result<reqwest::Response> {
+        let endpoint = self.endpoint().await?;
+        let mut request = self.http.post(format!("{endpoint}{PREFIX}{}", crate::WORKER_PATH))
+            .timeout(Duration::from_secs(8))
+            .bearer_auth(token)
+            .json(operation);
+        if let Some(host) = &self.host_id {
+            request = request.header("x-ant3-host", host);
+        }
+        match request.send().await {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                self.invalidate(&endpoint).await;
+                Err(error.into())
+            }
+        }
+    }
+
     pub async fn pair(invitation: &Invitation, name: String) -> Result<(PairResponse, String)> {
         let connector = Self::new(invitation.routes.clone(), invitation.host_id.clone())?;
         let endpoint = connector.endpoint().await?;

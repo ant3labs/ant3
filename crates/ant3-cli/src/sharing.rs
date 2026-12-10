@@ -20,6 +20,8 @@ enum ShareCommand {
         label: String,
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u16).range(1..=60))]
         minutes: u16,
+        #[arg(long)]
+        worker: bool,
         #[arg(long, hide = true)]
         publish: bool,
         #[arg(long, hide = true)]
@@ -44,10 +46,16 @@ pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
             routes,
             label,
             minutes,
+            worker,
             ..
         } => {
             let routes = Routes::new(&routes)?;
-            let invitation = access.create_invite(&routes, &label, i64::from(minutes) * 60)?;
+            let lifetime = i64::from(minutes) * 60;
+            let invitation = if worker {
+                access.create_worker_invite(&routes, &label, lifetime)?
+            } else {
+                access.create_invite(&routes, &label, lifetime)?
+            };
             println!("{}", invitation.url);
         }
         ShareCommand::List => println!(

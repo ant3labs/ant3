@@ -1593,3 +1593,145 @@ call("settle", report=report)
     assert_eq!(store.board_task(id(&root)).unwrap()["review_state"], "pending");
     println!("Mac and Linux returned results to the same root task. Remote architecture {}", report["machine"]);
 }
+
+#[tokio::test]
+async fn paired_worker_executes_a_child_on_the_original_board() {
+    use ant3_link::{AccessStore, Connector, Gateway, PREFIX, Routes, WORKER_PATH};
+    use ant3_server::api::{App, router};
+    use reqwest::{Client, StatusCode};
+    use std::time::Duration;
+
+    let (store, _) = fixture();
+    let directory = std::env::temp_dir().join(format!("ant3-worker-pair-{}", uuid::Uuid::new_v4()));
+    let access = AccessStore::open(&directory).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = "a".repeat(64);
+    let app = router(App {
+        store: store.clone(),
+        token: token.clone(),
+        cancellations: Default::default(),
+        models: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let gateway = Gateway::start(
+        &["127.0.0.1:0".parse().unwrap()], port, token, access.clone(),
+        &tokio::runtime::Handle::current(),
+    ).unwrap();
+    let origin = format!("http://{}", gateway.addresses()[0]);
+    let routes = Routes::new([&origin]).unwrap();
+    let pair = |invite: ant3_link::PairingLink, name: &'static str| async move {
+        Connector::pair(&invite.url.parse().unwrap(), name.into()).await.unwrap().0.token
+    };
+    let phone = pair(access.create_invite(&routes, "Phone", 300).unwrap(), "Phone").await;
+    let linux = pair(access.create_worker_invite(&routes, "Linux", 300).unwrap(), "Linux").await;
+    let other = pair(access.create_worker_invite(&routes, "Other Worker", 300).unwrap(), "Other").await;
+    let http = Client::new();
+    let send = |credential: &str, operation: Value| {
+        http.post(format!("{origin}{PREFIX}{WORKER_PATH}"))
+            .bearer_auth(credential)
+            .header("x-ant3-worker-id", "untrusted")
+            .json(&operation).send()
+    };
+    let claim = || json!({"operation":"claim"});
+    assert_eq!(send(&phone, claim()).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        http.get(format!("{origin}{PREFIX}/api/v1/board")).bearer_auth(&linux).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN,
+    );
+
+    let root: Value = http.post(format!("{origin}{PREFIX}/api/v1/board/tasks"))
+        .bearer_auth(&phone).header("idempotency-key", "from-phone")
+        .json(&input("same colony")).send().await.unwrap().error_for_status().unwrap()
+        .json().await.unwrap();
+    let parent = provision(&store, &root);
+    store.claim_board_task(id(&parent), id(&root)).unwrap();
+    let split = store.split_board_task_with_portability(
+        id(&parent),
+        &SplitInput { tasks: vec![input("remote text"), input("local tools")] },
+        "divide",
+        &[0],
+    ).unwrap();
+    finish(&store, &parent, "completed");
+    let remote_task = split["task_ids"][0].as_str().unwrap();
+    let local_task = split["task_ids"][1].as_str().unwrap();
+    let initial: Value = send(&linux, claim()).await.unwrap().json().await.unwrap();
+    assert_eq!(initial, Value::Null);
+    for task in [remote_task, local_task] {
+        store.provision_board_task(task, "reader", "1", "test").unwrap();
+    }
+
+    let local = store.claim_run_lease("mac-worker", Duration::from_secs(30)).unwrap().unwrap();
+    store.begin_run_dispatch(&local.lease).unwrap();
+    store.claim_board_task(&local.lease.run_id, local_task).unwrap();
+    let assigned: Value = send(&linux, claim()).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let lease = &assigned["lease"];
+    assert!(assigned["task"].as_str().unwrap().contains("Inspect remote text"));
+    assert_eq!(send(&other, json!({"operation":"start","lease":lease})).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let start = json!({"operation":"start","lease":lease});
+    send(&linux, start.clone()).await.unwrap().error_for_status().unwrap();
+    send(&linux, start).await.unwrap().error_for_status().unwrap();
+    let heartbeat: Value = send(&linux, json!({"operation":"renew","lease":lease}))
+        .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(heartbeat, json!({"stop":false,"draining":false}));
+    send(&linux, json!({"operation":"progress","lease":lease,"message":"Remote checkpoint","key":"checkpoint"}))
+        .await.unwrap().error_for_status().unwrap();
+    assert_eq!(store.board_task(remote_task).unwrap()["progress"]["message"], "Remote checkpoint");
+    let settled = json!({"operation":"finish","lease":lease,"outcome":{"kind":"answer","text":"Remote contribution"}});
+    send(&linux, settled.clone()).await.unwrap().error_for_status().unwrap();
+    send(&linux, settled).await.unwrap().error_for_status().unwrap();
+    assert_eq!(
+        send(&linux, json!({"operation":"progress","lease":lease,"message":"Late","key":"late"})).await.unwrap().status(),
+        StatusCode::CONFLICT,
+    );
+    store.finish_run_lease(&local.lease, "completed", json!({"output":"Mac contribution"})).unwrap();
+    store.reconcile_board().unwrap();
+    for (task, output) in [(remote_task, "Remote contribution"), (local_task, "Mac contribution")] {
+        let task: Value = http.get(format!("{origin}{PREFIX}/api/v1/board/tasks/{task}"))
+            .bearer_auth(&phone).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(task["root_id"], root["id"]);
+        assert_eq!(task["result"]["output"], output);
+    }
+    assert_eq!(store.board_task(id(&root)).unwrap()["state"], "pending");
+    let linux_entry = access.access_entries().unwrap().into_iter()
+        .find(|entry| entry.name.as_deref() == Some("Linux")).unwrap();
+    access.revoke_access(&linux_entry.id, true).unwrap();
+    assert_eq!(send(&linux, claim()).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    drop(gateway);
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn expired_remote_text_run_returns_to_local_worker() {
+    use std::time::Duration;
+
+    let (store, root) = fixture();
+    let parent = provision(&store, &root);
+    store.claim_board_task(id(&parent), id(&root)).unwrap();
+    let split = store.split_board_task_with_portability(
+        id(&parent), &SplitInput { tasks: vec![input("portable")] }, "portable", &[0],
+    ).unwrap();
+    finish(&store, &parent, "completed");
+    let task = split["task_ids"][0].as_str().unwrap();
+    store.provision_board_task(task, "reader", "1", "portable").unwrap();
+    let duration = Duration::from_secs(30);
+    let remote = store.claim_remote_run("remote", duration).unwrap().unwrap();
+    store.begin_remote_dispatch(&remote.lease).unwrap();
+    store.transaction(|tx| {
+        tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?", [&remote.lease.run_id])?;
+        Ok(())
+    }).unwrap();
+    assert!(store.claim_remote_run("next-remote", duration).unwrap().is_none());
+    let local = store.claim_run_lease("local", duration).unwrap().unwrap();
+    assert_eq!(local.lease.run_id, remote.lease.run_id);
+    store.begin_run_dispatch(&local.lease).unwrap();
+    assert_eq!(
+        store.finish_remote_dispatch(&remote.lease, "completed", json!({"output":"stale"})).unwrap_err().1,
+        "run_lease_lost",
+    );
+    store.finish_run_lease(&local.lease, "completed", json!({"output":"local recovery"})).unwrap();
+    store.reconcile_board().unwrap();
+    assert_eq!(store.board_task(task).unwrap()["result"]["output"], "local recovery");
+}

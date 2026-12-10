@@ -74,6 +74,13 @@ enum Command {
     },
     /// Create invitations and manage paired devices.
     Share(sharing::ShareArgs),
+    /// Join a colony as a separate execution device.
+    Worker {
+        #[arg(long, global = true)]
+        data_dir: Option<PathBuf>,
+        #[command(subcommand)]
+        command: WorkerCommand,
+    },
     /// Check daemon health, or run the built-in Harness locally with --harness.
     Doctor {
         #[arg(long, default_value = "7333")]
@@ -85,6 +92,16 @@ enum Command {
         #[arg(long, requires = "harness", value_name = "DIR")]
         workspace: Option<PathBuf>,
     },
+}
+#[derive(Subcommand)]
+enum WorkerCommand {
+    /// Read a Worker invitation from stdin and save the pairing in ant3.db.
+    Join {
+        #[arg(long, default_value = "Worker")]
+        name: String,
+    },
+    /// Poll the joined colony and execute portable tasks with this device's model.
+    Run,
 }
 #[derive(Subcommand)]
 enum McpCommand {
@@ -159,6 +176,19 @@ async fn main() -> ant3_cli::client::ClientResult<()> {
         }
         Command::Install { bin_dir } => install::run(bin_dir.as_deref()).await?,
         Command::Share(args) => sharing::run(args)?,
+        Command::Worker { data_dir, command } => {
+            let data_dir = data_dir.or_else(|| std::env::home_dir().map(|home| home.join(".ant3")))
+                .ok_or("Cannot resolve the Worker data directory; pass --data-dir")?;
+            match command {
+                WorkerCommand::Join { name } => {
+                    let mut invitation = String::new();
+                    std::io::stdin().read_line(&mut invitation)?;
+                    ant3_server::remote_worker::join(&data_dir, invitation.trim(), name).await?;
+                    println!("Worker paired.");
+                }
+                WorkerCommand::Run => ant3_server::remote_worker::run(&data_dir).await?,
+            }
+        }
         Command::Up {
             port,
             data_dir,

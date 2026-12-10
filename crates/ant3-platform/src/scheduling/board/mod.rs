@@ -484,6 +484,28 @@ fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
     )?)
 }
 
+pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PResult<Value> {
+    let s=active_scope(tx,run)?;
+    if s["handoff"] == true {return Err(fault(403,"handoff_cannot_claim_task"));}
+    if let Some(claimed)=s["claimed_task_id"].as_str() {
+        if claimed==task_id {return task(tx,task_id);}
+        return Err(fault(409,"board_run_already_claimed"));
+    }
+    let t=task(tx,task_id)?;
+    if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
+    if t["preset_name"]!=s["preset_name"]||t["preset_version"]!=s["preset_version"] {return Err(fault(403,"board_preset_mismatch"));}
+    if t["state"]=="running"&&t["run_id"]==run&&t["route_state"]=="self-selected" {
+        tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
+        event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run,"self_selected":true}))?;
+        return task(tx,task_id).map(preview);
+    }
+    let changed=tx.execute("UPDATE board_tasks SET state='running',instance_id=?,run_id=? WHERE id=? AND state='pending' AND route_state='provisioned'",params![s["instance_id"].as_str().unwrap(),run,task_id])?;
+    if changed!=1 {return Err(fault(409,"board_task_already_claimed"));}
+    tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
+    event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run}))?;
+    task(tx,task_id).map(preview)
+}
+
 impl Store {
     pub fn publish_board_task(&self, input: &PublishInput, key: &str) -> PResult<Value> {
         self.publish_board_task_with_attachments(input, key, &[])
@@ -799,32 +821,25 @@ impl Store {
         })
     }
     pub fn claim_board_task(&self, run: &str, task_id: &str) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let s=active_scope(tx,run)?;
-            if s["handoff"] == true {return Err(fault(403,"handoff_cannot_claim_task"));}
-            if let Some(claimed)=s["claimed_task_id"].as_str() {
-                if claimed==task_id {return task(tx,task_id);}
-                return Err(fault(409,"board_run_already_claimed"));
-            }
-            let t=task(tx,task_id)?;
-            if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
-            if t["preset_name"]!=s["preset_name"]||t["preset_version"]!=s["preset_version"] {return Err(fault(403,"board_preset_mismatch"));}
-            if t["state"]=="running"&&t["run_id"]==run&&t["route_state"]=="self-selected" {
-                tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
-                event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run,"self_selected":true}))?;
-                return task(tx,task_id).map(preview);
-            }
-            let changed=tx.execute("UPDATE board_tasks SET state='running',instance_id=?,run_id=? WHERE id=? AND state='pending' AND route_state='provisioned'",params![s["instance_id"].as_str().unwrap(),run,task_id])?;
-            if changed!=1 {return Err(fault(409,"board_task_already_claimed"));}
-            tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
-            event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run}))?;
-            task(tx,task_id).map(preview)
-        })
+        self.board_transaction(|tx| claim_task(tx, run, task_id))
     }
     pub fn split_board_task(&self, run: &str, input: &SplitInput, key: &str) -> PResult<Value> {
+        self.split_board_task_with_portability(run, input, key, &[])
+    }
+
+    pub fn split_board_task_with_portability(
+        &self,
+        run: &str,
+        input: &SplitInput,
+        key: &str,
+        portable: &[usize],
+    ) -> PResult<Value> {
         key_valid(key)?;
         if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
             return Err(fault(400, "invalid_board_split"));
+        }
+        if portable.iter().any(|index| *index >= input.tasks.len()) {
+            return Err(fault(400, "invalid_portable_task_index"));
         }
         for task in &input.tasks {
             task.validate()?;
@@ -834,7 +849,12 @@ impl Store {
             if task(tx, s["root_id"].as_str().unwrap())?["collaboration"] == false {
                 return Err(fault(409, "split_requires_collaboration"));
             }
-            let fingerprint=serde_json::to_string(input)?;
+            let portable: std::collections::BTreeSet<_> = portable.iter().copied().collect();
+            let fingerprint = if portable.is_empty() {
+                serde_json::to_string(input)?
+            } else {
+                json!({"tasks":input.tasks,"portable":portable}).to_string()
+            };
             if let Some(value)=replay(tx,run,key,&fingerprint)? {return Ok(value);}
             let parent=s["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
             let t=task(tx,parent)?;
@@ -844,9 +864,12 @@ impl Store {
             let existing:bool=tx.query_row("SELECT (SELECT count(*) FROM board_tasks WHERE parent_id=?) > coalesce((SELECT review_split_count FROM runs WHERE review_task_id=? AND review_decision='changes_requested' ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)",params![parent,parent],|r|r.get(0))?;
             if existing {return Err(fault(409,"board_task_already_split"));}
             let mut children=vec![];
-            for input in &input.tasks {
+            for (index, input) in input.tasks.iter().enumerate() {
                 let child=id("task");
                 insert_task(tx,&child,s["root_id"].as_str().unwrap(),Some(parent),input,depth+1,Some(run))?;
+                if portable.contains(&index) {
+                    tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [&child])?;
+                }
                 children.push(child);
             }
             let response=json!({"parent_id":parent,"task_ids":children,"state":"staged","effective":"after_source_run_succeeds"});

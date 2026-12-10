@@ -36,6 +36,21 @@ Mac 客户端可打开 SSH 路径，并管理到远端回环共享端口的转�
 
 `ant3 share list` 列出未到期的邀请和设备。用 `ant3 share revoke ID --device` 撤销设备，或执行 `ant3 share revoke ID` 撤销邀请。链接默认 30 分钟内可用，成功配对后失效。配对设备可读取工作坊、发布任务和验收结果。使用自定义运行时目录时，给 `up` 和 `share` 都传入同一个 `--data-dir`。
 
+## 接入 Linux 执行设备
+
+手机在默认蚁群发布任务。主机保留任务、拆分关系、验收记录和 Run 队列。已配对的 Linux Worker 领取标记为可跨设备执行的纯文本子任务，用自己的模型返回结果。主机上的 Worker 可以同时执行其他子任务。手机仍在原对话查看两台设备的进度与结果。
+
+在运行工作坊的主机上开启共享后，用同一运行时目录创建 Worker 邀请。Mac App 默认目录为 `~/Library/Application Support/Ant3`。Linux 主机目录取决于 `ant3 up --data-dir`。
+
+```sh
+ant3 share invite --worker --data-dir "$HOME/Library/Application Support/Ant3" \
+  --route https://relay.example.com --label "Linux Worker"
+```
+
+在 Linux 上执行 `ant3 worker join`，把邀请粘贴到标准输入并回车。凭据保存在 Linux 的 `~/.ant3/ant3.db`。用 `ANT3_OPENAI_COMPATIBLE_MODEL`、`ANT3_OPENAI_COMPATIBLE_BASE_URL` 和 `ANT3_OPENAI_COMPATIBLE_API_KEY` 配置该设备的模型，随后运行 `ant3 worker run`。Worker 授权可用 `ant3 share revoke ID --device` 撤销。
+
+首版跨设备执行支持自包含的纯文本叶子任务。附件、共享工作区、Shell 和 ACP 工作由蚁群主机处理。远程执行失去租约后，主机可以用同一个 Run 接手，过期结果会被拒绝。
+
 ## HTTPS 网关和出站中继
 
 可用 Tailscale Serve、HTTPS 反向代理或 Cloudflare Tunnel 把 `/ant3-share/` 原样转发到 `http://127.0.0.1:7344`。入口需保留请求路径、`Authorization`、`Idempotency-Key` 和 SSE 响应流。把这个 HTTPS 源地址加入邀请即可与局域网路径并用。

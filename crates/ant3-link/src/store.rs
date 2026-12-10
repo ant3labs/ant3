@@ -200,24 +200,24 @@ impl AccessStore {
         redeem(&self.connect()?, request)
     }
 
-    pub(crate) fn authorize(&self, token: &str, record_activity: bool) -> Result<bool> {
+    pub(crate) fn authorize(&self, token: &str, record_activity: bool) -> Result<Option<(String, u8)>> {
         let db = self.connect()?;
         let hash = digest(token);
         let now = now();
-        let found: bool = db
+        let client = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM paired_clients WHERE secret_hash = ?1 AND expires_at > ?2)",
+                "SELECT id,permissions FROM paired_clients WHERE secret_hash=?1 AND expires_at>?2",
                 params![hash, now],
-                |row| row.get(0),
-            )?;
-        if record_activity && found {
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+        if record_activity && client.is_some() {
             db.execute(
                 "UPDATE paired_clients SET last_seen = ?2
                  WHERE secret_hash = ?1 AND (last_seen IS NULL OR last_seen < ?2 - 60)",
                 params![hash, now],
             )?;
         }
-        Ok(found)
+        Ok(client)
     }
 
     pub(crate) fn disconnect(&self, token: &str) -> Result<()> {
@@ -234,6 +234,14 @@ impl AccessStore {
         label: &str,
         lifetime: i64,
     ) -> Result<PairingLink> {
+        self.invite(routes, label, lifetime, LEGACY_FULL_ACCESS)
+    }
+
+    pub fn create_worker_invite(&self, routes: &Routes, label: &str, lifetime: i64) -> Result<PairingLink> {
+        self.invite(routes, label, lifetime, crate::WORKER_PERMISSION)
+    }
+
+    fn invite(&self, routes: &Routes, label: &str, lifetime: i64, permissions: u8) -> Result<PairingLink> {
         ensure!(
             (crate::limits::PAIRING_INVITE_MIN_SECONDS..=crate::limits::PAIRING_INVITE_MAX_SECONDS).contains(&lifetime),
             "invite lifetime must be 1–60 minutes"
@@ -256,7 +264,7 @@ impl AccessStore {
                 digest(&code),
                 expires_at,
                 label,
-                LEGACY_FULL_ACCESS,
+                permissions,
                 url
             ],
         )?;
@@ -340,15 +348,20 @@ fn clean_label(label: &str) -> String {
 fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
     let now = now();
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let invitation: Option<Option<String>> = tx
+    let invitation: Option<(Option<String>, u8)> = tx
         .query_row(
-            "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2 RETURNING label",
+            "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2 RETURNING label,permissions",
             params![digest(&input.code), now],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some(label) = invitation else {
+    let Some((label, permissions)) = invitation else {
         return Ok(None);
+    };
+    let permissions = if permissions == crate::WORKER_PERMISSION {
+        crate::WORKER_PERMISSION
+    } else {
+        LEGACY_FULL_ACCESS
     };
     let token = secret();
     let name = label.unwrap_or_else(|| clean_label(&input.name));
@@ -360,13 +373,13 @@ fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
             name,
             digest(&token),
             now + SESSION_SECONDS,
-            LEGACY_FULL_ACCESS,
+            permissions,
             now
         ],
     )?;
     tx.commit()?;
     Ok(Some(PairResponse {
         token,
-        permissions: LEGACY_FULL_ACCESS,
+        permissions,
     }))
 }

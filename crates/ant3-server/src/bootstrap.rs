@@ -281,7 +281,9 @@ pub async fn start_with_desktop_preferences(
         cancellations,
         models,
     });
-    let app = app.layer(axum::Extension(acp)).layer(axum::Extension(shutdown.clone()));
+    let app = app.layer(axum::Extension(acp))
+        .layer(axum::Extension(work_gate.clone()))
+        .layer(axum::Extension(shutdown.clone()));
     let stopped = shutdown.clone();
     let cancel_on_exit = shutdown.clone().drop_guard();
     let task = tokio::spawn(async move {

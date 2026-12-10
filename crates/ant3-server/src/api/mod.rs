@@ -62,4 +62,5 @@ mod colony_environment;
 mod handlers;
 mod routes;
 mod status;
+pub(crate) mod worker;
 pub use routes::router;

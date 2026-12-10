@@ -1,4 +1,5 @@
 pub mod api;
+pub mod remote_worker;
 mod bootstrap;
 pub mod desktop_acp;
 pub use bootstrap::{Daemon, Options, start, start_with_desktop_preferences, up, up_with_sharing};

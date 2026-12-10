@@ -17,6 +17,10 @@ pub use sharing::{ShareOptions, Sharing};
 pub use ssh::OutboundRelay;
 pub use store::{AccessEntry, AccessStore, PairingLink};
 
+pub const WORKER_PERMISSION: u8 = 4;
+pub const WORKER_ID_HEADER: &str = "x-ant3-worker-id";
+pub const WORKER_PATH: &str = "/api/v1/workers/run";
+
 pub const PREFIX: &str = "/ant3-share";
 
 #[derive(serde::Serialize, serde::Deserialize)]

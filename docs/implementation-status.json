@@ -127,9 +127,10 @@
     "name": "持久队列与取消",
     "phase": "P1",
     "status": "implemented",
-    "detail": "持久 Run 队列提供 8 个本地并发槽、单实例串行、幂等提交与协作取消。",
+    "detail": "持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。",
     "source": [
-      "crates/ant3-platform/src/storage/sqlite.rs",
+      "crates/ant3-platform/src/scheduling/leases.rs",
+      "crates/ant3-server/src/api/worker.rs",
       "crates/ant3-worker/src/runner.rs"
     ],
     "target": [
