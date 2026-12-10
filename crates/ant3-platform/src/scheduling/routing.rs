@@ -277,7 +277,8 @@ impl Router {
                 parameters:json!({"type":"object","additionalProperties":false,"properties":{"preset_name":{"type":"string"},"preset_version":{"type":"string"},"reason":{"type":"string","maxLength":crate::limits::ROUTING_REASON_BYTES}},"required":["preset_name","preset_version","reason"]}) }],
         };
         let child = cancel.child_token();
-        let output = LiveOutput::internal().with_max_output_tokens(512);
+        let output =
+            LiveOutput::internal().with_max_output_tokens(crate::limits::ROUTING_OUTPUT_TOKENS);
         let result = tokio::select! {
             _=cancel.cancelled()=>Err(fault(409,"routing_cancelled")),
             result=tokio::time::timeout(Duration::from_secs(crate::limits::ROUTING_REQUEST_SECONDS),model.complete(input,&output,child.clone()))=>match result {
