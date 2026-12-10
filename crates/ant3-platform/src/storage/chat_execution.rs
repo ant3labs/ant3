@@ -187,14 +187,12 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
     };
     let mut action = Action::new(role, title)
         .group(turn, update["toolCallId"].as_str())
+        .section("命令", command, true)
         .section(
             "详情",
-            update["title"]
-                .as_str()
-                .filter(|text| Some(*text) != command),
+            update["title"].as_str().filter(|_| command.is_none()),
             false,
         )
-        .section("命令", command, true)
         .section("路径", raw_input["path"].as_str(), true)
         .section(
             "输出",
