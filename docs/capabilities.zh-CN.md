@@ -333,4 +333,4 @@ crates/
     └── Cargo.toml
 ```
 
-维护方式：修改能力 JSON 或源码目录后运行 `python3 scripts/render-progress.py`；CI 使用 `--check` 检查文档同步与来源路径。
+维护方式：修改能力 JSON 或源码目录后运行 `python3 .github/scripts/render-progress.py`；CI 使用 `--check` 检查文档同步与来源路径。

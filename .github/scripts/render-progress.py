@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 import sys
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 features = json.loads((root / 'docs/implementation-status.json').read_text())
 labels = {'implemented':'已实现','partial':'部分实现','planned':'规划中'}
 path_labels = {'emergence':'涌现机制','foundation':'运行底座','verification':'证据与验证','support':'支撑能力','governance':'治理与规模化'}
@@ -40,11 +40,11 @@ def tree(path, prefix=''):
 for directory in ['crates']:
     lines.append(directory + '/')
     tree(root / directory)
-lines += ['```', '', '维护方式：修改能力 JSON 或源码目录后运行 `python3 scripts/render-progress.py`；CI 使用 `--check` 检查文档同步与来源路径。', '']
+lines += ['```', '', '维护方式：修改能力 JSON 或源码目录后运行 `python3 .github/scripts/render-progress.py`；CI 使用 `--check` 检查文档同步与来源路径。', '']
 body = '\n'.join(lines)
 path = root / 'docs/capabilities.zh-CN.md'
 if '--check' in sys.argv:
     if not path.exists() or path.read_text() != body:
-        sys.exit('Implementation status document is stale; run scripts/render-progress.py')
+        sys.exit('Regenerate the capability index with python3 .github/scripts/render-progress.py')
 else:
     path.write_text(body)

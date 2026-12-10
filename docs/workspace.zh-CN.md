@@ -24,7 +24,7 @@ domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 s
 
 client 的常规依赖不包含 core、platform、Worker、插件宿主、Axum 或 SQLite。MCP 适配继续使用同一 HTTP 客户端，不直接访问数据库。CLI 为提供 `up` 命令依赖 server，因此完整 CLI 仍会链接服务端。
 
-`python3 scripts/check-boundaries.py` 检查常规依赖图、上述底层包的传递依赖约束和二进制归属，CI 同步执行。集成测试在 server crate，CLI 子进程测试在 cli crate，插件作者契约测试仍在 SDK crate。
+`python3 .github/scripts/check-boundaries.py` 检查常规依赖图、上述底层包的传递依赖约束和二进制归属，CI 同步执行。集成测试在 server crate，CLI 子进程测试在 cli crate，插件作者契约测试仍在 SDK crate。
 
 ## 命令与导入迁移
 

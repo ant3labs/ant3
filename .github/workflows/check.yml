@@ -27,10 +27,10 @@ jobs:
           components: clippy, rustfmt
 
       - name: Check the generated capability index
-        run: python3 scripts/render-progress.py --check
+        run: python3 .github/scripts/render-progress.py --check
 
       - name: Check workspace boundaries
-        run: python3 scripts/check-boundaries.py
+        run: python3 .github/scripts/check-boundaries.py
 
       - name: Restore and save Cargo dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

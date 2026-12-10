@@ -27,7 +27,7 @@ cargo run --locked -p ant3-cli -- debug
 
 ## Workspace boundaries
 
-The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](scripts/check-boundaries.py)
+The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](.github/scripts/check-boundaries.py)
 
 Keep process plugin examples in `crates/ant3-plugins/examples`, SDK examples in `crates/ant3-plugin-sdk/examples`, and CLI configuration examples in `crates/ant3-cli/examples`. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
 
@@ -41,8 +41,8 @@ Offline regression models live in `crates/ant3-worker/tests/support`. Enable `te
 4. Run the checks below from the repository root. In the pull request, record the trigger, the resulting behavior, the checks run, and any checks skipped. Describe effects on public APIs, persisted sessions, authority, and external tool effects. [Pull request template](.github/pull_request_template.md)
 
 ```sh
-python3 scripts/render-progress.py --check
-python3 scripts/check-boundaries.py
+python3 .github/scripts/render-progress.py --check
+python3 .github/scripts/check-boundaries.py
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
@@ -51,7 +51,7 @@ cargo run --locked --example quickstart
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```
 
-Run `python3 scripts/render-progress.py` after updating the implementation status JSON or changing the source tree under `crates/`. Format new Rust code with `rustfmt --edition 2024 path/to/file.rs` and keep formatting changes within the patch's scope. CI runs the checks above on Ubuntu with stable Rust. [Check workflow](.github/workflows/check.yml)
+Run `python3 .github/scripts/render-progress.py` after updating the implementation status JSON or changing the source tree under `crates/`. Format new Rust code with `rustfmt --edition 2024 path/to/file.rs` and keep formatting changes within the patch's scope. CI runs the checks above on Ubuntu with stable Rust. [Check workflow](.github/workflows/check.yml)
 
 ## Review expectations
 

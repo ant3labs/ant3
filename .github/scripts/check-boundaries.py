@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 metadata = json.loads(subprocess.check_output(
     ['cargo', 'metadata', '--locked', '--no-deps', '--format-version=1'], cwd=root,
 ))
