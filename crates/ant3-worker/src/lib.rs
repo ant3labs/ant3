@@ -19,6 +19,7 @@ mod plugins;
 mod recovery;
 mod runner;
 mod scheduler;
+mod titles;
 mod self_check;
 pub mod workspaces;
 #[cfg(feature = "test-support")]
@@ -31,6 +32,7 @@ pub use ant3_plugins::mcp::stdio_bridge as colony_environment_mcp;
 pub use scheduler::{worker_loop, worker_loop_with_acp, worker_loop_with_router};
 pub use scheduler::{WorkGate, worker_loop_with_work_gate};
 pub use self_check::check_harness;
+pub use titles::generate_board_titles;
 
 /// Whether the offline regression model is compiled in (development tests only).
 pub const fn test_model_enabled() -> bool {

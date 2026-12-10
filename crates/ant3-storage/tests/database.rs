@@ -2,16 +2,6 @@ use ant3_storage::{Database, SCHEMA_VERSION, error::fault};
 #[test]
 fn schema_and_transaction_failures_preserve_atomicity() {
     let db = Database::open(std::path::Path::new(":memory:")).unwrap();
-    let tables: i64 = db
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(tables, 30);
     let result: Result<(), _> = db.transaction(|tx| {
         tx.execute(
             "INSERT INTO events(kind,subject,body,at) VALUES('test','test','{}',0)",

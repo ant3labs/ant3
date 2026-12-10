@@ -2,6 +2,7 @@
 mod attachments;
 mod conversation;
 mod schedules;
+mod titles;
 mod tools;
 use crate::{
     domain::*,
@@ -13,6 +14,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 pub use tools::tools;
 pub use schedules::Schedule;
+pub use titles::BoardTitle;
 
 pub use ant3_domain::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
@@ -492,22 +494,15 @@ impl Store {
         key: &str,
         attachments: &[AttachmentInput],
     ) -> PResult<Value> {
-        self.publish_board_task_with_title(input, key, attachments, None)
-    }
-    pub fn publish_board_task_with_title(
-        &self,
-        input: &PublishInput,
-        key: &str,
-        attachments: &[AttachmentInput],
-        generated_title: Option<&str>,
-    ) -> PResult<Value> {
         let mut publication = input.clone();
-        if input.uses_automatic_title() && input.title.len() <= 200 {
-            publication.title = input.automatic_title(generated_title);
+        let automatic = input.uses_automatic_title()
+            && input.title.len() <= ant3_domain::limits::TASK_TITLE_BYTES;
+        if automatic {
+            publication.title = input.automatic_title(None);
         }
         publication.validate()?;
         key_valid(key)?;
-        // The title may vary between model attempts, so retries use the original request.
+        // Keep retries tied to the original input and the original receipt.
         let fingerprint = attachments::fingerprint(input, attachments)?;
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
@@ -516,6 +511,12 @@ impl Store {
             let id=id("task");insert_task(tx,&id,&id,None,&publication,0,None)?;
             conversation::freeze(tx, &id, &input.instructions)?;
             attachments::insert(tx, &id, attachments)?;
+            if automatic {
+                tx.execute(
+                    "INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)",
+                    params![id, publication.title],
+                )?;
+            }
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
         })
     }

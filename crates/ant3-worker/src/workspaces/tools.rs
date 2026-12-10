@@ -74,55 +74,69 @@ impl Tool for WorkspaceTool {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
-        let workspace = LocalWorkspace::new(&self.store);
-        let result = match self.index {
-            0 => {
-                let i: PathInput = decode(args)?;
-                workspace.run_workspace_files(&self.run, &i.path)
+        let store = self.store.clone();
+        let run = self.run.clone();
+        let index = self.index;
+        let result = tokio::task::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return Err(Error::new("cancelled"));
             }
-            1 => {
-                let i: PathInput = decode(args)?;
-                workspace.run_workspace_read(&self.run, &i.path)
-            }
-            2 => {
-                let i: Write = decode(args)?;
-                workspace.workspace_write(
-                    &self.run,
-                    &WriteInput {
-                        path: i.path,
-                        content: i.content,
-                    },
-                    &i.command_key,
-                )
-            }
-            3 => {
-                let i: Publish = decode(args)?;
-                workspace.publish_workspace_artifact(
-                    &self.run,
-                    &PublishInput {
-                        name: i.name,
-                        path: i.path,
-                        value: i.value,
-                    },
-                    &i.command_key,
-                )
-            }
-            4 => {
-                if args.as_object().is_none_or(|o| !o.is_empty()) {
-                    return Err(Error::new("invalid_arguments"));
-                }
-                self.store.run_workspace_artifacts(&self.run)
-            }
-            _ => {
-                let i: Artifact = decode(args)?;
-                self.store
-                    .read_workspace_artifact(&self.run, &i.artifact_id)
-            }
-        }
-        .map_err(|e| Error::new(e.1))?;
+            execute(&store, &run, index, args)
+        })
+            .await
+            .map_err(|_| Error::new("workspace_operation_failed"))??;
         Ok(ToolOutput {
             content: result,
             changed: self.index == 2 || self.index == 3,
         })
     }
+}
+
+fn execute(store: &Store, run: &str, index: usize, args: Value) -> Result<Value> {
+    let workspace = LocalWorkspace::new(store);
+    match index {
+        0 => {
+            let i: PathInput = decode(args)?;
+            workspace.run_workspace_files(run, &i.path)
+        }
+        1 => {
+            let i: PathInput = decode(args)?;
+            workspace.run_workspace_read(run, &i.path)
+        }
+        2 => {
+            let i: Write = decode(args)?;
+            workspace.workspace_write(
+                run,
+                &WriteInput {
+                    path: i.path,
+                    content: i.content,
+                },
+                &i.command_key,
+            )
+        }
+        3 => {
+            let i: Publish = decode(args)?;
+            workspace.publish_workspace_artifact(
+                run,
+                &PublishInput {
+                    name: i.name,
+                    path: i.path,
+                    value: i.value,
+                },
+                &i.command_key,
+            )
+        }
+        4 => {
+            if args.as_object().is_none_or(|o| !o.is_empty()) {
+                return Err(Error::new("invalid_arguments"));
+            }
+            store.run_workspace_artifacts(run)
+        }
+        _ => {
+            let i: Artifact = decode(args)?;
+            store
+                .read_workspace_artifact(run, &i.artifact_id)
+        }
+    }
+    .map_err(|e| Error::new(e.1))
 }

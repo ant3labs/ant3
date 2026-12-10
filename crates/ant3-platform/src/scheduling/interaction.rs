@@ -185,48 +185,35 @@ impl Store {
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
-        let mut db = self
-            .lock()
-            .map_err(|_| ant3::Error::new("session_storage"))?;
-        let tx = db
-            .transaction()
-            .map_err(|_| ant3::Error::new("session_storage"))?;
-        let paused: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
-            [run], |row| row.get(0),
-        ).map_err(|_| ant3::Error::new("session_storage"))?;
-        if paused {
-            return Err(ant3::Error::new("cancelled"));
-        }
-        let latest = latest_input(&tx, run).map_err(|_| ant3::Error::new("session_storage"))?;
-        if latest != cursor {
-            return Ok(false);
-        }
-        ant3_storage::Database::save_session(&tx, agent, revision, session)?;
-        let previous: Option<i64> = tx
-            .query_row(
+        self.transaction(|tx| {
+            let paused: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
+                [run], |row| row.get(0),
+            )?;
+            if paused {
+                return Err(fault(409, "cancelled"));
+            }
+            if latest_input(tx, run)? != cursor {
+                return Ok(false);
+            }
+            ant3_storage::Database::save_session(tx, agent, revision, session)
+                .map_err(|error| fault(409, &error.code))?;
+            let previous: Option<i64> = tx.query_row(
                 "SELECT seq FROM run_input_cursors WHERE run_id=?",
                 [run],
                 |r| r.get(0),
-            )
-            .optional()
-            .map_err(|_| ant3::Error::new("session_storage"))?;
-        tx.execute(
-            "INSERT INTO run_input_cursors(run_id,seq,closed) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET seq=excluded.seq,closed=excluded.closed",
-            params![run,cursor,closed],
-        ).map_err(|_|ant3::Error::new("session_storage"))?;
-        if cursor > previous.unwrap_or(0) {
-            event(
-                &tx,
-                "run.input_applied",
-                run,
-                json!({"through_input":cursor}),
-            )
-            .map_err(|_| ant3::Error::new("session_storage"))?;
-        }
-        tx.commit()
-            .map_err(|_| ant3::Error::new("session_storage"))?;
-        Ok(true)
+            ).optional()?;
+            tx.execute(
+                "INSERT INTO run_input_cursors(run_id,seq,closed) VALUES(?,?,?)
+                 ON CONFLICT(run_id) DO UPDATE SET seq=excluded.seq,closed=excluded.closed",
+                params![run, cursor, closed],
+            )?;
+            if cursor > previous.unwrap_or(0) {
+                event(tx, "run.input_applied", run, json!({"through_input":cursor}))?;
+            }
+            Ok(true)
+        })
+        .map_err(crate::store::session_error)
     }
 
     pub fn task_execution_status(&self, task: &str) -> PResult<Value> {

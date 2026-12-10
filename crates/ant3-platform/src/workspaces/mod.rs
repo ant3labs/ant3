@@ -99,19 +99,26 @@ impl Store {
             return Err(fault(400, "invalid_workspace_write"));
         }
         let fingerprint = format!("write:{}", serde_json::to_string(input)?);
+        // Keep concurrent local writes and their retries ordered while allowing other
+        // database operations to proceed during the filesystem callback.
+        let _write = self.workspace_writes.lock()
+            .map_err(|_| fault(500, "workspace_write_lock_poisoned"))?;
+        let (instance, saved) = self.transaction(|tx| {
+            Ok((scope(tx, run)?, prior(tx, run, key, &fingerprint)?))
+        })?;
+        if let Some(saved) = saved {
+            return Ok(saved);
+        }
+        write_file(&instance)?;
+        let value = json!({
+            "instance_id": instance,
+            "path": input.path,
+            "bytes": input.content.len(),
+            "digest": digest(&input.content),
+            "saved": true,
+        });
         self.transaction(|tx| {
-            let instance = scope(tx, run)?;
-            if let Some(saved) = prior(tx, run, key, &fingerprint)? {
-                return Ok(saved);
-            }
-            write_file(&instance)?;
-            let value = json!({
-                "instance_id": instance,
-                "path": input.path,
-                "bytes": input.content.len(),
-                "digest": digest(&input.content),
-                "saved": true,
-            });
+            scope(tx, run)?;
             receipt(tx, run, key, &fingerprint, &value)?;
             event(
                 tx,
@@ -136,9 +143,11 @@ impl Store {
             return Err(fault(400, "invalid_workspace_publication"));
         }
         let fingerprint = format!("publish:{}", serde_json::to_string(input)?);
-        let instance = self.transaction(|tx| scope(tx, run))?;
         // Prior receipt wins even if the live file was subsequently edited.
-        if let Some(old) = self.transaction(|tx| prior(tx, run, key, &fingerprint))? {
+        let (instance, saved) = self.transaction(|tx| {
+            Ok((scope(tx, run)?, prior(tx, run, key, &fingerprint)?))
+        })?;
+        if let Some(old) = saved {
             return Ok(old);
         }
         let (kind, media, content) = if let Some(path) = &input.path {

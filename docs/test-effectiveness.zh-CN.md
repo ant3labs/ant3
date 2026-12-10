@@ -13,6 +13,12 @@
 
 ## 已记录案例
 
+### 2026-12-10 · 原子性测试写死表总数 · 误报
+
+- **用例** `schema_and_transaction_failures_preserve_atomicity` 检查失败事务回滚及外键启用。[测试源码](../crates/ant3-storage/tests/database.rs)
+- **实际** 增加持久化标题待处理表后，表总数从 30 变为 31，测试先被表总数断言拦截。
+- **处理与复验** 去掉总数断言后，事件回滚和外键检查通过。标题用例验证发布回执、重试去重和后续同步。[标题回归测试](../crates/ant3-server/tests/routing.rs)
+
 ### 2026-12-10 · iOS 单方法筛选未运行 Swift Testing 用例 · 漏检
 
 - **命令** `xcodebuild test -only-testing:Ant3Tests/ClientTests/runtimeContract`，预期执行跨端协议测试。

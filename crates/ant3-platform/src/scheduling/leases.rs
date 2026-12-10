@@ -145,6 +145,14 @@ fn lease_owner(tx: &Transaction<'_>, lease: &RunLease, at: i64) -> PResult<(Stri
     .ok_or_else(|| fault(409, "run_lease_lost"))
 }
 
+pub(crate) fn require_dispatched_lease(tx: &Transaction<'_>, lease: &RunLease) -> PResult<()> {
+    let (_, dispatched) = lease_owner(tx, lease, now())?;
+    if !dispatched {
+        return Err(fault(409, "run_dispatch_required"));
+    }
+    Ok(())
+}
+
 fn release(tx: &Transaction<'_>, run_id: &str) -> PResult<()> {
     tx.execute(
         "UPDATE run_leases SET expires_at=NULL WHERE run_id=?",

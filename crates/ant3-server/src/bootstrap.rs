@@ -31,6 +31,7 @@ pub struct Options {
 pub struct Daemon {
     pub port: u16,
     task: JoinHandle<crate::ServerResult<()>>,
+    shutdown: CancellationToken,
     store: Store,
     work_gate: runtime::WorkGate,
 }
@@ -54,6 +55,10 @@ impl Daemon {
             )?)
         })?;
         Ok((!active).then_some(guard))
+    }
+
+    pub async fn stopping(&self) {
+        self.shutdown.cancelled().await;
     }
 
     pub async fn wait(self) -> crate::ServerResult<()> {
@@ -241,7 +246,7 @@ pub async fn start_with_desktop_preferences(
     };
     store.seed_builtin_presets(&protocol)?;
     // Reject incomplete classifier configuration before accepting work.
-    ant3_platform::routing::Router::from_env(&models)?;
+    ant3_platform::routing::Router::from_env(&configured_models)?;
     runtime::recover_with_models(&store, &configured_models).await?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
@@ -256,11 +261,17 @@ pub async fn start_with_desktop_preferences(
         store.clone(),
         shutdown.clone(),
     ));
+    let titles = tokio::spawn(runtime::generate_board_titles(
+        store.clone(),
+        models.clone(),
+        shutdown.clone(),
+    ));
+    let worker_stop = shutdown.child_token();
     let worker = tokio::spawn(runtime::worker_loop_with_work_gate(
         store.clone(),
         models.clone(),
         cancellations.clone(),
-        shutdown.clone(),
+        worker_stop.clone(),
         acp.clone(),
         work_gate.clone(),
     ));
@@ -270,28 +281,103 @@ pub async fn start_with_desktop_preferences(
         cancellations,
         models,
     });
-    let stop_token = shutdown.clone();
-    let signal = async move {
-        stop.await;
-        stop_token.cancel();
-    };
     let app = app.layer(axum::Extension(acp)).layer(axum::Extension(shutdown.clone()));
+    let stopped = shutdown.clone();
+    let cancel_on_exit = shutdown.clone().drop_guard();
     let task = tokio::spawn(async move {
-        let result = axum::serve(listener, app)
-            .with_graceful_shutdown(signal)
-            .await;
-        shutdown.cancel();
-        let (worker_result, indexer_result) = tokio::join!(worker, indexer);
-        worker_result?;
+        let _cancel_on_exit = cancel_on_exit;
+        let server_result =
+            serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
+        let (indexer_result, titles_result) = tokio::join!(indexer, titles);
+        server_result?;
+        titles_result?;
         indexer_result?;
-        result?;
         drop(lock);
         Ok(())
     });
     Ok(Daemon {
         port,
         task,
+        shutdown: stopped,
         store,
         work_gate,
     })
+}
+
+async fn serve_until_worker_stops(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    stop: impl Future<Output = ()> + Send + 'static,
+    shutdown: CancellationToken,
+    worker_stop: CancellationToken,
+    mut worker: JoinHandle<()>,
+) -> crate::ServerResult<()> {
+    let stop_token = shutdown.clone();
+    let signal = async move {
+        tokio::select! {
+            _ = stop => stop_token.cancel(),
+            _ = stop_token.cancelled() => {}
+        }
+    };
+    let server = std::future::IntoFuture::into_future(
+        axum::serve(listener, app).with_graceful_shutdown(signal),
+    );
+    tokio::pin!(server);
+    let worker_result = tokio::select! {
+        result = &mut worker => Some(result),
+        _ = worker_stop.cancelled() => None,
+        result = &mut server => {
+            shutdown.cancel();
+            worker.await?;
+            return result.map_err(Into::into);
+        }
+    };
+    let failed = !shutdown.is_cancelled();
+    shutdown.cancel();
+    let (server_result, worker_result) = tokio::join!(server, async {
+        match worker_result {
+            Some(result) => result,
+            None => worker.await,
+        }
+    });
+    worker_result?;
+    server_result?;
+    if failed {
+        return Err("Task Worker stopped unexpectedly".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::pending, time::Duration};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn unexpected_worker_exit_stops_http_without_external_shutdown() {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let health = format!("http://{}/health", listener.local_addr().unwrap());
+        let shutdown = CancellationToken::new();
+        let worker_stop = shutdown.child_token();
+        let (fail, failed) = oneshot::channel();
+        let worker = tokio::spawn(async move { failed.await.unwrap() });
+        let app = router(App {
+            store: Store::memory().unwrap(),
+            token: "test-token".into(),
+            cancellations: Default::default(),
+            models: Models::default(),
+        }).layer(axum::Extension(shutdown.clone()));
+        let server = tokio::spawn(serve_until_worker_stops(
+            listener, app, pending(), shutdown.clone(), worker_stop, worker,
+        ));
+        let client = reqwest::Client::new();
+        assert_eq!(client.get(&health).send().await.unwrap().status(), 200);
+        fail.send(()).unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(2), server)
+            .await.unwrap().unwrap().unwrap_err();
+        assert_eq!(error.to_string(), "Task Worker stopped unexpectedly");
+        assert!(shutdown.is_cancelled());
+        assert!(client.get(&health).send().await.is_err());
+    }
 }

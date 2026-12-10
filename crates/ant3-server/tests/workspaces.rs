@@ -233,3 +233,35 @@ fn file_paths_stay_relative_and_cancelled_runs_cannot_write() {
         "workspace_run_not_authorized"
     );
 }
+
+#[test]
+fn workspace_write_rechecks_authorization_after_unlocked_file_io() {
+    use std::{sync::mpsc, time::Duration};
+
+    let f = fixture();
+    let run = rid(&f.runs[0]);
+    let input = WriteInput { path: "test.txt".into(), content: "data".into() };
+    let (started, writing) = mpsc::channel();
+    let (resume, resumed) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let attempt = threads.spawn(|| {
+            f.store.workspace_write(run, &input, "pending", move |_| {
+                started.send(()).unwrap();
+                resumed.recv_timeout(Duration::from_secs(2)).unwrap();
+                Ok(())
+            })
+        });
+        writing.recv_timeout(Duration::from_secs(2)).unwrap();
+        f.store.cancel(run).unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(attempt.join().unwrap().unwrap_err().1, "workspace_run_not_authorized");
+    });
+    f.store.transaction(|tx| {
+        let receipts: i64 = tx.query_row(
+            "SELECT count(*) FROM commands WHERE scope='workspace:' || ?",
+            [run], |row| row.get(0),
+        )?;
+        assert_eq!(receipts, 0);
+        Ok(())
+    }).unwrap();
+}

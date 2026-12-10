@@ -182,7 +182,7 @@ impl Store {
             WHERE coalesce(t.root_id,s.root_id) IS NOT NULL
                 AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
                 AND (?2 IS NULL OR e.seq>?2) AND (?3 IS NULL OR e.seq<?3)
-                AND e.kind IN ('board.task_published','board.task_claimed','board.task_split',
+                AND e.kind IN ('board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.audit_settled','board.routing_deferred',
                     'execution.started','execution.model_started','execution.model_completed',
@@ -194,7 +194,7 @@ impl Store {
                     'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
                     'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
-                AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_claimed','board.task_split',
+                AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress',
                     'execution.tool_completed','execution.model_started','execution.model_progress',

@@ -554,20 +554,24 @@ async fn a_new_worker_starts_with_ownership_and_the_frozen_main_conversation() {
 #[tokio::test]
 async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
     use axum::{Json, body::Body, http::Request, routing::post};
+    use std::time::Duration;
 
     let (store, _) = setup();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let attempts = Arc::new(AtomicUsize::new(0));
     let observed = attempts.clone();
+    let model_can_reply = Arc::new(tokio::sync::Semaphore::new(0));
+    let gate = model_can_reply.clone();
     let model = axum::Router::new().route(
         "/v1/chat/completions",
         post(move |Json(input): Json<Value>| {
-            let attempt = observed.fetch_add(1, Ordering::SeqCst);
+            observed.fetch_add(1, Ordering::SeqCst);
+            let gate = gate.clone();
             async move {
                 assert!(input["messages"].to_string().contains("检查同步"));
-                let content = if attempt == 0 { "排查同步失败" } else { "第二次生成的标题" };
-                Json(json!({"choices": [{"finish_reason": "stop", "message": {"content": content}}]}))
+                gate.acquire().await.unwrap().forget();
+                Json(json!({"choices": [{"finish_reason": "stop", "message": {"content": "排查同步失败"}}]}))
             }
         }),
     );
@@ -584,6 +588,12 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
         )),
         ..Default::default()
     };
+    let stop_titles = CancellationToken::new();
+    let titles = tokio::spawn(ant3_worker::generate_board_titles(
+        store.clone(),
+        models.clone(),
+        stop_titles.clone(),
+    ));
     let app = router(App {
         store: store.clone(),
         token: "test-token".into(),
@@ -615,11 +625,19 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
         }
     };
     let publish = || request("POST", "/api/v1/board/tasks", Body::from(body.to_string()));
-    let created = send(publish()).await;
-    assert_eq!(created["title"], "排查同步失败");
+    let created = tokio::time::timeout(Duration::from_secs(1), send(publish()))
+        .await.unwrap();
+    assert_eq!(created["title"], "检查同步失败的原因");
     assert_eq!(created["instructions"], instructions);
     assert_eq!(send(publish()).await, created);
     let id = created["id"].as_str().unwrap();
+    model_can_reply.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while store.board_task(id).unwrap()["title"] != "排查同步失败" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(send(publish()).await, created);
     let detail = send(request(
         "GET",
         &format!("/api/v1/board/tasks/{id}"),
@@ -632,9 +650,16 @@ async fn published_titles_are_shared_by_task_detail_board_and_mobile_sync() {
         Body::empty(),
     ))
     .await;
-    assert_eq!(detail["title"], created["title"]);
-    assert_eq!(board["board"]["tasks"][0]["title"], created["title"]);
-    assert_eq!(board["conversation"]["tasks"][0]["title"], created["title"]);
+    assert_eq!(detail["title"], "排查同步失败");
+    assert_eq!(board["board"]["tasks"][0]["title"], detail["title"]);
+    assert_eq!(board["conversation"]["tasks"][0]["title"], detail["title"]);
+    let activity = store.chat_activity(Some(id), None, None, true).unwrap();
+    assert!(activity["events"].as_array().unwrap().iter().any(|event|
+        event["kind"] == "board.task_title_updated"));
+    assert!(store.next_board_title().unwrap().is_none());
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    stop_titles.cancel();
+    titles.await.unwrap();
     model.abort();
 }
 

@@ -1159,3 +1159,59 @@ fn only_undispatched_runs_are_reclaimed_after_a_worker_disconnect() {
     assert_eq!(settled["state"], "interrupted");
     assert_eq!(settled["report"]["error"]["code"], "interrupted_outcome_unknown");
 }
+
+#[tokio::test]
+async fn expired_execution_cannot_commit_events_sessions_or_artifacts() {
+    use ant3::session::{Session, SessionStore};
+    use ant3_platform::workspaces::{PublishInput, WriteInput};
+
+    let store = seeded();
+    let ids = spawn(&store, 1, "fence");
+    let agent = ids["instance_ids"][0].as_str().unwrap();
+    store.enqueue(agent, &input("publish evidence"), "fence").unwrap();
+    let claimed = store.claim_run_lease("worker", Duration::from_secs(30)).unwrap().unwrap();
+    let run = claimed.lease.run_id.clone();
+    let execution = store.for_execution(claimed.lease.clone());
+    assert_eq!(
+        fault_code(execution.record("execution.started", &run, json!({}))),
+        "run_dispatch_required"
+    );
+    store.begin_run_dispatch(&claimed.lease).unwrap();
+    execution.record("execution.started", &run, json!({})).unwrap();
+    execution.save(agent, 0, &Session::default()).await.unwrap();
+    let expire = || {
+        store.transaction(|tx| {
+            tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?", [&run])?;
+            Ok(())
+        })
+    };
+    let output = PublishInput { name: "evidence".into(), path: Some("test.txt".into()), value: None };
+    // The file callback runs outside the database lock, so another writer can
+    // expire the lease while the artifact is being read.
+    assert_eq!(
+        fault_code(execution.publish_workspace_artifact(&run, &output, "publish", |_, _| {
+            expire()?;
+            Ok(b"evidence".to_vec())
+        })),
+        "run_lease_lost"
+    );
+    assert_eq!(
+        execution.save(agent, 1, &Session::default()).await.unwrap_err().code,
+        "run_lease_lost"
+    );
+    assert_eq!(
+        execution.checkpoint_operator_input(&run, agent, 1, &Session::default(), 0, false).unwrap_err().code,
+        "run_lease_lost"
+    );
+    assert_eq!(
+        fault_code(execution.record("execution.finished", &run, json!({}))),
+        "run_lease_lost"
+    );
+    let write = WriteInput { path: "test.txt".into(), content: "test".into() };
+    assert_eq!(
+        fault_code(execution.workspace_write(&run, &write, "write", |_| panic!("expired write ran"))),
+        "run_lease_lost"
+    );
+    assert_eq!(store.load(agent).await.unwrap().revision, 1);
+    assert_eq!(store.workspace_artifacts().unwrap()["artifacts"], json!([]));
+}

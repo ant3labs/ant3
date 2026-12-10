@@ -1,4 +1,7 @@
-use crate::domain::*;
+use crate::{
+    domain::*,
+    scheduling::leases::{RunLease, require_dispatched_lease},
+};
 use ant3::{
     Result as HResult,
     session::{Session, SessionStore},
@@ -13,6 +16,8 @@ use std::{
 #[derive(Clone)]
 pub struct Store {
     database: ant3_storage::Database,
+    execution_lease: Option<Arc<RunLease>>,
+    pub(crate) workspace_writes: Arc<Mutex<()>>,
     pub(super) model_services: Arc<Mutex<(u64, ant3_models::Models)>>,
     shell_cwd: Option<Arc<Path>>,
     imported_history_path: Arc<Path>,
@@ -27,6 +32,8 @@ impl Store {
         let models = database.transaction(super::model_services::load)?;
         Ok(Self {
             database,
+            execution_lease: None,
+            workspace_writes: Arc::default(),
             model_services: Arc::new(Mutex::new((0, models))),
             shell_cwd: None,
             imported_history_path: path.into(),
@@ -61,14 +68,36 @@ impl Store {
     pub(crate) fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
         self.database.lock()
     }
+    /// Bind the execution's Store and tool clones to its dispatch lease.
+    pub fn for_execution(&self, lease: RunLease) -> Self {
+        let mut store = self.clone();
+        store.execution_lease = Some(Arc::new(lease));
+        store
+    }
+
+    fn execution_transaction<T>(
+        &self,
+        tx: &Transaction<'_>,
+        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
+    ) -> PResult<T> {
+        if let Some(lease) = &self.execution_lease {
+            require_dispatched_lease(tx, lease)?;
+            let value = f(tx)?;
+            require_dispatched_lease(tx, lease)?;
+            Ok(value)
+        } else {
+            f(tx)
+        }
+    }
+
     pub fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
-        self.database.transaction(f)
+        self.database.transaction(|tx| self.execution_transaction(tx, f))
     }
     pub(crate) fn board_transaction<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
     ) -> PResult<T> {
-        self.database.immediate_transaction(f)
+        self.database.immediate_transaction(|tx| self.execution_transaction(tx, f))
     }
 
     pub fn list(&self, table: &str) -> PResult<Vec<Value>> {
@@ -166,6 +195,14 @@ impl SessionStore for Store {
         self.database.load(id).await
     }
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
-        self.database.save(id, expected_revision, session).await
+        self.transaction(|tx| {
+            ant3_storage::Database::save_session(tx, id, expected_revision, session)
+                .map_err(|error| fault(409, &error.code))
+        })
+        .map_err(session_error)
     }
+}
+
+pub(crate) fn session_error(error: Fault) -> ant3::Error {
+    ant3::Error::new(if error.0 == 409 { error.1.as_str() } else { "session_storage" })
 }

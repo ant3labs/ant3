@@ -111,6 +111,7 @@ async fn run_workers(
     let route_gate = work_gate.clone();
     let route_acp = acp.clone();
     let routing = tokio::spawn(async move {
+        let _stop_worker_on_exit = route_stop.clone().drop_guard();
         let mut router = router;
         loop {
             let admission = tokio::select! {
@@ -148,7 +149,7 @@ async fn run_workers(
         }
     });
     loop {
-        if shutdown.is_cancelled() {
+        if shutdown.is_cancelled() || routing.is_finished() {
             break;
         }
         if let Err(error) = store.reconcile_fleets() {
@@ -178,7 +179,7 @@ async fn run_workers(
                     _ = shutdown.cancelled() => break,
                     admission = work_gate.read() => admission,
                 };
-                if shutdown.is_cancelled() {
+                if shutdown.is_cancelled() || routing.is_finished() {
                     break;
                 }
                 let claim = store.claim_run_lease(&worker_id, RUN_LEASE_DURATION);
@@ -204,7 +205,8 @@ async fn run_workers(
                                 return;
                             }
                             Ok(()) => {
-                                let execution = execute(&store, &models, &payload, cancel.clone(), &executors);
+                                let execution_store = store.for_execution(lease.clone());
+                                let execution = execute(&execution_store, &models, &payload, cancel.clone(), &executors);
                                 tokio::pin!(execution);
                                 let mut heartbeat = tokio::time::interval_at(
                                     tokio::time::Instant::now() + RUN_LEASE_HEARTBEAT,

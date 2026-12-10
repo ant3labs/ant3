@@ -27,9 +27,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/swarm/pool", get(swarm_pool))
         .route(
             "/health",
-            get(|| async {
-                Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview"}))
-            }),
+            get(health),
         )
         .route("/api/v1/snapshot", get(snapshot))
         .route("/api/v1/diagnostics/capabilities", get(super::status::capabilities))
@@ -97,4 +95,11 @@ pub fn router(app: App) -> Router {
         )
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
+}
+
+async fn health(shutdown: Option<axum::Extension<ant3::CancellationToken>>) -> Response {
+    if shutdown.is_some_and(|token| token.is_cancelled()) {
+        return fault(503, "worker_unavailable").into_response();
+    }
+    Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview"})).into_response()
 }

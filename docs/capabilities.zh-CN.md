@@ -199,6 +199,7 @@ crates/
 │   │   │   │   ├── conversation.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── schedules.rs
+│   │   │   │   ├── titles.rs
 │   │   │   │   └── tools.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── decision.rs
@@ -312,7 +313,8 @@ crates/
     │   ├── recovery.rs
     │   ├── runner.rs
     │   ├── scheduler.rs
-    │   └── self_check.rs
+    │   ├── self_check.rs
+    │   └── titles.rs
     ├── tests/
     │   ├── fixtures/
     │   │   └── acp.py
