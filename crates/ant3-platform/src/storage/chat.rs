@@ -3,6 +3,9 @@ use crate::{domain::*, store::Store};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
+#[path = "chat_execution.rs"]
+mod execution;
+
 fn channel_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut message: Value = serde_json::from_str(&row.get::<_, String>(2)?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
@@ -212,7 +215,8 @@ impl Store {
         })?.map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
             let body: Value = serde_json::from_str(&body)?;
-            let data = match kind.as_str() {
+            let presentation = execution::project(&kind, &body);
+            let mut data = match kind.as_str() {
                 "execution.text_delta" | "execution.text_snapshot" | "execution.text_end"
                 | "execution.command_started" | "execution.command_completed"
                 | "execution.plan_updated" | "execution.files_changed" => body,
@@ -235,6 +239,9 @@ impl Store {
                 "execution.started" => json!({}),
                 _ => body,
             };
+            if let Some(presentation) = presentation {
+                data["presentation"] = serde_json::to_value(presentation)?;
+            }
             Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"data":data}))
         }).collect::<PResult<Vec<_>>>()?;
         // A run may contribute to several roots. Keep every projection of the

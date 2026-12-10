@@ -95,6 +95,10 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
             }}),
         )
         .unwrap();
+    store.record("execution.tool_completed", id(&work), json!({"data": {
+        "call": {"id": "call-1", "name": "bash", "arguments": {"command": "pwd"}},
+        "output": {"changed": false, "content": {"stdout": "/workspace", "exit_code": 0}}
+    }})).unwrap();
     let acp_update = json!({"executor":"fixture","update":{"sessionUpdate":"tool_call_update","status":"completed","rawOutput":{"status":"ok"}}});
     store.record("execution.acp_update", id(&work), acp_update.clone()).unwrap();
     let feed = store.chat_events(Some(id(&task)), None, None).unwrap();
@@ -111,6 +115,13 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
     assert_eq!(text["root_id"], task["id"]);
     assert_eq!(text["instance_id"], run["instance_id"]);
     assert!(events.iter().any(|event| event["kind"] == "execution.acp_update" && event["data"]["update"] == acp_update["update"] && event["data"]["summary"] == "fixture · 工具执行 · 已完成"));
+    let shell = events.iter().find(|event| event["kind"] == "execution.tool_completed").unwrap();
+    let action = &shell["data"]["presentation"];
+    assert_eq!(action["kind"], "command");
+    assert_eq!(action["group"], "harness/call-1");
+    assert_eq!(action["status"], "completed");
+    assert_eq!(action["sections"][0]["text"], "pwd");
+    assert_eq!(action["sections"][1]["text"], "/workspace");
     assert!(!feed.to_string().contains("private reasoning"));
     assert!(!feed.to_string().contains("hidden"));
     let milestones = store
@@ -122,8 +133,12 @@ fn conversation_projects_existing_tasks_and_distinct_members_without_changing_cl
     }));
     assert!(milestones.iter().any(|event| {
         event["kind"] == "execution.tool_progress"
-            && event["data"]
-                == json!({"id":"call-1","name":"bash","elapsed_ms":2000,"output_bytes":128})
+            && event["data"]["id"] == "call-1"
+            && event["data"]["name"] == "bash"
+            && event["data"]["elapsed_ms"] == 2000
+            && event["data"]["output_bytes"] == 128
+            && event["data"]["presentation"]["group"] == "harness/call-1"
+            && event["data"]["presentation"]["status"] == "running"
     }));
     assert!(
         !milestones
@@ -561,6 +576,7 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
             panic!("chat stream ended before the ACP update arrived");
         }).await.unwrap();
         assert!(progress.contains("execution.text_delta") && progress.contains("execution.acp_update"));
+        assert!(progress.contains("\"presentation\""));
         assert!(!progress.contains("execution.acp_result"));
     }
     std::fs::write(workspace.join("finish-fixture"), "").unwrap();
