@@ -1,4 +1,5 @@
 use crate::api::{App, router};
+use crate::desktop_acp;
 use ant3::CancellationToken;
 use ant3_domain::Protocol;
 use ant3_models::Models;
@@ -171,11 +172,6 @@ pub async fn start(
     } = options;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
-    let acp = acp_executors
-        .as_deref()
-        .map(runtime::AcpExecutors::load)
-        .transpose()?
-        .unwrap_or_default();
     std::fs::create_dir_all(&data_dir)?;
     #[cfg(unix)]
     {
@@ -218,6 +214,10 @@ pub async fn start(
     }
     let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
     let mut store = Store::open(&database)?;
+    let acp = match acp_executors {
+        Some(path) => runtime::AcpExecutors::load(&path)?,
+        None => desktop_acp::load(&store)?,
+    };
     if let Some(path) = imported_history_db {
         store.set_imported_history_path(path);
     }

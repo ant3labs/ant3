@@ -63,7 +63,7 @@ impl AcpExecutors {
         Self::parse(&std::fs::read(path)?).map_err(Into::into)
     }
 
-    fn parse(bytes: &[u8]) -> std::result::Result<Self, &'static str> {
+    pub fn parse(bytes: &[u8]) -> std::result::Result<Self, &'static str> {
         let entries: Vec<Executor> =
             serde_json::from_slice(bytes).map_err(|_| "invalid ACP executor configuration")?;
         let mut executors = BTreeMap::new();

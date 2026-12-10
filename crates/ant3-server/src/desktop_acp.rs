@@ -1,0 +1,247 @@
+use ant3_platform::store::Store;
+use ant3_worker::AcpExecutors;
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const PROVIDERS: &str = "acp_providers";
+
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub inherit_env: Vec<String>,
+    pub auth_method: Option<String>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub accent: Option<u32>,
+    #[serde(default)]
+    pub codex_home: String,
+    #[serde(default)]
+    pub disabled_models: Vec<String>,
+}
+
+impl Provider {
+    pub fn validate_identity(&self) -> Result<()> {
+        ensure!(
+            !self.id.is_empty()
+                && self.id.len() <= 64
+                && self
+                    .id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)),
+            "提供方 ID 可使用字母、数字、下划线和连字符"
+        );
+        ensure!(!self.name.is_empty(), "请输入提供方名称");
+        Ok(())
+    }
+
+    pub fn source(&self) -> &str {
+        if self.source.is_empty() {
+            &self.id
+        } else {
+            &self.source
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.validate_identity()?;
+        ensure!(
+            !self.codex_home.contains('\0'),
+            "CODEX_HOME 路径包含无效字符"
+        );
+        ensure!(
+            self.codex_home.is_empty()
+                || !self.command.starts_with('-') && !self.command.contains('='),
+            "请使用有效的 ACP 可执行文件路径"
+        );
+        ensure!(
+            !self.command.is_empty() && !self.command.contains('\0'),
+            "请输入可执行命令"
+        );
+        ensure!(
+            self.args.iter().all(|arg| !arg.contains('\0')),
+            "启动参数包含无效字符"
+        );
+        ensure!(
+            self.inherit_env.iter().all(|name| {
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }),
+            "环境变量名只能使用字母、数字和下划线"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct Executor<'a> {
+    id: &'a str,
+    name: &'a str,
+    source: &'a str,
+    accent: Option<u32>,
+    enabled: bool,
+    command: String,
+    args: Vec<String>,
+    inherit_env: &'a [String],
+    auth_method: &'a Option<String>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    disabled_models: &'a [String],
+}
+
+pub fn expand_home(path: &str) -> PathBuf {
+    if let Some(relative) = path.strip_prefix("~/").or_else(|| path.strip_prefix("～/"))
+        && let Some(home) = std::env::home_dir()
+    {
+        return home.join(relative);
+    }
+    PathBuf::from(path)
+}
+
+pub fn launch(provider: &Provider) -> (String, Vec<String>) {
+    let command = expand_home(&provider.command)
+        .to_string_lossy()
+        .into_owned();
+    let package_runner = matches!(provider.command.as_str(), "npx" | "uvx");
+    if !package_runner && provider.codex_home.is_empty() {
+        return (command, provider.args.clone());
+    }
+
+    let mut args = Vec::new();
+    if package_runner {
+        // Finder can omit the package runner and Node.js directories.
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let mut path = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ];
+        if let Some(home) = std::env::home_dir() {
+            path.push(home.join(".local/bin"));
+        }
+        path.extend(std::env::split_paths(&inherited));
+        let path = std::env::join_paths(path).unwrap_or(inherited);
+        args.push(format!("PATH={}", path.to_string_lossy()));
+    }
+    if !provider.codex_home.is_empty() {
+        args.push(format!(
+            "CODEX_HOME={}",
+            expand_home(&provider.codex_home).display()
+        ));
+    }
+    args.push(command);
+    args.extend(provider.args.clone());
+    ("/usr/bin/env".into(), args)
+}
+
+pub fn executor_config(providers: &[Provider]) -> Result<Vec<u8>> {
+    let entries = providers
+        .iter()
+        .map(|provider| {
+            let (command, args) = if provider.enabled {
+                provider.validate()?;
+                launch(provider)
+            } else {
+                (String::new(), Vec::new())
+            };
+            Ok(Executor {
+                id: &provider.id,
+                name: &provider.name,
+                source: provider.source(),
+                accent: provider.accent,
+                enabled: provider.enabled,
+                command,
+                args,
+                inherit_env: if provider.enabled {
+                    &provider.inherit_env
+                } else {
+                    &[]
+                },
+                auth_method: if provider.enabled {
+                    &provider.auth_method
+                } else {
+                    &None
+                },
+                disabled_models: if provider.enabled {
+                    &provider.disabled_models
+                } else {
+                    &[]
+                },
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::to_vec_pretty(&entries)?)
+}
+
+pub(crate) fn load(store: &Store) -> crate::ServerResult<AcpExecutors> {
+    let saved = store.transaction(|tx| {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='desktop_preferences')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(None);
+        }
+        Ok(tx.query_row(
+            "SELECT (SELECT value FROM desktop_preferences WHERE key = ?)",
+            [PROVIDERS],
+            |row| row.get::<_, Option<String>>(0),
+        )?)
+    })?;
+    let Some(saved) = saved else {
+        return Ok(AcpExecutors::default());
+    };
+    let executors = (|| -> Result<AcpExecutors> {
+        let providers: Vec<Provider> = serde_json::from_str(&saved)?;
+        let config = executor_config(&providers)?;
+        AcpExecutors::parse(&config).map_err(anyhow::Error::msg)
+    })();
+    Ok(executors.unwrap_or_else(|_| {
+        eprintln!("Unable to load external agents from desktop preferences: invalid ACP provider configuration");
+        AcpExecutors::default()
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registers_enabled_agents_from_desktop_preferences() {
+        let store = Store::memory().unwrap();
+        assert_eq!(load(&store).unwrap().ids().count(), 0);
+
+        let provider = Provider {
+            id: "configured".into(),
+            name: "Configured agent".into(),
+            command: "agent".into(),
+            enabled: true,
+            ..Provider::default()
+        };
+        let disabled = Provider {
+            id: "disabled".into(),
+            name: "Disabled agent".into(),
+            ..Provider::default()
+        };
+        let saved = serde_json::to_string(&[provider, disabled]).unwrap();
+        store
+            .transaction(|tx| {
+                tx.execute_batch(
+                    "CREATE TABLE desktop_preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                )?;
+                tx.execute(
+                    "INSERT INTO desktop_preferences VALUES (?, ?)",
+                    [PROVIDERS, &saved],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let registered = load(&store).unwrap();
+        assert_eq!(registered.ids().collect::<Vec<_>>(), ["configured"]);
+        assert_eq!(registered.display().len(), 2);
+    }
+}
