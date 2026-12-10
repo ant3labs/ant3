@@ -208,6 +208,7 @@ crates/
 │   │   │   └── traces.rs
 │   │   ├── storage/
 │   │   │   ├── chat.rs
+│   │   │   ├── chat_execution.rs
 │   │   │   ├── interaction.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── plugins.rs
@@ -268,6 +269,7 @@ crates/
 │   │   │   ├── routes.rs
 │   │   │   └── status.rs
 │   │   ├── bootstrap.rs
+│   │   ├── desktop_acp.rs
 │   │   ├── lib.rs
 │   │   └── mcp.rs
 │   ├── tests/
@@ -310,6 +312,7 @@ crates/
     ├── src/
     │   ├── acp/
     │   │   ├── mod.rs
+    │   │   ├── timeline.rs
     │   │   └── transport.rs
     │   ├── board-protocol.txt
     │   ├── colony_memory.rs

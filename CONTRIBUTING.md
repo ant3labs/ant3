@@ -1,29 +1,44 @@
 # Contributing to Ant³
 
-Bug reports, documentation in English or Chinese, integration examples, and focused runtime changes are welcome. The core stays provider-, transport-, and storage-independent; propose a host adapter before adding a mandatory SDK or database dependency.
+Bug reports, documentation in English or Chinese, integration examples, and focused runtime changes are welcome. The standalone `ant3` runtime stays independent of model providers, transports, and storage backends. Propose a host adapter before adding a mandatory SDK or database dependency to the core.
 
 ## Development setup
 
-Install the latest stable Rust (1.99 or newer), then clone the [repository](https://github.com/ant3labs/ant3). Run the offline example before making changes:
+Install stable Rust 1.99 or newer with Clippy and rustfmt, and install Python 3 for the repository checks. Clone the repository and run the offline example from its root. The example exercises the model and tool loop and session deduplication without a daemon or model credentials.
 
 ```sh
+git clone https://github.com/ant3labs/ant3.git
+cd ant3
 cargo run --locked --example quickstart
 ```
 
-The Cargo package and import are `ant3`. The user-facing brand is Ant³. See [brand usage](docs/brand/README.md) when editing public-facing assets.
+For standalone server development, start a daemon with `up`. Use a separate `--data-dir` and `--port` to isolate it from an existing installation. For macOS app integration, launch the app to start its daemon.
 
-The root manifest defines the workspace; the independent `ant3` package lives in `crates/ant3-core`. Domain contracts, model providers, plugin hosting, worker execution, HTTP hosting, HTTP clients, and the CLI each have their own crate. The platform retains application services and business transactions; ant3-storage owns SQLite mechanics and sessions. The server owns the MCP server adapter. See the [workspace boundaries](docs/workspace.zh-CN.md) before adding a cross-crate dependency. The console lives in `web/src/app` and `web/src/features`; it uses native JavaScript and is embedded by the HTTP adapter at compile time. Run the quickstart from the repository root as shown above; start the platform with `cargo run --locked -p ant3-cli -- up`.
+```sh
+cargo run --locked -p ant3-cli -- up
+```
 
-Keep teaching examples in `crates/ant3-plugins/examples` and protocol/SDK/host implementation in their respective crates.
+In another terminal, use `doctor` to check daemon health or `debug` to inspect state as JSON. Use `board` to work with tasks. Pass the same `--port` to these commands if the daemon uses a custom port, and the same `--data-dir` to `debug` and `board` if it uses a custom data directory. Configure a model or register an ACP executor before publishing tasks. [Local platform guide](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 
-Offline regression models live in `crates/ant3-worker/tests/support` and are enabled by test dev-dependencies through `test-support`. They are excluded from normal CLI builds. Do not enable this feature in service or release builds. Startup must not populate business data or load a developer-specific configuration directory implicitly.
+```sh
+cargo run --locked -p ant3-cli -- doctor
+cargo run --locked -p ant3-cli -- debug
+```
+
+## Workspace boundaries
+
+The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](scripts/check-boundaries.py)
+
+Keep process plugin examples in `crates/ant3-plugins/examples`, SDK examples in `crates/ant3-plugin-sdk/examples`, and CLI configuration examples in `crates/ant3-cli/examples`. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
+
+Offline regression models live in `crates/ant3-worker/tests/support`. Enable `test-support` through test dev-dependencies only. Keep service and release startup free of demo business data and implicit loads from developer-specific configuration directories.
 
 ## Before opening a pull request
 
 1. Open an issue first for changes to checkpoint formats, recovery, authorization, cancellation, or public trait contracts. Describe the failure mode and proposed compatibility behavior.
-2. Keep changes focused. A runtime behavior change should include a deterministic regression test that exercises the affected contract, using a local model/tool or memory store where practical.
-3. Update [runtime contracts](docs/runtime.md) and the [Chinese guide](docs/runtime-guide.zh-CN.md) when semantics change. Keep the English and Chinese README setup steps consistent.
-4. Run the checks below and report the result in the pull request. Disclose checks you could not run.
+2. Keep changes focused. For runtime behavior changes, add deterministic coverage for the affected contract using a local model, local tool, or in-memory store where practical. The project is pre-1.0 and uses workspace tests to verify runtime contracts and platform integration.
+3. Update the runtime contract documents when semantics change. Keep the English and Chinese README setup steps consistent. [Runtime contracts](docs/runtime.md) · [Chinese runtime guide](docs/runtime-guide.zh-CN.md)
+4. Run the checks below from the repository root. In the pull request, record the trigger, the resulting behavior, the checks run, and any checks skipped. Describe effects on public APIs, persisted sessions, authority, and external tool effects. [Pull request template](.github/pull_request_template.md)
 
 ```sh
 python3 scripts/render-progress.py --check
@@ -31,17 +46,16 @@ python3 scripts/check-boundaries.py
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+python3 crates/ant3-plugins/examples/http-reader/test_worker.py
 cargo run --locked --example quickstart
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```
 
-Format new Rust code with `rustfmt --edition 2024 path/to/file.rs`. Avoid unrelated repository-wide formatting in a focused patch. CI runs the same compilation, test, example, and documentation checks on the latest stable Rust, with Clippy and rustfmt installed explicitly.
+Run `python3 scripts/render-progress.py` after updating the implementation status JSON or changing the source tree under `crates/`. Format new Rust code with `rustfmt --edition 2024 path/to/file.rs` and keep formatting changes within the patch's scope. CI runs the checks above on Ubuntu with stable Rust. [Check workflow](.github/workflows/check.yml)
 
 ## Review expectations
 
-Explain the concrete trigger and resulting behavior, with a before/after example when useful. Include compatibility consequences for downstream users and persisted sessions. Keep external writes explicit and preserve uncertain outcomes during recovery. New tool implementations must validate their own inputs and document idempotency assumptions.
-
-This repository is pre-1.0. Deterministic workspace tests cover runtime contracts and platform integration. Extend this coverage when changing behavior. See the [local platform guide](docs/getting-started.zh-CN.md) for the current implementation boundary.
+Use a before-and-after example when it clarifies a behavior change. Keep external writes explicit and preserve uncertain outcomes during recovery. New tool implementations must validate their inputs and document idempotency assumptions.
 
 ## Reporting issues
 
