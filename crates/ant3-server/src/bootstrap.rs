@@ -161,6 +161,14 @@ pub async fn start(
     options: Options,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> crate::ServerResult<Daemon> {
+    start_with_desktop_preferences(options, stop, None).await
+}
+
+pub async fn start_with_desktop_preferences(
+    options: Options,
+    stop: impl Future<Output = ()> + Send + 'static,
+    preferences_db: Option<PathBuf>,
+) -> crate::ServerResult<Daemon> {
     let Options {
         port,
         data_dir,
@@ -215,8 +223,8 @@ pub async fn start(
     let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
     let mut store = Store::open(&database)?;
     let acp = match acp_executors {
-        Some(path) => runtime::AcpExecutors::load(&path)?,
-        None => desktop_acp::load(&store)?,
+        Some(path) => runtime::AcpExecutors::load(&path)?.into(),
+        None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,
     };
     if let Some(path) = imported_history_db {
         store.set_imported_history_path(path);

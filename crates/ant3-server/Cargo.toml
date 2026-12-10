@@ -17,6 +17,7 @@ ant3-plugins = { path = "../ant3-plugins" }
 ant3 = { path = "../ant3-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "io-std", "io-util", "process", "fs"] }
 axum = { version = "0.8", features = ["multipart"] }
@@ -30,5 +31,4 @@ ant3-platform = { path = "../ant3-platform", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 async-trait = "0.1"
-rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 ant3-plugin-protocol = { path = "../ant3-plugin-protocol" }

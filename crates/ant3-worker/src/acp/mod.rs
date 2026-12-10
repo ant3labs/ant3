@@ -21,6 +21,25 @@ use ant3::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
 
+#[derive(Clone)]
+pub struct AcpSource(Arc<dyn Fn() -> AcpExecutors + Send + Sync>);
+
+impl AcpSource {
+    pub fn new(snapshot: impl Fn() -> AcpExecutors + Send + Sync + 'static) -> Self {
+        Self(Arc::new(snapshot))
+    }
+
+    pub fn snapshot(&self) -> AcpExecutors {
+        (self.0)()
+    }
+}
+
+impl From<AcpExecutors> for AcpSource {
+    fn from(executors: AcpExecutors) -> Self {
+        Self::new(move || executors.clone())
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct AgentDisplay {
     id: String,

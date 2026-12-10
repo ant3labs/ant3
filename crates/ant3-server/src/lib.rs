@@ -1,7 +1,7 @@
 pub mod api;
 mod bootstrap;
 pub mod desktop_acp;
-pub use bootstrap::{Daemon, Options, start, up, up_with_sharing};
+pub use bootstrap::{Daemon, Options, start, start_with_desktop_preferences, up, up_with_sharing};
 
 pub type ServerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub mod mcp;

@@ -1,8 +1,12 @@
-use ant3_platform::store::Store;
-use ant3_worker::AcpExecutors;
+use ant3_worker::{AcpExecutors, AcpSource};
 use anyhow::{Result, ensure};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
 
 pub const PROVIDERS: &str = "acp_providers";
 
@@ -175,73 +179,158 @@ pub fn executor_config(providers: &[Provider]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(&entries)?)
 }
 
-pub(crate) fn load(store: &Store) -> crate::ServerResult<AcpExecutors> {
-    let saved = store.transaction(|tx| {
-        let exists: bool = tx.query_row(
+pub(crate) fn source(database: &Path) -> crate::ServerResult<AcpSource> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_millis(150))?;
+    let cache = Mutex::new(CachedExecutors {
+        db,
+        version: None,
+        saved: None,
+        executors: AcpExecutors::default(),
+    });
+    Ok(AcpSource::new(move || {
+        let mut cache = cache.lock().expect("ACP configuration cache poisoned");
+        if let Err(error) = cache.refresh() {
+            eprintln!("Unable to read desktop ACP provider settings: {error}");
+        }
+        cache.executors.clone()
+    }))
+}
+
+struct CachedExecutors {
+    db: Connection,
+    version: Option<i64>,
+    saved: Option<String>,
+    executors: AcpExecutors,
+}
+
+impl CachedExecutors {
+    fn refresh(&mut self) -> rusqlite::Result<()> {
+        let version = self
+            .db
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        if self.version == Some(version) {
+            return Ok(());
+        }
+        let exists = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='desktop_preferences')",
             [],
-            |row| row.get(0),
+            |row| row.get::<_, bool>(0),
         )?;
-        if !exists {
-            return Ok(None);
+        let saved = if exists {
+            self.db
+                .query_row(
+                    "SELECT value FROM desktop_preferences WHERE key = ?",
+                    [PROVIDERS],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        self.version = Some(version);
+        if self.saved != saved {
+            self.saved = saved;
+            match self.saved.as_deref().map(parse).transpose() {
+                Ok(executors) => self.executors = executors.unwrap_or_default(),
+                Err(_) => eprintln!(
+                    "Unable to load external agents from desktop preferences: invalid ACP provider configuration"
+                ),
+            }
         }
-        Ok(tx.query_row(
-            "SELECT (SELECT value FROM desktop_preferences WHERE key = ?)",
-            [PROVIDERS],
-            |row| row.get::<_, Option<String>>(0),
-        )?)
-    })?;
-    let Some(saved) = saved else {
-        return Ok(AcpExecutors::default());
-    };
-    let executors = (|| -> Result<AcpExecutors> {
-        let providers: Vec<Provider> = serde_json::from_str(&saved)?;
-        let config = executor_config(&providers)?;
-        AcpExecutors::parse(&config).map_err(anyhow::Error::msg)
-    })();
-    Ok(executors.unwrap_or_else(|_| {
-        eprintln!("Unable to load external agents from desktop preferences: invalid ACP provider configuration");
-        AcpExecutors::default()
-    }))
+        Ok(())
+    }
+}
+
+fn parse(saved: &str) -> Result<AcpExecutors> {
+    let providers: Vec<Provider> = serde_json::from_str(saved)?;
+    let config = executor_config(&providers)?;
+    AcpExecutors::parse(&config).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Options, start};
+    use serde_json::{Value, json};
 
-    #[test]
-    fn registers_enabled_agents_from_desktop_preferences() {
-        let store = Store::memory().unwrap();
-        assert_eq!(load(&store).unwrap().ids().count(), 0);
-
-        let provider = Provider {
-            id: "configured".into(),
-            name: "Configured agent".into(),
-            command: "agent".into(),
+    #[tokio::test]
+    async fn running_daemon_applies_desktop_agent_changes() {
+        let root = std::env::temp_dir().join(format!("ant3-acp-{}", uuid::Uuid::new_v4()));
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let daemon = start(
+            Options {
+                port: 0,
+                data_dir: root.clone(),
+                codex_config_dir: None,
+                model: String::new(),
+                allow_process_plugins: false,
+                acp_executors: None,
+                imported_history_db: None,
+            },
+            async {
+                let _ = stopped.await;
+            },
+        )
+        .await
+        .unwrap();
+        let token = std::fs::read_to_string(root.join("token")).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let read_ids = |endpoint| {
+            let request = client
+                .get(format!(
+                    "http://127.0.0.1:{}/api/v1/{endpoint}",
+                    daemon.port
+                ))
+                .bearer_auth(token.trim());
+            async move {
+                let catalog: Value = request
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                catalog["agent_executors"].clone()
+            }
+        };
+        assert_eq!(read_ids("settings/catalog").await, json!([]));
+        let db = ant3_link::database::open(&root).unwrap();
+        db.execute_batch(
+            "CREATE TABLE desktop_preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        )
+        .unwrap();
+        let mut provider = Provider {
+            id: "fixture".into(),
+            name: "Fixture".into(),
             enabled: true,
+            command: "fixture".into(),
             ..Provider::default()
         };
-        let disabled = Provider {
-            id: "disabled".into(),
-            name: "Disabled agent".into(),
-            ..Provider::default()
-        };
-        let saved = serde_json::to_string(&[provider, disabled]).unwrap();
-        store
-            .transaction(|tx| {
-                tx.execute_batch(
-                    "CREATE TABLE desktop_preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-                )?;
-                tx.execute(
-                    "INSERT INTO desktop_preferences VALUES (?, ?)",
-                    [PROVIDERS, &saved],
-                )?;
-                Ok(())
-            })
+        let save = |provider: &Provider| {
+            db.execute(
+                "INSERT OR REPLACE INTO desktop_preferences VALUES (?, ?)",
+                [PROVIDERS, &serde_json::to_string(&[provider]).unwrap()],
+            )
             .unwrap();
-
-        let registered = load(&store).unwrap();
-        assert_eq!(registered.ids().collect::<Vec<_>>(), ["configured"]);
-        assert_eq!(registered.display().len(), 2);
+        };
+        save(&provider);
+        assert_eq!(read_ids("settings/catalog").await, json!(["fixture"]));
+        assert_eq!(read_ids("snapshot").await, json!(["fixture"]));
+        provider.enabled = false;
+        save(&provider);
+        assert_eq!(read_ids("settings/catalog").await, json!([]));
+        provider.enabled = true;
+        save(&provider);
+        assert_eq!(read_ids("snapshot").await, json!(["fixture"]));
+        db.execute("DELETE FROM desktop_preferences WHERE key = ?", [PROVIDERS])
+            .unwrap();
+        assert_eq!(read_ids("settings/catalog").await, json!([]));
+        drop(db);
+        stop.send(()).unwrap();
+        daemon.wait().await.unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

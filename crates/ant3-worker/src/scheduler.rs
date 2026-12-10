@@ -52,7 +52,7 @@ pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
 
 struct WorkerServices {
     plugins: ant3_plugins::ProcessHost,
-    acp: AcpExecutors,
+    acp: AcpSource,
     work_gate: WorkGate,
 }
 
@@ -62,7 +62,7 @@ pub async fn worker_loop_with_work_gate(
     cancellations: Cancellations,
     shutdown: CancellationToken,
     plugins: ant3_plugins::ProcessHost,
-    acp: AcpExecutors,
+    acp: impl Into<AcpSource>,
     work_gate: WorkGate,
 ) {
     let (revision, active_models) = store.configured_models(&models);
@@ -81,7 +81,7 @@ pub async fn worker_loop_with_work_gate(
         (revision, router),
         WorkerServices {
             plugins,
-            acp,
+            acp: acp.into(),
             work_gate,
         },
     )
@@ -104,7 +104,7 @@ pub async fn worker_loop_with_router(
         (0, router),
         WorkerServices {
             plugins,
-            acp: AcpExecutors::default(),
+            acp: AcpExecutors::default().into(),
             work_gate: WorkGate::default(),
         },
     )
@@ -129,9 +129,9 @@ async fn run_workers(
     let route_stop = shutdown.clone();
     let route_gate = work_gate.clone();
     let processes = plugins.is_enabled();
-    let shared_tool = acp.capability();
+    let route_acp = acp.clone();
     let routing = tokio::spawn(async move {
-        let mut router = router.with_shared_tool(shared_tool.clone());
+        let mut router = router;
         loop {
             let admission = tokio::select! {
                 _ = route_stop.cancelled() => break,
@@ -147,12 +147,13 @@ async fn run_workers(
             if current != revision {
                 match ant3_platform::routing::Router::from_env(&active_models) {
                     Ok(updated) => {
-                        router = updated.with_shared_tool(shared_tool.clone());
+                        router = updated;
                         revision = current;
                     }
                     Err(error) => eprintln!("Router configuration: {error}"),
                 }
             }
+            router = router.with_shared_tool(route_acp.snapshot().capability());
             if let Err(error) = router
                 .route_pending(&route_store, &active_models, processes, route_stop.clone())
                 .await
@@ -182,8 +183,9 @@ async fn run_workers(
             eprintln!("Message reconciliation failed: {error}");
         }
         let (_, active_models) = store.configured_models(&models);
+        let executors = acp.snapshot();
         if let Err(error) =
-            store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp))
+            store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &executors))
         {
             eprintln!("Task board reconciliation failed: {error}");
         }
@@ -213,12 +215,11 @@ async fn run_workers(
                     let cancellations = cancellations.clone();
                     let models = active_models;
                     let plugins = plugins.clone();
-                    let acp = acp.clone();
                     tasks.spawn(async move {
                         if store.run_should_stop(&run).unwrap_or(true) {
                             cancel.cancel();
                         }
-                        let outcome = execute(&store, &models, &work, cancel, &plugins, &acp).await;
+                        let outcome = execute(&store, &models, &work, cancel, &plugins, &executors).await;
                         let report = match outcome {
                             Ok(report) => report,
                             Err(error) => json!({"error":{"code":error.1}}),
@@ -258,7 +259,7 @@ async fn run_workers(
     }
     let (_, active_models) = store.configured_models(&models);
     if let Err(error) =
-        store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp))
+        store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp.snapshot()))
     {
         eprintln!("Task board settlement failed: {error}");
     }
