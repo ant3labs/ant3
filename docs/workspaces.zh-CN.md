@@ -2,6 +2,8 @@
 
 本地 daemon 在数据目录的 `workspaces/<instance_id>/` 保存实例文件。每个 Agent 通过 `platform.workspace` 插件读写自己的相对路径；需要让同一个根任务的其他 Agent 使用某份文件时，发布不可变快照。文件工具不会直接共享整个实例目录。
 
+跨轮次使用上一轮的草稿或成果是后续设计，见[跨轮次工作区续接](workspace-continuation.zh-CN.md)。
+
 ## 文件交接流程
 
 1. 使用绑定 `platform.workspace@1.0.0` 的 Preset 创建两个或更多实例。
