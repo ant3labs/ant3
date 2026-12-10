@@ -364,3 +364,58 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     )?;
     receipt(tx, &fleet, "create", 1, &command, &fingerprint)
 }
+
+impl Store {
+    pub fn spawn(&self, input: &Spawn, key: &str) -> PResult<Value> {
+        self.spawn_with_ttl(input, key, None)
+    }
+    pub fn spawn_with_ttl(
+        &self,
+        input: &Spawn,
+        key: &str,
+        ttl_seconds: Option<u64>,
+    ) -> PResult<Value> {
+        if ttl_seconds.is_some_and(|ttl| ttl == 0 || ttl > 30 * 24 * 60 * 60) {
+            return Err(fault(400, "invalid_ttl"));
+        }
+        if input.count == 0
+            || input.count > crate::limits::INSTANCES
+            || key.is_empty()
+            || key.len() > crate::limits::COMMAND_KEY_BYTES
+        {
+            return Err(fault(400, "invalid_spawn_or_idempotency_key"));
+        }
+        self.transaction(|tx| {
+            let fingerprint = match ttl_seconds {
+                Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
+                None => serde_json::to_string(input)?,
+            };
+            if let Some((old,response)) = tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",[format!("spawn:{key}")], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+                if old != fingerprint { return Err(fault(409,"idempotency_conflict")); }
+                return Ok(serde_json::from_str(&response)?);
+            }
+            crate::lifecycle::reconcile(tx)?;
+            let current = crate::fleets::quota_used(tx)?;
+            if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
+            let template: String = tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![input.preset_name,input.preset_version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
+            let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
+            let fleet = id("fleet");
+            let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
+            tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,'finite',?,'active',1,?,?)",params![fleet,input.preset_name,input.preset_version,snapshot,input.count,ttl_seconds,now()])?;
+            let mut ids=vec![];
+            for slot in 0..input.count {
+                let agent=id("agent");
+                tx.execute(
+                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,1)",
+                    params![agent,fleet,input.preset_name,input.preset_version,snapshot,now(),expires_at,slot],
+                )?;
+                tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,?,1,1,1,?)",params![fleet,slot,agent])?;
+                event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
+                ids.push(agent);
+            }
+            let response=json!({"fleet_id":fleet,"instance_ids":ids,"count":input.count,"mode":"finite","state":"completed","expires_at":expires_at});
+            tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",params![format!("spawn:{key}"),fingerprint,response.to_string()])?;
+            Ok(response)
+        })
+    }
+}

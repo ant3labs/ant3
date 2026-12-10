@@ -27,7 +27,7 @@ Ant³ 的共享任务板负责多 Agent 协作。缺省由控制面选择 Preset
 | 单棵任务树总节点数 | 无固定总量配额，各次拆分仍受上限约束 |
 | 自选池与待命消耗 | 默认最多 64 个待命实例，空闲消耗默认为 0 |
 
-容量取自代码，表示准入和调度限制。[运行时限制](../crates/ant3-core/src/limits.rs) · [选型并行度](../crates/ant3-platform/src/scheduling/routing.rs)
+容量取自代码，表示准入和调度限制。[运行时限制](../crates/ant3-domain/src/limits.rs) · [选型并行度](../crates/ant3-platform/src/scheduling/routing.rs)
 
 ## 验证范围与运行边界
 

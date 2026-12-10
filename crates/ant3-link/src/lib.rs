@@ -1,10 +1,9 @@
 //! The scoped sharing endpoint and client route contract used by Ant³ hosts.
-#[path = "../../ant3-core/src/limits.rs"]
-#[allow(dead_code)]
 mod limits;
 
 mod client;
-pub mod database;
+// Retain the old public import for callers migrating to ant3_storage.
+pub use ant3_storage::database;
 mod discovery;
 mod gateway;
 mod routes;

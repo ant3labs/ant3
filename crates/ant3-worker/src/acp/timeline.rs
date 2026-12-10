@@ -1,5 +1,5 @@
 use super::transport::{Reply, TurnError, TurnEvent};
-use ant3::limits::ACP_OUTPUT_BYTES;
+use crate::limits::ACP_OUTPUT_BYTES;
 use ant3_platform::store::Store;
 use serde_json::{Value, json};
 

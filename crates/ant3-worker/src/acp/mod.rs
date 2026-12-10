@@ -15,9 +15,9 @@ use std::{
 };
 use transport::Session;
 
-use ant3::limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
-pub(super) use ant3::limits::ACP_PROMPT_BYTES as MAX_PROMPT;
-use ant3::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
+use crate::limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
+pub(super) use crate::limits::ACP_PROMPT_BYTES as MAX_PROMPT;
+use crate::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);

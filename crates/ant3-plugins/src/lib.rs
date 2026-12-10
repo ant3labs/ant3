@@ -1,4 +1,5 @@
 //! Content-addressed process plugins with explicit local operator opt-in.
+mod limits;
 mod package;
 mod process;
 use ant3::{CancellationToken, Context, Error, Tool, ToolOutput, ToolSpec};
@@ -45,7 +46,7 @@ impl ProcessHost {
         Self {
             store: Arc::new(store),
             root: None,
-            slots: Arc::new(tokio::sync::Semaphore::new(ant3::limits::PLUGIN_CONCURRENT_PROCESSES)),
+            slots: Arc::new(tokio::sync::Semaphore::new(crate::limits::PLUGIN_CONCURRENT_PROCESSES)),
             active: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -63,7 +64,7 @@ impl ProcessHost {
         Ok(Self {
             store: Arc::new(store),
             root: Some(Arc::new(root)),
-            slots: Arc::new(tokio::sync::Semaphore::new(ant3::limits::PLUGIN_CONCURRENT_PROCESSES)),
+            slots: Arc::new(tokio::sync::Semaphore::new(crate::limits::PLUGIN_CONCURRENT_PROCESSES)),
             active: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -71,7 +72,7 @@ impl ProcessHost {
         self.root.is_some()
     }
     async fn slot(&self) -> PResult<tokio::sync::SemaphorePermit<'_>> {
-        tokio::time::timeout(Duration::from_secs(ant3::limits::PLUGIN_SLOT_TIMEOUT_SECONDS), self.slots.acquire())
+        tokio::time::timeout(Duration::from_secs(crate::limits::PLUGIN_SLOT_TIMEOUT_SECONDS), self.slots.acquire())
             .await
             .map_err(|_| fault(429, "plugin_process_capacity_busy"))?
             .map_err(|_| fault(503, "plugin_host_stopped"))

@@ -79,7 +79,7 @@ pub fn private_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-pub(crate) fn connect(file: &Path) -> Result<Connection> {
+pub fn connect(file: &Path) -> Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)

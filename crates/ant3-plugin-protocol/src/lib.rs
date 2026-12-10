@@ -1,6 +1,4 @@
 //! Portable v1 manifest and strict, bounded JSON Schema subset.
-#[path = "../../ant3-core/src/limits.rs"]
-#[allow(dead_code)]
 mod limits;
 
 use serde::{Deserialize, Serialize};

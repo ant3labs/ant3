@@ -45,7 +45,7 @@ impl Provider {
         }
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(ant3_domain::limits::MODEL_CONNECT_SECONDS))
+            .connect_timeout(Duration::from_secs(MODEL_CONNECT_SECONDS))
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
         Ok(Self {
@@ -512,6 +512,8 @@ fn network_error(error: reqwest::Error) -> Error {
         "provider_network_error"
     })
 }
+
+const MODEL_CONNECT_SECONDS: u64 = 15;
 
 #[derive(Clone, Default)]
 pub struct Models {

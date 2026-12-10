@@ -72,7 +72,7 @@ fn migrates_platform_and_sharing_without_restoring_revoked_devices() {
     let entries = access.access_entries().unwrap();
     assert_eq!(entries[0].id, "existing-device");
     assert_eq!(entries[0].last_seen, Some(23));
-    let db = ant3_link::database::open(&dir.0).unwrap();
+    let db = ant3_storage::database::open(&dir.0).unwrap();
     for (sql, expected) in [
         ("PRAGMA user_version", 35),
         ("SELECT id FROM task_history", 42),
@@ -225,8 +225,8 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 
-    let cache = ant3_link::database::path(&dir.0);
-    ant3_link::database::open(&dir.0)
+    let cache = ant3_storage::database::path(&dir.0);
+    ant3_storage::database::open(&dir.0)
         .unwrap()
         .execute_batch(
             "CREATE TABLE linked_environments (id TEXT PRIMARY KEY, route_catalog TEXT);

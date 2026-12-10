@@ -1,4 +1,4 @@
-use crate::domain::*;
+use crate::error::{PResult, fault};
 use rusqlite::Transaction;
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> PResult<()> {

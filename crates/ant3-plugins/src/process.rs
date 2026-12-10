@@ -66,7 +66,7 @@ impl Process {
         self.input.flush().await.map_err(|_| "plugin_pipe_closed")
     }
     async fn response(&mut self, id: &str, progress: Option<(&dyn Repository, &str)>) -> R<Value> {
-        for _ in 0..=ant3::limits::PLUGIN_PROGRESS_COUNT {
+        for _ in 0..=crate::limits::PLUGIN_PROGRESS_COUNT {
             let mut bytes = Vec::new();
             let n = (&mut self.output)
                 .take(MAX_FRAME + 1)
@@ -87,7 +87,7 @@ impl Process {
             if response.get("id").is_none() && response["method"] == "progress" {
                 let params = &response["params"];
                 if params["invocation_id"] != id
-                    || params["message"].as_str().is_none_or(|m| m.len() > ant3::limits::PLUGIN_PROGRESS_BYTES)
+                    || params["message"].as_str().is_none_or(|m| m.len() > crate::limits::PLUGIN_PROGRESS_BYTES)
                 {
                     return Err("plugin_protocol_error");
                 }

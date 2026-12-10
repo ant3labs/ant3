@@ -9,7 +9,7 @@ use crate::{
     store::{Store, event},
 };
 pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 pub use tools::tools;
 pub use schedules::Schedule;
@@ -423,7 +423,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
             if state == "running" {
                 tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [&run])?;
             } else {
-                crate::storage::sqlite::cancel_parked_run(tx, &run, &agent)?;
+                crate::scheduling::runs::cancel_parked_run(tx, &run, &agent)?;
             }
             crate::lifecycle::drain(tx, &agent, false)?;
         }
@@ -483,16 +483,6 @@ fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
 }
 
 impl Store {
-    pub(crate) fn board_transaction<T>(
-        &self,
-        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
-    ) -> PResult<T> {
-        let mut connection = self.lock()?;
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let result = f(&tx)?;
-        tx.commit()?;
-        Ok(result)
-    }
     pub fn publish_board_task(&self, input: &PublishInput, key: &str) -> PResult<Value> {
         self.publish_board_task_with_attachments(input, key, &[])
     }

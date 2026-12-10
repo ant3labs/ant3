@@ -442,3 +442,9 @@ pub fn runtime_preset(snapshot: &Value) -> PResult<Preset> {
     ensure_active(snapshot)?;
     core(snapshot)
 }
+
+impl Store {
+    pub fn publish(&self, preset: Preset) -> PResult<Value> {
+        self.publish_definition(serde_json::to_value(preset)?)
+    }
+}

@@ -8,6 +8,6 @@ pub mod mcp;
 pub use ant3_worker::check_harness;
 pub use ant3_worker::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
 
-pub use ant3_platform::presets::{AgentChoice, Configuration as PresetConfiguration, ModelChoice};
-pub use ant3_platform::settings::{AntPermissions, ExecutionPermissions};
+pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
+pub use ant3_domain::presets::{AgentChoice, Configuration as PresetConfiguration, ModelChoice};
 pub use ant3_domain::{AntKind, PluginRef, limits};

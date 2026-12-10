@@ -297,7 +297,7 @@ mod tests {
             }
         };
         assert_eq!(read_ids("settings/catalog").await, json!([]));
-        let db = ant3_link::database::open(&root).unwrap();
+        let db = ant3_storage::database::open(&root).unwrap();
         db.execute_batch(
             "CREATE TABLE desktop_preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         )

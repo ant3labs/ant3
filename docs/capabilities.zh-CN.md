@@ -85,7 +85,7 @@
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
 | API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-client/src/lib.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-server/src/mcp.rs`<br>`crates/ant3-cli/tests/entrances.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-client/src/`<br>`crates/ant3-cli/src/`<br>`crates/ant3-server/src/mcp.rs` |
 | 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/storage/chat_execution.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-server/src/events/` |
-| 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-link/src/database.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-link/src/` |
+| 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-link/src/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
 | 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-link/src/gateway.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
 | 监督 Worker 与所有权 fencing | 尚无实现模块 | `crates/ant3-worker/src/` |
@@ -155,15 +155,17 @@ crates/
 │   │   ├── limits.rs
 │   │   ├── messaging.rs
 │   │   ├── notes.rs
+│   │   ├── permissions.rs
+│   │   ├── presets.rs
 │   │   └── traces.rs
 │   └── Cargo.toml
 ├── ant3-link/
 │   ├── src/
 │   │   ├── client.rs
-│   │   ├── database.rs
 │   │   ├── discovery.rs
 │   │   ├── gateway.rs
 │   │   ├── lib.rs
+│   │   ├── limits.rs
 │   │   ├── routes.rs
 │   │   ├── ssh.rs
 │   │   └── store.rs
@@ -206,16 +208,17 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   ├── notes.rs
 │   │   │   ├── routing.rs
+│   │   │   ├── runs.rs
 │   │   │   ├── selfselect.rs
 │   │   │   └── traces.rs
 │   │   ├── storage/
 │   │   │   ├── chat.rs
 │   │   │   ├── chat_execution.rs
 │   │   │   ├── interaction.rs
+│   │   │   ├── migrations.rs
 │   │   │   ├── mod.rs
+│   │   │   ├── model_services.rs
 │   │   │   ├── plugins.rs
-│   │   │   ├── schema32.rs
-│   │   │   ├── schema33.rs
 │   │   │   └── sqlite.rs
 │   │   ├── workspaces/
 │   │   │   ├── mod.rs
@@ -230,7 +233,8 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-protocol/
 │   ├── src/
-│   │   └── lib.rs
+│   │   ├── lib.rs
+│   │   └── limits.rs
 │   └── Cargo.toml
 ├── ant3-plugin-sdk/
 │   ├── examples/
@@ -257,6 +261,7 @@ crates/
 │   │       └── preset.json
 │   ├── src/
 │   │   ├── lib.rs
+│   │   ├── limits.rs
 │   │   ├── package.rs
 │   │   └── process.rs
 │   └── Cargo.toml
@@ -305,6 +310,11 @@ crates/
 │   │       ├── schema.sql
 │   │       └── traces.sql
 │   ├── src/
+│   │   ├── migrations/
+│   │   │   ├── mod.rs
+│   │   │   ├── schema32.rs
+│   │   │   └── schema33.rs
+│   │   ├── database.rs
 │   │   ├── error.rs
 │   │   └── lib.rs
 │   ├── tests/
@@ -319,6 +329,7 @@ crates/
     │   ├── board-protocol.txt
     │   ├── colony_memory.rs
     │   ├── lib.rs
+    │   ├── limits.rs
     │   ├── local.rs
     │   ├── recovery.rs
     │   ├── runner.rs

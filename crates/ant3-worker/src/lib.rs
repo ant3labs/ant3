@@ -10,6 +10,7 @@ pub type Cancellations = Arc<Mutex<HashMap<String, CancellationToken>>>;
 #[cfg(feature = "test-support")]
 #[path = "../tests/support/model.rs"]
 mod fixture;
+mod limits;
 mod acp;
 mod colony_memory;
 mod local;

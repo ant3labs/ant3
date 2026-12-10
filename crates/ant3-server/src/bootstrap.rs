@@ -220,7 +220,7 @@ pub async fn start_with_desktop_preferences(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid local token file".into());
     }
-    let database = ant3_link::database::prepare_for_daemon(&data_dir)?;
+    let database = ant3_storage::database::prepare_for_daemon(&data_dir)?;
     let mut store = Store::open(&database)?;
     let acp = match acp_executors {
         Some(path) => runtime::AcpExecutors::load(&path)?.into(),

@@ -10,12 +10,12 @@
 | `ant3-plugin-sdk` | 插件作者 SDK | plugin-protocol |
 | `ant3-models` | 三类模型协议、配置加载与 Provider | core、domain |
 | `ant3-plugins` | 插件安装、摘要验证、进程管理、执行与取消 | core、domain、plugin-protocol |
-| `ant3-storage` | SQLite 连接、schema、事务、SessionStore | core、domain |
+| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | core、domain |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与插件存储适配 | core、domain、storage、models、plugins、plugin-protocol |
 | `ant3-worker` | Run 执行、恢复、队列消费与工具装配 | core、platform、models、plugins |
-| `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | 无 |
-| `ant3-server` | HTTP、认证、工作坊活动流、MCP 与 daemon 装配 | core、domain、platform、models、plugins、worker、client、link |
-| `ant3-client` | 类型化 HTTP 客户端 | domain |
+| `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | domain、storage |
+| `ant3-server` | HTTP、认证、工作坊活动流、MCP 与 daemon 装配 | core、domain、platform、models、plugins、worker、client、link、storage |
+| `ant3-client` | CLI 与对外 MCP 共用的本机 HTTP 客户端 | domain |
 | `ant3-cli` | 命令解析、输出与启动服务入口 | domain、client、server、link |
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
@@ -46,7 +46,9 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 | `ant3_platform::plugins` | `ant3_plugins`；平台保留重导出 |
 | 共享请求与策略类型 | `ant3_domain`；原平台业务模块保留对应重导出 |
 
-storage 负责连接、schema 初始化、事务和会话持久化；platform::storage::Store 保留应用查询、业务事务与历史数据回填。Worker 通过 Store 使用应用用例，尚未抽象为完整 Repository 接口。
+`ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备授权表和旧共享数据由 `ant3-link` 管理。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
+
+任务请求、Preset 配置与执行权限定义在 `ant3-domain`，供应用和服务端共用。Harness、设备共享和进程插件各自定义本层的容量限制。
 
 对外 MCP Server 位于 `ant3-server/src/mcp.rs`，通过 `ant3-client` 调用本机 HTTP。跨设备配对与共享网关在 `ant3-link`，通过受设备授权的入口访问同一宿主。
 

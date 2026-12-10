@@ -2,6 +2,7 @@
 """Check workspace dependency boundaries, including transitive normal dependencies."""
 import json
 from pathlib import Path
+import re
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
@@ -21,6 +22,10 @@ def closure(name, trail=()):
     return result
 
 for name, package in packages.items():
+    crate = Path(package['manifest_path']).parent
+    for source in crate.rglob('*.rs'):
+        for path in re.findall(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]', source.read_text()):
+            assert (source.parent / path).resolve().is_relative_to(crate), (source, path)
     assert 'test-support' not in package['features'].get('default', []), name
     for dependency in package['dependencies']:
         if dependency['kind'] != 'dev':
@@ -33,6 +38,8 @@ for name in ['ant3-domain', 'ant3-client', 'ant3-models', 'ant3-plugins']:
     assert not dependencies & {'rusqlite', 'axum', 'ant3-platform', 'ant3-worker', 'ant3-server'}, (name, dependencies)
 assert not closure('ant3-client') & {'ant3', 'ant3-plugins', 'ant3-models'}
 assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
+assert not closure('ant3-plugin-protocol') & packages.keys()
+assert not closure('ant3-link') & {'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli'}
 assert not closure('ant3-platform') & {'ant3-client', 'ant3-worker', 'ant3-server', 'ant3-cli'}
 assert not closure('ant3-server') & {'ant3-cli'}
 assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-client', 'ant3-worker', 'ant3-plugins'}

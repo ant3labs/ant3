@@ -3,13 +3,15 @@ use ant3::{
     Error, Result as HResult,
     session::{Session, SessionStore},
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
+pub mod database;
 pub mod error;
+mod migrations;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 41;
 #[derive(Clone)]
@@ -74,6 +76,19 @@ impl Database {
             version,
         ))
     }
+    /// Upgrade the runtime schema and apply product data migrations atomically.
+    pub fn upgrade(
+        &self,
+        apply_data_migrations: impl FnOnce(&Transaction<'_>, i64) -> PResult<()>,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            migrations::upgrade(tx, version)?;
+            apply_data_migrations(tx, version)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            Ok(())
+        })
+    }
     pub fn previous_version(&self) -> i64 {
         self.2
     }
@@ -101,8 +116,21 @@ impl Database {
             .map_err(|_| fault(500, "storage_lock_poisoned"))
     }
     pub fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
+        self.transaction_with_behavior(TransactionBehavior::Deferred, f)
+    }
+    pub fn immediate_transaction<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
+    ) -> PResult<T> {
+        self.transaction_with_behavior(TransactionBehavior::Immediate, f)
+    }
+    fn transaction_with_behavior<T>(
+        &self,
+        behavior: TransactionBehavior,
+        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
+    ) -> PResult<T> {
         let mut connection = self.lock()?;
-        let tx = connection.transaction()?;
+        let tx = connection.transaction_with_behavior(behavior)?;
         let value = f(&tx)?;
         tx.commit()?;
         Ok(value)

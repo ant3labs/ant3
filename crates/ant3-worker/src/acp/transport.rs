@@ -9,8 +9,8 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
-use ant3::limits::ACP_FRAME_BYTES as MAX_FRAME;
-use ant3::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
+use crate::limits::ACP_FRAME_BYTES as MAX_FRAME;
+use crate::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
 type ProtocolResult<T> = Result<T, &'static str>;
 
 pub(super) struct Session {

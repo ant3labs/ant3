@@ -113,6 +113,8 @@ dependencies = [
 name = "ant3-link"
 version = "0.1.0"
 dependencies = [
+ "ant3-domain",
+ "ant3-storage",
  "anyhow",
  "axum",
  "futures-util",
@@ -207,6 +209,7 @@ dependencies = [
  "ant3-platform",
  "ant3-plugin-protocol",
  "ant3-plugins",
+ "ant3-storage",
  "ant3-worker",
  "anyhow",
  "async-trait",
@@ -229,9 +232,12 @@ version = "0.1.0"
 dependencies = [
  "ant3",
  "ant3-domain",
+ "anyhow",
  "async-trait",
  "rusqlite",
  "serde_json",
+ "url",
+ "uuid",
 ]
 
 [[package]]

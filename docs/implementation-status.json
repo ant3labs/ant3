@@ -479,7 +479,7 @@
     "detail": "共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。",
     "source": [
       "crates/ant3-link/src/gateway.rs",
-      "crates/ant3-link/src/database.rs",
+      "crates/ant3-storage/src/database.rs",
       "crates/ant3-link/tests/multi_route.rs"
     ],
     "target": [

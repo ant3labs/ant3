@@ -143,7 +143,7 @@ impl Router {
             let demo = preset.protocol == Protocol::Demo
                 && cfg!(feature = "test-support")
                 && self.model.is_none();
-            let harness = demo || configuration.model_provider(store, models, &preset).is_ok();
+            let harness = demo || store.configured_preset_provider(&configuration, models, &preset).is_ok();
             let use_external_agent = configuration.use_external_agent(harness, agent);
             if !harness && !use_external_agent {
                 continue;

@@ -192,7 +192,7 @@ pub(super) async fn execute(
     let permissions = kind
         .map(|kind| store.settings_config().map(|settings| settings.ant_permissions.for_kind(kind)))
         .transpose()?.unwrap_or_default();
-    let provider = configuration.model_provider(store, models, &preset);
+    let provider = store.configured_preset_provider(&configuration, models, &preset);
     let demo = cfg!(feature = "test-support") && preset.protocol == Protocol::Demo;
     let agent_available = permissions.allows_external()
         && configuration.agent.as_ref().is_some_and(|agent| acp.contains(&agent.executor));
@@ -326,7 +326,7 @@ pub(super) async fn execute(
             loop {
                 let page = store.board_audit_evidence(run, offset, 4000)?;
                 evidence.push_str(page["content"].as_str().unwrap_or_default());
-                if evidence.len() > ant3::limits::AUDIT_EVIDENCE_BYTES {
+                if evidence.len() > ant3_platform::limits::AUDIT_EVIDENCE_BYTES {
                     store.submit_board_audit(run, &json!({"status":"unknown","reason":"Evidence exceeds the ACP audit prompt limit."}))?;
                     return Ok(json!({"output":"Evidence exceeds the ACP audit prompt limit."}));
                 }
@@ -496,7 +496,7 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     }));
-    instructions.push_str(&conversation.prompt(ant3::limits::CONVERSATION_PROMPT_BYTES));
+    instructions.push_str(&conversation.prompt(ant3_platform::limits::CONVERSATION_PROMPT_BYTES));
     registry
         .task(AgentProfile {
             name: "agent".into(),
