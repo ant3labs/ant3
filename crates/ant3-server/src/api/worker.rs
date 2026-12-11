@@ -46,7 +46,7 @@ pub(super) async fn service(
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
     work_gate: Option<axum::Extension<ant3_worker::WorkGate>>,
     headers: HeaderMap,
-    Json(operation): Json<Operation>,
+    Json(mut operation): Json<Operation>,
 ) -> PResult<Json<Value>> {
     let worker = headers
         .get(WORKER_ID_HEADER)
@@ -54,15 +54,21 @@ pub(super) async fn service(
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
         .ok_or_else(|| fault(403, "worker_pairing_required"))?;
     let store = &app.store;
-    let lease = match &operation {
+    let lease = match &mut operation {
         Operation::Claim => None,
         Operation::Start { lease }
         | Operation::Renew { lease }
         | Operation::Progress { lease, .. }
         | Operation::Finish { lease, .. } => Some(lease),
     };
-    if lease.is_some_and(|lease| !lease.belongs_to(worker)) {
-        return Err(fault(403, "worker_lease_mismatch"));
+    if let Some(lease) = lease {
+        if !lease.belongs_to(worker) {
+            return Err(fault(403, "worker_lease_mismatch"));
+        }
+        lease.run_id = store.canonical_id(
+            ant3_platform::storage::ids::ResourceId::Run,
+            std::mem::take(&mut lease.run_id),
+        )?;
     }
     let result = match operation {
         Operation::Claim => {

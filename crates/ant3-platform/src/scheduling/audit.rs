@@ -88,7 +88,7 @@ pub(crate) fn maybe_start(
     if evidence.len() > crate::limits::AUDIT_EVIDENCE_BYTES {
         return Ok(false);
     }
-    let id = id("audit");
+    let id = new_id();
     tx.execute(
         "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
         params![id, task_id, attempt, policy.preset_name, policy.preset_version, policy.max_auto_reworks, evidence, digest(&evidence), task["acceptance"].as_str().unwrap(), now(), now() + REVIEW_DEADLINE_MS],
@@ -267,7 +267,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
         if input.len() > crate::limits::AUDIT_INPUT_BYTES {
             return settle(tx, &job, "failed", Some("audit_context_too_large"));
         }
-        let run = crate::domain::id("run");
+        let run = crate::domain::new_id();
         tx.execute(
             "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
             params![run, member, input, now()],

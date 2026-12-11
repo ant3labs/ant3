@@ -1,3 +1,4 @@
+use ant3_platform::storage::ids::ResourceId;
 use super::*;
 use sha2::{Digest, Sha256};
 use ant3_worker::{AcpExecutors, AcpSource};
@@ -87,7 +88,7 @@ pub(super) async fn task_execution_status(
     State(app): State<App>,
     Path(task): Path<String>,
 ) -> PResult<Json<Value>> {
-    let task = app.store.canonical_task_id(task)?;
+    let task = app.store.canonical_id(ResourceId::Task, task)?;
     Ok(Json(app.store.task_execution_status(&task)?))
 }
 
@@ -97,7 +98,7 @@ pub(super) async fn post_task_input(
     headers: HeaderMap,
     Json(input): Json<ant3_platform::scheduling::interaction::TaskInput>,
 ) -> PResult<Json<Value>> {
-    let task = app.store.canonical_task_id(task)?;
+    let task = app.store.canonical_id(ResourceId::Task, task)?;
     app.store.post_task_input(&task, &input, key(&headers)?)?;
     Ok(Json(app.store.board_task(&task)?))
 }
@@ -106,9 +107,10 @@ pub(super) async fn control_task_run(
     State(app): State<App>,
     Path(task): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_platform::scheduling::interaction::RunControl>,
+    Json(mut input): Json<ant3_platform::scheduling::interaction::RunControl>,
 ) -> PResult<Json<Value>> {
-    let task = app.store.canonical_task_id(task)?;
+    input.run_id = app.store.canonical_id(ResourceId::Run, input.run_id)?;
+    let task = app.store.canonical_id(ResourceId::Task, task)?;
     Ok(Json(app.store.control_task_run(&task, &input, key(&headers)?)?))
 }
 
@@ -149,7 +151,7 @@ pub(super) async fn board_show(
     Path(id): Path<String>,
     Query(query): Query<BoardTaskQuery>,
 ) -> PResult<Response> {
-    let id = app.store.canonical_task_id(id)?;
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
     if let Some(position) = query.attachment {
         return download(move || app.store.board_attachment(&id, position)).await;
     }
@@ -220,16 +222,17 @@ pub(super) async fn board_cancel(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
-    let id = app.store.canonical_task_id(id)?;
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.cancel_board_task(&id)?))
 }
 pub(super) async fn board_review(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_platform::board::ReviewInput>,
+    Json(mut input): Json<ant3_platform::board::ReviewInput>,
 ) -> PResult<Json<Value>> {
-    let id = app.store.canonical_task_id(id)?;
+    input.run_id = app.store.canonical_id(ResourceId::Run, input.run_id)?;
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.review_board_task(
         &id,
         &input,
@@ -243,14 +246,14 @@ pub(super) async fn board_traces(
     let root = query
         .get("root_id")
         .ok_or_else(|| fault(400, "root_id_required"))?;
-    let root = app.store.canonical_task_id(root.to_owned())?;
+    let root = app.store.canonical_id(ResourceId::Task, root.to_owned())?;
     Ok(Json(app.store.board_traces(&root)?))
 }
 pub(super) async fn board_energy(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
-    let id = app.store.canonical_task_id(id)?;
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.board_energy(&id)?))
 }
 pub(super) async fn swarm_pool(State(app): State<App>) -> PResult<Json<Value>> {
@@ -281,12 +284,14 @@ pub(super) async fn fleets(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(json!({"fleets":app.store.fleets()?})))
 }
 pub(super) async fn fleet(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Fleet, id)?;
     Ok(Json(app.store.fleet(&id)?))
 }
 pub(super) async fn operation(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Operation, id)?;
     Ok(Json(app.store.operation(&id)?))
 }
 pub(super) async fn fleet_action(
@@ -295,6 +300,7 @@ pub(super) async fn fleet_action(
     headers: HeaderMap,
     Json(input): Json<FleetAction>,
 ) -> PResult<(StatusCode, Json<Value>)> {
+    let id = app.store.canonical_id(ResourceId::Fleet, id)?;
     Ok((
         StatusCode::ACCEPTED,
         Json(app.store.fleet_action(&id, &input, key(&headers)?)?),
@@ -320,12 +326,14 @@ pub(super) async fn transition(
     Path(agent): Path<String>,
     Json(input): Json<Action>,
 ) -> PResult<Json<Value>> {
+    let agent = app.store.canonical_id(ResourceId::Instance, agent)?;
     Ok(Json(app.store.transition(&agent, &input.action)?))
 }
 pub(super) async fn session(
     State(app): State<App>,
     Path(agent): Path<String>,
 ) -> PResult<Json<Value>> {
+    let agent = app.store.canonical_id(ResourceId::Instance, agent)?;
     if !app.store.instance_exists(&agent)? {
         return Err(fault(404, "instance_not_found"));
     }
@@ -340,6 +348,7 @@ pub(super) async fn cancel(
     State(app): State<App>,
     Path(run): Path<String>,
 ) -> PResult<Json<Value>> {
+    let run = app.store.canonical_id(ResourceId::Run, run)?;
     let result = app.store.cancel(&run)?;
     if let Some(token) = app.cancellations.lock().await.get(&run) {
         token.cancel();
@@ -492,6 +501,7 @@ pub(super) async fn events(
 }
 
 pub(super) async fn run(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Run, id)?;
     Ok(Json(app.store.run(&id)?))
 }
 
@@ -499,8 +509,14 @@ pub(super) async fn send_message(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_platform::messaging::MessageInput>,
+    Json(mut input): Json<ant3_platform::messaging::MessageInput>,
 ) -> PResult<(StatusCode, Json<Value>)> {
+    for reference in [&mut input.causation_id, &mut input.correlation_id] {
+        if let Some(id) = reference.take() {
+            *reference = Some(app.store.canonical_id(ResourceId::Message, id)?);
+        }
+    }
+    let id = app.store.canonical_id(ResourceId::Instance, id)?;
     Ok((
         StatusCode::ACCEPTED,
         Json(app.store.send_message(
@@ -513,14 +529,18 @@ pub(super) async fn send_message(
 }
 pub(super) async fn messages(
     State(app): State<App>,
-    Query(query): Query<ant3_platform::messaging::MessageQuery>,
+    Query(mut query): Query<ant3_platform::messaging::MessageQuery>,
 ) -> PResult<Json<Value>> {
+    if let Some(id) = query.instance_id.take() {
+        query.instance_id = Some(app.store.canonical_id(ResourceId::Instance, id)?);
+    }
     Ok(Json(app.store.messages(&query)?))
 }
 pub(super) async fn message(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Message, id)?;
     Ok(Json(app.store.message(&id)?))
 }
 pub(super) async fn message_action(
@@ -529,6 +549,7 @@ pub(super) async fn message_action(
     headers: HeaderMap,
     Json(input): Json<ant3_platform::messaging::MessageAction>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Message, id)?;
     Ok(Json(app.store.message_action(
         &id,
         &input,
@@ -549,6 +570,7 @@ pub(super) async fn workspace_files(
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Instance, id)?;
     Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_files(&id, &q.path)?))
 }
 pub(super) async fn workspace_file(
@@ -556,6 +578,7 @@ pub(super) async fn workspace_file(
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Instance, id)?;
     Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_read(&id, &q.path)?))
 }
 #[derive(Deserialize)]
@@ -591,6 +614,7 @@ pub(super) async fn workspace_artifact(
     Path(id): Path<String>,
     Query(query): Query<ArtifactQuery>,
 ) -> PResult<Response> {
+    let id = app.store.canonical_id(ResourceId::Artifact, id)?;
     if query.download == Some(true) {
         return download(move || app.store.workspace_artifact_bytes(&id)).await;
     }

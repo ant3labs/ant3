@@ -242,16 +242,26 @@ impl Table {
                     ("Message", "/text_preview", 35),
                 ],
             ),
+            Self::Fleets if lang.is_chinese() => (
+                "fleets",
+                "fleets",
+                &[
+                    ("蚁种", "/preset_name", 34),
+                    ("状态", "/state", 0),
+                    ("模式", "/mode", 0),
+                    ("当前 / 目标", "/current_count", 0),
+                    ("实例池 ID", "/id", 0),
+                ],
+            ),
             Self::Fleets => (
                 "fleets",
                 "fleets",
                 &[
-                    ("Fleet ID", "/id", 0),
-                    ("State", "/state", 0),
                     ("Preset", "/preset_name", 34),
-                    ("Ready", "/ready_count", 0),
-                    ("Desired", "/desired_count", 0),
-                    ("Revision", "/revision", 0),
+                    ("Status", "/state", 0),
+                    ("Mode", "/mode", 0),
+                    ("Live / target", "/current_count", 0),
+                    ("Fleet ID", "/id", 0),
                 ],
             ),
             Self::Instances => (
@@ -390,6 +400,33 @@ impl Table {
                         let field = item.pointer(pointer).unwrap_or(&Value::Null);
                         let text = match (self, *pointer, field) {
                             (Self::Tasks, "/state", _) => lang.state(item).into(),
+                            (Self::Fleets, "/state", Value::String(state)) => {
+                                match state.as_str() {
+                                    "completed" => lang.text("Batch ended", "批次已结束"),
+                                    "active" => lang.text("Active", "运行中"),
+                                    "provisioning" => {
+                                        lang.text("Preparing instances", "正在准备实例")
+                                    }
+                                    "draining" => {
+                                        lang.text("Finishing active runs", "等待现有运行结束")
+                                    }
+                                    "terminated" => lang.text("Terminated", "已关闭"),
+                                    _ => state,
+                                }
+                                .into()
+                            }
+                            (Self::Fleets, "/mode", Value::String(mode)) => match mode.as_str() {
+                                "finite" => lang.text("One-time", "一次性"),
+                                "maintain" => lang.text("Maintained", "常驻补位"),
+                                _ => mode,
+                            }
+                            .into(),
+                            (Self::Fleets, "/current_count", _) => format!(
+                                "{} / {}",
+                                scalar("current_count", field),
+                                scalar("desired_count", &item["desired_count"]),
+                            ),
+
                             (Self::Sharing, "/client", Value::Bool(true)) => "Device".into(),
                             (Self::Sharing, "/client", Value::Bool(false)) => "Invitation".into(),
                             (Self::Sharing, "/worker", Value::Bool(true)) => "Worker".into(),

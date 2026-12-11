@@ -283,7 +283,7 @@ pub async fn messages(args: MessageArgs, data_dir: &Path, mode: Mode) -> ClientR
         .await
 }
 resource!(FleetArgs, FleetAction {
-    /// List Agent fleets.
+    /// List Agent instance pools, including ended one-time batches.
     List,
     /// Inspect a fleet, its slots, and its operation history.
     Show { id: String },

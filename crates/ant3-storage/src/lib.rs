@@ -13,7 +13,7 @@ pub mod database;
 pub mod error;
 mod migrations;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {

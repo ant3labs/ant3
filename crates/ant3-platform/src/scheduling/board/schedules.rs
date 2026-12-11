@@ -64,7 +64,7 @@ impl Store {
             if due_at <= now || due_at - now > MAX_INTERVAL_MS {
                 return Err(fault(400, "invalid_task_schedule"));
             }
-            let task_id = new_task_id();
+            let task_id = new_id();
             insert_task(tx, &task_id, &task_id, None, publication, 0, None)?;
             tx.execute("UPDATE board_tasks SET state='scheduled' WHERE id=?", [&task_id])?;
             tx.execute(
@@ -97,7 +97,7 @@ impl Store {
             for (schedule_id, due_at, interval, publication) in &rows {
                 let fired = if let Some(interval) = interval {
                     let publication: PublishInput = serde_json::from_str(publication)?;
-                    let task_id = new_task_id();
+                    let task_id = new_id();
                     insert_task(tx, &task_id, &task_id, None, &publication, 0, None)?;
                     conversation::freeze(tx, &task_id, &publication.instructions)?;
                     let next_due = at - (at - due_at) % interval + interval;

@@ -1,8 +1,7 @@
 use crate::*;
 
 pub fn task_id_suffix(id: &str) -> Option<&str> {
-    let suffix = id.strip_prefix("task_").unwrap_or(id);
-    (suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(suffix)
+    id_suffix(id, "task_")
 }
 
 pub fn task_reference(instructions: &str) -> Option<(&str, &str)> {

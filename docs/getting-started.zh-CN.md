@@ -76,7 +76,7 @@ ant3 debug board TASK_ID
 
 `publish` 返回任务 ID。发布时无需创建实例，平台会从可用 Preset 中选型。实例认领后执行或拆分，子任务完成后父任务可再次被认领以整合结果。根任务执行成功后进入验收。通过验收后归档，退回会保留原结果和意见并触发返工。[任务板状态与验收](task-board.zh-CN.md)
 
-任务详情把状态、进展、待回答问题和结果放在前面。新任务使用 32 位十六进制 ID。旧任务可用原 ID 或省去 `task_` 的 ID 查询、验收或取消。人类模式显示去掉前缀的 ID，旧任务的 JSON 和已有链接仍可沿用原 ID。
+任务详情把状态、进展、待回答问题和结果放在前面。任务、实例池、实例、运行、操作、消息、产物和审计使用无前缀的 32 位十六进制 ID。数据库升级会迁移已有记录和引用。API 继续识别旧格式的资源 ID，返回值使用迁移后的 ID。
 
 用 `board publish --attach PATH` 添加附件，`board attachment` 从任务取回输入文件。执行中可用 `board input` 补充要求或用 `--question-id` 回答提问，使用 `board pause` 或 `board resume` 控制指定 Run。完成后可用 `deliveries work` 和 `deliveries files` 检索交付，用 `deliveries download` 保存产物。
 
@@ -95,9 +95,9 @@ ant3 debug settings
 
 `inbox` 汇集待验收、预算耗尽与结果未知等事项。`colony` 查看成员、蚁种经验与自选池。`runs` 查看执行与工具回执。`workspace` 读取目录或 UTF-8 文件。实例和池由 `ant3 instances` 与 `ant3 fleets` 管理，使用各自的 `--help` 查看命令。
 
-## Agent 池
+## Agent 实例池（Fleet）
 
-Agent 池管理同一个 Preset 的多个实例。`finite` 创建有限批次，`maintain` 为已终止的实例补建。创建或扩缩容返回 Operation，使用 `ant3 operations show OPERATION_ID` 查询结果。池的生命周期和任务验收分别通过各自的状态查询。[示例配置](../crates/ant3-cli/examples/) · [Preset 组合](presets.zh-CN.md)
+Agent 池管理同一个 Preset 的多个实例。`finite` 创建一次性批次，批次实例全部退出后显示已结束。`maintain` 保持目标实例数，实例退出后会补位。任务派工和独立验收也会创建单实例批次。创建或扩缩容返回 Operation，使用 `ant3 operations show OPERATION_ID` 查询结果。池的生命周期和任务验收分别通过各自的状态查询。[示例配置](../crates/ant3-cli/examples/) · [Preset 组合](presets.zh-CN.md)
 
 ## HTTP 与 MCP
 

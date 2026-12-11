@@ -10,7 +10,7 @@ use crate::{
     store::{Store, event},
 };
 pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 pub use tools::tools;
 pub use schedules::Schedule;
@@ -20,35 +20,6 @@ pub use ant3_domain::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_domain::traces::TraceInput;
-fn new_task_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()
-}
-
-/// Keep historical IDs as stored, so foreign keys, event subjects and receipts remain valid.
-fn resolve_task_id(db: &Connection, id: &str) -> PResult<Option<String>> {
-    let Some(suffix) = ant3_domain::board::task_id_suffix(id) else {
-        return Ok(None);
-    };
-    let alias = if suffix == id { format!("task_{suffix}") } else { suffix.to_owned() };
-    Ok(db.query_row(
-        "SELECT id FROM board_tasks WHERE id IN (?1, ?2) ORDER BY id <> ?1 LIMIT 1",
-        params![id, alias],
-        |row| row.get(0),
-    ).optional()?)
-}
-
-impl Store {
-    /// Resolve either spelling at an external task entry point. Missing IDs retain the
-    /// endpoint's normal not-found behavior.
-    pub fn canonical_task_id(&self, id: String) -> PResult<String> {
-        if ant3_domain::board::task_id_suffix(&id).is_none() {
-            return Ok(id);
-        }
-        let db = self.lock()?;
-        Ok(resolve_task_id(&db, &id)?.unwrap_or(id))
-    }
-}
-
 pub(crate) fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
@@ -559,7 +530,7 @@ impl Store {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
-            let id=new_task_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
+            let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
             conversation::freeze(tx, &id, &input.instructions)?;
             attachments::insert(tx, &id, attachments)?;
             if automatic {
@@ -834,7 +805,7 @@ impl Store {
             if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}
             let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
             let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?,&serde_json::Map::new())?;
-            let fleet=id("fleet");let agent=id("agent");let run=id("run");
+            let fleet=new_id();let agent=new_id();let run=new_id();
             tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
             tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
             tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
@@ -894,7 +865,7 @@ impl Store {
             if existing {return Err(fault(409,"board_task_already_split"));}
             let mut children=vec![];
             for (index, input) in input.tasks.iter().enumerate() {
-                let child=new_task_id();
+                let child=new_id();
                 insert_task(tx,&child,s["root_id"].as_str().unwrap(),Some(parent),input,depth+1,Some(run))?;
                 if portable.contains(&index) {
                     tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [&child])?;

@@ -48,7 +48,7 @@ impl Store {
             if state != "ready" || expired {
                 return Err(fault(409, "instance_not_ready"));
             }
-            let run = id("run");
+            let run = new_id();
             tx.execute(
                 "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
                 params![run, agent, input.text, now()],

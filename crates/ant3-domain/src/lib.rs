@@ -29,6 +29,14 @@ pub fn now() -> i64 {
 pub fn id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
 }
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+pub fn id_suffix<'a>(id: &'a str, prefix: &str) -> Option<&'a str> {
+    let suffix = id.strip_prefix(prefix).unwrap_or(id);
+    (suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(suffix)
+}
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= crate::limits::IDENTIFIER_BYTES

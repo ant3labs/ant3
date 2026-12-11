@@ -36,7 +36,7 @@ enum Command {
     Board(cli::BoardArgs),
     /// Send and inspect durable messages for Agent instances.
     Messages(cli::MessageArgs),
-    /// Manage durable fleets and asynchronous operation receipts.
+    /// Manage pools of instances that share an Agent Preset.
     Fleets(cli::FleetArgs),
     /// Inspect instances, manage lifecycle, and read durable sessions.
     Instances(cli::InstanceArgs),

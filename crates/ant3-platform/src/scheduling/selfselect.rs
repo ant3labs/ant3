@@ -262,7 +262,7 @@ fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
         stimulus,
         threshold,
     } = c;
-    let run = id("run");
+    let run = new_id();
     let input = format!(
         "Execute self-selected task {task_id}. Use the board to inspect its scope and any completed contributions."
     );

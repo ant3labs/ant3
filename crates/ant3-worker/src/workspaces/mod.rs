@@ -44,11 +44,23 @@ fn instance_root(store: &Store, instance: &str) -> PResult<PathBuf> {
     local_root(store, instance)
 }
 
+// Retain the directory used by a migrated instance and its saved session paths.
+pub(crate) fn workspace_path(root: &Path, instance: &str) -> PathBuf {
+    let path = root.join(instance);
+    if ant3_platform::domain::id_suffix(instance, "").is_some() && !path.exists() {
+        let legacy = root.join(format!("agent_{instance}"));
+        if legacy.is_dir() {
+            return legacy;
+        }
+    }
+    path
+}
+
 fn local_root(store: &Store, instance: &str) -> PResult<PathBuf> {
     if !valid_name(instance) {
         return Err(fault(400, "invalid_instance_id"));
     }
-    let root = store.workspace_root()?.join(instance);
+    let root = workspace_path(&store.workspace_root()?, instance);
     std::fs::create_dir_all(&root).map_err(io)?;
     Ok(root)
 }
@@ -189,7 +201,7 @@ pub fn prepare_board_attachments(store: &Store, run: &str) -> PResult<String> {
     }
 
     let io = |_| fault(500, "task_attachment_workspace_error");
-    let workspace = store.workspace_root()?.join(instance);
+    let workspace = workspace_path(&store.workspace_root()?, &instance);
     fs::create_dir_all(&workspace).map_err(io)?;
     if fs::symlink_metadata(&workspace).map_err(io)?.is_symlink() {
         return Err(fault(500, "task_attachment_workspace_error"));

@@ -352,7 +352,7 @@ pub(super) async fn execute(
         let output = acp
             .run_selected(
                 store.clone(),
-                store.workspace_root()?.join(agent),
+                super::workspaces::workspace_path(&store.workspace_root()?, agent),
                 choice,
                 run,
                 prompt,
@@ -434,7 +434,7 @@ pub(super) async fn execute(
             if permissions.allows_external() && (configuration.agent.is_some()
                 || (snapshot.get("configuration").is_none() && !solo && !queen))
                 && let Some(tool) =
-                    acp.tool(store.clone(), root.join(agent), configuration.agent.clone())
+                    acp.tool(store.clone(), super::workspaces::workspace_path(&root, agent), configuration.agent.clone())
             {
                 tools.push(tool.spec().name);
                 registry.tool(scope_tool(tool, true)).map_err(core_error)?;
@@ -446,7 +446,7 @@ pub(super) async fn execute(
                 let tool = scope_tool(
                     Arc::new(super::local::LocalTool {
                         name,
-                        workspace: root.join(agent),
+                        workspace: super::workspaces::workspace_path(&root, agent),
                         shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
                     }),
                     queen,

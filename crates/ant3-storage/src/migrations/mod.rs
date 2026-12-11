@@ -1,6 +1,7 @@
 //! SQLite schema and structural upgrades shared by runtime stores.
 mod schema32;
 mod schema33;
+mod schema43;
 
 use crate::PResult;
 use rusqlite::{Transaction, params};
@@ -111,6 +112,9 @@ pub(super) fn upgrade(tx: &Transaction<'_>, version: i64) -> PResult<()> {
             "UPDATE model_services SET default_model=json_extract(models, '$[0]') WHERE default_model IS NULL",
             [],
         )?;
+    }
+    if version < 43 {
+        schema43::migrate(tx)?;
     }
     Ok(())
 }

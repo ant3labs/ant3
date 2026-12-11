@@ -104,7 +104,7 @@ async fn run_workers(
     }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
-    let worker_id = id("worker");
+    let worker_id = new_id();
     let route_store = store.clone();
     let route_models = models.clone();
     let route_stop = shutdown.clone();

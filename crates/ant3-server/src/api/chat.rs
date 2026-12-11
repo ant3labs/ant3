@@ -1,3 +1,4 @@
+use ant3_platform::storage::ids::ResourceId;
 use super::*;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::unfold;
@@ -14,7 +15,7 @@ pub(super) async fn history(
     State(app): State<App>,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Json<Value>> {
-    let root_id = q.root_id.map(|id| app.store.canonical_task_id(id)).transpose()?;
+    let root_id = q.root_id.map(|id| app.store.canonical_id(ResourceId::Task, id)).transpose()?;
     let after = q.after.filter(|cursor| *cursor >= 0 && q.before.is_none());
     let milestones = q.milestones.unwrap_or_default();
     let mut page = app
@@ -37,7 +38,7 @@ pub(super) async fn stream(
     headers: HeaderMap,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Response> {
-    let root_id = q.root_id.map(|id| app.store.canonical_task_id(id)).transpose()?;
+    let root_id = q.root_id.map(|id| app.store.canonical_id(ResourceId::Task, id)).transpose()?;
     let cursor = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())

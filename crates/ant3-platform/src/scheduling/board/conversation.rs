@@ -124,7 +124,7 @@ fn referenced_turn(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
 
 pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PResult<()> {
     let source = match task_reference(instructions) {
-        Some((id, _)) => super::resolve_task_id(tx, id)?.unwrap_or_default(),
+        Some((id, _)) => crate::storage::ids::ResourceId::Task.resolve(tx, id)?.unwrap_or_default(),
         None => String::new(),
     };
     let source = source.as_str();
