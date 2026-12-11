@@ -10,6 +10,7 @@ mod debug;
 mod install;
 mod output;
 mod sharing;
+mod task_output;
 use commands as cli;
 use output::Mode;
 use serde_json::json;

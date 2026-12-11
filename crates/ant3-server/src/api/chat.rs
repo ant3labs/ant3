@@ -14,17 +14,18 @@ pub(super) async fn history(
     State(app): State<App>,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Json<Value>> {
+    let root_id = q.root_id.map(|id| app.store.canonical_task_id(id)).transpose()?;
     let after = q.after.filter(|cursor| *cursor >= 0 && q.before.is_none());
     let milestones = q.milestones.unwrap_or_default();
     let mut page = app
         .store
-        .chat_activity(q.root_id.as_deref(), after, q.before, milestones)?;
+        .chat_activity(root_id.as_deref(), after, q.before, milestones)?;
     if let Some(after) = after {
         let incremental = page["cursor"].as_i64().is_some_and(|cursor| cursor >= after);
         if !incremental {
             page = app
                 .store
-                .chat_activity(q.root_id.as_deref(), None, None, milestones)?;
+                .chat_activity(root_id.as_deref(), None, None, milestones)?;
         }
         page["incremental"] = json!(incremental);
     }
@@ -35,7 +36,8 @@ pub(super) async fn stream(
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
     headers: HeaderMap,
     Query(q): Query<FeedQuery>,
-) -> Response {
+) -> PResult<Response> {
+    let root_id = q.root_id.map(|id| app.store.canonical_task_id(id)).transpose()?;
     let cursor = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -44,7 +46,7 @@ pub(super) async fn stream(
         .unwrap_or(0)
         .max(0);
     let stop = shutdown.map(|s| s.0).unwrap_or_default();
-    let state = (app.store, q.root_id, cursor, VecDeque::<Value>::new(), stop);
+    let state = (app.store, root_id, cursor, VecDeque::<Value>::new(), stop);
     let milestones = q.milestones.unwrap_or_default();
     let feed = unfold(
         state,
@@ -90,9 +92,9 @@ pub(super) async fn stream(
             }
         },
     );
-    Sse::new(feed)
+    Ok(Sse::new(feed)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
-        .into_response()
+        .into_response())
 }
 
 #[derive(Deserialize)]

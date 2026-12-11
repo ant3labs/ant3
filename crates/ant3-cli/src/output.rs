@@ -1,3 +1,4 @@
+use crate::task_output::{self, Language};
 use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use chrono::DateTime;
 use clap::ValueEnum;
@@ -99,13 +100,44 @@ impl Mode {
         })
     }
 
+    pub fn task(self, value: Value, acknowledgement: Option<&str>) -> ClientResult<()> {
+        self.write(&value, || task_output::task(&value, acknowledgement))
+    }
+
     pub fn table(self, table: Table, value: Value) -> ClientResult<()> {
         self.write(&value, || table.render(&value))
     }
 
     pub async fn execute(self, client: &PlatformClient, command: Command) -> ClientResult<()> {
         use Command::*;
+        let lang = Language::terminal();
         let (table, title) = match &command {
+            BoardShow { .. } => return self.task(client.execute(command).await?, None),
+            BoardStatus { .. } => {
+                let value = client.execute(command).await?;
+                return self.write(&value, || task_output::status(&value));
+            }
+            BoardPublish { .. }
+            | BoardInput { .. }
+            | BoardControl { .. }
+            | BoardCancel { .. }
+            | BoardReview { .. } => {
+                let acknowledgement = match &command {
+                    BoardPublish { .. } => lang.text("Published to the board.", "已发布到任务板。"),
+                    BoardInput { .. } => {
+                        lang.text("Your message was recorded.", "已记录你的补充。")
+                    }
+                    BoardControl { pause: true, .. } => {
+                        lang.text("Pause request recorded.", "已记录暂停请求。")
+                    }
+                    BoardControl { .. } => {
+                        lang.text("Resume request recorded.", "已记录恢复请求。")
+                    }
+                    BoardCancel { .. } => lang.text("Cancellation processed.", "已处理取消请求。"),
+                    _ => lang.text("Review recorded.", "已记录验收意见。"),
+                };
+                return self.task(client.execute(command).await?, Some(acknowledgement));
+            }
             BoardList => (Some(Table::Tasks), ""),
             MessagesList { .. } => (Some(Table::Messages), ""),
             FleetsList => (Some(Table::Fleets), ""),
@@ -117,13 +149,6 @@ impl Mode {
             DeliveriesWork { .. } => (Some(Table::Work), ""),
             DeliveriesFiles { .. } => (Some(Table::Files), ""),
             EventsTail | EventsList { .. } => (Some(Table::Events), ""),
-            BoardShow { .. } => (None, "Task"),
-            BoardPublish { .. } => (None, "Task publication"),
-            BoardStatus { .. } => (None, "Task status"),
-            BoardInput { .. } => (None, "Task input receipt"),
-            BoardControl { .. } => (None, "Run control receipt"),
-            BoardCancel { .. } => (None, "Task cancellation"),
-            BoardReview { .. } => (None, "Task review receipt"),
             MessagesShow { .. } => (None, "Message"),
             MessagesSend { .. } => (None, "Message receipt"),
             MessagesAction { .. } => (None, "Message action receipt"),
@@ -186,16 +211,24 @@ pub enum Table {
 type Column = (&'static str, &'static str, usize);
 
 impl Table {
-    fn columns(self) -> (&'static str, &'static str, &'static [Column]) {
+    fn columns(self, lang: Language) -> (&'static str, &'static str, &'static [Column]) {
         match self {
+            Self::Tasks if lang.is_chinese() => (
+                "tasks",
+                "任务",
+                &[
+                    ("任务 ID", "/id", 0),
+                    ("状态", "/state", 0),
+                    ("标题", "/title", 48),
+                ],
+            ),
             Self::Tasks => (
                 "tasks",
                 "tasks",
                 &[
                     ("Task ID", "/id", 0),
-                    ("State", "/state", 0),
-                    ("Review", "/review_state", 0),
-                    ("Title", "/title", 42),
+                    ("Status", "/state", 0),
+                    ("Title", "/title", 48),
                 ],
             ),
             Self::Messages => (
@@ -329,7 +362,8 @@ impl Table {
     }
 
     fn render(self, value: &Value) -> String {
-        let (key, label, columns) = self.columns();
+        let lang = Language::terminal();
+        let (key, label, columns) = self.columns(lang);
         let items = if key.is_empty() || value.is_array() {
             value
         } else {
@@ -341,7 +375,11 @@ impl Table {
             return result;
         };
         let mut result = if items.is_empty() {
-            format!("No {label}.\n")
+            if matches!(self, Self::Tasks) {
+                lang.text("No tasks.\n", "暂无任务。\n").to_owned()
+            } else {
+                format!("No {label}.\n")
+            }
         } else {
             let mut rows: Vec<Vec<String>> =
                 vec![columns.iter().map(|(name, _, _)| (*name).into()).collect()];
@@ -351,6 +389,7 @@ impl Table {
                     .map(|(_, pointer, limit)| {
                         let field = item.pointer(pointer).unwrap_or(&Value::Null);
                         let text = match (self, *pointer, field) {
+                            (Self::Tasks, "/state", _) => lang.state(item).into(),
                             (Self::Sharing, "/client", Value::Bool(true)) => "Device".into(),
                             (Self::Sharing, "/client", Value::Bool(false)) => "Invitation".into(),
                             (Self::Sharing, "/worker", Value::Bool(true)) => "Worker".into(),
@@ -464,7 +503,7 @@ fn clip(text: &str, limit: usize) -> String {
     clipped
 }
 
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars()
         .map(|ch| match ch {
             '\t' => ' ',
@@ -475,12 +514,17 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-fn scalar(key: &str, value: &Value) -> String {
+pub(crate) fn scalar(key: &str, value: &Value) -> String {
     match value {
         Value::Null => "—".into(),
         Value::Bool(true) => "yes".into(),
         Value::Bool(false) => "no".into(),
         Value::String(text) if text.is_empty() => "—".into(),
+        Value::String(text)
+            if matches!(key, "id" | "task_id" | "root_id" | "parent_id" | "subject") =>
+        {
+            clean(task_output::id(text))
+        }
         Value::String(text) => clean(text),
         Value::Number(number) => {
             if (key.ends_with("_at") || key == "at" || key == "last_seen")

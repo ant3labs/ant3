@@ -87,6 +87,7 @@ pub(super) async fn task_execution_status(
     State(app): State<App>,
     Path(task): Path<String>,
 ) -> PResult<Json<Value>> {
+    let task = app.store.canonical_task_id(task)?;
     Ok(Json(app.store.task_execution_status(&task)?))
 }
 
@@ -96,6 +97,7 @@ pub(super) async fn post_task_input(
     headers: HeaderMap,
     Json(input): Json<ant3_platform::scheduling::interaction::TaskInput>,
 ) -> PResult<Json<Value>> {
+    let task = app.store.canonical_task_id(task)?;
     app.store.post_task_input(&task, &input, key(&headers)?)?;
     Ok(Json(app.store.board_task(&task)?))
 }
@@ -106,6 +108,7 @@ pub(super) async fn control_task_run(
     headers: HeaderMap,
     Json(input): Json<ant3_platform::scheduling::interaction::RunControl>,
 ) -> PResult<Json<Value>> {
+    let task = app.store.canonical_task_id(task)?;
     Ok(Json(app.store.control_task_run(&task, &input, key(&headers)?)?))
 }
 
@@ -146,6 +149,7 @@ pub(super) async fn board_show(
     Path(id): Path<String>,
     Query(query): Query<BoardTaskQuery>,
 ) -> PResult<Response> {
+    let id = app.store.canonical_task_id(id)?;
     if let Some(position) = query.attachment {
         return download(move || app.store.board_attachment(&id, position)).await;
     }
@@ -216,6 +220,7 @@ pub(super) async fn board_cancel(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_task_id(id)?;
     Ok(Json(app.store.cancel_board_task(&id)?))
 }
 pub(super) async fn board_review(
@@ -224,6 +229,7 @@ pub(super) async fn board_review(
     headers: HeaderMap,
     Json(input): Json<ant3_platform::board::ReviewInput>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_task_id(id)?;
     Ok(Json(app.store.review_board_task(
         &id,
         &input,
@@ -237,12 +243,14 @@ pub(super) async fn board_traces(
     let root = query
         .get("root_id")
         .ok_or_else(|| fault(400, "root_id_required"))?;
-    Ok(Json(app.store.board_traces(root)?))
+    let root = app.store.canonical_task_id(root.to_owned())?;
+    Ok(Json(app.store.board_traces(&root)?))
 }
 pub(super) async fn board_energy(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
+    let id = app.store.canonical_task_id(id)?;
     Ok(Json(app.store.board_energy(&id)?))
 }
 pub(super) async fn swarm_pool(State(app): State<App>) -> PResult<Json<Value>> {

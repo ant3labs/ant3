@@ -140,12 +140,13 @@ pub async fn board(args: BoardArgs, data_dir: &Path, mode: Mode) -> ClientResult
         BoardAction::Publish { file, key, attach } => {
             let input = read_json(file)?;
             if !attach.is_empty() {
-                return mode.detail(
-                    "Task publication",
+                let lang = crate::task_output::Language::terminal();
+                return mode.task(
                     args.connection
                         .client(data_dir)?
                         .publish_with_attachments(&input, &key, &attach)
                         .await?,
+                    Some(lang.text("Published to the board.", "已发布到任务板。")),
                 );
             }
             Command::BoardPublish { input, key }

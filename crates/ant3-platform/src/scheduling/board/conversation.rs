@@ -1,10 +1,11 @@
 use crate::{domain::*, store::Store};
+use ant3_domain::board::task_reference;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
 use crate::limits::CONVERSATION_OLDER_EXCERPTS as OLDER_TURNS;
+use crate::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
 const PREFACE: &str = "\n\nMain conversation before the current request (JSON, oldest to newest within each list).\n\
     The user fields contain earlier operator messages. Carry forward decisions, constraints \
     and unfinished work that still apply to your current assignment. The latest user request \
@@ -73,14 +74,6 @@ const TURN: &str = "json_object(
     )
 )";
 
-fn reference(instructions: &str) -> Option<(&str, &str)> {
-    let (id, body) = instructions
-        .strip_prefix("[原任务时间线](ant3-task:")?
-        .split_once(")\n\n")?;
-    let suffix = id.strip_prefix("task_")?;
-    (suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit())).then_some((id, body))
-}
-
 fn excerpt(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.into();
@@ -92,7 +85,7 @@ fn excerpt(text: &str, limit: usize) -> String {
 
 fn shorten(mut turn: Value, user_limit: usize, reply_limit: usize) -> Value {
     if let Some(user) = turn["user"].as_str() {
-        let user = reference(user).map_or(user, |(_, body)| body);
+        let user = task_reference(user).map_or(user, |(_, body)| body);
         turn["user"] = json!(excerpt(user, user_limit));
     }
     if let Some(reply) = turn["reply"].as_str() {
@@ -130,9 +123,11 @@ fn referenced_turn(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
 }
 
 pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PResult<()> {
-    let source = reference(instructions)
-        .map(|(id, _)| id)
-        .unwrap_or_default();
+    let source = match task_reference(instructions) {
+        Some((id, _)) => super::resolve_task_id(tx, id)?.unwrap_or_default(),
+        None => String::new(),
+    };
+    let source = source.as_str();
     let quoted = if source.is_empty() {
         None
     } else {

@@ -76,6 +76,8 @@ ant3 debug board TASK_ID
 
 `publish` 返回任务 ID。发布时无需创建实例，平台会从可用 Preset 中选型。实例认领后执行或拆分，子任务完成后父任务可再次被认领以整合结果。根任务执行成功后进入验收。通过验收后归档，退回会保留原结果和意见并触发返工。[任务板状态与验收](task-board.zh-CN.md)
 
+任务详情把状态、进展、待回答问题和结果放在前面。新任务使用 32 位十六进制 ID。旧任务可用原 ID 或省去 `task_` 的 ID 查询、验收或取消。人类模式显示去掉前缀的 ID，旧任务的 JSON 和已有链接仍可沿用原 ID。
+
 用 `board publish --attach PATH` 添加附件，`board attachment` 从任务取回输入文件。执行中可用 `board input` 补充要求或用 `--question-id` 回答提问，使用 `board pause` 或 `board resume` 控制指定 Run。完成后可用 `deliveries work` 和 `deliveries files` 检索交付，用 `deliveries download` 保存产物。
 
 创建任务时为每次新发布分配新的键。遇到连接中断，用原命令键和原内容重试可取回已有接纳回执。中断的工具调用可能保留结果未知状态，处理前核对外部效果。[恢复契约](runtime.md)

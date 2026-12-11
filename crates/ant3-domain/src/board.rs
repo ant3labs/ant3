@@ -1,4 +1,18 @@
 use crate::*;
+
+pub fn task_id_suffix(id: &str) -> Option<&str> {
+    let suffix = id.strip_prefix("task_").unwrap_or(id);
+    (suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(suffix)
+}
+
+pub fn task_reference(instructions: &str) -> Option<(&str, &str)> {
+    let (id, body) = instructions
+        .strip_prefix("[原任务时间线](ant3-task:")?
+        .split_once(")\n\n")?;
+    task_id_suffix(id)?;
+    Some((id, body))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishInput {
@@ -18,12 +32,7 @@ pub struct PublishInput {
 impl PublishInput {
     pub fn request_text(&self) -> &str {
         let instructions = self.instructions.trim();
-        if instructions.starts_with("[原任务时间线](ant3-task:")
-            && let Some((_, request)) = instructions.split_once(")\n\n")
-        {
-            return request.trim();
-        }
-        instructions
+        task_reference(instructions).map_or(instructions, |(_, request)| request.trim())
     }
 
     pub fn uses_automatic_title(&self) -> bool {

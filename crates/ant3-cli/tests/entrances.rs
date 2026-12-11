@@ -72,6 +72,7 @@ impl Fixture {
         tokio::task::spawn_blocking(move || {
             std::process::Command::new(env!("CARGO_BIN_EXE_ant3"))
                 .args(&args)
+                .env("LC_ALL", "C")
                 .args(["--port", &port, "--data-dir"])
                 .arg(root)
                 .output()
@@ -96,14 +97,19 @@ async fn cli_output_is_human_by_default_and_ai_mode_persists() {
         })).unwrap(),
         "cli-format",
     ).unwrap();
-    let id = task["id"].as_str().or_else(|| task["task_id"].as_str()).unwrap();
+    let id = task["id"].as_str().unwrap();
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let human = f.terminal(&["board", "list"]).await;
     assert!(human.status.success(), "{:?}", human);
     let table = String::from_utf8(human.stdout).unwrap();
     assert!(table.starts_with("Task ID"));
     assert!(table.contains(id) && table.contains(title));
     let detail = f.terminal(&["board", "show", id]).await;
-    assert!(String::from_utf8(detail.stdout).unwrap().contains("Title: 检查中文标题"));
+    let detail = String::from_utf8(detail.stdout).unwrap();
+    assert!(detail.starts_with("检查中文标题\nWaiting for assignment · "));
+    assert!(detail.contains("Check terminal rendering."));
+    assert!(!detail.contains("Energy") && !detail.contains("Route state"));
 
     let binary = env!("CARGO_BIN_EXE_ant3");
     let set = |args: &[&str]| std::process::Command::new(binary)
@@ -125,6 +131,45 @@ async fn cli_output_is_human_by_default_and_ai_mode_persists() {
     assert!(human.status.success(), "{:?}", human);
     assert_eq!(human.stdout, b"Output mode: human\n");
     assert_eq!(f.terminal(&["board", "list"]).await.stdout, table.as_bytes());
+}
+
+#[tokio::test]
+async fn cli_can_copy_a_legacy_task_id_without_its_prefix() {
+    let fixture = Fixture::new().await;
+    let bare = "0123456789abcdef0123456789abcdef";
+    let legacy = format!("task_{bare}");
+    fixture.store.transaction(|tx| {
+        tx.execute(
+            "INSERT INTO board_tasks(id,root_id,title,instructions,acceptance,state,depth,created_at)
+             VALUES (?1,?1,'Disk cleanup','Check disk usage','Report findings','pending',0,1)",
+            [&legacy],
+        )?;
+        Ok(())
+    }).unwrap();
+
+    let table = fixture.terminal(&["board", "list"]).await;
+    let table = String::from_utf8(table.stdout).unwrap();
+    assert!(table.contains(bare) && !table.contains(&legacy));
+    let show = fixture.terminal(&["board", "show", bare]).await;
+    assert!(show.status.success(), "{show:?}");
+    let show_old = fixture.terminal(&["board", "show", &legacy]).await;
+    assert_eq!(show.stdout, show_old.stdout);
+    let cancellation = fixture.cli(&["board", "cancel", bare]).await;
+    assert!(cancellation.status.success(), "{cancellation:?}");
+    let task: Value = serde_json::from_slice(&cancellation.stdout).unwrap();
+    assert_eq!(task["state"], "cancelled");
+    assert_eq!(task["id"], legacy);
+    let follow_up = fixture.store.publish_board_task(
+        &serde_json::from_value(json!({
+            "title":"Follow up",
+            "instructions":format!("[原任务时间线](ant3-task:{bare})\n\nCheck the earlier findings."),
+            "acceptance":"Report findings",
+        })).unwrap(),
+        "legacy-follow-up",
+    ).unwrap();
+    let prompt = fixture.store.board_conversation_context(follow_up["id"].as_str().unwrap())
+        .unwrap().prompt(48_000);
+    assert!(prompt.contains(&format!("\"task_id\":\"{legacy}\"")));
 }
 
 async fn initialize(server: &mut McpServer) {

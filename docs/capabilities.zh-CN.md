@@ -117,7 +117,8 @@ crates/
 │   │   ├── main.rs
 │   │   ├── mcp.rs
 │   │   ├── output.rs
-│   │   └── sharing.rs
+│   │   ├── sharing.rs
+│   │   └── task_output.rs
 │   ├── tests/
 │   │   ├── entrances.rs
 │   │   └── startup.rs
