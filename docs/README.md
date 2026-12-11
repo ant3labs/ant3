@@ -28,6 +28,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | [测试效果记录](test-effectiveness.zh-CN.md) | 测试与 CI 的有效拦截、漏检、误报和改进结果 |
 | [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
 | [Managed Agents 架构](managed-agents.zh-CN.md) | 协作机制、领域边界及目标设计 |
+| [蚂蚁身份与任务中的召回](ant-identity.zh-CN.md) | 蚁种、实例、Run、任务频道点名与跨轮次续接 |
 | [Workspace 边界](workspace.zh-CN.md) | Rust crate 职责、依赖方向与测试落点 |
 | [运行契约](runtime.md) · [内核导读](runtime-guide.zh-CN.md) | 检查点、恢复、工具授权、上下文压缩与追踪 |
 | [持久工作流](durable-workflows.zh-CN.md) · [跨轮次工作区续接](workspace-continuation.zh-CN.md) | 持久协作职责与工作区分支设计 |
