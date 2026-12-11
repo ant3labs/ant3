@@ -6,6 +6,10 @@ rust-version = "1.99"
 license = "MIT"
 
 [dependencies]
+ant3-storage = { path = "../ant3-storage" }
+rusqlite = "0.41"
+unicode-width = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 ant3-link = { path = "../ant3-link" }
 ant3-server = { path = "../ant3-server" }
 ant3-domain = { path = "../ant3-domain" }

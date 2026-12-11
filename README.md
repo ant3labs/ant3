@@ -44,7 +44,7 @@ cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
-Configure a model or register an ACP executor before publishing tasks. Use `ant3 board` to manage tasks and `ant3 debug` for JSON diagnostics. [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
+Configure a model or register an ACP executor before publishing tasks. Use `ant3 board` to manage tasks and `ant3 debug` for runtime diagnostics (add `--json` for scripts). [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 
 Run `cargo run --locked --example quickstart` to try the standalone `ant3` runtime without a daemon or model credentials. [Offline example](crates/ant3-core/examples/quickstart.rs) · [Runtime contracts](docs/runtime.md)
 

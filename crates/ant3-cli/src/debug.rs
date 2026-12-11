@@ -1,7 +1,11 @@
-use crate::commands::{Connection, print};
+use crate::{
+    commands::Connection,
+    output::{Mode, Table},
+};
 use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use clap::Subcommand;
 use serde_json::{Value, json};
+use std::path::Path;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -49,8 +53,29 @@ enum View {
     Capabilities,
 }
 
-pub async fn run(args: Args) -> ClientResult<()> {
-    let client = args.connection.client()?;
+pub async fn run(args: Args, data_dir: &Path, mode: Mode) -> ClientResult<()> {
+    let client = args.connection.client(data_dir)?;
+    let (table, title) = match &args.view {
+        None => (None, "Runtime diagnostics"),
+        Some(View::Inbox) => (None, "Items requiring attention"),
+        Some(View::Colony) => (None, "Colony diagnostics"),
+        Some(View::Board { id: None }) => (Some(Table::Tasks), ""),
+        Some(View::Board { .. }) => (None, "Task diagnostics"),
+        Some(View::Runs { id: None }) => (Some(Table::Runs), ""),
+        Some(View::Runs { .. }) => (None, "Run diagnostics"),
+        Some(View::Events { .. }) => (Some(Table::Events), ""),
+        Some(View::Instances { id: None }) => (Some(Table::Instances), ""),
+        Some(View::Instances { .. }) => (None, "Instance session"),
+        Some(View::Fleets { id: None }) => (Some(Table::Fleets), ""),
+        Some(View::Fleets { .. }) => (None, "Fleet diagnostics"),
+        Some(View::Messages { id: None }) => (Some(Table::Messages), ""),
+        Some(View::Messages { .. }) => (None, "Message diagnostics"),
+        Some(View::Workspace { id: None, .. }) => (Some(Table::Workspaces), ""),
+        Some(View::Workspace { file: true, .. }) => (None, "Workspace file"),
+        Some(View::Workspace { .. }) => (Some(Table::WorkspaceEntries), ""),
+        Some(View::Settings) => (None, "Daemon settings"),
+        Some(View::Capabilities) => (None, "Capability index"),
+    };
     let result = match args.view {
         None => {
             let snapshot = client.execute(Command::Snapshot).await?;
@@ -118,7 +143,10 @@ pub async fn run(args: Args) -> ClientResult<()> {
         Some(View::Settings) => client.execute(Command::SettingsShow).await?,
         Some(View::Capabilities) => client.capabilities().await?,
     };
-    print(result)
+    match table {
+        Some(table) => mode.table(table, result),
+        None => mode.detail(title, result),
+    }
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {

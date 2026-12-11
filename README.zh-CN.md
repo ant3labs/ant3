@@ -44,7 +44,7 @@ cd ant3
 cargo run --locked -p ant3-cli -- up
 ```
 
-发布任务前先配置模型或注册 ACP 执行器。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看 JSON 诊断信息。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
+发布任务前先配置模型或注册 ACP 执行器。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看运行诊断（脚本可加 `--json`）。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
 
 执行 `cargo run --locked --example quickstart` 即可体验独立的 `ant3` 运行时，无需 daemon 或模型凭证。[离线示例](crates/ant3-core/examples/quickstart.rs) · [运行契约](docs/runtime.md)
 

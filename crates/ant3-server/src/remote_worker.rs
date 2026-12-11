@@ -50,6 +50,13 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
 }
 
 pub async fn run(data_dir: &Path) -> ServerResult<()> {
+    run_with_ready(data_dir, || Ok(())).await
+}
+
+pub async fn run_with_ready(
+    data_dir: &Path,
+    ready: impl FnOnce() -> ServerResult<()>,
+) -> ServerResult<()> {
     let Some(connection) = load_connection(data_dir)? else {
         return Err("Join a colony first with ant3 worker join".into());
     };
@@ -57,6 +64,7 @@ pub async fn run(data_dir: &Path) -> ServerResult<()> {
     let model = Models::from_env()
         .default_provider()
         .ok_or("Configure a model provider on this execution device before running the Worker")?;
+    ready()?;
     let stop = tokio::signal::ctrl_c();
     tokio::pin!(stop);
     loop {

@@ -1,12 +1,10 @@
+use crate::output::{Mode, Table};
 use ant3_link::{AccessStore, Routes};
 use clap::{Args, Subcommand};
-use std::path::PathBuf;
+use std::path::Path;
 
 #[derive(Args)]
 pub(crate) struct ShareArgs {
-    /// Runtime data directory. Defaults to ANT3_DATA_DIR or the detected local installation.
-    #[arg(long, global = true, value_name = "DIR")]
-    data_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: ShareCommand,
 }
@@ -45,8 +43,7 @@ enum ShareCommand {
     RevokeAll,
 }
 
-pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
-    let data_dir = crate::commands::data_dir(args.data_dir.as_deref(), true)?;
+pub(crate) fn run(args: ShareArgs, data_dir: &Path, mode: Mode) -> ant3_server::ServerResult<()> {
     if !data_dir.join("ant3.db").is_file()
         && !data_dir.join("platform.sqlite").is_file()
         && !data_dir.join("sharing.sqlite").is_file()
@@ -57,7 +54,7 @@ pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
         )
         .into());
     }
-    let access = AccessStore::open(&data_dir)?;
+    let access = AccessStore::open(data_dir)?;
     match args.command {
         ShareCommand::Invite {
             routes,
@@ -73,12 +70,16 @@ pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
             } else {
                 access.create_invite(&routes, &label, lifetime)?
             };
-            println!("{}", invitation.url);
+            let result = serde_json::json!({
+                "id": invitation.id, "url": invitation.url,
+                "expires_at": invitation.expires_at, "worker": worker,
+            });
+            mode.write(&result, || format!("{}\n", invitation.url))?;
         }
-        ShareCommand::List => println!(
-            "{}",
-            serde_json::to_string_pretty(&access.access_entries()?)?
-        ),
+        ShareCommand::List => mode.table(
+            Table::Sharing,
+            serde_json::to_value(access.access_entries()?)?,
+        )?,
         ShareCommand::Revoke { id, device } => {
             if !access.remove_access(&id, device)? {
                 return Err(format!(
@@ -91,11 +92,17 @@ pub(crate) fn run(args: ShareArgs) -> ant3_server::ServerResult<()> {
                 )
                 .into());
             }
-            crate::commands::print(serde_json::json!({"revoked":id,"device":device}))?;
+            mode.detail(
+                "Access revoked",
+                serde_json::json!({"revoked":id,"device":device}),
+            )?;
         }
         ShareCommand::RevokeAll => {
             access.revoke_all()?;
-            crate::commands::print(serde_json::json!({"revoked":"all"}))?;
+            mode.detail(
+                "All sharing access revoked",
+                serde_json::json!({"revoked":"all"}),
+            )?;
         }
     }
     Ok(())

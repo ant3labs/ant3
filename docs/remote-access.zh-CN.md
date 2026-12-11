@@ -34,6 +34,8 @@ ant3 share invite --route http://192.168.1.20:7344 \
 
 Mac 客户端可打开 SSH 路径，并管理到远端回环共享端口的转发。SSH 路径使用 `ssh://用户@主机:SSH端口?port=共享端口`。默认端口为 22 和 7344。OpenSSH 使用已信任的主机密钥和非交互登录凭据。iOS 使用邀请里的局域网、Tailnet 或 HTTPS 路径。
 
+人类模式下 `share invite` 直接输出可复制的链接。JSON 模式下从回执的 `url` 字段取链接，例如 `ant3 share invite --route https://relay.example.com --json | jq -r .url`。
+
 `ant3 share list` 列出未到期的邀请和设备。用 `ant3 share revoke ID --device` 撤销设备，或执行 `ant3 share revoke ID` 撤销邀请。链接默认 30 分钟内可用，成功配对后失效。配对设备可读取工作坊、发布任务和验收结果。使用自定义运行时目录时，给 `up` 和 `share` 都传入同一个 `--data-dir`。
 
 ## 接入 Linux 执行设备

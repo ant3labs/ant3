@@ -28,6 +28,21 @@ ant3 doctor --harness
 
 `doctor` 查询 daemon 健康状态，使用非默认端口时追加 `--port`。`doctor --harness` 在临时空间自检内置 Harness，无需模型凭证或常驻 daemon。
 
+## CLI 输出模式
+
+CLI 默认用表格显示列表，用带字段标签的文本显示详情和操作回执。任务 ID 和运行 ID 完整显示，可以直接复制给后续命令。脚本可显式指定 `--json`，每次成功调用输出一个 JSON 值。
+
+```sh
+ant3 board list
+ant3 board list --json
+ant3 set mode ai
+ant3 set mode
+ant3 board list --human
+ant3 set mode human
+```
+
+`set mode` 可查询当前默认值，设置保存在所选数据目录的 `ant3.db` 中。使用自定义目录时，切换模式和后续命令都传入同一个 `--data-dir`。单次 `--json` 或 `--human` 优先于保存值。运行时错误写入 stderr，失败时返回非零退出码。`up` 与 `worker run` 在启动时输出一条记录，后续诊断走 stderr。帮助和版本使用文本，MCP stdio 使用 JSON-RPC。
+
 ## 配置模型
 
 在 Mac 的模型设置里配置内置 Harness，或在服务器进程环境设置模型。以下示例使用 Responses，`ANT3_OPENAI_RESPONSES_API_KEY` 由服务账户的凭证配置提供。

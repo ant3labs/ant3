@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
 use std::{
     io::{BufRead, Read, Write},
     net::SocketAddr,
@@ -8,12 +8,24 @@ use std::{
 mod commands;
 mod debug;
 mod install;
+mod output;
 mod sharing;
 use commands as cli;
+use output::Mode;
+use serde_json::json;
 
 #[derive(Parser)]
 #[command(name = "ant3", version, about = "Ant³ local kernel control plane")]
 struct Cli {
+    /// Print command results as JSON for this invocation.
+    #[arg(long, global = true, conflicts_with = "human")]
+    json: bool,
+    /// Print command results for people for this invocation.
+    #[arg(long, global = true, conflicts_with = "json")]
+    human: bool,
+    /// Use this Ant³ data directory for runtime access and output preferences.
+    #[arg(long, global = true, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -41,7 +53,7 @@ enum Command {
     Deliveries(cli::DeliveryArgs),
     /// Inspect bounded state through the authenticated HTTP API.
     Snapshot(cli::Connection),
-    /// Inspect colony activity and diagnose task or runtime issues as JSON.
+    /// Inspect colony activity and diagnose task or runtime issues.
     Debug(debug::Args),
     /// Read up to 200 persisted events after a sequence cursor.
     Events {
@@ -53,6 +65,11 @@ enum Command {
         /// Read the latest 200 events.
         #[arg(long, conflicts_with = "after")]
         tail: bool,
+    },
+    /// Show or change CLI preferences stored in ant3.db.
+    Set {
+        #[command(subcommand)]
+        command: SetCommand,
     },
     /// Serve outward MCP over newline-delimited stdio; read-only by default.
     Mcp {
@@ -70,9 +87,6 @@ enum Command {
         /// Loopback port. Use 0 to let the system choose a free port.
         #[arg(long, default_value = "7333")]
         port: u16,
-        /// Runtime data directory. Defaults to ANT3_DATA_DIR, an existing .ant3, or ~/.ant3.
-        #[arg(long, value_name = "DIR")]
-        data_dir: Option<PathBuf>,
         /// Read Codex provider settings from this directory.
         #[arg(long, value_name = "DIR")]
         codex_config_dir: Option<PathBuf>,
@@ -96,9 +110,6 @@ enum Command {
     Share(sharing::ShareArgs),
     /// Join a colony and run portable tasks on this device.
     Worker {
-        /// Worker data directory. Defaults to ANT3_DATA_DIR, an existing .ant3, or ~/.ant3.
-        #[arg(long, global = true, value_name = "DIR")]
-        data_dir: Option<PathBuf>,
         #[command(subcommand)]
         command: WorkerCommand,
     },
@@ -115,6 +126,16 @@ enum Command {
         workspace: Option<PathBuf>,
     },
 }
+#[derive(Subcommand)]
+enum SetCommand {
+    /// Show the saved output mode or switch between human and AI output.
+    Mode {
+        /// Save human-readable output or JSON output as the default.
+        #[arg(value_enum)]
+        mode: Option<Mode>,
+    },
+}
+
 #[derive(Subcommand)]
 enum WorkerCommand {
     /// Read a Worker invitation from stdin and save the pairing in ant3.db.
@@ -168,24 +189,85 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             .ok_or("missing MCP URL")?;
         return ant3_server::colony_environment_mcp(&url).await;
     }
-    match Cli::parse().command {
-        Command::Debug(args) => debug::run(args).await?,
-        Command::Board(args) => cli::board(args).await?,
-        Command::Messages(args) => cli::messages(args).await?,
-        Command::Fleets(args) => cli::fleets(args).await?,
-        Command::Instances(args) => cli::instances(args).await?,
-        Command::Runs(args) => cli::runs(args).await?,
-        Command::Presets(args) => cli::presets(args).await?,
-        Command::Operations(args) => cli::operations(args).await?,
-        Command::Settings(args) => cli::settings(args).await?,
-        Command::Models(args) => cli::models(args).await?,
-        Command::Deliveries(args) => cli::deliveries(args).await?,
-        Command::Snapshot(connection) => cli::print(
-            connection
-                .client()?
-                .execute(ant3_cli::client::Command::Snapshot)
-                .await?,
-        )?,
+    let args = Cli::parse();
+    // Clap checks conflicts within a parse level. These flags also conflict across levels.
+    if args.json && args.human {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--json and --human cannot be used together",
+            )
+            .exit();
+    }
+    let explicit_dir = args.data_dir.as_deref();
+    let data_dir = cli::data_dir(explicit_dir, true)?;
+
+    // MCP stdout carries JSON-RPC and does not depend on the CLI output preference.
+    if let Command::Mcp {
+        command:
+            McpCommand::Serve {
+                connection,
+                allow_write,
+                ..
+            },
+    } = args.command
+    {
+        return ant3_cli::mcp::McpServer::new(connection.client(&data_dir)?, allow_write)
+            .serve(
+                tokio::io::BufReader::new(tokio::io::stdin()),
+                tokio::io::stdout(),
+            )
+            .await;
+    }
+
+    let override_mode = if args.json {
+        Some(Mode::Ai)
+    } else if args.human {
+        Some(Mode::Human)
+    } else {
+        None
+    };
+    if let Command::Set {
+        command: SetCommand::Mode { mode },
+    } = args.command
+    {
+        let saved = match mode {
+            Some(mode) => {
+                mode.save(&data_dir)?;
+                mode
+            }
+            None => Mode::load(&data_dir)?,
+        };
+        return override_mode
+            .unwrap_or(saved)
+            .write(&json!({"mode": saved.name()}), || {
+                format!("Output mode: {}\n", saved.name())
+            });
+    }
+    let mode = match override_mode {
+        Some(mode) => mode,
+        None => Mode::load(&data_dir)?,
+    };
+
+    match args.command {
+        Command::Debug(args) => debug::run(args, &data_dir, mode).await?,
+        Command::Board(args) => cli::board(args, &data_dir, mode).await?,
+        Command::Messages(args) => cli::messages(args, &data_dir, mode).await?,
+        Command::Fleets(args) => cli::fleets(args, &data_dir, mode).await?,
+        Command::Instances(args) => cli::instances(args, &data_dir, mode).await?,
+        Command::Runs(args) => cli::runs(args, &data_dir, mode).await?,
+        Command::Presets(args) => cli::presets(args, &data_dir, mode).await?,
+        Command::Operations(args) => cli::operations(args, &data_dir, mode).await?,
+        Command::Settings(args) => cli::settings(args, &data_dir, mode).await?,
+        Command::Models(args) => cli::models(args, &data_dir, mode).await?,
+        Command::Deliveries(args) => cli::deliveries(args, &data_dir, mode).await?,
+        Command::Snapshot(connection) => {
+            mode.execute(
+                &connection.client(&data_dir)?,
+                ant3_cli::client::Command::Snapshot,
+            )
+            .await?
+        }
         Command::Events {
             connection,
             after,
@@ -198,23 +280,10 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                     after: after as u64,
                 }
             };
-            cli::print(connection.client()?.execute(command).await?)?;
-        }
-        Command::Mcp {
-            command:
-                McpCommand::Serve {
-                    connection,
-                    allow_write,
-                    ..
-                },
-        } => {
-            ant3_cli::mcp::McpServer::new(connection.client()?, allow_write)
-                .serve(
-                    tokio::io::BufReader::new(tokio::io::stdin()),
-                    tokio::io::stdout(),
-                )
+            mode.execute(&connection.client(&data_dir)?, command)
                 .await?;
         }
+        Command::Mcp { .. } | Command::Set { .. } => unreachable!(),
         Command::Doctor {
             port,
             harness,
@@ -222,10 +291,16 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
         } => {
             if harness {
                 let cwd = ant3_server::check_harness(workspace.as_deref()).await?;
-                println!("Built-in Harness OK.");
-                if workspace.is_some() {
-                    println!("Shell working directory: {}", cwd.display());
-                }
+                mode.write(
+                    &json!({"status": "ok", "harness": "built-in", "working_directory": cwd}),
+                    || match workspace {
+                        Some(_) => format!(
+                            "Built-in Harness OK.\nShell working directory: {}\n",
+                            cwd.display()
+                        ),
+                        None => "Built-in Harness OK.\n".into(),
+                    },
+                )?;
             } else {
                 let response = reqwest::Client::builder()
                     .no_proxy()
@@ -242,13 +317,13 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                 {
                     return Err(format!("Ant³ health check failed on port {port}: {health}").into());
                 }
-                println!("{health}");
+                mode.detail("Ant³ daemon healthy", health)?;
             }
         }
-        Command::Install { bin_dir } => install::run(bin_dir.as_deref()).await?,
-        Command::Share(args) => sharing::run(args)?,
-        Command::Worker { data_dir, command } => {
-            let data_dir = cli::data_dir(data_dir.as_deref(), false)?;
+        Command::Install { bin_dir } => install::run(bin_dir.as_deref(), mode).await?,
+        Command::Share(args) => sharing::run(args, &data_dir, mode)?,
+        Command::Worker { command } => {
+            let data_dir = cli::data_dir(explicit_dir, false)?;
             match command {
                 WorkerCommand::Join { name } => {
                     let mut invitation = String::new();
@@ -267,21 +342,31 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                         );
                     }
                     ant3_server::remote_worker::join(&data_dir, invitation.trim(), name).await?;
-                    cli::print(serde_json::json!({"paired":true,"data_dir":data_dir}))?;
+                    mode.detail("Worker paired", json!({"paired":true,"data_dir":data_dir}))?;
                 }
-                WorkerCommand::Run => ant3_server::remote_worker::run(&data_dir).await?,
-                WorkerCommand::Status => {
-                    cli::print(ant3_server::remote_worker::status(&data_dir).await?)?
+                WorkerCommand::Run => {
+                    ant3_server::remote_worker::run_with_ready(&data_dir, || {
+                        mode.write(&json!({"status": "polling", "data_dir": data_dir}), || {
+                            "Worker polling for colony tasks. Press Ctrl-C to stop.\n".into()
+                        })
+                    })
+                    .await?;
                 }
+                WorkerCommand::Status => mode.detail(
+                    "Worker status",
+                    ant3_server::remote_worker::status(&data_dir).await?,
+                )?,
                 WorkerCommand::Leave => {
                     ant3_server::remote_worker::leave(&data_dir).await?;
-                    cli::print(serde_json::json!({"paired":false,"data_dir":data_dir}))?;
+                    mode.detail(
+                        "Worker unpaired",
+                        json!({"paired":false,"data_dir":data_dir}),
+                    )?;
                 }
             }
         }
         Command::Up {
             port,
-            data_dir,
             codex_config_dir,
             model,
             acp_executors,
@@ -289,10 +374,10 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             share_relay,
             share_route,
         } => {
-            ant3_server::up_with_sharing(
+            ant3_server::up_with_sharing_report(
                 ant3_server::Options {
                     port,
-                    data_dir: cli::data_dir(data_dir.as_deref(), false)?,
+                    data_dir: cli::data_dir(explicit_dir, false)?,
                     codex_config_dir,
                     model,
                     acp_executors,
@@ -301,6 +386,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                 &share_bind,
                 share_relay.as_deref(),
                 &share_route,
+                |startup| mode.write(&serde_json::to_value(startup)?, || startup.banner()),
             )
             .await?;
         }
@@ -311,7 +397,6 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
 
     #[test]
     fn every_public_command_has_help() {

@@ -8,6 +8,7 @@ use ant3_worker as runtime;
 use fs2::FileExt;
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     fs::OpenOptions,
     future::Future,
     net::{Ipv4Addr, SocketAddr},
@@ -76,6 +77,52 @@ pub async fn up_with_sharing(
     relay: Option<&str>,
     advertised: &[String],
 ) -> crate::ServerResult<()> {
+    up_with_sharing_report(options, binds, relay, advertised, |startup| {
+        print!("{}", startup.banner());
+        Ok(())
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+pub struct Startup {
+    api: String,
+    data_dir: PathBuf,
+    token_file: PathBuf,
+    worker_slots: usize,
+    instance_quota: usize,
+    sharing_listeners: Vec<SocketAddr>,
+    relay_configured: bool,
+}
+
+impl Startup {
+    pub fn banner(&self) -> String {
+        let mut banner = format!(
+            "Ant³ API: {}\nData: {}\nAPI token file: {}\nWorker slots: {} · instance quota: {}\n",
+            self.api,
+            self.data_dir.display(),
+            self.token_file.display(),
+            self.worker_slots,
+            self.instance_quota,
+        );
+        for address in &self.sharing_listeners {
+            let _ = writeln!(banner, "Sharing listener: {address}");
+        }
+        if self.relay_configured {
+            banner.push_str("Outbound SSH relay configured\n");
+        }
+        banner.push_str("Run ant3 debug --help for diagnostics. Ctrl-C drains active runs.\n");
+        banner
+    }
+}
+
+pub async fn up_with_sharing_report(
+    options: Options,
+    binds: &[SocketAddr],
+    relay: Option<&str>,
+    advertised: &[String],
+    report: impl FnOnce(&Startup) -> crate::ServerResult<()>,
+) -> crate::ServerResult<()> {
     if !advertised.is_empty() && binds.is_empty() {
         return Err("advertised routes require a sharing listener".into());
     }
@@ -102,7 +149,12 @@ pub async fn up_with_sharing(
             let access = ant3_link::AccessStore::open(&data_dir)?;
             let token = std::fs::read_to_string(data_dir.join("token"))?;
             ant3_link::Sharing::start(
-                ant3_link::ShareOptions { addresses: binds, advertised, relay, discovered: false },
+                ant3_link::ShareOptions {
+                    addresses: binds,
+                    advertised,
+                    relay,
+                    discovered: false,
+                },
                 daemon.port,
                 token.trim().into(),
                 access,
@@ -118,21 +170,22 @@ pub async fn up_with_sharing(
             }
         }
     };
-    let port = daemon.port;
-    println!(
-        "Ant³ API: http://127.0.0.1:{port}/api/v1\nData: {}\nAPI token file: {}\nWorker slots: {} · instance quota: {}\nRun ant3 debug --help for diagnostics. Configure model providers with environment variables or register external agents with --acp-executors FILE. Ctrl-C drains active runs.",
-        data_dir.display(),
-        data_dir.join("token").display(),
-        ant3_domain::limits::WORKERS,
-        ant3_domain::limits::INSTANCES,
-    );
-    if let Some(sharing) = &sharing {
-        for address in sharing.gateway().addresses() {
-            println!("Sharing listener: {address}");
-        }
-        if sharing.relay_configured() {
-            println!("Outbound SSH relay configured");
-        }
+    let startup = Startup {
+        api: format!("http://127.0.0.1:{}/api/v1", daemon.port),
+        token_file: data_dir.join("token"),
+        data_dir,
+        worker_slots: ant3_domain::limits::WORKERS,
+        instance_quota: ant3_domain::limits::INSTANCES,
+        sharing_listeners: sharing
+            .as_ref()
+            .map(|s| s.gateway().addresses().to_vec())
+            .unwrap_or_default(),
+        relay_configured: sharing.as_ref().is_some_and(|s| s.relay_configured()),
+    };
+    if let Err(error) = report(&startup) {
+        let _ = stop.send(());
+        daemon.wait().await?;
+        return Err(error);
     }
     let result = daemon.wait().await;
     drop(sharing);

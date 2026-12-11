@@ -1,7 +1,7 @@
+use crate::output::Mode;
 use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
@@ -12,13 +12,10 @@ pub struct Connection {
     /// Loopback port of the Ant³ daemon.
     #[arg(long, default_value = "7333", global = true)]
     pub port: u16,
-    /// Runtime data directory. Defaults to ANT3_DATA_DIR or the detected local installation.
-    #[arg(long, global = true, value_name = "DIR")]
-    pub data_dir: Option<PathBuf>,
 }
 impl Connection {
-    pub fn client(&self) -> ClientResult<PlatformClient> {
-        PlatformClient::local(self.port, &data_dir(self.data_dir.as_deref(), true)?)
+    pub fn client(&self, data_dir: &Path) -> ClientResult<PlatformClient> {
+        PlatformClient::local(self.port, data_dir)
     }
 }
 pub(crate) fn data_dir(explicit: Option<&Path>, use_desktop: bool) -> ClientResult<PathBuf> {
@@ -136,16 +133,17 @@ resource!(BoardArgs, BoardAction {
         key: String,
     },
 });
-pub async fn board(args: BoardArgs) -> ClientResult<()> {
+pub async fn board(args: BoardArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         BoardAction::List => Command::BoardList,
         BoardAction::Show { id } => Command::BoardShow { id },
         BoardAction::Publish { file, key, attach } => {
             let input = read_json(file)?;
             if !attach.is_empty() {
-                return print(
+                return mode.detail(
+                    "Task publication",
                     args.connection
-                        .client()?
+                        .client(data_dir)?
                         .publish_with_attachments(&input, &key, &attach)
                         .await?,
                 );
@@ -157,9 +155,10 @@ pub async fn board(args: BoardArgs) -> ClientResult<()> {
             position,
             output,
         } => {
-            return print(
+            return mode.detail(
+                "Attachment downloaded",
                 args.connection
-                    .client()?
+                    .client(data_dir)?
                     .download_attachment(&id, position, &output)
                     .await?,
             );
@@ -195,7 +194,8 @@ pub async fn board(args: BoardArgs) -> ClientResult<()> {
             key,
         },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
 resource!(MessageArgs, MessageAction {
     /// List durable messages, optionally filtered by instance and direction.
@@ -243,7 +243,7 @@ enum MessageOperation {
     Discard,
     Resolve,
 }
-pub async fn messages(args: MessageArgs) -> ClientResult<()> {
+pub async fn messages(args: MessageArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         MessageAction::List {
             after,
@@ -278,7 +278,8 @@ pub async fn messages(args: MessageArgs) -> ClientResult<()> {
             key,
         },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
 resource!(FleetArgs, FleetAction {
     /// List Agent fleets.
@@ -436,7 +437,7 @@ impl InstanceAction {
         }
     }
 }
-pub async fn fleets(args: FleetArgs) -> ClientResult<()> {
+pub async fn fleets(args: FleetArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     use FleetAction::*;
     let command = match args.action {
         List => Command::FleetsList,
@@ -466,9 +467,10 @@ pub async fn fleets(args: FleetArgs) -> ClientResult<()> {
             key,
         },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
-pub async fn instances(args: InstanceArgs) -> ClientResult<()> {
+pub async fn instances(args: InstanceArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         InstanceCommand::List => Command::InstancesList,
         InstanceCommand::Action { id, action } => Command::InstancesAction {
@@ -477,17 +479,19 @@ pub async fn instances(args: InstanceArgs) -> ClientResult<()> {
         },
         InstanceCommand::Session { id } => Command::InstancesSession { id },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
-pub async fn runs(args: RunArgs) -> ClientResult<()> {
+pub async fn runs(args: RunArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         RunAction::List => Command::RunsList,
         RunAction::Show { id } => Command::RunsShow { id },
         RunAction::Cancel { id } => Command::RunsCancel { id },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
-pub async fn presets(args: PresetArgs) -> ClientResult<()> {
+pub async fn presets(args: PresetArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         PresetAction::List => Command::PresetsList,
         PresetAction::Configure {
@@ -504,18 +508,18 @@ pub async fn presets(args: PresetArgs) -> ClientResult<()> {
             preset: read_json(file)?,
         },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
-pub async fn operations(args: OperationArgs) -> ClientResult<()> {
+pub async fn operations(args: OperationArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let OperationAction::Show { id } = args.action;
-    print(
-        args.connection
-            .client()?
-            .execute(Command::OperationsShow { id })
-            .await?,
+    mode.execute(
+        &args.connection.client(data_dir)?,
+        Command::OperationsShow { id },
     )
+    .await
 }
-pub async fn settings(args: SettingsArgs) -> ClientResult<()> {
+pub async fn settings(args: SettingsArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         SettingsAction::Show => Command::SettingsShow,
         SettingsAction::Catalog => Command::SettingsCatalog,
@@ -523,10 +527,11 @@ pub async fn settings(args: SettingsArgs) -> ClientResult<()> {
             patch: read_json(file)?,
         },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
 
-pub async fn models(args: ModelArgs) -> ClientResult<()> {
+pub async fn models(args: ModelArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
         ModelAction::List => Command::ModelsList,
         ModelAction::Save { file } => Command::ModelsSave {
@@ -541,20 +546,24 @@ pub async fn models(args: ModelArgs) -> ClientResult<()> {
         ModelAction::Default { id } => Command::ModelsDefault { id },
         ModelAction::Remove { id } => Command::ModelsRemove { id },
     };
-    print(args.connection.client()?.execute(command).await?)
+    mode.execute(&args.connection.client(data_dir)?, command)
+        .await
 }
 
-pub async fn deliveries(args: DeliveryArgs) -> ClientResult<()> {
-    let client = args.connection.client()?;
+pub async fn deliveries(args: DeliveryArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
+    let client = args.connection.client(data_dir)?;
     let command = match args.action {
         DeliveryAction::Work { before } => Command::DeliveriesWork { before },
         DeliveryAction::Files { before } => Command::DeliveriesFiles { before },
         DeliveryAction::Show { id } => Command::ArtifactShow { id },
         DeliveryAction::Download { id, output } => {
-            return print(client.download_artifact(&id, &output).await?);
+            return mode.detail(
+                "File downloaded",
+                client.download_artifact(&id, &output).await?,
+            );
         }
     };
-    print(client.execute(command).await?)
+    mode.execute(&client, command).await
 }
 
 fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
@@ -579,8 +588,4 @@ fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
 }
 fn read_json<T: DeserializeOwned>(path: PathBuf) -> ClientResult<T> {
     Ok(serde_json::from_slice(&read_file(path)?)?)
-}
-pub fn print(value: Value) -> ClientResult<()> {
-    println!("{}", serde_json::to_string_pretty(&value)?);
-    Ok(())
 }

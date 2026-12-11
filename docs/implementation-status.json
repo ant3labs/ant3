@@ -398,7 +398,7 @@
     "name": "命令行运行诊断",
     "phase": "P1",
     "status": "implemented",
-    "detail": "ant3 debug 以 JSON 输出待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。",
+    "detail": "ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。",
     "source": [
       "crates/ant3-cli/src/debug.rs",
       "crates/ant3-server/src/api/handlers.rs"

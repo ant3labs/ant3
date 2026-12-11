@@ -62,6 +62,10 @@ impl Fixture {
         PlatformClient::local(self.port, &self.root).unwrap()
     }
     async fn cli(&self, args: &[&str]) -> std::process::Output {
+        self.terminal(&[&["--json"], args].concat()).await
+    }
+
+    async fn terminal(&self, args: &[&str]) -> std::process::Output {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
         let port = self.port.to_string();
         let root = self.root.clone();
@@ -77,6 +81,52 @@ impl Fixture {
         .unwrap()
     }
 }
+#[tokio::test]
+async fn cli_output_is_human_by_default_and_ai_mode_persists() {
+    let f = Fixture::new().await;
+    let empty = f.terminal(&["board", "list"]).await;
+    assert!(empty.status.success(), "{:?}", empty);
+    assert_eq!(empty.stdout, b"No tasks.\n");
+
+    let title = "检查中文标题";
+    let task = f.store.publish_board_task(
+        &serde_json::from_value(json!({
+            "title": title, "instructions": "Check terminal rendering.",
+            "acceptance": "The table shows the task.",
+        })).unwrap(),
+        "cli-format",
+    ).unwrap();
+    let id = task["id"].as_str().or_else(|| task["task_id"].as_str()).unwrap();
+    let human = f.terminal(&["board", "list"]).await;
+    assert!(human.status.success(), "{:?}", human);
+    let table = String::from_utf8(human.stdout).unwrap();
+    assert!(table.starts_with("Task ID"));
+    assert!(table.contains(id) && table.contains(title));
+    let detail = f.terminal(&["board", "show", id]).await;
+    assert!(String::from_utf8(detail.stdout).unwrap().contains("Title: 检查中文标题"));
+
+    let binary = env!("CARGO_BIN_EXE_ant3");
+    let set = |args: &[&str]| std::process::Command::new(binary)
+        .args(["--data-dir"]).arg(&f.root)
+        .args(["set", "mode"]).args(args).output().unwrap();
+    let json_once = f.terminal(&["board", "list", "--json"]).await;
+    let value: Value = serde_json::from_slice(&json_once.stdout).unwrap();
+    assert_eq!(value, f.client().execute(Command::BoardList).await.unwrap());
+    let ai = set(&["ai"]);
+    assert!(ai.status.success(), "{:?}", ai);
+    assert_eq!(serde_json::from_slice::<Value>(&ai.stdout).unwrap()["mode"], "ai");
+    assert_eq!(set(&[]).stdout, ai.stdout);
+    assert_eq!(f.terminal(&["board", "list"]).await.stdout, json_once.stdout);
+    assert_eq!(f.terminal(&["--human", "board", "list"]).await.stdout, table.as_bytes());
+    let conflict = f.terminal(&["--json", "board", "list", "--human"]).await;
+    assert!(!conflict.status.success(), "{:?}", conflict);
+    assert!(conflict.stdout.is_empty());
+    let human = set(&["human"]);
+    assert!(human.status.success(), "{:?}", human);
+    assert_eq!(human.stdout, b"Output mode: human\n");
+    assert_eq!(f.terminal(&["board", "list"]).await.stdout, table.as_bytes());
+}
+
 async fn initialize(server: &mut McpServer) {
     assert_eq!(server.handle(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).await.unwrap()["result"]["protocolVersion"], "2025-11-25");
     assert!(
@@ -713,7 +763,7 @@ async fn worker_cli_joins_and_answers_a_portable_child() {
         let operation = operation.to_owned();
         tokio::task::spawn_blocking(move || {
             let output = Process::new(executable)
-                .args(["worker", &operation, "--data-dir"])
+                .args(["--json", "worker", &operation, "--data-dir"])
                 .arg(data)
                 .output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

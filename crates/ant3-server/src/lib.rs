@@ -1,8 +1,11 @@
 pub mod api;
-pub mod remote_worker;
 mod bootstrap;
 pub mod desktop_acp;
-pub use bootstrap::{Daemon, Options, start, start_with_desktop_preferences, up, up_with_sharing};
+pub mod remote_worker;
+pub use bootstrap::{
+    Daemon, Options, Startup, start, start_with_desktop_preferences, up, up_with_sharing,
+    up_with_sharing_report,
+};
 
 pub type ServerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub use ant3_worker::check_harness;
