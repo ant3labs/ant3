@@ -23,8 +23,9 @@ enum View {
     Runs { id: Option<String> },
     /// Inspect persisted events after a sequence cursor.
     Events {
-        #[arg(long)]
-        after: Option<u64>,
+        /// Read events after this sequence number. Omit for the latest 200.
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+        after: Option<i64>,
     },
     /// Show instances or inspect the durable session of one instance.
     Instances { id: Option<String> },
@@ -35,9 +36,11 @@ enum View {
     /// Inspect private instance workspaces, directories or text files.
     Workspace {
         id: Option<String>,
-        #[arg(long, requires = "id", default_value = "")]
-        path: String,
+        /// Relative path in the instance workspace. Omit to list its root.
         #[arg(long, requires = "id")]
+        path: Option<String>,
+        /// Read the text file at --path.
+        #[arg(long, requires_all = ["id", "path"])]
         file: bool,
     },
     /// Inspect current scheduling and energy settings.
@@ -77,7 +80,9 @@ pub async fn run(args: Args) -> ClientResult<()> {
         Some(View::Events { after }) => {
             client
                 .execute(match after {
-                    Some(after) => Command::EventsList { after },
+                    Some(after) => Command::EventsList {
+                        after: after as u64,
+                    },
                     None => Command::EventsTail,
                 })
                 .await?
@@ -96,18 +101,21 @@ pub async fn run(args: Args) -> ClientResult<()> {
         }
         Some(View::Workspace {
             id: Some(id),
-            path,
+            path: Some(path),
             file: true,
         }) => client.execute(Command::WorkspaceFile { id, path }).await?,
         Some(View::Workspace {
             id: Some(id), path, ..
         }) => {
             client
-                .execute(Command::WorkspaceDirectory { id, path })
+                .execute(Command::WorkspaceDirectory {
+                    id,
+                    path: path.unwrap_or_default(),
+                })
                 .await?
         }
         Some(View::Workspace { id: None, .. }) => client.execute(Command::WorkspaceCatalog).await?,
-        Some(View::Settings) => client.execute(Command::Snapshot).await?["settings"].take(),
+        Some(View::Settings) => client.execute(Command::SettingsShow).await?,
         Some(View::Capabilities) => client.capabilities().await?,
     };
     print(result)

@@ -708,8 +708,24 @@ async fn worker_cli_joins_and_answers_a_portable_child() {
         assert!(process.wait().unwrap().success());
     }).await.unwrap();
 
+    let worker_command = |operation: &str| {
+        let data = data.clone();
+        let operation = operation.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let output = Process::new(executable)
+                .args(["worker", &operation, "--data-dir"])
+                .arg(data)
+                .output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(value.get("token").is_none());
+            value
+        })
+    };
+    assert_eq!(worker_command("status").await.unwrap()["session"], "accepted");
+
     let mut worker = Process::new(executable)
-        .args(["worker", "run", "--data-dir"]).arg(data)
+        .args(["worker", "run", "--data-dir"]).arg(&data)
         .env("ANT3_OPENAI_COMPATIBLE_MODEL", "test-worker")
         .env("ANT3_OPENAI_COMPATIBLE_BASE_URL", model_url)
         .env("ANT3_OPENAI_COMPATIBLE_API_KEY", "mock")
@@ -732,4 +748,90 @@ async fn worker_cli_joins_and_answers_a_portable_child() {
     let task = result.unwrap();
     assert_eq!(task["root_id"], root);
     assert_eq!(task["result"]["output"], "Answer from the execution device");
+    assert_eq!(worker_command("leave").await.unwrap()["paired"], false);
+    assert_eq!(worker_command("status").await.unwrap()["paired"], false);
+    assert!(access.access_entries().unwrap().is_empty());
+
+}
+
+#[tokio::test]
+async fn cli_publishes_and_retrieves_task_files() {
+    let fixture = Fixture::new().await;
+    let task_file = fixture.root.join("task.json");
+    let attachment = fixture.root.join("input.dat");
+    let downloaded = fixture.root.join("downloaded.dat");
+    let bytes = [0, 42, 127, 255];
+    std::fs::write(&task_file, json!({
+        "title":"CLI attachment test", "instructions":"Inspect the file", "acceptance":"Return evidence"
+    }).to_string()).unwrap();
+    std::fs::write(&attachment, bytes).unwrap();
+    let publish = [
+        "board", "publish", "--file", task_file.to_str().unwrap(), "--key", "attachment",
+        "--attach", attachment.to_str().unwrap(),
+    ];
+    let created = fixture.cli(&publish).await;
+    assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+    let task: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let id = task["id"].as_str().unwrap();
+    let retried = fixture.cli(&publish).await;
+    assert_eq!(retried.stdout, created.stdout);
+    let output = fixture.cli(&[
+        "board", "attachment", id, "--position", "0", "--output", downloaded.to_str().unwrap(),
+    ]).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(std::fs::read(&downloaded).unwrap(), bytes);
+    let output = fixture.cli(&[
+        "board", "attachment", id, "--position", "0", "--output", downloaded.to_str().unwrap(),
+    ]).await;
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(&downloaded).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn cli_configures_a_model_and_lists_and_downloads_a_delivery() {
+    let fixture = Fixture::new().await;
+    let config = fixture.root.join("model.json");
+    std::fs::write(&config, json!({
+        "protocol":"openai-compatible", "name":"CLI fixture",
+        "base_url":"http://127.0.0.1:1/v1", "models":["fixture"],
+        "api_key":"fixture-secret"
+    }).to_string()).unwrap();
+
+    let json_cli = |args: Vec<String>| {
+        let f = &fixture;
+        async move {
+            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+            let output = f.cli(&args).await;
+            assert!(output.status.success(), "{args:?} {}", String::from_utf8_lossy(&output.stderr));
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        }
+    };
+    let saved = json_cli(vec!["models".into(), "save".into(), "--file".into(), config.to_str().unwrap().into()]).await;
+    let id = saved["model_services"][0]["id"].as_str().unwrap();
+    let listed = json_cli(vec!["models".into(), "list".into()]).await;
+    assert_eq!(listed["model_services"][0]["name"], "CLI fixture");
+    assert!(json_cli(vec!["models".into(), "remove".into(), id.into()]).await["model_services"].as_array().unwrap().is_empty());
+
+    let store = &fixture.store;
+    let task = store.publish_board_task(&serde_json::from_value(json!({
+        "title":"CLI delivery test", "instructions":"Produce a report", "acceptance":"Evidence"
+    })).unwrap(), "delivery").unwrap();
+    let task_id = task["id"].as_str().unwrap();
+    store.provision_board_task(task_id, "worker", "1", "test").unwrap();
+    let run = store.claim().unwrap().unwrap();
+    let run_id = run["id"].as_str().unwrap();
+    store.claim_board_task(run_id, task_id).unwrap();
+    let artifact = store.publish_workspace_artifact(
+        run_id, &serde_json::from_value(json!({"name":"report","value":{"ok":true}})).unwrap(),
+        "report", |_, _| unreachable!(),
+    ).unwrap();
+    let artifact_id = artifact["id"].as_str().unwrap();
+    store.finish(run_id, run["instance_id"].as_str().unwrap(), "completed", json!({})).unwrap();
+    store.reconcile_board().unwrap();
+    assert_eq!(json_cli(vec!["deliveries".into(), "work".into()]).await["items"][0]["id"], task_id);
+    assert_eq!(json_cli(vec!["deliveries".into(), "files".into()]).await["items"][0]["id"], artifact_id);
+    let downloaded = fixture.root.join("report.json");
+    json_cli(vec!["deliveries".into(), "download".into(), artifact_id.into(), "--output".into(), downloaded.to_str().unwrap().into()]).await;
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(downloaded).unwrap()).unwrap(), json!({"ok":true}));
 }

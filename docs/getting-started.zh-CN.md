@@ -17,9 +17,9 @@
 cargo run --locked -p ant3-cli -- up
 ```
 
-**原生 App** 仍在开发中。macOS App 启动并管理本机 daemon，macOS 和 iOS App 也可配对现有工作坊。[跨设备访问](remote-access.zh-CN.md)
+**原生 App** 仍在开发中。macOS App 启动并管理本机 daemon，macOS 和 iOS App 也可配对现有工作坊。在 Mac 上也可以用 `./ant3 install` 安装 CLI 到 `~/.local/bin`。[跨设备访问](remote-access.zh-CN.md)
 
-独立 daemon 默认监听 `127.0.0.1:7333`，数据目录为当前目录的 `.ant3/`。命令可使用 `--data-dir` 和 `--port` 指向自定义运行目录和端口。同一数据目录只能由一个 daemon 打开。停止服务后备份整个数据目录，包含 `ant3.db`、实例工作区文件和配对数据。
+独立 daemon 默认监听 `127.0.0.1:7333`。数据目录优先使用 `--data-dir`、`ANT3_DATA_DIR` 或当前目录已有的 `.ant3`，否则使用 `~/.ant3`。macOS 查询和管理命令也会发现 App 默认的运行目录。用 `--port` 指定自定义端口。同一数据目录只能由一个 daemon 打开。停止服务后备份整个数据目录，包含 `ant3.db`、实例工作区文件和配对数据。
 
 ```sh
 ant3 doctor
@@ -44,7 +44,7 @@ ant3 up --data-dir "$HOME/.ant3"
 | OpenAI Responses | `ANT3_OPENAI_RESPONSES_` | `/responses` |
 | Anthropic | `ANT3_ANTHROPIC_` | `/messages` |
 
-前缀后使用 `MODEL`、`BASE_URL`、`API_KEY`。服务根路径一般以 `/v1` 结尾。无需认证的本地模型可以省略 API Key。环境变量在进程启动时读取，App 或 API 保存的模型服务会由运行时后续调度读取。已有会话可能绑定原供应商的 continuation，切换供应商后可创建新实例。
+前缀后使用 `MODEL`、`BASE_URL`、`API_KEY`。服务根路径一般以 `/v1` 结尾。无需认证的本地模型可以省略 API Key。环境变量在进程启动时读取。启动后也可用 `ant3 models save --file service.json` 保存模型服务，后续调度将读取更新。用 `models list` 获取服务 ID，`models default ID` 选默认服务，`models test --file service.json` 验证服务。已有会话可能绑定原供应商的 continuation，切换供应商后可创建新实例。
 
 也可以通过 `ant3 up --codex-config-dir /path/to/codex-config --model gpt-6-luna` 读取已有的 Responses 配置。该方式使用 `config.toml` 中的服务地址与 `env_key`，未指定 `env_key` 时读取同目录 `auth.json` 的 `OPENAI_API_KEY`。如需安排智能体直接执行任务，在 Preset 中选择已注册的 ACP 执行器。[ACP 执行器](acp-executors.zh-CN.md)
 
@@ -60,6 +60,8 @@ ant3 debug board TASK_ID
 ```
 
 `publish` 返回任务 ID。发布时无需创建实例，平台会从可用 Preset 中选型。实例认领后执行或拆分，子任务完成后父任务可再次被认领以整合结果。根任务执行成功后进入验收。通过验收后归档，退回会保留原结果和意见并触发返工。[任务板状态与验收](task-board.zh-CN.md)
+
+用 `board publish --attach PATH` 添加附件，`board attachment` 从任务取回输入文件。执行中可用 `board input` 补充要求或用 `--question-id` 回答提问，使用 `board pause` 或 `board resume` 控制指定 Run。完成后可用 `deliveries work` 和 `deliveries files` 检索交付，用 `deliveries download` 保存产物。
 
 创建任务时为每次新发布分配新的键。遇到连接中断，用原命令键和原内容重试可取回已有接纳回执。中断的工具调用可能保留结果未知状态，处理前核对外部效果。[恢复契约](runtime.md)
 

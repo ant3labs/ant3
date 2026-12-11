@@ -34,6 +34,8 @@ pub struct PairRequest {
     pub name: String,
     #[serde(default)]
     pub host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worker_only: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

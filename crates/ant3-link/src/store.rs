@@ -26,6 +26,8 @@ pub struct AccessEntry {
     pub id: String,
     pub name: Option<String>,
     pub client: bool,
+    #[serde(default)]
+    pub worker: bool,
     pub expires_at: i64,
     pub last_seen: Option<i64>,
     #[serde(skip)]
@@ -280,9 +282,9 @@ impl AccessStore {
     pub fn access_entries(&self) -> Result<Vec<AccessEntry>> {
         let db = self.connect()?;
         let mut query = db.prepare(
-            "SELECT id, label, expires_at, 0 AS client, NULL, url
+            "SELECT id, label, expires_at, 0 AS client, NULL, url, permissions
              FROM pairing_links WHERE expires_at > ?1
-             UNION ALL SELECT id, name, expires_at, 1, last_seen, NULL
+             UNION ALL SELECT id, name, expires_at, 1, last_seen, NULL, permissions
              FROM paired_clients WHERE expires_at > ?1 ORDER BY expires_at",
         )?;
         Ok(query
@@ -294,19 +296,24 @@ impl AccessStore {
                     client: row.get(3)?,
                     last_seen: row.get(4)?,
                     invitation_url: row.get(5)?,
+                    worker: row.get::<_, u8>(6)? == crate::WORKER_PERMISSION,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn revoke_access(&self, id: &str, client: bool) -> Result<()> {
+        self.remove_access(id, client)?;
+        Ok(())
+    }
+
+    pub fn remove_access(&self, id: &str, client: bool) -> Result<bool> {
         let sql = if client {
             "DELETE FROM paired_clients WHERE id = ?1"
         } else {
             "DELETE FROM pairing_links WHERE id = ?1"
         };
-        self.connect()?.execute(sql, [id])?;
-        Ok(())
+        Ok(self.connect()?.execute(sql, [id])? != 0)
     }
 
     pub fn revoke_all(&self) -> Result<()> {
@@ -350,8 +357,9 @@ fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let invitation: Option<(Option<String>, u8)> = tx
         .query_row(
-            "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2 RETURNING label,permissions",
-            params![digest(&input.code), now],
+            "DELETE FROM pairing_links WHERE secret_hash = ?1 AND expires_at > ?2
+               AND (NOT ?3 OR permissions = ?4) RETURNING label,permissions",
+            params![digest(&input.code), now, input.worker_only, crate::WORKER_PERMISSION],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;

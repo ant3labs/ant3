@@ -292,6 +292,24 @@ impl Connector {
         checked.is_ok()
     }
 
+    /// Check or revoke a saved Worker session without claiming a Run.
+    pub async fn worker_session(&self, token: &str, revoke: bool) -> Result<bool> {
+        let endpoint = self.endpoint().await?;
+        let method = if revoke { reqwest::Method::DELETE } else { reqwest::Method::GET };
+        let response = self.http
+            .request(method, format!("{endpoint}{PREFIX}/session"))
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => Ok(false),
+            StatusCode::NO_CONTENT if revoke => Ok(true),
+            StatusCode::OK if !revoke => Ok(response.json::<u8>().await? == crate::WORKER_PERMISSION),
+            status => bail!("Worker session request failed (HTTP {status})"),
+        }
+    }
+
     pub async fn worker_request(
         &self, token: &str, operation: &impl serde::Serialize,
     ) -> Result<reqwest::Response> {
@@ -313,6 +331,16 @@ impl Connector {
     }
 
     pub async fn pair(invitation: &Invitation, name: String) -> Result<(PairResponse, String)> {
+        Self::redeem(invitation, name, false).await
+    }
+
+    pub async fn pair_worker(invitation: &Invitation, name: String) -> Result<PairResponse> {
+        let (pair, _) = Self::redeem(invitation, name, true).await?;
+        ensure!(pair.permissions == crate::WORKER_PERMISSION, "Use an invitation created with ant3 share invite --worker");
+        Ok(pair)
+    }
+
+    async fn redeem(invitation: &Invitation, name: String, worker_only: bool) -> Result<(PairResponse, String)> {
         let connector = Self::new(invitation.routes.clone(), invitation.host_id.clone())?;
         let endpoint = connector.endpoint().await?;
         let response = connector
@@ -323,11 +351,13 @@ impl Connector {
                 code: invitation.code.clone(),
                 name,
                 host_id: invitation.host_id.clone(),
+                worker_only,
             })
             .send()
             .await
             .context("无法连接共享环境")?;
         match response.status() {
+            StatusCode::UNAUTHORIZED if worker_only => bail!("Provide an unused Worker invitation from ant3 share invite --worker"),
             StatusCode::UNAUTHORIZED => bail!("配对链接已过期、已撤销或已使用"),
             StatusCode::OK => {}
             status => bail!("配对失败（HTTP {status}）"),

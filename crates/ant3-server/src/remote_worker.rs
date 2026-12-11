@@ -4,7 +4,7 @@ use crate::{
     api::worker::{Assignment, OUTPUT_BYTES, Operation, Outcome},
 };
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
-use ant3_link::{Connector, Invitation, Routes, WORKER_PERMISSION};
+use ant3_link::{Connector, Invitation, Routes};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,10 +23,7 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
         .host_id
         .clone()
         .ok_or("Worker invitations require a colony identity")?;
-    let (pair, _) = Connector::pair(&invitation, name).await?;
-    if pair.permissions != WORKER_PERMISSION {
-        return Err("Use an invitation created with ant3 share invite --worker".into());
-    }
+    let pair = Connector::pair_worker(&invitation, name).await?;
     let connection = Connection {
         token: pair.token,
         host,
@@ -53,20 +50,13 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
 }
 
 pub async fn run(data_dir: &Path) -> ServerResult<()> {
+    let Some(connection) = load_connection(data_dir)? else {
+        return Err("Join a colony first with ant3 worker join".into());
+    };
+    let connector = connection.connector()?;
     let model = Models::from_env()
         .default_provider()
         .ok_or("Configure a model provider on this execution device before running the Worker")?;
-    let db = ant3_storage::database::open(data_dir)?;
-    let body: String = db
-        .query_row(
-            "SELECT body FROM remote_worker_connection WHERE id=1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|_| "Join a colony first with ant3 worker join")?;
-    drop(db);
-    let connection: Connection = serde_json::from_str(&body)?;
-    let connector = Connector::new(Routes::new(&connection.routes)?, Some(connection.host))?;
     let stop = tokio::signal::ctrl_c();
     tokio::pin!(stop);
     loop {
@@ -82,6 +72,7 @@ pub async fn run(data_dir: &Path) -> ServerResult<()> {
                         }
                         continue;
                     }
+                    Err(error) if error.is::<AuthorizationLost>() => return Err(error),
                     Err(error) => eprintln!("Colony Worker: {error}"),
                 }
             }
@@ -91,6 +82,82 @@ pub async fn run(data_dir: &Path) -> ServerResult<()> {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
     }
+}
+
+impl Connection {
+    fn connector(&self) -> ServerResult<Connector> {
+        Ok(Connector::new(
+            Routes::new(&self.routes)?,
+            Some(self.host.clone()),
+        )?)
+    }
+}
+
+fn load_connection(data_dir: &Path) -> ServerResult<Option<Connection>> {
+    use rusqlite::{OpenFlags, OptionalExtension as _};
+    let path = ant3_storage::database::path(data_dir);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let db = rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='remote_worker_connection')",
+        [], |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    let saved: Option<String> = db
+        .query_row(
+            "SELECT body FROM remote_worker_connection WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    saved
+        .map(|body| serde_json::from_str(&body))
+        .transpose()
+        .map_err(Into::into)
+}
+
+pub async fn status(data_dir: &Path) -> ServerResult<Value> {
+    use serde_json::json;
+    let Some(connection) = load_connection(data_dir)? else {
+        return Ok(json!({"paired":false,"data_dir":data_dir}));
+    };
+    let accepted = connection
+        .connector()?
+        .worker_session(&connection.token, false)
+        .await;
+    Ok(json!({
+        "paired":true,
+        "host_id":connection.host,
+        "data_dir":data_dir,
+        "routes":connection.routes,
+        "session":match accepted {
+            Ok(true) => "accepted",
+            Ok(false) => "revoked_or_expired",
+            Err(_) => "unreachable",
+        },
+        "model_configured":Models::from_env().default_provider().is_some(),
+    }))
+}
+
+pub async fn leave(data_dir: &Path) -> ServerResult<()> {
+    let Some(connection) = load_connection(data_dir)? else {
+        return Ok(());
+    };
+    connection
+        .connector()?
+        .worker_session(&connection.token, true)
+        .await?;
+    let db = ant3_storage::database::connect(&ant3_storage::database::path(data_dir))?;
+    db.execute(
+        "DELETE FROM remote_worker_connection WHERE id=1 AND json_extract(body,'$.token')=?",
+        [&connection.token],
+    )?;
+    Ok(())
 }
 
 async fn execute(
@@ -166,9 +233,23 @@ async fn execute(
     Ok(())
 }
 
+#[derive(Debug)]
+struct AuthorizationLost;
+
+impl std::fmt::Display for AuthorizationLost {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Worker authorization is no longer valid. Pair again with ant3 worker join.")
+    }
+}
+
+impl std::error::Error for AuthorizationLost {}
+
 async fn rpc(connector: &Connector, token: &str, operation: &Operation) -> ServerResult<Value> {
     let response = connector.worker_request(token, operation).await?;
     let status = response.status();
+    if matches!(status.as_u16(), 401 | 403) && matches!(operation, Operation::Claim) {
+        return Err(AuthorizationLost.into());
+    }
     if status.is_success() {
         return Ok(response.json().await?);
     }

@@ -3,7 +3,7 @@ use ant3_domain::valid_name;
 use reqwest::{Method, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{io::Write, path::Path, time::Duration};
 
 pub type ClientResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -19,18 +19,43 @@ pub struct PlatformClient {
 pub enum Command {
     Snapshot,
     BoardList,
-    BoardEnergy { id: String },
-    BoardTraces { root: String },
+    BoardEnergy {
+        id: String,
+    },
+    BoardTraces {
+        root: String,
+    },
     SwarmPool,
     PresetExperience,
     WorkspaceCatalog,
-    WorkspaceDirectory { id: String, path: String },
-    WorkspaceFile { id: String, path: String },
+    WorkspaceDirectory {
+        id: String,
+        path: String,
+    },
+    WorkspaceFile {
+        id: String,
+        path: String,
+    },
     BoardShow {
         id: String,
     },
     BoardPublish {
         input: ant3_domain::board::PublishInput,
+        key: String,
+    },
+    BoardStatus {
+        id: String,
+    },
+    BoardInput {
+        id: String,
+        text: String,
+        question_id: Option<String>,
+        key: String,
+    },
+    BoardControl {
+        id: String,
+        run: String,
+        pause: bool,
         key: String,
     },
     BoardCancel {
@@ -66,6 +91,45 @@ pub enum Command {
     PresetsPublish {
         preset: Value,
     },
+    PresetsConfigure {
+        name: String,
+        version: String,
+        configuration: Value,
+    },
+    PresetsRetire {
+        name: String,
+        version: String,
+    },
+    SettingsShow,
+    SettingsCatalog,
+    SettingsUpdate {
+        patch: Value,
+    },
+    ModelsList,
+    ModelsSave {
+        input: Value,
+    },
+    ModelsDiscover {
+        input: Value,
+    },
+    ModelsTest {
+        input: Value,
+    },
+    ModelsDefault {
+        id: String,
+    },
+    ModelsRemove {
+        id: String,
+    },
+    DeliveriesWork {
+        before: Option<i64>,
+    },
+    DeliveriesFiles {
+        before: Option<i64>,
+    },
+    ArtifactShow {
+        id: String,
+    },
     FleetsList,
     FleetsCreate {
         plan: ant3_domain::fleets::FleetPlan,
@@ -96,6 +160,7 @@ pub enum Command {
     InstancesSession {
         id: String,
     },
+    RunsList,
     RunsShow {
         id: String,
     },
@@ -121,6 +186,13 @@ impl Command {
                 | Self::WorkspaceDirectory { .. }
                 | Self::WorkspaceFile { .. }
                 | Self::BoardShow { .. }
+                | Self::BoardStatus { .. }
+                | Self::SettingsShow
+                | Self::SettingsCatalog
+                | Self::ModelsList
+                | Self::DeliveriesWork { .. }
+                | Self::DeliveriesFiles { .. }
+                | Self::ArtifactShow { .. }
                 | Self::MessagesList { .. }
                 | Self::MessagesShow { .. }
                 | Self::Snapshot
@@ -130,6 +202,7 @@ impl Command {
                 | Self::OperationsShow { .. }
                 | Self::InstancesList
                 | Self::InstancesSession { .. }
+                | Self::RunsList
                 | Self::RunsShow { .. }
                 | Self::EventsTail
                 | Self::EventsList { .. }
@@ -152,10 +225,16 @@ impl std::error::Error for HttpError {}
 
 impl PlatformClient {
     pub fn local(port: u16, data_dir: &Path) -> ClientResult<Self> {
-        let token = std::fs::read_to_string(data_dir.join("token"))?;
+        let token_path = data_dir.join("token");
+        let token = std::fs::read_to_string(&token_path).map_err(|error| {
+            format!(
+                "Cannot read daemon token at {}: {error}. Pass --data-dir or set ANT3_DATA_DIR.",
+                token_path.display()
+            )
+        })?;
         let token = token.trim().to_owned();
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("invalid local token file".into());
+            return Err(format!("Invalid daemon token at {}", token_path.display()).into());
         }
         Ok(Self {
             http: reqwest::Client::builder()
@@ -179,43 +258,146 @@ impl PlatformClient {
             .request(method, format!("{}{path}", self.base))
             .bearer_auth(&self.token);
         if let Some(key) = key {
-            if key.is_empty() || key.len() > 160 || !key.bytes().all(|b| (0x20..=0x7e).contains(&b))
-            {
-                return Err(
-                    "invalid idempotency key (1–160 printable ASCII characters required)".into(),
-                );
-            }
+            validate_key(key)?;
             request = request.header("Idempotency-Key", key);
         }
         if let Some(body) = body {
             let bytes = serde_json::to_vec(&body)?;
             if bytes.len() > ant3_domain::limits::HTTP_JSON_BYTES {
-                return Err(format!("request exceeds {} bytes", ant3_domain::limits::HTTP_JSON_BYTES).into());
+                return Err(format!(
+                    "request exceeds {} bytes",
+                    ant3_domain::limits::HTTP_JSON_BYTES
+                )
+                .into());
             }
             request = request
                 .header("Content-Type", "application/json")
                 .body(bytes);
         }
-        // A timeout can follow a committed command. Never retry a write with a new key.
-        let response = request.send().await.map_err(|_| "daemon connection failed or timed out; inspect state or retry the same content with the same key")?;
+        let response = self.send(request, key.is_some()).await?;
+        Ok(response.json().await?)
+    }
+
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+        keyed: bool,
+    ) -> ClientResult<reqwest::Response> {
+        let response = request.send().await.map_err(|error| {
+            let guidance = if error.is_connect() {
+                "Check that Ant³ is running and that --port matches."
+            } else if keyed {
+                "Inspect task state or retry the same content with the same key."
+            } else {
+                "Inspect daemon state before retrying."
+            };
+            format!("Request to {} failed: {error}. {guidance}", self.base)
+        })?;
         let status = response.status();
         if !status.is_success() {
             let body = response.json::<Value>().await.unwrap_or(Value::Null);
             return Err(HttpError {
                 status,
-                code: body["error"]["code"].as_str().unwrap_or("request_failed").into(),
+                code: body["error"]["code"]
+                    .as_str()
+                    .unwrap_or("request_failed")
+                    .into(),
             }
             .into());
         }
-        Ok(response.json().await?)
+        Ok(response)
     }
+
+    pub async fn download_artifact(&self, id: &str, path: &Path) -> ClientResult<Value> {
+        let endpoint = object("workspace-artifacts", id, "?download=true")?;
+        self.download(&endpoint, path).await
+    }
+
+    pub async fn download_attachment(
+        &self,
+        id: &str,
+        position: u32,
+        path: &Path,
+    ) -> ClientResult<Value> {
+        let endpoint = object("board/tasks", id, &format!("?attachment={position}"))?;
+        self.download(&endpoint, path).await
+    }
+
+    async fn download(&self, endpoint: &str, path: &Path) -> ClientResult<Value> {
+        let request = self
+            .http
+            .get(format!("{}{endpoint}", self.base))
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(180));
+        let bytes = self.send(request, false).await?.bytes().await?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| format!("Cannot save {}: {error}", path.display()))?;
+        if let Err(error) = file.write_all(&bytes) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(error.into());
+        }
+        Ok(json!({"output":path,"bytes":bytes.len()}))
+    }
+
+    pub async fn publish_with_attachments(
+        &self,
+        input: &ant3_domain::board::PublishInput,
+        key: &str,
+        attachments: &[std::path::PathBuf],
+    ) -> ClientResult<Value> {
+        use ant3_domain::limits::{TASK_ATTACHMENT_COUNT, TASK_ATTACHMENT_TOTAL_BYTES};
+        use reqwest::multipart::Form;
+
+        validate_key(key)?;
+        if attachments.len() > TASK_ATTACHMENT_COUNT {
+            return Err(format!("At most {TASK_ATTACHMENT_COUNT} attachments are allowed").into());
+        }
+        let mut remaining = TASK_ATTACHMENT_TOTAL_BYTES as u64;
+        let task = serde_json::to_string(input)?;
+        if task.len() > ant3_domain::limits::TASK_MULTIPART_JSON_BYTES {
+            return Err("Task JSON exceeds the attachment upload limit".into());
+        }
+        let mut form = Form::new().text("task", task);
+        for path in attachments {
+            let file = std::fs::metadata(path)
+                .map_err(|error| format!("Cannot read attachment {}: {error}", path.display()))?;
+            if !file.is_file() {
+                return Err(format!("Attachment is not a regular file: {}", path.display()).into());
+            }
+            remaining = remaining
+                .checked_sub(file.len())
+                .ok_or("Attachments exceed the upload limit")?;
+            form = form.file("attachment", path).await?;
+        }
+        let request = self
+            .http
+            .post(format!("{}/board/tasks/with-attachments", self.base))
+            .bearer_auth(&self.token)
+            .header("Idempotency-Key", key)
+            .timeout(Duration::from_secs(180))
+            .multipart(form);
+        Ok(self.send(request, true).await?.json().await?)
+    }
+
     pub async fn capabilities(&self) -> ClientResult<Value> {
-        let result = self.request(Method::GET, "/diagnostics/capabilities", None, None).await;
+        let result = self
+            .request(Method::GET, "/diagnostics/capabilities", None, None)
+            .await;
         match result {
-            Err(error) if error.downcast_ref::<HttpError>()
-                .is_some_and(|error| error.status == reqwest::StatusCode::NOT_FOUND) =>
+            Err(error)
+                if error
+                    .downcast_ref::<HttpError>()
+                    .is_some_and(|error| error.status == reqwest::StatusCode::NOT_FOUND) =>
             {
-                Ok(self.execute(Command::Snapshot).await?["capabilities"].take())
+                self.execute(Command::Snapshot)
+                    .await?
+                    .get_mut("capabilities")
+                    .map(Value::take)
+                    .ok_or("This daemon does not expose the capability index".into())
             }
             result => result,
         }
@@ -225,19 +407,34 @@ impl PlatformClient {
         use Command::*;
         let (method, path, body, key) = match command {
             BoardEnergy { id } => (
-                Method::GET, object("board/tasks", &id, "/energy")?, None, None,
+                Method::GET,
+                object("board/tasks", &id, "/energy")?,
+                None,
+                None,
             ),
             BoardTraces { root } => (
-                Method::GET, format!("/board/traces?root_id={}", segment(&root)?), None, None,
+                Method::GET,
+                format!("/board/traces?root_id={}", segment(&root)?),
+                None,
+                None,
             ),
             SwarmPool => (Method::GET, "/swarm/pool".into(), None, None),
             PresetExperience => (Method::GET, "/presets/experience".into(), None, None),
             WorkspaceCatalog => (Method::GET, "/workspaces".into(), None, None),
             WorkspaceDirectory { ref id, ref path } | WorkspaceFile { ref id, ref path } => {
-                let suffix = if matches!(command, WorkspaceFile { .. }) { "/workspace/file" } else { "/workspace" };
+                let suffix = if matches!(command, WorkspaceFile { .. }) {
+                    "/workspace/file"
+                } else {
+                    "/workspace"
+                };
                 let endpoint = object("agent-instances", id, suffix)?;
                 let query: String = reqwest::Url::parse("http://localhost")?
-                    .query_pairs_mut().append_pair("path", path).finish().query().unwrap_or_default().into();
+                    .query_pairs_mut()
+                    .append_pair("path", path)
+                    .finish()
+                    .query()
+                    .unwrap_or_default()
+                    .into();
                 (Method::GET, format!("{endpoint}?{query}"), None, None)
             }
             BoardList => (Method::GET, "/board".into(), None, None),
@@ -251,6 +448,34 @@ impl PlatformClient {
                 Method::POST,
                 "/board/tasks".into(),
                 Some(serde_json::to_value(input)?),
+                Some(key),
+            ),
+            BoardStatus { id } => (
+                Method::GET,
+                object("board/tasks", &id, "/interaction")?,
+                None,
+                None,
+            ),
+            BoardInput {
+                id,
+                text,
+                question_id,
+                key,
+            } => (
+                Method::POST,
+                object("board/tasks", &id, "/interaction")?,
+                Some(json!({"text":text,"question_id":question_id})),
+                Some(key),
+            ),
+            BoardControl {
+                id,
+                run,
+                pause,
+                key,
+            } => (
+                Method::POST,
+                object("board/tasks", &id, "/control")?,
+                Some(json!({"run_id":run,"pause":pause})),
                 Some(key),
             ),
             BoardCancel { id } => (
@@ -311,9 +536,10 @@ impl PlatformClient {
                 Some(key),
             ),
             Snapshot => (Method::GET, "/snapshot".into(), None, None),
-            PresetsList | InstancesList => {
+            PresetsList | InstancesList | RunsList => {
                 let collection = match command {
                     PresetsList => "presets",
+                    RunsList => "runs",
                     _ => "instances",
                 };
                 let snapshot = self.request(Method::GET, "/snapshot", None, None).await?;
@@ -323,6 +549,72 @@ impl PlatformClient {
                 Method::POST,
                 "/presets".into(),
                 Some(serde_json::to_value(preset)?),
+                None,
+            ),
+            PresetsConfigure {
+                name,
+                version,
+                configuration,
+            } => (
+                Method::PUT,
+                format!(
+                    "/presets/{}/{}/configuration",
+                    segment(&name)?,
+                    segment(&version)?
+                ),
+                Some(configuration),
+                None,
+            ),
+            PresetsRetire { name, version } => (
+                Method::DELETE,
+                format!("/presets/{}/{}", segment(&name)?, segment(&version)?),
+                None,
+                None,
+            ),
+            SettingsShow => (Method::GET, "/settings".into(), None, None),
+            SettingsCatalog => (Method::GET, "/settings/catalog".into(), None, None),
+            SettingsUpdate { patch } => (Method::POST, "/settings".into(), Some(patch), None),
+            ModelsList => (Method::GET, "/settings/model-services".into(), None, None),
+            ModelsSave { input } => (
+                Method::POST,
+                "/settings/model-services".into(),
+                Some(input),
+                None,
+            ),
+            ModelsDiscover { input } => (
+                Method::POST,
+                "/settings/model-services/discover".into(),
+                Some(input),
+                None,
+            ),
+            ModelsTest { input } => (
+                Method::POST,
+                "/settings/model-services/test".into(),
+                Some(input),
+                None,
+            ),
+            ModelsDefault { id } => (
+                Method::POST,
+                object("settings/model-services", &id, "")?,
+                None,
+                None,
+            ),
+            ModelsRemove { id } => (
+                Method::DELETE,
+                object("settings/model-services", &id, "")?,
+                None,
+                None,
+            ),
+            DeliveriesWork { before } => {
+                (Method::GET, page("/deliveries/work", before), None, None)
+            }
+            DeliveriesFiles { before } => {
+                (Method::GET, page("/deliveries/files", before), None, None)
+            }
+            ArtifactShow { id } => (
+                Method::GET,
+                object("workspace-artifacts", &id, "")?,
+                None,
                 None,
             ),
             FleetsList => (Method::GET, "/agent-fleets".into(), None, None),
@@ -380,6 +672,21 @@ impl PlatformClient {
         self.request(method, &path, body, key.as_deref()).await
     }
 }
+fn validate_key(key: &str) -> ClientResult<()> {
+    let limit = ant3_domain::limits::COMMAND_KEY_BYTES;
+    if key.is_empty() || key.len() > limit || !key.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err(format!(
+            "Invalid idempotency key (1–{limit} printable ASCII characters required)"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn page(path: &str, before: Option<i64>) -> String {
+    before.map_or_else(|| path.into(), |cursor| format!("{path}?before={cursor}"))
+}
+
 fn object(collection: &str, id: &str, suffix: &str) -> ClientResult<String> {
     if !valid_name(id) || matches!(id, "." | "..") {
         return Err("invalid object ID".into());
@@ -389,7 +696,7 @@ fn object(collection: &str, id: &str, suffix: &str) -> ClientResult<String> {
 
 fn segment(value: &str) -> ClientResult<&str> {
     if !valid_name(value) || matches!(value, "." | "..") {
-        Err("invalid object version".into())
+        Err("invalid object ID, name, or version".into())
     } else {
         Ok(value)
     }

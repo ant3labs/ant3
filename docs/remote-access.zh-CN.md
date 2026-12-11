@@ -47,7 +47,7 @@ ant3 share invite --worker --data-dir "$HOME/Library/Application Support/Ant3" \
   --route https://relay.example.com --label "Linux Worker"
 ```
 
-在 Linux 上执行 `ant3 worker join`，把邀请粘贴到标准输入并回车。凭据保存在 Linux 的 `~/.ant3/ant3.db`。用 `ANT3_OPENAI_COMPATIBLE_MODEL`、`ANT3_OPENAI_COMPATIBLE_BASE_URL` 和 `ANT3_OPENAI_COMPATIBLE_API_KEY` 配置该设备的模型，随后运行 `ant3 worker run`。Worker 授权可用 `ant3 share revoke ID --device` 撤销。
+在 Linux 上执行 `ant3 worker join`，把邀请粘贴到标准输入并回车。凭据保存在 Linux 的 `~/.ant3/ant3.db`。用 `ANT3_OPENAI_COMPATIBLE_MODEL`、`ANT3_OPENAI_COMPATIBLE_BASE_URL` 和 `ANT3_OPENAI_COMPATIBLE_API_KEY` 配置该设备的模型，随后运行 `ant3 worker run`。用 `ant3 worker status` 检查当前配对和模型配置，或用 `ant3 worker leave` 撤销凭据并清理本机配对。工作坊主机也可以用 `ant3 share revoke ID --device` 撤销 Worker。
 
 首版跨设备执行支持自包含的纯文本叶子任务。附件、共享工作区、Shell 和 ACP 工作由蚁群主机处理。远程执行失去租约后，主机可以用同一个 Run 接手，过期结果会被拒绝。
 
