@@ -531,6 +531,8 @@ pub(super) async fn execute(
             .map_or_else(|| work["input"].clone(), Value::String)
     } else if work["operator_resume"] == true {
         json!("The operator resumed this task. Continue with their latest instructions and the recorded tool results. Do not repeat effects already submitted.")
+    } else if work["question_timed_out"] == true {
+        json!("The question timed out without a user answer. Never infer consent or repeat this question. Continue only with safe independent work and existing evidence. If blocked, report exactly what is missing. Do not repeat submitted effects.")
     } else if work["user_answered"] == true {
         json!("The user answered your question. Continue the same task with the answer and the recorded tool results.")
     } else {

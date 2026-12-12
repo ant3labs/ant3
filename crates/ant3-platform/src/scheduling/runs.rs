@@ -111,6 +111,12 @@ impl Store {
     }
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
+            tx.execute(
+                "UPDATE runs SET report=json_set(report,'$.question.expires_at',?1)
+                 WHERE state='waiting' AND json_extract(report,'$.question.id') IS NOT NULL
+                   AND json_extract(report,'$.question.expires_at') IS NULL",
+                [now() + QUESTION_TIMEOUT_MS],
+            )?;
             // Exclusive process lock must be held by the daemon before this method.
             super::leases::recover_unstarted_leases(tx)?;
             tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
@@ -217,6 +223,8 @@ impl Store {
         Ok(serde_json::from_str(&body)?)
     }
 }
+pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
+
 pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<Option<(String, Value)>> {
     crate::lifecycle::reconcile(tx)?;
     let row = tx.query_row(
@@ -232,7 +240,8 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
               AND NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
               AND NOT EXISTS(SELECT 1 FROM board_task_attachments a WHERE a.task_id=t.root_id)
               AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
-         WHERE (r.state='queued' OR (r.state='waiting' AND w.wake_at<=?1 AND r.cancel_requested=0))
+         WHERE (r.state='queued' OR (r.state='waiting' AND r.cancel_requested=0
+                AND coalesce(w.wake_at,json_extract(r.report,'$.question.expires_at'))<=?1))
            AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
              OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1) END
          ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
@@ -243,7 +252,16 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
     let Some((run, agent, input, snapshot, mut resume_count, state, question, operator_resume)) = row else {
         return Ok(None);
     };
+    let answered = if let Some(id) = question.as_deref() {
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM task_inputs WHERE question_id=?)", [id], |row| row.get::<_,bool>(0))?
+    } else {
+        false
+    };
+    let timed_out = question.is_some() && !answered;
     if state == "waiting" {
+        if timed_out {
+            event(tx, "run.question_expired", &run, json!({"id": question}))?;
+        }
         resume_count += 1;
         tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
         tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
@@ -253,7 +271,7 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
     event(tx,"run.started",&run,json!({"instance_id":agent}))?;
     Ok(Some((run.clone(), json!({
         "id":run,"instance_id":agent,"input":input,"snapshot":serde_json::from_str::<Value>(&snapshot)?,
-        "resume_count":resume_count,"user_answered":question.is_some(),"operator_resume":operator_resume,
+        "resume_count":resume_count,"user_answered":answered,"question_timed_out":timed_out,"operator_resume":operator_resume,
     }))))
 }
 pub(super) fn finish_run(
@@ -325,8 +343,9 @@ pub(super) fn finish_run(
                 |row| row.get(0),
             )?;
             let id = format!("{run}:{count}");
-            report["question"] =
-                json!({"id":id,"prompt":question.prompt,"choices":question.choices});
+            report["question"] = serde_json::to_value(question)?;
+            report["question"]["id"] = json!(id);
+            report["question"]["expires_at"] = json!(now() + QUESTION_TIMEOUT_MS);
             tx.execute(
                 "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL) ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
                 [run],

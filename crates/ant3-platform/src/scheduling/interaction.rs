@@ -89,8 +89,9 @@ impl Store {
                     "SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
                      WHERE m.root_id=? AND r.state='waiting' AND r.cancel_requested=0
                        AND json_extract(r.report,'$.question.id')=?
+                       AND json_extract(r.report,'$.question.expires_at')>?
                        AND NOT EXISTS(SELECT 1 FROM task_inputs i WHERE i.question_id=?)",
-                    params![root,question_id,question_id], |r| r.get(0),
+                    params![root,question_id,now(),question_id], |r| r.get(0),
                 ).optional()?.ok_or_else(||fault(409,"question_closed"))?;
                 tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?",params![now(),run])?;
                 Some(run)

@@ -202,9 +202,10 @@ impl Ant {
             }
             tools.push(ToolSpec {
                 name: ASK_TOOL.into(),
-                description: "Ask the user for a missing decision needed to proceed. Call alone after any independent work. The run suspends and resumes with the answer. Include a question and optionally up to five choices. Request no credentials.".into(),
+                description: "Ask only for a blocking decision, alone after independent work. Use a short localized prompt. Set input_type: text for free input (e.g. city), number for a quantity, date for YYYY-MM-DD, single or multiple with 2-5 distinct choices (multiple returns a JSON array), secure_confirm for a personal yes/no confirmation only. Never request passwords, codes or secrets. Confirmation is not tool permission or proof of identity. After 15 minutes without an answer, continue safely without assuming consent or report what is missing.".into(),
                 parameters: json!({"type":"object","properties":{
                     "prompt":{"type":"string","minLength":1,"maxLength":2000},
+                    "input_type":{"type":"string","enum":["text","number","date","single","multiple","secure_confirm"]},
                     "choices":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":240}}
                 },"required":["prompt"],"additionalProperties":false}),
                 mutates: false,

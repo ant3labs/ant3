@@ -324,6 +324,8 @@ pub struct TimerWait {
 #[serde(deny_unknown_fields)]
 pub struct UserQuestion {
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_type: Option<String>,
     #[serde(default)]
     pub choices: Vec<String>,
 }
@@ -334,6 +336,16 @@ impl UserQuestion {
         label(&self.prompt, 2000)
             && self.choices.len() <= 5
             && self.choices.iter().all(|choice| label(choice, 240))
+            && match self.input_type.as_deref() {
+                None => true,
+                Some("single" | "multiple") => {
+                    self.choices.len() >= 2 && self.choices.iter().enumerate().all(|(index, choice)| {
+                        self.choices[..index].iter().all(|other| other.trim() != choice.trim())
+                    })
+                }
+                Some("text" | "number" | "date" | "secure_confirm") => self.choices.is_empty(),
+                _ => false,
+            }
     }
 }
 

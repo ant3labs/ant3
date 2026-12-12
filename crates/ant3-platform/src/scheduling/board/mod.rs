@@ -112,9 +112,10 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
         "SELECT json_extract(r.report,'$.question') FROM runs r JOIN board_members m ON m.run_id=r.id
          JOIN run_waits w ON w.run_id=r.id WHERE m.root_id=? AND (?=? OR m.task_id=?)
          AND r.state='waiting' AND w.wake_at IS NULL AND r.cancel_requested=0
+         AND json_extract(r.report,'$.question.expires_at')>?
          AND json_extract(r.report,'$.question.id') IS NOT NULL ORDER BY r.created_at,r.rowid"
     )?;
-    stmt.query_map(params![root,task,root,task], |r|r.get::<_,String>(0))?
+    stmt.query_map(params![root,task,root,task,now()], |r|r.get::<_,String>(0))?
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect()
 }
 

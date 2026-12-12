@@ -215,7 +215,10 @@ fn input(title: &str) -> PublishInput {
     }
 }
 fn fixture() -> (Store, Value) {
-    let s = Store::memory().unwrap();
+    fixture_with_store(Store::memory().unwrap())
+}
+
+fn fixture_with_store(s: Store) -> (Store, Value) {
     s.publish(Preset {
         name: "reader".into(),
         version: "1".into(),
@@ -1182,6 +1185,37 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
     )
     .unwrap();
     assert_eq!(s.board_task(id(&t)).unwrap()["review_state"], "accepted");
+}
+
+#[test]
+fn typed_question_expires_without_fabricating_an_answer() {
+    use ant3_platform::scheduling::interaction::TaskInput;
+    let path = std::env::temp_dir().join(format!("ant3-timeout-{}.sqlite", uuid::Uuid::new_v4()));
+    let (store, task) = fixture_with_store(Store::open(&path).unwrap());
+    let run = provision(&store, &task);
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    let before = now();
+    store.finish(id(&run), run["instance_id"].as_str().unwrap(), "completed",
+        json!({"question":{"prompt":"Which cities?","input_type":"multiple","choices":["A","B"]}})).unwrap();
+    let status = store.board_task(id(&task)).unwrap();
+    let question = &status["questions"][0];
+    assert_eq!(question["input_type"], "multiple");
+    let deadline = question["expires_at"].as_i64().unwrap();
+    assert!((before + 900_000..=now() + 900_000).contains(&deadline));
+    assert!(store.claim().unwrap().is_none());
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "UPDATE runs SET report=json_set(report,'$.question.expires_at',0) WHERE id=?", [id(&run)]
+    ).unwrap();
+    assert!(store.board_task(id(&task)).unwrap()["questions"].is_null());
+    let late = TaskInput { text: "A".into(), run_id: None, question_id: Some(id(question).into()) };
+    assert_eq!(store.post_task_input(id(&task), &late, "late").unwrap_err().1, "question_closed");
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(resumed["question_timed_out"], true);
+    assert_eq!(resumed["user_answered"], false);
+    assert!(store.operator_input(id(&run)).unwrap().messages.is_empty());
+    assert!(store.claim().unwrap().is_none());
+    drop(store);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
