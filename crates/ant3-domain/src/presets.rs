@@ -49,9 +49,9 @@ impl Configuration {
 
     pub fn skill_options(kind: Option<AntKind>) -> &'static [&'static str] {
         match kind {
-            Some(AntKind::Queen) => &["writing", "verification"],
+            Some(AntKind::Queen) => &["verification"],
             Some(AntKind::Soldier) => &["review"],
-            _ => &["writing", "verification", "collaboration"],
+            _ => &["verification", "collaboration"],
         }
     }
 

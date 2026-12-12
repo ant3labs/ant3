@@ -33,6 +33,7 @@ struct Draft {
     plugins: Option<Vec<PluginRef>>,
     parameters_schema: Option<Value>,
     parameter_defaults: Option<Map<String, Value>>,
+    configuration: Option<Configuration>,
 }
 
 /// Read legacy single bindings and current ordered multi-bindings uniformly.
@@ -279,6 +280,11 @@ impl Store {
         let mut presets = self.list("presets")?;
         for preset in &mut presets {
             refresh_default_role(&mut preset["definition"]);
+            if let Some(skills) = preset.get_mut("configuration")
+                .and_then(|config| config.get_mut("skills")).and_then(Value::as_array_mut)
+            {
+                skills.retain(|skill| skill != "writing");
+            }
             let Some(kind) = AntKind::ALL.into_iter().find(|kind| {
                 let (name, version) = kind.preset();
                 preset["name"] == name && preset["version"] == version
@@ -467,6 +473,9 @@ impl Store {
             let body=serde_json::to_string(&snapshot)?;
             if body.len()>crate::limits::PRESET_SNAPSHOT_BYTES {return Err(fault(400,"preset_snapshot_too_large"));}
             tx.execute("INSERT INTO presets(name,version,body,created_at) VALUES(?,?,?,?)",params![draft.name,draft.version,body,now()])?;
+            if let Some(configuration) = draft.configuration {
+                config::save_configuration(tx, &draft.name, &draft.version, &body, configuration)?;
+            }
             event(tx,"preset.published",&draft.name,json!({"version":draft.version,"extends":snapshot.get("extends"),"bindings":references.len()}))?;
             Ok(snapshot)
         })
