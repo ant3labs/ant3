@@ -66,7 +66,7 @@ fn local_root(store: &Store, instance: &str) -> PResult<PathBuf> {
     std::fs::create_dir_all(&root).map_err(io)?;
     Ok(root)
 }
-fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
+pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
     if root.is_symlink() {
         return Err(fault(400, "workspace_symlink_not_supported"));
     }

@@ -13,6 +13,11 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 长行搜索与重复代码补丁 · 漏检
+
+- **预期与实际** [长行搜索测试](../crates/ant3-worker/src/actions.rs) 要求预览包含命中词，原实现只返回行首 512 字节。[整行补丁测试](../crates/ant3-worker/src/workspaces/text.rs) 要求重复行拒绝修改，原实现漏掉无换行符的末行，直接改写第一处。
+- **复验** 两项新增用例在修复前均失败，修复后 `cargo test --locked -p ant3-worker` 全部通过。另用 `scoped_search_read_patch_and_run` 验证限定搜索范围、按字节列读取、按原始行号修改和执行脚本的结果。
+
 ### 2026-12-12 · 会话完成与验收分离 · 误报
 
 - **检查** [协作汇总测试](../crates/ant3-server/tests/board.rs) 首次运行仍要求所有汇总进入待验收，实际得到空评审状态。

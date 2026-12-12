@@ -59,7 +59,11 @@ async fn fetch_text(source: &str, query: Option<&str>) -> Result<Value> {
         .resolve_to_addrs(host, &addresses)
         .build()
         .map_err(request_error)?;
-    let mut response = client.get(url.clone()).send().await.map_err(request_error)?;
+    let mut response = client
+        .get(url.clone())
+        .send()
+        .await
+        .map_err(request_error)?;
     if !response.status().is_success() {
         return Err(Error::new("web_http_error").explain(
             "Check the requested resource.",
@@ -215,20 +219,41 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
     .collect()
 }
 
-fn search(root: PathBuf, name: &str, query: &str, cancel: CancellationToken) -> Result<Value> {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    query: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    suffix: String,
+    #[serde(default)]
+    include_generated: bool,
+}
+
+fn search(root: PathBuf, name: &str, args: Value, cancel: CancellationToken) -> Result<Value> {
+    let options: Search =
+        serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+    let query = options.query.as_str();
+    if query.is_empty() {
+        return Err(Error::new("invalid_arguments"));
+    }
+    let scope = super::workspaces::resolved(&root, &options.path).map_err(|e| Error::new(e.1))?;
     let mut results = Vec::new();
     let mut bytes = 0;
     let mut skipped = 0;
     let mut truncated = false;
-    'files: for (index, entry) in walkdir::WalkDir::new(&root)
+    let mut excluded = 0;
+    let mut entries = walkdir::WalkDir::new(scope)
         .follow_root_links(false)
-        .into_iter()
-        .enumerate()
-    {
+        .into_iter();
+    let mut visited = 0;
+    'files: while let Some(entry) = entries.next() {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
-        if index >= 10000 || bytes >= 32 * 1024 * 1024 || results.len() >= 100 {
+        visited += 1;
+        if visited > 10000 || bytes >= 32 * 1024 * 1024 || results.len() >= 100 {
             truncated = true;
             break;
         }
@@ -236,10 +261,25 @@ fn search(root: PathBuf, name: &str, query: &str, cancel: CancellationToken) -> 
             skipped += 1;
             continue;
         };
+        if !options.include_generated
+            && entry.depth() > 0
+            && entry.file_type().is_dir()
+            && matches!(
+                entry.file_name().to_str(),
+                Some(".git" | "target" | "node_modules")
+            )
+        {
+            excluded += 1;
+            entries.skip_current_dir();
+            continue;
+        }
         if !entry.file_type().is_file() {
             continue;
         }
         let path = entry.path().strip_prefix(&root).unwrap().to_string_lossy();
+        if !path.ends_with(&options.suffix) {
+            continue;
+        }
         if name == "find" {
             if path.contains(query) {
                 results.push(json!({"path":path}));
@@ -251,8 +291,17 @@ fn search(root: PathBuf, name: &str, query: &str, cancel: CancellationToken) -> 
             };
             bytes += text.len();
             for (line, content) in text.lines().enumerate() {
-                if content.contains(query) {
-                    results.push(json!({"path":path,"line":line+1,"text":&content[..content.floor_char_boundary(512)]}));
+                if let Some(column) = content.find(query) {
+                    const WIDTH: usize = 512;
+                    let left = WIDTH.saturating_sub(query.len()) / 2;
+                    let start = content.ceil_char_boundary(
+                        column
+                            .saturating_sub(left)
+                            .min(content.len().saturating_sub(WIDTH)),
+                    );
+                    let end = content.floor_char_boundary(start + WIDTH);
+                    results.push(json!({"path":path,"line":line+1,"column":column,
+                        "text":&content[start..end],"text_column":start,"text_truncated":start>0 || end<content.len()}));
                     if results.len() >= 100 {
                         truncated = true;
                         break 'files;
@@ -261,7 +310,7 @@ fn search(root: PathBuf, name: &str, query: &str, cancel: CancellationToken) -> 
             }
         }
     }
-    Ok(json!({"matches":results,"truncated":truncated,"skipped":skipped}))
+    Ok(json!({"matches":results,"truncated":truncated,"skipped":skipped,"excluded_dirs":excluded}))
 }
 
 #[async_trait::async_trait]
@@ -285,9 +334,13 @@ impl Tool for Action {
                 json!({"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
                 "session_id",
             ),
-            "find" => (
-                "Find workspace file paths containing a literal substring. Results are bounded.",
-                json!({"query":string}),
+            "find" | "grep" => (
+                if self.name == "find" {
+                    "Find workspace-relative paths containing literal query. Narrow by path (file or directory) or suffix. Skips .git, target and node_modules directories unless include_generated. Check truncated, skipped and excluded_dirs."
+                } else {
+                    "Search for literal text, one result per matching line. Use line and zero-based byte column as read offset and column. Narrow by path (file or directory) or suffix (e.g. .rs). Skips .git, target and node_modules directories unless include_generated. Check truncated, skipped and excluded_dirs."
+                },
+                json!({"query":string,"path":string,"suffix":string,"include_generated":{"type":"boolean"}}),
                 "query",
             ),
             "web_fetch" => (
@@ -300,11 +353,7 @@ impl Tool for Action {
                 json!({"query":string}),
                 "query",
             ),
-            _ => (
-                "Find literal text in workspace files. Check truncated and skipped before concluding absence.",
-                json!({"query":string}),
-                "query",
-            ),
+            _ => unreachable!(),
         };
         ToolSpec {
             name: self.name.into(),
@@ -335,10 +384,7 @@ impl Tool for Action {
         let content = match self.name {
             "web_fetch" | "web_search" => {
                 let (url, query) = if self.name == "web_search" {
-                    (
-                        search_endpoint(),
-                        Some(string("query")?),
-                    )
+                    (search_endpoint(), Some(string("query")?))
                 } else {
                     (string("url")?.to_owned(), None)
                 };
@@ -375,8 +421,7 @@ impl Tool for Action {
             "find" | "grep" => {
                 let root = self.root.clone();
                 let name = self.name;
-                let query = string("query")?.to_owned();
-                tokio::task::spawn_blocking(move || search(root, name, &query, cancel))
+                tokio::task::spawn_blocking(move || search(root, name, args, cancel))
                     .await
                     .map_err(|_| Error::new("search_failed"))??
             }
@@ -435,6 +480,77 @@ impl Tool for Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grep_shows_the_match_on_long_unicode_lines() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let prefix = "前".repeat(500);
+        std::fs::write(root.join("lib.rs"), format!("{prefix}needle{prefix}")).unwrap();
+        let result = search(
+            root.clone(),
+            "grep",
+            json!({"query":"needle"}),
+            CancellationToken::new(),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        let hit = &result["matches"][0];
+        assert!(hit["text"].as_str().unwrap().contains("needle"));
+        assert_eq!(hit["column"], prefix.len());
+    }
+
+    #[tokio::test]
+    async fn scoped_search_read_patch_and_run() {
+        use std::fs;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(root.join("src/target")).unwrap();
+        for path in [
+            "src/target/test.sh",
+            "src/test.sh",
+            "src/test.txt",
+            "test.sh",
+        ] {
+            fs::write(root.join(path), "echo old\necho old").unwrap();
+        }
+        let lookup = |name, args| search(root.clone(), name, args, CancellationToken::new());
+        let mut args = json!({"query":"test","path":"src","suffix":".sh"});
+        let paths = lookup("find", args.clone()).unwrap();
+        assert_eq!(paths["excluded_dirs"], 1);
+        assert_eq!(paths["matches"], json!([{"path":"src/test.sh"}]));
+        args["include_generated"] = json!(true);
+        assert_eq!(
+            lookup("find", args).unwrap()["matches"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
+        for path in ["../", "link/src"] {
+            assert!(lookup("grep", json!({"query":"old","path":path})).is_err());
+        }
+        let hits = lookup("grep", json!({"query":"old","path":"src","suffix":".sh"})).unwrap();
+        let hit = &hits["matches"][1];
+        let call =
+            |name, args| crate::workspaces::text::run(&root, name, args, CancellationToken::new());
+        let read = call(
+            "read",
+            json!({"path":hit["path"],"offset":hit["line"],"column":hit["column"]}),
+        )
+        .unwrap();
+        assert_eq!(read.content["stdout"]["text"], "old");
+        let patch = format!("@@ {}\n-echo old\n+echo new", hit["line"]);
+        call("apply_patch", json!({"path":hit["path"],"patch":patch})).unwrap();
+        let mut process = Process::start(&root, "bash src/test.sh").unwrap();
+        let receipt = process
+            .poll(&json!({"yield_ms":3000}), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(receipt["exit_code"], 0);
+        assert_eq!(receipt["stdout"], "old\nnew\n");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn web_requests_require_public_addresses() {

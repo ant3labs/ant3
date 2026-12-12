@@ -21,7 +21,7 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             vec!["path", "content"],
         ),
         "apply_patch" => (
-            "Apply one or more exact context hunks to one existing workspace file. Start each hunk with @@ on its own line. Prefix each full line with space (context), - (remove) or + (insert). Do not include filenames. Include unique context. All hunks must match or nothing changes.",
+            "Atomically patch one existing file. Start each hunk with @@ for unique context, or @@ N to require the first original line at 1-based line N (e.g. @@ 42). Prefix full lines with space (context), - (remove) or + (insert). No filenames. All hunks must match the original exactly and not overlap.",
             json!({"path":string,"patch":string}),
             vec!["path", "patch"],
         ),
@@ -52,22 +52,37 @@ fn invalid() -> Error {
     Error::new("invalid_arguments")
 }
 
-fn parse_patch(original: &str, patch: &str) -> Result<Vec<Edit>> {
+type Replacement = (usize, usize, String);
+
+fn parse_patch(original: &str, patch: &str) -> Result<Vec<Replacement>> {
     let newline = if original.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     };
-    let mut edits = Vec::<Edit>::new();
+    let mut edits = Vec::new();
     for line in patch.lines() {
-        if line == "@@" {
-            edits.push(Edit {
-                old_text: String::new(),
-                new_text: String::new(),
-            });
+        if line.starts_with("@@") {
+            let anchor = if line == "@@" {
+                None
+            } else {
+                let n = line
+                    .strip_prefix("@@ ")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(invalid)?;
+                Some(n)
+            };
+            edits.push((
+                anchor,
+                Edit {
+                    old_text: String::new(),
+                    new_text: String::new(),
+                },
+            ));
             continue;
         }
-        let edit = edits.last_mut().ok_or_else(invalid)?;
+        let (_, edit) = edits.last_mut().ok_or_else(invalid)?;
         let (prefix, text) = line.split_at_checked(1).ok_or_else(invalid)?;
         if !matches!(prefix, " " | "+" | "-") {
             return Err(invalid());
@@ -84,29 +99,54 @@ fn parse_patch(original: &str, patch: &str) -> Result<Vec<Edit>> {
     if !(1..=128).contains(&edits.len()) {
         return Err(invalid());
     }
-    for edit in &mut edits {
+    // A leading LF makes the first line searchable with the same boundary as all
+    // later lines. Its position in this buffer is the original line's byte offset.
+    let mut bounded = format!("\n{original}");
+    if !original.is_empty() && !original.ends_with('\n') {
+        bounded.push_str(newline);
+    }
+    let mut replacements = Vec::new();
+    for (index, (anchor, mut edit)) in edits.into_iter().enumerate() {
         if edit.old_text.is_empty() || edit.old_text == edit.new_text {
             return Err(invalid());
         }
-        if !original.ends_with('\n')
-            && !original.contains(&edit.old_text)
-            && original.ends_with(edit.old_text.strip_suffix(newline).unwrap())
+        let needle = format!("\n{}", edit.old_text);
+        let start = if let Some(line) = anchor {
+            bounded
+                .match_indices('\n')
+                .nth(line - 1)
+                .map(|(pos, _)| pos)
+                .filter(|&pos| bounded[pos..].starts_with(&needle))
+        } else {
+            bounded.find(&needle)
+        }
+        .ok_or_else(|| {
+            Error::new("patch_context_mismatch").explain(
+                "Re-read the original lines and check the line number, indentation and context.",
+                json!({"index":index,"line":anchor}),
+            )
+        })?;
+        if anchor.is_none()
+            && let Some(last) = bounded.rfind(&needle)
+            && start != last
         {
-            edit.old_text.truncate(edit.old_text.len() - newline.len());
+            return Err(Error::new("edit_ambiguous").explain(
+                "Add context or use @@ N with the intended original start line.",
+                json!({"index":index,"first_line":1+original[..start].matches('\n').count(),
+                    "last_line":1+original[..last].matches('\n').count()}),
+            ));
+        }
+        let end = start + edit.old_text.len();
+        if end > original.len() {
             edit.new_text
                 .truncate(edit.new_text.len().saturating_sub(newline.len()));
         }
-        if original
-            .find(&edit.old_text)
-            .is_some_and(|start| start > 0 && !original[..start].ends_with('\n'))
-        {
-            return Err(Error::new("patch_context_mismatch"));
-        }
+        replacements.push((start, end.min(original.len()), edit.new_text));
     }
-    Ok(edits)
+    Ok(replacements)
 }
 
-fn replace(original: &str, edits: Vec<Edit>) -> Result<(String, String)> {
+fn locate_edits(original: &str, edits: Vec<Edit>) -> Result<Vec<Replacement>> {
     if !(1..=128).contains(&edits.len()) {
         return Err(invalid());
     }
@@ -129,6 +169,10 @@ fn replace(original: &str, edits: Vec<Edit>) -> Result<(String, String)> {
         }
         replacements.push((start, start + edit.old_text.len(), edit.new_text));
     }
+    Ok(replacements)
+}
+
+fn replace(original: &str, mut replacements: Vec<Replacement>) -> Result<(String, String)> {
     replacements.sort_by_key(|item| item.0);
     let mut output = String::new();
     let mut diff = String::new();
@@ -237,7 +281,10 @@ pub(crate) fn run(
                 content["skipped_binary_entries"] = json!(extracted.skipped_binary);
                 content["incomplete"] = json!(true);
             }
-            return Ok(ToolOutput { content, changed: false });
+            return Ok(ToolOutput {
+                content,
+                changed: false,
+            });
         }
         let content = match read() {
             Ok(text) => page(&text, &args)?,
@@ -269,7 +316,7 @@ pub(crate) fn run(
         let original = read()?;
         let fields = args.as_object_mut().ok_or_else(invalid)?;
         fields.remove("path");
-        let edits = if name == "apply_patch" {
+        let replacements = if name == "apply_patch" {
             parse_patch(
                 &original,
                 fields
@@ -281,11 +328,17 @@ pub(crate) fn run(
             if !fields.is_empty() {
                 return Err(invalid());
             }
-            serde_json::from_value(edits).map_err(|_| invalid())?
+            locate_edits(
+                &original,
+                serde_json::from_value(edits).map_err(|_| invalid())?,
+            )?
         } else {
-            vec![serde_json::from_value(args).map_err(|_| invalid())?]
+            locate_edits(
+                &original,
+                vec![serde_json::from_value(args).map_err(|_| invalid())?],
+            )?
         };
-        let (text, diff) = replace(&original, edits)?;
+        let (text, diff) = replace(&original, replacements)?;
         (text, Some(diff), Some(original))
     } else {
         (
@@ -335,6 +388,61 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patch_matches_whole_lines_even_at_unterminated_eof() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let file = root.join("main.rs");
+        let patch = || {
+            run(
+                &root,
+                "apply_patch",
+                json!({"path":"main.rs","patch":"@@\n-foo();\n+bar();"}),
+                CancellationToken::new(),
+            )
+        };
+        let repeated = "foo();\nfoo();";
+        fs::write(&file, repeated).unwrap();
+        assert!(matches!(patch(), Err(e) if e.code == "edit_ambiguous"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), repeated);
+        fs::write(&file, "other_foo();\nfoo();").unwrap();
+        patch().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "other_foo();\nbar();");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn anchored_hunks_check_the_original_and_commit_together() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let file = root.join("main.rs");
+        let original = "a\r\nb\r\nb";
+        fs::write(&file, original).unwrap();
+        let patch = |patch| {
+            run(
+                &root,
+                "apply_patch",
+                json!({"path":"main.rs","patch":patch}),
+                CancellationToken::new(),
+            )
+        };
+        let err = patch("@@\n-b\n+c").err().unwrap();
+        assert_eq!(err.details, json!({"index":0,"first_line":2,"last_line":3}));
+        for bad in [
+            "@@ 1\n-a\n+x\n@@ 2\n-a\n+y",
+            "@@ 2\n-b\n+x\n@@ 2\n-b\n+y",
+            "@@ 0\n-a\n+x",
+            "@@ 4\n-b\n+x",
+        ] {
+            assert!(patch(bad).is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        }
+        patch("@@ 1\n a\n+extra\n@@ 3\n-b\n+last").unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "a\r\nextra\r\nb\r\nlast"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn context_patch_preserves_line_endings_and_rejects_partial_matches() {
         let original = "one\r\ntwo\r\nthree";
