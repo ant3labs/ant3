@@ -1,4 +1,5 @@
 use crate::{domain::*, store::Store};
+use crate::storage::ids::ResourceId;
 use ant3_domain::board::task_reference;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,9 @@ impl ConversationContext {
         }
         if let Some(turn) = &mut context.referenced_task {
             *turn = shorten(std::mem::take(turn), 450, 900);
+            if let Some(target) = turn.get_mut("reply_to") {
+                *target = shorten(std::mem::take(target), 450, 900);
+            }
             for artifact in turn["artifacts"].as_array_mut().into_iter().flatten() {
                 if let Some(fields) = artifact.as_object_mut() {
                     fields.remove("excerpt");
@@ -123,16 +127,54 @@ fn referenced_turn(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
 }
 
 pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PResult<()> {
+    freeze_for_reply(tx, task, instructions, None).map(|_| ())
+}
+
+pub(super) fn freeze_for_reply(
+    tx: &Transaction<'_>,
+    task: &str,
+    instructions: &str,
+    reply_to: Option<&str>,
+) -> PResult<Option<(String, String)>> {
     let source = match task_reference(instructions) {
-        Some((id, _)) => crate::storage::ids::ResourceId::Task.resolve(tx, id)?.unwrap_or_default(),
+        Some((id, _)) => ResourceId::Task.resolve(tx, id)?.unwrap_or_default(),
         None => String::new(),
     };
     let source = source.as_str();
-    let quoted = if source.is_empty() {
+    let mut quoted = if source.is_empty() {
         None
     } else {
         referenced_turn(tx, source)?
     };
+    let mut route = None;
+    if let Some(instance) = reply_to {
+        let invalid_target = || fault(400, "invalid_reply_target");
+        let turn = quoted.as_mut().ok_or_else(invalid_target)?;
+        let instance = ResourceId::Instance
+            .resolve(tx, instance)?
+            .ok_or_else(invalid_target)?;
+        let (name, version, assignment, output) = tx.query_row(
+            "SELECT i.preset_name,i.preset_version,t.instructions,json_extract(r.report,'$.output')
+             FROM board_members m JOIN instances i ON i.id=m.instance_id
+             JOIN runs r ON r.id=m.run_id AND r.instance_id=i.id
+             JOIN board_tasks t ON t.id=coalesce(m.claimed_task_id,m.task_id)
+             JOIN board_tasks root ON root.id=m.root_id
+             WHERE m.root_id=? AND m.instance_id=? AND root.finished_at IS NOT NULL
+               AND r.state NOT IN ('queued','running','waiting')",
+            params![source, instance],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                      row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
+        ).optional()?.ok_or_else(invalid_target)?;
+        turn["reply_to"] = shorten(
+            json!({
+                "instance_id": instance, "preset_name": name, "preset_version": version,
+                "user": assignment, "reply": output,
+            }),
+            1500,
+            3200,
+        );
+        route = Some((name, version));
+    }
     let mut stmt = tx.prepare(&format!(
         "SELECT {TURN} FROM board_tasks t
          WHERE t.parent_id IS NULL AND t.id<>? AND t.id<>?
@@ -144,7 +186,7 @@ pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PR
         })?
         .collect::<Result<Vec<_>, _>>()?;
     if turns.is_empty() && quoted.is_none() {
-        return Ok(());
+        return Ok(None);
     }
     let mut recent = Vec::new();
     let mut older = Vec::new();
@@ -165,7 +207,7 @@ pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PR
         "INSERT INTO board_conversation_context(task_id,snapshot) VALUES(?,?)",
         params![task, serde_json::to_string(&snapshot)?],
     )?;
-    Ok(())
+    Ok(route)
 }
 
 impl Store {

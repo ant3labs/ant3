@@ -124,15 +124,27 @@ fn require_worker(shutdown: Option<axum::Extension<ant3::CancellationToken>>) ->
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BoardPublication {
+    reply_to_instance_id: Option<String>,
+    #[serde(flatten)]
+    task: ant3_platform::board::PublishInput,
+}
+
 pub(super) async fn board_create(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
     headers: HeaderMap,
-    Json(input): Json<ant3_platform::board::PublishInput>,
+    Json(publication): Json<BoardPublication>,
 ) -> PResult<(StatusCode, Json<Value>)> {
     require_worker(shutdown)?;
     let key = key(&headers)?;
+    let input = publication.task;
     if let Some((schedule, instructions)) = ant3_platform::board::Schedule::from_message(&input.instructions)? {
+        if publication.reply_to_instance_id.is_some() {
+            return Err(fault(400, "invalid_reply_target"));
+        }
         let mut publication = input.clone();
         publication.instructions = instructions.to_owned();
         publication.title = publication.automatic_title(None);
@@ -140,7 +152,7 @@ pub(super) async fn board_create(
     }
     Ok((
         StatusCode::CREATED,
-        Json(app.store.publish_board_task(&input, key)?),
+        Json(app.store.publish_board_request(&input, key, &[], publication.reply_to_instance_id.as_deref())?),
     ))
 }
 
@@ -166,7 +178,7 @@ pub(super) async fn board_create_with_attachments(
     headers: HeaderMap,
     mut multipart: axum::extract::Multipart,
 ) -> PResult<(StatusCode, Json<Value>)> {
-    use ant3_platform::board::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PublishInput};
+    use ant3_platform::board::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 
     let key = key(&headers)?.to_owned();
     let multipart_error = |error: axum::extract::multipart::MultipartError| {
@@ -189,7 +201,7 @@ pub(super) async fn board_create_with_attachments(
                     }
                     data.extend_from_slice(&chunk);
                 }
-                input = Some(serde_json::from_slice::<PublishInput>(&data)
+                input = Some(serde_json::from_slice::<BoardPublication>(&data)
                     .map_err(|_| fault(400, "invalid_task_input"))?);
             }
             Some("attachment") => {
@@ -213,11 +225,11 @@ pub(super) async fn board_create_with_attachments(
     }
     require_worker(shutdown)?;
     let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
-    if ant3_platform::board::Schedule::from_message(&input.instructions)?.is_some() {
+    if ant3_platform::board::Schedule::from_message(&input.task.instructions)?.is_some() {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));
     }
     let task = tokio::task::spawn_blocking(move || {
-        app.store.publish_board_task_with_attachments(&input, &key, &attachments)
+        app.store.publish_board_request(&input.task, &key, &attachments, input.reply_to_instance_id.as_deref())
     }).await.map_err(|_| fault(500, "task_publish_failed"))??;
     Ok((StatusCode::CREATED, Json(task)))
 }

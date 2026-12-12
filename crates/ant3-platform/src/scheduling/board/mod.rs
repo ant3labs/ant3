@@ -516,6 +516,15 @@ impl Store {
         key: &str,
         attachments: &[AttachmentInput],
     ) -> PResult<Value> {
+        self.publish_board_request(input, key, attachments, None)
+    }
+    pub fn publish_board_request(
+        &self,
+        input: &PublishInput,
+        key: &str,
+        attachments: &[AttachmentInput],
+        reply_to: Option<&str>,
+    ) -> PResult<Value> {
         let mut publication = input.clone();
         let automatic = input.uses_automatic_title()
             && input.title.len() <= ant3_domain::limits::TASK_TITLE_BYTES;
@@ -526,13 +535,20 @@ impl Store {
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
         let fingerprint = attachments::fingerprint(input, attachments)?;
+        let fingerprint = match reply_to {
+            Some(instance) => serde_json::to_string(&(instance, fingerprint))?,
+            None => fingerprint,
+        };
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
-            conversation::freeze(tx, &id, &input.instructions)?;
+            let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             attachments::insert(tx, &id, attachments)?;
+            if let Some((name, version)) = route {
+                Self::provision_in_transaction(tx, &id, &name, &version, "operator_directed_follow_up")?;
+            }
             if automatic {
                 tx.execute(
                     "INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)",
@@ -790,35 +806,85 @@ impl Store {
         version: &str,
         reason: &str,
     ) -> PResult<Value> {
-        if !valid_name(name) || !valid_name(version) || reason.len() > crate::limits::ROUTING_REASON_BYTES {
+        self.board_transaction(|tx| Self::provision_in_transaction(tx, task_id, name, version, reason))
+    }
+
+    fn provision_in_transaction(
+        tx: &Transaction<'_>,
+        task_id: &str,
+        name: &str,
+        version: &str,
+        reason: &str,
+    ) -> PResult<Value> {
+        if !valid_name(name)
+            || !valid_name(version)
+            || reason.len() > crate::limits::ROUTING_REASON_BYTES
+        {
             return Err(fault(400, "invalid_board_route"));
         }
         if AntKind::from_preset(name, version) == Some(AntKind::Soldier) {
             return Err(fault(403, "soldier_requires_audit_context"));
         }
-        self.board_transaction(|tx| {
-            let t=task(tx,task_id)?;
-            if t["state"]!="pending"||t["route_state"]!="unassigned" {return Err(fault(409,"board_task_not_routable"));}
-            crate::lifecycle::reconcile(tx)?;
-            let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
-            if active>=crate::limits::WORKERS {return Err(fault(409,"board_worker_capacity"));}
-            if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}
-            let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
-            let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?,&serde_json::Map::new())?;
-            let fleet=new_id();let agent=new_id();let run=new_id();
-            tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
-            tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
-            tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
-            let input = task_prompt(&t);
-            tx.execute("INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",params![run,agent,input,now()])?;
-            invite_member(tx, &agent, t["root_id"].as_str().unwrap(), task_id, &run)?;
-            crate::energy::reserve(tx,t["root_id"].as_str().unwrap(),&run)?;
-            tx.execute("UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason=? WHERE id=?",params![name,version,reason,task_id])?;
-            event(tx,"instance.created",&agent,json!({"fleet_id":fleet,"board_root_id":t["root_id"]}))?;
-            event(tx,"board.task_routed",task_id,json!({"preset_name":name,"preset_version":version,"reason":reason,"instance_id":agent,"run_id":run}))?;
-            event(tx,"run.queued",&run,json!({"instance_id":agent,"board_task_id":task_id}))?;
-            Ok(json!({"task_id":task_id,"instance_id":agent,"run_id":run,"fleet_id":fleet,"state":"awaiting_claim"}))
-        })
+        let t = task(tx, task_id)?;
+        if t["state"] != "pending" || t["route_state"] != "unassigned" {
+            return Err(fault(409, "board_task_not_routable"));
+        }
+        crate::lifecycle::reconcile(tx)?;
+        let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
+        if active >= crate::limits::WORKERS {
+            return Err(fault(409, "board_worker_capacity"));
+        }
+        if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
+            return Err(fault(409, "instance_quota_exceeded"));
+        }
+        let template: String = tx
+            .query_row(
+                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+                params![name, version],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let snapshot = crate::presets::instantiate_configured(
+            tx,
+            serde_json::from_str(&template)?,
+            &serde_json::Map::new(),
+        )?;
+        let fleet = new_id();
+        let agent = new_id();
+        let run = new_id();
+        tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
+        tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
+        tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
+        let input = task_prompt(&t);
+        tx.execute(
+            "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
+            params![run, agent, input, now()],
+        )?;
+        invite_member(tx, &agent, t["root_id"].as_str().unwrap(), task_id, &run)?;
+        crate::energy::reserve(tx, t["root_id"].as_str().unwrap(), &run)?;
+        tx.execute("UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason=? WHERE id=?",params![name,version,reason,task_id])?;
+        event(
+            tx,
+            "instance.created",
+            &agent,
+            json!({"fleet_id":fleet,"board_root_id":t["root_id"]}),
+        )?;
+        event(
+            tx,
+            "board.task_routed",
+            task_id,
+            json!({"preset_name":name,"preset_version":version,"reason":reason,"instance_id":agent,"run_id":run}),
+        )?;
+        event(
+            tx,
+            "run.queued",
+            &run,
+            json!({"instance_id":agent,"board_task_id":task_id}),
+        )?;
+        Ok(
+            json!({"task_id":task_id,"instance_id":agent,"run_id":run,"fleet_id":fleet,"state":"awaiting_claim"}),
+        )
     }
     pub fn claim_board_task(&self, run: &str, task_id: &str) -> PResult<Value> {
         self.board_transaction(|tx| claim_task(tx, run, task_id))

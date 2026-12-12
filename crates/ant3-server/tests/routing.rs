@@ -299,6 +299,105 @@ async fn child_routing_sees_the_same_ancestor_material_as_workers() {
     );
 }
 #[tokio::test]
+async fn linked_reply_selects_the_original_child_and_replays_once() {
+    use axum::{body::Body, http::Request};
+    let (store, models) = setup();
+    let root = store.publish_board_task(&input("root"), "root").unwrap();
+    let root_id = root["id"].as_str().unwrap();
+    let start = |task: &str, name: &str| {
+        store
+            .provision_board_task(task, name, "1", "fixture")
+            .unwrap();
+        let run = store.claim().unwrap().unwrap();
+        store
+            .claim_board_task(run["id"].as_str().unwrap(), task)
+            .unwrap();
+        run
+    };
+    let finish = |run: &Value, output: &str| {
+        store
+            .finish(
+                run["id"].as_str().unwrap(),
+                run["instance_id"].as_str().unwrap(),
+                "completed",
+                json!({"output": output}),
+            )
+            .unwrap();
+        store.reconcile_board().unwrap();
+    };
+    let splitter = start(root_id, "writer");
+    let split = store
+        .split_board_task(
+            splitter["id"].as_str().unwrap(),
+            &ant3_platform::board::SplitInput {
+                tasks: vec![input("inspect")],
+            },
+            "split",
+        )
+        .unwrap();
+    finish(&splitter, "split");
+    let child = start(split["task_ids"][0].as_str().unwrap(), "reviewer");
+    finish(&child, "child evidence");
+    finish(&start(root_id, "writer"), "final summary");
+
+    let app = router(App {
+        store: store.clone(),
+        token: "test-token".into(),
+        cancellations: Default::default(),
+        models,
+    });
+    let post = |key: &str, instance: &Value| {
+        let body = json!({
+            "instructions": format!("[原任务时间线](ant3-task:{root_id})\n\nExplain the details"),
+            "acceptance": "Show evidence", "reply_to_instance_id": instance,
+        });
+        app.clone().oneshot(
+            Request::post("/api/v1/board/tasks")
+                .header("Host", "localhost")
+                .header("Authorization", "Bearer test-token")
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        post("invalid", &json!("0".repeat(32)))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    for _ in 0..2 {
+        let response = post("reply", &child["instance_id"]).await.unwrap();
+        assert_eq!(response.status(), 201);
+        let bytes = axum::body::to_bytes(response.into_body(), 100_000)
+            .await
+            .unwrap();
+        let task: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(task["preset_name"], "reviewer");
+        let context = store
+            .board_conversation_context(task["id"].as_str().unwrap())
+            .unwrap();
+        let prompt = context.prompt(48_000);
+        let snapshot: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+        let target = &snapshot["referenced_task"]["reply_to"];
+        assert_eq!(target["instance_id"], child["instance_id"]);
+        assert_eq!(target["reply"], "child evidence");
+    }
+    assert_eq!(
+        post("reply", &splitter["instance_id"])
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(store.board_snapshot().unwrap()["roots_total"], 2);
+    assert!(store.claim().unwrap().is_some());
+    assert!(store.claim().unwrap().is_none());
+}
+
+#[tokio::test]
 async fn invalid_decision_keeps_work_pending_and_backs_off() {
     let (store, models) = setup();
     let task = store.publish_board_task(&input("write"), "write").unwrap();
