@@ -110,6 +110,7 @@ async fn run_workers(
     let route_stop = shutdown.clone();
     let route_gate = work_gate.clone();
     let route_acp = acp.clone();
+    let direct = router.clone();
     let routing = tokio::spawn(async move {
         let _stop_worker_on_exit = route_stop.clone().drop_guard();
         let mut router = router;
@@ -181,6 +182,11 @@ async fn run_workers(
                 };
                 if shutdown.is_cancelled() || routing.is_finished() {
                     break;
+                }
+                if let Err(error) = direct.clone().with_shared_tool(executors.capability())
+                    .dispatch_roots(&store, &active_models)
+                {
+                    eprintln!("Default task dispatch failed: {error}");
                 }
                 let claim = store.claim_run_lease(&worker_id, RUN_LEASE_DURATION);
                 drop(admission);

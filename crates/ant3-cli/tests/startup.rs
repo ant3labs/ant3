@@ -74,7 +74,7 @@ async fn fresh_start_is_empty_with_or_without_a_model() {
         let presets = snapshot["presets"].as_array().unwrap();
         assert_eq!(presets.len(), 3);
         for (name, version, kind) in [
-            ("default-ant", "2.0.0", "queen"),
+            ("queen-ant", "2.0.0", "queen"),
             ("worker-ant", "1.0.0", "worker"),
             ("soldier-ant", "1.0.0", "soldier"),
         ] {

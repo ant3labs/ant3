@@ -66,16 +66,20 @@ pub enum AntKind {
 impl AntKind {
     pub const ALL: [Self; 3] = [Self::Queen, Self::Worker, Self::Soldier];
     pub const LEGACY_DEFAULT: (&str, &str) = ("default-ant", "1.0.0");
+    pub const LEGACY_QUEEN: (&str, &str) = ("default-ant", "2.0.0");
 
     pub const fn preset(self) -> (&'static str, &'static str) {
         match self {
-            Self::Queen => ("default-ant", "2.0.0"),
+            Self::Queen => ("queen-ant", "2.0.0"),
             Self::Worker => ("worker-ant", "1.0.0"),
             Self::Soldier => ("soldier-ant", "1.0.0"),
         }
     }
 
     pub fn from_preset(name: &str, version: &str) -> Option<Self> {
+        if (name, version) == Self::LEGACY_QUEEN {
+            return Some(Self::Queen);
+        }
         Self::ALL
             .into_iter()
             .find(|kind| kind.preset() == (name, version))

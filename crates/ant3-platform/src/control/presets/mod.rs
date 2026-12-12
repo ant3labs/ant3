@@ -279,6 +279,29 @@ impl Store {
     }
 
     pub fn seed_builtin_presets(&self, protocol: &Protocol) -> PResult<()> {
+        self.transaction(|tx| {
+            let (old, version) = AntKind::LEGACY_QUEEN;
+            let (queen, _) = AntKind::Queen.preset();
+            let copied = tx.execute(
+                "INSERT OR IGNORE INTO presets(name,version,body,created_at)
+                 SELECT ?1,version,json_set(body,'$.name',?1),created_at FROM presets
+                 WHERE name=?2 AND version=?3 AND retired=0",
+                params![queen, old, version],
+            )?;
+            if copied != 0 {
+                tx.execute(
+                    "INSERT OR IGNORE INTO settings(key,value,updated_at)
+                     SELECT ?1,value,updated_at FROM settings WHERE key=?2",
+                    params![format!("preset-configuration:{queen}@{version}"),
+                            format!("preset-configuration:{old}@{version}")],
+                )?;
+            }
+            tx.execute(
+                "UPDATE presets SET retired=1 WHERE name=? AND version=? AND retired=0",
+                params![old, version],
+            )?;
+            Ok(())
+        })?;
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
             let exists = self.transaction(|tx| {

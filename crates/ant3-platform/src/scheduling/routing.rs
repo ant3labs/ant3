@@ -290,20 +290,84 @@ impl Router {
         child.cancel();
         result
     }
+    pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
+        let tasks = store.transaction(|tx| {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM board_tasks WHERE parent_id IS NULL AND state='pending'
+                 AND route_state='unassigned' AND result IS NULL
+                 AND energy_budget+energy_refunded-energy_spent-energy_reserved>0
+                 AND (routing_retry_at IS NULL OR routing_retry_at<=?)
+                 AND EXISTS (SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)
+                 ORDER BY created_at,rowid LIMIT 8",
+            )?;
+            let (worker, version) = AntKind::Worker.preset();
+            let ids = stmt.query_map(params![now(), worker, version], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })?;
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        let settings = store.settings_config()?;
+        let catalog = self.catalog(store, models)?;
+        for id in tasks {
+            self.dispatch_default(store, &id, &settings.default_work_ant, &catalog)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_default(
+        &self,
+        store: &Store,
+        id: &str,
+        name: &str,
+        catalog: &[Value],
+    ) -> PResult<()> {
+        let role = if name == AntKind::Queen.preset().0 { AntKind::Queen } else { AntKind::Worker };
+        let (name, version) = role.preset();
+        let route = json!({"mode":"direct","preset_name":name,"preset_version":version});
+        let Some(attempt) = store.begin_board_route(id, &route)? else {
+            return Ok(());
+        };
+        let result = if catalog.iter().any(|entry| entry["preset_name"] == name && entry["preset_version"] == version) {
+            store.provision_board_task(id, name, version, "Default work ant")
+        } else if !cfg!(feature = "test-support") && self.model.is_none() && catalog.is_empty() {
+            Err(fault(400, "model_not_configured"))
+        } else {
+            Err(fault(409, "board_no_eligible_preset"))
+        };
+        store.finish_board_route(id, attempt, result.err().as_ref())
+    }
+
     pub async fn route_pending(
         &self,
         store: &Store,
         models: &Models,
         cancel: CancellationToken,
     ) -> PResult<()> {
-        let self_select = store.settings_config()?.self_select.enabled;
+        let settings = store.settings_config()?;
+        let pending = store.routing_pending(!settings.self_select.enabled)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let builtins = store.transaction(|tx| {
+            let (worker, version) = AntKind::Worker.preset();
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)",
+                params![worker, version], |row| row.get::<_, bool>(0),
+            )?)
+        })?;
         let catalog = self.catalog(store, models)?;
         let mut decisions = tokio::task::JoinSet::new();
-        for mut task in store.routing_pending(!self_select)? {
+        for mut task in pending {
             if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {
                 break;
             }
             let id = task["id"].as_str().unwrap();
+            if builtins && task["parent_id"].is_null() && task["result"].is_null() {
+                self.dispatch_default(store, id, &settings.default_work_ant, &catalog)?;
+                continue;
+            }
             let Some(attempt) = store.begin_board_route(id, &self.describe())? else {
                 continue;
             };

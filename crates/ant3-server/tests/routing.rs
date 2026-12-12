@@ -222,7 +222,7 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
 }
 
 #[tokio::test]
-async fn worker_uses_saved_router_model_after_reopening_database() {
+async fn worker_uses_saved_execution_model_without_classifying_after_reopen() {
     use std::time::Duration;
 
     let dir = std::env::temp_dir().join(format!("ant3-router-{}", uuid::Uuid::new_v4()));
@@ -259,9 +259,56 @@ async fn worker_uses_saved_router_model_after_reopening_database() {
     let routing = store.board_routing_status().unwrap();
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(routing[0]["model"]["mode"], "model");
-    assert_eq!(routing[0]["model"]["model"]["model"], "saved-model");
+    assert_eq!(routing[0]["model"]["mode"], "direct");
+    assert_eq!(routing[0]["model"]["preset_name"], "worker-ant");
     assert!(request.is_ok_and(|connection| connection.is_ok()));
+}
+
+#[tokio::test]
+async fn configured_work_ant_starts_once_without_a_classifier() {
+    let (store, models) = setup();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::with_model(Arc::new(Classifier { calls: calls.clone(), invalid: true }));
+    assert_eq!(store.settings().unwrap()["default_work_ant"], "worker-ant");
+    for invalid in ["soldier-ant", "default-ant", "unknown"] {
+        assert!(store.update_settings(json!({"default_work_ant":invalid})).is_err());
+    }
+    for (index, (ant, enabled)) in [("worker-ant", true), ("queen-ant", true), ("worker-ant", false)].into_iter().enumerate() {
+        store.update_settings(json!({"default_work_ant":ant, "collaboration":enabled})).unwrap();
+        let task = store.publish_board_task(&input("start immediately"), &format!("direct-{index}")).unwrap();
+        router.dispatch_roots(&store, &models).unwrap();
+        router.route_pending(&store, &models, CancellationToken::new()).await.unwrap();
+        let task = store.board_task(task["id"].as_str().unwrap()).unwrap();
+        assert_eq!(task["preset_name"], ant);
+        assert_eq!(task["collaboration"], enabled);
+        assert_eq!(store.list("instances").unwrap().len(), index + 1);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn queen_rename_preserves_configuration_and_historical_identity() {
+    let store = Store::memory().unwrap();
+    store.transaction(|tx| {
+        tx.execute_batch(r#"
+            INSERT INTO presets(name,version,body,created_at)
+            VALUES ('default-ant','2.0.0','{"name":"default-ant","version":"2.0.0"}',1);
+            INSERT INTO settings(key,value,updated_at)
+            VALUES ('preset-configuration:default-ant@2.0.0','{"skills":["writing"]}',1);
+        "#)?;
+        Ok(())
+    }).unwrap();
+    for _ in 0..2 {
+        store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    }
+    let presets = store.list("presets").unwrap();
+    assert_eq!(presets.len(), 3);
+    let queen = presets.iter().find(|row| row["name"] == "queen-ant").unwrap();
+    assert_eq!(queen["definition"]["name"], "queen-ant");
+    assert_eq!(queen["configuration"]["skills"][0], "writing");
+    assert_eq!(AntKind::from_preset("default-ant", "2.0.0"), Some(AntKind::Queen));
+    assert_eq!(AntKind::from_preset("default-ant", "1.0.0"), None);
 }
 
 #[tokio::test]

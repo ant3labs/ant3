@@ -25,6 +25,7 @@ pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub collaboration: bool,
+    pub default_work_ant: String,
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
     pub energy: EnergySettings,
@@ -36,6 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             collaboration: true,
+            default_work_ant: AntKind::Worker.preset().0.into(),
             traces: TraceSettings::default(),
             self_select: SelfSelectSettings::default(),
             energy: EnergySettings::default(),
@@ -129,6 +131,7 @@ impl Settings {
         for (key, body) in rows {
             match key.as_str() {
                 "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
+                "default_work_ant" => settings.default_work_ant = serde_json::from_str(&body)?,
                 "traces" => settings.traces = serde_json::from_str(&body)?,
                 "self_select" => settings.self_select = serde_json::from_str(&body)?,
                 "energy" => settings.energy = serde_json::from_str(&body)?,
@@ -144,6 +147,7 @@ impl Settings {
         settings.validate()?;
         for (key, section) in [
             ("collaboration", json!(settings.collaboration)),
+            ("default_work_ant", json!(settings.default_work_ant)),
             ("traces", serde_json::to_value(&settings.traces)?),
             ("self_select", serde_json::to_value(&settings.self_select)?),
             ("energy", serde_json::to_value(&settings.energy)?),
@@ -167,6 +171,11 @@ impl Settings {
         serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))
     }
     pub fn validate(&self) -> PResult<()> {
+        if self.default_work_ant != AntKind::Worker.preset().0
+            && self.default_work_ant != AntKind::Queen.preset().0
+        {
+            return Err(fault(400, "invalid_default_work_ant"));
+        }
         if self.acp_default_models.iter().any(|(executor, model)| {
             !valid_name(executor)
                 || model.trim().is_empty()
@@ -205,6 +214,7 @@ impl Settings {
     pub fn to_json(&self) -> Value {
         json!({
             "collaboration": self.collaboration,
+            "default_work_ant": self.default_work_ant,
             "traces": self.traces,
             "self_select": self.self_select,
             "energy": self.energy,

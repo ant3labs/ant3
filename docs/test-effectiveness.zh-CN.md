@@ -18,6 +18,11 @@
 - **实际** 旧测试验证了答复可以唤醒原 Run，未覆盖恢复后保存答复失败的情况。真实任务在收到城市后报 `session_storage`，调度器重新派单，新实例再次询问城市。
 - **复验** [Worker 回归测试](../crates/ant3-worker/src/runner.rs) 强制第一次写入答复回执时回滚，验证原会话重试后只保存一份答复。[任务板回归测试](../crates/ant3-server/tests/board.rs) 验证持续存储失败不再派单，其他原因导致重新派单时保留原问答。两项均通过。
 
+### 2026-12-12 · 默认工作蚁种直达 · 误报
+
+- **检查** `cargo test -p ant3-server --test routing --test board --test settings`，预期[新任务直接接单](../crates/ant3-server/tests/routing.rs)且旧蚁后配置仍可读取。
+- **实际与复验** 并行构建时首次编译报 `LEGACY_QUEEN` 不存在，当前检出已定义该常量。关闭增量编译并以独立快照验证，路由、任务板及设置通过；合并天气交接修复后全组复验通过。
+
 ### 2026-12-12 · 回答后的能力转交 · 有效拦截
 
 - **检查** [天气任务回归用例](../crates/ant3-server/tests/routing.rs) 在答复城市后检查工蚁可用性、转交次数和接收的问答。
