@@ -727,7 +727,8 @@ async fn worker_loop_completes_a_peer_board_split_and_continuation() {
         loop {
             let root = s.board_task(id(&t)).unwrap();
             if root["state"] == "completed" && !reviewed {
-                assert_eq!(root["review_state"], "pending");
+                assert_eq!(root["completion_kind"], "delivery");
+                assert!(root["review_state"].is_null());
                 s.review_board_task(
                     id(&t),
                     &ant3_platform::board::ReviewInput {

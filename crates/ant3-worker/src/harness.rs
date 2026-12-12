@@ -39,7 +39,7 @@ pub(super) fn register(
             .into_iter()
             .filter(|name| {
                 if lookup {
-                    return matches!(name.as_str(), "web_fetch" | "web_search" | "platform.board.progress");
+                    return matches!(name.as_str(), "web_fetch" | "web_search" | "platform.board.progress" | "platform.board.delivery");
                 }
                 !matches!(
                     name.as_str(),

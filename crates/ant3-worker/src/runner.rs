@@ -295,12 +295,16 @@ pub(super) async fn execute(
     let solo = target
         .as_ref()
         .is_some_and(|task| task["collaboration"] == false);
+    let root = target.as_ref().is_some_and(|task| task["parent_id"].is_null());
     let mut instructions = format!(
         "{}\nPurpose: {}\nObjective: {}",
         preset.instructions, preset.purpose, preset.objective
     );
     let phase = super::harness::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
     instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
+    if root && !use_external_agent {
+        instructions.push_str("\nReply directly by default, including for questions, research, discussion and status updates. Do not ask for acceptance. For a requested standalone deliverable such as a report or draft, call platform.board.delivery with kind delivery before your final answer. Use kind review only if the user explicitly requests final sign-off. A request to review something or generic acceptance criteria do not imply sign-off. Execution approvals are separate.");
+    }
     let memo = if board.is_some() && audit.is_none() {
         let documents: Vec<_> = store.colony_memory_documents()?.into_iter()
             .filter(|document| !document.text.trim().is_empty())
@@ -403,7 +407,7 @@ pub(super) async fn execute(
                 .map_err(|_| fault(400, "invalid_acp_audit_verdict"))?;
             store.submit_board_audit(run, &verdict)?;
         }
-        return Ok(output);
+        return Ok(completion_report(output, root));
     }
     let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo && provider.is_err() {
         #[cfg(feature = "test-support")]
@@ -519,7 +523,13 @@ pub(super) async fn execute(
         if board.is_some() {
             for tool in ant3_platform::board::tools(store.clone(), run) {
                 let name = tool.spec().name;
-                if name != "platform.board.claim" && (!solo || name == "platform.board.progress") && allows(&name) {
+                let enabled = match name.as_str() {
+                    "platform.board.claim" => false,
+                    "platform.board.delivery" => root,
+                    "platform.board.progress" => true,
+                    _ => !solo,
+                };
+                if enabled && allows(&name) {
                     tools.push(name);
                     registry.tool(tool).map_err(core_error)?;
                 }
@@ -616,7 +626,21 @@ pub(super) async fn execute(
         )
         .await
         .map_err(core_error)?;
-    Ok(serde_json::to_value(report)?)
+    Ok(completion_report(serde_json::to_value(report)?, root))
+}
+
+fn completion_report(mut report: Value, root: bool) -> Value {
+    if root && report.is_object() {
+        let kind = report["observations"].as_array().into_iter().flatten().rev()
+            .filter(|item| item["call"]["name"] == "platform.board.delivery")
+            .find_map(|item| match item["output"]["content"]["kind"].as_str() {
+                Some("review") => Some("review"),
+                Some("delivery") => Some("delivery"),
+                _ => None,
+            }).unwrap_or("reply");
+        report["completion_kind"] = json!(kind);
+    }
+    report
 }
 fn model_profile(metadata: &Value) -> Value {
     // Transport framing does not change the model identity or conversation format.
@@ -663,12 +687,13 @@ async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_autho
     let (name, version) = AntKind::Soldier.preset();
     store.provision_board_task(id, name, version, "test").unwrap();
     let work = store.claim().unwrap().unwrap();
-    execute(&store, &Models::default(), &work, CancellationToken::new(), &AcpExecutors::default())
+    let reply = execute(&store, &Models::default(), &work, CancellationToken::new(), &AcpExecutors::default())
         .await.unwrap();
+    assert_eq!(reply["completion_kind"], "reply");
     let profile = &store.board_task(id).unwrap()["execution_profile"];
     let tools = profile["tools"].as_array().unwrap();
     for name in ["read", "write", "edit", "bash", "exec_command", "write_stdin",
-        "grep", "find", "web_fetch", "web_search", "platform.run.ask_user"] {
+        "grep", "find", "web_fetch", "web_search", "platform.run.ask_user", "platform.board.delivery"] {
         assert!(tools.iter().any(|tool| tool == name), "{name}");
     }
     assert!(!tools.iter().any(|tool| tool.as_str().unwrap().starts_with("platform.board.audit.")));

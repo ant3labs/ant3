@@ -97,6 +97,7 @@ impl AntKind {
                 | "platform.workspace.publish"
                 | "platform.board.read"
                 | "platform.board.claim"
+                | "platform.board.delivery"
                 | "platform.board.result"
         )
     }

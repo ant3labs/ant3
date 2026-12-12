@@ -206,6 +206,10 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .query_map(params![id, crate::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
         .collect::<PResult<Vec<_>>>()?;
+    let completion = value["result"]["completion_kind"].clone();
+    if value["state"] == "completed" && value["parent_id"].is_null() {
+        value["completion_kind"] = completion.clone();
+    }
     value["review_state"] = if value["parent_id"].is_null() {
         if value["state"] == "completed" {
             if reviews
@@ -213,6 +217,8 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
                 .is_some_and(|r| r["run_id"] == value["run_id"] && r["decision"] == "accepted")
             {
                 json!("accepted")
+            } else if matches!(completion.as_str(), Some("reply" | "delivery")) {
+                Value::Null
             } else {
                 json!("pending")
             }
@@ -252,7 +258,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     if let Some(run) = value["run_id"].as_str().map(str::to_owned) {
         let profile: Option<String> = tx.query_row("SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?;
         if let Some(profile) = profile { value["execution_profile"] = serde_json::from_str(&profile)?; }
-        if value["state"] == "completed" {
+        if value["state"] == "completed" && completion != "reply" {
             let mut files = tx.prepare("SELECT json_object('id',id,'name',name,'digest',digest,'bytes',bytes) FROM workspace_artifacts WHERE run_id=? ORDER BY created_at,id LIMIT 64")?;
             let files = files.query_map([&run], |row|row.get::<_,String>(0))?.map(|row|Ok(serde_json::from_str::<Value>(&row?)?)).collect::<PResult<Vec<_>>>()?;
             let checks = value["result"]["observations"].as_array().into_iter().flatten().filter_map(|item| {
@@ -521,7 +527,8 @@ pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
     Ok(tx.query_row(
         "SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND
-          (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(
+          (state IN ('pending','running','waiting') OR (state='completed'
+            AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(
             SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",
         [], |row| row.get(0),
     )?)
@@ -637,6 +644,7 @@ impl Store {
         self.board_transaction(|tx| {
             let mut stmt = tx.prepare(
                 "SELECT rowid, id FROM board_tasks WHERE state='completed'
+                 AND coalesce(json_extract(result,'$.completion_kind'),'review')<>'reply'
                  AND rowid < coalesce(?, 9223372036854775807)
                  ORDER BY rowid DESC LIMIT 51",
             )?;
@@ -658,7 +666,7 @@ impl Store {
 
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT ?")?;
+            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT ?")?;
             let roots=stmt.query_map([crate::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             let mut tasks=vec![];let mut agents=vec![];
@@ -739,6 +747,9 @@ impl Store {
             let t = task(tx, id)?;
             if !t["parent_id"].is_null() {return Err(fault(409, "board_review_root_required"));}
             let accepting = input.decision == ReviewDecision::Accepted;
+            if accepting && t["state"] == "completed" && t["review_state"].is_null() {
+                return Err(fault(409, "board_review_not_requested"));
+            }
             let withdrawing_rejection = accepting && t["review_state"] == "changes_requested"
                 && t["previous_run_id"] == input.run_id && t["state"] == "pending"
                 && t["route_state"] == "unassigned";
@@ -1113,11 +1124,28 @@ impl Store {
                                 tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?",[claimed])?;
                                 event(tx,"board.children_activated",claimed,json!({"source_run_id":run,"count":activated}))?;
                             } else {
+                                if t["parent_id"].is_null() {
+                                    // Older reports keep their original review contract. A model cannot
+                                    // downgrade explicit verification or an operator's rework request.
+                                    tx.execute(
+                                        "UPDATE board_tasks SET result=json_set(result,'$.completion_kind',
+                                          CASE WHEN verification IS NOT NULL OR ?2 THEN 'review'
+                                               WHEN json_extract(result,'$.completion_kind')='review' THEN 'review'
+                                               WHEN json_extract(result,'$.completion_kind')='delivery'
+                                                 OR EXISTS(SELECT 1 FROM workspace_artifacts WHERE run_id=?3)
+                                                 OR EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1)
+                                               THEN 'delivery' ELSE 'reply' END)
+                                         WHERE id=?1 AND json_extract(result,'$.completion_kind') IN ('reply','delivery','review')",
+                                        params![claimed,t["review_state"]=="changes_requested",run],
+                                    )?;
+                                }
                                 settle(tx,claimed,"completed",None)?;
                                 crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
                                 if t["parent_id"].is_null() && t["collaboration"] == true {
                                     let fresh=task(tx,claimed)?;
-                                    crate::audit::maybe_start(tx, &fresh, soldier_available)?;
+                                    if fresh["completion_kind"] != "reply" {
+                                        crate::audit::maybe_start(tx, &fresh, soldier_available)?;
+                                    }
                                 }
                             }
                         } else {

@@ -37,6 +37,11 @@ fn spec(kind: u8) -> ToolSpec {
             "Deposit one bounded pheromone signal on a shared trail so peers can find it: kind finding (a discovered fact), path (a promising approach or source) or blocker (a dead end to avoid). Use a short stable key, an optional note, and a stable command_key for retries. Deposits are quota-limited per Run; strength is fixed by the platform and evaporates over time. Verified quality signals (completion, acceptance, reuse) are deposited by the platform, not by you.",
             json!({"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"kind":{"type":"string","enum":["finding","path","blocker"]},"note":{"type":"string","maxLength":500},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["key","kind","command_key"]}),
         ),
+        7 => (
+            "platform.board.delivery",
+            "Set the presentation of your final answer only for a requested standalone deliverable (delivery) or when the user explicitly asks to accept the finished work (review). Ordinary answers, lookups and discussions need no call. This cannot grant permission or accept work. Return the actual content in your final answer.",
+            json!({"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":["delivery","review"]}},"required":["kind"]}),
+        ),
         _ => (
             "platform.board.result",
             "Read a peer task's full JSON execution report as bounded character pages. Concatenate content in offset order until next_offset is null. The report contains output, errors and observations; do not treat a preview as complete evidence.",
@@ -51,7 +56,7 @@ fn spec(kind: u8) -> ToolSpec {
     }
 }
 pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
-    (0..7)
+    (0..8)
         .map(|kind| {
             Arc::new(BoardTool {
                 store: store.clone(),
@@ -203,6 +208,13 @@ impl Tool for BoardTool {
                     },
                     &input.command_key,
                 )
+            }
+            7 => {
+                // The successful tool receipt is part of this Run's report.
+                if !matches!(args["kind"].as_str(), Some("delivery" | "review")) {
+                    return Err(Error::new("invalid_arguments"));
+                }
+                Ok(json!({"kind":args["kind"]}))
             }
             _ => {
                 let input: ResultPage =

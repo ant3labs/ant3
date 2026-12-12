@@ -306,6 +306,33 @@ fn default_soldier_reworks_only_blockers_and_only_once() {
 }
 
 #[test]
+fn replies_skip_delivery_and_audit_while_signoff_remains_explicit() {
+    for (kind, verification, expected) in [
+        ("reply", None, "reply"),
+        ("delivery", None, "delivery"),
+        ("review", None, "review"),
+        ("reply", Some(policy()), "review"),
+    ] {
+        let (s, t) = fixture(verification);
+        s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+        let r = work(&s, &t);
+        s.claim_board_task(id(&r), id(&t)).unwrap();
+        s.finish(id(&r), r["instance_id"].as_str().unwrap(), "completed",
+            json!({"output":"Visible answer","completion_kind":kind})).unwrap();
+        s.reconcile_board_with_soldier(true).unwrap();
+        let task = s.board_task(id(&t)).unwrap();
+        assert_eq!(task["completion_kind"], expected);
+        assert_eq!(task["review_state"] == "pending", expected == "review");
+        assert_eq!(task["delivery"].is_null(), expected == "reply");
+        assert_eq!(task["audits"].as_array().unwrap().is_empty(), expected == "reply");
+        let snapshot = s.board_snapshot().unwrap();
+        assert_eq!(snapshot["tasks"][0]["result"]["output"], "Visible answer");
+        assert_eq!(snapshot["tasks"][0]["completion_kind"], expected);
+        assert_eq!(s.completed_work(None).unwrap()["items"].as_array().unwrap().is_empty(), expected == "reply");
+    }
+}
+
+#[test]
 fn default_soldier_verdict_preserves_operator_review() {
     let (s, t) = fixture(None);
     s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
