@@ -13,6 +13,11 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 环境目录工具 · 有效拦截
+
+- **检查** 运行 `cargo test -p ant3-worker --features test-support --lib` 编译并验证[文件工具](../crates/ant3-worker/src/workspaces/tools.rs)和[目录选择](../crates/ant3-worker/src/runner.rs)。
+- **实际与复验** 首次编译发现命令键长度常量引用了错误的模块，改用平台层已有常量后通过。
+
 ### 2026-12-12 · 会话完成与验收分离 · 误报
 
 - **检查** [协作汇总测试](../crates/ant3-server/tests/board.rs) 首次运行仍要求所有汇总进入待验收，实际得到空评审状态。
