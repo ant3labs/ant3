@@ -150,6 +150,7 @@ fn require_worker(shutdown: Option<axum::Extension<ant3::CancellationToken>>) ->
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BoardPublication {
+    continue_task_id: Option<String>,
     reply_to_instance_id: Option<String>,
     #[serde(flatten)]
     task: ant3_platform::board::PublishInput,
@@ -164,6 +165,12 @@ pub(super) async fn board_create(
     require_worker(shutdown)?;
     let key = key(&headers)?;
     let input = publication.task;
+    if let Some(id) = publication.continue_task_id {
+        let id = app.store.canonical_id(ResourceId::Task, id)?;
+        return Ok((StatusCode::CREATED, Json(app.store.continue_board_task(
+            &id, &input, key, &[], publication.reply_to_instance_id.as_deref(),
+        )?)));
+    }
     if let Some((schedule, instructions)) = ant3_platform::board::Schedule::from_message(&input.instructions)? {
         if publication.reply_to_instance_id.is_some() {
             return Err(fault(400, "invalid_reply_target"));
@@ -248,10 +255,14 @@ pub(super) async fn board_create_with_attachments(
     }
     require_worker(shutdown)?;
     let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
-    if ant3_platform::board::Schedule::from_message(&input.task.instructions)?.is_some() {
+    if input.continue_task_id.is_none() && ant3_platform::board::Schedule::from_message(&input.task.instructions)?.is_some() {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));
     }
     let task = tokio::task::spawn_blocking(move || {
+        if let Some(id) = input.continue_task_id {
+            let id = app.store.canonical_id(ResourceId::Task, id)?;
+            return app.store.continue_board_task(&id, &input.task, &key, &attachments, input.reply_to_instance_id.as_deref());
+        }
         app.store.publish_board_request(&input.task, &key, &attachments, input.reply_to_instance_id.as_deref())
     }).await.map_err(|_| fault(500, "task_publish_failed"))??;
     Ok((StatusCode::CREATED, Json(task)))

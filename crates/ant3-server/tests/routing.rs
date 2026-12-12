@@ -545,6 +545,25 @@ async fn linked_reply_selects_the_original_child_and_replays_once() {
     assert_eq!(store.board_snapshot().unwrap()["roots_total"], 2);
     assert!(store.claim().unwrap().is_some());
     assert!(store.claim().unwrap().is_none());
+    let body = json!({"continue_task_id": root_id, "instructions": "Explain this again",
+                      "acceptance": "Show evidence"});
+    for _ in 0..2 {
+        let response = app.clone().oneshot(
+            Request::post("/api/v1/board/tasks")
+                .header("Host", "localhost")
+                .header("Authorization", "Bearer test-token")
+                .header("Idempotency-Key", "continue")
+                .header("Content-Type", "application/json")
+                .body(Body::from(body.to_string())).unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), 201);
+        let bytes = axum::body::to_bytes(response.into_body(), 100_000).await.unwrap();
+        let task: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(task["id"], root_id);
+        assert_eq!(task["instructions"], "Explain this again");
+        assert_eq!(task["state"], "pending");
+    }
+    assert_eq!(store.board_snapshot().unwrap()["roots_total"], 2);
 }
 
 #[tokio::test]

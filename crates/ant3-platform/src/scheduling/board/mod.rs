@@ -636,6 +636,56 @@ impl Store {
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
         })
     }
+    pub fn continue_board_task(
+        &self, id: &str, input: &PublishInput, key: &str,
+        files: &[AttachmentInput], reply_to: Option<&str>,
+    ) -> PResult<Value> {
+        key_valid(key)?;
+        let mut request = input.clone();
+        if request.uses_automatic_title() {
+            request.title = request.automatic_title(None);
+        }
+        request.validate()?;
+        let fingerprint = serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
+        self.board_transaction(|tx| {
+            if let Some(value) = replay(tx, "publish", key, &fingerprint)? { return Ok(value); }
+            let previous = task(tx, id)?;
+            if previous["root_id"] != id || !matches!(previous["state"].as_str(),
+                Some("completed" | "failed" | "cancelled" | "interrupted" | "blocked"))
+            {
+                return Err(fault(409, "board_task_not_finished"));
+            }
+            if active_root_count(tx)? >= crate::limits::BOARD_ACTIVE_ROOTS {
+                return Err(fault(409, "board_root_limit"));
+            }
+            let reference = format!("[原任务时间线](ant3-task:{id})\n\n{}", input.instructions);
+            let route = conversation::freeze_for_reply(tx, id, &reference, reply_to)?;
+            attachments::insert(tx, id, files)?;
+            let started = now();
+            tx.execute(
+                "UPDATE board_tasks SET instructions=?,acceptance=?,state='pending',created_at=?,
+                 route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,
+                 result=NULL,finished_at=NULL,error=NULL,progress_run_id=NULL,progress_message=NULL,
+                 progress_updated_at=NULL,retry_attempts=0,rework_chain=0,rework_not_before=NULL,
+                 routing_order=NULL,routing_attempts=0,routing_retry_at=NULL,routing_state=NULL,
+                 routing_error=NULL,routing_model=NULL WHERE id=?",
+                params![input.instructions, input.acceptance, started, id],
+            )?;
+            event(tx, "task.input_received", id, json!({
+                "mode":"continuation", "text":input.instructions,
+                "previous_request":previous["instructions"], "previous_created_at":previous["created_at"],
+                "previous_output":previous["result"]["output"], "previous_run_id":previous["run_id"],
+                "previous_review":previous["review_state"], "previous_finished_at":previous["finished_at"],
+                "attachment_start":previous["attachments"].as_array().map_or(0, Vec::len),
+                "attachment_count":files.len()
+            }))?;
+            if let Some((name, version)) = route {
+                Self::provision_in_transaction(tx, id, &name, &version, "operator_directed_follow_up")?;
+            }
+            receipt(tx, "publish", key, &fingerprint, task(tx, id)?)
+        })
+    }
+
     pub fn board_task(&self, id: &str) -> PResult<Value> {
         self.board_transaction(|tx| task(tx, id))
     }

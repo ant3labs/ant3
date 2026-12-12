@@ -205,13 +205,29 @@ pub(super) fn freeze_for_reply(
             older.push(shorten(turn, 350, 450));
         }
     }
+    if task == source {
+        // Keep prior rounds of this task ahead of unrelated workshop history.
+        let mut history = tx.prepare(
+            "SELECT json_object('user',json_extract(body,'$.previous_request'),
+                                'reply',json_extract(body,'$.previous_output'))
+             FROM events WHERE subject=? AND kind='task.input_received'
+               AND json_extract(body,'$.mode')='continuation'
+             ORDER BY seq DESC LIMIT ?",
+        )?;
+        let turns = history.query_map(params![task, RECENT_TURNS], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for turn in turns.iter().rev() {
+            recent.push(shorten(serde_json::from_str(turn)?, 1500, 2000));
+        }
+    }
     let snapshot = ConversationContext {
         older_turn_excerpts: older,
         recent_turns: recent,
         referenced_task: quoted,
     };
     tx.execute(
-        "INSERT INTO board_conversation_context(task_id,snapshot) VALUES(?,?)",
+        "INSERT INTO board_conversation_context(task_id,snapshot) VALUES(?,?)
+         ON CONFLICT(task_id) DO UPDATE SET snapshot=excluded.snapshot",
         params![task, serde_json::to_string(&snapshot)?],
     )?;
     Ok(route)

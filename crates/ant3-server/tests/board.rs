@@ -40,6 +40,39 @@ fn progress_requires_an_active_claim_and_retries_cannot_overwrite_newer_progress
 }
 
 #[test]
+fn continuation_keeps_one_root_and_reviews_each_round_independently() {
+    use ant3_platform::board::{ReviewDecision, ReviewInput};
+    let (store, task) = fixture();
+    let root = id(&task);
+    let first = provision(&store, &task);
+    store.claim_board_task(id(&first), root).unwrap();
+    finish(&store, &first, "completed");
+    let review = ReviewInput {
+        run_id: id(&first).into(),
+        decision: ReviewDecision::Accepted,
+        feedback: String::new(),
+    };
+    store.review_board_task(root, &review, "accepted").unwrap();
+    let follow = input("followup");
+    let pending = store.continue_board_task(root, &follow, "again", &[], None).unwrap();
+    assert_eq!(id(&pending), root);
+    assert_eq!(pending["state"], "pending");
+    assert!(pending["review_state"].is_null());
+    assert_eq!(pending, store.continue_board_task(root, &follow, "again", &[], None).unwrap());
+    assert!(store.continue_board_task(root, &follow, "concurrent", &[], None).is_err());
+    let next = provision(&store, &pending);
+    store.claim_board_task(id(&next), root).unwrap();
+    finish(&store, &next, "completed");
+    assert_eq!(store.board_task(root).unwrap()["review_state"], "pending");
+    assert!(store.review_board_task(root, &review, "stale").is_err());
+    store.continue_board_task(root, &input("third"), "third", &[], None).unwrap();
+    let context = store.board_conversation_context(root).unwrap().prompt(48000);
+    assert!(context.contains("Inspect followup") && context.contains("Evidence"));
+    assert!(context.contains(task["instructions"].as_str().unwrap()));
+    assert_eq!(store.board_snapshot().unwrap()["roots_total"], 1);
+}
+
+#[test]
 fn human_review_reopens_work_and_binds_approval_to_the_exact_result() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let (s, t) = fixture();

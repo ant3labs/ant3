@@ -64,7 +64,20 @@ pub(super) fn insert(
     task: &str,
     attachments: &[AttachmentInput],
 ) -> PResult<()> {
-    for (position, item) in attachments.iter().enumerate() {
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    let (count, bytes): (usize, usize) = tx.query_row(
+        "SELECT count(*),coalesce(sum(length(content)),0) FROM board_task_attachments WHERE task_id=?",
+        [task], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if count + attachments.len() > MAX_ATTACHMENTS
+        || bytes + attachments.iter().map(|item| item.content.len()).sum::<usize>() > MAX_ATTACHMENT_BYTES
+    {
+        return Err(fault(413, "task_attachments_limit"));
+    }
+    for (offset, item) in attachments.iter().enumerate() {
+        let position = count + offset;
         tx.execute(
             "INSERT INTO board_task_attachments(task_id,position,name,media_type,content) VALUES(?,?,?,?,?)",
             params![task, position, item.name, item.media_type, item.content],
