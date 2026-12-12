@@ -1,6 +1,10 @@
 use super::recovery::core_error;
 use super::*;
 pub(super) struct InputSource;
+
+const CODING_GUIDANCE: &str = "
+For coding tasks, keep the requested scope. Verify the project root and inspect repository guidance, tooling and existing changes before editing. Preserve unrelated work. Use the same project directory for searches, edits and checks. Trace the affected callers and tests. For a bug, reproduce it with a focused check when feasible.
+Prefer targeted changes. Pass the digest from read as expected_digest on subsequent pages and edits. On conflict, re-read and reconcile. Inspect command exit codes and final diagnostics, including stderr. A running session is unfinished. If a relevant check fails, diagnose the failure, fix causes within scope and rerun that check. Narrow truncated logs. Review the resulting diff and report checks actually run, failures and remaining gaps.";
 impl Source for InputSource {
     fn name(&self) -> &str {
         "platform"
@@ -569,6 +573,11 @@ pub(super) async fn execute(
     if tools.iter().any(|name| name == "bash") {
         instructions.push_str("\nChoose a permitted method based on the data. When read fails or skips relevant entries, inspect available commands and use bash, unzip or a short Python script as needed before asking the user to convert files. For archives, list entries first, check paths and sizes, and read selected entries or extract bounded copies into a fresh directory under \"$ANT3_WORKSPACE\". Inspect images with read. Never run embedded scripts, overwrite originals, bypass a denial or evade archive safety limits.");
     }
+    if !lookup && tools.iter().any(|name| name == "read")
+        && tools.iter().any(|name| matches!(name.as_str(), "edit" | "apply_patch"))
+    {
+        instructions.push_str(CODING_GUIDANCE);
+    }
     let skills = registry.skill_names();
     let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
     let mut available = tools.clone();
@@ -740,6 +749,90 @@ async fn model_can_choose_a_registered_subdirectory_per_call() {
     }
     store.remove_colony_folder(&folders[0].id).unwrap();
     assert!(tool("read").execute(&ctx, json!({"workdir":selected,"path":"README"}), cancel).await.is_err());
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn coding_session_repairs_a_failing_project_and_rechecks_it() {
+    use std::fs;
+    struct Repair(std::path::PathBuf);
+    #[async_trait::async_trait]
+    impl Model for Repair {
+        async fn complete(&self, input: ModelInput, _: &LiveOutput, _: CancellationToken) -> Result<ModelReply> {
+            let last = match input.turns.last() {
+                Some(Turn::Tools(items)) => items.last(),
+                _ => None,
+            };
+            let output = last.map(|item| &item.output.content).unwrap_or(&Value::Null);
+            let mut reply = ModelReply {
+                text: String::new(), calls: vec![], usage: None, continuation: Value::Null, reasoning: None,
+            };
+            let (name, mut args) = match last.map(|item| item.call.name.as_str()) {
+                None | Some("apply_patch") => ("bash", json!({"command":"bash test.sh"})),
+                Some("bash") if output["success"] == true => {
+                    assert_eq!(output["exit_code"], 0);
+                    assert_eq!(output["stdout"]["text"], "passed\n");
+                    reply.text = "verified".into();
+                    return Ok(reply);
+                }
+                Some("bash") => {
+                    assert_eq!(output["workdir"], json!(self.0));
+                    assert_eq!(output["exit_code"], 1);
+                    assert!(output["stderr"]["text"].as_str().unwrap().ends_with("sum failed\n"));
+                    ("grep", json!({"query":"sum()","path":"src"}))
+                }
+                Some("grep") => ("read", json!({"path":output["matches"][0]["path"]})),
+                Some("read") => ("apply_patch", json!({
+                    "path":output["path"],"expected_digest":output["digest"],
+                    "patch":"@@\n-  echo $((a-b))\n+  echo $((a+b))"
+                })),
+                _ => return Err(Error::new("unexpected_tool")),
+            };
+            args["workdir"] = json!(self.0);
+            reply.calls.push(Call { id: format!("call-{}", input.turns.len()), name:name.into(), arguments:args });
+            Ok(reply)
+        }
+    }
+    let store = Store::memory().unwrap();
+    let base = std::env::temp_dir().canonicalize().unwrap().join(uuid::Uuid::new_v4().to_string());
+    let project = base.join("project");
+    let private = base.join("private");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(project.join("src/math.sh"), "# local change\nsum() {\n  echo $((a-b))\n}\n").unwrap();
+    fs::write(project.join("test.sh"), r#"source src/math.sh
+a=3 b=2
+if [ "$(sum)" != 5 ]; then
+  printf '%20000s\nsum failed\n' '' >&2
+  exit 1
+fi
+echo passed
+"#).unwrap();
+    crate::colony_index::add_colony_folders(&store, vec![project.clone()]).unwrap();
+    let mut registry = Registry::default();
+    registry.source(Arc::new(InputSource)).unwrap();
+    registry.model("repair", Arc::new(Repair(project.clone()))).unwrap();
+    let names = ["bash","grep","read","apply_patch"];
+    for name in names {
+        let inner: Arc<dyn Tool> = if name == "grep" {
+            super::actions::tools(&store,"repair",private.clone()).into_iter().find(|t| t.spec().name == name).unwrap()
+        } else {
+            Arc::new(super::local::LocalTool { name,store:store.clone(),workspace:private.clone(),shell_cwd:None })
+        };
+        registry.tool(Arc::new(ClaimedTool { inner, supports_workdir:true, store:store.clone(),
+            run:"repair".into(),allow_handoff:false,mode:None,require_claim:false })).unwrap();
+    }
+    registry.task(AgentProfile { name:"agent".into(),instructions:CODING_GUIDANCE.into(),
+        tools:names.into_iter().map(str::to_owned).collect(),required_tool:None,skills:vec![] }).unwrap();
+    let report = Ant::new(registry, Limits {rounds:7,tool_calls:5,timeout:Duration::from_secs(15)})
+        .with_provider_managed_context()
+        .run_session(&store,"repair", InboundEvent {source:"platform".into(),id:"repair".into(),
+            payload:json!({"text":"Fix sum and verify it"})}, "repair", CancellationToken::new()).await.unwrap();
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(report.observations.len(), 5);
+    assert_eq!(report.observations[4].output.content["success"], true);
+    assert_eq!(fs::read_to_string(project.join("src/math.sh")).unwrap(), "# local change\nsum() {\n  echo $((a+b))\n}\n");
+    assert!(!private.join("src/math.sh").exists());
     fs::remove_dir_all(base).unwrap();
 }
 

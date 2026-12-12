@@ -60,8 +60,12 @@ fn execution_path() -> OsString {
 async fn capture(
     mut stream: impl AsyncRead + Unpin,
     progress: &ToolProgress,
+    limit: usize,
 ) -> std::io::Result<Value> {
-    let mut bytes = Vec::new();
+    let mut head = Vec::new();
+    let mut tail = std::collections::VecDeque::<u8>::new();
+    let head_limit = limit / 4;
+    let tail_limit = limit - head_limit;
     let mut buffer = [0; 4096];
     let mut total = 0usize;
     loop {
@@ -71,10 +75,25 @@ async fn capture(
         }
         total += n;
         progress.record_output(n);
-        let keep = n.min(OUTPUT_LIMIT - bytes.len());
-        bytes.extend_from_slice(&buffer[..keep]);
+        let keep = n.min(head_limit - head.len());
+        head.extend_from_slice(&buffer[..keep]);
+        tail.extend(&buffer[keep..n]);
+        tail.drain(..tail.len().saturating_sub(tail_limit));
     }
-    Ok(json!({"text":String::from_utf8_lossy(&bytes),"truncated":total > bytes.len()}))
+    let (text, omitted) = if total <= limit {
+        head.extend(tail);
+        (String::from_utf8_lossy(&head).into_owned(), 0)
+    } else {
+        let head = &head[..super::actions::complete_utf8_len(&head)];
+        let tail = tail.make_contiguous();
+        let start = tail.iter().take(3).take_while(|b| **b & 0xc0 == 0x80).count();
+        let tail = &tail[start..];
+        let omitted = total - head.len() - tail.len();
+        let text = format!("{}\n... [{omitted} bytes omitted] ...\n{}",
+            String::from_utf8_lossy(head), String::from_utf8_lossy(tail));
+        (text, omitted)
+    };
+    Ok(json!({"text":text,"truncated":omitted>0,"bytes":total,"omitted_bytes":omitted}))
 }
 
 // The harness may drop the tool future on timeout, including while its pipes drain.
@@ -104,7 +123,10 @@ impl Tool for LocalTool {
             name: self.name.into(),
             description,
             mutates: true,
-            parameters: json!({"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}),
+            parameters: json!({"type":"object","properties":{"command":{"type":"string"},
+                "max_output_bytes":{"type":"integer","minimum":1024,"maximum":OUTPUT_LIMIT,
+                    "description":"Per stream, default 16384. Longer output retains the start and final diagnostics. Narrow commands when truncated."}
+            },"required":["command"],"additionalProperties":false}),
         }
     }
     fn parallel_safe(&self) -> bool {
@@ -135,6 +157,12 @@ impl Tool for LocalTool {
             return tokio::task::spawn_blocking(move || super::workspaces::text::run(&root, name, args, cancel))
                 .await.map_err(|_| Error::new("workspace_operation_failed"))?;
         }
+        let limit = match args.get("max_output_bytes") {
+            None => 16 * 1024,
+            Some(value) => value.as_u64().and_then(|n| usize::try_from(n).ok())
+                .filter(|n| (1024..=OUTPUT_LIMIT).contains(n))
+                .ok_or_else(|| Error::new("invalid_arguments"))?,
+        };
         let mut command = Command::new("/bin/bash");
         command.args(["-c", args["command"].as_str().ok_or_else(|| Error::new("invalid_local_tool_input"))?]);
         let io = |_| Error::new("local_tool_io_failed");
@@ -156,10 +184,10 @@ impl Tool for LocalTool {
         let stderr = child.stderr.take().unwrap();
         let (status, stdout, stderr) = tokio::select! {
             _ = cancel.cancelled() => return Err(Error::new("cancelled")),
-            result = async {tokio::try_join!(child.wait(),capture(stdout,progress),capture(stderr,progress))} => result.map_err(io)?,
+            result = async {tokio::try_join!(child.wait(),capture(stdout,progress,limit),capture(stderr,progress,limit))} => result.map_err(io)?,
         };
         Ok(ToolOutput {
-            content: json!({"exit_code":status.code(),"stdout":stdout,"stderr":stderr}),
+            content: json!({"workdir":cwd,"exit_code":status.code(),"success":status.success(),"stdout":stdout,"stderr":stderr}),
             changed: status.success(),
         })
     }
@@ -168,6 +196,18 @@ impl Tool for LocalTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn noisy_build_retains_both_ends_and_omitted_byte_count() {
+        let log = format!("building...\n{}\nerror: 编译失败\n", "进度".repeat(100_000));
+        let output = capture(log.as_bytes(), &ToolProgress::default(), OUTPUT_LIMIT).await.unwrap();
+        let text = output["text"].as_str().unwrap();
+        assert!(text.starts_with("building..."));
+        assert!(text.ends_with("error: 编译失败\n"));
+        assert!(!text.contains('\u{fffd}'));
+        assert_eq!(output["truncated"], true);
+        assert!(output["omitted_bytes"].as_u64().unwrap() > 0);
+    }
 
     #[tokio::test]
     async fn read_reports_skipped_entries_and_bash_can_extract_one() {

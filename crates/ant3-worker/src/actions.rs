@@ -97,19 +97,32 @@ async fn fetch_text(source: &str, query: Option<&str>) -> Result<Value> {
     )
 }
 
+// Only a trailing incomplete character needs to wait for the next pipe read.
+pub(super) fn complete_utf8_len(bytes: &[u8]) -> usize {
+    let Some(last) = bytes.iter().rposition(|b| b & 0xc0 != 0x80) else {
+        return bytes.len();
+    };
+    match std::str::from_utf8(&bytes[last..]) {
+        Err(e) if e.error_len().is_none() => last,
+        _ => bytes.len(),
+    }
+}
+
 struct Process {
+    directory: PathBuf,
     _group: crate::local::ProcessGroup,
     child: Child,
     input: Option<ChildStdin>,
-    messages: mpsc::Receiver<(&'static str, Vec<u8>)>,
+    messages: mpsc::Receiver<(&'static str, String)>,
 }
 
 impl Process {
     fn start(root: &PathBuf, directory: Option<PathBuf>, command: &str) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
+        let directory = directory.unwrap_or_else(|| root.clone());
         let mut child = Command::new("/bin/bash")
             .args(["-c", command])
-            .current_dir(directory.as_ref().unwrap_or(root))
+            .current_dir(&directory)
             .env("ANT3_WORKSPACE", root)
             .env(
                 "PATH",
@@ -132,20 +145,33 @@ impl Process {
         ] {
             let sender = sender.clone();
             tokio::spawn(async move {
-                let mut bytes = [0; 4096];
-                while let Ok(count) = pipe.read(&mut bytes).await {
-                    if count == 0
-                        || sender
-                            .send((channel, bytes[..count].to_vec()))
+                let mut bytes = [0; 4096 + 3];
+                let mut pending = 0;
+                while let Ok(count) = pipe.read(&mut bytes[pending..]).await {
+                    let length = pending + count;
+                    let end = if count == 0 {
+                        length
+                    } else {
+                        complete_utf8_len(&bytes[..length])
+                    };
+                    if end > 0
+                        && sender
+                            .send((channel, String::from_utf8_lossy(&bytes[..end]).into_owned()))
                             .await
                             .is_err()
                     {
                         break;
                     }
+                    if count == 0 {
+                        break;
+                    }
+                    bytes.copy_within(end..length, 0);
+                    pending = length - end;
                 }
             });
         }
         Ok(Self {
+            directory,
             _group: crate::local::ProcessGroup(child.id().unwrap() as i32),
             input: child.stdin.take(),
             child,
@@ -154,16 +180,20 @@ impl Process {
     }
 
     async fn poll(&mut self, args: &Value, cancel: CancellationToken) -> Result<Value> {
-        let mut response = json!({"stdout":"","stderr":"","running":true});
+        let mut response = json!({"workdir":self.directory,"running":true});
+        let mut stdout = String::new();
+        let mut stderr = String::new();
         let wait =
             Duration::from_millis(args["yield_ms"].as_u64().unwrap_or(1000).clamp(25, 30000));
         let read = async {
             let mut total = 0;
-            while let Some((channel, bytes)) = self.messages.recv().await {
-                total += bytes.len();
-                let text = response[channel].as_str().unwrap().to_owned()
-                    + &String::from_utf8_lossy(&bytes);
-                response[channel] = text.into();
+            while let Some((channel, text)) = self.messages.recv().await {
+                total += text.len();
+                if channel == "stdout" {
+                    stdout.push_str(&text);
+                } else {
+                    stderr.push_str(&text);
+                }
                 if total >= 65536 {
                     return Ok(());
                 }
@@ -174,6 +204,7 @@ impl Process {
                 .await
                 .map_err(|_| Error::new("command_wait_failed"))?;
             response["running"] = false.into();
+            response["success"] = status.success().into();
             response["exit_code"] = json!(status.code());
             Ok(())
         };
@@ -181,6 +212,8 @@ impl Process {
             _ = cancel.cancelled() => return Err(Error::new("cancelled")),
             result = tokio::time::timeout(wait,read) => if let Ok(result) = result { result?; },
         }
+        response["stdout"] = stdout.into();
+        response["stderr"] = stderr.into();
         Ok(response)
     }
 }
@@ -419,7 +452,8 @@ impl Tool for Action {
                 json!({"updated":true})
             }
             "find" | "grep" => {
-                let root = crate::colony_memory::workdir(&self.store, &args)?.unwrap_or_else(|| self.root.clone());
+                let root = crate::colony_memory::workdir(&self.store, &args)?
+                    .unwrap_or_else(|| self.root.clone());
                 let mut args = args;
                 args.as_object_mut().ok_or_else(invalid)?.remove("workdir");
                 let name = self.name;
@@ -435,7 +469,11 @@ impl Tool for Action {
                     }
                     (
                         uuid::Uuid::new_v4().to_string(),
-                        Process::start(&self.root, crate::colony_memory::workdir(&self.store, &args)?, string("command")?)?,
+                        Process::start(
+                            &self.root,
+                            crate::colony_memory::workdir(&self.store, &args)?,
+                            string("command")?,
+                        )?,
                     )
                 } else {
                     let id = string("session_id")?.to_string();
@@ -569,6 +607,33 @@ mod tests {
             assert!(!public_address(address.parse().unwrap()));
         }
         assert!(public_address("1.1.1.1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn command_session_decodes_utf8_across_chunks_and_polls() {
+        let mut command = Process::start(
+            &std::env::temp_dir(), None,
+            r#"printf '\344'; printf '\345' >&2; read -r line; printf '\270\255'; printf '\255\227' >&2"#,
+        ).unwrap();
+        let first = command
+            .poll(&json!({"yield_ms":100}), CancellationToken::new())
+            .await
+            .unwrap();
+        command.input.take();
+        let last = command
+            .poll(&json!({"yield_ms":3000}), CancellationToken::new())
+            .await
+            .unwrap();
+        for (channel, expected) in [("stdout", "中"), ("stderr", "字")] {
+            assert_eq!(
+                format!(
+                    "{}{}",
+                    first[channel].as_str().unwrap(),
+                    last[channel].as_str().unwrap()
+                ),
+                expected
+            );
+        }
     }
 
     #[tokio::test]
