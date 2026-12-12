@@ -1188,6 +1188,40 @@ fn rework_chains_cool_down_and_stop_at_the_bound() {
 }
 
 #[test]
+fn answered_question_survives_retry_and_storage_failure_does_not_reroute() {
+    use ant3_platform::scheduling::interaction::TaskInput;
+    for code in ["session_storage", "model_error"] {
+        let (store, task) = fixture();
+        let run = provision(&store, &task);
+        let agent = run["instance_id"].as_str().unwrap();
+        store.claim_board_task(id(&run), id(&task)).unwrap();
+        store.finish(id(&run), agent, "completed",
+            json!({"question":{"prompt":"Which city?","choices":[]}})).unwrap();
+        let question = store.board_task(id(&task)).unwrap()["questions"][0].clone();
+        store.post_task_input(id(&task), &TaskInput {
+            text:"上海市".into(),run_id:None,question_id:Some(id(&question).into())
+        }, "answer").unwrap();
+        let resumed = store.claim().unwrap().unwrap();
+        assert_eq!(resumed["instance_id"],agent);
+        assert_eq!(id(&resumed),id(&run));
+        store.finish(id(&run), agent, "failed", json!({"error":{"code":code}})).unwrap();
+        store.reconcile_board().unwrap();
+        let updated = store.board_task(id(&task)).unwrap();
+        if code == "session_storage" {
+            assert_eq!(updated["state"],"failed");
+            assert_eq!(updated["error"],code);
+            assert_eq!(updated["run_id"],id(&run));
+            assert!(store.claim().unwrap().is_none());
+        } else {
+            let next = provision(&store,&updated);
+            let prompt = next["input"].as_str().unwrap();
+            assert_eq!(prompt.matches("上海市").count(),1);
+            assert!(prompt.contains("Which city?"));
+        }
+    }
+}
+
+#[test]
 fn typed_question_expires_without_fabricating_an_answer() {
     use ant3_platform::scheduling::interaction::TaskInput;
     let path = std::env::temp_dir().join(format!("ant3-timeout-{}.sqlite", uuid::Uuid::new_v4()));

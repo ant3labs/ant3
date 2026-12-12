@@ -255,7 +255,9 @@ impl Store {
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
-        self.transaction(|tx| {
+        // Reserve the writer before reading the input cursor. A deferred WAL
+        // snapshot cannot be upgraded if another connection commits meanwhile.
+        self.board_transaction(|tx| {
             let paused: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
                 [run], |row| row.get(0),

@@ -629,18 +629,105 @@ struct InteractiveStore<'a> {
     run: &'a str,
 }
 
+// Retry only the revision-checked write, never a model request or a tool.
+async fn retry_checkpoint<T, F: std::future::Future<Output = Result<T>>>(
+    mut write: impl FnMut() -> F,
+) -> Result<T> {
+    for delay in [25, 100] {
+        match write().await {
+            Err(error) if error.code == "session_storage" => {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            other => return other,
+        }
+    }
+    write().await
+}
+
+#[tokio::test]
+async fn answered_run_retries_rolled_back_input_on_the_same_session() {
+    use ant3_platform::{board::PublishInput, scheduling::interaction::TaskInput};
+    let store = Store::memory().unwrap();
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    let task = store.publish_board_task(&PublishInput {
+        title: "weather".into(), instructions: "Check weather".into(),
+        acceptance: "Report weather".into(), verification: None, energy_budget: None,
+    }, "test").unwrap();
+    let id = task["id"].as_str().unwrap();
+    let (name, version) = AntKind::Worker.preset();
+    store.provision_board_task(id, name, version, "test").unwrap();
+    let first = store.claim().unwrap().unwrap();
+    let run = first["id"].as_str().unwrap();
+    let agent = first["instance_id"].as_str().unwrap();
+    store.claim_board_task(run, id).unwrap();
+    store.enable_operator_input(run).unwrap();
+    store.finish(run, agent, "completed", json!({"question":{"prompt":"Which city?","choices":[]}})).unwrap();
+    let question = store.board_task(id).unwrap()["questions"][0]["id"].as_str().unwrap().to_string();
+    store.post_task_input(id,&TaskInput {
+        text:"上海市".into(), run_id:None, question_id:Some(question)
+    }, "reply").unwrap();
+    let resumed = store.claim().unwrap().unwrap();
+    assert_eq!(resumed["id"], run);
+    assert_eq!(resumed["instance_id"], agent);
+    let input = store.operator_input(run).unwrap();
+    let mut session = store.load(agent).await.unwrap();
+    session.turns.push(Turn::User(input.messages[0].clone()));
+    store.transaction(|tx| {
+        tx.execute_batch("CREATE TEMP TRIGGER fail_input BEFORE INSERT ON events
+            WHEN NEW.kind='run.input_applied' BEGIN SELECT RAISE(ABORT,'test'); END;")?;
+        Ok(())
+    }).unwrap();
+    let mut attempts = 0;
+    let applied = retry_checkpoint(|| {
+        attempts += 1;
+        if attempts == 2 {
+            assert_eq!(store.operator_input(run).unwrap().messages, input.messages);
+            store.transaction(|tx| { tx.execute_batch("DROP TRIGGER fail_input")?; Ok(()) }).unwrap();
+        }
+        std::future::ready(store.checkpoint_operator_input(run,agent,session.revision,&session,input.cursor,false))
+    }).await.unwrap();
+    assert!(applied);
+    assert_eq!(attempts, 2);
+    assert!(store.operator_input(run).unwrap().messages.is_empty());
+    let saved = store.load(agent).await.unwrap();
+    assert_eq!(saved.revision, session.revision + 1);
+    assert_eq!(saved.turns.iter().filter(|turn| matches!(turn, Turn::User(text) if text.contains("上海市"))).count(), 1);
+}
+
+#[tokio::test]
+async fn only_retry_session_storage_failures() {
+    let mut attempts = 0;
+    let result = retry_checkpoint(|| {
+        attempts += 1;
+        std::future::ready(if attempts == 1 { Err(Error::new("session_storage")) } else { Ok(42) })
+    }).await;
+    assert_eq!(result.unwrap(), 42);
+    assert_eq!(attempts, 2);
+    for (code, limit) in [("session_conflict", 1), ("cancelled", 1), ("session_storage", 3)] {
+        let mut attempts = 0;
+        let result = retry_checkpoint(|| {
+            attempts += 1;
+            std::future::ready(Err::<(),_>(Error::new(code)))
+        }).await;
+        assert_eq!(result.unwrap_err().code, code);
+        assert_eq!(attempts, limit);
+    }
+}
+
 #[async_trait::async_trait]
 impl SessionStore for InteractiveStore<'_> {
     async fn load(&self, id: &str) -> Result<ant3::session::Session> {
         self.store.load(id).await
     }
     async fn save(&self, id: &str, revision: u64, session: &ant3::session::Session) -> Result<()> {
-        self.store.save(id, revision, session).await
+        retry_checkpoint(|| self.store.save(id, revision, session)).await
     }
     async fn operator_input(&self) -> Result<ant3::session::OperatorInput> {
         self.store.operator_input(self.run).map_err(|e| Error::new(e.1))
     }
     async fn save_with_input(&self, id: &str, revision: u64, session: &ant3::session::Session, cursor: i64, closed: bool) -> Result<bool> {
-        self.store.checkpoint_operator_input(self.run, id, revision, session, cursor, closed)
+        retry_checkpoint(|| std::future::ready(
+            self.store.checkpoint_operator_input(self.run, id, revision, session, cursor, closed)
+        )).await
     }
 }

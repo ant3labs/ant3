@@ -551,14 +551,15 @@ impl Store {
             "SELECT json_object('question',json_extract(e.body,'$.prompt'),'answer',i.text)
              FROM task_inputs i LEFT JOIN events e ON e.subject=i.run_id AND e.kind='run.question'
               AND json_extract(e.body,'$.id')=i.question_id
-             WHERE i.root_id=?1 AND i.question_id IS NOT NULL AND i.run_id IN (
+             WHERE i.root_id=?2 AND i.question_id IS NOT NULL AND i.run_id IN (
                  SELECT id FROM runs WHERE review_task_id=?1 UNION
+                 SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued' UNION
                  SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')
              ORDER BY i.seq DESC LIMIT 8",
         )?;
-        for answer in answers.query_map([task_id], |row| row.get::<_, String>(0))? {
+        for answer in answers.query_map(params![task_id, t["root_id"].as_str()], |row| row.get::<_, String>(0))? {
             let answer = answer?;
-            input.push_str("\nPrior user clarification (newest first, use this answer): ");
+            input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
             input.push_str(&answer[..answer.floor_char_boundary(4096)]);
         }
         Ok(input)
@@ -1111,12 +1112,15 @@ impl Store {
                             }
                         } else {
                             let failed_state=if state=="cancelled"{"cancelled"}else if state=="interrupted"{"interrupted"}else{"failed"};
-                            let error=if state=="interrupted"{"interrupted_outcome_unknown"}else{"board_run_failed"};
+                            let session_failure = failed_state=="failed" && report.as_deref()
+                                .and_then(|r|serde_json::from_str::<Value>(r).ok())
+                                .is_some_and(|r|r["error"]["code"]=="session_storage");
+                            let error=if state=="interrupted"{"interrupted_outcome_unknown"}else if session_failure {"session_storage"} else {"board_run_failed"};
                             let root=t["root_id"].as_str().unwrap();
                             // Negative feedback: a definite failure penalizes the
                             // path. Outcome-unknown Runs are not definite failures.
                             let provider_unavailable=report.as_deref().and_then(|r|serde_json::from_str::<Value>(r).ok()).as_ref().is_some_and(crate::division::provider_unavailable);
-                            if failed_state=="failed" {
+                            if failed_state=="failed" && !session_failure {
                                 let cost:Option<i64>=tx.query_row("SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",[&run],|r|r.get(0)).optional()?;
                                 crate::division::record_outcome(tx,&preset_name,&preset_version,if provider_unavailable {None} else {Some(false)},cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
                                 if t["collaboration"] == true && !provider_unavailable {
@@ -1128,7 +1132,7 @@ impl Store {
                             // the swarm reroutes instead of blocking the root.
                             // Interrupted (outcome-unknown) Runs never auto-retry:
                             // the external effect is unproven and needs recovery.
-                            if failed_state=="failed" && t["collaboration"] == true {
+                            if failed_state=="failed" && !session_failure && t["collaboration"] == true {
                                 let attempts:usize=tx.query_row(
                                     "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL,retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
                                     [claimed], |r|r.get(0),

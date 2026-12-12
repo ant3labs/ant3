@@ -195,7 +195,7 @@ impl SessionStore for Store {
         self.database.load(id).await
     }
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
-        self.transaction(|tx| {
+        self.board_transaction(|tx| {
             ant3_storage::Database::save_session(tx, id, expected_revision, session)
                 .map_err(|error| fault(409, &error.code))
         })

@@ -118,6 +118,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
            AND json_extract(q.body,'$.id')=i.question_id
          WHERE i.root_id=?1 AND (i.run_id IS NULL OR i.run_id=?2
          OR (i.question_id IS NOT NULL AND i.run_id IN (SELECT id FROM runs WHERE review_task_id=?1
+            UNION SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued'
             UNION SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')))
          ORDER BY i.seq DESC LIMIT 33",
     )?;
