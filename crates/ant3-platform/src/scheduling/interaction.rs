@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 pub struct TaskInput {
     pub text: String,
     pub question_id: Option<String>,
+    pub run_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,17 +68,17 @@ impl Store {
 
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
         let text = input.text.trim();
-        if text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+        if (input.run_id.is_some() && input.question_id.is_some()) || text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_task_input"));
         }
         self.transaction(|tx| {
             let root: String = tx.query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
                 .optional()?.ok_or_else(|| fault(404, "board_task_not_found"))?;
-            if let Some((seq, previous, question)) = tx.query_row(
-                "SELECT seq,text,question_id FROM task_inputs WHERE root_id=? AND command_key=?",
-                params![root,key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)),
+            if let Some((seq, previous, question, run)) = tx.query_row(
+                "SELECT seq,text,question_id,run_id FROM task_inputs WHERE root_id=? AND command_key=?",
+                params![root,key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)),
             ).optional()? {
-                if previous != text || question != input.question_id {
+                if previous != text || question != input.question_id || (question.is_none() && run != input.run_id) {
                     return Err(fault(409,"idempotency_conflict"));
                 }
                 return Ok(json!({"seq":seq,"task_id":root,"status":"received"}));
@@ -96,14 +97,15 @@ impl Store {
                 let active: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
                      JOIN run_input_cursors c ON c.run_id=r.id
-                     WHERE m.root_id=? AND r.state IN ('queued','running','waiting')
+                     WHERE m.root_id=? AND (?2 IS NULL OR r.id=?2) AND r.state IN ('queued','running','waiting')
                        AND r.cancel_requested=0 AND c.closed=0)",
-                    [&root], |r| r.get(0),
+                    params![root,input.run_id], |r| r.get(0),
                 )?;
                 if !active {
-                    return Err(fault(409,"task_not_running"));
+                    let code = if input.run_id.is_some() { "recipient_not_running" } else { "task_not_running" };
+                    return Err(fault(409,code));
                 }
-                None
+                input.run_id.clone()
             };
             tx.execute(
                 "INSERT INTO task_inputs(root_id,run_id,question_id,command_key,text,created_at) VALUES(?,?,?,?,?,?)",
@@ -223,6 +225,9 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT json_object(
                     'run_id',r.id,'task_id',m.task_id,'state',r.state,
+                    'instance_id',r.instance_id,
+                    'accepts_input',EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id
+                        AND c.closed=0 AND r.state IN ('queued','running','waiting') AND r.cancel_requested=0),
                     'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),
                     'operator_paused',coalesce(json_extract(r.report,'$.operator_paused'),0),
                     'error',json_extract(r.report,'$.error.code'),

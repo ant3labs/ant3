@@ -96,9 +96,12 @@ pub(super) async fn post_task_input(
     State(app): State<App>,
     Path(task): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_platform::scheduling::interaction::TaskInput>,
+    Json(mut input): Json<ant3_platform::scheduling::interaction::TaskInput>,
 ) -> PResult<Json<Value>> {
     let task = app.store.canonical_id(ResourceId::Task, task)?;
+    if let Some(run) = input.run_id.take() {
+        input.run_id = Some(app.store.canonical_id(ResourceId::Run, run)?);
+    }
     app.store.post_task_input(&task, &input, key(&headers)?)?;
     Ok(Json(app.store.board_task(&task)?))
 }

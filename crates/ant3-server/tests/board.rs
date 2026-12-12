@@ -1257,6 +1257,7 @@ async fn waiting_child_survives_restart_and_answer_queues_only_that_run() {
     );
     let answer = TaskInput {
         text: "B".into(),
+        run_id: None,
         question_id: Some(question),
     };
     let receipt = store.post_task_input(id(&task), &answer, "answer").unwrap();
@@ -1319,6 +1320,48 @@ async fn waiting_child_survives_restart_and_answer_queues_only_that_run() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn operator_update_can_target_only_one_run() {
+    use ant3_platform::scheduling::interaction::TaskInput;
+
+    let (store, task) = fixture();
+    let parent = provision(&store, &task);
+    store.claim_board_task(id(&parent), id(&task)).unwrap();
+    store
+        .split_board_task(
+            id(&parent),
+            &SplitInput {
+                tasks: vec![input("First"), input("Second")],
+            },
+            "split",
+        )
+        .unwrap();
+    finish(&store, &parent, "completed");
+    let children = store.board_pending().unwrap();
+    let first = provision(&store, &children[0]);
+    let second = provision(&store, &children[1]);
+    for (run, task) in [(&first, &children[0]), (&second, &children[1])] {
+        store.claim_board_task(id(run), id(task)).unwrap();
+        store.enable_operator_input(id(run)).unwrap();
+    }
+    let mut message = TaskInput {
+        text: "Check the result".into(),
+        question_id: None,
+        run_id: Some(id(&first).into()),
+    };
+    let receipt = store.post_task_input(id(&task), &message, "direct").unwrap();
+    assert_eq!(store.post_task_input(id(&task), &message, "direct").unwrap(), receipt);
+    assert_eq!(
+        store.operator_input(id(&first)).unwrap().messages,
+        ["User update for this task:\nCheck the result"]
+    );
+    assert!(store.operator_input(id(&second)).unwrap().messages.is_empty());
+    message.run_id = Some(id(&second).into());
+    assert_eq!(store.post_task_input(id(&task), &message, "direct").unwrap_err().1, "idempotency_conflict");
+    message.run_id = Some(id(&parent).into());
+    assert_eq!(store.post_task_input(id(&task), &message, "finished").unwrap_err().1, "recipient_not_running");
+}
+
 #[tokio::test]
 async fn operator_update_fences_a_stale_dispatch_checkpoint() {
     use ant3::{
@@ -1338,6 +1381,7 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
             id(&task),
             &TaskInput {
                 text: "Hold the write".into(),
+                run_id: None,
                 question_id: None,
             },
             "steer",
@@ -1408,6 +1452,7 @@ fn operator_pause_preserves_the_run_and_receipts_until_explicit_resume() {
     assert!(store.claim().unwrap().is_none());
     store.post_task_input(task_id, &TaskInput {
         text: "Use the revised requirements".into(),
+        run_id: None,
         question_id: None,
     }, "revision").unwrap();
 
