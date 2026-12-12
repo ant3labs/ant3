@@ -22,6 +22,7 @@ pub const WORKER_ID_HEADER: &str = "x-ant3-worker-id";
 pub const WORKER_PATH: &str = "/api/v1/workers/run";
 
 pub const PREFIX: &str = "/ant3-share";
+pub const DEVICE_TYPE_HEADER: &str = "x-ant3-device-type";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Identity {
@@ -32,6 +33,8 @@ pub struct Identity {
 pub struct PairRequest {
     pub code: String,
     pub name: String,
+    #[serde(default)]
+    pub device_type: Option<String>,
     #[serde(default)]
     pub host_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

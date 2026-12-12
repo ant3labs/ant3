@@ -298,6 +298,7 @@ impl Connector {
         let method = if revoke { reqwest::Method::DELETE } else { reqwest::Method::GET };
         let response = self.http
             .request(method, format!("{endpoint}{PREFIX}/session"))
+            .header(crate::DEVICE_TYPE_HEADER, std::env::consts::OS)
             .bearer_auth(token)
             .timeout(Duration::from_secs(8))
             .send()
@@ -315,6 +316,7 @@ impl Connector {
     ) -> Result<reqwest::Response> {
         let endpoint = self.endpoint().await?;
         let mut request = self.http.post(format!("{endpoint}{PREFIX}{}", crate::WORKER_PATH))
+            .header(crate::DEVICE_TYPE_HEADER, std::env::consts::OS)
             .timeout(Duration::from_secs(8))
             .bearer_auth(token)
             .json(operation);
@@ -350,6 +352,7 @@ impl Connector {
             .json(&PairRequest {
                 code: invitation.code.clone(),
                 name,
+                device_type: Some(std::env::consts::OS.into()),
                 host_id: invitation.host_id.clone(),
                 worker_only,
             })

@@ -72,6 +72,7 @@ fn migrates_platform_and_sharing_without_restoring_revoked_devices() {
     let entries = access.access_entries().unwrap();
     assert_eq!(entries[0].id, "existing-device");
     assert_eq!(entries[0].last_seen, Some(23));
+    assert_eq!(entries[0].device_type, None);
     let db = ant3_storage::database::open(&dir.0).unwrap();
     for (sql, expected) in [
         ("PRAGMA user_version", 35),
@@ -158,6 +159,23 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
     let initial = format!("http://{primary}");
     let alternate = format!("http://{backup}");
     let routes = Routes::new([&initial]).unwrap();
+    let legacy = access.create_invite(&routes, "Laptop", 1800).unwrap();
+    let client = Client::new();
+    let old: ant3_link::PairResponse = client
+        .post(format!("{initial}{PREFIX}/pair"))
+        .json(&serde_json::json!({"code":legacy.code,"name":"Phone"}))
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let entry = || access.access_entries().unwrap().pop().unwrap();
+    assert_eq!(entry().device_type, None);
+    for (reported, expected) in [("unexpected", None), ("ios", Some("ios")), ("linux", Some("ios"))] {
+        client.get(format!("{initial}{PREFIX}/api/v1/board"))
+            .bearer_auth(&old.token)
+            .header(ant3_link::DEVICE_TYPE_HEADER, reported)
+            .send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(entry().device_type.as_deref(), expected);
+    }
+    assert_eq!(entry().name.as_deref(), Some("Laptop"));
+    access.revoke_access(&entry().id, true).unwrap();
     let link = access.create_invite(&routes, "", 1800).unwrap();
     let reopened = AccessStore::open(&dir.0).unwrap();
     for _ in 0..2 {
@@ -193,6 +211,7 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .find(|entry| entry.client)
         .unwrap();
     let year_in_seconds = 365 * 24 * 60 * 60;
+    assert_eq!(device.device_type.as_deref(), Some(std::env::consts::OS));
     assert!(
         (paired_after + year_in_seconds..=paired_before + year_in_seconds)
             .contains(&device.expires_at)

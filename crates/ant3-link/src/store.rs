@@ -25,6 +25,8 @@ pub struct PairingLink {
 pub struct AccessEntry {
     pub id: String,
     pub name: Option<String>,
+    #[serde(default)]
+    pub device_type: Option<String>,
     pub client: bool,
     #[serde(default)]
     pub worker: bool,
@@ -72,7 +74,7 @@ impl AccessStore {
             );
             CREATE TABLE IF NOT EXISTS paired_clients (
                 id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, secret_hash TEXT UNIQUE NOT NULL,
-                expires_at INTEGER NOT NULL, permissions INTEGER NOT NULL, last_seen INTEGER
+                expires_at INTEGER NOT NULL, permissions INTEGER NOT NULL, last_seen INTEGER, device_type TEXT
             );",
         )?;
         let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
@@ -83,6 +85,14 @@ impl AccessStore {
         )?;
         if !has_url {
             tx.execute("ALTER TABLE pairing_links ADD COLUMN url TEXT", [])?;
+        }
+        let has_device_type: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('paired_clients') WHERE name = 'device_type')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_device_type {
+            tx.execute("ALTER TABLE paired_clients ADD COLUMN device_type TEXT", [])?;
         }
         tx.execute(
             "UPDATE pairing_links SET url = NULL WHERE expires_at <= ?1 AND url IS NOT NULL",
@@ -202,7 +212,7 @@ impl AccessStore {
         redeem(&self.connect()?, request)
     }
 
-    pub(crate) fn authorize(&self, token: &str, record_activity: bool) -> Result<Option<(String, u8)>> {
+    pub(crate) fn authorize(&self, token: &str, record_activity: bool, device_type: Option<&str>) -> Result<Option<(String, u8)>> {
         let db = self.connect()?;
         let hash = digest(token);
         let now = now();
@@ -214,9 +224,10 @@ impl AccessStore {
             ).optional()?;
         if record_activity && client.is_some() {
             db.execute(
-                "UPDATE paired_clients SET last_seen = ?2
-                 WHERE secret_hash = ?1 AND (last_seen IS NULL OR last_seen < ?2 - 60)",
-                params![hash, now],
+                "UPDATE paired_clients SET last_seen = ?2, device_type = COALESCE(device_type, ?3)
+                 WHERE secret_hash = ?1 AND (last_seen IS NULL OR last_seen < ?2 - 60
+                     OR (device_type IS NULL AND ?3 IS NOT NULL))",
+                params![hash, now, known_device_type(device_type)],
             )?;
         }
         Ok(client)
@@ -282,9 +293,9 @@ impl AccessStore {
     pub fn access_entries(&self) -> Result<Vec<AccessEntry>> {
         let db = self.connect()?;
         let mut query = db.prepare(
-            "SELECT id, label, expires_at, 0 AS client, NULL, url, permissions
+            "SELECT id, label, expires_at, 0 AS client, NULL, url, permissions, NULL
              FROM pairing_links WHERE expires_at > ?1
-             UNION ALL SELECT id, name, expires_at, 1, last_seen, NULL, permissions
+             UNION ALL SELECT id, name, expires_at, 1, last_seen, NULL, permissions, device_type
              FROM paired_clients WHERE expires_at > ?1 ORDER BY expires_at",
         )?;
         Ok(query
@@ -297,6 +308,7 @@ impl AccessStore {
                     last_seen: row.get(4)?,
                     invitation_url: row.get(5)?,
                     worker: row.get::<_, u8>(6)? == crate::WORKER_PERMISSION,
+                    device_type: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -343,6 +355,10 @@ fn digest(secret: &str) -> String {
         .collect()
 }
 
+fn known_device_type(value: Option<&str>) -> Option<&str> {
+    value.filter(|kind| matches!(*kind, "ios" | "ipados" | "android" | "macos" | "linux" | "windows"))
+}
+
 fn clean_label(label: &str) -> String {
     label
         .trim()
@@ -374,15 +390,16 @@ fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
     let token = secret();
     let name = label.unwrap_or_else(|| clean_label(&input.name));
     tx.execute(
-        "INSERT INTO paired_clients (id, name, secret_hash, expires_at, permissions, last_seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO paired_clients (id, name, secret_hash, expires_at, permissions, last_seen, device_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             Uuid::new_v4().to_string(),
             name,
             digest(&token),
             now + SESSION_SECONDS,
             permissions,
-            now
+            now,
+            known_device_type(input.device_type.as_deref())
         ],
     )?;
     tx.commit()?;

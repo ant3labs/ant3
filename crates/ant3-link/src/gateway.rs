@@ -268,7 +268,7 @@ async fn route_catalog(State(gateway): State<GatewayState>, headers: HeaderMap) 
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if authorized(&gateway, token, false).await.is_none() {
+    if authorized(&gateway, token, None).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let routes = gateway
@@ -327,9 +327,13 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     valid_secret(token).then(|| token.to_owned())
 }
 
-async fn authorized(gateway: &GatewayState, token: String, record_activity: bool) -> Option<(String, u8)> {
+async fn authorized(gateway: &GatewayState, token: String, activity: Option<&HeaderMap>) -> Option<(String, u8)> {
     let access = gateway.access.clone();
-    tokio::task::spawn_blocking(move || access.authorize(&token, record_activity))
+    let record_activity = activity.is_some();
+    let device_type = activity.and_then(|headers| headers.get(crate::DEVICE_TYPE_HEADER)).cloned();
+    tokio::task::spawn_blocking(move || {
+        access.authorize(&token, record_activity, device_type.as_ref().and_then(|v| v.to_str().ok()))
+    })
         .await
         .ok()?.ok()?
 }
@@ -338,7 +342,7 @@ async fn session(State(gateway): State<GatewayState>, headers: HeaderMap) -> Res
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if let Some((_, permissions)) = authorized(&gateway, token, true).await {
+    if let Some((_, permissions)) = authorized(&gateway, token, Some(&headers)).await {
         (
             [(header::CACHE_CONTROL, "no-store")],
             Json(if permissions == WORKER_PERMISSION { permissions } else { LEGACY_FULL_ACCESS }),
@@ -422,7 +426,7 @@ async fn forward(
     let Some(token) = session_token(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let Some((client_id, permissions)) = authorized(&gateway, token.clone(), true).await else {
+    let Some((client_id, permissions)) = authorized(&gateway, token.clone(), Some(&headers)).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let worker = permissions == WORKER_PERMISSION;
@@ -521,7 +525,7 @@ async fn forward(
                 tokio::select! {
                     _ = wait_until_stopped(stop.clone()) => break,
                     _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                        if authorized(&gateway, token.clone(), false).await.is_none() {
+                        if authorized(&gateway, token.clone(), None).await.is_none() {
                             break;
                         }
                     }
