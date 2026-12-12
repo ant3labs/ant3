@@ -92,8 +92,19 @@ impl Tool for WorkspaceTool {
     }
 }
 
-fn execute(store: &Store, run: &str, index: usize, args: Value) -> Result<Value> {
-    let workspace = LocalWorkspace::new(store);
+fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Value> {
+    let directory = crate::colony_memory::workdir(store, &args)?;
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("workdir");
+        // The same relative path in two projects must not replay the other project's receipt.
+        if let Some(dir) = &directory
+            && let Some(key) = fields.get_mut("command_key")
+            && let Some(raw) = key.as_str().filter(|s| !s.is_empty() && s.len() <= ant3_platform::limits::COMMAND_KEY_BYTES)
+        {
+            *key = Value::String(super::digest(serde_json::to_vec(&(dir, raw)).map_err(|_| Error::new("invalid_arguments"))?));
+        }
+    }
+    let workspace = LocalWorkspace { store, directory };
     match index {
         0 => {
             let i: PathInput = decode(args)?;

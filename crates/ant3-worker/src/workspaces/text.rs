@@ -472,12 +472,13 @@ mod tests {
             turns: vec![ant3::Turn::Tools(vec![ant3::Observation { call, output }])],
         };
         let mut changed = input.clone();
-        crate::workspaces::attach_images(&root, &mut input);
+        let store = ant3_platform::store::Store::memory().unwrap();
+        crate::workspaces::attach_images(&store, &root, &mut input);
         assert!(
             matches!(input.turns.last(),Some(ant3::Turn::Context(value)) if value["ant3_image"].is_string())
         );
         fs::write(root.join("image.png"), b"changed").unwrap();
-        crate::workspaces::attach_images(&root, &mut changed);
+        crate::workspaces::attach_images(&store, &root, &mut changed);
         assert_eq!(changed.turns.len(), 1);
         assert!(
             matches!(changed.turns.last(),Some(ant3::Turn::Tools(items)) if items[0].output.content["error"].is_string())

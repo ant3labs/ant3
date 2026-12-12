@@ -71,6 +71,7 @@ pub async fn check_harness(
     for name in ["bash", "read"] {
         registry.tool(Arc::new(LocalTool {
             name,
+            store: store.clone(),
             workspace: scratch.0.clone(),
             shell_cwd: workspace.map(|_| cwd.clone()),
         }))?;

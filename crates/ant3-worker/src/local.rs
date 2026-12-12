@@ -14,6 +14,7 @@ use crate::limits::COMMAND_OUTPUT_BYTES as OUTPUT_LIMIT;
 
 pub(super) struct LocalTool {
     pub name: &'static str,
+    pub store: Store,
     pub workspace: PathBuf,
     pub shell_cwd: Option<PathBuf>,
 }
@@ -125,8 +126,11 @@ impl Tool for LocalTool {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
+        let directory = crate::colony_memory::workdir(&self.store, &args)?;
         if self.name != "bash" {
-            let root = self.workspace.clone();
+            let root = directory.unwrap_or_else(|| self.workspace.clone());
+            let mut args = args;
+            if let Some(fields) = args.as_object_mut() { fields.remove("workdir"); }
             let name = self.name;
             return tokio::task::spawn_blocking(move || super::workspaces::text::run(&root, name, args, cancel))
                 .await.map_err(|_| Error::new("workspace_operation_failed"))?;
@@ -135,7 +139,7 @@ impl Tool for LocalTool {
         command.args(["-c", args["command"].as_str().ok_or_else(|| Error::new("invalid_local_tool_input"))?]);
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
-        let cwd = self.shell_cwd.as_ref().unwrap_or(&self.workspace);
+        let cwd = directory.as_ref().or(self.shell_cwd.as_ref()).unwrap_or(&self.workspace);
         let mut child = command
             .current_dir(cwd)
             .env("ANT3_WORKSPACE", &self.workspace)
@@ -176,7 +180,8 @@ mod tests {
         let original = archive.finish().unwrap().into_inner();
         let path = workspace.join("chat.zip");
         std::fs::write(&path, &original).unwrap();
-        let tool = |name| LocalTool { name, workspace:workspace.clone(), shell_cwd:None };
+        let store = Store::memory().unwrap();
+        let tool = |name| LocalTool { name, store:store.clone(), workspace:workspace.clone(), shell_cwd:None };
         let ctx = Context {
             run_id:"zip".into(), source:"test".into(), event_id:"test".into(),
             task:"test".into(), original_text:String::new(), metadata:Value::Null,

@@ -83,7 +83,7 @@ pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
     Ok(current)
 }
 
-pub(crate) fn attach_images(root: &Path, input: &mut ant3::ModelInput) {
+pub(crate) fn attach_images(store: &Store, root: &Path, input: &mut ant3::ModelInput) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let Some(ant3::Turn::Tools(items)) = input.turns.last_mut() else { return; };
     let mut images = Vec::new();
@@ -92,7 +92,11 @@ pub(crate) fn attach_images(root: &Path, input: &mut ant3::ModelInput) {
         let content = &mut item.output.content;
         let Some(media) = content["image_type"].as_str() else { continue; };
         let path = content["path"].as_str().unwrap_or_default();
-        let data = resolved(root, path).and_then(|path| read_publication(&path));
+        let Ok(directory) = crate::colony_memory::workdir(store, &item.call.arguments) else {
+            content["error"] = json!("invalid_workspace_directory");
+            continue;
+        };
+        let data = resolved(directory.as_deref().unwrap_or(root), path).and_then(|path| read_publication(&path));
         if let Ok(data) = data && data.len() <= budget && content["digest"] == digest(&data) {
             budget -= data.len();
             images.push(ant3::Turn::Context(json!({"ant3_image":STANDARD.encode(&data),"media_type":media,"path":path})));
@@ -148,15 +152,23 @@ fn read_publication(path: &Path) -> PResult<Vec<u8>> {
 
 pub struct LocalWorkspace<'a> {
     store: &'a Store,
+    directory: Option<PathBuf>,
 }
 
 impl<'a> LocalWorkspace<'a> {
     pub fn new(store: &'a Store) -> Self {
-        Self { store }
+        Self { store, directory: None }
+    }
+
+    fn root(&self, instance: &str) -> PResult<PathBuf> {
+        match &self.directory {
+            Some(path) => Ok(path.clone()),
+            None => instance_root(self.store, instance),
+        }
     }
 
     pub fn workspace_files(&self, instance: &str, path: &str) -> PResult<Value> {
-        let root = instance_root(self.store, instance)?;
+        let root = self.root(instance)?;
         let directory = resolved(&root, path)?;
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(directory).map_err(io)?.take(201) {
@@ -178,7 +190,7 @@ impl<'a> LocalWorkspace<'a> {
         Ok(json!({"instance_id":instance,"path":path,"entries":entries,"truncated":truncated}))
     }
     pub fn workspace_read(&self, instance: &str, path: &str) -> PResult<Value> {
-        let root = instance_root(self.store, instance)?;
+        let root = self.root(instance)?;
         let content = read_file(&resolved(&root, path)?)?;
         Ok(
             json!({"instance_id":instance,"path":path,"content":content,"bytes":content.len(),"digest":digest(&content),"untrusted_content":true}),
@@ -194,7 +206,7 @@ impl<'a> LocalWorkspace<'a> {
     }
     pub fn workspace_write(&self, run: &str, input: &WriteInput, key: &str) -> PResult<Value> {
         self.store.workspace_write(run, input, key, |instance| {
-            let root = local_root(self.store, instance)?;
+            let root = self.root(instance)?;
             let path = resolved(&root, &input.path)?;
             std::fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
             // Repeating a write after a crash restores the same bytes.
@@ -210,7 +222,7 @@ impl<'a> LocalWorkspace<'a> {
     ) -> PResult<Value> {
         self.store
             .publish_workspace_artifact(run, input, key, |instance, path| {
-                let root = local_root(self.store, instance)?;
+                let root = self.root(instance)?;
                 read_publication(&resolved(&root, path)?)
             })
     }

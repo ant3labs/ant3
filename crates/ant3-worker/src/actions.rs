@@ -105,11 +105,11 @@ struct Process {
 }
 
 impl Process {
-    fn start(root: &PathBuf, command: &str) -> Result<Self> {
+    fn start(root: &PathBuf, directory: Option<PathBuf>, command: &str) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let mut child = Command::new("/bin/bash")
             .args(["-c", command])
-            .current_dir(root)
+            .current_dir(directory.as_ref().unwrap_or(root))
             .env("ANT3_WORKSPACE", root)
             .env(
                 "PATH",
@@ -419,7 +419,9 @@ impl Tool for Action {
                 json!({"updated":true})
             }
             "find" | "grep" => {
-                let root = self.root.clone();
+                let root = crate::colony_memory::workdir(&self.store, &args)?.unwrap_or_else(|| self.root.clone());
+                let mut args = args;
+                args.as_object_mut().ok_or_else(invalid)?.remove("workdir");
                 let name = self.name;
                 tokio::task::spawn_blocking(move || search(root, name, args, cancel))
                     .await
@@ -433,7 +435,7 @@ impl Tool for Action {
                     }
                     (
                         uuid::Uuid::new_v4().to_string(),
-                        Process::start(&self.root, string("command")?)?,
+                        Process::start(&self.root, crate::colony_memory::workdir(&self.store, &args)?, string("command")?)?,
                     )
                 } else {
                     let id = string("session_id")?.to_string();
@@ -542,7 +544,7 @@ mod tests {
         assert_eq!(read.content["stdout"]["text"], "old");
         let patch = format!("@@ {}\n-echo old\n+echo new", hit["line"]);
         call("apply_patch", json!({"path":hit["path"],"patch":patch})).unwrap();
-        let mut process = Process::start(&root, "bash src/test.sh").unwrap();
+        let mut process = Process::start(&root, None, "bash src/test.sh").unwrap();
         let receipt = process
             .poll(&json!({"yield_ms":3000}), CancellationToken::new())
             .await
@@ -573,6 +575,7 @@ mod tests {
     async fn command_session_preserves_input_output_and_exit_status() {
         let mut command = Process::start(
             &std::env::temp_dir(),
+            None,
             "read -r line; printf '%s' \"$line\"; printf 'warning' >&2; exit 7",
         )
         .unwrap();

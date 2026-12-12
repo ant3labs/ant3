@@ -13,10 +13,20 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 跨项目搜索 · 有效拦截
+
+- **检查** [目录选择测试](../crates/ant3-worker/src/runner.rs) 在注册目录下写入并搜索 README，要求返回同一项目的相对路径。
+- **实际与复验** 合并目录选择和搜索过滤后，已校验的 workdir 被再次作为搜索过滤参数解析，返回 invalid_arguments。改为先解析并移除 workdir，再校验搜索参数，同一用例复验通过。
+
 ### 2026-12-13 · 长行搜索与重复代码补丁 · 漏检
 
 - **预期与实际** [长行搜索测试](../crates/ant3-worker/src/actions.rs) 要求预览包含命中词，原实现只返回行首 512 字节。[整行补丁测试](../crates/ant3-worker/src/workspaces/text.rs) 要求重复行拒绝修改，原实现漏掉无换行符的末行，直接改写第一处。
 - **复验** 两项新增用例在修复前均失败，修复后 `cargo test --locked -p ant3-worker` 全部通过。另用 `scoped_search_read_patch_and_run` 验证限定搜索范围、按字节列读取、按原始行号修改和执行脚本的结果。
+
+### 2026-12-13 · 环境目录工具 · 有效拦截
+
+- **检查** 运行 `cargo test -p ant3-worker --features test-support --lib` 编译并验证[文件工具](../crates/ant3-worker/src/workspaces/tools.rs)和[目录选择](../crates/ant3-worker/src/runner.rs)。
+- **实际与复验** 首次编译发现命令键长度常量引用了错误的模块，改用平台层已有常量后通过。
 
 ### 2026-12-12 · 会话完成与验收分离 · 误报
 
