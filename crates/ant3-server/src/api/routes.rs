@@ -67,6 +67,10 @@ pub fn router(app: App) -> Router {
             get(super::colony_environment::folders).post(super::colony_environment::add),
         )
         .route(
+            "/api/v1/colony/environment/folders/browse",
+            post(super::colony_environment::browse),
+        )
+        .route(
             "/api/v1/colony/environment/folders/{id}",
             delete(super::colony_environment::remove),
         )

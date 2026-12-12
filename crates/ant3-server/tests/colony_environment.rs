@@ -54,6 +54,64 @@ async fn data(request: RequestBuilder) -> Value {
 }
 
 #[tokio::test]
+async fn browse_directories_before_registering_a_folder() {
+    let temp = TempDir(std::env::temp_dir().join(format!("ant3-browse-{}", uuid::Uuid::new_v4())));
+    let root = temp.0.join("projects");
+    let child = root.join("项目 + 1");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir(root.join(".hidden")).unwrap();
+    fs::write(root.join("file"), "private").unwrap();
+    let (daemon, stop) = start(&temp.0).await;
+    let token = fs::read_to_string(temp.0.join("token")).unwrap();
+    let token = token.trim();
+    let folders = format!("http://127.0.0.1:{}{FOLDERS}", daemon.port);
+    let client = Client::new();
+    let browse = |path: &Path, offset| {
+        client
+            .post(format!("{folders}/browse"))
+            .json(&json!({"path":path,"offset":offset}))
+    };
+    assert_eq!(
+        browse(&root, 0).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        browse(Path::new("relative"), 0)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let first = data(browse(&root, 0).bearer_auth(token)).await;
+    assert_eq!(first["directories"], json!(["项目 + 1"]));
+    let next = data(browse(&child, 0).bearer_auth(token)).await;
+    assert_eq!(next["parent"], first["path"]);
+    assert_eq!(next["directories"], json!([]));
+    assert_eq!(
+        data(client.get(&folders).bearer_auth(token)).await,
+        json!([])
+    );
+    for i in 0..200 {
+        fs::create_dir(root.join(format!("dir{i}"))).unwrap();
+    }
+    let page = data(browse(&root, 0).bearer_auth(token)).await;
+    assert_eq!(page["next_offset"], 200);
+    assert_eq!(data(browse(&root, 200).bearer_auth(token)).await, first);
+    let added = data(
+        client
+            .post(&folders)
+            .bearer_auth(token)
+            .json(&json!({"paths":[next["path"]]})),
+    )
+    .await;
+    assert_eq!(added[0]["path"], next["path"]);
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
+}
+
+#[tokio::test]
 async fn memory_documents_migrate_and_update_independently() {
     let temp = TempDir(std::env::temp_dir().join(format!("ant3-memory-{}", uuid::Uuid::new_v4())));
     fs::create_dir_all(&temp.0).unwrap();

@@ -129,6 +129,10 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
             Router::new()
                 .route("/api/v1/board", get(|| async { Json("same workshop") }))
                 .route(
+                    "/api/v1/colony/environment/folders/browse",
+                    axum::routing::post(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
+                )
+                .route(
                     "/api/v1/board/tasks",
                     axum::routing::post(|| async { StatusCode::CREATED }),
                 )
@@ -167,6 +171,12 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let entry = || access.access_entries().unwrap().pop().unwrap();
     assert_eq!(entry().device_type, None);
+    let browse = format!("{initial}{PREFIX}/api/v1/colony/environment/folders/browse");
+    let folder = serde_json::json!({"path":"/项目 + 1"});
+    let result: serde_json::Value = client.post(&browse).bearer_auth(&old.token)
+        .json(&folder).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(result, folder);
+    assert_eq!(client.get(&browse).bearer_auth(&old.token).send().await.unwrap().status(), StatusCode::FORBIDDEN);
     for (reported, expected) in [("unexpected", None), ("ios", Some("ios")), ("linux", Some("ios"))] {
         client.get(format!("{initial}{PREFIX}/api/v1/board"))
             .bearer_auth(&old.token)

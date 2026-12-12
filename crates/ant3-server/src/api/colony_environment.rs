@@ -55,6 +55,47 @@ pub(super) async fn folders(State(app): State<App>) -> PResult<Json<Vec<Folder>>
     Ok(Json(app.store.colony_folders()?))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Browse {
+    path: Option<PathBuf>,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(super) async fn browse(Json(input): Json<Browse>) -> PResult<Json<Value>> {
+    tokio::task::spawn_blocking(move || {
+        const PAGE: usize = 200;
+        let unavailable = || fault(400, "colony_folder_unavailable");
+        let path = input.path.or_else(std::env::home_dir).ok_or_else(unavailable)?;
+        if !path.is_absolute() {
+            return Err(fault(400, "invalid_colony_folder"));
+        }
+        let path = path.canonicalize().map_err(|_| unavailable())?;
+        let entries = std::fs::read_dir(&path).map_err(|_| unavailable())?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|_| unavailable())?;
+            if let Ok(name) = entry.file_name().into_string()
+                && !name.starts_with('.')
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        let end = input.offset.saturating_add(PAGE).min(names.len());
+        Ok(Json(json!({
+            "path": path.to_str().ok_or_else(unavailable)?,
+            "parent": path.parent().and_then(std::path::Path::to_str),
+            "directories": &names[input.offset.min(end)..end],
+            "next_offset": (end < names.len()).then_some(end),
+        })))
+    })
+    .await
+    .map_err(|_| fault(500, "colony_folder_unavailable"))?
+}
+
 pub(super) async fn add(
     State(app): State<App>,
     Json(input): Json<Add>,

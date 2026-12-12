@@ -398,6 +398,7 @@ fn settings_route(method: &Method, path: &str) -> bool {
         | (&Method::POST, ["", "api", "v1", "settings" | "presets"])
         | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "settings", "model-services"])
         | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "colony", "environment", "folders"])
+        | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", "browse"])
         | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "memory", "documents"]) => true,
         (&Method::POST | &Method::DELETE, ["", "api", "v1", "settings", "model-services", id])
         | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
