@@ -1529,6 +1529,50 @@ fn preset_approval_modes_round_trip_without_relaxing_legacy_limits() {
 }
 
 #[test]
+fn task_approval_covers_pending_and_future_requests_until_completion() {
+    use ant3_platform::board::{ReviewDecision, ReviewInput};
+    use ant3_platform::domain::permissions::ApprovalMode;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    let once = store.request_approval(id(&run), "edit").unwrap();
+    store.decide_approval(id(&task), &once, true, "once").unwrap();
+    assert!(store.decide_scoped_approval(id(&task), &once, true, true, "once").is_err());
+    let first = store.request_approval_in_mode(id(&run), "web_search", ApprovalMode::Auto).unwrap();
+    let other = store.request_approval(id(&run), "bash").unwrap();
+    let view = store.board_task(id(&task)).unwrap();
+    assert_eq!(view["questions"][0]["approval_mode"], "auto");
+    assert_eq!(view["questions"][0]["can_allow_task"], true);
+    assert_eq!(store.approval_decision(id(&run), &first).unwrap(), None);
+    assert!(store.decide_scoped_approval(id(&task), &first, false, true, "invalid").is_err());
+    for _ in 0..2 {
+        store.decide_scoped_approval(id(&task), &first, true, true, "task").unwrap();
+    }
+    assert!(store.decide_approval(id(&task), &first, true, "task").is_err());
+    let later = store.request_approval(id(&run), "web_fetch").unwrap();
+    for request in [&first, &other, &later] {
+        assert_eq!(store.approval_decision(id(&run), request).unwrap(), Some(true));
+    }
+    assert!(store.board_task(id(&task)).unwrap()["questions"].is_null());
+    let separate = store.publish_board_task(&input("other"), "other").unwrap();
+    let second = provision(&store, &separate);
+    store.claim_board_task(id(&second), id(&separate)).unwrap();
+    let separate_id = store.request_approval(id(&second), "web_search").unwrap();
+    assert_eq!(store.approval_decision(id(&second), &separate_id).unwrap(), None);
+    assert!(store.decide_scoped_approval(id(&task), &separate_id, true, true, "wrong").is_err());
+    finish(&store, &run, "completed");
+    store.review_board_task(id(&task), &ReviewInput {
+        run_id: id(&run).into(),
+        decision: ReviewDecision::ChangesRequested,
+        feedback: "Review again".into(),
+    }, "reopen").unwrap();
+    let reopened = provision(&store, &task);
+    store.claim_board_task(id(&reopened), id(&task)).unwrap();
+    let fresh = store.request_approval(id(&reopened), "bash").unwrap();
+    assert_eq!(store.approval_decision(id(&reopened), &fresh).unwrap(), None);
+}
+
+#[test]
 fn approvals_are_scoped_single_use_and_not_chat_answers() {
     use ant3_platform::scheduling::interaction::TaskInput;
     let (store, task) = fixture();

@@ -169,8 +169,21 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             [root], |row| row.get(0),
         )?;
         let mut questions = pending_questions(tx, root, id)?;
-        let mut approvals=tx.prepare("SELECT a.id,a.prompt,a.run_id,a.expires_at FROM run_approvals a JOIN runs r ON r.id=a.run_id JOIN board_members m ON m.run_id=r.id WHERE m.root_id=?1 AND (?1=?2 OR m.task_id=?2) AND r.state='running' AND r.cancel_requested=0 AND a.decision IS NULL AND a.expires_at>?3 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) ORDER BY a.rowid")?;
-        for approval in approvals.query_map(params![root,id,now()],|row|Ok(json!({"id":row.get::<_,String>(0)?,"kind":"approval","prompt":row.get::<_,String>(1)?,"run_id":row.get::<_,String>(2)?,"expires_at":row.get::<_,i64>(3)?,"choices":["允许一次","拒绝"]})))? {questions.push(approval?);}
+        let mut approvals = tx.prepare(
+            "SELECT a.id,a.prompt,a.run_id,a.expires_at,c.mode FROM run_approvals a
+             JOIN runs r ON r.id=a.run_id JOIN board_members m ON m.run_id=r.id
+             LEFT JOIN task_approval_context c ON c.approval_id=a.id AND c.root_id=m.root_id
+             WHERE m.root_id=?1 AND (?1=?2 OR m.task_id=?2) AND r.state='running' AND r.cancel_requested=0
+               AND a.decision IS NULL AND a.expires_at>?3 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
+             ORDER BY a.rowid")?;
+        for approval in approvals.query_map(params![root,id,now()], |row| {
+            let mode = row.get::<_,Option<String>>(4)?;
+            Ok(json!({"id":row.get::<_,String>(0)?,"kind":"approval","prompt":row.get::<_,String>(1)?,
+                "run_id":row.get::<_,String>(2)?,"expires_at":row.get::<_,i64>(3)?,"choices":["允许一次","拒绝"],
+                "approval_mode":mode,"can_allow_task":mode.is_some()}))
+        })? {
+            questions.push(approval?);
+        }
         value["can_continue"] = json!(can_continue);
         if !questions.is_empty() {
             value["questions"] = json!(questions);

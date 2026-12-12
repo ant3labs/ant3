@@ -40,8 +40,9 @@ impl Drop for PendingApproval<'_> {
     }
 }
 
-pub(crate) async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str) -> bool {
-    let Ok(id) = store.request_approval(run, prompt) else { return false };
+pub(crate) async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_platform::domain::permissions::ApprovalMode>) -> bool {
+    let mode = mode.unwrap_or(ant3_platform::domain::permissions::ApprovalMode::Ask);
+    let Ok(id) = store.request_approval_in_mode(run, prompt, mode) else { return false };
     let pending = PendingApproval { store, run, id };
     loop {
         match store.approval_decision(run, &pending.id) {
@@ -486,7 +487,7 @@ impl Session {
             {
                 let prompt = format!("{executor} · {title}");
                 let kind = params["toolCall"]["kind"].as_str().unwrap_or_default();
-                if mode.is_some_and(|mode| mode.accepts_acp(kind)) || approve(store, run, &prompt).await {
+                if mode.is_some_and(|mode| mode.accepts_acp(kind)) || approve(store, run, &prompt, *mode).await {
                     choice = Some(allow);
                 }
             }

@@ -100,11 +100,13 @@ pub(super) async fn task_execution_status(
 pub(super) struct ApprovalDecision {
     id: String,
     allow: bool,
+    #[serde(default)]
+    allow_task: bool,
 }
 
 pub(super) async fn decide_approval(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(input):Json<ApprovalDecision>) -> PResult<Json<Value>> {
     let task=app.store.canonical_id(ResourceId::Task,task)?;
-    Ok(Json(app.store.decide_approval(&task,&input.id,input.allow,key(&headers)?)?))
+    Ok(Json(app.store.decide_scoped_approval(&task,&input.id,input.allow,input.allow_task,key(&headers)?)?))
 }
 
 pub(super) async fn queue_followup(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(mut input):Json<ant3_platform::scheduling::interaction::TaskInput>) -> PResult<Json<Value>> {

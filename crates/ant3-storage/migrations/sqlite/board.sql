@@ -16,6 +16,18 @@ CREATE TABLE IF NOT EXISTS board_tasks(
 );
 CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
 CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
+CREATE TABLE IF NOT EXISTS task_approval_context(
+ approval_id TEXT PRIMARY KEY REFERENCES run_approvals(id) ON DELETE CASCADE,
+ root_id TEXT REFERENCES board_tasks(id) ON DELETE SET NULL,
+ mode TEXT NOT NULL,
+ task_scope INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS task_approval_grants ON task_approval_context(root_id) WHERE task_scope=1;
+CREATE TRIGGER IF NOT EXISTS end_task_approval AFTER UPDATE OF state ON board_tasks
+WHEN NEW.id=NEW.root_id AND NEW.state NOT IN ('pending','running','waiting')
+BEGIN
+ UPDATE task_approval_context SET root_id=NULL WHERE root_id=NEW.id AND task_scope=1;
+END;
 CREATE TABLE IF NOT EXISTS board_portable_tasks(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
 );

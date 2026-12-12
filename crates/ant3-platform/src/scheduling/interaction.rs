@@ -46,12 +46,29 @@ impl Store {
     }
 
     pub fn request_approval(&self, run: &str, prompt: &str) -> PResult<String> {
+        self.request_approval_in_mode(run, prompt, permissions::ApprovalMode::Ask)
+    }
+
+    pub fn request_approval_in_mode(&self, run: &str, prompt: &str, mode: permissions::ApprovalMode) -> PResult<String> {
         if prompt.trim().is_empty() || prompt.len()>4096 {return Err(fault(400,"invalid_approval"));}
         self.transaction(|tx| {
             let id = format!("approval:{}",new_id());
-            let inserted = tx.execute("INSERT INTO run_approvals(id,run_id,prompt,expires_at) SELECT ?1,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id WHERE r.id=?2 AND m.claimed_task_id IS NOT NULL AND r.state='running' AND r.cancel_requested=0",params![id,run,prompt,now()+super::runs::QUESTION_TIMEOUT_MS])?;
-            if inserted!=1 {return Err(fault(409,"approval_unavailable"));}
-            event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"]}))?;
+            let (root, granted) = tx.query_row(
+                "SELECT m.root_id, EXISTS(SELECT 1 FROM task_approval_context WHERE root_id=m.root_id AND task_scope=1)
+                 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN board_tasks t ON t.id=m.root_id
+                 WHERE r.id=? AND m.claimed_task_id IS NOT NULL AND r.state='running' AND r.cancel_requested=0
+                   AND t.state IN ('pending','running','waiting') AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=r.id)",
+                [run], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))
+            ).optional()?.ok_or_else(|| fault(409,"approval_unavailable"))?;
+            tx.execute("INSERT INTO run_approvals(id,run_id,prompt,expires_at,decision) VALUES(?,?,?,?,?)",
+                params![id,run,prompt,now()+super::runs::QUESTION_TIMEOUT_MS,granted.then_some(true)])?;
+            if granted {
+                event(tx,"run.approval_decided",run,json!({"id":id,"allowed":true,"scope":"task","automatic":true}))?;
+            } else {
+                tx.execute("INSERT INTO task_approval_context(approval_id,root_id,mode) VALUES(?,?,json_extract(?,'$'))",
+                    params![id,root,serde_json::to_string(&mode)?])?;
+                event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":mode,"can_allow_task":true}))?;
+            }
             Ok(id)
         })
     }
@@ -74,15 +91,44 @@ impl Store {
     }
 
     pub fn decide_approval(&self,task:&str,id:&str,allow:bool,key:&str) -> PResult<Value> {
+        self.decide_scoped_approval(task,id,allow,false,key)
+    }
+
+    pub fn decide_scoped_approval(&self,task:&str,id:&str,allow:bool,task_scope:bool,key:&str) -> PResult<Value> {
+        if task_scope && !allow { return Err(fault(400,"invalid_approval")); }
         crate::board::key_valid(key)?;
         self.transaction(|tx| {
             let view=crate::board::task(tx,task)?;
             let root=view["root_id"].as_str().unwrap();
-            let row=tx.query_row("SELECT a.run_id,a.command_key,a.decision FROM run_approvals a JOIN board_members m ON m.run_id=a.run_id WHERE a.id=? AND m.root_id=?",params![id,root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<bool>>(2)?))).optional()?.ok_or_else(||fault(409,"question_closed"))?;
-            if row.1.as_deref()==Some(key) && row.2==Some(allow) {return Ok(view);}
+            let row=tx.query_row("SELECT a.run_id,a.command_key,a.decision,COALESCE(c.task_scope,0)
+                FROM run_approvals a JOIN board_members m ON m.run_id=a.run_id
+                LEFT JOIN task_approval_context c ON c.approval_id=a.id WHERE a.id=? AND m.root_id=?",
+                params![id,root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<bool>>(2)?,row.get::<_,bool>(3)?))).optional()?.ok_or_else(||fault(409,"question_closed"))?;
+            if row.1.as_deref()==Some(key) && row.2==Some(allow) && row.3==task_scope {return Ok(view);}
+            if !matches!(view["state"].as_str(), Some("pending" | "running" | "waiting")) {
+                return Err(fault(409,"question_closed"));
+            }
             let changed=tx.execute("UPDATE run_approvals SET decision=?,command_key=? WHERE id=? AND decision IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM runs r WHERE r.id=run_approvals.run_id AND r.state='running' AND r.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id))",params![allow,key,id,now()])?;
             if changed!=1 {return Err(fault(409,"question_closed"));}
-            event(tx,"run.approval_decided",&row.0,json!({"id":id,"allowed":allow}))?;
+            let scope = if task_scope { "task" } else { "once" };
+            event(tx,"run.approval_decided",&row.0,json!({"id":id,"allowed":allow,"scope":scope}))?;
+            if task_scope {
+                let changed = tx.execute("UPDATE task_approval_context SET task_scope=1 WHERE approval_id=? AND root_id=?
+                    AND EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state IN ('pending','running','waiting'))",
+                    params![id,root,root])?;
+                if changed != 1 {return Err(fault(409,"question_closed"));}
+                let mut statement = tx.prepare(
+                    "UPDATE run_approvals SET decision=1 WHERE decision IS NULL AND expires_at>?
+                     AND run_id IN (SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
+                         WHERE m.root_id=? AND r.state='running' AND r.cancel_requested=0
+                           AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=r.id))
+                     RETURNING id,run_id")?;
+                let pending = statement.query_map(params![now(),root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
+                    .collect::<Result<Vec<_>,_>>()?;
+                for (other,run) in pending {
+                    event(tx,"run.approval_decided",&run,json!({"id":other,"allowed":true,"scope":scope,"automatic":true}))?;
+                }
+            }
             crate::board::task(tx,task)
         })
     }

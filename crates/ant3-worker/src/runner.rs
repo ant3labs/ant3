@@ -69,7 +69,7 @@ impl Tool for ClaimedTool {
             };
             let approved = tokio::select! {
                 _ = cancel.cancelled() => false,
-                allowed = super::acp::approve(&self.store, &self.run, &prompt) => allowed,
+                allowed = super::acp::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
             };
             if !approved || cancel.is_cancelled() {
                 return Err(Error::new("approval_denied"));
