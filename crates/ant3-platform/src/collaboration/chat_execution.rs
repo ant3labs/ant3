@@ -1,3 +1,4 @@
+use crate::language::Language;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -7,6 +8,10 @@ const DETAIL_LIMIT: usize = 4096;
 pub(super) struct Action {
     kind: &'static str,
     title: String,
+    title_key: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_argument: Option<String>,
+    language: &'static str,
     status: Option<&'static str>,
     group: Option<String>,
     sections: Vec<Section>,
@@ -15,20 +20,41 @@ pub(super) struct Action {
 #[derive(Serialize)]
 struct Section {
     label: &'static str,
+    label_key: &'static str,
     text: String,
     code: bool,
     append: bool,
 }
 
 impl Action {
-    fn new(kind: &'static str, title: impl Into<String>) -> Self {
+    fn new(kind: &'static str, title_key: &'static str) -> Self {
         Self {
             kind,
-            title: title.into(),
+            title: String::new(),
+            title_key,
+            title_argument: None,
+            language: Language::default().tag(),
             status: None,
             group: None,
             sections: Vec::new(),
         }
+    }
+
+    fn argument(mut self, argument: impl ToString) -> Self {
+        self.title_argument = Some(argument.to_string());
+        self
+    }
+
+    fn localized(mut self, language: Language) -> Self {
+        self.language = language.tag();
+        self.title = match &self.title_argument {
+            Some(value) => language.format(self.title_key, value),
+            None => language.text(self.title_key).to_owned(),
+        };
+        for section in &mut self.sections {
+            section.label = language.text(section.label_key);
+        }
+        self
     }
 
     fn status(mut self, status: &'static str) -> Self {
@@ -55,6 +81,7 @@ impl Action {
         }
         self.sections.push(Section {
             label,
+            label_key: label,
             text: preview,
             code,
             append,
@@ -77,7 +104,7 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
     }
 }
 
-fn tool_kind(name: &str) -> (&'static str, String) {
+fn tool_action(name: &str) -> Action {
     let (kind, label) = match name {
         "bash" | "command_execution" | "exec_command" | "terminal" | "terminal.exec" => {
             ("command", "运行命令")
@@ -89,9 +116,9 @@ fn tool_kind(name: &str) -> (&'static str, String) {
         "platform.workspace.publish" => ("file", "发布成果"),
         "platform.colony_environment.search" | "search" | "web_search" => ("tool", "搜索"),
         "" => ("tool", "调用工具"),
-        name => return ("tool", format!("调用 {name}")),
+        name => return Action::new("tool", "调用 {}").argument(name),
     };
-    (kind, label.to_owned())
+    Action::new(kind, label)
 }
 
 fn native_tool(kind: &str, data: &Value) -> Action {
@@ -101,7 +128,6 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     if matches!(name, "platform.board.claim" | "platform.board.read") {
         return Action::new("hidden", "");
     }
-    let (role, title) = tool_kind(name);
     let arguments = &call["arguments"];
     let output = &data["output"]["content"];
     let exit = output["exit_code"].as_i64();
@@ -111,7 +137,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     } else {
         "running"
     };
-    let mut action = Action::new(role, title)
+    let mut action = tool_action(name)
         .group("harness", call["id"].as_str())
         .status(status)
         .section("命令", arguments["command"].as_str(), true)
@@ -160,16 +186,15 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
         .as_str()
         .or_else(|| update["name"].as_str())
         .unwrap_or_default();
-    let (role, fallback) = tool_kind(name);
-    let (role, title) = match (command, update["kind"].as_str()) {
-        (Some(_), _) => ("command", "运行命令".into()),
-        (_, Some("read")) => ("file", "读取文件".into()),
-        (_, Some("edit")) => ("file", "修改文件".into()),
-        (_, Some("delete")) => ("file", "删除文件".into()),
-        (_, Some("move")) => ("file", "移动文件".into()),
-        (_, Some("search")) => ("tool", "搜索".into()),
-        (_, Some("think")) => ("tool", "检查".into()),
-        _ => (role, fallback),
+    let action = match (command, update["kind"].as_str()) {
+        (Some(_), _) => Action::new("command", "运行命令"),
+        (_, Some("read")) => Action::new("file", "读取文件"),
+        (_, Some("edit")) => Action::new("file", "修改文件"),
+        (_, Some("delete")) => Action::new("file", "删除文件"),
+        (_, Some("move")) => Action::new("file", "移动文件"),
+        (_, Some("search")) => Action::new("tool", "搜索"),
+        (_, Some("think")) => Action::new("tool", "检查"),
+        _ => tool_action(name),
     };
     let status = match update["status"].as_str() {
         Some("completed") => Some(outcome(
@@ -185,7 +210,7 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
         _ if update["sessionUpdate"] == "tool_call" => Some("running"),
         _ => None,
     };
-    let mut action = Action::new(role, title)
+    let mut action = action
         .group(turn, update["toolCallId"].as_str())
         .section("命令", command, true)
         .section(
@@ -281,18 +306,18 @@ fn available_commands(update: &Value) -> Action {
         };
         commands.push(entry);
     }
-    Action::new("commands", format!("可用命令（{}）", commands.len())).section(
+    Action::new("commands", "可用命令（{}）").argument(commands.len()).section(
         "命令",
         Some(&commands.join("\n\n")),
         false,
     )
 }
 
-pub(super) fn project(kind: &str, body: &Value) -> Option<Action> {
+pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Action> {
     let data = &body["data"];
     let update = &body["update"];
     let turn = body["turn"].as_str().unwrap_or("acp");
-    Some(match kind {
+    let action = match kind {
         "execution.tool_started" | "execution.tool_progress" | "execution.tool_completed" => {
             native_tool(kind, data)
         }
@@ -324,13 +349,10 @@ pub(super) fn project(kind: &str, body: &Value) -> Option<Action> {
                 .status(outcome(None, body["status"] == "failed"))
                 .section("路径", Some(&paths), true)
         }
-        "execution.acp_started" => Action::new(
-            "activity",
-            format!(
-                "正在运行 {}",
-                body["executor"].as_str().unwrap_or("外部智能体")
-            ),
-        ),
+        "execution.acp_started" => match body["executor"].as_str() {
+            Some(name) => Action::new("activity", "正在运行 {}").argument(name),
+            None => Action::new("activity", "正在运行 外部智能体"),
+        },
         "execution.acp_update" => match update["sessionUpdate"].as_str() {
             Some("tool_call" | "tool_call_update") => acp_tool(update, turn),
             Some("plan") => Action::new("plan", "执行计划")
@@ -366,5 +388,6 @@ pub(super) fn project(kind: &str, body: &Value) -> Option<Action> {
         "run.paused" => Action::new("activity", "执行已暂停，可以补充要求后继续"),
         "run.input_applied" => Action::new("activity", "已应用新的任务输入"),
         _ => return None,
-    })
+    };
+    Some(action.localized(language))
 }

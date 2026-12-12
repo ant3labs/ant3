@@ -1,3 +1,12 @@
+use ant3::session::SessionStore;
+use ant3_models::Models;
+use ant3_platform::{
+    domain::*,
+    fleets::{FleetAction, FleetPlan},
+    language::Language,
+    store::Store,
+};
+use ant3_worker::Cancellations;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -6,14 +15,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use ant3::session::SessionStore;
-use ant3_models::Models;
-use ant3_platform::{
-    domain::*,
-    fleets::{FleetAction, FleetPlan},
-    store::Store,
-};
-use ant3_worker::Cancellations;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -26,7 +27,7 @@ pub struct App {
     pub models: Models,
 }
 type PResult<T> = Result<T, ApiError>;
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ApiError(u16, String);
 impl From<ant3_platform::domain::Fault> for ApiError {
     fn from(e: ant3_platform::domain::Fault) -> Self {
@@ -50,10 +51,60 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (
             StatusCode::from_u16(self.0).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            Json(json!({"error":{"code":self.1}})),
+            axum::Extension(self),
         )
             .into_response()
     }
+}
+
+async fn localize(mut request: Request, next: Next) -> Response {
+    let preferences = request
+        .headers()
+        .get_all(header::ACCEPT_LANGUAGE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(",");
+    let language = Language::negotiate(&preferences);
+    request.extensions_mut().insert(language);
+    let mut response = next.run(request).await;
+    if let Some(ApiError(status, code)) = response.extensions_mut().remove::<ApiError>() {
+        let source = match code.as_str() {
+            "loopback_host_required" => "代理需要将上游 Host 设置为 127.0.0.1。",
+            "task_not_running" => "当前没有可接收插话的运行，请稍后再试。",
+            "recipient_not_running" => "这只蚂蚁已结束运行，请重新选择。",
+            "invalid_reply_target" => "无法向这只蚂蚁追问，请重新选择。",
+            "invalid_task_input" => "消息不能为空，最长为 64 KB。",
+            "board_review_result_changed" => "任务结果已变化，请刷新后查看最新状态。",
+            "board_result_already_reviewed" => "此结果已读。",
+            "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
+            "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
+            _ => match status {
+                401 => "请先验证身份。",
+                403 => "这台设备没有执行该操作的权限。",
+                404 => "找不到请求的资源。",
+                400 | 422 => "请检查请求内容。",
+                _ => "请求失败，请稍后重试。",
+            },
+        };
+        let body =
+            Json(json!({"error":{"code":code,"message":language.text(source)}})).into_response();
+        response.headers_mut().remove(header::CONTENT_LENGTH);
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            body.headers()[header::CONTENT_TYPE].clone(),
+        );
+        *response.body_mut() = body.into_body();
+    }
+    response.headers_mut().insert(
+        header::CONTENT_LANGUAGE,
+        header::HeaderValue::from_static(language.tag()),
+    );
+    response.headers_mut().append(
+        header::VARY,
+        header::HeaderValue::from_static("Accept-Language"),
+    );
+    response
 }
 
 mod auth;

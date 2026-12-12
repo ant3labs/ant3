@@ -542,29 +542,31 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     ).unwrap();
     let (paired, route) = Connector::pair(&pairing.url.parse().unwrap(), "iPhone fixture".into()).await.unwrap();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let stream = async |endpoint: &str, token: &str| {
+    let stream = async |endpoint: &str, token: &str, language: &str| {
         let response = client
             .get(format!("{endpoint}/api/chat/stream?root_id={task_id}"))
+            .header("accept-language", language)
             .bearer_auth(token)
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-language"], language);
         response.bytes_stream()
     };
-    let mut desktop = Box::pin(stream(&format!("http://{address}"), &token).await);
-    let mut phone = Box::pin(stream(&format!("{route}{}", ant3_link::PREFIX), &paired.token).await);
+    let mut desktop = Box::pin(stream(&format!("http://{address}"), &token, "zh-Hans").await);
+    let mut phone = Box::pin(stream(&format!("{route}{}", ant3_link::PREFIX), &paired.token, "en").await);
     let shutdown = CancellationToken::new();
     let execution = tokio::spawn(ant3_worker::worker_loop_with_acp(
         store.clone(), Models::default(), Default::default(), shutdown.clone(),
         executors,
     ));
-    for stream in [&mut desktop, &mut phone] {
+    for (stream, title) in [(&mut desktop, "正在运行 fixture"), (&mut phone, "Running fixture")] {
         let progress = tokio::time::timeout(Duration::from_secs(5), async {
             let mut progress = String::new();
             while let Some(chunk) = stream.next().await {
                 progress.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
-                if progress.contains("正在") && progress.contains("检查进度") && progress.contains("先检查再回答") {
+                if progress.contains(title) && progress.contains("检查进度") && progress.contains("先检查再回答") {
                     return progress;
                 }
             }
@@ -594,6 +596,45 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     shutdown.cancel();
     execution.await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn language_is_scoped_to_each_request_and_preserves_the_event_payload() {
+    use axum::{body::{Body, to_bytes}, http::Request};
+    let (store, task, _) = fixture();
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    let work = store.claim().unwrap().unwrap();
+    store.claim_board_task(id(&work), id(&task)).unwrap();
+    store.record("execution.command_started", id(&work), json!({"command":"echo 运行命令"})).unwrap();
+    let app = router(App {
+        store, token: "test".into(), cancellations: Default::default(), models: Models::default(),
+    });
+    let get = async |url: &str, language: &str, token: &str| {
+        let request = Request::builder().uri(url).header("host", "localhost")
+            .header("authorization", format!("Bearer {token}"))
+            .header("accept-language", language).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let history = format!("/api/chat/history?root_id={}&after=0", id(&task));
+    let (en, zh) = tokio::join!(get(&history, "fr;q=0.1, en-US", "test"), get(&history, "", "test"));
+    assert_eq!(en["cursor"], zh["cursor"]);
+    for (page, title, label) in [(en, "Run command", "Command"), (zh, "运行命令", "命令")] {
+        let event = page["events"].as_array().unwrap().iter().find(|e| e["kind"] == "execution.command_started").unwrap();
+        let action = &event["data"]["presentation"];
+        assert_eq!(action["title"], title);
+        assert_eq!(action["sections"][0]["label"], label);
+        assert_eq!(action["sections"][0]["text"], "echo 运行命令");
+    }
+    let status = get(&format!("/api/v1/board/tasks/{}/interaction", id(&task)), "en", "test").await;
+    let summary = status["summary"].as_str().unwrap();
+    assert!(summary.contains("Tool results: 0") && summary.contains("群聊任务"));
+    let catalog = get("/api/v1/settings/catalog", "en", "test").await;
+    assert!(catalog["presets"].as_array().unwrap().iter().any(|p| p["definition"]["purpose"] == "Queen: the colony’s base preset."));
+    let error = get(&history, "es", "invalid").await;
+    assert_eq!(error["error"]["code"], "authentication_required");
+    assert_eq!(error["error"]["message"], "Se requiere autenticación.");
 }
 
 #[tokio::test]

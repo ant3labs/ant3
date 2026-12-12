@@ -95,6 +95,7 @@ pub fn router(app: App) -> Router {
             )),
         )
         .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .layer(middleware::from_fn(localize))
         .with_state(app)
 }
 

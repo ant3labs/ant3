@@ -3,6 +3,7 @@ use crate::{domain::*, store::Store};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
+use crate::language::Language;
 #[path = "chat_execution.rs"]
 mod execution;
 
@@ -157,6 +158,17 @@ impl Store {
         before: Option<i64>,
         milestones: bool,
     ) -> PResult<Value> {
+        self.chat_activity_in(root, after, before, milestones, Language::default())
+    }
+
+    pub fn chat_activity_in(
+        &self,
+        root: Option<&str>,
+        after: Option<i64>,
+        before: Option<i64>,
+        milestones: bool,
+        language: Language,
+    ) -> PResult<Value> {
         let db = self.lock()?;
         let mut stmt = db.prepare(
             "WITH run_links AS (
@@ -215,12 +227,12 @@ impl Store {
         })?.map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
             let body: Value = serde_json::from_str(&body)?;
-            let presentation = execution::project(&kind, &body);
+            let presentation = execution::project(&kind, &body, language);
             let mut data = match kind.as_str() {
                 "execution.text_delta" | "execution.text_snapshot" | "execution.text_end"
                 | "execution.command_started" | "execution.command_completed"
                 | "execution.plan_updated" | "execution.files_changed" => body,
-                kind if kind.starts_with("execution.acp_") => acp_activity(kind, body),
+                kind if kind.starts_with("execution.acp_") => acp_activity(kind, body, language),
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
                 "execution.tool_started" => json!({"id":body["data"]["id"],"name":body["data"]["name"]}),
                 "execution.tool_progress" => json!({
@@ -278,28 +290,29 @@ impl Store {
     }
 }
 
-fn acp_activity(kind: &str, mut body: Value) -> Value {
-    let executor = body["executor"].as_str().unwrap_or("外部智能体");
+fn acp_activity(kind: &str, mut body: Value, language: Language) -> Value {
+    let executor = body["executor"].as_str().unwrap_or_else(|| language.text("外部智能体"));
     let (summary, detail) = match kind {
-        "execution.acp_started" => (format!("正在运行 {executor}"), Value::Null),
+        "execution.acp_started" => (language.format("正在运行 {}", executor), Value::Null),
         "execution.acp_update" => {
             let update = &body["update"];
-            let update_kind = update["sessionUpdate"].as_str().unwrap_or("收到更新");
+            let update_kind = update["sessionUpdate"].as_str().unwrap_or_else(|| language.text("收到更新"));
             let label = match update_kind {
-                "plan" => "执行计划",
-                "tool_call" | "tool_call_update" => update["title"].as_str().unwrap_or("工具执行"),
-                "agent_message_chunk" => "回复内容",
-                "agent_thought_chunk" => "思考内容",
-                "user_message_chunk" => "输入回显",
+                "plan" => language.text("执行计划"),
+                "tool_call" | "tool_call_update" => update["title"].as_str().unwrap_or_else(|| language.text("工具执行")),
+                "agent_message_chunk" => language.text("回复内容"),
+                "agent_thought_chunk" => language.text("思考内容"),
+                "user_message_chunk" => language.text("输入回显"),
                 _ => update_kind,
             };
             let mut summary = format!("{executor} · {label}");
             if let Some(status) = update["status"].as_str() {
                 let status = match status {
-                    "pending" => "等待执行",
-                    "in_progress" => "执行中",
-                    "completed" => "已完成",
-                    "failed" => "失败",
+                    "pending" => language.text("等待执行"),
+                    "in_progress" => language.text("执行中"),
+                    "completed" => language.text("已完成"),
+                    "failed" => language.text("失败"),
+                    "cancelled" => language.text("已取消"),
                     status => status,
                 };
                 summary.push_str(&format!(" · {status}"));
@@ -308,9 +321,9 @@ fn acp_activity(kind: &str, mut body: Value) -> Value {
         }
         "execution.acp_request" | "execution.acp_notification" => {
             let method = match body["method"].as_str() {
-                Some("session/request_permission") => "请求权限",
+                Some("session/request_permission") => language.text("请求权限"),
                 Some(method) => method,
-                None => "收到更新",
+                None => language.text("收到更新"),
             };
             (format!("{executor} · {method}"), body["params"].clone())
         }
@@ -323,14 +336,14 @@ fn acp_activity(kind: &str, mut body: Value) -> Value {
                     }
                 }
             }
-            (format!("{executor} · 执行回执"), result)
+            (format!("{executor} · {}", language.text("执行回执")), result)
         }
         "execution.acp_error" => {
-            let message = body["error"]["message"].as_str().unwrap_or("返回错误");
+            let message = body["error"]["message"].as_str().unwrap_or_else(|| language.text("返回错误"));
             (format!("{executor} · {message}"), body["error"].clone())
         }
         "execution.acp_failed" => {
-            let error = body["error"].as_str().unwrap_or("执行未完成");
+            let error = body["error"].as_str().unwrap_or_else(|| language.text("执行未完成"));
             (format!("{executor} · {error}"), Value::Null)
         }
         _ => return body,

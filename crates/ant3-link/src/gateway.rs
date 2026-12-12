@@ -491,6 +491,9 @@ async fn forward(
         if worker_request {
             request = request.header(WORKER_ID_HEADER, client_id);
         }
+        for language in headers.get_all(header::ACCEPT_LANGUAGE) {
+            request = request.header(header::ACCEPT_LANGUAGE, language);
+        }
         if let Some(id) = headers.get("last-event-id") {
             request = request.header("last-event-id", id);
         }
@@ -510,6 +513,7 @@ async fn forward(
     };
     let status = response.status();
     let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let language = response.headers().get(header::CONTENT_LANGUAGE).cloned();
     let body = if path == "/api/chat/stream" {
         use futures_util::StreamExt as _;
         let revoke = async move {
@@ -534,6 +538,10 @@ async fn forward(
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     if let Some(content_type) = content_type {
         headers.insert(header::CONTENT_TYPE, content_type);
+    }
+    if let Some(language) = language {
+        headers.insert(header::CONTENT_LANGUAGE, language);
+        headers.insert(header::VARY, header::HeaderValue::from_static("Accept-Language"));
     }
     response
 }

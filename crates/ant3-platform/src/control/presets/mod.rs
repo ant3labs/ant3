@@ -240,7 +240,44 @@ pub fn instantiate(mut snapshot: Value, supplied: &Map<String, Value>) -> PResul
     Ok(snapshot)
 }
 
+fn builtin_definition(kind: AntKind) -> (&'static str, &'static str, &'static str) {
+    match kind {
+        AntKind::Queen => (
+            "蚁后（Queen）：蚁群的基础预设。",
+            "使用实例工作区的基础读写能力完成简单请求。",
+            "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result.",
+        ),
+        AntKind::Worker => (
+            "工蚁（Worker）：执行蚁群的常规任务。",
+            "按验收条件交付任务结果，并保留可供独立验收的证据。",
+            "Claim your assigned work, use the available tools within its scope, and deliver the result with evidence and any remaining limitations.",
+        ),
+        AntKind::Soldier => (
+            "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。",
+            "根据冻结证据核对交付、验收条件和涉及的操作边界。",
+            "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established.",
+        ),
+    }
+}
+
 impl Store {
+    pub fn preset_catalog(&self, language: crate::language::Language) -> PResult<Vec<Value>> {
+        let mut presets = self.list("presets")?;
+        for preset in &mut presets {
+            let Some(kind) = AntKind::ALL.into_iter().find(|kind| {
+                let (name, version) = kind.preset();
+                preset["name"] == name && preset["version"] == version
+            }) else { continue };
+            let (purpose, objective, _) = builtin_definition(kind);
+            for (field, original) in [("purpose", purpose), ("objective", objective)] {
+                if preset["definition"][field] == original {
+                    preset["definition"][field] = Value::from(language.text(original));
+                }
+            }
+        }
+        Ok(presets)
+    }
+
     pub fn seed_builtin_presets(&self, protocol: &Protocol) -> PResult<()> {
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
@@ -254,23 +291,7 @@ impl Store {
             if exists {
                 continue;
             }
-            let (purpose, objective, instructions) = match kind {
-                AntKind::Queen => (
-                    "蚁后（Queen）：蚁群的基础预设。",
-                    "使用实例工作区的基础读写能力完成简单请求。",
-                    "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result.",
-                ),
-                AntKind::Worker => (
-                    "工蚁（Worker）：执行蚁群的常规任务。",
-                    "按验收条件交付任务结果，并保留可供独立验收的证据。",
-                    "Claim your assigned work, use the available tools within its scope, and deliver the result with evidence and any remaining limitations.",
-                ),
-                AntKind::Soldier => (
-                    "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。",
-                    "根据冻结证据核对交付、验收条件和涉及的操作边界。",
-                    "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established.",
-                ),
-            };
+            let (purpose, objective, instructions) = builtin_definition(kind);
             self.publish(Preset {
                 name: name.into(),
                 version: version.into(),

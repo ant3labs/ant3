@@ -1,5 +1,6 @@
 use crate::{
     domain::*,
+    language::Language,
     store::{Store, event},
 };
 use ant3::session::Session;
@@ -219,6 +220,10 @@ impl Store {
     }
 
     pub fn task_execution_status(&self, task: &str) -> PResult<Value> {
+        self.task_execution_status_in(task, Language::default())
+    }
+
+    pub fn task_execution_status_in(&self, task: &str, language: Language) -> PResult<Value> {
         self.transaction(|tx| {
             let task = crate::board::task(tx, task)?;
             let root = task["root_id"].as_str().unwrap_or_default();
@@ -246,7 +251,7 @@ impl Store {
             )?;
             let rows = stmt.query_map([root], |r| r.get::<_,String>(0))?
                 .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;
-            let summary = execution_summary(&task, &rows);
+            let summary = execution_summary(&task, &rows, language);
             Ok(json!({"task_id":task["id"],"state":task["state"],"runs":rows,"questions":task["questions"],"can_continue":task["can_continue"],"summary":summary}))
         })
     }
@@ -260,7 +265,7 @@ fn latest_input(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<i64> {
     )
 }
 
-fn execution_summary(task: &Value, runs: &[Value]) -> String {
+fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String {
     let task_state = match (task["state"].as_str(), task["run_control"].as_str()) {
         (_, Some("pausing")) => "任务正在打断",
         (_, Some("paused")) => "任务已暂停",
@@ -275,35 +280,35 @@ fn execution_summary(task: &Value, runs: &[Value]) -> String {
         (Some("pending"), _) => "任务等待安排",
         _ => "任务正在推进",
     };
-    let mut lines = vec![task_state.to_owned()];
+    let mut lines = vec![language.text(task_state).to_owned()];
     for run in runs.iter().take(12) {
-        let title = run["task_title"].as_str().unwrap_or("执行步骤");
+        let title = run["task_title"].as_str().unwrap_or_else(|| language.text("执行步骤"));
         let step = &run["last_event"];
         let phase = match run["state"].as_str() {
-            Some("waiting") if run["operator_paused"] == 1 => "已暂停".to_owned(),
-            Some("waiting") if run["question"].is_object() => "等待用户回答".to_owned(),
-            Some("waiting") => "定时等待".to_owned(),
-            Some("queued") => "等待执行".to_owned(),
-            Some("completed") => "已完成".to_owned(),
-            Some("cancelled") => "已取消".to_owned(),
-            Some("failed") => "失败".to_owned(),
-            Some("interrupted") => "结果待核对".to_owned(),
+            Some("waiting") if run["operator_paused"] == 1 => language.text("已暂停").to_owned(),
+            Some("waiting") if run["question"].is_object() => language.text("等待用户回答").to_owned(),
+            Some("waiting") => language.text("定时等待").to_owned(),
+            Some("queued") => language.text("等待执行").to_owned(),
+            Some("completed") => language.text("已完成").to_owned(),
+            Some("cancelled") => language.text("已取消").to_owned(),
+            Some("failed") => language.text("失败").to_owned(),
+            Some("interrupted") => language.text("结果待核对").to_owned(),
             _ => match step["kind"].as_str() {
                 Some("execution.tool_started" | "execution.tool_progress") => {
-                    format!("正在执行 {}", step["tool"].as_str().unwrap_or("工具"))
+                    language.format("正在执行 {}", step["tool"].as_str().unwrap_or_else(|| language.text("工具")))
                 }
                 Some("execution.model_started" | "execution.model_progress") => {
-                    "等待模型响应".to_owned()
+                    language.text("等待模型响应").to_owned()
                 }
-                _ => "执行中".to_owned(),
+                _ => language.text("执行中").to_owned(),
             },
         };
         let receipts = run["receipt_count"].as_u64().unwrap_or(0);
-        let mut line = format!("{title} · {phase} · {receipts} 项工具回执");
+        let mut line = format!("{title} · {phase} · {}", language.format("{} 项工具回执", receipts));
         if let Some(at) = step["at"].as_i64() {
             // Use elapsed time rather than assuming the daemon timezone matches the client.
             let elapsed = now().saturating_sub(at).max(0) / 1000;
-            line.push_str(&format!(" · {elapsed} 秒前更新"));
+            line.push_str(&format!(" · {}", language.format("{} 秒前更新", elapsed)));
         }
         if let Some(reason) = run["question"]["prompt"]
             .as_str()
@@ -313,14 +318,11 @@ fn execution_summary(task: &Value, runs: &[Value]) -> String {
         }
         let failure = &run["last_failure"];
         if let Some(code) = failure["error"].as_str().or_else(|| run["error"].as_str()) {
-            line.push_str(&format!(" · 最近异常 {code}"));
+            line.push_str(&format!(" · {}", language.format("最近异常 {}", code)));
         } else if let Some(exit) = failure["exit_code"].as_i64() {
-            line.push_str(&format!(" · 最近命令退出码 {exit}"));
+            line.push_str(&format!(" · {}", language.format("最近命令退出码 {}", exit)));
         }
         lines.push(line);
     }
-    lines.join(
-        "
-",
-    )
+    lines.join("\n")
 }
