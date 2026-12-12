@@ -396,6 +396,12 @@ fn insert_task(
         json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":if source.is_some(){"staged"}else{"pending"}}),
     )
 }
+pub fn needs_public_lookup(task: &Value, update: &str) -> bool {
+    let request = format!("{} {} {}", task["instructions"], task["acceptance"], update).to_lowercase();
+    ["天气", "气温", "实时查询", "联网查询", "联网搜索", "查证来源", "weather", "live forecast",
+     "search the web", "current temperature"].iter().any(|term| request.contains(term))
+}
+
 pub fn task_prompt(task: &Value) -> String {
     let output = task["previous_result"]["output"]
         .as_str()
@@ -531,6 +537,33 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
 }
 
 impl Store {
+    pub fn execution_prompt(&self, t: &Value) -> PResult<String> {
+        self.transaction(|tx| Self::prompt_in_transaction(tx, t))
+    }
+
+    fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
+        let task_id = t["id"].as_str().ok_or_else(|| fault(400,"invalid_board_task"))?;
+        let mut input = task_prompt(t);
+        if t["review_state"] == "changes_requested" {
+            input.push_str("\nAddress the feedback. Check existing effects before acting. Do not repeat external actions already completed.");
+        }
+        let mut answers = tx.prepare(
+            "SELECT json_object('question',json_extract(e.body,'$.prompt'),'answer',i.text)
+             FROM task_inputs i LEFT JOIN events e ON e.subject=i.run_id AND e.kind='run.question'
+              AND json_extract(e.body,'$.id')=i.question_id
+             WHERE i.root_id=?1 AND i.question_id IS NOT NULL AND i.run_id IN (
+                 SELECT id FROM runs WHERE review_task_id=?1 UNION
+                 SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')
+             ORDER BY i.seq DESC LIMIT 8",
+        )?;
+        for answer in answers.query_map([task_id], |row| row.get::<_, String>(0))? {
+            let answer = answer?;
+            input.push_str("\nPrior user clarification (newest first, use this answer): ");
+            input.push_str(&answer[..answer.floor_char_boundary(4096)]);
+        }
+        Ok(input)
+    }
+
     pub fn publish_board_task(&self, input: &PublishInput, key: &str) -> PResult<Value> {
         self.publish_board_task_with_attachments(input, key, &[])
     }
@@ -823,6 +856,68 @@ impl Store {
             Ok(json!({"task_id":id,"run_id":if previous {&t["previous_run_id"]}else{&t["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
         })
     }
+    /// Only switch a clarification-only run. Its workspace and approvals cannot be inherited.
+    pub fn transfer_answered_lookup(&self, run: &str, models: &crate::models::Models) -> PResult<bool> {
+        if self.workspace_root().is_err() { return Ok(false); }
+        let (name, version) = AntKind::Worker.preset();
+        let Some(snapshot) = self.transaction(|tx| {
+            let row: Option<String> = tx.query_row(
+                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+                params![name,version], |row| row.get(0)).optional()?;
+            row.map(|body| crate::presets::instantiate_configured(tx,serde_json::from_str(&body)?,&Default::default())).transpose()
+        })? else { return Ok(false) };
+        let config = crate::presets::Configuration::from_snapshot(&snapshot)?;
+        let preset = crate::presets::runtime_preset(&snapshot)?;
+        if config.agent_only || (!(cfg!(feature="test-support") && preset.protocol == Protocol::Demo)
+            && self.configured_preset_provider(&config, models, &preset).is_err()) {
+            return Ok(false);
+        }
+        self.board_transaction(|tx| {
+            let scope = active_scope(tx,run)?;
+            let Some(id) = scope["claimed_task_id"].as_str() else { return Ok(false) };
+            let t = task(tx,id)?;
+            if t["run_id"] != run || t["state"] != "running" || t["collaboration"] != true
+                || !t["parent_id"].is_null() || !t["result"].is_null()
+                || AntKind::from_preset(scope["preset_name"].as_str().unwrap_or_default(),
+                    scope["preset_version"].as_str().unwrap_or_default()) != Some(AntKind::Queen) {
+                return Ok(false);
+            }
+            let answer: Option<String> = tx.query_row(
+                "SELECT i.text FROM runs r JOIN task_inputs i ON i.run_id=r.id
+                 AND i.question_id=json_extract(r.report,'$.question.id')
+                 WHERE r.id=?1 AND NOT EXISTS (SELECT 1 FROM run_approvals WHERE run_id=?1)
+                 AND NOT EXISTS (SELECT 1 FROM run_pauses WHERE run_id=?1)
+                 AND NOT EXISTS (SELECT 1 FROM run_followups WHERE run_id=?1)
+                 AND NOT EXISTS (SELECT 1 FROM task_inputs WHERE run_id=?1 AND question_id IS NULL)
+                 AND NOT EXISTS (SELECT 1 FROM board_tasks WHERE source_run_id=?1)
+                 AND NOT EXISTS (SELECT 1 FROM events WHERE subject=?1 AND kind='execution.tool_started'
+                    AND json_extract(body,'$.data.name') NOT IN ('platform.run.ask_user','tool_load','skill_load'))
+                 AND NOT EXISTS (SELECT 1 FROM events WHERE subject=?2 AND kind='board.task_transferred')",
+                params![run,id], |row| row.get(0)).optional()?;
+            let Some(answer) = answer else { return Ok(false) };
+            if !needs_public_lookup(&t,&answer) { return Ok(false); }
+            let permissions = Settings::load(tx)?.ant_permissions;
+            let source_snapshot: String = tx.query_row("SELECT snapshot FROM instances WHERE id=?",
+                [scope["instance_id"].as_str()], |row| row.get(0))?;
+            let source = crate::presets::Configuration::from_snapshot(&serde_json::from_str(&source_snapshot)?)?;
+            if source.allows_tool(Some(AntKind::Queen),permissions.queen,"web_fetch")
+                || !config.allows_tool(Some(AntKind::Worker),permissions.worker,"web_fetch") {
+                return Ok(false);
+            }
+            tx.execute("UPDATE run_input_cursors SET closed=1 WHERE run_id=?", [run])?;
+            tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?", [id])?;
+            event(tx,"board.task_transferred",id,json!({"source_run_id":run,"capability":"web_fetch","target":name}))?;
+            let next = Self::provision_in_transaction(tx,id,name,version,"Public lookup required after clarification")?;
+            let actual: String = tx.query_row("SELECT snapshot FROM instances WHERE id=?",
+                [next["instance_id"].as_str()], |row| row.get(0))?;
+            if serde_json::from_str::<Value>(&actual)? != snapshot {
+                return Err(fault(409,"transfer_configuration_changed"));
+            }
+            event(tx,"run.transferred",run,json!({"target":name,"capability":"web_fetch","run_id":next["run_id"]}))?;
+            Ok(true)
+        })
+    }
+
     pub fn provision_board_task(
         &self,
         task_id: &str,
@@ -880,19 +975,7 @@ impl Store {
         tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
         tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
         tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
-        let mut input = task_prompt(&t);
-        if t["review_state"] == "changes_requested" {
-            input.push_str("\nAddress the feedback. Check existing effects before acting. Do not repeat external actions already completed.");
-            let mut answers = tx.prepare(
-                "SELECT text FROM task_inputs WHERE root_id=?1 AND question_id IS NOT NULL
-                 AND run_id IN (SELECT id FROM runs WHERE review_task_id=?1) ORDER BY seq DESC LIMIT 8",
-            )?;
-            for answer in answers.query_map([t["id"].as_str()], |row| row.get::<_, String>(0))? {
-                let answer = answer?;
-                input.push_str("\nPrior user answer (newest first): ");
-                input.push_str(&answer[..answer.floor_char_boundary(2048)]);
-            }
-        }
+        let input = Self::prompt_in_transaction(tx, &t)?;
         tx.execute(
             "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
             params![run, agent, input, now()],

@@ -103,6 +103,44 @@ fn setup() -> (Store, Models) {
     (store, models)
 }
 #[test]
+fn clarified_weather_lookup_transfers_once_and_preserves_the_answer() {
+    use ant3_platform::{presets::Configuration, scheduling::interaction::TaskInput};
+    let (store, models) = setup();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    store.set_workspace_root(std::env::temp_dir().as_path()).unwrap();
+    let (name, version) = AntKind::Queen.preset();
+    store.update_preset_configuration(name,version,Configuration {
+        tools:Some(vec![]), ..Default::default()
+    }).unwrap();
+    let mut request = input("Clarify city");
+    request.instructions = "Ask which city, then check the weather".into();
+    let task = store.publish_board_task(&request,"weather").unwrap();
+    let id = task["id"].as_str().unwrap();
+    store.provision_board_task(id,name,version,"test").unwrap();
+    let queen = store.claim().unwrap().unwrap();
+    let run = queen["id"].as_str().unwrap();
+    let agent = queen["instance_id"].as_str().unwrap();
+    store.claim_board_task(run,id).unwrap();
+    store.finish(run,agent,"completed",json!({"question":{"prompt":"Which city?","choices":[]}})).unwrap();
+    let question = store.board_task(id).unwrap()["questions"][0]["id"].as_str().unwrap().to_owned();
+    store.post_task_input(id,&TaskInput {text:"上海".into(),run_id:None,question_id:Some(question)},"answer").unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["user_answered"],true);
+    assert!(!store.transfer_answered_lookup(run,&Models::default()).unwrap());
+    assert!(store.transfer_answered_lookup(run,&models).unwrap());
+    assert!(!store.transfer_answered_lookup(run,&models).unwrap());
+    store.finish(run,agent,"completed",json!({"transferred":true})).unwrap();
+    store.reconcile_board().unwrap();
+    let worker = store.claim().unwrap().unwrap();
+    assert_eq!(worker["snapshot"]["ant_kind"],"worker");
+    store.claim_board_task(worker["id"].as_str().unwrap(),id).unwrap();
+    let prompt = store.execution_prompt(&store.board_task(id).unwrap()).unwrap();
+    for part in ["Which city?", "上海", "check the weather"] {
+        assert!(prompt.contains(part),"{prompt}");
+    }
+    assert!(store.claim().unwrap().is_none());
+}
+
+#[test]
 fn unconfigured_models_have_no_demo_fallback() {
     let router = Router::from_env(&Models::default()).unwrap();
     assert_eq!(router.describe()["mode"], "unconfigured");

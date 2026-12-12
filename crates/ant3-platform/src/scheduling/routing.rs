@@ -236,6 +236,16 @@ impl Router {
         }
         let ordinary = catalog.iter().find(|entry| entry["ant_kind"] == "worker");
         let direct = task["collaboration"] == false;
+        if !direct && crate::board::needs_public_lookup(task, "")
+            && let Some(worker) = ordinary.filter(|entry| entry["capabilities"].as_array()
+                .is_some_and(|tools| tools.iter().any(|tool|tool["name"]=="web_fetch"))) {
+            return Ok(Selection {
+                preset_name: worker["preset_name"].as_str().unwrap().into(),
+                preset_version: worker["preset_version"].as_str().unwrap().into(),
+                reason: "The final answer requires public lookup after clarification".into(),
+                evidence: Value::Null,
+            });
+        }
         if direct {
             let entry = ordinary.ok_or_else(|| fault(409, "board_no_eligible_preset"))?;
             return Ok(Selection {

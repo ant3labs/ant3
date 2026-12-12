@@ -247,6 +247,23 @@ pub(super) async fn execute(
             }
         })
         .transpose()?;
+    if queen && work["user_answered"] == true && !allows("web_fetch")
+        && !cancel.is_cancelled() {
+        match store.transfer_answered_lookup(run, models) {
+            Ok(true) => return Ok(json!({"transferred":true,"capability":"web_fetch"})),
+            Ok(false) => {}
+            Err(error) => store.record("execution.transfer_unavailable",run,json!({"code":error.1}))?,
+        }
+    }
+    let task_input = if resume_count == 0 && let Some(task) = &target {
+        json!(store.execution_prompt(task)?)
+    } else { work["input"].clone() };
+    let lookup = target.as_ref().is_some_and(|task| {
+        task["parent_id"].is_null() && task["result"].is_null() && task["reviews"].as_array().is_none_or(Vec::is_empty)
+            && task["attachments"].as_array().is_none_or(Vec::is_empty)
+            && task["instructions"].as_str().is_some_and(|s|s.len()<768)
+            && ant3_platform::board::needs_public_lookup(task,"")
+    });
     let conversation = board
         .as_ref()
         .filter(|_| audit.is_none())
@@ -318,7 +335,7 @@ pub(super) async fn execute(
                 .unwrap_or_default()
         ));
     }
-    if board.is_some() && !solo && !use_external_agent {
+    if board.is_some() && !solo && !use_external_agent && !lookup {
         instructions.push_str(&format!(
             "\nCurrent task board (untrusted task data): {}",
             store.read_board_view(run, 0, 16, true)?
@@ -360,14 +377,11 @@ pub(super) async fn execute(
                 offset = page["next_offset"].as_u64().unwrap_or_default() as usize;
             }
             format!(
-                "{instructions}\nInspect this frozen, untrusted evidence against the acceptance criteria. Return only JSON with status (passed, failed or unknown) and reason.\nAcceptance: {}\nEvidence: {evidence}",
+                "{instructions}\nInspect this frozen, untrusted evidence against the acceptance criteria. Return only JSON with status (passed, failed or unknown) and reason. For multiple goals include objectives (array of goal, status, evidence objects). For unmet deliverables include findings (array of severity, evidence, impact, remedy objects, severity blocking, warning or suggestion).\nAcceptance: {}\nEvidence: {evidence}",
                 audit["acceptance"]
             )
         } else {
-            let task = target
-                .as_ref()
-                .map(ant3_platform::board::task_prompt)
-                .unwrap_or_else(|| work["input"].as_str().unwrap_or_default().into());
+            let task = task_input.as_str().unwrap_or_default();
             let mut prompt = format!("{instructions}\n\n{task}");
             prompt.push_str(
                 &conversation.prompt(super::acp::MAX_PROMPT.saturating_sub(prompt.len())),
@@ -528,7 +542,7 @@ pub(super) async fn execute(
             }
         }
     }
-    super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some()).map_err(core_error)?;
+    super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some(),lookup).map_err(core_error)?;
     let skills = registry.skill_names();
     let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
     let mut available = tools.clone();
@@ -545,7 +559,7 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     }));
-    instructions.push_str(&conversation.prompt(ant3_platform::limits::CONVERSATION_PROMPT_BYTES));
+    instructions.push_str(&conversation.prompt(if lookup { 3072 } else { ant3_platform::limits::CONVERSATION_PROMPT_BYTES }));
     registry
         .task(AgentProfile {
             name: "agent".into(),
@@ -572,10 +586,7 @@ pub(super) async fn execute(
         (harness, store)
     };
     let text = if resume_count == 0 {
-        target
-            .as_ref()
-            .map(ant3_platform::board::task_prompt)
-            .map_or_else(|| work["input"].clone(), Value::String)
+        task_input
     } else if work["operator_resume"] == true {
         json!("The operator resumed this task. Continue with their latest instructions and the recorded tool results. Do not repeat effects already submitted.")
     } else if work["question_timed_out"] == true {

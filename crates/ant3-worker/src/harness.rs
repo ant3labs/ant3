@@ -10,6 +10,7 @@ pub(super) fn register(
     kind: Option<AntKind>,
     collaboration: bool,
     audit: bool,
+    lookup: bool,
 ) -> Result<()> {
     let bundle = FileBundle::embedded(&[
         ("manifest.json", MANIFEST),
@@ -37,6 +38,9 @@ pub(super) fn register(
             .tool_names()
             .into_iter()
             .filter(|name| {
+                if lookup {
+                    return matches!(name.as_str(), "web_fetch" | "web_search" | "platform.board.progress");
+                }
                 !matches!(
                     name.as_str(),
                     "platform.workspace.read"

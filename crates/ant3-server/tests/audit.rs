@@ -256,6 +256,25 @@ fn tasks_without_policy_keep_the_human_only_flow() {
 }
 
 #[test]
+fn interaction_can_pass_while_the_deliverable_fails() {
+    let (s,t) = fixture(Some(policy()));
+    let r = work(&s,&t);
+    s.claim_board_task(id(&r),id(&t)).unwrap();
+    finish(&s,&r,"Question answered, weather not retrieved.");
+    let reviewer = dispatch_audit(&s);
+    read_all(&s,id(&reviewer));
+    let mut verdict = json!({"status":"passed","reason":"missing weather","objectives":[
+        {"goal":"interaction","status":"passed","evidence":"answer received"},
+        {"goal":"weather","status":"failed","evidence":"no observation"}
+    ]});
+    assert_eq!(s.submit_board_audit(id(&reviewer),&verdict).unwrap_err().1,"invalid_audit_verdict");
+    verdict["status"] = json!("failed");
+    s.submit_board_audit(id(&reviewer),&verdict).unwrap();
+    finish(&s,&reviewer,"Missing weather.");
+    assert_eq!(s.board_task(id(&t)).unwrap()["audits"][0]["verdict"]["objectives"],verdict["objectives"]);
+}
+
+#[test]
 fn default_soldier_reworks_only_blockers_and_only_once() {
     for severity in ["warning", "blocking"] {
         let (s, t) = fixture(None);
