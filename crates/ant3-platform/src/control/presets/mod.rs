@@ -254,9 +254,9 @@ fn builtin_definition(kind: AntKind) -> (&'static str, &'static str, &'static st
             "Claim your assigned work, use the available tools within its scope, and deliver the result with evidence and any remaining limitations.",
         ),
         AntKind::Soldier => (
-            "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。",
-            "根据冻结证据核对交付、验收条件和涉及的操作边界。",
-            "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established.",
+            "兵蚁（Soldier）：执行通用任务，审查安全与权限边界。",
+            "按要求交付并核实结果。独立验收时依据冻结证据判断是否达标。",
+            "Complete the assigned task using permitted tools and verify the result. Check scope, authorization, unsafe side effects and sensitive data exposure. For review requests, inspect the evidence and report concrete findings without changing the subject unless asked. Only a separate, assigned board audit may issue an independent verdict, based solely on frozen evidence. Report unknown for checks that cannot be established.",
         ),
     }
 }
@@ -264,6 +264,20 @@ fn builtin_definition(kind: AntKind) -> (&'static str, &'static str, &'static st
 // Upgrade unchanged bundled text before applying user overrides. Keep published
 // definitions and snapshots of already running instances immutable.
 fn refresh_default_role(definition: &mut Value) {
+    let (name, version) = AntKind::Soldier.preset();
+    if definition["name"] == name && definition["version"] == version {
+        let (purpose, objective, instructions) = builtin_definition(AntKind::Soldier);
+        if definition["purpose"] == "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。" {
+            definition["purpose"] = json!(purpose);
+        }
+        if definition["objective"] == "根据冻结证据核对交付、验收条件和涉及的操作边界。" {
+            definition["objective"] = json!(objective);
+        }
+        if definition["instructions"] == "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established." {
+            definition["instructions"] = json!(instructions);
+        }
+        return;
+    }
     let (name, version) = AntKind::Queen.preset();
     if definition["name"] != name || definition["version"] != version { return; }
     let (_, objective, instructions) = builtin_definition(AntKind::Queen);

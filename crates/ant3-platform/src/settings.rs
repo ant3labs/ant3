@@ -122,6 +122,11 @@ impl TraceSettings {
 }
 
 impl Settings {
+    pub(crate) fn default_work_kind(&self) -> PResult<AntKind> {
+        AntKind::ALL.into_iter().find(|kind| kind.preset().0 == self.default_work_ant)
+            .ok_or_else(|| fault(400, "invalid_default_work_ant"))
+    }
+
     pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
         let mut settings = Self::default();
         let mut stmt = tx.prepare("SELECT key,value FROM settings")?;
@@ -171,11 +176,7 @@ impl Settings {
         serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))
     }
     pub fn validate(&self) -> PResult<()> {
-        if self.default_work_ant != AntKind::Worker.preset().0
-            && self.default_work_ant != AntKind::Queen.preset().0
-        {
-            return Err(fault(400, "invalid_default_work_ant"));
-        }
+        self.default_work_kind()?;
         if self.acp_default_models.iter().any(|(executor, model)| {
             !valid_name(executor)
                 || model.trim().is_empty()

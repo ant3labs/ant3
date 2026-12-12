@@ -86,7 +86,7 @@ impl AntKind {
     }
 
     pub fn takes_ordinary_work(name: &str, version: &str) -> bool {
-        !matches!(Self::from_preset(name, version), Some(Self::Queen | Self::Soldier))
+        Self::from_preset(name, version) != Some(Self::Queen)
             && (name, version) != Self::LEGACY_DEFAULT
     }
 

@@ -199,7 +199,11 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
             .iter()
             .all(|tool| AntKind::queen_tool(tool["name"].as_str().unwrap()))
     );
-    assert!(!catalog.iter().any(|p| p["ant_kind"] == "soldier"));
+    let soldier = catalog.iter().find(|p| p["ant_kind"] == "soldier").unwrap();
+    let worker = catalog.iter().find(|p| p["ant_kind"] == "worker").unwrap();
+    assert_eq!(soldier["capabilities"], worker["capabilities"]);
+    assert!(soldier["capabilities"].as_array().unwrap().iter().all(|tool|
+        !tool["name"].as_str().unwrap().starts_with("platform.board.audit.")));
 
     let models = Models::default();
     let router = Router::from_env(&models).unwrap();
@@ -274,11 +278,20 @@ async fn configured_work_ant_starts_once_without_a_classifier() {
     let calls = Arc::new(AtomicUsize::new(0));
     let router = Router::with_model(Arc::new(Classifier { calls: calls.clone(), invalid: true }));
     assert_eq!(store.settings().unwrap()["default_work_ant"], "worker-ant");
-    for invalid in ["soldier-ant", "default-ant", "unknown"] {
+    for invalid in ["default-ant", "unknown"] {
         assert!(store.update_settings(json!({"default_work_ant":invalid})).is_err());
     }
-    for (index, (ant, enabled)) in [("worker-ant", true), ("queen-ant", true), ("worker-ant", false)].into_iter().enumerate() {
+    for (index, (ant, enabled)) in [
+        ("worker-ant", true), ("queen-ant", true), ("worker-ant", false),
+        ("soldier-ant", true), ("soldier-ant", false),
+    ].into_iter().enumerate() {
         store.update_settings(json!({"default_work_ant":ant, "collaboration":enabled})).unwrap();
+        if ant == "soldier-ant" {
+            store.transaction(|tx| {
+                tx.execute("UPDATE presets SET retired=1 WHERE name='worker-ant'", [])?;
+                Ok(())
+            }).unwrap();
+        }
         let task = store.publish_board_task(&input("start immediately"), &format!("direct-{index}")).unwrap();
         router.dispatch_roots(&store, &models).unwrap();
         router.route_pending(&store, &models, CancellationToken::new()).await.unwrap();
@@ -297,8 +310,7 @@ fn workspace_commands_respect_role_permissions_and_preset_selection() {
     let all = Configuration::default();
     let files = Configuration { tools:Some(vec!["read".into(),"edit".into()]), ..Default::default() };
     for name in ["bash","exec_command","write_stdin"] {
-        assert!(!all.allows_tool(Some(AntKind::Soldier), Default::default(), name));
-        for kind in [Some(AntKind::Queen),Some(AntKind::Worker)] {
+        for kind in AntKind::ALL.map(Some) {
             assert!(all.allows_tool(kind,Default::default(),name));
             assert!(!files.allows_tool(kind,Default::default(),name));
             assert!(!all.allows_tool(kind,ExecutionPermissions { shell:false, ..Default::default() },name));

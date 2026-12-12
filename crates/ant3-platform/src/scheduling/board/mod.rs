@@ -955,9 +955,6 @@ impl Store {
         {
             return Err(fault(400, "invalid_board_route"));
         }
-        if AntKind::from_preset(name, version) == Some(AntKind::Soldier) {
-            return Err(fault(403, "soldier_requires_audit_context"));
-        }
         let t = task(tx, task_id)?;
         if t["state"] != "pending" || t["route_state"] != "unassigned" {
             return Err(fault(409, "board_task_not_routable"));

@@ -1000,26 +1000,26 @@
     "ru": "Сдаёт результат по критериям приёмки и сохраняет материалы для независимой проверки.",
     "sv": "Levererar resultat enligt godkännandekriterierna och sparar underlag för oberoende granskning."
   },
-  "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。": {
-    "en": "Soldier: independently reviews results, safety, and permissions.",
-    "es": "Soldado: revisa de forma independiente los resultados, la seguridad y los permisos.",
-    "pt-BR": "Soldado: verifica de forma independente os resultados, a segurança e as permissões.",
-    "fr": "Soldate : vérifie en toute indépendance les résultats, la sécurité et les autorisations.",
-    "de": "Soldatin: prüft unabhängig Ergebnisse, Sicherheit und Berechtigungen.",
-    "ja": "兵隊アリ：成果を独立して検証し、安全性と権限の範囲を確認します。",
-    "ko": "병정개미: 결과를 독립적으로 검토하고 안전 및 권한 범위를 확인합니다.",
-    "ru": "Солдат: независимо проверяет результаты, безопасность и права доступа.",
-    "sv": "Soldat: granskar självständigt resultat, säkerhet och behörigheter."
+  "兵蚁（Soldier）：执行通用任务，审查安全与权限边界。": {
+    "en": "Soldier: handles general tasks and reviews safety and permission boundaries.",
+    "es": "Soldado: realiza tareas generales y revisa la seguridad y los límites de los permisos.",
+    "pt-BR": "Soldado: executa tarefas gerais e revisa a segurança e os limites das permissões.",
+    "fr": "Soldate : exécute les tâches courantes et vérifie la sécurité et les limites des autorisations.",
+    "de": "Soldatin: erledigt allgemeine Aufgaben und prüft Sicherheit und Berechtigungsgrenzen.",
+    "ja": "兵隊アリ：一般的なタスクを実行し、安全性と権限の範囲を確認します。",
+    "ko": "병정개미: 일반 작업을 수행하고 안전 및 권한 범위를 검토합니다.",
+    "ru": "Солдат: выполняет общие задачи, проверяет безопасность и границы полномочий.",
+    "sv": "Soldat: utför allmänna uppgifter och granskar säkerhet och behörighetsgränser."
   },
-  "根据冻结证据核对交付、验收条件和涉及的操作边界。": {
-    "en": "Checks deliverables, acceptance criteria, and the scope of actions against a fixed evidence snapshot.",
-    "es": "Contrasta los entregables, los criterios de aceptación y el alcance de las acciones con las pruebas archivadas.",
-    "pt-BR": "Confere as entregas, os critérios de aceitação e o escopo das ações com base nas evidências registradas.",
-    "fr": "Vérifie les livrables, les critères d’acceptation et le périmètre des actions à partir des preuves archivées.",
-    "de": "Prüft anhand gesicherter Nachweise die Ergebnisse, Abnahmekriterien und den Umfang der Aktionen.",
-    "ja": "保存済みの証拠に基づき、成果物、受け入れ条件、操作範囲を照合します。",
-    "ko": "보존된 근거를 바탕으로 결과물, 승인 기준, 작업 범위를 확인합니다.",
-    "ru": "Сверяет результаты, критерии приёмки и границы действий с зафиксированными данными.",
-    "sv": "Kontrollerar leveranser, godkännandekriterier och åtgärdernas omfattning mot sparat underlag."
+  "按要求交付并核实结果。独立验收时依据冻结证据判断是否达标。": {
+    "en": "Deliver and verify the requested result. For independent audits, assess compliance against the frozen evidence.",
+    "es": "Entrega y verifica el resultado solicitado. En auditorías independientes, evalúa el cumplimiento a partir de las pruebas archivadas.",
+    "pt-BR": "Entrega e verifica o resultado solicitado. Em auditorias independentes, avalia o cumprimento dos critérios com base nas evidências registradas.",
+    "fr": "Livre et vérifie le résultat demandé. Lors d’un audit indépendant, évalue la conformité à partir des preuves figées.",
+    "de": "Liefert und prüft das angeforderte Ergebnis. Bei einer unabhängigen Prüfung gelten die gesicherten Nachweise als Grundlage.",
+    "ja": "依頼された成果を提出し、検証します。独立した審査では保存済みの証拠に基づいて基準を満たすか判断します。",
+    "ko": "요청된 결과를 제공하고 검증합니다. 독립 검토에서는 보존된 근거를 바탕으로 기준 충족 여부를 판단합니다.",
+    "ru": "Предоставляет и проверяет запрошенный результат. При независимой проверке оценивает соответствие критериям по зафиксированным данным.",
+    "sv": "Levererar och verifierar det begärda resultatet. Vid oberoende granskning bedöms kraven utifrån sparat underlag."
   }
 }

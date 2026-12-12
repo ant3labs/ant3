@@ -227,9 +227,6 @@ pub(super) async fn execute(
         ant3_platform::presets::bindings(snapshot)
     };
     let audit = store.board_audit_job(run)?;
-    if kind == Some(AntKind::Soldier) && audit.is_none() {
-        return Err(fault(403, "soldier_requires_audit_context"));
-    }
     let board = store.board_run(run)?;
     // Bind ownership before preparing the prompt. A parked run already owns
     // its task, which can differ from the initial target on older runs.
@@ -452,7 +449,8 @@ pub(super) async fn execute(
         let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
             let name = inner.spec().name;
             let web = matches!(name.as_str(), "web_fetch" | "web_search");
-            let legacy_command = queen && permissions.mode.is_none()
+            let legacy_command = matches!(kind, Some(AntKind::Queen | AntKind::Soldier))
+                && permissions.mode.is_none()
                 && matches!(name.as_str(), "bash" | "exec_command" | "write_stdin");
             let mode = if legacy_command || (web && (permissions.mode.is_none() || !permissions.allows_external())) {
                 Some(permissions::ApprovalMode::Ask)
@@ -648,6 +646,35 @@ async fn retry_checkpoint<T, F: std::future::Future<Output = Result<T>>>(
         }
     }
     write().await
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_authority() {
+    use ant3_platform::board::PublishInput;
+    let store = Store::memory().unwrap();
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    store.set_workspace_root(&std::env::temp_dir()).unwrap();
+    let task = store.publish_board_task(&PublishInput {
+        title: "inspect".into(), instructions: "Inspect the result".into(),
+        acceptance: "Report findings".into(), verification: None, energy_budget: None,
+    }, "inspect").unwrap();
+    let id = task["id"].as_str().unwrap();
+    let (name, version) = AntKind::Soldier.preset();
+    store.provision_board_task(id, name, version, "test").unwrap();
+    let work = store.claim().unwrap().unwrap();
+    execute(&store, &Models::default(), &work, CancellationToken::new(), &AcpExecutors::default())
+        .await.unwrap();
+    let profile = &store.board_task(id).unwrap()["execution_profile"];
+    let tools = profile["tools"].as_array().unwrap();
+    for name in ["read", "write", "edit", "bash", "exec_command", "write_stdin",
+        "grep", "find", "web_fetch", "web_search", "platform.run.ask_user"] {
+        assert!(tools.iter().any(|tool| tool == name), "{name}");
+    }
+    assert!(!tools.iter().any(|tool| tool.as_str().unwrap().starts_with("platform.board.audit.")));
+    for name in ["verification", "collaboration", "review"] {
+        assert!(profile["skills"].as_array().unwrap().iter().any(|skill| skill == name), "{name}");
+    }
 }
 
 #[tokio::test]

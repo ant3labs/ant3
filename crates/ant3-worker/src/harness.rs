@@ -21,7 +21,7 @@ pub(super) fn register(
     ])?;
     for skill in bundle.skills()? {
         let name = skill.info().name;
-        if audit != (name == "review")
+        if (audit && name != "review")
             || (!collaboration && name == "collaboration")
             || (!audit && !Configuration::skill_options(kind).contains(&name.as_str()))
             || configuration

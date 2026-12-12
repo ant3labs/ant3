@@ -310,12 +310,15 @@ fn default_soldier_verdict_preserves_operator_review() {
     let (s, t) = fixture(None);
     s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
     let (name, version) = AntKind::Soldier.preset();
-    assert_eq!(
-        s.provision_board_task(id(&t), name, version, "ordinary work").unwrap_err().1,
-        "soldier_requires_audit_context"
-    );
-    let work = work(&s, &t);
+    s.provision_board_task(id(&t), name, version, "ordinary work").unwrap();
+    let work = s.claim().unwrap().unwrap();
+    assert_eq!(work["snapshot"]["ant_kind"], "soldier");
     s.claim_board_task(id(&work), id(&t)).unwrap();
+    assert!(s.board_audit_job(id(&work)).unwrap().is_none());
+    assert_eq!(
+        s.submit_board_audit(id(&work), &json!({"status":"passed","reason":"self review"})).unwrap_err().1,
+        "audit_run_not_authorized"
+    );
     s.finish(
         id(&work),
         work["instance_id"].as_str().unwrap(),

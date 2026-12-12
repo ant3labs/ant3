@@ -50,14 +50,13 @@ impl Configuration {
     pub fn skill_options(kind: Option<AntKind>) -> &'static [&'static str] {
         match kind {
             Some(AntKind::Queen) => &["verification"],
-            Some(AntKind::Soldier) => &["review"],
+            Some(AntKind::Soldier) => &["verification", "collaboration", "review"],
             _ => &["verification", "collaboration"],
         }
     }
 
     pub fn allows_tool(&self, kind: Option<AntKind>, permissions: ExecutionPermissions, name: &str) -> bool {
-        if kind == Some(AntKind::Soldier)
-            || (kind == Some(AntKind::Queen) && !AntKind::queen_tool(name))
+        if (kind == Some(AntKind::Queen) && !AntKind::queen_tool(name))
             || !permissions.allows(name)
         {
             return false;
