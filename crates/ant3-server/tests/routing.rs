@@ -190,6 +190,9 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
     let catalog = router.catalog(&store, &models).unwrap();
     let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
     let tools = queen["capabilities"].as_array().unwrap();
+    for required in ["bash","exec_command","write_stdin","find","grep","apply_patch","web_fetch","web_search"] {
+        assert!(tools.iter().any(|tool| tool["name"] == required), "{required}");
+    }
     assert!(tools.iter().any(|tool| tool["name"] == "platform.workspace.publish"));
     assert!(
         tools
@@ -285,6 +288,56 @@ async fn configured_work_ant_starts_once_without_a_classifier() {
         assert_eq!(store.list("instances").unwrap().len(), index + 1);
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn workspace_commands_respect_role_permissions_and_preset_selection() {
+    use ant3_platform::presets::Configuration;
+    use ant3_platform::domain::permissions::{ApprovalMode, ExecutionPermissions};
+    let all = Configuration::default();
+    let files = Configuration { tools:Some(vec!["read".into(),"edit".into()]), ..Default::default() };
+    for name in ["bash","exec_command","write_stdin"] {
+        assert!(!all.allows_tool(Some(AntKind::Soldier), Default::default(), name));
+        for kind in [Some(AntKind::Queen),Some(AntKind::Worker)] {
+            assert!(all.allows_tool(kind,Default::default(),name));
+            assert!(!files.allows_tool(kind,Default::default(),name));
+            assert!(!all.allows_tool(kind,ExecutionPermissions { shell:false, ..Default::default() },name));
+            assert!(!all.allows_tool(kind,ExecutionPermissions { workspace_write:false, ..Default::default() },name));
+        }
+        for mode in [ApprovalMode::Ask,ApprovalMode::AcceptEdits,ApprovalMode::Auto,ApprovalMode::FullAccess] {
+            assert_eq!(mode.asks_for(name),mode != ApprovalMode::FullAccess);
+        }
+    }
+    assert!(!AntKind::queen_tool("platform.board.split"));
+}
+
+#[test]
+fn old_queen_gets_new_guidance_without_overwriting_custom_instructions() {
+    let (store, _) = setup();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    let (name, version) = AntKind::Queen.preset();
+    store.transaction(|tx| {
+        tx.execute("UPDATE presets SET body=json_set(body,'$.instructions',?1,'$.objective',?2) WHERE name=?3",
+            ["Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result.",
+             "使用实例工作区的基础读写能力完成简单请求。",name])?;
+        Ok(())
+    }).unwrap();
+    for custom in [false,true] {
+        if custom {
+            store.update_preset_configuration(name,version,ant3_platform::presets::Configuration {
+                instructions:Some("Use only project documents".into()), ..Default::default()
+            }).unwrap();
+        }
+        let task = store.publish_board_task(&input("check"), if custom {"custom"} else {"original"}).unwrap();
+        store.provision_board_task(task["id"].as_str().unwrap(),name,version,"test").unwrap();
+        let run = store.claim().unwrap().unwrap();
+        let instructions = run["snapshot"]["instructions"].as_str().unwrap();
+        if custom {
+            assert_eq!(instructions,"Use only project documents");
+        } else {
+            assert!(instructions.contains("Choose the permitted tools"));
+        }
+    }
 }
 
 #[test]

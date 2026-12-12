@@ -450,8 +450,11 @@ pub(super) async fn execute(
         }
     } else {
         let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
-            let web = matches!(inner.spec().name.as_str(), "web_fetch" | "web_search");
-            let mode = if web && (permissions.mode.is_none() || !permissions.allows_external()) {
+            let name = inner.spec().name;
+            let web = matches!(name.as_str(), "web_fetch" | "web_search");
+            let legacy_command = queen && permissions.mode.is_none()
+                && matches!(name.as_str(), "bash" | "exec_command" | "write_stdin");
+            let mode = if legacy_command || (web && (permissions.mode.is_none() || !permissions.allows_external())) {
                 Some(permissions::ApprovalMode::Ask)
             } else {
                 permissions.mode
@@ -509,7 +512,7 @@ pub(super) async fn execute(
                         workspace: super::workspaces::workspace_path(&root, agent),
                         shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
                     }),
-                    queen,
+                    queen && matches!(name, "read" | "write" | "edit"),
                 );
                 tools.push(tool.spec().name);
                 registry.tool(tool).map_err(core_error)?;
@@ -543,6 +546,9 @@ pub(super) async fn execute(
         }
     }
     super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some(),lookup).map_err(core_error)?;
+    if tools.iter().any(|name| name == "bash") {
+        instructions.push_str("\nChoose a permitted method based on the data. When read fails or skips relevant entries, inspect available commands and use bash, unzip or a short Python script as needed before asking the user to convert files. For archives, list entries first, check paths and sizes, and read selected entries or extract bounded copies into a fresh directory under \"$ANT3_WORKSPACE\". Inspect images with read. Never run embedded scripts, overwrite originals, bypass a denial or evade archive safety limits.");
+    }
     let skills = registry.skill_names();
     let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
     let mut available = tools.clone();

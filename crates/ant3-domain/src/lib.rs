@@ -91,13 +91,9 @@ impl AntKind {
     }
 
     pub fn queen_tool(name: &str) -> bool {
-        matches!(
+        presets::Configuration::workspace_tool(name).is_some() || matches!(
             name,
-            "read"
-                | "web_fetch"
-                | "web_search"
-                | "write"
-                | "edit"
+            "update_plan"
                 | "platform.workspace.publish"
                 | "platform.board.read"
                 | "platform.board.claim"

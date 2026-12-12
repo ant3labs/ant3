@@ -956,6 +956,17 @@
     "ru": "Матка: базовый профиль колонии.",
     "sv": "Drottning: kolonins grundprofil."
   },
+  "自主选择获准的工具完成请求，核实结果并说明限制。": {
+    "en": "Choose permitted tools to complete the request, verify the result and explain limitations.",
+    "es": "Elige herramientas autorizadas, completa la solicitud, verifica el resultado y explica las limitaciones.",
+    "pt-BR": "Escolha as ferramentas autorizadas para atender ao pedido, verifique o resultado e explique as limitações.",
+    "fr": "Choisissez les outils autorisés pour traiter la demande, vérifiez le résultat et précisez les limites.",
+    "de": "Wähle zugelassene Werkzeuge für die Aufgabe, prüfe das Ergebnis und erläutere Einschränkungen.",
+    "ja": "許可されたツールを自ら選んで依頼を完了し、結果を確認して制約を説明します。",
+    "ko": "허용된 도구를 직접 선택해 요청을 처리하고 결과를 검증한 뒤 제한 사항을 설명합니다.",
+    "ru": "Самостоятельно выбирает разрешённые инструменты, выполняет запрос, проверяет результат и поясняет ограничения.",
+    "sv": "Välj tillåtna verktyg för uppgiften, kontrollera resultatet och förklara begränsningarna."
+  },
   "使用实例工作区的基础读写能力完成简单请求。": {
     "en": "Handles simple requests by reading and writing files in its workspace.",
     "es": "Resuelve solicitudes sencillas leyendo y escribiendo archivos en su espacio de trabajo.",

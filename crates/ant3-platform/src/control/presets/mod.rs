@@ -244,8 +244,8 @@ fn builtin_definition(kind: AntKind) -> (&'static str, &'static str, &'static st
     match kind {
         AntKind::Queen => (
             "蚁后（Queen）：蚁群的基础预设。",
-            "使用实例工作区的基础读写能力完成简单请求。",
-            "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result.",
+            "自主选择获准的工具完成请求，核实结果并说明限制。",
+            "Choose the permitted tools needed to deliver the request. Work within the assigned scope, adapt when a method fails, and verify the result.",
         ),
         AntKind::Worker => (
             "工蚁（Worker）：执行蚁群的常规任务。",
@@ -260,10 +260,25 @@ fn builtin_definition(kind: AntKind) -> (&'static str, &'static str, &'static st
     }
 }
 
+// Upgrade unchanged bundled text before applying user overrides. Keep published
+// definitions and snapshots of already running instances immutable.
+fn refresh_default_role(definition: &mut Value) {
+    let (name, version) = AntKind::Queen.preset();
+    if definition["name"] != name || definition["version"] != version { return; }
+    let (_, objective, instructions) = builtin_definition(AntKind::Queen);
+    if definition["objective"] == "使用实例工作区的基础读写能力完成简单请求。" {
+        definition["objective"] = json!(objective);
+    }
+    if definition["instructions"] == "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result." {
+        definition["instructions"] = json!(instructions);
+    }
+}
+
 impl Store {
     pub fn preset_catalog(&self, language: crate::language::Language) -> PResult<Vec<Value>> {
         let mut presets = self.list("presets")?;
         for preset in &mut presets {
+            refresh_default_role(&mut preset["definition"]);
             let Some(kind) = AntKind::ALL.into_iter().find(|kind| {
                 let (name, version) = kind.preset();
                 preset["name"] == name && preset["version"] == version

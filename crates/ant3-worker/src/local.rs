@@ -165,6 +165,35 @@ impl Tool for LocalTool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn read_reports_skipped_entries_and_bash_can_extract_one() {
+        use std::io::{Cursor, Write};
+        let workspace = std::env::temp_dir().join(format!("ant3-zip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&workspace).unwrap();
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        archive.start_file("image.png", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"\x89PNG\r\n\x1a\n\0").unwrap();
+        let original = archive.finish().unwrap().into_inner();
+        let path = workspace.join("chat.zip");
+        std::fs::write(&path, &original).unwrap();
+        let tool = |name| LocalTool { name, workspace:workspace.clone(), shell_cwd:None };
+        let ctx = Context {
+            run_id:"zip".into(), source:"test".into(), event_id:"test".into(),
+            task:"test".into(), original_text:String::new(), metadata:Value::Null,
+        };
+        let cancel = CancellationToken::new();
+        let first = tool("read").execute(&ctx, json!({"path":"chat.zip"}),cancel.clone()).await.unwrap();
+        assert_eq!(first.content["incomplete"],true);
+        assert_eq!(first.content["skipped_binary_entries"],1);
+        let command = tool("bash").execute(&ctx,
+            json!({"command":"unzip -p chat.zip image.png > preview.png"}),cancel.clone()).await.unwrap();
+        assert_eq!(command.content["exit_code"],0);
+        let image = tool("read").execute(&ctx,json!({"path":"preview.png"}),cancel).await.unwrap();
+        assert_eq!(image.content["image_type"],"image/png");
+        assert_eq!(std::fs::read(path).unwrap(),original);
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
     #[test]
     fn supplements_daemon_path_without_changing_absolute_path_priority() {
         let directories = tool_directories(

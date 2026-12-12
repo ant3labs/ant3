@@ -231,8 +231,12 @@ pub(crate) fn run(
             }
             let bytes = super::read_publication(&path).map_err(|error| Error::new(error.1))?;
             let extracted = super::documents::extract(&path, &bytes, &cancel)?;
-            let mut content = page(&extracted, &args)?;
+            let mut content = page(&extracted.text, &args)?;
             content["extracted_text"] = json!(true);
+            if extracted.skipped_binary > 0 {
+                content["skipped_binary_entries"] = json!(extracted.skipped_binary);
+                content["incomplete"] = json!(true);
+            }
             return Ok(ToolOutput { content, changed: false });
         }
         let content = match read() {

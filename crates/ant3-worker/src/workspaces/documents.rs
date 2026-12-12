@@ -57,7 +57,13 @@ fn xml_text(bytes: &[u8], output: &mut String) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> Result<String> {
+#[derive(Debug)]
+pub(super) struct Extraction {
+    pub text: String,
+    pub skipped_binary: usize,
+}
+
+pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> Result<Extraction> {
     let format = extension(path);
     if format == "pdf" {
         let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(data))
@@ -73,7 +79,7 @@ pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> R
         if text.len() > MAX_EXPANDED {
             return Err(Error::new("document_too_large"));
         }
-        return Ok(text);
+        return Ok(Extraction { text, skipped_binary: 0 });
     }
     let mut archive =
         zip::ZipArchive::new(Cursor::new(data)).map_err(|_| Error::new("invalid_archive"))?;
@@ -82,6 +88,7 @@ pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> R
     }
     let mut remaining = MAX_EXPANDED;
     let mut output = String::new();
+    let mut skipped_binary = 0;
     for index in 0..archive.len() {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
@@ -122,7 +129,10 @@ pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> R
         if format == "zip" {
             match std::str::from_utf8(&bytes) {
                 Ok(text) if !text.contains('\0') => output.push_str(text),
-                _ => output.push_str("[binary entry; content not read]"),
+                _ => {
+                    skipped_binary += 1;
+                    output.push_str("[binary entry; content not read]");
+                }
             }
         } else {
             xml_text(&bytes, &mut output)?;
@@ -134,7 +144,7 @@ pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> R
     if output.is_empty() {
         return Err(Error::new("document_text_unavailable"));
     }
-    Ok(output)
+    Ok(Extraction { text: output, skipped_binary })
 }
 
 #[cfg(test)]
@@ -142,7 +152,7 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    fn read_entry(name: &str, body: &str, path: &str) -> Result<String> {
+    fn read_entry(name: &str, body: &str, path: &str) -> Result<Extraction> {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
         archive
             .start_file(name, zip::write::SimpleFileOptions::default())
@@ -157,10 +167,11 @@ mod tests {
 
     #[test]
     fn archive_text_is_read_without_extraction() {
+        assert_eq!(read_entry("image.png", "\0data", "mixed.zip").unwrap().skipped_binary, 1);
         assert!(
             read_entry("聊天记录.txt", "sample claim", "chat.zip")
                 .unwrap()
-                .contains("sample claim")
+                .text.contains("sample claim")
         );
         assert_eq!(
             read_entry("../escape", "data", "chat.zip")
@@ -175,7 +186,7 @@ mod tests {
                 "note.docx"
             )
             .unwrap()
-            .contains("A & B")
+            .text.contains("A & B")
         );
     }
 }

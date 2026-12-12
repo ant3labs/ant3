@@ -34,6 +34,19 @@ pub struct AgentChoice {
 }
 
 impl Configuration {
+    pub const WORKSPACE_TOOLS: &'static [&'static str] = &["read", "write", "edit", "bash"];
+
+    pub(crate) fn workspace_tool(name: &str) -> Option<&str> {
+        match name {
+            "platform.workspace.read" | "find" | "grep" | "platform.workspace.list"
+            | "view_image" | "web_fetch" | "web_search" => Some("read"),
+            "apply_patch" => Some("edit"),
+            "exec_command" | "write_stdin" => Some("bash"),
+            "platform.workspace.write" => Some("write"),
+            _ => Self::WORKSPACE_TOOLS.contains(&name).then_some(name),
+        }
+    }
+
     pub fn skill_options(kind: Option<AntKind>) -> &'static [&'static str] {
         match kind {
             Some(AntKind::Queen) => &["writing", "verification"],
@@ -49,17 +62,10 @@ impl Configuration {
         {
             return false;
         }
-        let local = match name {
-            "platform.workspace.read" | "find" | "grep" | "platform.workspace.list" | "view_image" => "read",
-            "apply_patch" if permissions.allows("edit") => "edit",
-            "apply_patch" => return false,
-            "web_fetch" | "web_search" => "read",
-            "exec_command" | "write_stdin" => return permissions.allows("bash") && self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == "bash")),
-            "platform.workspace.write" => "write",
-            "read" | "write" | "edit" | "bash" => name,
-            _ => return true,
-        };
-        self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == local))
+        Self::workspace_tool(name).is_none_or(|local| {
+            permissions.allows(local)
+                && self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == local))
+        })
     }
 
     pub fn use_external_agent(&self, harness_available: bool, agent_available: bool) -> bool {

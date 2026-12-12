@@ -46,7 +46,8 @@ impl Store {
                 return Err(fault(400, "invalid_preset_agent"));
             }
             if configuration.tools.as_ref().is_some_and(|tools| {
-                tools.len() > 4 || tools.iter().any(|tool| !matches!(tool.as_str(), "read" | "write" | "edit" | "bash"))
+                tools.len() > Configuration::WORKSPACE_TOOLS.len()
+                    || tools.iter().any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))
             }) {
                 return Err(fault(400, "invalid_preset_tools"));
             }
@@ -161,6 +162,7 @@ pub(crate) fn instantiate_configured(
     mut definition: Value,
     parameters: &Map<String, Value>,
 ) -> PResult<Value> {
+    refresh_default_role(&mut definition);
     if let (Some(name), Some(version)) =
         (definition["name"].as_str(), definition["version"].as_str())
         && let Some(value) = saved_configuration(tx, name, version)?
