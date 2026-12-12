@@ -321,7 +321,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     let from_memory = acp.run_selected(
         store.clone(), workspace.0.join(agent),
         AgentChoice { executor: "memory".into(), model: None, mcp_servers: vec![] },
-        run, "Find the indexed fixture".into(), CancellationToken::new(),
+        run, None, "Find the indexed fixture".into(), CancellationToken::new(),
     ).await.unwrap();
     assert_eq!(from_memory.content["output"], "colony-fixture.txt");
 
@@ -349,7 +349,7 @@ async fn a_configured_external_agent_runs_without_a_model_or_classifier() {
     let from_history = acp.run_selected(
         store.clone(), workspace.0.join(agent),
         AgentChoice { executor: "memory".into(), model: None, mcp_servers: vec![] },
-        run, "Resume the pairing task".into(), CancellationToken::new(),
+        run, None, "Resume the pairing task".into(), CancellationToken::new(),
     ).await.unwrap();
     assert_eq!(from_history.content["output"], "Run a device smoke test.");
 

@@ -15,6 +15,8 @@ mod acp;
 mod colony_memory;
 pub mod colony_index;
 mod local;
+mod harness;
+mod actions;
 mod plugins;
 mod recovery;
 mod runner;

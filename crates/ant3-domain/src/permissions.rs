@@ -21,8 +21,39 @@ impl AntPermissions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    Ask,
+    AcceptEdits,
+    Auto,
+    FullAccess,
+}
+
+impl ApprovalMode {
+    pub fn asks_for(self, tool: &str) -> bool {
+        match tool {
+            "write" | "edit" | "apply_patch" | "platform.workspace.write" => self == Self::Ask,
+            "platform.workspace.publish" => matches!(self, Self::Ask | Self::AcceptEdits),
+            "bash" | "exec_command" | "write_stdin" | "external.acp" | "web_fetch" | "web_search" => self != Self::FullAccess,
+            _ => false,
+        }
+    }
+
+    pub fn accepts_acp(self, kind: &str) -> bool {
+        match self {
+            Self::Ask => false,
+            Self::AcceptEdits => kind == "edit",
+            Self::Auto => matches!(kind, "read" | "search" | "think" | "edit"),
+            Self::FullAccess => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExecutionPermissions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ApprovalMode>,
     pub workspace_write: bool,
     pub shell: bool,
     pub external: bool,
@@ -31,6 +62,7 @@ pub struct ExecutionPermissions {
 impl Default for ExecutionPermissions {
     fn default() -> Self {
         Self {
+            mode: None,
             workspace_write: true,
             shell: true,
             external: true,

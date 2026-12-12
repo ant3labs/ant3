@@ -24,6 +24,69 @@ pub struct RunControl {
 }
 
 impl Store {
+    pub fn queue_followup(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        let text = input.text.trim();
+        if text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || input.question_id.is_some() {
+            return Err(fault(400,"invalid_task_input"));
+        }
+        self.transaction(|tx| {
+            let task_view = crate::board::task(tx,task)?;
+            let root = task_view["root_id"].as_str().unwrap();
+            if let Some((previous,target)) = tx.query_row("SELECT text,run_id FROM run_followups WHERE root_id=? AND command_key=?",params![root,key],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()? {
+                if previous != text || input.run_id.as_ref().is_some_and(|run|run!=&target) {return Err(fault(409,"idempotency_conflict"));}
+                return Ok(task_view);
+            }
+            let run = input.run_id.as_deref().or_else(||task_view["run_id"].as_str()).ok_or_else(||fault(409,"task_not_running"))?;
+            let inserted = tx.execute("INSERT INTO run_followups(root_id,run_id,command_key,text) SELECT m.root_id,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id WHERE m.root_id=?1 AND r.id=?2 AND r.state IN ('running','waiting') AND r.cancel_requested=0 AND c.closed=0",params![root,run,key,text])?;
+            if inserted!=1 {return Err(fault(409,"recipient_not_running"));}
+            event(tx,"task.input_received",root,json!({"run_id":run,"text":text,"mode":"follow_up"}))?;
+            crate::board::task(tx,task)
+        })
+    }
+
+    pub fn request_approval(&self, run: &str, prompt: &str) -> PResult<String> {
+        if prompt.trim().is_empty() || prompt.len()>4096 {return Err(fault(400,"invalid_approval"));}
+        self.transaction(|tx| {
+            let id = format!("approval:{}",new_id());
+            let inserted = tx.execute("INSERT INTO run_approvals(id,run_id,prompt,expires_at) SELECT ?1,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id WHERE r.id=?2 AND m.claimed_task_id IS NOT NULL AND r.state='running' AND r.cancel_requested=0",params![id,run,prompt,now()+super::runs::QUESTION_TIMEOUT_MS])?;
+            if inserted!=1 {return Err(fault(409,"approval_unavailable"));}
+            event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"]}))?;
+            Ok(id)
+        })
+    }
+
+    pub fn approval_decision(&self, run: &str, id: &str) -> PResult<Option<bool>> {
+        self.transaction(|tx| Ok(tx.query_row("SELECT CASE WHEN a.expires_at<=?3 OR r.state!='running' OR r.cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) THEN 0 ELSE a.decision END FROM run_approvals a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.id=?2",params![run,id,now()],|row|row.get(0))?))
+    }
+
+    pub fn close_approval(&self, run: &str, id: &str) -> PResult<()> {
+        self.transaction(|tx| {
+            let closed = tx.execute(
+                "UPDATE run_approvals SET decision=0 WHERE run_id=? AND id=? AND decision IS NULL",
+                params![run, id],
+            )?;
+            if closed == 1 {
+                event(tx, "run.approval_closed", run, json!({"id":id}))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn decide_approval(&self,task:&str,id:&str,allow:bool,key:&str) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        self.transaction(|tx| {
+            let view=crate::board::task(tx,task)?;
+            let root=view["root_id"].as_str().unwrap();
+            let row=tx.query_row("SELECT a.run_id,a.command_key,a.decision FROM run_approvals a JOIN board_members m ON m.run_id=a.run_id WHERE a.id=? AND m.root_id=?",params![id,root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<bool>>(2)?))).optional()?.ok_or_else(||fault(409,"question_closed"))?;
+            if row.1.as_deref()==Some(key) && row.2==Some(allow) {return Ok(view);}
+            let changed=tx.execute("UPDATE run_approvals SET decision=?,command_key=? WHERE id=? AND decision IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM runs r WHERE r.id=run_approvals.run_id AND r.state='running' AND r.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id))",params![allow,key,id,now()])?;
+            if changed!=1 {return Err(fault(409,"question_closed"));}
+            event(tx,"run.approval_decided",&row.0,json!({"id":id,"allowed":allow}))?;
+            crate::board::task(tx,task)
+        })
+    }
+
     pub fn control_task_run(&self, task: &str, input: &RunControl, key: &str) -> PResult<Value> {
         let run = &input.run_id;
         crate::board::key_valid(key)?;
@@ -52,6 +115,9 @@ impl Store {
             };
             if changed != 1 {
                 return Err(fault(409, "run_control_unavailable"));
+            }
+            if input.pause {
+                tx.execute("UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL", [run])?;
             }
             let kind = if input.pause { "run.pause_requested" } else { "run.resume_requested" };
             event(tx, kind, run, json!({"task_id":task}))?;
@@ -202,6 +268,12 @@ impl Store {
             }
             ant3_storage::Database::save_session(tx, agent, revision, session)
                 .map_err(|error| fault(409, &error.code))?;
+            let mut closed = closed;
+            if closed && let Some((seq,root,text)) = tx.query_row("SELECT seq,root_id,text FROM run_followups WHERE run_id=? AND delivered=0 ORDER BY seq LIMIT 1",[run],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional()? {
+                tx.execute("INSERT INTO task_inputs(root_id,run_id,command_key,text,created_at) VALUES(?,?,?,?,?)",params![root,run,new_id(),text,now()])?;
+                tx.execute("UPDATE run_followups SET delivered=1 WHERE seq=?",[seq])?;
+                closed=false;
+            }
             let previous: Option<i64> = tx.query_row(
                 "SELECT seq FROM run_input_cursors WHERE run_id=?",
                 [run],
@@ -232,6 +304,8 @@ impl Store {
                 "SELECT json_object(
                     'run_id',r.id,'task_id',m.task_id,'state',r.state,
                     'instance_id',r.instance_id,
+                    'queued_followups',(SELECT count(*) FROM run_followups f WHERE f.run_id=r.id AND f.delivered=0),
+                    'applied_through',(SELECT seq FROM run_input_cursors c WHERE c.run_id=r.id),
                     'accepts_input',EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id
                         AND c.closed=0 AND r.state IN ('queued','running','waiting') AND r.cancel_requested=0),
                     'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),

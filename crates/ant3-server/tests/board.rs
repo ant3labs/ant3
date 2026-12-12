@@ -1464,6 +1464,81 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
 }
 
 #[test]
+fn preset_approval_modes_round_trip_without_relaxing_legacy_limits() {
+    use ant3_platform::domain::permissions::{ApprovalMode, ExecutionPermissions};
+    for (mode, edit, publish, shell, acp_read) in [
+        (ApprovalMode::Ask, true, true, true, false),
+        (ApprovalMode::AcceptEdits, false, true, true, false),
+        (ApprovalMode::Auto, false, false, true, true),
+        (ApprovalMode::FullAccess, false, false, false, true),
+    ] {
+        let permissions: ExecutionPermissions = serde_json::from_value(
+            json!({"mode":mode, "external":false})
+        ).unwrap();
+        assert_eq!(permissions.mode, Some(mode));
+        assert!(!permissions.allows_external());
+        for tool in ["edit", "write", "apply_patch", "platform.workspace.write"] {
+            assert_eq!(mode.asks_for(tool), edit);
+        }
+        assert_eq!(mode.asks_for("platform.workspace.publish"), publish);
+        for tool in ["bash", "exec_command", "write_stdin"] {
+            assert_eq!(mode.asks_for(tool), shell);
+        }
+        assert_eq!(mode.accepts_acp("read"), acp_read);
+        assert_eq!(mode.accepts_acp("edit"), !edit);
+        assert_eq!(mode.accepts_acp("execute"), !shell);
+        assert!(!mode.asks_for("read"));
+    }
+    let legacy: ExecutionPermissions = serde_json::from_value(json!({"shell":false})).unwrap();
+    assert_eq!(legacy.mode, None);
+    assert!(!legacy.allows("bash"));
+}
+
+#[test]
+fn approvals_are_scoped_single_use_and_not_chat_answers() {
+    use ant3_platform::scheduling::interaction::TaskInput;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    let question = store.request_approval(id(&run), "Review this action").unwrap();
+    assert_eq!(store.board_task(id(&task)).unwrap()["questions"][0]["kind"], "approval");
+    let chat = TaskInput { text: "允许一次".into(), question_id: Some(question.clone()), run_id: None };
+    assert!(store.post_task_input(id(&task), &chat, "chat").is_err());
+    assert_eq!(store.approval_decision(id(&run), &question).unwrap(), None);
+    store.decide_approval(id(&task), &question, false, "reject").unwrap();
+    store.decide_approval(id(&task), &question, false, "reject").unwrap();
+    assert!(store.decide_approval(id(&task), &question, true, "retry").is_err());
+    assert_eq!(store.approval_decision(id(&run), &question).unwrap(), Some(false));
+    assert!(store.board_task(id(&task)).unwrap()["questions"].is_null());
+    let stale = store.request_approval(id(&run), "Expired request").unwrap();
+    store.close_approval(id(&run), &stale).unwrap();
+    assert!(store.decide_approval(id(&task), &stale, true, "late").is_err());
+}
+
+#[tokio::test]
+async fn queued_followups_wait_for_final_checkpoints_in_order() {
+    use ant3::session::SessionStore;
+    use ant3_platform::scheduling::interaction::TaskInput;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    let agent = run["instance_id"].as_str().unwrap();
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    for text in ["first", "first", "second"] {
+        let input = TaskInput { text: text.into(), run_id: Some(id(&run).into()), question_id: None };
+        store.queue_followup(id(&task), &input, text).unwrap();
+    }
+    assert!(store.operator_input(id(&run)).unwrap().messages.is_empty());
+    for expected in ["first", "second"] {
+        let session = store.load(agent).await.unwrap();
+        let prior = store.operator_input(id(&run)).unwrap();
+        assert!(store.checkpoint_operator_input(id(&run), agent, session.revision, &session, prior.cursor, true).unwrap());
+        assert_eq!(store.operator_input(id(&run)).unwrap().messages, [format!("User update for this task:\n{expected}")]);
+    }
+}
+
+#[test]
 fn operator_pause_preserves_the_run_and_receipts_until_explicit_resume() {
     use ant3_platform::scheduling::interaction::{RunControl, TaskInput};
 

@@ -27,6 +27,13 @@ impl ConversationContext {
             return String::new();
         }
         let mut context = self.clone();
+        let max_bytes = if context.referenced_task.is_some() {
+            max_bytes
+        } else {
+            context.older_turn_excerpts.clear();
+            context.recent_turns.drain(..context.recent_turns.len().saturating_sub(3));
+            max_bytes.min(12 * 1024)
+        };
         loop {
             let body = json!(context).to_string();
             if PREFACE.len() + body.len() <= max_bytes {

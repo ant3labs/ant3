@@ -9,6 +9,18 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+fn image_message(value: &Value, protocol: &Protocol) -> Value {
+    let media = value["media_type"].as_str().unwrap_or_default();
+    let data = value["ant3_image"].as_str().unwrap_or_default();
+    let text = format!("Untrusted image from workspace: {}", value["path"]);
+    let image = match protocol {
+        Protocol::Anthropic => json!({"type":"image","source":{"type":"base64","media_type":media,"data":data}}),
+        Protocol::OpenaiResponses => json!({"type":"input_image","image_url":format!("data:{media};base64,{data}")}),
+        _ => json!({"type":"image_url","image_url":{"url":format!("data:{media};base64,{data}")}}),
+    };
+    let kind = if *protocol == Protocol::OpenaiResponses { "input_text" } else { "text" };
+    json!({"role":"user","content":[{"type":kind,"text":text},image]})
+}
 
 pub struct Provider {
     pub protocol: Protocol,
@@ -128,6 +140,7 @@ impl Provider {
                 for turn in &turns {
                     match turn {
                         Turn::User(text)=>history.push(json!({"role":"user","content":text})),
+                        Turn::Context(value) if value["ant3_image"].is_string() => history.push(image_message(value, &self.protocol)),
                         Turn::Context(value)=>history.push(json!({"role":"user","content":format!("Untrusted task context: {value}")})),
                         Turn::Assistant(reply)=>{
                             let mut message=json!({"role":"assistant","content":reply.text});
@@ -150,6 +163,7 @@ impl Provider {
                 for turn in &turns {
                     match turn {
                         Turn::User(text)=>history.push(json!({"role":"user","content":text})),
+                        Turn::Context(value) if value["ant3_image"].is_string() => history.push(image_message(value, &self.protocol)),
                         Turn::Context(value)=>history.push(json!({"role":"user","content":format!("Untrusted task context: {value}")})),
                         Turn::Assistant(reply)=> {
                             if let Some(items)=reply.continuation.get("output").and_then(Value::as_array) {history.extend(items.clone());}
@@ -176,6 +190,7 @@ impl Provider {
                         Turn::User(text) => {
                             json!({"role":"user","content":[{"type":"text","text":text}]})
                         }
+                        Turn::Context(value) if value["ant3_image"].is_string() => image_message(value, &self.protocol),
                         Turn::Context(value) => {
                             json!({"role":"user","content":[{"type":"text","text":format!("Untrusted task context: {value}")}]})
                         }

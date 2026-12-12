@@ -21,6 +21,8 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
         .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
+        .route("/api/v1/board/tasks/{id}/follow-up", post(queue_followup))
+        .route("/api/v1/board/tasks/{id}/approval", post(decide_approval))
         .route("/api/v1/board/tasks/{id}/control", post(control_task_run))
         .route("/api/v1/board/tasks/{id}/energy", get(board_energy))
         .route("/api/v1/board/traces", get(board_traces))

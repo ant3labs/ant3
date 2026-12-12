@@ -90,8 +90,11 @@ impl AntKind {
         matches!(
             name,
             "read"
+                | "web_fetch"
+                | "web_search"
                 | "write"
                 | "edit"
+                | "platform.workspace.publish"
                 | "platform.board.read"
                 | "platform.board.claim"
                 | "platform.board.result"

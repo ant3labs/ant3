@@ -227,7 +227,9 @@ crates/
 │   │   │   └── specs.rs
 │   │   ├── colony_environment.rs
 │   │   ├── imported_history.rs
+│   │   ├── language.rs
 │   │   ├── lib.rs
+│   │   ├── messages.json
 │   │   └── settings.rs
 │   ├── tests/
 │   │   └── support/
@@ -272,6 +274,8 @@ crates/
 │   │   ├── energy.rs
 │   │   ├── evaluation.rs
 │   │   ├── fleets.rs
+│   │   ├── live_harness.rs
+│   │   ├── live_trace.py
 │   │   ├── messaging.rs
 │   │   ├── notes.rs
 │   │   ├── platform.rs
@@ -306,12 +310,22 @@ crates/
     │   │   ├── mod.rs
     │   │   ├── timeline.rs
     │   │   └── transport.rs
+    │   ├── skills/
+    │   │   ├── collaboration.md
+    │   │   ├── manifest.json
+    │   │   ├── review.md
+    │   │   ├── verification.md
+    │   │   └── writing.md
     │   ├── workspaces/
+    │   │   ├── documents.rs
     │   │   ├── mod.rs
+    │   │   ├── text.rs
     │   │   └── tools.rs
+    │   ├── actions.rs
     │   ├── board-protocol.txt
     │   ├── colony_index.rs
     │   ├── colony_memory.rs
+    │   ├── harness.rs
     │   ├── lib.rs
     │   ├── limits.rs
     │   ├── local.rs

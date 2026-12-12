@@ -86,6 +86,34 @@ fn read_all(s: &Store, run: &str) {
 }
 
 #[test]
+fn review_includes_the_actual_published_version() {
+    let (store, task) = fixture(Some(policy()));
+    let work = work(&store, &task);
+    store.claim_board_task(id(&work), id(&task)).unwrap();
+    let artifact = store.publish_workspace_artifact(id(&work), &ant3_platform::workspaces::PublishInput {
+        name:"report.md".into(), path:Some("report.md".into()), value:None,
+    }, "publish", |_,_| Ok(b"verified source material".to_vec())).unwrap();
+    finish(&store,&work,"Report available");
+    let reviewer = dispatch_audit(&store);
+    let page = store.board_audit_evidence(id(&reviewer),0,12000).unwrap();
+    let evidence:Value = serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+    assert_eq!(evidence["artifacts"][0]["content"],"verified source material");
+    assert_eq!(store.board_task(id(&task)).unwrap()["delivery"]["artifacts"][0]["id"],artifact["id"]);
+}
+
+#[test]
+fn oversized_report_never_silently_passes() {
+    let (store, task) = fixture(Some(policy()));
+    let work = work(&store, &task);
+    store.claim_board_task(id(&work),id(&task)).unwrap();
+    finish(&store,&work,&"文".repeat(100000));
+    let reviewer = dispatch_audit(&store);
+    read_all(&store,id(&reviewer));
+    assert_eq!(store.submit_board_audit(id(&reviewer),&json!({"status":"passed","reason":"done"})).unwrap_err().1,"audit_evidence_incomplete");
+    store.submit_board_audit(id(&reviewer),&json!({"status":"unknown","reason":"Evidence incomplete"})).unwrap();
+}
+
+#[test]
 fn passed_audit_auto_accepts_with_verifier_attribution() {
     let (s, t) = fixture(Some(policy()));
     let r = work(&s, &t);
@@ -225,6 +253,37 @@ fn tasks_without_policy_keep_the_human_only_flow() {
     // No auditor run is queued.
     s.reconcile_board().unwrap();
     assert!(s.claim().unwrap().is_none());
+}
+
+#[test]
+fn default_soldier_reworks_only_blockers_and_only_once() {
+    for severity in ["warning", "blocking"] {
+        let (s, t) = fixture(None);
+        s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+        for attempt in 0..2 {
+            let r = work(&s, &t);
+            if attempt == 1 {
+                assert!(r["input"].as_str().unwrap().contains("cite a source"));
+            }
+            s.claim_board_task(id(&r), id(&t)).unwrap();
+            s.finish(id(&r), r["instance_id"].as_str().unwrap(), "completed",
+                json!({"output":"Weak evidence."})).unwrap();
+            s.reconcile_board_with_soldier(true).unwrap();
+            let reviewer = dispatch_audit(&s);
+            read_all(&s, id(&reviewer));
+            s.submit_board_audit(id(&reviewer), &json!({"status":"failed","reason":"missing sources",
+                "findings":[{"severity":severity,"evidence":"unsupported claim","impact":"unverified","remedy":"cite a source"}]})).unwrap();
+            finish(&s, &reviewer, "Failed.");
+            let task = s.board_task(id(&t)).unwrap();
+            if severity == "warning" || attempt == 1 {
+                assert_eq!(task["state"], "completed");
+                assert_eq!(task["review_state"], "pending");
+                break;
+            }
+            assert_eq!(task["state"], "pending");
+            assert_eq!(task["review_state"], "changes_requested");
+        }
+    }
 }
 
 #[test]

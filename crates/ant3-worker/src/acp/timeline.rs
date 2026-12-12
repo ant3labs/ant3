@@ -63,7 +63,9 @@ impl<'a> Timeline<'a> {
             }
             TurnEvent::Request { method, params } | TurnEvent::Notification { method, params } => {
                 data["method"] = json!(method);
-                data["params"] = params.clone();
+                data["params"] = if method == "session/request_permission" {
+                    json!({"toolCall":{"title":params["toolCall"]["title"]}})
+                } else { params.clone() };
                 if matches!(event, TurnEvent::Request { .. }) {
                     "execution.acp_request"
                 } else {

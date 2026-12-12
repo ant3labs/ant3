@@ -1,5 +1,5 @@
 //! Preset configuration carried in API requests and persisted snapshots.
-use crate::{PResult, PluginRef};
+use crate::{AntKind, PResult, PluginRef, permissions::ExecutionPermissions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,6 +12,8 @@ pub struct Configuration {
     // Stored as agent_only for compatibility with existing clients and snapshots.
     pub agent_only: bool,
     pub tools: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<String>>,
     pub plugins: Option<Vec<PluginRef>>,
 }
 
@@ -32,6 +34,34 @@ pub struct AgentChoice {
 }
 
 impl Configuration {
+    pub fn skill_options(kind: Option<AntKind>) -> &'static [&'static str] {
+        match kind {
+            Some(AntKind::Queen) => &["writing", "verification"],
+            Some(AntKind::Soldier) => &["review"],
+            _ => &["writing", "verification", "collaboration"],
+        }
+    }
+
+    pub fn allows_tool(&self, kind: Option<AntKind>, permissions: ExecutionPermissions, name: &str) -> bool {
+        if kind == Some(AntKind::Soldier)
+            || (kind == Some(AntKind::Queen) && !AntKind::queen_tool(name))
+            || !permissions.allows(name)
+        {
+            return false;
+        }
+        let local = match name {
+            "platform.workspace.read" | "find" | "grep" | "platform.workspace.list" | "view_image" => "read",
+            "apply_patch" if permissions.allows("edit") => "edit",
+            "apply_patch" => return false,
+            "web_fetch" | "web_search" => "read",
+            "exec_command" | "write_stdin" => return permissions.allows("bash") && self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == "bash")),
+            "platform.workspace.write" => "write",
+            "read" | "write" | "edit" | "bash" => name,
+            _ => return true,
+        };
+        self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == local))
+    }
+
     pub fn use_external_agent(&self, harness_available: bool, agent_available: bool) -> bool {
         agent_available && (self.agent_only || !harness_available)
     }

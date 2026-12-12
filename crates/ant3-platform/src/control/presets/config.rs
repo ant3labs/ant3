@@ -50,6 +50,13 @@ impl Store {
             }) {
                 return Err(fault(400, "invalid_preset_tools"));
             }
+            let options = Configuration::skill_options(AntKind::from_preset(name, version));
+            if configuration.skills.as_ref().is_some_and(|skills| {
+                skills.len() > options.len() || skills.iter().any(|skill| !options.contains(&skill.as_str()))
+                    || skills.iter().collect::<std::collections::BTreeSet<_>>().len() != skills.len()
+            }) {
+                return Err(fault(400, "invalid_preset_skills"));
+            }
             if let Some(model) = &configuration.model {
                 model_provider_in(tx, model)?;
             }

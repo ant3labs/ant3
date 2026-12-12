@@ -152,7 +152,7 @@ async fn builtin_roles_filter_tools_and_leave_work_pending_until_model_is_config
     let catalog = router.catalog(&store, &models).unwrap();
     let queen = catalog.iter().find(|p| p["ant_kind"] == "queen").unwrap();
     let tools = queen["capabilities"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert!(tools.iter().any(|tool| tool["name"] == "platform.workspace.publish"));
     assert!(
         tools
             .iter()

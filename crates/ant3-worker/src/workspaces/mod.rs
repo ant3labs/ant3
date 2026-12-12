@@ -1,5 +1,7 @@
 //! Files on the execution device and the tools that access them.
 mod tools;
+pub(crate) mod text;
+mod documents;
 
 use ant3_platform::{
     domain::{Fault, PResult, fault, id, valid_name},
@@ -65,6 +67,9 @@ fn local_root(store: &Store, instance: &str) -> PResult<PathBuf> {
     Ok(root)
 }
 fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
+    if root.is_symlink() {
+        return Err(fault(400, "workspace_symlink_not_supported"));
+    }
     let p = relative(path)?;
     let mut current = root.to_path_buf();
     for c in p.components() {
@@ -77,7 +82,27 @@ fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
     }
     Ok(current)
 }
-fn read_file(path: &Path) -> PResult<String> {
+
+pub(crate) fn attach_images(root: &Path, input: &mut ant3::ModelInput) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let Some(ant3::Turn::Tools(items)) = input.turns.last_mut() else { return; };
+    let mut images = Vec::new();
+    let mut budget = 8 * 1024 * 1024;
+    for item in items.iter_mut().filter(|item| item.call.name == "read") {
+        let content = &mut item.output.content;
+        let Some(media) = content["image_type"].as_str() else { continue; };
+        let path = content["path"].as_str().unwrap_or_default();
+        let data = resolved(root, path).and_then(|path| read_publication(&path));
+        if let Ok(data) = data && data.len() <= budget && content["digest"] == digest(&data) {
+            budget -= data.len();
+            images.push(ant3::Turn::Context(json!({"ant3_image":STANDARD.encode(&data),"media_type":media,"path":path})));
+        } else {
+            content["error"] = json!("image_changed_or_batch_too_large");
+        }
+    }
+    input.turns.extend(images);
+}
+pub(crate) fn read_file(path: &Path) -> PResult<String> {
     let meta = std::fs::metadata(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             fault(404, "workspace_file_not_found")

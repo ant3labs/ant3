@@ -470,12 +470,14 @@ fn settle_run(
         "UPDATE instances SET state='ready' WHERE id=? AND state='busy'",
         [agent],
     )?;
-    event(
-        tx,
-        "run.settled",
-        run,
-        json!({"instance_id":agent,"state":state}),
-    )?;
+    let settled = json!({"instance_id":agent,"state":state});
+    #[cfg(debug_assertions)]
+    let settled = {
+        let mut body = settled;
+        body["debug_build"] = json!(true);
+        body
+    };
+    event(tx, "run.settled", run, settled)?;
     crate::energy::settle(tx, run, report)?;
     Ok(())
 }

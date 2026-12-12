@@ -1,6 +1,7 @@
 //! Run-scoped system plugin for operator-registered ACP executors.
 mod timeline;
 mod transport;
+pub(super) use transport::approve;
 
 use crate::Mutex;
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
@@ -183,6 +184,7 @@ impl AcpExecutors {
             store,
             workspace,
             sessions: Mutex::default(),
+            mode: None,
             choice,
         })
     }
@@ -200,13 +202,15 @@ impl AcpExecutors {
         workspace: PathBuf,
         choice: AgentChoice,
         run: &str,
+        mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
         prompt: String,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         let executor = choice.executor.clone();
-        let tool = self
+        let mut tool = self
             .executor_tool(store, workspace, Some(choice))
             .ok_or_else(|| Error::new("acp_executor_not_registered"))?;
+        tool.mode = mode;
         tool.execute(
             &Context {
                 run_id: run.into(),
@@ -232,6 +236,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 struct AcpTool {
+    mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
     executors: AcpExecutors,
     store: Store,
     workspace: PathBuf,
@@ -348,10 +353,13 @@ impl Tool for AcpTool {
                     result.unwrap_or(Err("acp_setup_timeout"))
                 }
             };
-            let session = session.map_err(|error| {
+            let mut session = session.map_err(|error| {
                 let _ = timeline.failure(error);
                 Error::new(error)
             })?;
+            if task_run {
+                session.approval_context = Some((self.store.clone(), context.event_id.clone(), input.executor.clone(), self.mode));
+            }
             (uuid::Uuid::new_v4().to_string(), session)
         };
 

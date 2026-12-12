@@ -153,11 +153,13 @@ fn native_tool(kind: &str, data: &Value) -> Action {
             "输出",
             output["stdout"]
                 .as_str()
+                .or_else(|| output["stdout"]["text"].as_str())
+                .or_else(|| output["diff"].as_str())
                 .or_else(|| output["text"].as_str())
                 .or_else(|| output["content"].as_str()),
             true,
         )
-        .section("标准错误", output["stderr"].as_str(), true)
+        .section("标准错误", output["stderr"].as_str().or_else(|| output["stderr"]["text"].as_str()), true)
         .section(
             "错误",
             reason.or_else(|| {

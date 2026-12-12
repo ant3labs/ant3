@@ -37,6 +37,7 @@ pub(super) async fn snapshot(
     value["model_services"] = json!(app.store.model_services()?);
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
     value["agent_executors"] = json!(executors.ids().collect::<Vec<_>>());
+    value["agents"] = json!(executors.display());
     value["board"] = board_value(&app, &executors)?;
     Ok(Json(value))
 }
@@ -92,6 +93,24 @@ pub(super) async fn task_execution_status(
 ) -> PResult<Json<Value>> {
     let task = app.store.canonical_id(ResourceId::Task, task)?;
     Ok(Json(app.store.task_execution_status_in(&task, language)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ApprovalDecision {
+    id: String,
+    allow: bool,
+}
+
+pub(super) async fn decide_approval(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(input):Json<ApprovalDecision>) -> PResult<Json<Value>> {
+    let task=app.store.canonical_id(ResourceId::Task,task)?;
+    Ok(Json(app.store.decide_approval(&task,&input.id,input.allow,key(&headers)?)?))
+}
+
+pub(super) async fn queue_followup(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(mut input):Json<ant3_platform::scheduling::interaction::TaskInput>) -> PResult<Json<Value>> {
+    let task=app.store.canonical_id(ResourceId::Task,task)?;
+    if let Some(run)=input.run_id.take() {input.run_id=Some(app.store.canonical_id(ResourceId::Run,run)?);}
+    Ok(Json(app.store.queue_followup(&task,&input,key(&headers)?)?))
 }
 
 pub(super) async fn post_task_input(

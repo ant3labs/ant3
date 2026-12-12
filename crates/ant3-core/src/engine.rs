@@ -328,7 +328,11 @@ impl Ant {
                 let catalog = task.skills.iter().map(|name| {
                     self.registry.skills.get(name).map(|s| s.info()).ok_or_else(|| Error::new("unknown_skill"))
                 }).collect::<Result<Vec<_>>>()?;
-                instructions.push_str("\n\n可用技能（以下名称用于 skill_load，不是业务工具）：当前工具定义中已有的查询工具可直接使用；需要其他操作时，先加载对应技能的说明和常用工具。会话中已加载的说明和工具直接复用。缺少工具且不知道名称时，调用 tool_load({}) 查看授权目录；已知名称时，调用 tool_load({\"names\":[\"工具名\"]}) 加载定义。闲聊无需加载技能。\n技能名称与用途：");
+                instructions.push_str("\n\n可用技能（以下名称用于 skill_load，不是业务工具）：已有工具可直接使用。按需加载相关技能，复用会话中已加载的说明和工具。闲聊无需加载技能。");
+                if progressive {
+                    instructions.push_str("缺少工具且不知道名称时，调用 tool_load({}) 查看授权目录；已知名称时，调用 tool_load({\"names\":[\"工具名\"]}) 加载定义。");
+                }
+                instructions.push_str("\n技能名称与用途：");
                 for skill in catalog {
                     instructions.push_str(&format!("\n{}: {}", skill.name, skill.description));
                 }
@@ -425,7 +429,16 @@ impl Ant {
                 }
                 // The wait before the first token is the longest silent stretch
                 // of a turn; announce it so the surface can say what is happening.
-                self.emit(&ctx,&sequence,"model_started",json!({"round":round+1})).await?;
+                let started = json!({"round":round+1});
+                #[cfg(debug_assertions)]
+                let started = {
+                    let mut data = started;
+                    data["model"] = json!(model_metadata.get("model"));
+                    data["request_index"] = json!(session.requests.len());
+                    data["history_len"] = json!(session.turns.len());
+                    data
+                };
+                self.emit(&ctx,&sequence,"model_started",started).await?;
                 session.requests.push(session::RequestRecord {
                     purpose:None,
                     run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
@@ -550,11 +563,16 @@ impl Ant {
                 // Reasoning is carried on the completed event so a later replay
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});
+                #[cfg(debug_assertions)]
+                { completed["usage"] = json!(reply.usage); }
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
                 }
                 self.emit(&ctx,&sequence,"model_completed",completed).await?;
                 if reply.calls.is_empty() {
+                    if self.user_input && store.operator_input().await?.cursor != input_cursor {
+                        continue 'rounds;
+                    }
                     if task.required_tool.as_ref().is_some_and(|n| !report.observations.iter().any(|o| &o.call.name == n && o.output.changed)) { return Err(Error::new("required_tool_not_completed")); }
                     report.output = Some(reply.text);
                     return Ok(());
@@ -603,7 +621,7 @@ impl Ant {
                             }
                         }
                     }
-                    let (original_call, call, output) = if !pending.is_empty() {
+                    let (original_call, call, mut output) = if !pending.is_empty() {
                         // Poll in this task: host task-local scope stays intact.
                         // Persist each completed receipt without waiting for a
                         // slower peer, and never drop peers on a handled error.
@@ -724,12 +742,17 @@ impl Ant {
                         };
                         (original_call, call, output)
                     };
+                    let read_failed = matches!(call.name.as_str(), "web_search" | "web_fetch" | "read")
+                        && output.content.get("error").is_some_and(Value::is_string);
+                    if read_failed {
+                        output.content["recovery"] = json!("Respect denials. Check the path or URL and try a different permitted source or format. If only the user can supply missing information, call platform.run.ask_user alone when available. Do not invent evidence.");
+                    }
                     let contract_error = output.content.get("error").and_then(Value::as_str)
                         .is_some_and(|code| matches!(code.split(':').next().unwrap_or(code).trim(),
                             "invalid_arguments" | "tool_not_allowed" | "unknown_skill"));
                     let redundant_load = call.name == "skill_load"
                         && output.content.get("already_loaded").and_then(Value::as_bool) == Some(true);
-                    if !output.changed && (contract_error || redundant_load) {
+                    if !output.changed && (contract_error || redundant_load || read_failed) {
                         let key = json!([call.name, call.arguments, output.content]).to_string();
                         let attempts = match &stalled_call {
                             Some((previous, attempts)) if previous == &key => attempts + 1,
@@ -745,6 +768,7 @@ impl Ant {
                     report.observations.push(observation.clone());
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
                     if report.wait.is_some() || report.question.is_some() {
+                        self.emit(&ctx,&sequence,"tool_completed",serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?).await?;
                         // Persist the timer and its receipt together at settlement.
                         return Ok(());
                     }

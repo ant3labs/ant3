@@ -1,0 +1,9 @@
+{
+  "id": "ant3.work",
+  "name": "Ant³",
+  "version": "1.0.0",
+  "description": "Task workflows",
+  "skills": ["writing.md", "verification.md", "collaboration.md", "review.md"],
+  "tools": ["platform.workspace.artifacts", "platform.workspace.read_artifact", "platform.board.notes", "platform.board.note"],
+  "initial_tools": ["platform.workspace.artifacts", "platform.workspace.read_artifact", "platform.board.notes", "platform.board.note"]
+}

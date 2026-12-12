@@ -279,6 +279,6 @@ fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool
         || models.default_provider().is_some(),
         |choice| store.preset_model(choice).is_ok(),
     );
-    harness || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
+    (harness && !configuration.agent_only) || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
         && store.settings_config().is_ok_and(|settings| settings.ant_permissions.soldier.allows_external()))
 }

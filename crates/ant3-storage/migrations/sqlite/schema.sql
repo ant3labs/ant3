@@ -38,6 +38,25 @@ CREATE TABLE IF NOT EXISTS task_inputs (
   UNIQUE(root_id, command_key)
 );
 CREATE INDEX IF NOT EXISTS task_inputs_root ON task_inputs(root_id,seq);
+CREATE TABLE IF NOT EXISTS run_followups (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  root_id TEXT NOT NULL REFERENCES board_tasks(id),
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  command_key TEXT NOT NULL,
+  text TEXT NOT NULL,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(root_id,command_key)
+);
+CREATE INDEX IF NOT EXISTS pending_followups ON run_followups(run_id,delivered,seq);
+CREATE TABLE IF NOT EXISTS run_approvals (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  prompt TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  decision INTEGER,
+  command_key TEXT
+);
+CREATE INDEX IF NOT EXISTS pending_approvals ON run_approvals(run_id,decision);
 CREATE TABLE IF NOT EXISTS run_input_cursors (
   run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,

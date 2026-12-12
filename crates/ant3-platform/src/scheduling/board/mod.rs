@@ -168,7 +168,9 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
                AND r.cancel_requested=0 AND c.closed=0)",
             [root], |row| row.get(0),
         )?;
-        let questions = pending_questions(tx, root, id)?;
+        let mut questions = pending_questions(tx, root, id)?;
+        let mut approvals=tx.prepare("SELECT a.id,a.prompt,a.run_id,a.expires_at FROM run_approvals a JOIN runs r ON r.id=a.run_id JOIN board_members m ON m.run_id=r.id WHERE m.root_id=?1 AND (?1=?2 OR m.task_id=?2) AND r.state='running' AND r.cancel_requested=0 AND a.decision IS NULL AND a.expires_at>?3 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) ORDER BY a.rowid")?;
+        for approval in approvals.query_map(params![root,id,now()],|row|Ok(json!({"id":row.get::<_,String>(0)?,"kind":"approval","prompt":row.get::<_,String>(1)?,"run_id":row.get::<_,String>(2)?,"expires_at":row.get::<_,i64>(3)?,"choices":["允许一次","拒绝"]})))? {questions.push(approval?);}
         value["can_continue"] = json!(can_continue);
         if !questions.is_empty() {
             value["questions"] = json!(questions);
@@ -234,6 +236,27 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .transpose()?
         .unwrap_or(Value::Null);
     value["audits"] = json!(crate::audit::by_task(tx, id)?);
+    if let Some(run) = value["run_id"].as_str().map(str::to_owned) {
+        let profile: Option<String> = tx.query_row("SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?;
+        if let Some(profile) = profile { value["execution_profile"] = serde_json::from_str(&profile)?; }
+        if value["state"] == "completed" {
+            let mut files = tx.prepare("SELECT json_object('id',id,'name',name,'digest',digest,'bytes',bytes) FROM workspace_artifacts WHERE run_id=? ORDER BY created_at,id LIMIT 64")?;
+            let files = files.query_map([&run], |row|row.get::<_,String>(0))?.map(|row|Ok(serde_json::from_str::<Value>(&row?)?)).collect::<PResult<Vec<_>>>()?;
+            let checks = value["result"]["observations"].as_array().into_iter().flatten().filter_map(|item| {
+                let output = &item["output"]["content"];
+                let name = item["call"]["name"].as_str()?;
+                if output["error"].is_null() && !matches!(name,"bash"|"exec_command"|"write_stdin"|"write"|"edit"|"platform.workspace.publish") {return None;}
+                Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
+            }).rev().take(32).collect::<Vec<_>>();
+            let mut delivery = json!({"run_id":run,"artifacts":files,"checks":checks,"acceptance":value["acceptance"]});
+            if let Some(audit) = value["audits"].as_array().and_then(|items|items.last())
+                && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)", params![id,audit["id"].as_str(),&run], |row|row.get::<_,bool>(0))? {
+                delivery["audit_state"] = audit["state"].clone();
+                delivery["verdict"] = audit["verdict"].clone();
+            }
+            value["delivery"] = delivery;
+        }
+    }
     value["notes"] = if value["parent_id"].is_null() {
         let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT ?")?;
         let rows = stmt
@@ -857,7 +880,19 @@ impl Store {
         tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
         tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
         tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
-        let input = task_prompt(&t);
+        let mut input = task_prompt(&t);
+        if t["review_state"] == "changes_requested" {
+            input.push_str("\nAddress the feedback. Check existing effects before acting. Do not repeat external actions already completed.");
+            let mut answers = tx.prepare(
+                "SELECT text FROM task_inputs WHERE root_id=?1 AND question_id IS NOT NULL
+                 AND run_id IN (SELECT id FROM runs WHERE review_task_id=?1) ORDER BY seq DESC LIMIT 8",
+            )?;
+            for answer in answers.query_map([t["id"].as_str()], |row| row.get::<_, String>(0))? {
+                let answer = answer?;
+                input.push_str("\nPrior user answer (newest first): ");
+                input.push_str(&answer[..answer.floor_char_boundary(2048)]);
+            }
+        }
         tx.execute(
             "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
             params![run, agent, input, now()],

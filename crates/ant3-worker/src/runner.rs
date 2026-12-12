@@ -20,6 +20,8 @@ struct ClaimedTool {
     store: Store,
     run: String,
     allow_handoff: bool,
+    mode: Option<permissions::ApprovalMode>,
+    require_claim: bool,
 }
 #[async_trait::async_trait]
 impl Tool for ClaimedTool {
@@ -45,15 +47,33 @@ impl Tool for ClaimedTool {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
-        let board = self
-            .store
-            .read_board(&self.run)
-            .map_err(|e| Error::new(e.1))?;
-        let scope = &board["scope"];
-        if scope["claimed_task_id"].as_str().is_none()
-            && !(self.allow_handoff && scope["handoff"] == true)
-        {
-            return Err(Error::new("board_claim_required"));
+        if self.require_claim {
+            let board = self.store.read_board(&self.run).map_err(|e| Error::new(e.1))?;
+            let scope = &board["scope"];
+            if scope["claimed_task_id"].as_str().is_none()
+                && !(self.allow_handoff && scope["handoff"] == true)
+            {
+                return Err(Error::new("board_claim_required"));
+            }
+        }
+        let name = self.inner.spec().name;
+        if self.mode.is_some_and(|mode| mode.asks_for(&name)) {
+            let detail = ["command", "path", "url", "query", "executor", "patch", "input"]
+                .iter().find_map(|key| args[*key].as_str()).unwrap_or_default();
+            let prompt = if name == "web_search" {
+                let endpoint = reqwest::Url::parse(&super::actions::search_endpoint())
+                    .map_err(|_| Error::new("invalid_search_endpoint"))?;
+                format!("{name} · {} · {detail}", endpoint.host_str().unwrap_or_default())
+            } else {
+                format!("{name} · {detail}")
+            };
+            let approved = tokio::select! {
+                _ = cancel.cancelled() => false,
+                allowed = super::acp::approve(&self.store, &self.run, &prompt) => allowed,
+            };
+            if !approved || cancel.is_cancelled() {
+                return Err(Error::new("approval_denied"));
+            }
         }
         self.inner
             .execute_with_progress(context, args, cancel, progress)
@@ -66,6 +86,7 @@ struct RunObserver {
 }
 struct StreamingModel {
     provider: Arc<ant3_models::Provider>,
+    workspace: Option<std::path::PathBuf>,
     store: Store,
     run: String,
 }
@@ -81,7 +102,7 @@ impl Model for StreamingModel {
     }
     async fn complete(
         &self,
-        input: ModelInput,
+        mut input: ModelInput,
         live: &LiveOutput,
         cancel: CancellationToken,
     ) -> Result<ModelReply> {
@@ -100,6 +121,9 @@ impl Model for StreamingModel {
             }
         }
 
+        if !live.is_internal() && let Some(root) = &self.workspace {
+            crate::workspaces::attach_images(root, &mut input);
+        }
         let generation = uuid::Uuid::new_v4().to_string();
         let future = async {
             if live.is_internal() {
@@ -181,12 +205,6 @@ pub(super) async fn execute(
     let snapshot = &work["snapshot"];
     let preset = ant3_platform::presets::runtime_preset(snapshot)?;
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
-    let allows = |name: &str| {
-        configuration
-            .tools
-            .as_ref()
-            .is_none_or(|tools| tools.iter().any(|tool| tool == name))
-    };
     let kind = AntKind::from_preset(&preset.name, &preset.version);
     let permissions = kind
         .map(|kind| store.settings_config().map(|settings| settings.ant_permissions.for_kind(kind)))
@@ -195,10 +213,14 @@ pub(super) async fn execute(
     let demo = cfg!(feature = "test-support") && preset.protocol == Protocol::Demo;
     let agent_available = permissions.allows_external()
         && configuration.agent.as_ref().is_some_and(|agent| acp.contains(&agent.executor));
+    if configuration.agent_only && !agent_available && resume_count == 0 {
+        return Err(fault(409, "preset_agent_unavailable"));
+    }
     // Resuming a Harness run must keep its existing session and tool receipts.
     let use_external_agent = resume_count == 0
         && configuration.use_external_agent(provider.is_ok() || demo, agent_available);
     let queen = kind == Some(AntKind::Queen);
+    let allows = |name: &str| configuration.allows_tool(kind, permissions, name);
     let bound = if queen && configuration.plugins.is_none() {
         Vec::new()
     } else {
@@ -263,6 +285,8 @@ pub(super) async fn execute(
         "{}\nPurpose: {}\nObjective: {}",
         preset.instructions, preset.purpose, preset.objective
     );
+    let phase = super::harness::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
+    instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
     let memo = if board.is_some() && audit.is_none() {
         let documents: Vec<_> = store.colony_memory_documents()?.into_iter()
             .filter(|document| !document.text.trim().is_empty())
@@ -316,6 +340,7 @@ pub(super) async fn execute(
         );
     }
     if use_external_agent {
+        store.record("execution.profile",run,json!({"phase":phase,"executor":"acp","interactive":false,"tools":[],"skills":[]}))?;
         let choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
@@ -355,6 +380,7 @@ pub(super) async fn execute(
                 super::workspaces::workspace_path(&store.workspace_root()?, agent),
                 choice,
                 run,
+                permissions.mode,
                 prompt,
                 cancel,
             )
@@ -380,6 +406,8 @@ pub(super) async fn execute(
     } else {
         Arc::new(StreamingModel {
             provider: provider?,
+            workspace: store.workspace_root().ok().filter(|_| audit.is_none() && allows("read"))
+                .map(|root| super::workspaces::workspace_path(&root, agent)),
             store: store.clone(),
             run: run.into(),
         })
@@ -407,18 +435,27 @@ pub(super) async fn execute(
             registry.tool(tool).map_err(core_error)?;
         }
     } else {
-        let scope_tool = |inner: Arc<dyn Tool>, allow_handoff| -> Arc<dyn Tool> {
-            if board.is_some() {
+        let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
+            let web = matches!(inner.spec().name.as_str(), "web_fetch" | "web_search");
+            let mode = if web && (permissions.mode.is_none() || !permissions.allows_external()) {
+                Some(permissions::ApprovalMode::Ask)
+            } else {
+                permissions.mode
+            };
+            if require_claim || mode.is_some_and(|mode| mode.asks_for(&inner.spec().name)) {
                 Arc::new(ClaimedTool {
                     inner,
                     store: store.clone(),
                     run: run.into(),
                     allow_handoff,
+                    require_claim,
+                    mode,
                 })
             } else {
                 inner
             }
         };
+        let scope_tool = |inner, allow_handoff| guarded(inner, allow_handoff, board.is_some());
         let work_tool = |inner| scope_tool(inner, false);
         if let Some(memory) = &memory {
             let tool = work_tool(super::plugins::tool(memory.capability()));
@@ -431,6 +468,15 @@ pub(super) async fn execute(
             registry.tool(tool).map_err(core_error)?;
         }
         if let Ok(root) = store.workspace_root() {
+            {
+                for tool in super::actions::tools(store, run, super::workspaces::workspace_path(&root, agent)) {
+                    let name = tool.spec().name;
+                    if allows(&name) {
+                        tools.push(name);
+                        registry.tool(work_tool(tool)).map_err(core_error)?;
+                    }
+                }
+            }
             if permissions.allows_external() && (configuration.agent.is_some()
                 || (snapshot.get("configuration").is_none() && !solo && !queen))
                 && let Some(tool) =
@@ -439,9 +485,9 @@ pub(super) async fn execute(
                 tools.push(tool.spec().name);
                 registry.tool(scope_tool(tool, true)).map_err(core_error)?;
             }
-            for name in ["read", "write", "edit", "bash"]
+            for name in ["read", "write", "edit", "apply_patch", "bash"]
                 .into_iter()
-                .filter(|name| allows(name) && permissions.allows(name) && (!queen || AntKind::queen_tool(name)))
+                .filter(|name| allows(name))
             {
                 let tool = scope_tool(
                     Arc::new(super::local::LocalTool {
@@ -455,35 +501,46 @@ pub(super) async fn execute(
                 registry.tool(tool).map_err(core_error)?;
             }
         }
-        if board.is_some() && !solo {
+        if board.is_some() {
             for tool in ant3_platform::board::tools(store.clone(), run) {
                 let name = tool.spec().name;
-                if name != "platform.board.claim" && (!queen || AntKind::queen_tool(&name)) {
+                if name != "platform.board.claim" && (!solo || name == "platform.board.progress") && allows(&name) {
                     tools.push(name);
                     registry.tool(tool).map_err(core_error)?;
                 }
             }
         }
-        if !queen {
-            if board.is_some() && !solo {
-                for tool in ant3_platform::notes::tools(store.clone(), run) {
-                    tools.push(tool.spec().name);
-                    registry.tool(tool).map_err(core_error)?;
-                }
+        if !queen && board.is_some() && !solo {
+            for tool in ant3_platform::notes::tools(store.clone(), run) {
+                tools.push(tool.spec().name);
+                registry.tool(tool).map_err(core_error)?;
             }
-            let mut organization_tools = crate::workspaces::tools(store.clone(), run);
-            if !solo {
-                organization_tools.push(ant3_platform::messaging::tool(store.clone(), run));
-            }
-            for tool in organization_tools {
-                let name = tool.spec().name;
-                if permissions.allows(&name) {
-                    tools.push(name);
-                    registry.tool(tool).map_err(core_error)?;
-                }
+        }
+        let mut organization_tools = crate::workspaces::tools(store.clone(), run);
+        if !solo && !queen {
+            organization_tools.push(ant3_platform::messaging::tool(store.clone(), run));
+        }
+        for tool in organization_tools {
+            let name = tool.spec().name;
+            if allows(&name) {
+                tools.push(name);
+                registry.tool(guarded(tool, false, false)).map_err(core_error)?;
             }
         }
     }
+    super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some()).map_err(core_error)?;
+    let skills = registry.skill_names();
+    let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
+    let mut available = tools.clone();
+    if !skills.is_empty() { available.push("skill_load".into()); }
+    if audit.is_none() { available.push("tool_load".into()); }
+    if interactive { available.extend(["platform.run.ask_user".into(), "platform.run.wait".into()]); }
+    store.record("execution.profile", run, json!({
+        "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
+        "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
+        "permissions":{"workspace_write":tools.iter().any(|name|matches!(name.as_str(),"write"|"edit"|"platform.workspace.write"|"platform.workspace.publish")),"shell":tools.iter().any(|name|name=="bash"),"external":tools.iter().any(|name|name=="external.acp")},
+        "local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
+    }))?;
     registry.observer(Arc::new(RunObserver {
         store: store.clone(),
         run: run.into(),
@@ -495,7 +552,7 @@ pub(super) async fn execute(
             instructions,
             tools,
             required_tool: audit.as_ref().map(|_| "platform.board.audit.report".into()),
-            skills: vec![],
+            skills,
         })
         .map_err(core_error)?;
     let harness = Ant::new(
@@ -507,20 +564,10 @@ pub(super) async fn execute(
         },
     )
     .with_provider_managed_context();
-    let harness = if board.as_ref().is_some_and(|scope| scope["handoff"] != true)
-        && audit.is_none()
-        && allows("platform.run.wait")
-    {
-        harness.with_timer_wait()
-    } else {
-        harness
-    };
-    let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true)
-        && audit.is_none() && allows("platform.run.ask_user");
     let interactive_store = InteractiveStore { store, run };
     let (harness, session_store): (_, &dyn SessionStore) = if interactive {
         store.enable_operator_input(run)?;
-        (harness.with_user_input(), &interactive_store)
+        (harness.with_timer_wait().with_user_input(), &interactive_store)
     } else {
         (harness, store)
     };
