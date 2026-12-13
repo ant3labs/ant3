@@ -317,7 +317,7 @@ pub(super) async fn execute(
     let phase = super::harness::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
     instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
     if root && !use_external_agent {
-        instructions.push_str("\nReply directly by default for questions, discussion and status updates. Do not ask for acceptance. For a standalone deliverable such as a report, long research result or draft, call platform.board.delivery with kind delivery before your final answer. Include a concise chat summary in the user's language and give the full Markdown document in the final answer. Use kind review only if the user explicitly requests final sign-off. A request to review something or generic acceptance criteria do not imply sign-off. Execution approvals are separate.");
+        instructions.push_str("\nReply directly by default for questions, research, discussion and status updates. Do not ask for acceptance. For a standalone deliverable call platform.board.delivery with kind delivery before the final answer. Use kind review only for explicit final sign-off. Independently decide whether a document is useful: for reports, proposals or drafts include a concise summary in the user's language in the tool call and the complete Markdown in the final answer. Omit summary for chat answers and file handoffs. Length or sign-off alone never requires a document. Execution approvals are separate.");
     }
     let memo = if board.is_some() && audit.is_none() {
         let documents: Vec<_> = store.colony_memory_documents()?.into_iter()
@@ -680,6 +680,11 @@ fn delivery_summary_is_separate_from_the_document_and_keeps_review_intent() {
     assert_eq!(report["summary"], "Key finding");
     assert_eq!(report["output"], "# Full report");
     assert_eq!(report["completion_kind"], "review");
+    let direct = completion_report(json!({"output":"Done","observations":[
+        {"call":{"name":"platform.board.delivery"},"output":{"content":{"kind":"review"}}}
+    ]}), true);
+    assert_eq!(direct["completion_kind"], "review");
+    assert!(direct.get("summary").is_none());
 }
 
 fn model_profile(metadata: &Value) -> Value {
