@@ -178,6 +178,9 @@ impl Router {
                     ("apply_patch", "Apply exact context hunks atomically to a workspace file"),
                     ("web_fetch", "Fetch public HTTPS text"),
                     ("web_search", "Search using the configured HTTPS search service"),
+                    ("browser", "Render and interact with a web page in an isolated Obscura session"),
+                    #[cfg(target_os = "macos")]
+                    ("computer_use", "Observe and control an authorized macOS window using CUA"),
                     ("find", "Find files by name in the workspace"),
                     ("grep", "Search workspace file contents"),
                     ("update_plan", "Maintain a user-visible work plan"),

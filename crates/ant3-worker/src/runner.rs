@@ -72,7 +72,9 @@ impl Tool for ClaimedTool {
         if self.mode.is_some_and(|mode| mode.asks_for(&name)) {
             let detail = ["command", "path", "url", "query", "executor", "patch", "input"]
                 .iter().find_map(|key| args[*key].as_str()).unwrap_or_default();
-            let prompt = if name == "web_search" {
+            let prompt = if matches!(name.as_str(), "computer_use" | "browser") {
+                super::interaction::approval(&name, &args)
+            } else if name == "web_search" {
                 let endpoint = reqwest::Url::parse(&super::actions::search_endpoint())
                     .map_err(|_| Error::new("invalid_search_endpoint"))?;
                 format!("{name} · {} · {detail}", endpoint.host_str().unwrap_or_default())
@@ -99,6 +101,7 @@ struct RunObserver {
     run: String,
 }
 struct StreamingModel {
+    frames: super::interaction::Frames,
     provider: Arc<ant3_models::Provider>,
     workspace: Option<std::path::PathBuf>,
     store: Store,
@@ -135,8 +138,11 @@ impl Model for StreamingModel {
             }
         }
 
-        if !live.is_internal() && let Some(root) = &self.workspace {
-            crate::workspaces::attach_images(&self.store, root, &mut input);
+        if !live.is_internal() {
+            self.frames.attach(&mut input);
+            if let Some(root) = &self.workspace {
+                crate::workspaces::attach_images(&self.store, root, &mut input);
+            }
         }
         let generation = uuid::Uuid::new_v4().to_string();
         let future = async {
@@ -420,6 +426,7 @@ pub(super) async fn execute(
         }
         return Ok(completion_report(output, root));
     }
+    let frames = super::interaction::Frames::default();
     let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo && provider.is_err() {
         #[cfg(feature = "test-support")]
         {
@@ -431,6 +438,7 @@ pub(super) async fn execute(
         }
     } else {
         Arc::new(StreamingModel {
+            frames: frames.clone(),
             provider: provider?,
             workspace: store.workspace_root().ok().filter(|_| audit.is_none() && allows("read"))
                 .map(|root| super::workspaces::workspace_path(&root, agent)),
@@ -463,7 +471,7 @@ pub(super) async fn execute(
     } else {
         let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
             let name = inner.spec().name;
-            let web = matches!(name.as_str(), "web_fetch" | "web_search");
+            let web = matches!(name.as_str(), "web_fetch" | "web_search" | "browser" | "computer_use");
             let legacy_command = matches!(kind, Some(AntKind::Queen | AntKind::Soldier))
                 && permissions.mode.is_none()
                 && matches!(name.as_str(), "bash" | "exec_command" | "write_stdin");
@@ -503,7 +511,8 @@ pub(super) async fn execute(
         }
         if let Ok(root) = store.workspace_root() {
             {
-                for tool in super::actions::tools(store, run, super::workspaces::workspace_path(&root, agent)) {
+                for tool in super::actions::tools(store, run, super::workspaces::workspace_path(&root, agent))
+                    .into_iter().chain(super::interaction::tools(frames)) {
                     let name = tool.spec().name;
                     if allows(&name) {
                         tools.push(name);
@@ -877,7 +886,9 @@ async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_autho
     let profile = &store.board_task(id).unwrap()["execution_profile"];
     let tools = profile["tools"].as_array().unwrap();
     for name in ["read", "write", "edit", "bash", "exec_command", "write_stdin",
-        "grep", "find", "web_fetch", "web_search", "platform.run.ask_user", "platform.board.delivery"] {
+        "grep", "find", "web_fetch", "web_search", "browser",
+        #[cfg(target_os = "macos")] "computer_use",
+        "platform.run.ask_user", "platform.board.delivery"] {
         assert!(tools.iter().any(|tool| tool == name), "{name}");
     }
     assert!(!tools.iter().any(|tool| tool.as_str().unwrap().starts_with("platform.board.audit.")));

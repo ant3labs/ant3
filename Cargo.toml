@@ -1,5 +1,7 @@
 [workspace]
+exclude = ["third_party/obscura"]
 members = [
+    "crates/ant3-computer-use",
     "crates/ant3-core",
     "crates/ant3-domain",
     "crates/ant3-telemetry",

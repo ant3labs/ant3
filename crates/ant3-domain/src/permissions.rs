@@ -34,7 +34,8 @@ impl ApprovalMode {
         match tool {
             "write" | "edit" | "apply_patch" | "platform.workspace.write" => self == Self::Ask,
             "platform.workspace.publish" => matches!(self, Self::Ask | Self::AcceptEdits),
-            "bash" | "exec_command" | "write_stdin" | "external.acp" | "web_fetch" | "web_search" => self != Self::FullAccess,
+            "bash" | "exec_command" | "write_stdin" | "external.acp" | "web_fetch" | "web_search"
+            | "browser" | "computer_use" => self != Self::FullAccess,
             _ => false,
         }
     }
@@ -81,6 +82,7 @@ impl ExecutionPermissions {
                 self.workspace_write
             }
             "bash" => self.shell && self.workspace_write,
+            "browser" | "computer_use" => self.allows_external(),
             _ => true,
         }
     }

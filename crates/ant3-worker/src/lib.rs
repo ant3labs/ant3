@@ -20,6 +20,7 @@ pub mod colony_index;
 mod local;
 mod harness;
 mod actions;
+mod interaction;
 mod plugins;
 mod recovery;
 mod runner;

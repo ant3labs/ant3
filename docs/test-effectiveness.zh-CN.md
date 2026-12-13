@@ -13,6 +13,11 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 浏览器与原生窗口 · 有效拦截与误报
+
+- `cargo test --locked -p ant3-worker --features test-support --lib interaction:: -- --include-ignored` 首次加载原生测试程序时缺少 Swift 并发运行库。给最终链接目标添加[系统 Swift 搜索路径](../crates/ant3-computer-use/build.rs)，复验无需环境变量。
+- [公开页面检查](../crates/ant3-worker/src/interaction/tests.rs)最初要求正文含标题，HTTP 200 时也失败。现分别断言状态、标题、正文和样式排除。四项交互测试通过，桌面测试只检查权限状态、工具发现和无观察拒绝，不要求系统授予输入权限。
+
 ### 2026-12-13 · 通用资料读取与来源核对 · 漏检
 
 - [代码搜索](../crates/ant3-worker/src/actions.rs) 原先拒绝 whole_word。新增测试在同一行混用相近名称，修复后仅定位完整词。另一次真实 rustc 检查先复现断言失败，再按命中行应用补丁，重编译并运行通过。

@@ -1,4 +1,5 @@
 [package]
+build = "../ant3-computer-use/build.rs"
 name = "ant3-worker"
 version = "0.1.0"
 edition = "2024"
@@ -9,6 +10,8 @@ license = "MIT"
 test-support = []
 
 [dependencies]
+ant3-computer-use = { path = "../ant3-computer-use", features = ["native"] }
+obscura-browser = { path = "../../third_party/obscura/crates/obscura-browser", features = ["render"] }
 ant3-platform = { path = "../ant3-platform" }
 ant3-models = { path = "../ant3-models" }
 ant3-plugins = { path = "../ant3-plugins", features = ["mcp"] }

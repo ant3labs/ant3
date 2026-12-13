@@ -1,4 +1,5 @@
 [package]
+build = "../ant3-computer-use/build.rs"
 name = "ant3-cli"
 version = "0.1.0"
 edition = "2024"
