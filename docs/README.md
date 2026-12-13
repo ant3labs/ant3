@@ -24,6 +24,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | 文档 | 内容 |
 | --- | --- |
 | [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
+| [通用 Agent 场景目录](agent-scenarios-and-capabilities.zh-CN.md) · [内核能力差距评估](agent-kernel-assessment.zh-CN.md) | 18 个场景的交付要求、8 项能力的证据与下一轮评测计划 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
 | [测试效果记录](test-effectiveness.zh-CN.md) | 测试与 CI 的有效拦截、漏检、误报和改进结果 |
 | [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
