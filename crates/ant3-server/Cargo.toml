@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 
 [dependencies]
+ant3-telemetry = { path = "../ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
 ant3-link = { path = "../ant3-link" }

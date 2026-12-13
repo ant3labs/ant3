@@ -504,15 +504,9 @@ impl Ant {
                 }
                 // The wait before the first token is the longest silent stretch
                 // of a turn; announce it so the surface can say what is happening.
-                let started = json!({"round":round+1});
-                #[cfg(debug_assertions)]
-                let started = {
-                    let mut data = started;
-                    data["model"] = json!(model_metadata.get("model"));
-                    data["request_index"] = json!(session.requests.len());
-                    data["history_len"] = json!(session.turns.len());
-                    data
-                };
+                let started = json!({"round":round+1, "model":model_metadata.get("model"),
+                    "protocol":model_metadata.get("protocol"), "request_index":session.requests.len(),
+                    "history_len":session.turns.len()});
                 self.emit(&ctx,&sequence,"model_started",started).await?;
                 let mut system = instructions.clone();
                 if cycles >= 3 || matches!(&stalled_call, Some((_, 2))) {
@@ -645,8 +639,7 @@ impl Ant {
                 // Reasoning is carried on the completed event so a later replay
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});
-                #[cfg(debug_assertions)]
-                { completed["usage"] = json!(reply.usage); }
+                completed["usage"] = json!(reply.usage);
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
                 }

@@ -2,6 +2,7 @@
 members = [
     "crates/ant3-core",
     "crates/ant3-domain",
+    "crates/ant3-telemetry",
     "crates/ant3-platform",
     "crates/ant3-storage",
     "crates/ant3-plugins",

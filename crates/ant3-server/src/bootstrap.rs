@@ -258,6 +258,7 @@ pub async fn start_with_desktop_preferences(
         return Err("invalid local token file".into());
     }
     let database = ant3_storage::database::prepare_for_daemon(&data_dir)?;
+    let trace_database = database.clone();
     let mut store = Store::open(&database)?;
     let acp = match acp_executors {
         Some(path) => runtime::AcpExecutors::load(&path)?.into(),
@@ -341,8 +342,10 @@ pub async fn start_with_desktop_preferences(
     let cancel_on_exit = shutdown.clone().drop_guard();
     let task = tokio::spawn(async move {
         let _cancel_on_exit = cancel_on_exit;
+        let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
+        traces.abort();
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;
         titles_result?;
