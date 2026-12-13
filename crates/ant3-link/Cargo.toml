@@ -22,5 +22,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["fs", "macros", "sync", "net", "process", "rt", "time"] }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

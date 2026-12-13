@@ -34,6 +34,18 @@ struct Listener {
     task: JoinHandle<()>,
 }
 
+#[derive(Clone, Copy)]
+struct LargeBoard;
+
+fn compress_board(
+    _: StatusCode,
+    _: axum::http::Version,
+    _: &HeaderMap,
+    extensions: &axum::http::Extensions,
+) -> bool {
+    extensions.get::<LargeBoard>().is_some()
+}
+
 #[derive(Clone)]
 struct GatewayState {
     access: AccessStore,
@@ -114,6 +126,7 @@ impl Gateway {
             .route("/ant3-share/pair", post(exchange))
             .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).delete(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
+            .layer(tower_http::compression::CompressionLayer::new().compress_when(compress_board))
             .layer(axum::middleware::from_fn(trace_mobile_read))
             .layer(DefaultBodyLimit::max(crate::limits::SHARED_JSON_BYTES))
             .with_state(state);
@@ -557,6 +570,10 @@ async fn forward(
         return StatusCode::BAD_GATEWAY.into_response();
     };
     let status = response.status();
+    let large_board = path == "/api/v1/board"
+        && method == Method::GET
+        && status == StatusCode::OK
+        && response.content_length().is_none_or(|size| size >= 1024);
     let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
     let language = response.headers().get(header::CONTENT_LANGUAGE).cloned();
     let body = if path == "/api/chat/stream" {
@@ -579,6 +596,9 @@ async fn forward(
     };
     let mut response = Response::new(body);
     *response.status_mut() = status;
+    if large_board {
+        response.extensions_mut().insert(LargeBoard);
+    }
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     if let Some(content_type) = content_type {

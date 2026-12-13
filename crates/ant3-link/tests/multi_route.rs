@@ -127,7 +127,9 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         axum::serve(
             local,
             Router::new()
-                .route("/api/v1/board", get(|| async { Json("same workshop") }))
+                .route("/api/v1/board", get(|uri: axum::http::Uri| async move {
+                    Json("same workshop".repeat(if uri.query() == Some("large") { 8000 } else { 1 }))
+                }))
                 .route(
                     "/api/v1/colony/environment/folders/browse",
                     axum::routing::post(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
@@ -281,6 +283,25 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<String>().await.unwrap(), "same workshop");
+
+    for (query, encoding, compressed) in [
+        ("?large", "gzip", true),
+        ("?large", "identity", false),
+        ("", "gzip", false),
+    ] {
+        let response = client.get(format!("{endpoint}{PREFIX}/api/v1/board{query}"))
+            .bearer_auth(&pair.token)
+            .header("accept-encoding", encoding)
+            .send().await.unwrap().error_for_status().unwrap();
+        if compressed {
+            assert_eq!(response.headers()["content-encoding"], "gzip");
+            assert!(response.bytes().await.unwrap().len() < 1024);
+        } else {
+            assert!(!response.headers().contains_key("content-encoding"));
+            let count = if query.is_empty() { 1 } else { 8000 };
+            assert_eq!(response.json::<String>().await.unwrap(), "same workshop".repeat(count));
+        }
+    }
     for (path, status) in [
         ("tasks", StatusCode::CREATED),
         ("tasks/example/review", StatusCode::NO_CONTENT),
