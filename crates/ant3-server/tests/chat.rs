@@ -420,7 +420,9 @@ async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cur
         }
     };
 
-    let initial = get("/api/v1/board?mobile_sync=true".into()).await;
+    let initial = get("/api/v1/board?mobile_sync=true&task_delta=true".into()).await;
+    assert!(initial["task_order"].is_null());
+    assert!(initial["board"]["tasks"][0].get("trace").is_none());
     let version = initial["board_version"].as_str().unwrap();
     let cursor = initial["conversation"]["newest_seq"].as_i64().unwrap();
     assert_eq!(initial["board"]["tasks"][0]["id"], task["id"]);
@@ -454,6 +456,23 @@ async fn mobile_sync_resumes_a_multi_page_conversation_and_refreshes_a_stale_cur
     let reset = get(sync_path(i64::MAX)).await;
     assert_eq!(reset["conversation"]["incremental"], false);
     assert_eq!(reset["conversation"]["newest_seq"], sequences[104]);
+
+    let added = store.publish_board_task(&PublishInput {
+        title: "Another task".into(),
+        instructions: "Inspect".into(),
+        acceptance: "Report".into(),
+        verification: None,
+        energy_budget: None,
+    }, "mobile-added").unwrap();
+    let delta = get(format!("{}&task_delta=true", sync_path(sequences[104]))).await;
+    let full = get("/api/v1/board?mobile_sync=true&task_delta=true&board_version=expired".into()).await;
+    assert!(full["task_order"].is_null());
+    assert_eq!(delta["board_version"], full["board_version"]);
+    let tasks = full["board"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(delta["task_order"], json!(tasks.iter().map(id).collect::<Vec<_>>()));
+    assert_eq!(delta["board"]["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(delta["board"]["tasks"][0]["id"], added["id"]);
 
     let history = get(format!("/api/chat/history?root_id={}&after=0", id(&task))).await;
     assert_eq!(history["incremental"], true);

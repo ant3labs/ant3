@@ -15,7 +15,7 @@ pub fn router(app: App) -> Router {
             axum::routing::put(preset_configuration),
         )
         .route(ant3_link::WORKER_PATH, post(super::worker::service))
-        .route("/api/v1/board", get(board_list))
+        .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))
         .route("/api/v1/board/tasks", post(board_create))
         .route("/api/v1/board/tasks/{id}", get(board_show))
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))

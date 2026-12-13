@@ -60,29 +60,79 @@ fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
 #[derive(Deserialize)]
 pub(super) struct BoardQuery {
     mobile_sync: Option<bool>,
+    task_delta: Option<bool>,
     board_version: Option<String>,
     after: Option<i64>,
 }
 
+type TaskDigests = HashMap<String, [u8; 32]>;
+
+// Keep only digests, scoped to this router. Eviction or restart falls back to a full board.
+#[derive(Clone, Default)]
+pub(super) struct MobileBoards(
+    std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(String, TaskDigests)>>>,
+);
+
+impl MobileBoards {
+    fn delta(&self, board: &mut Value, version: &str, base: Option<&str>) -> Option<Vec<String>> {
+        let tasks = board["tasks"].as_array_mut()?;
+        let mut current = TaskDigests::with_capacity(tasks.len());
+        for task in tasks.iter() {
+            let id = task["id"].as_str()?;
+            current.insert(id.to_owned(), Sha256::digest(task.to_string()).into());
+        }
+        let mut history = self.0.lock().ok()?;
+        let order = history.iter().find(|(key, _)| Some(key.as_str()) == base).map(|(_, old)| {
+            let order = tasks.iter().map(|task| task["id"].as_str().unwrap().to_owned()).collect();
+            tasks.retain(|task| {
+                let id = task["id"].as_str().unwrap();
+                old.get(id) != current.get(id)
+            });
+            order
+        });
+        if !history.iter().any(|(key, _)| key == version) {
+            history.push_front((version.to_owned(), current));
+            history.truncate(16);
+        }
+        order
+    }
+}
+
 pub(super) async fn board_list(
     State(app): State<App>,
+    axum::Extension(history): axum::Extension<MobileBoards>,
     Query(query): Query<BoardQuery>,
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
-    let board = board_value(&app, &executors)?;
+    let mut board = board_value(&app, &executors)?;
     if query.mobile_sync != Some(true) {
         return Ok(Json(board));
     }
 
+    // Trace strength decays with wall time even on a completely idle board.
+    if let Some(tasks) = board["tasks"].as_array_mut() {
+        for task in tasks {
+            if let Some(fields) = task.as_object_mut() {
+                fields.remove("trace");
+            }
+        }
+    }
     let version: String = Sha256::digest(board.to_string().as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let conversation = app.store.channel_conversation_page(None, query.after)?;
+    let changed = query.board_version.as_deref() != Some(&version);
+    let order = if query.task_delta == Some(true) && changed {
+        history.delta(&mut board, &version, query.board_version.as_deref())
+    } else {
+        None
+    };
     Ok(Json(json!({
         "board_version": version,
-        "board": (query.board_version.as_deref() != Some(&version)).then_some(board),
+        "task_order": order,
+        "board": changed.then_some(board),
         "conversation": conversation,
     })))
 }
