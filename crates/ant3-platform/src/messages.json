@@ -87,6 +87,17 @@
     "ru": "Вызов инструмента",
     "sv": "Anropa verktyg"
   },
+  "执行 {} 命令": {
+    "en": "Run {}",
+    "es": "Ejecutar {}",
+    "pt-BR": "Executar {}",
+    "fr": "Exécuter {}",
+    "de": "{} ausführen",
+    "ja": "{} を実行",
+    "ko": "{} 실행",
+    "ru": "Выполнить {}",
+    "sv": "Kör {}"
+  },
   "调用 {}": {
     "en": "Call {}",
     "es": "Llamar a {}",
