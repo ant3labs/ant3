@@ -22,6 +22,10 @@ pub struct ConversationContext {
 }
 
 impl ConversationContext {
+    pub fn has_reference(&self) -> bool {
+        self.referenced_task.is_some()
+    }
+
     pub fn prompt(&self, max_bytes: usize) -> String {
         if self.recent_turns.is_empty() && self.referenced_task.is_none() {
             return String::new();

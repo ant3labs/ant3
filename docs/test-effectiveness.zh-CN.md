@@ -13,6 +13,10 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 并行读取与桌面端联编 · 有效拦截
+
+预期 `cargo test --locked -p ant3-desktop` 能编译对应内核并运行桌面测试。首次联编在 [engine.rs](../crates/ant3-core/src/engine.rs) 报 E0433，补齐 Arc 导入后 60 项通过。[重复读取回归用例](../crates/ant3-worker/tests/support/core_loop.rs) 同时检查两次执行对应三个调用 ID。
+
 ### 2026-12-13 · 审批档位与旧工具限制 · 漏检
 
 原测试只检查档位序列化，没有覆盖工蚁选中完全访问、外部执行关闭时网页工具仍被强制询问的问题。[配置回归用例](../crates/ant3-server/tests/board.rs)首次运行时旧配置返回空档位。内核统一解析后重跑通过，保留显式工具限制，按档位决定网页读取是否询问。[动作测试](../crates/ant3-domain/src/permissions.rs)区分已有页面读取、界面输入及未知动作。

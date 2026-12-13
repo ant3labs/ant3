@@ -1,6 +1,119 @@
 use super::*;
 use std::sync::Mutex as StdMutex;
 
+#[tokio::test]
+async fn identical_parallel_reads_execute_once_but_keep_all_receipts() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Reads(AtomicUsize);
+    #[async_trait::async_trait]
+    impl Tool for Reads {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "read".into(),
+                description: String::new(),
+                parameters: json!({"type":"object"}),
+                mutates: false,
+            }
+        }
+        fn parallel_safe(&self) -> bool {
+            true
+        }
+        async fn execute(
+            &self,
+            _: &Context,
+            args: Value,
+            _: CancellationToken,
+        ) -> Result<ToolOutput> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            Ok(ToolOutput {
+                content: args,
+                changed: false,
+            })
+        }
+    }
+    struct Batch;
+    #[async_trait::async_trait]
+    impl Model for Batch {
+        async fn complete(
+            &self,
+            input: ModelInput,
+            _: &LiveOutput,
+            _: CancellationToken,
+        ) -> Result<ModelReply> {
+            let done = input.turns.iter().any(|t| matches!(t, Turn::Tools(_)));
+            let calls = if done {
+                vec![]
+            } else {
+                ["a", "b", "a"]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| Call {
+                        id: format!("read-{i}"),
+                        name: "read".into(),
+                        arguments: json!({"path":path}),
+                    })
+                    .collect()
+            };
+            Ok(ModelReply {
+                text: "ok".into(),
+                calls,
+                usage: None,
+                continuation: Value::Null,
+                reasoning: None,
+            })
+        }
+    }
+    let reads = Arc::new(Reads(AtomicUsize::new(0)));
+    let mut registry = Registry::default();
+    registry
+        .source(Arc::new(super::runner::InputSource))
+        .unwrap();
+    registry.model("reader", Arc::new(Batch)).unwrap();
+    registry.tool(reads.clone()).unwrap();
+    registry
+        .task(AgentProfile {
+            name: "agent".into(),
+            instructions: "Inspect files".into(),
+            tools: vec!["read".into()],
+            required_tool: None,
+            skills: vec![],
+        })
+        .unwrap();
+    let report = Ant::new(
+        registry,
+        Limits {
+            rounds: 2,
+            tool_calls: 4,
+            timeout: Duration::from_secs(10),
+        },
+    )
+    .run_session(
+        &Store::memory().unwrap(),
+        "batch",
+        InboundEvent {
+            source: "platform".into(),
+            id: "batch".into(),
+            payload: json!({"text":"Read the files."}),
+        },
+        "reader",
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(reads.0.load(Ordering::SeqCst), 2);
+    assert_eq!(report.observations.len(), 3);
+    for (i, path) in ["a", "b", "a"].into_iter().enumerate() {
+        let item = report
+            .observations
+            .iter()
+            .find(|o| o.call.id == format!("read-{i}"))
+            .unwrap();
+        assert_eq!(item.output.content["path"], path);
+    }
+}
+
 #[derive(Default)]
 struct Reader {
     recover: bool,

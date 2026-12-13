@@ -4,6 +4,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
     future::Future,
+    sync::Arc,
     task::Poll,
     time::Instant,
 };
@@ -562,8 +563,10 @@ impl Ant {
                 let model_cancel = cancel.child_token();
                 let response = tokio::time::timeout(remaining, model.complete(input, &live, model_cancel.clone()));
                 tokio::pin!(response);
-                let heartbeat = Duration::from_secs(30);
-                let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
+                let mut interval = tokio::time::interval_at(
+                    tokio::time::Instant::now() + Duration::from_secs(2), Duration::from_secs(30)
+                );
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 let poll_period = Duration::from_millis(500);
                 let mut operator_poll = tokio::time::interval_at(tokio::time::Instant::now() + poll_period, poll_period);
@@ -690,10 +693,26 @@ impl Ant {
                             for call in &batch {
                                 self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
                             }
+                            // Reuse a read only inside this already admitted parallel batch.
+                            // Every provider call ID still receives its own durable receipt.
+                            let mut reads = std::collections::HashMap::new();
                             for call in batch {
                                 calls.pop_front();
                                 count += 1;
-                                pending.push(Box::pin(self.execute_call(&ctx, &sequence, call, start, batch_cancel.clone())));
+                                let shared = matches!(call.name.as_str(), "read" | "grep" | "find").then(|| {
+                                    reads.entry((call.name.clone(), call.arguments.clone()))
+                                        .or_insert_with(|| Arc::new(tokio::sync::OnceCell::<ToolOutput>::new())).clone()
+                                });
+                                let execute = self.execute_call(&ctx, &sequence, call.clone(), start, batch_cancel.clone());
+                                pending.push(Box::pin(async move {
+                                    match shared {
+                                        Some(result) => {
+                                            let output = result.get_or_init(|| async {execute.await.1}).await;
+                                            (call, output.clone())
+                                        }
+                                        None => execute.await,
+                                    }
+                                }));
                             }
                         }
                     }

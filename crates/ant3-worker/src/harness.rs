@@ -4,13 +4,46 @@ use ant3_platform::presets::Configuration;
 
 pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Start {
+    Full,
+    Web,
+    Query,
+}
+
+// Only affects the first tool catalog. Permissions and tool_load stay unchanged.
+pub(super) fn standalone_query(input: &str) -> bool {
+    let text = input.trim().to_lowercase();
+    if text.chars().count() > 96 || text.contains(['\n', '；', ';'])
+        || ["上次", "之前", "刚才", "继续", "上面", "对比", "比较", "这个", "那个", "然后", "顺便",
+            "分析", "排查", "调研", "修改", "删除", "安装", "清理", "修复", "实现", "部署",
+            "previous", "again", "compare", "install", "delete", "fix ", "update ", " and "]
+            .iter().any(|term| text.contains(term))
+    {
+        return false;
+    }
+    ["看下", "看看", "看一下", "查下", "查一下", "查询", "多少", "如何", "几点", "什么是",
+     "是什么", "列出", "显示", "how much", "how many", "what is", "show me", "check "]
+        .iter().any(|term| text.contains(term))
+}
+
+#[test]
+fn short_questions_keep_followups_and_changes_on_the_full_path() {
+    for query in ["给我看下电脑上的磁盘空间如何", "现在几点", "Check disk usage"] {
+        assert!(standalone_query(query));
+    }
+    for task in ["看看上次的结果", "查一下磁盘然后清理缓存", "这个如何", "修复登录失败", "check and update dependencies"] {
+        assert!(!standalone_query(task));
+    }
+}
+
 pub(super) fn register(
     registry: &mut Registry,
     configuration: &Configuration,
     kind: Option<AntKind>,
     collaboration: bool,
     audit: bool,
-    lookup: bool,
+    start: Start,
 ) -> Result<()> {
     let bundle = FileBundle::embedded(&[
         ("manifest.json", MANIFEST),
@@ -38,7 +71,10 @@ pub(super) fn register(
             .tool_names()
             .into_iter()
             .filter(|name| {
-                if lookup {
+                if start == Start::Query {
+                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search");
+                }
+                if start == Start::Web {
                     return matches!(name.as_str(), "web_fetch" | "web_search" | "information_sources" | "information_source_record" | "browser" | "platform.board.progress" | "platform.board.delivery");
                 }
                 !matches!(
