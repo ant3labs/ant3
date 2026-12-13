@@ -164,9 +164,13 @@ impl AcpExecutors {
         store: Store,
         workspace: PathBuf,
         choice: Option<AgentChoice>,
+        mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
     ) -> Option<Arc<dyn Tool>> {
         self.executor_tool(store, workspace, choice)
-            .map(|tool| Arc::new(tool) as Arc<dyn Tool>)
+            .map(|mut tool| {
+                tool.mode = mode;
+                Arc::new(tool) as Arc<dyn Tool>
+            })
     }
 
     fn executor_tool(

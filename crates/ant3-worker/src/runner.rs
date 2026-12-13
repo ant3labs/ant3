@@ -69,7 +69,7 @@ impl Tool for ClaimedTool {
             }
         }
         let name = self.inner.spec().name;
-        if self.mode.is_some_and(|mode| mode.asks_for(&name)) {
+        if self.mode.is_some_and(|mode| mode.asks_for_action(&name, args["action"].as_str())) {
             let detail = ["command", "path", "url", "query", "executor", "patch", "input"]
                 .iter().find_map(|key| args[*key].as_str()).unwrap_or_default();
             let prompt = if matches!(name.as_str(), "computer_use" | "browser") {
@@ -471,15 +471,7 @@ pub(super) async fn execute(
     } else {
         let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
             let name = inner.spec().name;
-            let web = matches!(name.as_str(), "web_fetch" | "web_search" | "browser" | "computer_use");
-            let legacy_command = matches!(kind, Some(AntKind::Queen | AntKind::Soldier))
-                && permissions.mode.is_none()
-                && matches!(name.as_str(), "bash" | "exec_command" | "write_stdin");
-            let mode = if legacy_command || (web && (permissions.mode.is_none() || !permissions.allows_external())) {
-                Some(permissions::ApprovalMode::Ask)
-            } else {
-                permissions.mode
-            };
+            let mode = Some(permissions.approval_mode());
             let supports_workdir = memory.is_some() && matches!(name.as_str(),
                 "read" | "write" | "edit" | "apply_patch" | "bash" | "exec_command" | "find" | "grep"
                 | "platform.workspace.list" | "platform.workspace.read" | "platform.workspace.write" | "platform.workspace.publish");
@@ -523,7 +515,7 @@ pub(super) async fn execute(
             if permissions.allows_external() && (configuration.agent.is_some()
                 || (snapshot.get("configuration").is_none() && !solo && !queen))
                 && let Some(tool) =
-                    acp.tool(store.clone(), super::workspaces::workspace_path(&root, agent), configuration.agent.clone())
+                    acp.tool(store.clone(), super::workspaces::workspace_path(&root, agent), configuration.agent.clone(), permissions.mode)
             {
                 tools.push(tool.spec().name);
                 registry.tool(scope_tool(tool, true)).map_err(core_error)?;

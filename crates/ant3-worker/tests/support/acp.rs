@@ -65,10 +65,10 @@ async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
     let store = Store::memory().unwrap();
     let config = executors();
     let first_run = config
-        .tool(store.clone(), workspace.0.join("first"), None)
+        .tool(store.clone(), workspace.0.join("first"), None, None)
         .unwrap();
     let second_run = config
-        .tool(store.clone(), workspace.0.join("second"), None)
+        .tool(store.clone(), workspace.0.join("second"), None, None)
         .unwrap();
     let cancel = CancellationToken::new();
     let context = context();
@@ -142,7 +142,7 @@ async fn configured_executors_share_a_tool_and_keep_separate_run_sessions() {
 async fn acp_records_streaming_details_final_only_results_and_partial_errors() {
     let workspace = Workspace::new();
     let store = Store::memory().unwrap();
-    let tool = executors().tool(store.clone(), workspace.0.join("fixture"), None).unwrap();
+    let tool = executors().tool(store.clone(), workspace.0.join("fixture"), None, None).unwrap();
     let context = context();
     for (prompt, expected) in [("details", "已经完成"), ("final-only", "非流式结果")] {
         let result = tool.execute(&context, json!({"executor":"first","prompt":prompt}), CancellationToken::new()).await.unwrap();

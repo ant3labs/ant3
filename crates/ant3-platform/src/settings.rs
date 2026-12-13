@@ -145,6 +145,7 @@ impl Settings {
                 _ => {}
             }
         }
+        settings.ant_permissions = settings.ant_permissions.resolved();
         settings.validate()?;
         Ok(settings)
     }
@@ -173,7 +174,9 @@ impl Settings {
     pub(crate) fn merged(base: &Self, patch: &Value) -> PResult<Self> {
         let mut current = serde_json::to_value(base)?;
         merge(&mut current, patch);
-        serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))
+        let mut next: Self = serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))?;
+        next.ant_permissions = next.ant_permissions.resolved();
+        Ok(next)
     }
     pub fn validate(&self) -> PResult<()> {
         self.default_work_kind()?;

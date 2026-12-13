@@ -11,6 +11,13 @@ pub struct AntPermissions {
 }
 
 impl AntPermissions {
+    pub fn resolved(mut self) -> Self {
+        for rights in [&mut self.queen, &mut self.worker, &mut self.soldier] {
+            rights.mode = Some(rights.approval_mode());
+        }
+        self
+    }
+
     pub fn for_kind(&self, kind: AntKind) -> ExecutionPermissions {
         match kind {
             AntKind::Queen => self.queen,
@@ -34,10 +41,24 @@ impl ApprovalMode {
         match tool {
             "write" | "edit" | "apply_patch" | "platform.workspace.write" => self == Self::Ask,
             "platform.workspace.publish" => matches!(self, Self::Ask | Self::AcceptEdits),
-            "bash" | "exec_command" | "write_stdin" | "external.acp" | "web_fetch" | "web_search"
-            | "browser" | "computer_use" => self != Self::FullAccess,
+            "web_fetch" | "web_search" => matches!(self, Self::Ask | Self::AcceptEdits),
+            "bash" | "exec_command" | "write_stdin" | "external.acp" | "browser"
+            | "computer_use" => self != Self::FullAccess,
             _ => false,
         }
+    }
+
+    pub fn asks_for_action(self, tool: &str, action: Option<&str>) -> bool {
+        if self == Self::Auto
+            && matches!(
+                (tool, action),
+                ("browser", Some("snapshot" | "extract" | "screenshot"))
+                    | ("computer_use", Some("permissions" | "describe"))
+            )
+        {
+            return false;
+        }
+        self.asks_for(tool)
     }
 
     pub fn accepts_acp(self, kind: &str) -> bool {
@@ -72,6 +93,17 @@ impl Default for ExecutionPermissions {
 }
 
 impl ExecutionPermissions {
+    /// Old clients stored capability limits only. Never infer full access from them.
+    pub fn approval_mode(self) -> ApprovalMode {
+        self.mode.unwrap_or(if !self.workspace_write {
+            ApprovalMode::Ask
+        } else if !self.shell {
+            ApprovalMode::AcceptEdits
+        } else {
+            ApprovalMode::Auto
+        })
+    }
+
     pub fn allows_external(self) -> bool {
         self.workspace_write && self.shell && self.external
     }
@@ -85,5 +117,29 @@ impl ExecutionPermissions {
             "browser" | "computer_use" => self.allows_external(),
             _ => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_observes_but_does_not_authorize_input_or_unknown_actions() {
+        for (tool, read, change) in [
+            ("browser", "snapshot", "click"),
+            ("browser", "extract", "fill"),
+            ("browser", "screenshot", "open"),
+            ("computer_use", "describe", "type_text"),
+            ("computer_use", "permissions", "click"),
+        ] {
+            assert!(!ApprovalMode::Auto.asks_for_action(tool, Some(read)));
+            assert!(ApprovalMode::Auto.asks_for_action(tool, Some(change)));
+            assert!(ApprovalMode::Auto.asks_for_action(tool, None));
+            assert!(ApprovalMode::Auto.asks_for_action(tool, Some("unknown")));
+            assert!(ApprovalMode::Ask.asks_for_action(tool, Some(read)));
+            assert!(!ApprovalMode::FullAccess.asks_for_action(tool, Some(change)));
+        }
+        assert!(ApprovalMode::Auto.asks_for_action("bash", Some("snapshot")));
     }
 }

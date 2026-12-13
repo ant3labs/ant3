@@ -1532,6 +1532,33 @@ async fn operator_update_fences_a_stale_dispatch_checkpoint() {
 }
 
 #[test]
+fn approval_policy_preserves_limits_and_resolves_legacy_modes() {
+    use ant3_platform::domain::permissions::ApprovalMode;
+    let store = ant3_platform::store::Store::memory().unwrap();
+    let settings = store.update_settings(json!({"ant_permissions":{
+        "worker":{"mode":"full_access","external":false},
+        "soldier":{"external":false,"mode":null}
+    }})).unwrap();
+    assert_eq!(settings["ant_permissions"]["soldier"]["mode"], "auto");
+    let worker = store.settings_config().unwrap().ant_permissions.worker;
+    assert_eq!(worker.mode, Some(ApprovalMode::FullAccess));
+    for name in ["web_search","web_fetch"] {
+        assert!(worker.allows(name));
+        assert!(!worker.mode.unwrap().asks_for(name));
+        assert!(!ApprovalMode::Auto.asks_for(name));
+        assert!(ApprovalMode::Ask.asks_for(name));
+        assert!(ApprovalMode::AcceptEdits.asks_for(name));
+    }
+    store.update_settings(json!({"ant_permissions":{"worker":{"mode":"auto"}}})).unwrap();
+    let settings = store.settings_config().unwrap().ant_permissions;
+    assert_eq!(settings.worker.mode, Some(ApprovalMode::Auto));
+    assert!(!settings.worker.allows_external());
+    assert!(!settings.worker.allows("browser"));
+    assert!(!settings.worker.allows("computer_use"));
+    assert_eq!(settings.soldier.mode, Some(ApprovalMode::Auto));
+}
+
+#[test]
 fn preset_approval_modes_round_trip_without_relaxing_legacy_limits() {
     use ant3_platform::domain::permissions::{ApprovalMode, ExecutionPermissions};
     for (mode, edit, publish, shell, acp_read) in [

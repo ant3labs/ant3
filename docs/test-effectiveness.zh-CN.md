@@ -13,6 +13,10 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 审批档位与旧工具限制 · 漏检
+
+原测试只检查档位序列化，没有覆盖工蚁选中完全访问、外部执行关闭时网页工具仍被强制询问的问题。[配置回归用例](../crates/ant3-server/tests/board.rs)首次运行时旧配置返回空档位。内核统一解析后重跑通过，保留显式工具限制，按档位决定网页读取是否询问。[动作测试](../crates/ant3-domain/src/permissions.rs)区分已有页面读取、界面输入及未知动作。
+
 ### 2026-12-13 · 浏览器与原生窗口 · 有效拦截与误报
 
 - `cargo test --locked -p ant3-worker --features test-support --lib interaction:: -- --include-ignored` 首次加载原生测试程序时缺少 Swift 并发运行库。给最终链接目标添加[系统 Swift 搜索路径](../crates/ant3-computer-use/build.rs)，复验无需环境变量。
