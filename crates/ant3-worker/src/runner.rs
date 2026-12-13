@@ -667,6 +667,7 @@ fn completion_report(mut report: Value, root: bool) -> Value {
             report["summary"] = json!(summary);
         }
         report["completion_kind"] = kind;
+        report["is_document"] = json!(report["summary"].is_string());
     }
     report
 }
@@ -678,6 +679,7 @@ fn delivery_summary_is_separate_from_the_document_and_keeps_review_intent() {
         {"call":{"name":"platform.board.delivery"},"output":{"content":{"error":"invalid_arguments"}}}
     ]}), true);
     assert_eq!(report["summary"], "Key finding");
+    assert_eq!(report["is_document"], true);
     assert_eq!(report["output"], "# Full report");
     assert_eq!(report["completion_kind"], "review");
     let direct = completion_report(json!({"output":"Done","observations":[
@@ -685,6 +687,7 @@ fn delivery_summary_is_separate_from_the_document_and_keeps_review_intent() {
     ]}), true);
     assert_eq!(direct["completion_kind"], "review");
     assert!(direct.get("summary").is_none());
+    assert_eq!(direct["is_document"], false);
 }
 
 fn model_profile(metadata: &Value) -> Value {

@@ -486,7 +486,14 @@ pub(crate) fn preview(mut task: Value) -> Value {
         if task[field].is_object() {
             let result = &task[field];
             let output = result["output"].as_str().unwrap_or_default();
-            task[field] = json!({"output":output.chars().take(4000).collect::<String>(),"summary":result["summary"],"error":result["error"],"output_truncated":output.chars().count()>4000,"output_characters":output.chars().count(),"observations_omitted":result["observations"].as_array().map_or(0,Vec::len),"full_report_tool":"platform.board.result"});
+            task[field] = json!({
+                "output":output.chars().take(4000).collect::<String>(),
+                "summary":result["summary"], "is_document":result["is_document"],
+                "error":result["error"],"output_truncated":output.chars().count()>4000,
+                "output_characters":output.chars().count(),
+                "observations_omitted":result["observations"].as_array().map_or(0,Vec::len),
+                "full_report_tool":"platform.board.result"
+            });
         }
     }
     task
@@ -675,6 +682,7 @@ impl Store {
                 "mode":"continuation", "text":input.instructions,
                 "previous_request":previous["instructions"], "previous_created_at":previous["created_at"],
                 "previous_output":previous["result"]["output"], "previous_run_id":previous["run_id"],
+                "previous_summary":previous["result"]["summary"], "previous_is_document":previous["result"]["is_document"],
                 "previous_review":previous["review_state"], "previous_finished_at":previous["finished_at"],
                 "attachment_start":previous["attachments"].as_array().map_or(0, Vec::len),
                 "attachment_count":files.len()
