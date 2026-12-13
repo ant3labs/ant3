@@ -619,7 +619,8 @@ pub(super) async fn execute(
             timeout: Duration::MAX,
         },
     )
-    .with_provider_managed_context();
+    .with_provider_managed_context()
+    .with_compact_tool_history();
     let interactive_store = InteractiveStore { store, run };
     let (harness, session_store): (_, &dyn SessionStore) = if interactive {
         store.enable_operator_input(run)?;

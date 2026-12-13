@@ -11,6 +11,65 @@ use std::{
 const ASK_TOOL: &str = "platform.run.ask_user";
 const WAIT_TOOL: &str = "platform.run.wait";
 
+// Compare complete model rounds, ignoring provider-generated call IDs.
+#[derive(Default)]
+struct Repetitions(VecDeque<u64>);
+
+impl Repetitions {
+    fn record(&mut self, batch: &[Observation]) -> usize {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut signature = DefaultHasher::new();
+        for item in batch {
+            let output = &item.output.content;
+            let name = item.call.name.as_str();
+            let deterministic = matches!(name, "read" | "grep" | "find")
+                || matches!(output["error"].as_str(), Some("edit_no_match" | "edit_ambiguous"
+                    | "edit_overlap" | "patch_context_mismatch" | "edit_conflict" | "invalid_arguments"));
+            if !deterministic || item.output.changed || output["running"] == true
+                || matches!(name, "exec_command" | "write_stdin" | "bash" | WAIT_TOOL | ASK_TOOL) {
+                self.0.clear();
+                return 0;
+            }
+            (&item.call.name, &item.call.arguments, output).hash(&mut signature);
+        }
+        if self.0.len() == 20 {
+            self.0.pop_front();
+        }
+        self.0.push_back(signature.finish());
+        let history = self.0.make_contiguous();
+        (1..=4).map(|period| {
+            let mut chunks = history.rchunks_exact(period);
+            let Some(pattern) = chunks.next() else { return 0 };
+            1 + chunks.take_while(|chunk| *chunk == pattern).count()
+        }).max().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn progress_and_polling_break_read_cycles() {
+    let mut detector = Repetitions::default();
+    let observation = |name: &str, changed, content| Observation {
+        call: Call { id: "call".into(), name: name.into(), arguments: json!({}) },
+        output: ToolOutput { changed, content },
+    };
+    let read = observation("read", false, json!({"digest":"v1"}));
+    for barrier in [
+        observation("edit", true, json!({"digest":"v2"})),
+        observation("write_stdin", false, json!({"running":true})),
+        observation("bash", false, json!({"exit_code":1})),
+        observation(WAIT_TOOL, false, json!({})),
+    ] {
+        for n in 1..=3 {
+            assert_eq!(detector.record(std::slice::from_ref(&read)), n);
+        }
+        assert_eq!(detector.record(&[read.clone(), barrier]), 0);
+    }
+    for n in 0..25 {
+        assert_eq!(detector.record(&[observation("read", false, json!({"digest":n}))]), 1);
+    }
+}
+
 pub struct Ant {
     timer_wait: bool,
     user_input: bool,
@@ -19,6 +78,7 @@ pub struct Ant {
     trace: trace::Trace,
     context_budget: Option<context::ContextBudget>,
     compact_context: bool,
+    compact_tool_history: bool,
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
@@ -46,6 +106,7 @@ impl Ant {
             trace: trace::Trace::default(),
             context_budget: None,
             compact_context: true,
+            compact_tool_history: false,
         }
     }
     /// Enable durable timer requests for a host that can park and resume runs.
@@ -65,6 +126,11 @@ impl Ant {
     /// Leave context window enforcement to the model service.
     pub fn with_provider_managed_context(mut self) -> Self {
         self.compact_context = false;
+        self
+    }
+    /// Limit older file, search and shell receipts in provider-managed requests.
+    pub fn with_compact_tool_history(mut self) -> Self {
+        self.compact_tool_history = true;
         self
     }
     /// Every event this harness produced, newest last. Trace is owned by the
@@ -295,10 +361,10 @@ impl Ant {
         let mut tool_json_repair_attempted = false;
         let mut repair_empty_response = false;
         let mut empty_response_repair_attempted = false;
-        // Only stop consecutive, identical contract failures. Other results
-        // may provide new evidence or reflect transient failures, so they reset
-        // this narrow guard and remain subject to the normal execution limits.
+        // Contract failures retain their shorter per-call limit.
         let mut stalled_call: Option<(String, usize)> = None;
+        let mut repetitions = Repetitions::default();
+        let mut cycles = 0;
         // Token accounting across every model round of this turn: summed usage
         // plus the time actually spent inside model calls (not tool work).
         let mut saw_usage = false;
@@ -364,10 +430,17 @@ impl Ant {
                         let previous_turns = session.turns.len();
                         session.turns.extend(input.messages.into_iter().map(Turn::User));
                         if session.checkpoint_input(store, session_id, input_cursor, false).await? {
+                            repetitions.0.clear();
+                            cycles = 0;
+                            stalled_call = None;
                             break;
                         }
                         session.turns.truncate(previous_turns);
                     }
+                }
+                if cycles >= 5 {
+                    return Err(Error::new("tool_limit").explain(
+                        "同一组工具调用和结果已重复五次，未取得新进展。已保留操作记录。", json!({"reason":"repeated_tool_cycle","cycles":cycles})));
                 }
                 if let Some(budget) = &budget {
                     let projected = session.projected_input(&instructions, &tools)?;
@@ -389,6 +462,7 @@ impl Ant {
                             if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
                             if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
                             session.requests.push(session::RequestRecord {
+                                compact_tool_history_v1:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
@@ -439,9 +513,15 @@ impl Ant {
                     data
                 };
                 self.emit(&ctx,&sequence,"model_started",started).await?;
+                let mut system = instructions.clone();
+                if cycles >= 3 || matches!(&stalled_call, Some((_, 2))) {
+                    system.push_str("\nRecent tool calls repeated with identical results. Use the evidence already obtained. Change your approach or narrow the query. If blocked, explain what remains and why. Do not repeat side effects.");
+                    self.trace(&ctx,"tool_cycle_warning",json!({"cycles":cycles})).await;
+                }
                 session.requests.push(session::RequestRecord {
+                    compact_tool_history_v1:self.compact_tool_history && !self.compact_context,
                     purpose:None,
-                    run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
+                    run_id:ctx.run_id.clone(), model:model_id.clone(), system,tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
                 });
                 let mut input = session.request_input(session.requests.len()-1)?;
@@ -578,6 +658,7 @@ impl Ant {
                     return Ok(());
                 }
                 let single_call = reply.calls.len() == 1;
+                let batch_start = report.observations.len();
                 let mut repeated_failure = false;
                 let mut calls = VecDeque::from(reply.calls);
                 let mut pending = Vec::new();
@@ -796,6 +877,7 @@ impl Ant {
                 if repeated_failure {
                     return Err(Error::new("tool_limit").explain("连续三次相同调用均存在参数或工具契约错误，或重复加载已加载技能，本轮已停止；已成功操作保留，其余目标尚未完成。", Value::Null));
                 }
+                cycles = repetitions.record(&report.observations[batch_start..]);
             }
             Err(Error::new("round_limit"))
         }.await;
