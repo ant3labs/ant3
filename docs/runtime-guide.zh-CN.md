@@ -367,7 +367,7 @@ sequenceDiagram
 
 单独嵌入 `ant3` 时，内核默认负责上下文预算与压缩。平台 Worker 通过 `Ant::with_provider_managed_context()` 将上下文管理交给供应商。普通 OpenAI-compatible 和 Responses 请求交由服务端确定生成上限，Anthropic 仍会填协议必需的 `max_tokens`。
 
-Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 read、grep、find 和 bash 的成功回执及命令结果，超过 192 KiB 后将较早的大段输出改为预览。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。该阈值只用于选择历史预览，不限制整个请求大小。请求记录保存预览规则版本，旧记录默认按原文回放。
+Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 read、grep、find、bash、web_search 和 web_fetch 的回执，超过 192 KiB 后将较早的大段输出改为预览。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。该阈值只用于选择历史预览，不限制整个请求大小。网页预览保留来源、指纹和原文位置。请求记录保存预览规则版本，旧记录按各自版本回放。
 
 内核负责预算时，默认配置是 128,000 Token 窗口，80% 触发，尝试压到 60%，为输出预留 8,192 Token，摘要最多 8,192 Token，保留最近两个完整交换单元。模型适配器或宿主可以覆盖这些值。
 

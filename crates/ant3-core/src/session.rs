@@ -46,6 +46,8 @@ pub struct RequestRecord {
     /// Replay the same bounded tool history used when admitting this request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compact_tool_history_v1: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_web_history_v1: bool,
     /// None for a normal reply; internal requests are also durable and replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
@@ -303,7 +305,7 @@ impl Session {
             .ok_or_else(|| Error::new("invalid_session_history"))?;
         let mut input = Self::project(history, r.compaction.as_ref(), &r.system, &r.tools)?;
         if r.compact_tool_history_v1 {
-            crate::context::compact_tool_history_v1(&mut input);
+            crate::context::compact_tool_history_v1(&mut input, r.compact_web_history_v1);
         }
         Ok(input)
     }

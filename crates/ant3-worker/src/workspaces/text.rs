@@ -31,6 +31,12 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             vec!["path"],
         ),
     };
+    if name == "read" {
+        properties["find"] = json!({"type":"string","minLength":1,"description":"Locate a literal passage in text or an extracted document. Repeat with next_match_byte as byte_offset for the next occurrence."});
+        properties["byte_offset"] = json!({"type":"integer","minimum":0,"description":"UTF-8 byte offset for passages, separate from line offset."});
+        properties["max_bytes"] = json!({"type":"integer","minimum":512,"maximum":65536});
+        properties["entry"] = json!({"type":"string","minLength":1,"description":"Exact UTF-8 member of a ZIP or Office archive for source inspection. XLSX previews preserve raw XML. Match shared-string indices to xl/sharedStrings.xml and check formulas against cached values."});
+    }
     properties["expected_digest"] = json!({
         "type":"string","description":"For existing UTF-8 text, pass the previous read's full-file digest when paging or modifying. On edit_conflict read again and reconcile changes."
     });
@@ -214,7 +220,65 @@ fn replace(original: &str, mut replacements: Vec<Replacement>) -> Result<(String
     Ok((output, diff))
 }
 
+pub(crate) fn passage(text: &str, args: &Value) -> Result<Value> {
+    let number = |key: &str, default| match args.get(key) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(invalid),
+    };
+    let offset = number("byte_offset", 0)?;
+    let limit = number("max_bytes", PAGE)?;
+    if !text.is_char_boundary(offset) || !(512..=PAGE).contains(&limit) {
+        return Err(invalid());
+    }
+    let mut start = offset;
+    let mut result = json!({"bytes":text.len()});
+    if let Some(find) = args.get("find") {
+        let query = find
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= limit)
+            .ok_or_else(invalid)?;
+        let Some(index) = text[offset..].find(query) else {
+            return Ok(
+                json!({"bytes":text.len(),"found":false,"text":"","truncated":false,"next_byte":null}),
+            );
+        };
+        let pos = offset + index;
+        start = text.ceil_char_boundary(pos.saturating_sub((limit - query.len()) / 2));
+        result["found"] = json!(true);
+        result["match_byte"] = json!(pos);
+        result["next_match_byte"] = json!(pos + query.len());
+    }
+    let end = text.floor_char_boundary(start + limit);
+    result["text"] = json!(&text[start..end]);
+    result["start_byte"] = json!(start);
+    result["end_byte"] = json!(end);
+    result["next_byte"] = json!((end < text.len()).then_some(end));
+    result["truncated"] = json!(end < text.len());
+    Ok(result)
+}
+
 fn page(text: &str, args: &Value) -> Result<Value> {
+    if ["find", "byte_offset", "max_bytes"]
+        .iter()
+        .any(|key| args.get(key).is_some())
+    {
+        if ["offset", "column", "limit"]
+            .iter()
+            .any(|key| args.get(key).is_some())
+        {
+            return Err(invalid());
+        }
+        let mut result = passage(text, args)?;
+        result["path"] = args["path"].clone();
+        result["exit_code"] = json!(0);
+        let body = result["text"].take();
+        result.as_object_mut().unwrap().remove("text");
+        result["stdout"] = json!({"text":body,"truncated":result["truncated"]});
+        return Ok(result);
+    }
     let number = |key: &str, default| match args.get(key) {
         None => Ok(default),
         Some(value) => value
@@ -295,15 +359,28 @@ pub(crate) fn run(
     };
     if name == "read" {
         if super::documents::supported(&path) {
-            if expected.is_some() {
-                return Err(invalid());
-            }
             if fs::metadata(&path).map_err(io)?.len() > 32 * 1024 * 1024 {
                 return Err(Error::new("document_too_large"));
             }
             let bytes = super::read_publication(&path).map_err(|error| Error::new(error.1))?;
-            let extracted = super::documents::extract(&path, &bytes, &cancel)?;
+            let version = digest(&bytes);
+            if expected.is_some_and(|v| v != version) {
+                return Err(conflict(&relative));
+            }
+            let extracted = match args.get("entry") {
+                None => super::documents::extract(&path, &bytes, &cancel)?,
+                Some(entry) => super::documents::extract_entry(
+                    &path,
+                    &bytes,
+                    Some(entry.as_str().ok_or_else(invalid)?),
+                    &cancel,
+                )?,
+            };
             let mut content = page(&extracted.text, &args)?;
+            content["digest"] = json!(version);
+            if let Some(entry) = args.get("entry") {
+                content["entry"] = entry.clone();
+            }
             content["extracted_text"] = json!(true);
             if extracted.skipped_binary > 0 {
                 content["skipped_binary_entries"] = json!(extracted.skipped_binary);
@@ -313,6 +390,9 @@ pub(crate) fn run(
                 content,
                 changed: false,
             });
+        }
+        if args.get("entry").is_some() {
+            return Err(invalid());
         }
         let content = match read() {
             Ok(text) => {
@@ -527,6 +607,48 @@ mod tests {
         assert_eq!(replace(original, edits).unwrap().0, "one\r\n二\r\n三");
         assert!(parse_patch(original, "@@\n-ne\n+bad").is_err());
         assert!(parse_patch(original, "@@\n+insert").is_err());
+    }
+    #[test]
+    fn parallel_reference_images_reach_the_next_model_request_in_order() {
+        use ant3::{Call, ModelInput, Observation, Turn};
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let store = ant3_platform::store::Store::memory().unwrap();
+        let mut input = ModelInput {
+            system: String::new(),
+            text: String::new(),
+            tools: vec![],
+            turns: vec![],
+        };
+        for path in ["reference.png", "actual.png", "style.css"] {
+            let data: &[u8] = if path.ends_with("png") {
+                b"\x89PNG\r\n\x1a\n"
+            } else {
+                b"body {}"
+            };
+            fs::write(root.join(path), data).unwrap();
+            let arguments = json!({"path":path});
+            let output = run(&root, "read", arguments.clone(), CancellationToken::new()).unwrap();
+            let call = Call {
+                name: "read".into(),
+                id: path.into(),
+                arguments,
+            };
+            input
+                .turns
+                .push(Turn::Tools(vec![Observation { call, output }]));
+        }
+        crate::workspaces::attach_images(&store, &root, &mut input);
+        let paths: Vec<_> = input
+            .turns
+            .iter()
+            .filter_map(|turn| match turn {
+                Turn::Context(v) => v["path"].as_str(),
+                _ => None,
+            })
+            .collect();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(paths, ["reference.png", "actual.png"]);
     }
     #[test]
     fn image_transport_rechecks_the_observed_version() {

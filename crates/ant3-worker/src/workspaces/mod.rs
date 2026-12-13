@@ -85,10 +85,16 @@ pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
 
 pub(crate) fn attach_images(store: &Store, root: &Path, input: &mut ant3::ModelInput) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let Some(ant3::Turn::Tools(items)) = input.turns.last_mut() else { return; };
+    // Each receipt can occupy its own turn, even within a parallel tool batch.
+    let start = input.turns.iter().rposition(|turn| !matches!(turn, ant3::Turn::Tools(_)))
+        .map_or(0, |index| index + 1);
+    let items = input.turns[start..].iter_mut().filter_map(|turn| match turn {
+        ant3::Turn::Tools(items) => Some(items),
+        _ => None,
+    }).flatten();
     let mut images = Vec::new();
     let mut budget = 8 * 1024 * 1024;
-    for item in items.iter_mut().filter(|item| item.call.name == "read") {
+    for item in items.filter(|item| item.call.name == "read") {
         let content = &mut item.output.content;
         let Some(media) = content["image_type"].as_str() else { continue; };
         let path = content["path"].as_str().unwrap_or_default();
@@ -99,7 +105,7 @@ pub(crate) fn attach_images(store: &Store, root: &Path, input: &mut ant3::ModelI
         let data = resolved(directory.as_deref().unwrap_or(root), path).and_then(|path| read_publication(&path));
         if let Ok(data) = data && data.len() <= budget && content["digest"] == digest(&data) {
             budget -= data.len();
-            images.push(ant3::Turn::Context(json!({"ant3_image":STANDARD.encode(&data),"media_type":media,"path":path})));
+            images.push(ant3::Turn::Context(json!({"ant3_image":STANDARD.encode(&data),"media_type":media,"path":path,"call_id":item.call.id})));
         } else {
             content["error"] = json!("image_changed_or_batch_too_large");
         }

@@ -2,9 +2,9 @@ use super::recovery::core_error;
 use super::*;
 pub(super) struct InputSource;
 
-const CODING_GUIDANCE: &str = "
-For coding tasks, keep the requested scope. Verify the project root and inspect repository guidance, tooling and existing changes before editing. Preserve unrelated work. Use the same project directory for searches, edits and checks. Trace the affected callers and tests. For a bug, reproduce it with a focused check when feasible.
-Prefer targeted changes. Pass the digest from read as expected_digest on subsequent pages and edits. On conflict, re-read and reconcile. Inspect command exit codes and final diagnostics, including stderr. A running session is unfinished. If a relevant check fails, diagnose the failure, fix causes within scope and rerun that check. Narrow truncated logs. Review the resulting diff and report checks actually run, failures and remaining gaps.";
+const WORK_GUIDANCE: &str = "
+Choose methods from the request, available tools and evidence. Verify the target and relevant local guidance, inspect existing work and preserve unrelated changes. Keep searches, edits and checks in the intended workspace. Pass expected_digest on subsequent pages and edits. Re-read on conflicts.
+Check results in the form the user will receive. Reproduce failures where feasible. Inspect execution status and diagnostics, compare rendered outputs against references where relevant, and reopen changed artifacts when useful. A running session is unfinished. Diagnose failures, correct causes within scope and repeat the check. Report verified outcomes and remaining gaps.";
 impl Source for InputSource {
     fn name(&self) -> &str {
         "platform"
@@ -573,10 +573,8 @@ pub(super) async fn execute(
     if tools.iter().any(|name| name == "bash") {
         instructions.push_str("\nChoose a permitted method based on the data. When read fails or skips relevant entries, inspect available commands and use bash, unzip or a short Python script as needed before asking the user to convert files. For archives, list entries first, check paths and sizes, and read selected entries or extract bounded copies into a fresh directory under \"$ANT3_WORKSPACE\". Inspect images with read. Never run embedded scripts, overwrite originals, bypass a denial or evade archive safety limits.");
     }
-    if !lookup && tools.iter().any(|name| name == "read")
-        && tools.iter().any(|name| matches!(name.as_str(), "edit" | "apply_patch"))
-    {
-        instructions.push_str(CODING_GUIDANCE);
+    if tools.iter().any(|name| name == "read") {
+        instructions.push_str(WORK_GUIDANCE);
     }
     let skills = registry.skill_names();
     let interactive = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
@@ -823,7 +821,7 @@ echo passed
         registry.tool(Arc::new(ClaimedTool { inner, supports_workdir:true, store:store.clone(),
             run:"repair".into(),allow_handoff:false,mode:None,require_claim:false })).unwrap();
     }
-    registry.task(AgentProfile { name:"agent".into(),instructions:CODING_GUIDANCE.into(),
+    registry.task(AgentProfile { name:"agent".into(),instructions:WORK_GUIDANCE.into(),
         tools:names.into_iter().map(str::to_owned).collect(),required_tool:None,skills:vec![] }).unwrap();
     let report = Ant::new(registry, Limits {rounds:7,tool_calls:5,timeout:Duration::from_secs(15)})
         .with_provider_managed_context()

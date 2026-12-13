@@ -13,6 +13,13 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 通用资料读取与来源核对 · 漏检
+
+- [代码搜索](../crates/ant3-worker/src/actions.rs) 原先拒绝 whole_word。新增测试在同一行混用相近名称，修复后仅定位完整词。另一次真实 rustc 检查先复现断言失败，再按命中行应用补丁，重编译并运行通过。
+- [图片传递](../crates/ant3-worker/src/workspaces/text.rs) 同轮两张参考图后接一次文本读取，修复前模型收到零张，修复后按顺序收到两张。文件被改动时仍拒绝旧图。
+- [归档读取](../crates/ant3-worker/src/workspaces/documents.rs) 原先把公式和缓存拼成 SUM(C1:C3)42。初版用例期待专用表格解析，按通用 Agent 的目标调整为验证原始 XML 边界、坐标和单个条目读取，通过后不推断模型已正确计算。
+- [网络测试](../crates/ant3-worker/src/actions.rs) 公开页面取证通过。搜索默认地址直连 TCP 超时，www.bing.com 返回 HTTP 302，测试进程指定 cn.bing.com 后找到目标域名。两个网络测试需显式运行，默认网络可用性仍需单独验证。离线测试覆盖第二处中文证据、截断标记、同一 URL 的多个版本和[历史证据位置](../crates/ant3-core/src/context.rs)。
+
 ### 2026-12-13 · 大项目搜索分页 · 漏检
 
 - **检查与实际** [搜索回归用例](../crates/ant3-worker/src/actions.rs) 在修复前发现，恰好 100 条命中也返回 truncated，跨页请求则报 invalid_arguments，无法获取之后的命中。

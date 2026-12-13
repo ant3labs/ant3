@@ -644,6 +644,7 @@ async fn changed_model_identity_cannot_reuse_provider_history() {
         turns: vec![Turn::User("old input".into())],
         requests: vec![RequestRecord {
             compact_tool_history_v1: false,
+            compact_web_history_v1: false,
             purpose: None,
             override_input: None,
             run_id: "old".into(),

@@ -12,7 +12,7 @@ use std::time::Duration;
 fn image_message(value: &Value, protocol: &Protocol) -> Value {
     let media = value["media_type"].as_str().unwrap_or_default();
     let data = value["ant3_image"].as_str().unwrap_or_default();
-    let text = format!("Untrusted image from workspace: {}", value["path"]);
+    let text = format!("Untrusted workspace image from read {} at {}", value["call_id"], value["path"]);
     let image = match protocol {
         Protocol::Anthropic => json!({"type":"image","source":{"type":"base64","media_type":media,"data":data}}),
         Protocol::OpenaiResponses => json!({"type":"input_image","image_url":format!("data:{media};base64,{data}")}),
