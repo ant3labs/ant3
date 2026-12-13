@@ -1,0 +1,138 @@
+use super::*;
+#[test]
+fn ranking_survives_reopen_without_reseeding_observations() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("ant3.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .observe_site("docs.example.org", "readable", None)
+            .unwrap();
+        store
+            .observe_site("docs.example.org", "useful", Some("technical"))
+            .unwrap();
+        store.observe_site("cn.bing.com", "timeout", None).unwrap();
+    }
+    {
+        let store = Store::open(&path).unwrap();
+        let sources = store.information_sources(&json!({})).unwrap();
+        assert_eq!(sources["sources"].as_array().unwrap().len(), 18);
+        assert_eq!(sources["sources"][0]["domain"], "docs.example.org");
+        let next = search::endpoints(&store, &json!({"query":"test"}), None).unwrap();
+        assert_ne!(next[0].host, "cn.bing.com");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+fn action(name: &'static str) -> Action {
+    Action {
+        store: Store::memory().unwrap(),
+        run: "test".into(),
+        root: std::env::temp_dir(),
+        name,
+        sessions: Default::default(),
+        sources: Default::default(),
+        useful: Default::default(),
+    }
+}
+fn page(url: reqwest::Url, text: &str) -> WebSource {
+    WebSource {
+        url: url.into(),
+        text: text.into(),
+        media: "text/html".into(),
+        eligible: false,
+        api_query_digest: None,
+        incomplete: false,
+        digest: ant3_platform::workspaces::digest(text.as_bytes()),
+    }
+}
+
+#[tokio::test]
+async fn fallback_pinning_and_cooldown() {
+    let tool = action("web_search");
+    let query = json!({"query":"北京 & abc #1"});
+    let fake = async |url: reqwest::Url, _: Option<&str>| {
+        if url.domain() == Some("cn.bing.com") {
+            return Err(Error::new("web_timeout"));
+        }
+        assert_eq!(url.query_pairs().next().unwrap().1, "北京 & abc #1");
+        Ok(page(
+            url,
+            "<div class='g'><a href='https://example.org/a'><h3>Result</h3></a><p>Text</p></div>",
+        ))
+    };
+    let result = tool
+        .request_with(&query, CancellationToken::new(), fake)
+        .await
+        .unwrap();
+    assert_eq!(result["attempts"][0]["error"], "web_timeout");
+    assert_eq!(result["results"][0]["url"], "https://example.org/a");
+    assert_eq!(result["results"][0]["snippet"], "Text");
+    let next = search::endpoints(&tool.store, &query, None).unwrap();
+    assert_eq!(next[0].host, result["engine"]);
+    let err = tool
+        .request_with(
+            &json!({"query":"abc","engine":"cn.bing.com"}),
+            CancellationToken::new(),
+            fake,
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.details["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(blocked("<form id='challenge-form'>"), Some("challenge"));
+    let custom =
+        search::endpoints(&tool.store, &query, Some("https://engine.org/".into())).unwrap();
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom[0].host, "engine.org");
+}
+
+#[tokio::test]
+async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
+    let tool = action("web_fetch");
+    let body = "<article><style>nope</style><h1>Evidence</h1><a href='/read'>source</a></article>";
+    let args = json!({"url":"https://docs.example.org/private?q=secret"});
+    let receipt = tool
+        .request_with(&args, CancellationToken::new(), async |url, _| {
+            Ok(page(url, body))
+        })
+        .await
+        .unwrap();
+    let text = receipt["text"].as_str().unwrap();
+    assert!(text.contains("https://docs.example.org/read") && !text.contains("nope"));
+    assert!(tool.record_source(&json!({"digest":"fake"})).await.is_err());
+    let feedback = json!({"digest":receipt["digest"],"kind":"technical"});
+    tool.record_source(&feedback).await.unwrap();
+    tool.record_source(&feedback).await.unwrap();
+    let list = tool
+        .store
+        .information_sources(&json!({"kind":"technical"}))
+        .unwrap();
+    let first = &list["sources"][0];
+    assert_eq!(first["domain"], "docs.example.org");
+    assert_eq!(first["useful"], 1);
+    assert!(!list.to_string().contains("secret"));
+    assert!(!list.to_string().contains("Evidence"));
+}
+
+#[test]
+fn commercial_adapter_keeps_credentials_and_raw_fields_out_of_results() {
+    let url = reqwest::Url::parse("https://engine.org/v1/search").unwrap();
+    let request = api::request(&reqwest::Client::new(), url, "topic", "example_key")
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(request.method(), reqwest::Method::POST);
+    assert_eq!(request.headers()["authorization"], "Bearer example_key");
+    assert!(!request.url().as_str().contains("example_key"));
+    let mut doc = page(
+        request.url().clone(),
+        r#"{"private":"hidden","data":{"results":[{"title":"Example","url":"https://example.org/","content":"Example text"},{"title":"bad","url":"file:///x"}]}}"#,
+    );
+    doc.media = "application/json".into();
+    doc.api_query_digest = Some("abc".into());
+    let result = view(&doc, &json!({"byte_offset":0}), true).unwrap();
+    assert_eq!(result["results"].as_array().unwrap().len(), 1);
+    assert_eq!(result["results"][0]["snippet"], "Example text");
+    assert!(!result.to_string().contains("hidden"));
+}

@@ -4,6 +4,7 @@ use obscura_browser::{BrowserContext, Page};
 use tokio::sync::{mpsc, oneshot};
 
 pub(super) struct Browser {
+    store:Option<Store>,
     frames: Frames,
     worker: tokio::sync::OnceCell<mpsc::Sender<Job>>,
 }
@@ -13,8 +14,10 @@ struct Job {
     reply: oneshot::Sender<Result<(Value, Option<Vec<u8>>)>>,
 }
 impl Browser {
+    pub(super) fn with_store(mut self,store:Store)->Self{self.store=Some(store);self}
     pub(super) fn new(frames: Frames) -> Self {
         Self {
+            store:None,
             frames,
             worker: Default::default(),
         }
@@ -71,6 +74,7 @@ impl Tool for Browser {
             args["action"].as_str(),
             Some("click" | "fill" | "select" | "press" | "scroll")
         );
+        let visit=args["action"]=="open" && args["url"].is_string();
         let worker = self.worker.get_or_try_init(|| async { start() }).await?;
         let (reply, rx) = oneshot::channel();
         worker
@@ -84,6 +88,9 @@ impl Tool for Browser {
         let (mut content, image) = rx
             .await
             .map_err(|_| Error::new("browser_stopped_outcome_unknown"))??;
+        if visit && let Some(store)=&self.store{
+            crate::actions::web::observe_browser(store,&content);
+        }
         if let Some(bytes) = image {
             self.frames.put(
                 &mut content,
@@ -137,7 +144,7 @@ impl State {
                     args["height"].as_u64().unwrap_or(800).clamp(200, 1600) as f32,
                 );
                 self.page = None;
-                let context = Arc::new(BrowserContext::new(uuid::Uuid::new_v4().to_string()));
+                let context = Arc::new(BrowserContext::with_proxy(uuid::Uuid::new_v4().to_string(),crate::actions::web::proxy()?));
                 let mut page = Page::new(uuid::Uuid::new_v4().to_string(), context);
                 page.set_viewport(viewport);
                 page.set_navigation_timeout(Duration::from_secs(25));

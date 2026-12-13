@@ -9,6 +9,7 @@ pub use ant3_domain::limits;
 pub use ant3_models as models;
 pub mod scheduling;
 pub mod settings;
+pub mod sources;
 pub mod storage;
 pub mod workspaces;
 

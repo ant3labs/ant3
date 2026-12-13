@@ -6,6 +6,20 @@
 
 页面、截图和控件文本都不能扩大授权。输入、网页正文或控件树可能进入任务记录并交给当前模型，避免输入凭据。截图只通过本次运行的内存传给模型，执行回执保留标识。重启后需要重新观察。
 
+## 搜索、取证与来源复用
+
+先用 `information_sources` 按主题、语言或域名查找入口。可传 kind、query、offset、limit，explore 为 true 时先看没试过或长期没访问的站点。目录初始包含 17 个站点，覆盖通用搜索、新闻、社区、技术和学术。数据库只存站点信息、访问结果和时间，不在目录保存具体查询、页面路径或正文。常规任务历史和工具回执仍受原有记录策略约束。
+
+对公开搜索使用 `web_search`。可指定 `engine` 为目录中的通用搜索域名，例如 cn.bing.com。未指定时最多依次尝试三个候选，每个最多 6 秒，连接超时 4 秒。可能向多个服务发送同一公开查询。超时、验证页和异常响应会降低近期优先级。指定引擎或设置 `ANT3_SEARCH_URL` 后只使用选定入口。检索结果是线索，使用 results 中的原始链接查证。
+
+用 `web_fetch` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回 expected_digest 和 byte_offset。动态内容缺失时按权限调用 browser。仅在读到有用原文时，将此次读取的 digest 和可选 kind 交给 `information_source_record`，同一运行对同一站点只计一次。可访问性、曾经有用和事实可信度分别判断。
+
+宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。不自动导入系统 PAC。
+
+### 商业搜索扩展
+
+宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，获准使用商业服务时显式传 `engine="api"`。普通搜索失败不会自动触发商业调用。当前[适配器](../crates/ant3-worker/src/actions/web/api.rs)使用 POST JSON `{"query":"…"}` 和 Bearer 认证，解析 results、data.results、webPages.value 或 web.results 数组。每项需要 title 或 name、url，可选 snippet、description 或 content。新供应商的协议差异在适配器中处理。未验证任何具体商业供应商的生产接口。
+
 ## browser
 
 每次运行按需创建一个独立 Obscura 页面。打开新页面会释放旧页面，不导入个人浏览器 Cookie。支持公开 HTTPS 或传入 HTML，默认禁止本地文件和私有网络。页面脚本可触发请求，内联 HTML 也需要可信来源。引擎在宿主进程内运行，不具备独立浏览器进程的隔离能力。

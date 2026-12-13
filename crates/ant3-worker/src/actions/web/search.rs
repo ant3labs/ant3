@@ -1,0 +1,169 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use obscura_dom::parse_html;
+use reqwest::Url;
+use std::collections::HashSet;
+
+pub(super) struct Endpoint {
+    pub host: String,
+    pub url: Url,
+}
+
+pub(super) fn endpoints(
+    store: &Store,
+    args: &Value,
+    custom: Option<String>,
+) -> Result<Vec<Endpoint>> {
+    let query = args["query"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 4096)
+        .ok_or_else(|| Error::new("invalid_query"))?;
+    let pinned = args
+        .get("engine")
+        .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_engine")))
+        .transpose()?;
+    if pinned == Some("api") {
+        let url = api::endpoint()?;
+        return Ok(vec![Endpoint {
+            host: url.domain().unwrap().to_owned(),
+            url,
+        }]);
+    }
+    if let Some(raw) = custom {
+        let url = source_url(&raw, Some(query))?;
+        let host = url
+            .domain()
+            .ok_or_else(|| Error::new("invalid_search_endpoint"))?
+            .to_owned();
+        if pinned.is_some_and(|p| p != host) {
+            return Err(Error::new("search_endpoint_pinned"));
+        }
+        return Ok(vec![Endpoint { host, url }]);
+    }
+    let list = store
+        .information_sources(&json!({"kind":"search","limit":50}))
+        .map_err(core_error)?;
+    let mut out = vec![];
+    let encoded = Url::parse_with_params("https://example.org/", [("q", query)]).unwrap();
+    let encoded = &encoded.query().unwrap()[2..];
+    for entry in list["sources"].as_array().into_iter().flatten() {
+        let Some(host) = entry["domain"].as_str() else {
+            continue;
+        };
+        if entry["origin"] != "builtin"
+            || !matches!(
+                host,
+                "cn.bing.com"
+                    | "google.com"
+                    | "duckduckgo.com"
+                    | "baidu.com"
+                    | "search.brave.com"
+                    | "bing.com"
+                    | "sogou.com"
+                    | "so.com"
+                    | "search.yahoo.com"
+            )
+            || pinned.is_some_and(|p| p != host)
+        {
+            continue;
+        }
+        let Some(template) = entry["search_template"].as_str() else {
+            continue;
+        };
+        let url = source_url(&template.replace("{query}", encoded), None)?;
+        if !url
+            .domain()
+            .is_some_and(|d| d == host || d.ends_with(&format!(".{host}")))
+        {
+            continue;
+        }
+        out.push(Endpoint {
+            host: host.to_owned(),
+            url,
+        });
+        if out.len() == 3 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return Err(Error::new("unknown_search_engine"));
+    }
+    Ok(out)
+}
+
+fn link(base: &Url, href: &str) -> Option<Url> {
+    let mut url = base.join(href).ok()?;
+    if url.domain() == base.domain() {
+        let param = |key: &str| {
+            url.query_pairs()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.to_string())
+        };
+        let raw = match url.path() {
+            "/url" => param("q").or_else(|| param("url"))?,
+            "/l/" => param("uddg")?,
+            "/ck/a" => String::from_utf8(
+                URL_SAFE_NO_PAD
+                    .decode(param("u")?.strip_prefix("a1")?)
+                    .ok()?,
+            )
+            .ok()?,
+            _ => return None,
+        };
+        url = Url::parse(&raw).ok()?;
+    }
+    url.set_fragment(None);
+    if url.domain() == base.domain() || url.as_str().len() > 2048 {
+        return None;
+    }
+    source_url(url.as_str(), None).ok()
+}
+
+fn clean(s: &str, limit: usize) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(limit)
+        .collect()
+}
+
+pub(super) fn results(base: &Url, html: &str) -> Vec<Value> {
+    let dom = parse_html(html);
+    let mut seen = HashSet::new();
+    let mut rows = vec![];
+    let selector =
+        "li.b_algo, .result, .result-op, .c-container, .snippet, .g, .vrwrap, .res-list, .algo";
+    let mut groups = dom.query_selector_all(selector).unwrap_or_default();
+    if groups.is_empty() {
+        groups = dom.query_selector_all("h2,h3").unwrap_or_default()
+    }
+    for group in groups.into_iter().take(60) {
+        let first = |s: &str| dom.query_selector_all_from(group, s).ok()?.first().copied();
+        let Some(a) = first("h2 a[href],h3 a[href],a.result__a,a:has(h3),a.heading")
+            .or_else(|| first("a[href]"))
+            .or_else(|| dom.get_node(group)?.parent)
+        else {
+            continue;
+        };
+        let Some(node) = dom.get_node(a) else {
+            continue;
+        };
+        let Some(url) = node.get_attribute("href").and_then(|href| link(base, href)) else {
+            continue;
+        };
+        let title = clean(&dom.text_content(a), 240);
+        if title.is_empty() || !seen.insert(url.to_string()) {
+            continue;
+        }
+        let snippet = first("p,.result__snippet,.c-abstract,.description,.VwiC3b,.compText")
+            .map(|id| clean(&dom.text_content(id), 500));
+        rows.push(
+            json!({"title":title,"url":url.as_str(),"snippet":snippet,"domain":url.domain()}),
+        );
+        if rows.len() == 12 {
+            break;
+        }
+    }
+    rows
+}

@@ -10,6 +10,7 @@ license = "MIT"
 test-support = []
 
 [dependencies]
+obscura-dom = { path = "../../third_party/obscura/crates/obscura-dom" }
 ant3-computer-use = { path = "../ant3-computer-use", features = ["native"] }
 obscura-browser = { path = "../../third_party/obscura/crates/obscura-browser", features = ["render"] }
 ant3-platform = { path = "../ant3-platform" }

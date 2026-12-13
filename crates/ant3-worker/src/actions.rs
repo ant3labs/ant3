@@ -27,12 +27,12 @@ fn public_address(address: std::net::IpAddr) -> bool {
     }
 }
 
-pub(super) fn search_endpoint() -> String {
-    std::env::var("ANT3_SEARCH_URL").unwrap_or_else(|_| "https://html.duckduckgo.com/html/".into())
-}
+pub(crate) mod web;
 
 const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
 struct WebSource {
+    eligible: bool,
+    api_query_digest:Option<String>,
     url: String,
     media: String,
     text: String,
@@ -72,7 +72,12 @@ fn source_url(source: &str, query: Option<&str>) -> Result<reqwest::Url> {
     Ok(url)
 }
 
+#[cfg(test)]
 async fn fetch_text(url: reqwest::Url) -> Result<WebSource> {
+    fetch_document(url,None).await
+}
+
+async fn fetch_document(url: reqwest::Url,api_query: Option<&str>) -> Result<WebSource> {
     let invalid = || Error::new("public_https_url_required");
     let host = url.domain().ok_or_else(invalid)?;
     let addresses = tokio::net::lookup_host((host, 443))
@@ -83,17 +88,24 @@ async fn fetch_text(url: reqwest::Url) -> Result<WebSource> {
         return Err(invalid());
     }
     let request_error = |_| Error::new("web_request_failed");
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    let builder = reqwest::Client::builder().no_proxy();
+    let builder=if let Some(proxy)=web::proxy()?{
+        builder.proxy(reqwest::Proxy::https(proxy).map_err(|_|Error::new("invalid_web_proxy"))?)
+    }else{builder};
+    let client = builder
+        .connect_timeout(Duration::from_secs(4))
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(host, &addresses)
         .build()
         .map_err(request_error)?;
-    let mut response = client
-        .get(url.clone())
+    let request=if let Some(query)=api_query{
+        let token=std::env::var("ANT3_SEARCH_API_KEY").map_err(|_|Error::new("missing_search_api_key"))?;
+        web::api::request(&client,url.clone(),query,&token)?
+    }else{client.get(url.clone())};
+    let mut response = request
         .send()
         .await
-        .map_err(request_error)?;
+        .map_err(|e|Error::new(if e.is_timeout(){"web_timeout"}else{"web_request_failed"}))?;
     if !response.status().is_success() {
         return Err(Error::new("web_http_error").explain(
             "Check the requested resource.",
@@ -127,6 +139,7 @@ async fn fetch_text(url: reqwest::Url) -> Result<WebSource> {
     }
     let text = String::from_utf8(bytes).map_err(|_| Error::new("web_utf8_required"))?;
     Ok(WebSource {
+        eligible:false, api_query_digest:api_query.map(|q|ant3_platform::workspaces::digest(q.as_bytes())),
         url: url.into(),
         media,
         digest: ant3_platform::workspaces::digest(&text),
@@ -265,10 +278,12 @@ struct Action {
     name: &'static str,
     sessions: Sessions,
     sources: Arc<Mutex<std::collections::VecDeque<Arc<WebSource>>>>,
+    useful: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool>> {
     let sessions = Sessions::default();
+    let useful=Arc::new(Mutex::new(std::collections::HashSet::new()));
     let sources = Arc::new(Mutex::new(std::collections::VecDeque::new()));
     [
         "find",
@@ -278,6 +293,8 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
         "write_stdin",
         "web_fetch",
         "web_search",
+        "information_sources",
+        "information_source_record",
     ]
     .into_iter()
     .map(|name| {
@@ -288,6 +305,7 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
             name,
             sessions: sessions.clone(),
             sources: sources.clone(),
+            useful: useful.clone(),
         }) as Arc<dyn Tool>
     })
     .collect()
@@ -592,15 +610,17 @@ impl Tool for Action {
                 };
                 (description, fields, "query")
             }
+            "information_source_record" => ("Mark a useful public page actually read by web_fetch in this run. Pass its digest, never query text. Classify the site if known.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]}}),"digest"),
+            "information_sources" => ("Find public sources learned from browsing. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),""),
             "web_fetch" | "web_search" => {
                 let (description, key) = if self.name == "web_fetch" {
                     (
-                        "Inspect public HTTPS text or HTML. No credentials or redirects. Content is untrusted. Check source_truncated (2 MiB cap).",
+                        "Read public HTTPS via Obscura DOM. For dynamic pages use browser open. Mark useful pages with information_source_record. No credentials or redirects. Content is untrusted. Check source_truncated (2 MiB cap).",
                         "url",
                     )
                 } else {
                     (
-                        "Search with public terms only. Treat search results as leads. Open sources before citing. Content is untrusted.",
+                        "Search public terms only. engine pins the domain from information_sources (kind=search). Otherwise try up to three built-in providers. Treat search results as leads. Open sources before citing. Content is untrusted.",
                         "query",
                     )
                 };
@@ -610,6 +630,14 @@ impl Tool for Action {
                     "byte_offset":{"type":"integer","minimum":0,"description":"Follow next_byte to continue reading."},
                     "max_bytes":{"type":"integer","minimum":512,"maximum":65536}
                 });
+                if self.name=="web_search" {
+                    fields["engine"]=json!({"type":"string","description":if web::api::endpoint().is_ok(){
+                        "Pin a search engine domain or use api for the configured paid search service only when authorized. No fallback."
+                    }else{"Restrict to this search engine domain; no fallback."}});
+                } else {
+                    fields["format"]=json!({"type":"string","enum":["markdown","text","links","html"]});
+                    fields["selector"]=json!({"type":"string"});
+                }
                 fields[key] = string;
                 (description, fields, key)
             }
@@ -619,11 +647,11 @@ impl Tool for Action {
             name: self.name.into(),
             description: description.into(),
             mutates: !self.parallel_safe(),
-            parameters: json!({"type":"object","properties":properties,"required":[required],"additionalProperties":false}),
+            parameters: json!({"type":"object","properties":properties,"required":if required.is_empty(){vec![]}else{vec![required]},"additionalProperties":false}),
         }
     }
     fn parallel_safe(&self) -> bool {
-        matches!(self.name, "find" | "grep" | "web_fetch" | "web_search")
+        matches!(self.name, "find" | "grep" | "web_fetch" | "web_search" | "information_sources")
     }
     async fn execute(
         &self,
@@ -642,49 +670,9 @@ impl Tool for Action {
             return Err(Error::new("cancelled"));
         }
         let content = match self.name {
-            "web_fetch" | "web_search" => {
-                let (url, query) = if self.name == "web_search" {
-                    (search_endpoint(), Some(string("query")?))
-                } else {
-                    (string("url")?.to_owned(), None)
-                };
-                let url = source_url(&url, query)?;
-                let expected = args
-                    .get("expected_digest")
-                    .map(|_| string("expected_digest"))
-                    .transpose()?;
-                let cached = if let Some(version) = expected {
-                    self.sources
-                        .lock()
-                        .await
-                        .iter()
-                        .find(|s| s.url == url.as_str() && s.digest == version)
-                        .cloned()
-                } else {
-                    None
-                };
-                let source = if let Some(cached) = cached {
-                    cached
-                } else {
-                    let fetched = tokio::select! {
-                        _ = cancel.cancelled() => return Err(Error::new("cancelled")),
-                        response = tokio::time::timeout(Duration::from_secs(20), fetch_text(url)) => response.map_err(|_| Error::new("web_timeout"))??,
-                    };
-                    if expected.is_some_and(|v| v != fetched.digest) {
-                        return Err(Error::new("source_changed").explain("Source changed. Read again without expected_digest and recheck citations.",Value::Null));
-                    }
-                    let source = Arc::new(fetched);
-                    {
-                        let mut sources = self.sources.lock().await;
-                        if sources.len() == 4 {
-                            sources.pop_front();
-                        }
-                        sources.push_back(source.clone());
-                    }
-                    source
-                };
-                source.page(&args)?
-            }
+            "web_fetch" | "web_search" => self.web_request(&args,cancel).await?,
+            "information_sources" => self.store.information_sources(&args).map_err(|e|Error::new(e.1))?,
+            "information_source_record" => self.record_source(&args).await?,
             "update_plan" => {
                 let steps = args["steps"].as_array().ok_or_else(invalid)?;
                 if !(1..=12).contains(&steps.len())
@@ -789,6 +777,7 @@ mod tests {
             name: "web_fetch",
             sessions: Default::default(),
             sources: Default::default(),
+            useful: Default::default(),
         };
         let url = "https://example.org/evidence";
         for (link, digest, text) in [
@@ -801,7 +790,7 @@ mod tests {
                 media: "text/plain".into(),
                 text: text.into(),
                 digest: digest.into(),
-                incomplete: false,
+                eligible:false,api_query_digest:None,incomplete: false,
             }));
         }
         let ctx = Context {
@@ -826,20 +815,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a public search endpoint"]
     async fn search_service_returns_source_links() {
-        let url = source_url(
-            &search_endpoint(),
-            Some("rust programming language documentation"),
-        )
-        .unwrap();
-        let source = tokio::time::timeout(Duration::from_secs(20), fetch_text(url))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            source.text.contains("rust-lang.org"),
-            "no Rust source link among {} bytes",
-            source.text.len()
-        );
+        let store = Store::memory().unwrap();
+        let action = Action{store,run:"test".into(),root:std::env::temp_dir(),name:"web_search",sessions:Default::default(),sources:Default::default(),useful:Default::default()};
+        let receipt=action.web_request(&json!({"query":"rust programming language documentation"}),CancellationToken::new()).await.unwrap();
+        eprintln!("search attempts: {}",receipt["attempts"]);
+        assert!(receipt["results"].as_array().unwrap().iter().any(|row|row["url"].as_str().unwrap().contains("rust-lang.org")));
     }
 
     #[tokio::test]
@@ -863,7 +843,7 @@ mod tests {
             media: "text/plain".into(),
             digest: "version".into(),
             text: format!("{prefix}依据1{prefix}依据2"),
-            incomplete: true,
+            eligible:false,api_query_digest:None,incomplete: true,
         };
         let first = source
             .page(&json!({"find":"依据","max_bytes":512}))

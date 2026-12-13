@@ -6,9 +6,9 @@ mod desktop;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn tools(frames: Frames) -> Vec<Arc<dyn Tool>> {
+pub(super) fn tools(frames: Frames,store:&Store) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(browser::Browser::new(frames.clone())),
+        Arc::new(browser::Browser::new(frames.clone()).with_store(store.clone())),
         #[cfg(target_os = "macos")]
         Arc::new(desktop::Desktop::new(frames)),
     ]

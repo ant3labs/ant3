@@ -39,7 +39,8 @@ impl Configuration {
     pub(crate) fn workspace_tool(name: &str) -> Option<&str> {
         match name {
             "platform.workspace.read" | "find" | "grep" | "platform.workspace.list"
-            | "view_image" | "web_fetch" | "web_search" => Some("read"),
+            | "view_image" | "web_fetch" | "web_search" | "information_sources" => Some("read"),
+            "information_source_record" => Some("write"),
             "apply_patch" => Some("edit"),
             "exec_command" | "write_stdin" | "browser" | "computer_use" => Some("bash"),
             "platform.workspace.write" => Some("write"),

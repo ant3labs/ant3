@@ -27,6 +27,7 @@ impl Database {
         connection.execute_batch(include_str!("../migrations/sqlite/schema.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/board.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/traces.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/sources.sql"))?;
         if (21..24).contains(&version) {
             let has: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preset_experience') WHERE name='energy_spent')",

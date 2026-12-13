@@ -1,0 +1,310 @@
+use super::*;
+pub(super) mod api;
+mod extract;
+mod search;
+
+pub(crate) fn proxy() -> Result<Option<String>> {
+    let Ok(raw) = std::env::var("ANT3_WEB_PROXY") else {
+        return Ok(None);
+    };
+    let proxy = reqwest::Url::parse(&raw).map_err(|_| Error::new("invalid_web_proxy"))?;
+    if !matches!(proxy.scheme(), "http" | "https")
+        || proxy.host().is_none()
+        || !proxy.username().is_empty()
+        || proxy.password().is_some()
+    {
+        return Err(Error::new("invalid_web_proxy"));
+    }
+    Ok(Some(raw))
+}
+
+fn core_error(e: Fault) -> Error {
+    Error::new(e.1)
+}
+fn configured() -> Option<String> {
+    std::env::var("ANT3_SEARCH_URL").ok()
+}
+
+pub(crate) fn approval(store: &Store, args: &Value) -> Result<Vec<String>> {
+    let targets = search::endpoints(store, args, configured())?;
+    Ok(targets
+        .iter()
+        .filter_map(|t| t.url.domain().map(str::to_string))
+        .collect())
+}
+
+pub(crate) fn site(raw: &str) -> Option<String> {
+    let url = source_url(raw, None).ok()?;
+    let host = url.domain()?.trim_end_matches('.');
+    if !host.contains('.')
+        || [
+            "local",
+            "localhost",
+            "internal",
+            "invalid",
+            "test",
+            "lan",
+            "home",
+        ]
+        .iter()
+        .any(|suffix| host.ends_with(&format!(".{suffix}")))
+    {
+        return None;
+    }
+    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+}
+
+fn blocked(text: &str) -> Option<&'static str> {
+    let prefix = text
+        .chars()
+        .take(50000)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if [
+        "challenge-form",
+        "anomaly-modal__title",
+        "<title>just a moment",
+        "<title>captcha",
+        "<title>百度安全验证",
+        "<title>verify you are human",
+    ]
+    .iter()
+    .any(|s| prefix.contains(s))
+    {
+        return Some("challenge");
+    }
+    if ["<title>sign in", "<title>login", "<title>登录"]
+        .iter()
+        .any(|s| prefix.contains(s))
+    {
+        return Some("login_required");
+    }
+    None
+}
+
+pub(crate) fn observe_browser(store: &Store, content: &Value) {
+    let Some(host) = content["url"].as_str().and_then(site) else {
+        return;
+    };
+    let status = content["status"].as_u64().unwrap_or_default();
+    let text = content["text"].as_str().unwrap_or("").trim();
+    let title = content["title"].as_str().unwrap_or("");
+    let state = if status >= 400 {
+        "network_error"
+    } else if let Some(block) = blocked(&format!("<title>{title}</title>")) {
+        block
+    } else if text.is_empty() {
+        "empty"
+    } else {
+        "readable"
+    };
+    let _ = store.observe_site(&host, state, None);
+}
+
+impl Action {
+    pub(super) async fn record_source(&self, args: &Value) -> Result<Value> {
+        let kind = args["kind"].as_str();
+        if kind.is_some_and(|k| {
+            !matches!(
+                k,
+                "technical" | "community" | "academic" | "primary" | "news" | "other"
+            )
+        }) {
+            return Err(Error::new("invalid_source_kind"));
+        }
+        let cache = self.sources.lock().await;
+        let source = cache
+            .iter()
+            .find(|s| args["digest"] == s.digest && s.eligible)
+            .ok_or_else(|| Error::new("source_not_observed"))?;
+        let host = site(&source.url).ok_or_else(|| Error::new("invalid_source"))?;
+        let mut useful = self.useful.lock().await;
+        if useful.contains(&host) {
+            return Ok(json!({"domain":host,"already_recorded":true}));
+        }
+        self.store
+            .observe_site(&host, "useful", kind)
+            .map_err(core_error)?;
+        useful.insert(host.clone());
+        Ok(json!({"domain":host,"outcome":"useful"}))
+    }
+    pub(super) async fn web_request(
+        &self,
+        args: &Value,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        self.request_with(args, cancel, fetch_document).await
+    }
+    async fn request_with(
+        &self,
+        args: &Value,
+        cancel: CancellationToken,
+        fetch: impl AsyncFn(reqwest::Url, Option<&str>) -> Result<WebSource>,
+    ) -> Result<Value> {
+        let searching = self.name == "web_search";
+        let mut targets = if searching {
+            search::endpoints(&self.store, args, configured())?
+        } else {
+            let raw = args["url"]
+                .as_str()
+                .ok_or_else(|| Error::new("invalid_url"))?;
+            vec![search::Endpoint {
+                host: site(raw).ok_or_else(|| Error::new("public_https_url_required"))?,
+                url: source_url(raw, None)?,
+            }]
+        };
+        if let Some(approved) = args["_approved_hosts"].as_array() {
+            targets.retain(|target| {
+                target
+                    .url
+                    .domain()
+                    .is_some_and(|d| approved.iter().any(|v| v == d))
+            });
+            if targets.is_empty() {
+                return Err(Error::new("search_targets_changed"));
+            }
+        }
+        let commercial = searching && args["engine"] == "api";
+        let expected = args
+            .get("expected_digest")
+            .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_digest")))
+            .transpose()?;
+        if let Some(digest) = expected {
+            let key = commercial.then(|| {
+                ant3_platform::workspaces::digest(args["query"].as_str().unwrap().as_bytes())
+            });
+            let cached = self
+                .sources
+                .lock()
+                .await
+                .iter()
+                .find(|s| {
+                    s.api_query_digest == key
+                        && s.digest == digest
+                        && targets.iter().any(|t| t.url.as_str() == s.url)
+                })
+                .cloned();
+            if let Some(source) = cached {
+                return view(&source, args, searching);
+            }
+            if searching && (commercial || targets.len() > 1) {
+                return Err(Error::new("search_snapshot_expired").explain(
+                    "Repeat with the original engine or start a new search.",
+                    Value::Null,
+                ));
+            }
+        }
+        let mut attempts = vec![];
+        let mut last = Error::new("web_request_failed");
+        for target in targets.drain(..) {
+            let host = target.host;
+            let deadline = Duration::from_secs(if searching { 6 } else { 20 });
+            let started = std::time::Instant::now();
+            let result=tokio::select!{
+                biased;
+                _=cancel.cancelled()=>return Err(Error::new("cancelled")),
+                response=tokio::time::timeout(deadline,fetch(target.url,if commercial{args["query"].as_str()}else{None}))=>response.unwrap_or_else(|_|Err(Error::new("web_timeout"))),
+            }.and_then(|s|{
+                if expected.is_some_and(|e|s.digest!=e){return Err(Error::new("source_changed"))}
+                if let Some(reason)=blocked(&s.text){return Err(Error::new(reason))}
+                let page=view(&s,args,searching)?;
+                Ok((s,page))
+            });
+            match result {
+                Ok((mut s, mut page)) => {
+                    let outcome = if page["needs_render"] == true {
+                        "empty"
+                    } else {
+                        "readable"
+                    };
+                    s.eligible = !searching && outcome == "readable" && !s.text.trim().is_empty();
+                    if !commercial {
+                        let _ = self.store.observe_site(&host, outcome, None);
+                    }
+                    attempts.push(
+                        json!({"domain":host,"outcome":outcome,"ms":started.elapsed().as_millis()}),
+                    );
+                    page["attempts"] = json!(attempts);
+                    if searching {
+                        page["engine"] = json!(host);
+                    }
+                    let mut cache = self.sources.lock().await;
+                    if cache.len() == 8 {
+                        cache.pop_front();
+                    }
+                    cache.push_back(Arc::new(s));
+                    return Ok(page);
+                }
+                Err(error) => {
+                    let outcome = match error.code.as_str() {
+                        "web_timeout" => "timeout",
+                        "challenge" => "challenge",
+                        "login_required" => "login_required",
+                        "no_search_results" => "empty",
+                        "source_changed" | "invalid_arguments" => return Err(error),
+                        _ => "network_error",
+                    };
+                    if !commercial {
+                        let _ = self.store.observe_site(&host, outcome, None);
+                    }
+                    attempts.push(json!({"domain":host,"error":error.code,"status":error.details["status"],"ms":started.elapsed().as_millis()}));
+                    last = error;
+                }
+            }
+        }
+        last.details["attempts"] = json!(attempts);
+        Err(last)
+    }
+}
+
+fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
+    let html = s.media.contains("html");
+    if searching {
+        let rows = if s.media.starts_with("application/json") {
+            api::results(&s.text)?
+        } else if s.api_query_digest.is_some() {
+            return Err(Error::new("invalid_search_response"));
+        } else {
+            search::results(&source_url(&s.url, None)?, &s.text)
+        };
+        if rows.is_empty() {
+            return Err(Error::new("no_search_results"));
+        }
+        let mut page = if s.api_query_digest.is_some()
+            || (args.get("find").is_none() && args.get("byte_offset").is_none())
+        {
+            json!({"source":s.url,"digest":s.digest,"source_truncated":s.incomplete,"untrusted_content":true})
+        } else {
+            s.page(args)?
+        };
+        page["results"] = json!(rows);
+        page["evidence"] = json!("search_leads_only");
+        return Ok(page);
+    }
+    let format = args["format"].as_str().unwrap_or("markdown");
+    if html && format != "html" {
+        let text = extract::extract_static(&s.text, &s.url, format, args["selector"].as_str())
+            .map_err(|_| Error::new("invalid_selector"))?;
+        let mut page = crate::workspaces::text::passage(&text, args)?;
+        page["source"] = json!(s.url);
+        page["digest"] = json!(s.digest);
+        page["format"] = json!(format);
+        page["untrusted_content"] = json!(true);
+        page["source_truncated"] = json!(s.incomplete);
+        page["content_type"] = json!(s.media);
+        if s.incomplete {
+            page["truncated"] = json!(true)
+        }
+        page["needs_render"] =
+            json!(text.trim().is_empty() || (text.len() < 240 && s.text.contains("<script")));
+        if page["needs_render"] == true {
+            page["next_action"] =
+                json!("Use browser open for JavaScript and verify the rendered page.")
+        }
+        return Ok(page);
+    }
+    s.page(args)
+}
+
+#[cfg(test)]
+mod tests;
