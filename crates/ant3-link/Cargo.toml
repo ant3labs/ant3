@@ -6,6 +6,9 @@ rust-version = "1.99"
 license = "MIT"
 description = "Scoped multi-route access to an Ant³ runtime"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [dependencies]
 ant3-domain = { path = "../ant3-domain" }
 ant3-storage = { path = "../ant3-storage" }

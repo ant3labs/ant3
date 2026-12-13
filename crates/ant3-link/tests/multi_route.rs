@@ -296,6 +296,14 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         assert_eq!(response.status(), status);
     }
 
+    let probe = client.get(format!("{endpoint}{PREFIX}/identity"))
+        .header("x-ant3-probe", "12AB45CD").send().await.unwrap();
+    assert_eq!(probe.headers()["x-ant3-probe"], "12AB45CD");
+    assert!(probe.headers()["x-ant3-gateway-ms"].to_str().unwrap().parse::<u64>().is_ok());
+    let untrusted = client.get(format!("{endpoint}{PREFIX}/identity"))
+        .header("x-ant3-probe", "not-an-id").send().await.unwrap();
+    assert!(!untrusted.headers().contains_key("x-ant3-probe"));
+
     gateway.rebind(&[backup]).unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         while client

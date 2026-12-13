@@ -270,6 +270,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures-util",
+ "libc",
  "reqwest 0.13.5",
  "ring",
  "rusqlite",

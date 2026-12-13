@@ -44,6 +44,40 @@ struct GatewayState {
     http: Client,
 }
 
+// A client-generated nonce correlates local diagnostic logs without recording addresses or credentials.
+async fn trace_mobile_read(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let Some(id) = request.headers().get("x-ant3-probe").filter(|value| {
+        request.method() == Method::GET
+            && value.as_bytes().len() == 8
+            && value.as_bytes().iter().all(u8::is_ascii_hexdigit)
+    }).cloned() else {
+        return next.run(request).await;
+    };
+    let started = std::time::Instant::now();
+    let label = id.to_str().expect("ASCII probe ID");
+    probe_log(&format!("id={label} received"));
+    let mut response = next.run(request).await;
+    let ms = started.elapsed().as_millis() as u64;
+    probe_log(&format!("id={label} status={} headersMs={ms}", response.status().as_u16()));
+    response.headers_mut().insert("x-ant3-probe", id);
+    response.headers_mut().insert("x-ant3-gateway-ms", ms.into());
+    response
+}
+
+fn probe_log(message: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let text = std::ffi::CString::new(message).expect("fixed diagnostic fields");
+        // SAFETY: constant format and one valid NUL-terminated string for the duration of the call.
+        unsafe { libc::syslog(libc::LOG_NOTICE, c"Ant3 connection %s".as_ptr(), text.as_ptr()) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    eprintln!("Ant3 connection {message}");
+}
+
 impl Gateway {
     /// All listeners serve the same access store and a single local upstream.
     pub fn start(
@@ -80,6 +114,7 @@ impl Gateway {
             .route("/ant3-share/pair", post(exchange))
             .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).delete(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
+            .layer(axum::middleware::from_fn(trace_mobile_read))
             .layer(DefaultBodyLimit::max(crate::limits::SHARED_JSON_BYTES))
             .with_state(state);
         let mut gateway = Self {
