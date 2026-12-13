@@ -101,6 +101,41 @@ pub(crate) fn observe_browser(store: &Store, content: &Value) {
     let _ = store.observe_site(&host, state, None);
 }
 
+#[derive(Default)]
+pub(super) struct Research {
+    observed: HashMap<String, String>,
+    recorded: std::collections::HashSet<String>,
+    leads: std::collections::HashSet<String>,
+    stale: usize,
+}
+
+impl Research {
+    fn assess(&mut self, page: &mut Value) {
+        let mut new = 0;
+        for url in page["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r["url"].as_str())
+        {
+            if self.leads.insert(url.to_owned()) {
+                new += 1;
+            }
+        }
+        page["new_urls"] = json!(new);
+        if new == 0 || page["weak_match"] == true {
+            self.stale += 1;
+        } else {
+            self.stale = 0;
+        }
+        if self.stale >= 2 {
+            page["guidance"] = json!(
+                "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change source or query. Disclose unresolved gaps."
+            );
+        }
+    }
+}
+
 impl Action {
     pub(super) async fn record_source(&self, args: &Value) -> Result<Value> {
         let kind = args["kind"].as_str();
@@ -115,11 +150,14 @@ impl Action {
         let cache = self.sources.lock().await;
         let source = cache
             .iter()
-            .find(|s| args["digest"] == s.digest && s.eligible)
-            .ok_or_else(|| Error::new("source_not_observed"))?;
-        let host = site(&source.url).ok_or_else(|| Error::new("invalid_source"))?;
+            .find(|s| args["digest"] == s.digest && s.eligible);
         let mut useful = self.useful.lock().await;
-        if useful.contains(&host) {
+        let host = args["digest"]
+            .as_str()
+            .and_then(|d| useful.observed.get(d))
+            .cloned()
+            .ok_or_else(|| Error::new("source_not_observed"))?;
+        if useful.recorded.contains(&host) {
             return Ok(json!({"domain":host,"already_recorded":true}));
         }
         let topics: Vec<_> = args["topics"]
@@ -132,13 +170,15 @@ impl Action {
                 (2..=24).contains(&label.chars().count())
                     && label.chars().any(char::is_alphabetic)
                     && label.chars().all(|c| c.is_alphanumeric() || c == '-')
-                    && source.text.contains(label)
+                    && source.is_some_and(|s| {
+                        site(&s.url).as_ref() == Some(&host) && s.text.contains(label)
+                    })
             })
             .collect();
         self.store
             .mark_useful_site(&host, kind, &topics)
             .map_err(core_error)?;
-        useful.insert(host.clone());
+        useful.recorded.insert(host.clone());
         Ok(json!({"domain":host,"outcome":"useful"}))
     }
     pub(super) async fn web_request(
@@ -207,7 +247,39 @@ impl Action {
                 ));
             }
         }
+        if !searching
+            && expected.is_none()
+            && args["refresh"] != true
+            && args["format"].as_str().unwrap_or("markdown") == "markdown"
+            && ["find", "selector", "byte_offset"]
+                .iter()
+                .all(|k| args.get(k).is_none())
+            && !cancel.is_cancelled()
+            && let Ok(Some(page)) = self
+                .store
+                .peer_web_receipt(&self.run, targets[0].url.as_str())
+        {
+            if page["error"].is_string() {
+                return Err(Error::new("peer_http_failure").explain(
+                    "A peer just received this HTTP failure. Try another source or set refresh for an independent retry.",
+                    json!({"status":page["details"]["status"],"observed_at":page["reused_at"]}),
+                ));
+            }
+            let limit = args["max_bytes"].as_u64().unwrap_or(65536);
+            if (512..=65536).contains(&limit)
+                && page["text"]
+                    .as_str()
+                    .is_some_and(|s| s.len() <= limit as usize)
+            {
+                self.useful.lock().await.observed.insert(
+                    page["digest"].as_str().unwrap().to_owned(),
+                    targets[0].host.clone(),
+                );
+                return Ok(page);
+            }
+        }
         let mut attempts = vec![];
+        let mut weak = None;
         let mut last = Error::new("web_request_failed");
         for target in targets.drain(..) {
             let host = target.host;
@@ -225,6 +297,19 @@ impl Action {
             });
             match result {
                 Ok((mut s, mut page)) => {
+                    if searching
+                        && expected.is_none()
+                        && search::weak_match(
+                            args["query"].as_str().unwrap_or_default(),
+                            page["results"].as_array().unwrap(),
+                        )
+                    {
+                        attempts.push(json!({"domain":host,"outcome":"weak_match","ms":started.elapsed().as_millis()}));
+                        page["weak_match"] = json!(true);
+                        page["engine"] = json!(host);
+                        weak.get_or_insert((s, page));
+                        continue;
+                    }
                     let outcome = if page["needs_render"] == true {
                         "empty"
                     } else {
@@ -240,6 +325,13 @@ impl Action {
                     page["attempts"] = json!(attempts);
                     if searching {
                         page["engine"] = json!(host);
+                        self.useful.lock().await.assess(&mut page);
+                    } else if s.eligible {
+                        self.useful
+                            .lock()
+                            .await
+                            .observed
+                            .insert(s.digest.clone(), host);
                     }
                     let mut cache = self.sources.lock().await;
                     if cache.len() == 8 {
@@ -264,6 +356,16 @@ impl Action {
                     last = error;
                 }
             }
+        }
+        if let Some((s, mut page)) = weak {
+            page["attempts"] = json!(attempts);
+            self.useful.lock().await.assess(&mut page);
+            let mut cache = self.sources.lock().await;
+            if cache.len() == 8 {
+                cache.pop_front();
+            }
+            cache.push_back(Arc::new(s));
+            return Ok(page);
         }
         last.details["attempts"] = json!(attempts);
         Err(last)

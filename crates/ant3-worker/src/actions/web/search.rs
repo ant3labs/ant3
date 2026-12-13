@@ -128,6 +128,31 @@ fn clean(s: &str, limit: usize) -> String {
         .collect()
 }
 
+// A weak match is a reason to try another approved engine. Keep the original
+// leads available for translations, aliases and other non-literal matches.
+pub(super) fn weak_match(query: &str, rows: &[Value]) -> bool {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query
+        .split_whitespace()
+        .filter(|word| !word.contains(':') && !word.starts_with('-'))
+        .flat_map(|word| word.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| word.chars().count() >= if word.is_ascii() { 3 } else { 2 })
+        .collect();
+    if words.is_empty() {
+        return false;
+    }
+    !rows.iter().any(|row| {
+        let text = format!(
+            "{} {}",
+            row["title"].as_str().unwrap_or_default(),
+            row["snippet"].as_str().unwrap_or_default()
+        )
+        .to_lowercase();
+        let matches = words.iter().filter(|word| text.contains(**word)).count();
+        matches >= words.len().min(2) || text.contains(words[0])
+    })
+}
+
 pub(super) fn results(base: &Url, html: &str) -> Vec<Value> {
     let dom = parse_html(html);
     let mut seen = HashSet::new();

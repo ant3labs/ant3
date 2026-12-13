@@ -88,6 +88,76 @@ async fn fallback_pinning_and_cooldown() {
 }
 
 #[tokio::test]
+async fn unrelated_results_fall_back_and_repeated_leads_prompt_synthesis() {
+    let tool = action("web_search");
+    let fake = async |url: reqwest::Url, _: Option<&str>| {
+        let title = if url.domain() == Some("cn.bing.com") {
+            "Unrelated"
+        } else {
+            "月球探测器"
+        };
+        Ok(page(
+            url,
+            &format!("<div class='g'><a href='https://example.org/a'><h3>{title}</h3></a></div>"),
+        ))
+    };
+    let query = json!({"query":"月球探测器 轨道"});
+    let result = tool
+        .request_with(&query, CancellationToken::new(), fake)
+        .await
+        .unwrap();
+    assert_eq!(result["attempts"][0]["outcome"], "weak_match");
+    assert_eq!(result["results"][0]["title"], "月球探测器");
+    assert_eq!(result["new_urls"], 1);
+    for i in 0..2 {
+        let pinned = tool
+            .request_with(
+                &json!({"query":"quartz","engine":"cn.bing.com"}),
+                CancellationToken::new(),
+                fake,
+            )
+            .await
+            .unwrap();
+        assert_eq!(pinned["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(pinned["weak_match"], true);
+        assert_eq!(pinned["guidance"].is_string(), i == 1);
+    }
+}
+
+#[tokio::test]
+async fn observed_digest_survives_body_eviction_without_trusting_new_labels() {
+    let tool = action("web_fetch");
+    let mut first = Value::Null;
+    for i in 0..12 {
+        let result = tool
+            .request_with(
+                &json!({"url":format!("https://example.org/{i}")}),
+                CancellationToken::new(),
+                async |url, _| Ok(page(url, &format!("<p>Document {i}</p>"))),
+            )
+            .await
+            .unwrap();
+        if i == 0 {
+            first = result["digest"].clone();
+        }
+    }
+    assert_eq!(tool.sources.lock().await.len(), 8);
+    let receipt = tool
+        .record_source(&json!({"digest":first,"topics":["invented"]}))
+        .await
+        .unwrap();
+    assert_eq!(receipt["domain"], "example.org");
+    assert!(
+        !tool
+            .store
+            .information_sources(&json!({}))
+            .unwrap()
+            .to_string()
+            .contains("invented")
+    );
+}
+
+#[tokio::test]
 async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
     let tool = action("web_fetch");
     let body = "<article><style>nope</style><h1>Evidence</h1><a href='/read'>source</a></article>";

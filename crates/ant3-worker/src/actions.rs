@@ -321,12 +321,12 @@ struct Action {
     name: &'static str,
     sessions: Sessions,
     sources: Arc<Mutex<std::collections::VecDeque<Arc<WebSource>>>>,
-    useful: Arc<Mutex<std::collections::HashSet<String>>>,
+    useful: Arc<Mutex<web::Research>>,
 }
 
 pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool>> {
     let sessions = Sessions::default();
-    let useful=Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let useful = Arc::new(Mutex::new(web::Research::default()));
     let sources = Arc::new(Mutex::new(std::collections::VecDeque::new()));
     [
         "find",
@@ -700,6 +700,7 @@ impl Tool for Action {
                 } else {
                     fields["format"]=json!({"type":"string","enum":["markdown","text","links","html"]});
                     fields["selector"]=json!({"type":"string"});
+                    fields["refresh"]=json!({"type":"boolean","description":"Bypass peer evidence (15 min) and recent HTTP failures (1 min) for fresh or independent verification."});
                 }
                 fields[key] = string;
                 (description, fields, key)

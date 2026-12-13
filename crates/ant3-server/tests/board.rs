@@ -341,9 +341,31 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
     assert_eq!(s.board_task(id(&t)).unwrap()["state"], "waiting");
     let children = s.board_pending().unwrap();
     assert_eq!(children.len(), 2);
-    for child in children {
+    let url = "https://example.org/report";
+    for (index, child) in children.into_iter().enumerate() {
         let work = provision(&s, &child);
         s.claim_board_task(id(&work), id(&child)).unwrap();
+        s.update_board_progress(id(&work), "已核实原文", "milestone")
+            .unwrap();
+        assert_eq!(
+            s.board_task(id(&t)).unwrap()["progress"]["message"],
+            format!("子任务已完成 {index}/2 · 已核实原文")
+        );
+        if index == 0 {
+            let body = json!({"data":{"call":{"name":"web_fetch","arguments":{"url":url}},
+                "output":{"content":{"source":url,"digest":"d","text":"verified"}}}});
+            s.transaction(|tx| {
+                tx.execute("INSERT INTO events(subject,kind,at,body) VALUES(?1,'execution.tool_completed',unixepoch()*1000,?2)",
+                    [id(&work),&body.to_string()])?;
+                Ok(())
+            }).unwrap();
+            assert!(s.peer_web_receipt(id(&work), url).unwrap().is_none());
+        } else {
+            assert_eq!(
+                s.peer_web_receipt(id(&work), url).unwrap().unwrap()["text"],
+                "verified"
+            );
+        }
         finish(&s, &work, "completed");
     }
     let pending = s.board_pending().unwrap();
@@ -352,6 +374,13 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
     let resume = provision(&s, &t);
     assert_ne!(resume["instance_id"], r["instance_id"]);
     s.claim_board_task(id(&resume), id(&t)).unwrap();
+    let unrelated = s
+        .publish_board_task(&input("unrelated"), "separate")
+        .unwrap();
+    let other = provision(&s, &unrelated);
+    s.claim_board_task(id(&other), id(&unrelated)).unwrap();
+    assert!(s.peer_web_receipt(id(&other), url).unwrap().is_none());
+    finish(&s, &other, "completed");
     assert_eq!(
         s.split_board_task(id(&resume), &split, "again")
             .unwrap_err()

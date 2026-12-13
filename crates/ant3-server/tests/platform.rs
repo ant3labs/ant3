@@ -645,6 +645,7 @@ async fn changed_model_identity_cannot_reuse_provider_history() {
         requests: vec![RequestRecord {
             compact_tool_history_v1: false,
             compact_web_history_v1: false,
+            compact_web_history_v2: false,
             purpose: None,
             override_input: None,
             run_id: "old".into(),

@@ -119,6 +119,35 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect()
 }
 
+fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
+    let run: Option<String> = tx.query_row(
+        "SELECT run_id FROM board_tasks WHERE id=? AND state='waiting' AND run_id IS NOT NULL",
+        [parent], |r| r.get(0),
+    ).optional()?;
+    let Some(run) = run else { return Ok(()) };
+    let (done,total):(usize,usize) = tx.query_row(
+        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?",
+        [parent], |r| Ok((r.get(0)?,r.get(1)?)),
+    )?;
+    let mut summary = format!("子任务已完成 {done}/{total} · {message}");
+    summary.truncate(summary.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
+    let at = now();
+    if tx.execute(
+        "UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=?
+                   WHERE id=? AND progress_message IS NOT ?",
+        params![run, summary, at, parent, summary],
+    )? > 0
+    {
+        event(
+            tx,
+            "board.progress_updated",
+            parent,
+            json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
@@ -795,6 +824,9 @@ impl Store {
             let progress = json!({"run_id":run,"message":message,"updated_at":now()});
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?", params![run,message,progress["updated_at"].as_i64(),claimed])?;
             event(tx, "board.progress_updated", claimed, progress.clone())?;
+            if let Some(parent) = t["parent_id"].as_str() {
+                relay_progress(tx, parent, claimed, message)?;
+            }
             receipt(tx, &command_scope, key, &fingerprint, progress)
         })
     }
@@ -857,6 +889,42 @@ impl Store {
     }
     pub fn board_run(&self, run: &str) -> PResult<Option<Value>> {
         self.board_transaction(|tx| scope(tx, run, false))
+    }
+
+    /// Only look up an already approved URL. Never share a browser session,
+    /// request credentials, or results from another task tree.
+    pub fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>> {
+        self.board_transaction(|tx| {
+            let s = active_scope(tx, run)?;
+            let recent: Option<(i64, String)> = tx.query_row(
+                "SELECT e.at, json_extract(e.body,'$.data.output.content')
+                 FROM board_members m JOIN events e ON e.subject=m.run_id
+                 WHERE m.root_id=?1 AND m.run_id<>?2 AND e.kind='execution.tool_completed'
+                   AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch'
+                   AND json_extract(e.body,'$.data.call.arguments.url')=?4
+                   AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL
+                   AND json_extract(e.body,'$.data.call.arguments.find') IS NULL
+                   AND json_extract(e.body,'$.data.call.arguments.selector') IS NULL
+                   AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL
+                   AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'
+                 ORDER BY e.seq DESC LIMIT 1",
+                params![s["root_id"].as_str(), run, now()-900_000, url],
+                |r| Ok((r.get(0)?,r.get(1)?)),
+            ).optional()?;
+            let Some((at, content)) = recent else { return Ok(None) };
+            let mut page: Value = serde_json::from_str(&content)?;
+            if page["error"].is_string() {
+                if now()-at > 60_000 || !matches!(page["details"]["status"].as_i64(), Some(403|404|429)) {
+                    return Ok(None);
+                }
+            } else if page["source"] != url || !page["digest"].is_string()
+                || page["needs_render"] == true || page["truncated"] == true
+                || page["source_truncated"] == true || page["text"].as_str().is_none_or(str::is_empty) {
+                return Ok(None);
+            }
+            page["reused_at"] = json!(at);
+            Ok(Some(page))
+        })
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
         self.read_board_page(run, 0, crate::limits::BOARD_TOOL_PAGE)

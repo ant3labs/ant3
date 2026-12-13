@@ -108,6 +108,100 @@ pub(crate) fn compact_tool_history_v1(input: &mut ModelInput, include_web: bool)
     }
 }
 
+// Keep the newest exchanges intact. Fold older web results in fixed groups so
+// the prefix does not move on every request. Raw receipts stay in the session.
+pub(crate) fn compact_web_history_v2(input: &mut ModelInput) {
+    let mut batches = Vec::new();
+    let mut first = true;
+    for (index, turn) in input.turns.iter().enumerate() {
+        match turn {
+            Turn::User(_) | Turn::Assistant(_) => first = true,
+            Turn::Tools(items)
+                if first
+                    && items
+                        .iter()
+                        .any(|i| matches!(i.call.name.as_str(), "web_fetch" | "web_search")) =>
+            {
+                batches.push(index);
+                first = false;
+            }
+            _ => {}
+        }
+    }
+    let boundary = batches.len().saturating_sub(2) / 4 * 4;
+    if boundary == 0 {
+        return;
+    }
+    for turn in &mut input.turns[..batches[boundary]] {
+        let Turn::Tools(items) = turn else { continue };
+        for item in items {
+            if !matches!(item.call.name.as_str(), "web_fetch" | "web_search") {
+                continue;
+            }
+            let c = &mut item.output.content;
+            if !c.is_object() || c.get("error").is_some() {
+                continue;
+            }
+            let mut shortened = false;
+            if let Some(rows) = c["results"].as_array_mut() {
+                for row in rows {
+                    if let Some(obj) = row.as_object_mut() {
+                        shortened |= obj.remove("snippet").is_some();
+                    }
+                }
+            }
+            if let Some(text) = c["text"].as_str().filter(|s| s.len() > 1536) {
+                let base = c["start_byte"].as_u64().unwrap_or(0);
+                let center = c["match_byte"]
+                    .as_u64()
+                    .unwrap_or(base)
+                    .saturating_sub(base) as usize;
+                let start =
+                    text.floor_char_boundary(center.saturating_sub(384).min(text.len() - 1536));
+                let end = text.floor_char_boundary(start + 1536);
+                c["text"] = json!(&text[start..end]);
+                c["preview_start_byte"] = json!(base.saturating_add(start as u64));
+                shortened = true;
+            }
+            if shortened {
+                c["history_preview"] = json!(
+                    "Earlier web content shortened. Retrieve only missing passages with source and digest."
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn web_projection_preserves_prefix_between_batches() {
+    use crate::{Call, Observation, ToolOutput};
+    let mut input = ModelInput {
+        text: String::new(),
+        system: String::new(),
+        tools: vec![],
+        turns: vec![],
+    };
+    for i in 0..6 {
+        input.turns.push(Turn::User("continue".into()));
+        input.turns.push(Turn::Tools(vec![Observation {
+            call: Call { name:"web_fetch".into(), id:i.to_string(),arguments:json!({}) },
+            output: ToolOutput {changed:false, content:json!({"source":"https://example.org","digest":"v1","text":"文".repeat(2000),"match_byte":3000})},
+        }]));
+    }
+    let mut projected = input.clone();
+    compact_web_history_v2(&mut projected);
+    let Turn::Tools(first) = &projected.turns[1] else {
+        panic!()
+    };
+    let c = &first[0].output.content;
+    assert_eq!(c["digest"], "v1");
+    assert_eq!(c["preview_start_byte"], 2616);
+    assert_eq!(c["text"].as_str().unwrap().len(), 1536);
+    assert_eq!(json!(&projected.turns[8..]), json!(&input.turns[8..]));
+    input.turns.extend_from_within(0..2);
+    compact_web_history_v2(&mut input);
+    assert_eq!(json!(&projected.turns), json!(&input.turns[..12]));
+}
 #[test]
 fn web_history_preserves_citation_location_and_legacy_replay() {
     use crate::{Call, Observation, ToolOutput};
