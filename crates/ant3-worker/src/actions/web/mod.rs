@@ -122,8 +122,21 @@ impl Action {
         if useful.contains(&host) {
             return Ok(json!({"domain":host,"already_recorded":true}));
         }
+        let topics: Vec<_> = args["topics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(4)
+            .filter_map(Value::as_str)
+            .filter(|label| {
+                (2..=24).contains(&label.chars().count())
+                    && label.chars().any(char::is_alphabetic)
+                    && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+                    && source.text.contains(label)
+            })
+            .collect();
         self.store
-            .observe_site(&host, "useful", kind)
+            .mark_useful_site(&host, kind, &topics)
             .map_err(core_error)?;
         useful.insert(host.clone());
         Ok(json!({"domain":host,"outcome":"useful"}))

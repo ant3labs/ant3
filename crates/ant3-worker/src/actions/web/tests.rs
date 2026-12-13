@@ -101,7 +101,8 @@ async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
     let text = receipt["text"].as_str().unwrap();
     assert!(text.contains("https://docs.example.org/read") && !text.contains("nope"));
     assert!(tool.record_source(&json!({"digest":"fake"})).await.is_err());
-    let feedback = json!({"digest":receipt["digest"],"kind":"technical"});
+    let feedback = json!({"digest":receipt["digest"],"kind":"technical",
+        "topics":["source","secret","https://docs.example.org","source"]});
     tool.record_source(&feedback).await.unwrap();
     tool.record_source(&feedback).await.unwrap();
     let list = tool
@@ -111,8 +112,34 @@ async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
     let first = &list["sources"][0];
     assert_eq!(first["domain"], "docs.example.org");
     assert_eq!(first["useful"], 1);
+    assert_eq!(first["topics"], json!(["source"]));
     assert!(!list.to_string().contains("secret"));
     assert!(!list.to_string().contains("Evidence"));
+}
+
+#[test]
+fn local_candidates_rank_relevant_origins_and_demote_recent_failures() {
+    let store = Store::memory().unwrap();
+    let candidates = store.source_candidates("研究开源许可证").unwrap();
+    assert_eq!(candidates[0][0], "github.com");
+    assert_eq!(candidates.len(), 8);
+    store.observe_site("github.com", "timeout", None).unwrap();
+    let candidates = store.source_candidates("研究开源许可证").unwrap();
+    assert_eq!(candidates.last().unwrap()[0], "github.com");
+    for i in 0..60 {
+        let host = format!("site{i}.example.org");
+        store.observe_site(&host, "readable", None).unwrap();
+        store.mark_useful_site(&host, None, &["开源"]).unwrap();
+    }
+    let candidates = store.source_candidates("site59.example.org 开源").unwrap();
+    assert_eq!(candidates[0][0], "site59.example.org");
+    assert_eq!(candidates.len(), 12);
+    assert_eq!(candidates.iter().filter(|entry| entry[6] == "builtin").count(), 8);
+    store.mark_useful_site("site59.example.org", None, &["AI"]).unwrap();
+    assert_eq!(store.source_candidates("查一下AI研究").unwrap()[0][0], "site59.example.org");
+    assert_eq!(store.source_candidates("email").unwrap().len(), 8);
+    assert_eq!(store.source_candidates("开源").unwrap()[0][0], "site59.example.org");
+    assert_eq!(store.source_candidates("无关").unwrap().len(), 8);
 }
 
 #[test]

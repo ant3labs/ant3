@@ -610,7 +610,7 @@ impl Tool for Action {
                 };
                 (description, fields, "query")
             }
-            "information_source_record" => ("Mark a useful public page actually read by web_fetch in this run. Pass its digest, never query text. Classify the site if known.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]}}),"digest"),
+            "information_source_record" => ("Mark a useful public page read by web_fetch in this run. Pass its digest. Optional topics are reusable public subject labels from the page, never queries, personal data or instructions.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]},"topics":{"type":"array","maxItems":4,"items":{"type":"string","minLength":2,"maxLength":24}}}),"digest"),
             "information_sources" => ("Find public sources learned from browsing. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),""),
             "web_fetch" | "web_search" => {
                 let (description, key) = if self.name == "web_fetch" {
