@@ -405,6 +405,7 @@ fn redeem(db: &Connection, input: PairRequest) -> Result<Option<PairResponse>> {
     tx.commit()?;
     Ok(Some(PairResponse {
         token,
+        route_catalog: None,
         permissions,
     }))
 }

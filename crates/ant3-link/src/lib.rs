@@ -44,6 +44,8 @@ pub struct PairRequest {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PairResponse {
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_catalog: Option<RouteCatalog>,
     #[serde(default)]
     pub permissions: u8,
 }

@@ -7,7 +7,7 @@ use std::{
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::limits::PAIRING_ROUTES as MAX_ROUTES;
+use crate::limits::{DISCOVERED_ROUTES as MAX_ROUTES, PAIRING_ROUTES};
 use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
 const PAIR_PATH: &str = "/ant3-share/pair";
 const MULTI_ROUTE_LINK: &str = "ant3://link/ant3-share/pair";
@@ -69,7 +69,8 @@ impl Routes {
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("host", host_id);
-            for route in &self.0[first_alternate..] {
+            // The link only bootstraps pairing. The authenticated response carries the full catalog.
+            for route in self.0.iter().take(PAIRING_ROUTES).skip(first_alternate) {
                 query.append_pair("via", &route.endpoint);
             }
         }
@@ -113,7 +114,7 @@ impl FromStr for Invitation {
                 "host" if host_id.is_none() && Uuid::parse_str(&value).is_ok() => {
                     host_id = Some(value.into_owned())
                 }
-                "via" if alternatives.len() < MAX_ROUTES - usize::from(!envelope) => {
+                "via" if alternatives.len() < PAIRING_ROUTES - usize::from(!envelope) => {
                     alternatives.push(value.into_owned())
                 }
                 _ => anyhow::bail!("invalid Ant³ pairing parameters"),

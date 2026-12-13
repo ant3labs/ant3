@@ -106,8 +106,8 @@ impl Gateway {
 
     fn rebind_listeners(&mut self, addresses: &[SocketAddr], allow_partial: bool) -> Result<()> {
         ensure!(
-            !addresses.is_empty() && addresses.len() <= 8,
-            "provide 1–8 sharing listeners"
+            !addresses.is_empty() && addresses.len() <= MAX_DISCOVERED + 1,
+            "invalid number of sharing listeners"
         );
         ensure!(
             addresses
@@ -271,17 +271,20 @@ async fn route_catalog(State(gateway): State<GatewayState>, headers: HeaderMap) 
     if authorized(&gateway, token, None).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    ([(header::CACHE_CONTROL, "no-store")], Json(current_catalog(&gateway))).into_response()
+}
+
+fn current_catalog(gateway: &GatewayState) -> RouteCatalog {
     let routes = gateway
         .discovery
         .read()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
-    let catalog = RouteCatalog {
+    RouteCatalog {
         host_id: gateway.access.host_id().into(),
         public_key: to_hex(gateway.signer.public_key().as_ref()),
         routes,
-    };
-    ([(header::CACHE_CONTROL, "no-store")], Json(catalog)).into_response()
+    }
 }
 
 async fn route_proof(
@@ -309,8 +312,10 @@ async fn exchange(
     if *stop.borrow() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    match tokio::task::spawn_blocking(move || gateway.access.redeem(input)).await {
-        Ok(Ok(Some(pairing))) => {
+    let access = gateway.access.clone();
+    match tokio::task::spawn_blocking(move || access.redeem(input)).await {
+        Ok(Ok(Some(mut pairing))) => {
+            pairing.route_catalog = Some(current_catalog(&gateway));
             ([(header::CACHE_CONTROL, "no-store")], Json(pairing)).into_response()
         }
         Ok(Ok(None)) => StatusCode::UNAUTHORIZED.into_response(),

@@ -201,12 +201,15 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
             .as_secs() as i64
     };
     let paired_after = clock();
+    let discovered: Vec<_> = (1..=12).map(|n| format!("http://10.1.0.{n}:7344")).collect();
+    gateway.set_advertised_routes(&discovered).unwrap();
     let (pair, selected) = Connector::pair(&invitation, "test client".into())
         .await
         .unwrap();
     let paired_before = clock();
     assert_eq!(selected, format!("http://{primary}"));
     assert_eq!(pair.permissions, 3);
+    assert_eq!(pair.route_catalog.as_ref().unwrap().routes, discovered);
     assert!(
         reopened
             .access_entries()
