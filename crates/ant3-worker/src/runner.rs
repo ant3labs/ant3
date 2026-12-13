@@ -317,7 +317,7 @@ pub(super) async fn execute(
     let phase = super::harness::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
     instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
     if root && !use_external_agent {
-        instructions.push_str("\nReply directly by default, including for questions, research, discussion and status updates. Do not ask for acceptance. For a requested standalone deliverable such as a report or draft, call platform.board.delivery with kind delivery before your final answer. Use kind review only if the user explicitly requests final sign-off. A request to review something or generic acceptance criteria do not imply sign-off. Execution approvals are separate.");
+        instructions.push_str("\nReply directly by default for questions, discussion and status updates. Do not ask for acceptance. For a standalone deliverable such as a report, long research result or draft, call platform.board.delivery with kind delivery before your final answer. Include a concise chat summary in the user's language and give the full Markdown document in the final answer. Use kind review only if the user explicitly requests final sign-off. A request to review something or generic acceptance criteria do not imply sign-off. Execution approvals are separate.");
     }
     let memo = if board.is_some() && audit.is_none() {
         let documents: Vec<_> = store.colony_memory_documents()?.into_iter()
@@ -658,17 +658,30 @@ pub(super) async fn execute(
 
 fn completion_report(mut report: Value, root: bool) -> Value {
     if root && report.is_object() {
-        let kind = report["observations"].as_array().into_iter().flatten().rev()
+        let receipt = report["observations"].as_array().into_iter().flatten().rev()
             .filter(|item| item["call"]["name"] == "platform.board.delivery")
-            .find_map(|item| match item["output"]["content"]["kind"].as_str() {
-                Some("review") => Some("review"),
-                Some("delivery") => Some("delivery"),
-                _ => None,
-            }).unwrap_or("reply");
-        report["completion_kind"] = json!(kind);
+            .map(|item| &item["output"]["content"])
+            .find(|content| matches!(content["kind"].as_str(), Some("review" | "delivery")));
+        let kind = receipt.map_or(json!("reply"), |content| content["kind"].clone());
+        if let Some(summary) = receipt.and_then(|content| content["summary"].as_str()) {
+            report["summary"] = json!(summary);
+        }
+        report["completion_kind"] = kind;
     }
     report
 }
+
+#[test]
+fn delivery_summary_is_separate_from_the_document_and_keeps_review_intent() {
+    let report = completion_report(json!({"output":"# Full report","observations":[
+        {"call":{"name":"platform.board.delivery"},"output":{"content":{"kind":"review","summary":"Key finding"}}},
+        {"call":{"name":"platform.board.delivery"},"output":{"content":{"error":"invalid_arguments"}}}
+    ]}), true);
+    assert_eq!(report["summary"], "Key finding");
+    assert_eq!(report["output"], "# Full report");
+    assert_eq!(report["completion_kind"], "review");
+}
+
 fn model_profile(metadata: &Value) -> Value {
     // Transport framing does not change the model identity or conversation format.
     let mut profile = metadata.clone();

@@ -486,7 +486,7 @@ pub(crate) fn preview(mut task: Value) -> Value {
         if task[field].is_object() {
             let result = &task[field];
             let output = result["output"].as_str().unwrap_or_default();
-            task[field] = json!({"output":output.chars().take(4000).collect::<String>(),"error":result["error"],"output_truncated":output.chars().count()>4000,"output_characters":output.chars().count(),"observations_omitted":result["observations"].as_array().map_or(0,Vec::len),"full_report_tool":"platform.board.result"});
+            task[field] = json!({"output":output.chars().take(4000).collect::<String>(),"summary":result["summary"],"error":result["error"],"output_truncated":output.chars().count()>4000,"output_characters":output.chars().count(),"observations_omitted":result["observations"].as_array().map_or(0,Vec::len),"full_report_tool":"platform.board.result"});
         }
     }
     task

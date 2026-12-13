@@ -39,8 +39,11 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         7 => (
             "platform.board.delivery",
-            "Set the presentation of your final answer only for a requested standalone deliverable (delivery) or when the user explicitly asks to accept the finished work (review). Ordinary answers, lookups and discussions need no call. This cannot grant permission or accept work. Return the actual content in your final answer.",
-            json!({"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":["delivery","review"]}},"required":["kind"]}),
+            "Present a standalone deliverable (delivery) or a result explicitly requiring user sign-off (review). Supply a short chat summary in the user's language. Return the complete Markdown document in your final answer. Ordinary replies need no call. This cannot grant permission or accept work.",
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "kind":{"type":"string","enum":["delivery","review"]},
+                "summary":{"type":"string","minLength":1,"maxLength":240,"description":"One or two plain sentences with the main finding and important limitations. No status or approval claims."}
+            },"required":["kind","summary"]}),
         ),
         _ => (
             "platform.board.result",
@@ -214,7 +217,11 @@ impl Tool for BoardTool {
                 if !matches!(args["kind"].as_str(), Some("delivery" | "review")) {
                     return Err(Error::new("invalid_arguments"));
                 }
-                Ok(json!({"kind":args["kind"]}))
+                let summary = args["summary"].as_str().unwrap_or_default().trim();
+                if summary.is_empty() || summary.chars().count() > 240 {
+                    return Err(Error::new("invalid_arguments"));
+                }
+                Ok(json!({"kind":args["kind"],"summary":summary}))
             }
             _ => {
                 let input: ResultPage =
