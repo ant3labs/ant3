@@ -72,7 +72,7 @@ pub(super) fn register(
             .into_iter()
             .filter(|name| {
                 if start == Start::Query {
-                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search");
+                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search" | "platform.colony_environment.search" | "platform.board.progress");
                 }
                 if start == Start::Web {
                     return matches!(name.as_str(), "web_fetch" | "web_search" | "information_sources" | "information_source_record" | "browser" | "platform.board.progress" | "platform.board.delivery");

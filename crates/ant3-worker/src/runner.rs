@@ -593,6 +593,9 @@ pub(super) async fn execute(
         }
     }
     super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some(),start).map_err(core_error)?;
+    if tools.iter().any(|name| name == "platform.board.progress") {
+        instructions.push_str("\nWhen useful findings are ready but other checks are slow, use platform.board.progress to share verified partial results and remaining scope before waiting. Avoid repeating unchanged updates. Bound optional probes and report any unchecked scope.");
+    }
     if !query && tools.iter().any(|name| name == "bash") {
         instructions.push_str("\nChoose a permitted method based on the data. When read fails or skips relevant entries, inspect available commands and use bash, unzip or a short Python script as needed before asking the user to convert files. For archives, list entries first, check paths and sizes, and read selected entries or extract bounded copies into a fresh directory under \"$ANT3_WORKSPACE\". Inspect images with read. Never run embedded scripts, overwrite originals, bypass a denial or evade archive safety limits.");
     }

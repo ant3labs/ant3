@@ -506,6 +506,76 @@ fn next_outcome(
     Ok(Some((row.get(0)?, vec![span])))
 }
 
+#[derive(Default)]
+struct ToolStats {
+    calls: i64,
+    useful: i64,
+    first_useful: Option<i64>,
+    empty_polls: i64,
+    longest_streak: i64,
+    max_idle_ms: i64,
+}
+
+impl ToolStats {
+    fn record(&mut self, span: &mut Span, result: &Value, at: i64, failed: bool) {
+        self.calls += 1;
+        let command = matches!(span.name.as_str(), "exec_command" | "write_stdin");
+        if span.name == "write_stdin"
+            && let Some(streak) = result["empty_polls"].as_i64()
+        {
+            let idle = result["idle_ms"].as_i64().unwrap_or_default();
+            self.empty_polls += 1;
+            self.longest_streak = self.longest_streak.max(streak);
+            self.max_idle_ms = self.max_idle_ms.max(idle);
+            span.attributes.extend([
+                KeyValue::new("ant3.tool.empty_polls", streak),
+                KeyValue::new("ant3.tool.idle_ms", idle),
+                KeyValue::new("ant3.tool.stalled", result["stalled"] == true),
+            ]);
+        }
+        // Measure successful results, excluding acknowledgements with no new process data.
+        let useful = !failed
+            && result["cancelled"] != true
+            && result["success"] != false
+            && (!command
+                || result["running"] != true
+                || ["stdout", "stderr"]
+                    .iter()
+                    .any(|k| result[k].as_str().is_some_and(|s| !s.is_empty())));
+        span.attributes
+            .push(KeyValue::new("ant3.tool.useful", useful));
+        if useful {
+            self.useful += 1;
+            self.first_useful.get_or_insert(at);
+        }
+    }
+
+    fn attach(self, agent: &mut Span) {
+        if self.calls == 0 {
+            return;
+        }
+        agent.attributes.extend([
+            KeyValue::new("ant3.tools.calls", self.calls),
+            KeyValue::new(
+                "ant3.tools.useful_ratio",
+                self.useful as f64 / self.calls as f64,
+            ),
+            KeyValue::new("ant3.tools.empty_polls", self.empty_polls),
+            KeyValue::new(
+                "ant3.tools.max_consecutive_empty_polls",
+                self.longest_streak,
+            ),
+            KeyValue::new("ant3.tools.max_idle_ms", self.max_idle_ms),
+        ]);
+        if let Some(first) = self.first_useful {
+            agent.attributes.push(KeyValue::new(
+                "ant3.tools.first_useful_ms",
+                (first - agent.start).max(0),
+            ));
+        }
+    }
+}
+
 fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, Vec<SpanData>)>> {
     let tx = connection.transaction()?;
     let next=tx.query_row(
@@ -561,6 +631,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
             .push(KeyValue::new("ant3.audit.verdict", status.clone()));
     }
     let mut pending = HashMap::<String, Span>::new();
+    let mut tools = ToolStats::default();
     let mut model_name = String::new();
     let mut spans = Vec::new();
     let mut events=tx.prepare(
@@ -721,6 +792,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     let result = &data["output"]["content"];
                     let failed = !result["error"].is_null()
                         || result["exit_code"].as_i64().is_some_and(|code| code != 0);
+                    tools.record(&mut span, result, at, failed);
                     let mut receipt = json!({"changed":data["output"]["changed"],"failed":failed});
                     if span.name == "platform.board.audit.report" && !failed {
                         receipt["verdict"] = data["call"]["arguments"]["status"].clone();
@@ -817,6 +889,9 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
     let mut open: Vec<_> = pending.into_iter().collect();
     open.sort_by(|left, right| left.0.cmp(&right.0));
     for (_, span) in open {
+        if span.kind == "TOOL" {
+            tools.calls += 1;
+        }
         let failed = span.kind != "DEFAULT";
         spans.push(span.finish(end, json!({"incomplete":true}), failed));
     }
@@ -824,6 +899,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
         span.span_context = context(&root, span_id(&format!("{run}:{index}")));
         span.parent_span_id = run_id;
     }
+    tools.attach(&mut agent);
     let mut main = agent.finish(
         end,
         json!({"state":state,"output":text(&json!(output)),"error":text(&json!(error)),"verdict":verdict}),
@@ -896,6 +972,48 @@ mod tests {
             [!DEBUG],
         )?;
         next_run(db, 1)
+    }
+
+    #[test]
+    fn tool_stats_separate_empty_waits_from_successful_results() {
+        let mut stats = ToolStats::default();
+        let mut span = Span {
+            name: "write_stdin".into(),
+            kind: "TOOL",
+            start: 100,
+            input: Value::Null,
+            attributes: vec![],
+        };
+        stats.record(
+            &mut span,
+            &json!({"running":true,"empty_polls":3,"idle_ms":22000,"stalled":true}),
+            22100,
+            false,
+        );
+        stats.record(
+            &mut span,
+            &json!({"running":true,"stdout":"ok"}),
+            22200,
+            false,
+        );
+        stats.record(
+            &mut span,
+            &json!({"running":false,"cancelled":true}),
+            22400,
+            false,
+        );
+        stats.record(&mut span, &json!({"exit_code":1}), 22600, true);
+        stats.attach(&mut span);
+        for kv in [
+            KeyValue::new("ant3.tool.stalled", true),
+            KeyValue::new("ant3.tools.empty_polls", 1_i64),
+            KeyValue::new("ant3.tools.max_consecutive_empty_polls", 3_i64),
+            KeyValue::new("ant3.tools.max_idle_ms", 22000_i64),
+            KeyValue::new("ant3.tools.first_useful_ms", 22100_i64),
+            KeyValue::new("ant3.tools.useful_ratio", 0.25),
+        ] {
+            assert!(span.attributes.contains(&kv));
+        }
     }
 
     #[test]

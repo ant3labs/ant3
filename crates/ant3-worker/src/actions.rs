@@ -165,6 +165,8 @@ struct Process {
     child: Child,
     input: Option<ChildStdin>,
     messages: mpsc::Receiver<(&'static str, String)>,
+    last_activity: tokio::time::Instant,
+    empty_polls: u32,
 }
 
 impl Process {
@@ -227,6 +229,8 @@ impl Process {
             input: child.stdin.take(),
             child,
             messages,
+            last_activity: tokio::time::Instant::now(),
+            empty_polls: 0,
         })
     }
 
@@ -234,11 +238,32 @@ impl Process {
         let mut response = json!({"workdir":self.directory,"running":true});
         let mut stdout = String::new();
         let mut stderr = String::new();
-        let wait =
+        let passive = args["session_id"].is_string()
+            && args["chars"].as_str().is_none_or(str::is_empty)
+            && args["eof"] != true;
+        let mut wait =
             Duration::from_millis(args["yield_ms"].as_u64().unwrap_or(1000).clamp(25, 30000));
+        if passive {
+            let floor = [2, 5, 15, 30][self.empty_polls.min(3) as usize];
+            wait = wait.max(Duration::from_secs(floor));
+        }
         let read = async {
             let mut total = 0;
-            while let Some((channel, text)) = self.messages.recv().await {
+            loop {
+                // Coalesce a burst without holding fresh output until the backoff expires.
+                let message = if passive && total > 0 {
+                    match tokio::time::timeout(Duration::from_millis(40), self.messages.recv())
+                        .await
+                    {
+                        Ok(message) => message,
+                        Err(_) => return Ok(()),
+                    }
+                } else {
+                    self.messages.recv().await
+                };
+                let Some((channel, text)) = message else {
+                    break;
+                };
                 total += text.len();
                 if channel == "stdout" {
                     stdout.push_str(&text);
@@ -249,11 +274,16 @@ impl Process {
                     return Ok(());
                 }
             }
-            let status = self
-                .child
-                .wait()
-                .await
-                .map_err(|_| Error::new("command_wait_failed"))?;
+            let status = if passive && total > 0 {
+                // Pipes can close just before exit, or long before a quiet process ends.
+                match tokio::time::timeout(Duration::from_millis(40), self.child.wait()).await {
+                    Ok(status) => status,
+                    Err(_) => return Ok(()),
+                }
+            } else {
+                self.child.wait().await
+            }
+            .map_err(|_| Error::new("command_wait_failed"))?;
             response["running"] = false.into();
             response["success"] = status.success().into();
             response["exit_code"] = json!(status.code());
@@ -262,6 +292,19 @@ impl Process {
         tokio::select! {
             _ = cancel.cancelled() => return Err(Error::new("cancelled")),
             result = tokio::time::timeout(wait,read) => if let Ok(result) = result { result?; },
+        }
+        if passive && response["running"] == true && stdout.is_empty() && stderr.is_empty() {
+            self.empty_polls = self.empty_polls.saturating_add(1);
+            let idle = self.last_activity.elapsed();
+            response["empty_polls"] = self.empty_polls.into();
+            response["idle_ms"] = json!(idle.as_millis());
+            if self.empty_polls >= 2 && idle >= Duration::from_secs(15) {
+                response["stalled"] = true.into();
+                response["guidance"] = "No new output. Share verified partial results and outstanding scope now. Check for required input or do independent work. Cancel only a dispensable probe you started; keep waiting for essential work.".into();
+            }
+        } else {
+            self.empty_polls = 0;
+            self.last_activity = tokio::time::Instant::now();
         }
         response["stdout"] = stdout.into();
         response["stderr"] = stderr.into();
@@ -321,6 +364,10 @@ struct Search {
     suffix: String,
     #[serde(default)]
     include_generated: bool,
+    #[serde(default)]
+    exact_name: bool,
+    #[serde(default)]
+    max_depth: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
@@ -410,6 +457,9 @@ fn search_page(
     if query.is_empty()
         || !(1..=100).contains(&limit)
         || options.context > 3
+        || options.max_depth == Some(0)
+        || (options.exact_name
+            && (name != "find" || query.contains('/') || matches!(query, "." | "..")))
         || (name == "find" && (options.context != 0 || options.whole_word))
     {
         return Err(Error::new("invalid_arguments"));
@@ -429,6 +479,8 @@ fn search_page(
         query,
         options.suffix,
         options.include_generated,
+        options.exact_name,
+        options.max_depth,
         options.whole_word
     ])
     .to_string();
@@ -436,6 +488,7 @@ fn search_page(
     let mut excluded = 0;
     let mut entries = walkdir::WalkDir::new(scope)
         .follow_root_links(false)
+        .max_depth(options.max_depth.unwrap_or(usize::MAX))
         .sort_by_file_name()
         .into_iter();
     let mut visited = 0;
@@ -451,10 +504,14 @@ fn search_page(
         let exclude = !options.include_generated
             && entry.depth() > 0
             && entry.file_type().is_dir()
-            && matches!(
-                entry.file_name().to_str(),
-                Some(".git" | "target" | "node_modules")
-            );
+            && if options.exact_name {
+                ant3_platform::colony_environment::skip_directory(entry.path())
+            } else {
+                matches!(
+                    entry.file_name().to_str(),
+                    Some(".git" | "target" | "node_modules")
+                )
+            };
         if let Some(pos) = &resume {
             match relative.cmp(&pos.path) {
                 std::cmp::Ordering::Less => {
@@ -486,12 +543,12 @@ fn search_page(
         if line_start > 0 && (name != "grep" || !entry.file_type().is_file()) {
             return Err(stale_cursor());
         }
-        if exclude {
+        let named = options.exact_name && entry.depth() > 0 && entry.file_name() == query;
+        if exclude || (named && entry.file_type().is_dir()) {
             excluded += 1;
             entries.skip_current_dir();
-            continue;
         }
-        if !entry.file_type().is_file() {
+        if !entry.file_type().is_file() && !(named && entry.file_type().is_dir()) {
             continue;
         }
         let path = relative.to_string_lossy();
@@ -502,12 +559,16 @@ fn search_page(
             continue;
         }
         if name == "find" {
-            if path.contains(query) {
+            if named || (!options.exact_name && path.contains(query)) {
                 if results.len() == limit {
                     next = Some(Position::encode(relative, 0, &key, ""));
                     break;
                 }
-                results.push(json!({"path":path}));
+                if named {
+                    results.push(json!({"path":path,"kind":if entry.file_type().is_dir() {"directory"} else {"file"}}));
+                } else {
+                    results.push(json!({"path":path}));
+                }
             }
         } else {
             let Ok(text) = super::workspaces::read_file(entry.path()) else {
@@ -593,7 +654,7 @@ impl Tool for Action {
                 "command",
             ),
             "write_stdin" => (
-                "Read incremental output, send optional input, close stdin with eof, or cancel a running command. Do not send secrets.",
+                "Read incremental output, send input, close stdin with eof, or cancel. Empty reads wait adaptively up to 30s and wake on output. Do independent work before waiting. Do not send secrets.",
                 json!({"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
                 "session_id",
             ),
@@ -601,7 +662,9 @@ impl Tool for Action {
                 let mut fields = json!({"query":string,"path":string,"suffix":string,
                     "include_generated":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},
                     "cursor":{"type":"string","description":"Repeat the same search with next_cursor until null, even after an empty page. Restart after project changes."}});
+                fields["max_depth"] = json!({"type":"integer","minimum":1,"description":"Limit traversal relative to path. Start shallow for broad discovery."});
                 let description = if self.name == "find" {
+                    fields["exact_name"] = json!({"type":"boolean","description":"Match query as a file or directory basename. Report matching directories without descending into them. Skip dependency and generated trees by default."});
                     "Find workspace-relative paths containing literal query. Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
                 } else {
                     fields["context"] = json!({"type":"integer","minimum":0,"maximum":3,"description":"Nearby lines before and after each hit, previewed up to 256 bytes per line."});
@@ -930,6 +993,40 @@ mod tests {
     }
 
     #[test]
+    fn exact_discovery_bounds_depth_and_reports_pruned_directories() {
+        use std::fs;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        for path in [
+            "a/marker/marker",
+            "b/sub/marker",
+            "vendor/pkg/marker",
+            "c/target",
+        ] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        fs::write(root.join("d-marker"), "").unwrap();
+        fs::write(root.join("marker"), "").unwrap();
+        let find = |query, depth| {
+            search(
+                root.clone(),
+                "find",
+                json!({"query":query,"max_depth":depth,"exact_name":true}),
+                CancellationToken::new(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            find("marker", 2)["matches"],
+            json!([
+                {"path":"a/marker","kind":"directory"}, {"path":"marker","kind":"file"}
+            ])
+        );
+        assert_eq!(find("marker", 4)["matches"].as_array().unwrap().len(), 3);
+        assert_eq!(find("target", 2)["matches"][0]["path"], "c/target");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn search_pages_cross_directories_and_empty_scan_windows() {
         use std::fs;
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -1112,6 +1209,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quiet_session_backs_off_wakes_and_remains_cancellable() {
+        let mut process = Process::start(
+            &std::env::temp_dir(),
+            None,
+            "read -r line; printf ready; read -r line; read -r line",
+        )
+        .unwrap();
+        let poll = json!({"session_id":"s","chars":"","yield_ms":25});
+        process.last_activity -= Duration::from_secs(15);
+        let start = tokio::time::Instant::now();
+        for (count, seconds) in [(1, 2), (2, 7)] {
+            let result = process.poll(&poll, CancellationToken::new()).await.unwrap();
+            assert_eq!(result["empty_polls"], count);
+            assert_eq!(result["stalled"] == true, count == 2);
+            assert!(start.elapsed() >= Duration::from_secs(seconds));
+        }
+        process
+            .input
+            .as_mut()
+            .unwrap()
+            .write_all(b"wake\n")
+            .await
+            .unwrap();
+        let fresh = tokio::time::timeout(
+            Duration::from_secs(2),
+            process.poll(&poll, CancellationToken::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(fresh["stdout"], "ready");
+        assert_eq!(process.empty_polls, 0);
+        process.empty_polls = 4;
+        process
+            .input
+            .as_mut()
+            .unwrap()
+            .write_all(b"more\n")
+            .await
+            .unwrap();
+        let input = json!({"session_id":"s","chars":"more\n","yield_ms":25});
+        let receipt = tokio::time::timeout(
+            Duration::from_secs(1),
+            process.poll(&input, CancellationToken::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(receipt["running"], true);
+        assert_eq!(process.empty_polls, 0);
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            trigger.cancel();
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), process.poll(&poll, cancel))
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn command_session_decodes_utf8_across_chunks_and_polls() {
         let mut command = Process::start(
             &std::env::temp_dir(), None,
@@ -1159,7 +1321,10 @@ mod tests {
             .await
             .unwrap();
         let last = command
-            .poll(&json!({"yield_ms":3000}), CancellationToken::new())
+            .poll(
+                &json!({"session_id":"s","yield_ms":3000}),
+                CancellationToken::new(),
+            )
             .await
             .unwrap();
         assert_eq!(last["running"], false);
