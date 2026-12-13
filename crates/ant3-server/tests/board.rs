@@ -56,6 +56,7 @@ fn continuation_keeps_one_root_and_reviews_each_round_independently() {
     let follow = input("followup");
     let pending = store.continue_board_task(root, &follow, "again", &[], None).unwrap();
     assert_eq!(id(&pending), root);
+    assert_eq!(pending["title"], "followup");
     assert_eq!(pending["state"], "pending");
     assert!(pending["review_state"].is_null());
     assert_eq!(pending, store.continue_board_task(root, &follow, "again", &[], None).unwrap());
@@ -65,7 +66,10 @@ fn continuation_keeps_one_root_and_reviews_each_round_independently() {
     finish(&store, &next, "completed");
     assert_eq!(store.board_task(root).unwrap()["review_state"], "pending");
     assert!(store.review_board_task(root, &review, "stale").is_err());
-    store.continue_board_task(root, &input("third"), "third", &[], None).unwrap();
+    let mut third = input("有哪些可以清理？");
+    third.instructions = third.title.clone();
+    store.continue_board_task(root, &third, "third", &[], None).unwrap();
+    assert_eq!(store.board_task(root).unwrap()["title"], "有哪些可以清理");
     let context = store.board_conversation_context(root).unwrap().prompt(48000);
     assert!(context.contains("Inspect followup") && context.contains("Evidence"));
     assert!(context.contains(task["instructions"].as_str().unwrap()));

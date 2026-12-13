@@ -669,17 +669,20 @@ impl Store {
             let route = conversation::freeze_for_reply(tx, id, &reference, reply_to)?;
             attachments::insert(tx, id, files)?;
             let started = now();
+            // A late title from the previous turn must not rename this one.
+            tx.execute("DELETE FROM board_title_jobs WHERE task_id=?", [id])?;
             tx.execute(
-                "UPDATE board_tasks SET instructions=?,acceptance=?,state='pending',created_at=?,
+                "UPDATE board_tasks SET title=?,instructions=?,acceptance=?,state='pending',created_at=?,
                  route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,
                  result=NULL,finished_at=NULL,error=NULL,progress_run_id=NULL,progress_message=NULL,
                  progress_updated_at=NULL,retry_attempts=0,rework_chain=0,rework_not_before=NULL,
                  routing_order=NULL,routing_attempts=0,routing_retry_at=NULL,routing_state=NULL,
                  routing_error=NULL,routing_model=NULL WHERE id=?",
-                params![input.instructions, input.acceptance, started, id],
+                params![request.title, input.instructions, input.acceptance, started, id],
             )?;
             event(tx, "task.input_received", id, json!({
                 "mode":"continuation", "text":input.instructions,
+                "previous_title":previous["title"],
                 "previous_request":previous["instructions"], "previous_created_at":previous["created_at"],
                 "previous_output":previous["result"]["output"], "previous_run_id":previous["run_id"],
                 "previous_summary":previous["result"]["summary"], "previous_is_document":previous["result"]["is_document"],

@@ -13,6 +13,10 @@
 
 ## 已记录案例
 
+### 2026-12-13 · 继续任务时显示本轮标题 · 漏检
+
+[三轮继续任务用例](../crates/ant3-server/tests/board.rs) 原先只验证任务身份、验收和上下文。增加标题断言后，第二轮预期 `followup`，实测仍为 `root`。修复后运行 `cargo test --locked -p ant3-server --test board`，40 项通过、1 项忽略，覆盖显式标题和第三轮根据「有哪些可以清理？」生成的标题。
+
 ### 2026-12-13 · 并行读取与桌面端联编 · 有效拦截
 
 预期 `cargo test --locked -p ant3-desktop` 能编译对应内核并运行桌面测试。首次联编在 [engine.rs](../crates/ant3-core/src/engine.rs) 报 E0433，补齐 Arc 导入后 60 项通过。[重复读取回归用例](../crates/ant3-worker/tests/support/core_loop.rs) 同时检查两次执行对应三个调用 ID。
