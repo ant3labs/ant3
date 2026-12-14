@@ -2108,3 +2108,183 @@ fn expired_remote_text_run_returns_to_local_worker() {
     store.reconcile_board().unwrap();
     assert_eq!(store.board_task(task).unwrap()["result"]["output"], "local recovery");
 }
+
+fn opportunity(name: &str) -> ant3_platform::board::SwarmAction {
+    ant3_platform::board::SwarmAction::Open {
+        gap_key: name.into(),
+        title: name.into(),
+        instructions: format!("Check {name}"),
+        acceptance: "verify evidence".into(),
+    }
+}
+
+#[test]
+fn swarm_work_is_live_flat_scoped_and_wakes_before_the_last_peer() {
+    use ant3_platform::{board::SwarmAction, notes::NoteInput};
+    let (s, t) = fixture();
+    let start = |task: &Value| {
+        let r = provision(&s, task);
+        s.claim_board_task(id(&r), id(task)).unwrap();
+        r
+    };
+    let owner = start(&t);
+    assert_eq!(s.board_task(id(&t)).unwrap()["workshop"]["mode"], "solo");
+    let first = s
+        .swarm_action(id(&owner), &opportunity("source"), "create")
+        .unwrap();
+    assert_eq!(
+        first,
+        s.swarm_action(id(&owner), &opportunity("source"), "create")
+            .unwrap()
+    );
+    assert_eq!(s.board_task(id(&t)).unwrap()["state"], "running");
+    let a = start(&s.board_task(first["task_id"].as_str().unwrap()).unwrap());
+    let second = s
+        .swarm_action(id(&a), &opportunity("counterexample"), "other")
+        .unwrap();
+    assert_eq!(
+        s.swarm_action(id(&owner), &opportunity("counterexample"), "dup")
+            .unwrap()["created"],
+        false
+    );
+    let b_task = s.board_task(second["task_id"].as_str().unwrap()).unwrap();
+    assert_eq!(b_task["parent_id"], t["id"]);
+    assert_eq!(b_task["workshop"]["goal"], t["instructions"]);
+    let b = start(&b_task);
+    let cursor = s.peer_changes(id(&b), 0).unwrap().unwrap()["workshop_cursor"]
+        .as_i64()
+        .unwrap();
+    s.write_board_note(
+        id(&a),
+        &NoteInput {
+            key: "primary".into(),
+            body: "dated source".into(),
+            expected_revision: 0,
+            support: vec![],
+        },
+        "note",
+    )
+    .unwrap();
+    let delta = s.peer_changes(id(&b), cursor).unwrap().unwrap();
+    assert_eq!(
+        delta["untrusted_peer_changes"][0]["data"]["excerpt"],
+        "dated source"
+    );
+    assert!(
+        s.peer_changes(id(&b), delta["workshop_cursor"].as_i64().unwrap())
+            .unwrap()
+            .is_none()
+    );
+    let unrelated = s.publish_board_task(&input("other"), "outside").unwrap();
+    let outsider = start(&unrelated);
+    assert!(s.peer_changes(id(&outsider), 0).unwrap().is_none());
+    let close = SwarmAction::Converge {
+        reason: "Current evidence covers the goal".into(),
+    };
+    assert!(s.swarm_action(id(&a), &close, "early").is_err());
+    assert!(
+        s.split_board_task(
+            id(&owner),
+            &SplitInput {
+                tasks: vec![input("x")]
+            },
+            "mix"
+        )
+        .is_err()
+    );
+    finish(&s, &owner, "completed");
+    assert_eq!(s.board_task(id(&t)).unwrap()["state"], "waiting");
+    finish(&s, &a, "completed");
+    assert_eq!(s.board_task(id(&t)).unwrap()["state"], "pending");
+    assert_eq!(s.board_task(id(&b_task)).unwrap()["state"], "running");
+    let resumed = start(&t);
+    let extra = s
+        .swarm_action(id(&b), &opportunity("extra"), "extra")
+        .unwrap();
+    let result = s.swarm_action(id(&resumed), &close, "covered").unwrap();
+    assert_eq!(result["retired"], 1);
+    assert_eq!(
+        s.board_task(extra["task_id"].as_str().unwrap()).unwrap()["state"],
+        "cancelled"
+    );
+    assert!(
+        s.swarm_action(id(&b), &opportunity("late"), "late")
+            .is_err()
+    );
+    assert_eq!(s.board_task(id(&b_task)).unwrap()["state"], "running");
+    finish(&s, &b, "completed");
+    finish(&s, &resumed, "completed");
+    assert_eq!(s.board_task(id(&t)).unwrap()["state"], "completed");
+    let follow = s
+        .continue_board_task(id(&t), &input("next"), "again", &[], None)
+        .unwrap();
+    let next = start(&follow);
+    assert!(s.peer_changes(id(&next), 0).unwrap().is_none());
+    assert_eq!(
+        s.swarm_action(id(&next), &opportunity("source"), "fresh")
+            .unwrap()["created"],
+        true
+    );
+}
+
+#[test]
+fn swarm_evidence_resumes_owner_and_preserves_draft_after_peer_loss() {
+    use ant3_platform::{board::SwarmAction, workspaces::PublishInput as File};
+    let (s, root) = fixture();
+    let owner = provision(&s, &root);
+    s.claim_board_task(id(&owner), id(&root)).unwrap();
+    let opened = s
+        .swarm_action(id(&owner), &opportunity("explore"), "work")
+        .unwrap();
+    let child = s.board_task(opened["task_id"].as_str().unwrap()).unwrap();
+    let peer = provision(&s, &child);
+    s.claim_board_task(id(&peer), id(&child)).unwrap();
+    let publish = |run: &Value, name: &str| {
+        s.publish_workspace_artifact(
+            id(run),
+            &File {
+                name: name.into(),
+                path: Some(name.into()),
+                value: None,
+            },
+            "share",
+            |_, _| Ok(b"evidence".to_vec()),
+        )
+        .unwrap()
+    };
+    let draft = publish(&owner, "draft.md");
+    finish(&s, &owner, "completed");
+    s.update_board_progress(id(&peer), "checking", "p").unwrap();
+    assert_eq!(
+        s.board_task(id(&root)).unwrap()["progress"]["message"],
+        "集群已完成 0/1 · checking"
+    );
+    s.reconcile_board().unwrap();
+    assert!(s.board_pending().unwrap().is_empty());
+    publish(&peer, "source.md");
+    s.reconcile_board().unwrap();
+    let next = provision(&s, &root);
+    s.claim_board_task(id(&next), id(&root)).unwrap();
+    let prompt = s
+        .execution_prompt(&s.board_task(id(&root)).unwrap())
+        .unwrap();
+    assert!(prompt.contains(id(&draft)));
+    s.swarm_action(
+        id(&next),
+        &SwarmAction::Converge {
+            reason: "Evidence sufficient".into(),
+        },
+        "end",
+    )
+    .unwrap();
+    finish(&s, &peer, "failed");
+    let final_file = publish(&next, "final.md");
+    finish(&s, &next, "completed");
+    let done = s.board_task(id(&root)).unwrap();
+    assert_eq!(done["state"], "completed");
+    let files = done["delivery"]["artifacts"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["id"], final_file["id"]);
+    assert_eq!(files[1]["id"], draft["id"]);
+    assert!(s.board_pending().unwrap().is_empty());
+}

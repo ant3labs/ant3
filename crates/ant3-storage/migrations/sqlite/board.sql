@@ -78,3 +78,16 @@ CREATE TABLE IF NOT EXISTS board_members(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS board_members_invitation ON board_members(instance_id) WHERE run_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS board_members_root ON board_members(root_id);
+
+-- Live contributions share the root's goal. Ownership and execution state
+-- stay on board_tasks, so the usual leases, retries and cancellation apply.
+CREATE TABLE IF NOT EXISTS board_opportunities(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, opened_by TEXT NOT NULL REFERENCES runs(id),
+ UNIQUE(root_id,cycle,gap_key)
+);
+CREATE INDEX IF NOT EXISTS board_goal_changes ON events(subject,seq) WHERE kind='board.workshop';
+CREATE INDEX IF NOT EXISTS board_goal_cycles ON events(subject,seq) WHERE kind IN ('board.task_reviewed','task.input_received');
+CREATE INDEX IF NOT EXISTS board_goal_waits ON events(subject,seq) WHERE kind='board.swarm_wait';
+CREATE INDEX IF NOT EXISTS board_goal_splits ON events(subject,seq) WHERE kind='board.task_split';

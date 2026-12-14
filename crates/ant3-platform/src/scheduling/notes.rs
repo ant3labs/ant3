@@ -138,6 +138,9 @@ impl Store {
                     }
                 }
             };
+            crate::board::workshop::signal(tx,root,run,if !matches!(response["adjudication"].as_str(),Some("created"|"cas_update")) {"conflict"} else {"note"},
+                json!({"key":input.key,"revision":response["revision"],"status":response["status"],
+                "excerpt":input.body.chars().take(320).collect::<String>()}))?;
             receipt(tx, &command_scope, key, &fingerprint, response)
         })
     }

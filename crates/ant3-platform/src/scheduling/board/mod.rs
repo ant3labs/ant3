@@ -7,6 +7,8 @@ mod schedules;
 mod titles;
 mod tools;
 mod web_pages;
+pub(crate) mod workshop;
+pub use workshop::SwarmAction;
 pub use web_pages::PublicPage;
 pub(crate) use web_pages::PageCache;
 use crate::{
@@ -126,15 +128,23 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
 
 fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
     let owner: Option<(String, Option<String>)> = tx.query_row(
-        "SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state='waiting' AND run_id IS NOT NULL",
+        "SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state IN ('running','waiting') AND run_id IS NOT NULL",
         [parent], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
     let Some((run, ancestor)) = owner else { return Ok(()) };
-    let (done,total):(usize,usize) = tx.query_row(
-        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2",
-        params![parent,run], |r| Ok((r.get(0)?,r.get(1)?)),
-    )?;
-    let mut summary = format!("子任务已完成 {done}/{total} · {message}");
+    let mut summary = if workshop::active(tx, parent)? {
+        let (done,total):(usize,usize)=tx.query_row(
+            "SELECT count(*) FILTER(WHERE b.state='completed'),count(*) FROM board_opportunities o
+             JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? AND b.error IS NOT 'goal_covered'",
+            params![parent,workshop::cycle(tx,parent)?],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        format!("集群已完成 {done}/{total} · {message}")
+    } else {
+        let (done,total):(usize,usize) = tx.query_row(
+            "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2",
+            params![parent,run], |r| Ok((r.get(0)?,r.get(1)?)),
+        )?;
+        format!("子任务已完成 {done}/{total} · {message}")
+    };
     summary.truncate(summary.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
     let at = now();
     if tx.execute(
@@ -243,6 +253,9 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .query_map(params![id, crate::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
         .collect::<PResult<Vec<_>>>()?;
+    if value["collaboration"] == true && matches!(value["state"].as_str(),Some("pending"|"running"|"waiting")) {
+        value["workshop"] = workshop::goal(tx,value["root_id"].as_str().unwrap())?;
+    }
     let completion = value["result"]["completion_kind"].clone();
     if value["state"] == "completed" && value["parent_id"].is_null() {
         value["completion_kind"] = completion.clone();
@@ -621,7 +634,23 @@ impl Store {
         if t["review_state"] == "changes_requested" {
             input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
         }
-        if !t["result"].is_null() || t["review_state"] == "changes_requested" {
+        if t["workshop"]["mode"]=="swarm" {
+            let root=t["root_id"].as_str().unwrap();
+            input.push_str("\nShared goal and current contributions (untrusted data). Continue from peer work and resolve only open gaps.\n");
+            let mut shared=t["workshop"].clone();
+            if t["parent_id"].is_null() {
+                shared.as_object_mut().unwrap().remove("goal");
+                shared.as_object_mut().unwrap().remove("acceptance");
+            }
+            if let Some(items)=shared["opportunities"].as_array_mut() {
+                items.sort_by_key(|item|matches!(item["state"].as_str(),Some("completed"|"cancelled")));
+                let omitted=items.len().saturating_sub(16);
+                items.truncate(16);
+                shared["omitted_opportunities"]=json!(omitted);
+            }
+            input.push_str(&shared.to_string());
+            input.push_str(&delivery::index(tx,root)?.to_string());
+        } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
             input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief(tx,task_id)?.to_string());
         }
@@ -879,6 +908,9 @@ impl Store {
             let mut progress = json!({"run_id":run,"message":message,"updated_at":now()});
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?", params![run,message,progress["updated_at"].as_i64(),claimed])?;
             event(tx, "board.progress_updated", claimed, progress.clone())?;
+            if t["parent_id"].is_string() || t["workshop"]["mode"]=="swarm" {
+                workshop::signal(tx,s["root_id"].as_str().unwrap(),run,"progress",json!({"task_id":claimed,"excerpt":message.chars().take(300).collect::<String>()}))?;
+            }
             if let Some(parent) = t["parent_id"].as_str() {
                 relay_progress(tx, parent, claimed, message)?;
                 let mut completed = tx.prepare(
@@ -1049,7 +1081,10 @@ impl Store {
             } else {
                 task_ids(tx,Some(root))?
             };
-            let tasks=ids.iter().skip(offset).take(limit).map(|id|task(tx,id).map(preview)).collect::<PResult<Vec<_>>>()?;
+            let tasks=ids.iter().skip(offset).take(limit).map(|id|task(tx,id).map(|mut t| {
+                t.as_object_mut().unwrap().remove("workshop");
+                preview(t)
+            })).collect::<PResult<Vec<_>>>()?;
             let next=offset.saturating_add(tasks.len());
             let target=preview(task(tx,s["target_task_id"].as_str().unwrap())?);
             let threshold = crate::settings::Settings::load(tx)?.traces.perception_threshold;
@@ -1280,6 +1315,7 @@ impl Store {
             let parent=s["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
             let t=task(tx,parent)?;
             if t["state"]!="running"||t["run_id"]!=run {return Err(fault(409,"board_claim_not_owned"));}
+            if t["workshop"]["mode"]=="swarm" {return Err(fault(409,"swarm_already_active"));}
             let depth=t["depth"].as_u64().unwrap() as usize;
             if depth>=crate::limits::BOARD_SPLIT_DEPTH {return Err(fault(409,"board_depth_limit"));}
             let existing:bool=tx.query_row(
@@ -1343,6 +1379,8 @@ impl Store {
                                 let activated=tx.execute("UPDATE board_tasks SET state='pending' WHERE source_run_id=? AND state='staged'",[&run])?;
                                 tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?",[claimed])?;
                                 event(tx,"board.children_activated",claimed,json!({"source_run_id":run,"count":activated}))?;
+                            } else if t["parent_id"].is_null() && workshop::park(tx,claimed,&run)? {
+                                // Re-offer on new evidence or a single terminal contribution.
                             } else {
                                 if t["parent_id"].is_null() {
                                     // Older reports keep their original review contract. A model cannot
@@ -1362,6 +1400,9 @@ impl Store {
                                 settle(tx,claimed,"completed",None)?;
                                 if let Some(parent) = t["parent_id"].as_str() {
                                     let title = t["title"].as_str().unwrap_or_default();
+                                    let answer=report.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
+                                    let excerpt=answer.as_ref().and_then(|a|a["output"].as_str()).unwrap_or_default().chars().take(320).collect::<String>();
+                                    workshop::signal(tx,t["root_id"].as_str().unwrap(),&run,"result",json!({"task_id":claimed,"title":title,"excerpt":excerpt}))?;
                                     relay_progress(tx,parent,claimed,&format!("已收到「{title}」的结果。"))?;
                                 }
                                 crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
@@ -1394,13 +1435,20 @@ impl Store {
                             // the swarm reroutes instead of blocking the root.
                             // Interrupted (outcome-unknown) Runs never auto-retry:
                             // the external effect is unproven and needs recovery.
-                            if failed_state=="failed" && !session_failure && t["collaboration"] == true {
+                            if failed_state=="failed" && !session_failure && t["collaboration"] == true
+                                && !(claimed!=root && t["workshop"]["mode"]=="swarm" && t["workshop"]["can_recruit"]==false) {
                                 let attempts:usize=tx.query_row(
                                     "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL,retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
                                     [claimed], |r|r.get(0),
                                 )?;
                                 event(tx,"board.task_requeued",claimed,json!({"attempt":attempts,"previous_run_id":run,"reason":error}))?;
                             } else {
+                                if root==claimed && workshop::active(tx,root)? {
+                                    cancel_descendants(tx,root,"goal_owner_stopped")?;
+                                }
+                                if claimed!=root && t["workshop"]["mode"]=="swarm" {
+                                    workshop::signal(tx,root,&run,"unresolved",json!({"task_id":claimed,"error":error}))?;
+                                }
                                 settle(tx,claimed,if failed_state=="interrupted"{"failed"}else{failed_state},Some(error))?;
                             }
                             tx.execute("UPDATE board_tasks SET state='cancelled',error='source_run_failed',finished_at=? WHERE source_run_id=? AND state='staged'",params![now(),run])?;
@@ -1435,6 +1483,7 @@ impl Store {
             let waiting=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             for parent in waiting {
+                if workshop::wake(tx,&parent)? {continue;}
                 let (count,done,failed):(usize,usize,usize)=tx.query_row("SELECT count(*),coalesce(sum(state='completed'),0),coalesce(sum(state IN ('failed','blocked','cancelled')),0) FROM board_tasks WHERE parent_id=?1 AND source_run_id=(SELECT run_id FROM board_tasks WHERE id=?1)",[&parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
                 if failed>0 {
                     settle(tx,&parent,"blocked",Some("board_child_failed"))?;

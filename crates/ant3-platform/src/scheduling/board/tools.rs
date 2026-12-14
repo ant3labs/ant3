@@ -45,6 +45,17 @@ fn spec(kind: u8) -> ToolSpec {
                 "summary":{"type":"string","minLength":1,"maxLength":240,"description":"One or two plain sentences with the main finding and important limitations. No status or approval claims."}
             },"required":["kind"]}),
         ),
+        8 => (
+            "platform.board.swarm",
+            "Open a distinct gap for immediate concurrent work in the same goal. Any peer may open one. Use a stable gap_key, title, instructions and acceptance. Continue useful work without waiting. Only the goal owner may converge with a reason when coverage is sufficient or further exploration adds no value. Convergence stops recruitment and retires unassigned gaps.",
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "action":{"type":"string","enum":["open","converge"]},
+                "gap_key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
+                "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
+                "acceptance":task["properties"]["acceptance"],"reason":{"type":"string"},
+                "command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}
+            },"required":["action","command_key"]}),
+        ),
         _ => (
             "platform.board.result",
             "Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
@@ -55,11 +66,11 @@ fn spec(kind: u8) -> ToolSpec {
         name: name.into(),
         description: description.into(),
         parameters,
-        mutates: matches!(kind, 1 | 2 | 4 | 6),
+        mutates: matches!(kind, 1 | 2 | 4 | 6 | 8),
     }
 }
 pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
-    (0..8)
+    (0..9)
         .map(|kind| {
             Arc::new(BoardTool {
                 store: store.clone(),
@@ -229,6 +240,12 @@ impl Tool for BoardTool {
                 }
                 super::delivery::preflight(&self.store, &self.run, receipt)
             }
+            8 => {
+                let mut args=args;
+                let key=args.as_object_mut().and_then(|o|o.remove("command_key")).ok_or_else(||Error::new("invalid_arguments"))?;
+                let action=serde_json::from_value(args).map_err(|_|Error::new("invalid_arguments"))?;
+                self.store.swarm_action(&self.run,&action,key.as_str().unwrap_or_default())
+            }
             _ => {
                 let input: ResultPage =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
@@ -239,7 +256,7 @@ impl Tool for BoardTool {
         .map_err(|e| Error::new(e.1))?;
         Ok(ToolOutput {
             content,
-            changed: matches!(self.kind, 1 | 2 | 4 | 6),
+            changed: matches!(self.kind, 1 | 2 | 4 | 6 | 8),
         })
     }
 }

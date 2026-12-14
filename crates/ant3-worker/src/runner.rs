@@ -572,7 +572,8 @@ pub(super) async fn execute(
                 let enabled = match name.as_str() {
                     "platform.board.claim" => false,
                     "platform.board.delivery" => root,
-                    "platform.board.split" => !solo && phase != "integrate",
+                    "platform.board.split" => !solo && phase != "integrate" && phase != "swarm",
+                    "platform.board.swarm" => !solo && !queen && target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true),
                     "platform.board.progress" => true,
                     _ => !solo,
                 };
@@ -1051,6 +1052,13 @@ impl SessionStore for InteractiveStore<'_> {
     async fn save(&self, id: &str, revision: u64, session: &ant3::session::Session) -> Result<()> {
         retry_checkpoint(|| self.store.save(id, revision, session)).await
     }
+    async fn peer_context(&self, history: &[Turn]) -> Result<Option<Value>> {
+        let after = history.iter().rev().find_map(|turn| match turn {
+            Turn::Context(value) => value["workshop_cursor"].as_i64(),
+            _ => None,
+        }).unwrap_or(0);
+        self.store.peer_changes(self.run, after).map_err(|e| Error::new(e.1))
+    }
     async fn operator_input(&self) -> Result<ant3::session::OperatorInput> {
         self.store.operator_input(self.run).map_err(|e| Error::new(e.1))
     }
@@ -1059,4 +1067,86 @@ impl SessionStore for InteractiveStore<'_> {
             self.store.checkpoint_operator_input(self.run, id, revision, session, cursor, closed)
         )).await
     }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn live_peer_evidence_is_checkpointed_as_context_once() {
+    use ant3_platform::board::{PublishInput, SwarmAction};
+    let store = Store::memory().unwrap();
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    store.set_workspace_root(&std::env::temp_dir()).unwrap();
+    let task = store
+        .publish_board_task(
+            &PublishInput {
+                title: "goal".into(),
+                instructions: "Check evidence".into(),
+                acceptance: "Cover gaps".into(),
+                verification: None,
+                energy_budget: None,
+            },
+            "start",
+        )
+        .unwrap();
+    let dispatch = |task: &str| {
+        let (name, version) = AntKind::Worker.preset();
+        store
+            .provision_board_task(task, name, version, "test")
+            .unwrap();
+        let run = store.claim().unwrap().unwrap();
+        store
+            .claim_board_task(run["id"].as_str().unwrap(), task)
+            .unwrap();
+        run
+    };
+    let owner = dispatch(task["id"].as_str().unwrap());
+    let gap = store
+        .swarm_action(
+            owner["id"].as_str().unwrap(),
+            &SwarmAction::Open {
+                gap_key: "source".into(),
+                title: "verify".into(),
+                instructions: "Check original".into(),
+                acceptance: "cite".into(),
+            },
+            "open",
+        )
+        .unwrap();
+    let peer = dispatch(gap["task_id"].as_str().unwrap());
+    store
+        .update_board_progress(owner["id"].as_str().unwrap(), "untrusted milestone", "p")
+        .unwrap();
+    execute(
+        &store,
+        &Models::default(),
+        &peer,
+        CancellationToken::new(),
+        &AcpExecutors::default(),
+    )
+    .await
+    .unwrap();
+    let session = store
+        .load(peer["instance_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert!(session.requests.len() > 1);
+    assert!(
+        session.requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "platform.board.swarm")
+    );
+    assert!(
+        !session.requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "platform.board.split")
+    );
+    assert_eq!(session.turns.iter().filter(|turn|matches!(turn,Turn::Context(value) if value.to_string().contains("untrusted milestone"))).count(),1);
+    assert!(
+        !session
+            .turns
+            .iter()
+            .any(|turn| matches!(turn,Turn::User(text) if text.contains("untrusted milestone")))
+    );
 }

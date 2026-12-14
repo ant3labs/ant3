@@ -100,6 +100,11 @@ pub trait SessionStore: Send + Sync {
     /// Create at revision zero or replace exactly expected_revision. The stored
     /// revision must become expected_revision + 1, even for an empty session.
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> Result<()>;
+    /// Host context has no operator authority. The cursor is checkpointed
+    /// together with the context turn that consumed these updates.
+    async fn peer_context(&self, _history: &[Turn]) -> Result<Option<Value>> {
+        Ok(None)
+    }
     async fn operator_input(&self) -> Result<OperatorInput> {
         Ok(OperatorInput::default())
     }

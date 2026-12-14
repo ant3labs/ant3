@@ -214,7 +214,8 @@ crates/
 │   │   │   │   ├── schedules.rs
 │   │   │   │   ├── titles.rs
 │   │   │   │   ├── tools.rs
-│   │   │   │   └── web_pages.rs
+│   │   │   │   ├── web_pages.rs
+│   │   │   │   └── workshop.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── decision.rs
 │   │   │   ├── division.rs

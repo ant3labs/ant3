@@ -19,6 +19,11 @@ pub(crate) fn manifest(tx: &Transaction<'_>, task: &str) -> PResult<(Vec<Value>,
             WHERE r.review_decision='changes_requested' AND r.state='completed'
               AND r.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
               AND r.id IS NOT b.run_id
+            UNION ALL
+            SELECT json_extract(e.body,'$.source_run_id'),2 FROM events e
+            WHERE e.subject=?1 AND e.kind='board.swarm_wait'
+              AND e.at >= (SELECT created_at FROM board_tasks WHERE id=?1)
+              AND json_extract(e.body,'$.source_run_id') IS NOT (SELECT run_id FROM board_tasks WHERE id=?1)
          )
          SELECT a.id,a.name,a.bytes,a.digest,a.run_id,s.priority
          FROM sources s JOIN workspace_artifacts a ON a.run_id=s.run_id
@@ -98,7 +103,7 @@ pub(super) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult
         let scope = active_scope(tx,run)?;
         let id = scope["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
         let (missing, total): (usize,usize) = tx.query_row(
-            "SELECT count(*) FILTER(WHERE state!='completed' OR result IS NULL), count(*)
+            "SELECT count(*) FILTER(WHERE (state!='completed' OR result IS NULL) AND error IS NOT 'goal_covered'), count(*)
              FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)",
             [id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let files = index(tx,id)?;

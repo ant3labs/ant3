@@ -85,7 +85,6 @@ pub(super) fn register(
                         | "platform.workspace.read_artifact"
                         | "platform.board.trace"
                         | "platform.board.traces"
-                        | "platform.board.note"
                         | "platform.board.notes"
                 )
             })
@@ -105,6 +104,9 @@ pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'stati
     let Some(task) = task else {
         return "execute";
     };
+    if task["workshop"]["mode"] == "swarm" {
+        return "swarm";
+    }
     if !task["result"].is_null() && task["state"] == "running" {
         return "integrate";
     }
@@ -119,6 +121,7 @@ pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'stati
 
 pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     let stage = match phase {
+        "swarm" => "Advance the shared goal. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. Report failed or missing coverage honestly.",
         "integrate" => {
             "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read platform.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
         }
@@ -142,7 +145,7 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     if solo {
         prompt.push_str(" Work independently through delivery; do not delegate or wait for peers.");
     }
-    if matches!(phase, "execute" | "integrate" | "revise" | "contribute") {
+    if matches!(phase, "execute" | "integrate" | "revise" | "contribute" | "swarm") {
         prompt.push_str(" Inspect supplied material and verify important claims against original evidence. When research is needed, pursue independent sources and contrary evidence, check dates and scope, and cite the exact sources supporting each material claim. Distinguish observation from inference. Check truncated results and unresolved conflicts before concluding. Use only public search terms, never private attachment text. After a tool failure try a different permitted source or method. Never bypass a denial. If only the user can supply missing information, call platform.run.ask_user alone and wait instead of ending with a request. After the answer, continue the original deliverable. If a required capability remains unavailable, state the blocker and unfinished criteria explicitly.");
         prompt.push_str(" Before writing the final version, match each explicit requirement to supporting evidence or a named limitation. Resolve reachable gaps first. Verify the final format and scope. Return the actual answer or artifact first, then concise verification and material limitations. Keep execution logs out of the final reply. A writing request requires the complete finished text, not an outline or completion notice.");
         if publish {
@@ -158,7 +161,7 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
 /// handoff. Avoid replaying prior reviews and peer reports in the system
 /// prefix. The full board remains accessible through the read tool.
 pub(super) fn initial_board(mut view: Value, phase: &str) -> Value {
-    if !matches!(phase, "integrate" | "revise" | "contribute") {
+    if !matches!(phase, "integrate" | "revise" | "contribute" | "swarm") {
         return view;
     }
     let target = view["scope"]["claimed_task_id"].clone();
