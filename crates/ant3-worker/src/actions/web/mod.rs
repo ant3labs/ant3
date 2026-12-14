@@ -237,8 +237,12 @@ impl Action {
                         && targets.iter().any(|t| t.url.as_str() == s.url)
                 })
                 .cloned();
-            if let Some(source) = cached {
-                return view(&source, args, searching);
+            if let Some(source) = cached
+                && (searching || args["refresh"] != true)
+            {
+                let mut page = view(&source, args, searching)?;
+                page["reuse_scope"] = json!("run");
+                return Ok(page);
             }
             if searching && (commercial || targets.len() > 1) {
                 return Err(Error::new("search_snapshot_expired").explain(
@@ -248,6 +252,44 @@ impl Action {
             }
         }
         if !searching
+            && args["refresh"] != true
+            && !cancel.is_cancelled()
+            && let Some((at, raw, peer)) =
+                self.store.public_page(&self.run, targets[0].url.as_str())
+            && expected.is_none_or(|digest| digest == raw.digest)
+        {
+            let source = WebSource {
+                url: raw.url.clone(),
+                media: raw.media.clone(),
+                text: raw.text.clone(),
+                digest: raw.digest.clone(),
+                incomplete: raw.incomplete,
+                eligible: true,
+                api_query_digest: None,
+            };
+            let mut page = view(&source, args, false)?;
+            page["reused_at"] = json!(at);
+            page["reuse_scope"] = json!(if peer { "peer" } else { "run" });
+            if page["needs_render"] != true {
+                self.useful
+                    .lock()
+                    .await
+                    .observed
+                    .insert(source.digest.clone(), targets[0].host.clone());
+                let mut cache = self.sources.lock().await;
+                if !cache
+                    .iter()
+                    .any(|s| s.url == source.url && s.digest == source.digest)
+                {
+                    if cache.len() == 8 {
+                        cache.pop_front();
+                    }
+                    cache.push_back(Arc::new(source));
+                }
+            }
+            return Ok(page);
+        }
+        if !searching
             && expected.is_none()
             && args["refresh"] != true
             && args["format"].as_str().unwrap_or("markdown") == "markdown"
@@ -255,7 +297,7 @@ impl Action {
                 .iter()
                 .all(|k| args.get(k).is_none())
             && !cancel.is_cancelled()
-            && let Ok(Some(page)) = self
+            && let Ok(Some(mut page)) = self
                 .store
                 .peer_web_receipt(&self.run, targets[0].url.as_str())
         {
@@ -275,6 +317,7 @@ impl Action {
                     page["digest"].as_str().unwrap().to_owned(),
                     targets[0].host.clone(),
                 );
+                page["reuse_scope"] = json!("peer");
                 return Ok(page);
             }
         }
@@ -327,6 +370,16 @@ impl Action {
                         page["engine"] = json!(host);
                         self.useful.lock().await.assess(&mut page);
                     } else if s.eligible {
+                        self.store.remember_public_page(
+                            &self.run,
+                            ant3_platform::board::PublicPage {
+                                url: s.url.clone(),
+                                media: s.media.clone(),
+                                text: s.text.clone(),
+                                digest: s.digest.clone(),
+                                incomplete: s.incomplete,
+                            },
+                        );
                         self.useful
                             .lock()
                             .await

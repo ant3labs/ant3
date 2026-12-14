@@ -5,6 +5,9 @@ pub(crate) mod handoff;
 mod schedules;
 mod titles;
 mod tools;
+mod web_pages;
+pub use web_pages::PublicPage;
+pub(crate) use web_pages::PageCache;
 use crate::{
     domain::*,
     settings::Settings,
@@ -127,7 +130,8 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
     ).optional()?;
     let Some(run) = run else { return Ok(()) };
     let (done,total):(usize,usize) = tx.query_row(
-        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?",
+        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1
+         AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)",
         [parent], |r| Ok((r.get(0)?,r.get(1)?)),
     )?;
     let mut summary = format!("子任务已完成 {done}/{total} · {message}");
@@ -817,6 +821,35 @@ impl Store {
             order.iter().map(|id|task(tx,id)).collect()
         })
     }
+    pub fn generation_progress(&self, run: &str, elapsed: u64) -> PResult<()> {
+        self.board_transaction(|tx| {
+            let Some(s) = scope(tx, run, true)? else {return Ok(())};
+            let Some(id) = s["claimed_task_id"].as_str() else {return Ok(())};
+            let at = now();
+            let row: Option<(Option<String>,usize)> = tx.query_row(
+                "SELECT (SELECT json_extract(body,'$.message') FROM events
+                   WHERE subject=?1 AND kind='board.progress_updated'
+                     AND json_extract(body,'$.run_id')=?2 AND json_extract(body,'$.generation_seconds') IS NULL
+                   ORDER BY seq DESC LIMIT 1),(SELECT count(*) FROM workspace_artifacts WHERE run_id=?2)
+                 FROM board_tasks WHERE id=?1 AND run_id=?2 AND state='running'
+                 AND coalesce(progress_updated_at,0)<=?3",
+                params![id,run,at-40_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            let Some((previous, published)) = row else {return Ok(())};
+            let mut message = if published > 0 {
+                format!("已发布 {published} 份文件，本轮模型生成已用 {elapsed} 秒。")
+            } else {
+                format!("本轮模型生成已用 {elapsed} 秒。")
+            };
+            if let Some(previous) = previous {
+                message.push('\n');
+                message.push_str(&previous);
+            }
+            message.truncate(message.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
+            tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?",params![run,message,at,id])?;
+            event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed}))?;
+            Ok(())
+        })
+    }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
         if message.trim().is_empty() || message.len() > crate::limits::TASK_PROGRESS_BYTES {
@@ -830,11 +863,20 @@ impl Store {
             let fingerprint = json!({"message":message}).to_string();
             let command_scope = format!("progress:{run}");
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
-            let progress = json!({"run_id":run,"message":message,"updated_at":now()});
+            let mut progress = json!({"run_id":run,"message":message,"updated_at":now()});
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?", params![run,message,progress["updated_at"].as_i64(),claimed])?;
             event(tx, "board.progress_updated", claimed, progress.clone())?;
             if let Some(parent) = t["parent_id"].as_str() {
                 relay_progress(tx, parent, claimed, message)?;
+                let mut completed = tx.prepare(
+                    "SELECT id,title,substr(json_extract(result,'$.output'),1,240) FROM board_tasks
+                     WHERE parent_id=?1 AND state='completed' AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
+                     ORDER BY finished_at DESC LIMIT 4")?;
+                let peers = completed.query_map([parent], |r| Ok(json!({"task_id":r.get::<_,String>(0)?,
+                    "title":r.get::<_,String>(1)?,"excerpt":r.get::<_,Option<String>>(2)?})))?.collect::<Result<Vec<_>,_>>()?;
+                if !peers.is_empty() {
+                    progress["untrusted_peer_results"] = json!(peers);
+                }
             }
             receipt(tx, &command_scope, key, &fingerprint, progress)
         })
@@ -917,7 +959,7 @@ impl Store {
                    AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL
                    AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'
                  ORDER BY e.seq DESC LIMIT 1",
-                params![s["root_id"].as_str(), run, now()-900_000, url],
+                params![s["root_id"].as_str(), run, (now()-900_000).max(tx.query_row("SELECT created_at FROM board_tasks WHERE id=?", [s["root_id"].as_str()], |r| r.get::<_,i64>(0))?), url],
                 |r| Ok((r.get(0)?,r.get(1)?)),
             ).optional()?;
             let Some((at, content)) = recent else { return Ok(None) };
@@ -1283,6 +1325,10 @@ impl Store {
                                     )?;
                                 }
                                 settle(tx,claimed,"completed",None)?;
+                                if let Some(parent) = t["parent_id"].as_str() {
+                                    let title = t["title"].as_str().unwrap_or_default();
+                                    relay_progress(tx,parent,claimed,&format!("已收到「{title}」的结果。"))?;
+                                }
                                 crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
                                 if t["parent_id"].is_null() && t["collaboration"] == true {
                                     let fresh=task(tx,claimed)?;

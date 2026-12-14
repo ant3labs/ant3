@@ -39,7 +39,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         7 => (
             "platform.board.delivery",
-            "Present a standalone deliverable (delivery) or a result explicitly requiring user sign-off (review). For a document such as a report, supply a short chat summary in the user's language and return the full Markdown in your final answer. Omit summary for a direct response or file handoff. Sign-off alone never requires a document. Ordinary replies need no call. This cannot grant permission or accept work.",
+            "Present a standalone deliverable (delivery) or request explicit sign-off (review). After file publication omit summary and reply briefly with findings, limitations and file ID unless full text was requested. For an inline document supply summary and return full Markdown. Ordinary replies need no call. This cannot grant permission or accept work.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "kind":{"type":"string","enum":["delivery","review"]},
                 "summary":{"type":"string","minLength":1,"maxLength":240,"description":"One or two plain sentences with the main finding and important limitations. No status or approval claims."}

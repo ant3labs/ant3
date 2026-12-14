@@ -793,6 +793,17 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     let failed = !result["error"].is_null()
                         || result["exit_code"].as_i64().is_some_and(|code| code != 0);
                     tools.record(&mut span, result, at, failed);
+                    if span.name == "web_fetch" {
+                        let reuse = match result["reuse_scope"].as_str() {
+                            Some("peer") => "peer",
+                            Some("run") => "run",
+                            _ => "none",
+                        };
+                        span.attributes.extend([
+                            KeyValue::new("ant3.web.reuse_scope", reuse),
+                            KeyValue::new("ant3.web.refresh", data["call"]["arguments"]["refresh"] == true),
+                        ]);
+                    }
                     let mut receipt = json!({"changed":data["output"]["changed"],"failed":failed});
                     if span.name == "platform.board.audit.report" && !failed {
                         receipt["verdict"] = data["call"]["arguments"]["status"].clone();

@@ -135,7 +135,12 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
                     value: i.value,
                 },
                 &i.command_key,
-            )
+            ).map(|mut receipt| {
+                if receipt["integrity_verified"] == true {
+                    receipt["guidance"] = "File published. Cite name and ID with the key outcome and limits. Avoid duplicating its contents unless the user asked for full text in chat.".into();
+                }
+                receipt
+            })
         }
         4 => {
             if args.as_object().is_none_or(|o| !o.is_empty()) {

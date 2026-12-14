@@ -88,6 +88,72 @@ async fn fallback_pinning_and_cooldown() {
 }
 
 #[tokio::test]
+async fn passages_share_one_document_until_refresh() {
+    use ant3_platform::board::PublishInput;
+    let mut tool = action("web_fetch");
+    let store = &tool.store;
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    let task = store
+        .publish_board_task(
+            &PublishInput {
+                title: "Test".into(),
+                instructions: "Collect evidence".into(),
+                acceptance: "Cite it".into(),
+                verification: None,
+                energy_budget: None,
+            },
+            "new",
+        )
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let (name, version) = AntKind::Soldier.preset();
+    store
+        .provision_board_task(id, name, version, "test")
+        .unwrap();
+    tool.run = store.claim().unwrap().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.claim_board_task(&tool.run, id).unwrap();
+    let url = "https://example.org/report";
+    let first = tool
+        .request_with(
+            &json!({"url":url,"find":"first","max_bytes":512}),
+            CancellationToken::new(),
+            async |url, _| {
+                Ok(page(
+                    url,
+                    &format!("<p>first {} last</p>", "x".repeat(2000)),
+                ))
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first["truncated"], true);
+    let next = tool
+        .request_with(
+            &json!({"url":url,"find":"last","max_bytes":512}),
+            CancellationToken::new(),
+            async |_, _| panic!("repeated network fetch"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(next["digest"], first["digest"]);
+    assert_eq!(next["reuse_scope"], "run");
+    assert!(next["reused_at"].is_number() && next["found"] == true);
+    let fresh = tool
+        .request_with(
+            &json!({"url":url,"refresh":true}),
+            CancellationToken::new(),
+            async |url, _| Ok(page(url, "<p>new version</p>")),
+        )
+        .await
+        .unwrap();
+    assert_ne!(fresh["digest"], first["digest"]);
+    assert!(fresh["reused_at"].is_null());
+}
+
+#[tokio::test]
 async fn unrelated_results_fall_back_and_repeated_leads_prompt_synthesis() {
     let tool = action("web_search");
     let fake = async |url: reqwest::Url, _: Option<&str>| {

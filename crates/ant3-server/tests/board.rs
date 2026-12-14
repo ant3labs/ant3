@@ -7,6 +7,25 @@ use ant3_platform::{
 use serde_json::{Value, json};
 
 #[test]
+fn generation_updates_preserve_findings_without_stacking_timers() {
+    let (s,t)=fixture();
+    let work=provision(&s,&t);
+    s.claim_board_task(id(&work),id(&t)).unwrap();
+    s.update_board_progress(id(&work),"verified first part","start").unwrap();
+    s.generation_progress(id(&work),45).unwrap();
+    assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],"verified first part");
+    for elapsed in [105,165] {
+        s.transaction(|tx| {
+            tx.execute("UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",[id(&t)])?;
+            Ok(())
+        }).unwrap();
+        s.generation_progress(id(&work),elapsed).unwrap();
+        assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],
+            format!("本轮模型生成已用 {elapsed} 秒。\nverified first part"));
+    }
+}
+
+#[test]
 fn progress_requires_an_active_claim_and_retries_cannot_overwrite_newer_progress() {
     let (s, t) = fixture();
     let r = provision(&s, &t);
@@ -345,28 +364,55 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
     for (index, child) in children.into_iter().enumerate() {
         let work = provision(&s, &child);
         s.claim_board_task(id(&work), id(&child)).unwrap();
-        s.update_board_progress(id(&work), "已核实原文", "milestone")
+        let receipt = s
+            .update_board_progress(id(&work), "已核实原文", "milestone")
             .unwrap();
         assert_eq!(
             s.board_task(id(&t)).unwrap()["progress"]["message"],
             format!("子任务已完成 {index}/2 · 已核实原文")
         );
         if index == 0 {
+            s.remember_public_page(
+                id(&work),
+                ant3_platform::board::PublicPage {
+                    url: url.into(),
+                    media: "text/plain".into(),
+                    text: "verified".into(),
+                    digest: "d".into(),
+                    incomplete: false,
+                },
+            );
             let body = json!({"data":{"call":{"name":"web_fetch","arguments":{"url":url}},
                 "output":{"content":{"source":url,"digest":"d","text":"verified"}}}});
             s.transaction(|tx| {
-                tx.execute("INSERT INTO events(subject,kind,at,body) VALUES(?1,'execution.tool_completed',unixepoch()*1000,?2)",
+                tx.execute("INSERT INTO events(subject,kind,at,body) VALUES(?1,'execution.tool_completed',(SELECT started_at FROM runs WHERE id=?1),?2)",
                     [id(&work),&body.to_string()])?;
                 Ok(())
             }).unwrap();
             assert!(s.peer_web_receipt(id(&work), url).unwrap().is_none());
         } else {
+            assert_eq!(receipt["untrusted_peer_results"][0]["excerpt"], "Evidence");
+            assert_eq!(s.public_page(id(&work), url).unwrap().1.text, "verified");
+            assert!(s.public_page(id(&work), url).unwrap().2);
             assert_eq!(
                 s.peer_web_receipt(id(&work), url).unwrap().unwrap()["text"],
                 "verified"
             );
+            s.transaction(|tx| {
+                tx.execute("UPDATE events SET at=(SELECT created_at-1 FROM board_tasks WHERE id=?) WHERE kind='execution.tool_completed'",[id(&t)])?;
+                Ok(())
+            }).unwrap();
+            assert!(s.peer_web_receipt(id(&work), url).unwrap().is_none());
         }
         finish(&s, &work, "completed");
+        if index == 0 {
+            assert!(
+                s.board_task(id(&t)).unwrap()["progress"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("子任务已完成 1/2")
+            );
+        }
     }
     let pending = s.board_pending().unwrap();
     assert_eq!(pending.len(), 1);
@@ -380,6 +426,7 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
     let other = provision(&s, &unrelated);
     s.claim_board_task(id(&other), id(&unrelated)).unwrap();
     assert!(s.peer_web_receipt(id(&other), url).unwrap().is_none());
+    assert!(s.public_page(id(&other),url).is_none());
     finish(&s, &other, "completed");
     assert_eq!(
         s.split_board_task(id(&resume), &split, "again")
