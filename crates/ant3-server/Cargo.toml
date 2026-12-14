@@ -32,3 +32,7 @@ ant3-platform = { path = "../ant3-platform", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 async-trait = "0.1"
+
+[[example]]
+name = "ant3-eval"
+test = true
