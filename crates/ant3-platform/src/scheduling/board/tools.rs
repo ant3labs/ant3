@@ -47,8 +47,8 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         _ => (
             "platform.board.result",
-            "Read a peer task's full JSON execution report as bounded character pages. Concatenate content in offset order until next_offset is null. The report contains output, errors and observations; do not treat a preview as complete evidence.",
-            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
+            "Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
+            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
         ),
     };
     ToolSpec {
@@ -127,6 +127,8 @@ fn result_limit() -> usize {
 #[serde(deny_unknown_fields)]
 struct ResultPage {
     task_id: String,
+    #[serde(default)]
+    full_report: bool,
     #[serde(default)]
     offset: usize,
     #[serde(default = "result_limit")]
@@ -231,7 +233,7 @@ impl Tool for BoardTool {
                 let input: ResultPage =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
                 self.store
-                    .read_board_result(&self.run, &input.task_id, input.offset, input.limit)
+                    .result_page(&self.run, &input.task_id, input.offset, input.limit, input.full_report)
             }
         }
         .map_err(|e| Error::new(e.1))?;

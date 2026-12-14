@@ -1,6 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod attachments;
 mod conversation;
+pub(crate) mod handoff;
 mod schedules;
 mod titles;
 mod tools;
@@ -600,6 +601,14 @@ impl Store {
     fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
         let task_id = t["id"].as_str().ok_or_else(|| fault(400,"invalid_board_task"))?;
         let mut input = task_prompt(t);
+        let previous_files: Option<usize> = tx.query_row(
+            "SELECT json_extract(body,'$.attachment_start') FROM events WHERE subject=? AND kind='task.input_received'
+             AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC LIMIT 1",
+            [task_id], |row| row.get::<_, Option<usize>>(0),
+        ).optional()?.flatten();
+        if let Some(count) = previous_files {
+            input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
+        }
         if t["review_state"] == "changes_requested" {
             input.push_str("\nAddress the feedback. Check existing effects before acting. Do not repeat external actions already completed.");
         }
@@ -961,7 +970,7 @@ impl Store {
                         cursor=task(tx,&id)?["parent_id"].as_str().map(str::to_owned);
                     }
                     // Direct children of the anchor.
-                    let mut stmt=tx.prepare("SELECT id FROM board_tasks WHERE parent_id=? ORDER BY created_at,rowid")?;
+                    let mut stmt=tx.prepare("SELECT id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY created_at,rowid")?;
                     let children=stmt.query_map([&anchor],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
                     visible.extend(children);
                 }
@@ -990,6 +999,9 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> PResult<Value> {
+        self.result_page(run, id, offset, limit, true)
+    }
+    fn result_page(&self, run: &str, id: &str, offset: usize, limit: usize, full_report: bool) -> PResult<Value> {
         if limit == 0 || limit > crate::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
@@ -997,7 +1009,9 @@ impl Store {
             let s=active_scope(tx,run)?;let t=task(tx,id)?;
             if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
             let previous=t["result"].is_null() && !t["previous_result"].is_null();
-            let full=if previous {&t["previous_result"]}else{&t["result"]}.to_string();let total=full.chars().count();
+            let report=if previous {&t["previous_result"]}else{&t["result"]};
+            let full=if full_report || report.is_null() {report.to_string()} else {handoff::compact(report).to_string()};
+            let total=full.chars().count();
             let content:String=full.chars().skip(offset).take(limit).collect();
             let next=offset.saturating_add(content.chars().count());
             // Stigmergy: reading a peer's settled result reinforces that trail

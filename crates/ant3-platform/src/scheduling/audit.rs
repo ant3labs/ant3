@@ -106,10 +106,19 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     let run = task["run_id"].as_str().unwrap_or_default();
     let mut snapshot = json!({"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
     snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
+    snapshot["task"]["state"] = task["state"].clone();
     if original.len() > limit / 2 {
-        let text = result["output"].as_str().unwrap_or_default();
-        snapshot["report"] = json!({"output":&text[..text.floor_char_boundary(limit / 4)],"observations_omitted":true});
-        snapshot["incomplete"] = true.into();
+        let mut summary = crate::board::handoff::for_audit(result);
+        summary["observations_omitted"] = true.into();
+        if let Some(text) = result["output"].as_str() {
+            let end = text.floor_char_boundary(limit / 2);
+            summary["output"] = json!(&text[..end]);
+            summary["output_truncated"] = json!(end < text.len());
+            snapshot["incomplete"] = json!(end < text.len());
+        } else {
+            snapshot["incomplete"] = true.into();
+        }
+        snapshot["report"] = summary;
     }
     let mut updates = tx.prepare(
         "SELECT i.text, i.question_id, json_extract(q.body,'$.prompt'),
@@ -125,10 +134,10 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     let mut remaining = limit.saturating_sub(snapshot.to_string().len());
     let mut children = tx.prepare(
         "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result
-         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id WHERE b.parent_id=?
+         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id WHERE b.parent_id=? AND b.created_at>=?
          ORDER BY b.created_at DESC,b.id LIMIT 65",
     )?;
-    for row in children.query_map([task["id"].as_str()], |row| {
+    for row in children.query_map(params![task["id"].as_str(),task["created_at"].as_i64().unwrap_or_default()], |row| {
         let report: Option<String> = row.get(8)?;
         Ok(json!({
             "task_id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,
@@ -161,12 +170,15 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         snapshot["updates"].as_array_mut().unwrap().push(update);
     }
     snapshot["updates"].as_array_mut().unwrap().reverse();
-    let mut files = tx.prepare("SELECT id,name,digest,bytes,CASE WHEN kind!='binary' AND bytes<=? THEN content END FROM workspace_artifacts WHERE run_id=? ORDER BY created_at,id LIMIT 65")?;
-    let rows = files.query_map(params![limit,run], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,Option<String>>(4)?)))?;
+    let mut files = tx.prepare("SELECT id,name,digest,bytes,CASE WHEN kind!='binary' AND bytes<=?1 THEN content END,run_id
+        FROM workspace_artifacts WHERE run_id=?2 OR run_id IN
+          (SELECT run_id FROM board_tasks WHERE parent_id=?3 AND created_at>=?4 AND state='completed')
+        ORDER BY run_id=?2 DESC,created_at,id LIMIT 65")?;
+    let rows = files.query_map(params![limit,run,task["id"].as_str(),task["created_at"].as_i64().unwrap_or_default()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,Option<String>>(4)?,row.get::<_,String>(5)?)))?;
     for row in rows {
-        let (id,name,checksum,bytes,content) = row?;
+        let (id,name,checksum,bytes,content,source) = row?;
         if content.as_ref().is_none_or(|text|crate::workspaces::digest(text) != checksum) {snapshot["incomplete"] = true.into();}
-        let mut file = json!({"id":id,"name":name,"digest":checksum,"bytes":bytes,"content":content});
+        let mut file = json!({"id":id,"name":name,"digest":checksum,"bytes":bytes,"content":content,"source_run_id":source});
         if file.to_string().len()+1 > remaining { file["content"] = Value::Null; snapshot["incomplete"] = true.into(); }
         let size = file.to_string().len()+1;
         if size > remaining || snapshot["artifacts"].as_array().unwrap().len() == 64 {snapshot["incomplete"] = true.into();break;}

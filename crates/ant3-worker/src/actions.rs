@@ -244,7 +244,7 @@ impl Process {
         let mut wait =
             Duration::from_millis(args["yield_ms"].as_u64().unwrap_or(1000).clamp(25, 30000));
         if passive {
-            let floor = [2, 5, 15, 30][self.empty_polls.min(3) as usize];
+            let floor = [2, 15, 30][self.empty_polls.min(2) as usize];
             wait = wait.max(Duration::from_secs(floor));
         }
         let read = async {
@@ -1220,7 +1220,7 @@ mod tests {
         let poll = json!({"session_id":"s","chars":"","yield_ms":25});
         process.last_activity -= Duration::from_secs(15);
         let start = tokio::time::Instant::now();
-        for (count, seconds) in [(1, 2), (2, 7)] {
+        for (count, seconds) in [(1, 2), (2, 17)] {
             let result = process.poll(&poll, CancellationToken::new()).await.unwrap();
             assert_eq!(result["empty_polls"], count);
             assert_eq!(result["stalled"] == true, count == 2);

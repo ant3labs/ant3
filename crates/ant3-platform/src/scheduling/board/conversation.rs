@@ -210,7 +210,16 @@ pub(super) fn freeze_for_reply(
         }
     }
     if task == source {
-        // Keep prior rounds of this task ahead of unrelated workshop history.
+        // Keep the current thread, without unrelated workshop history.
+        recent.clear();
+        older.clear();
+        if let Some(turn) = &mut quoted {
+            for artifact in turn["artifacts"].as_array_mut().into_iter().flatten() {
+                if let Some(fields) = artifact.as_object_mut() {
+                    fields.remove("excerpt");
+                }
+            }
+        }
         let mut history = tx.prepare(
             "SELECT json_object('user',json_extract(body,'$.previous_request'),
                                 'reply',json_extract(body,'$.previous_output'))

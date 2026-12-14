@@ -8,8 +8,18 @@ impl std::fmt::Display for Fault {
 }
 impl std::error::Error for Fault {}
 impl From<rusqlite::Error> for Fault {
-    fn from(_: rusqlite::Error) -> Self {
-        Self(500, "storage_error".into())
+    fn from(error: rusqlite::Error) -> Self {
+        // Preserve the SQLite diagnostic without logging statements or bound values.
+        let code = match error {
+            rusqlite::Error::SqliteFailure(info, _) => {
+                format!("storage_sqlite_{}", info.extended_code)
+            }
+            rusqlite::Error::QueryReturnedNoRows => "storage_row_missing".into(),
+            rusqlite::Error::InvalidColumnType(..) => "storage_column_type".into(),
+            rusqlite::Error::FromSqlConversionFailure(..) => "storage_conversion".into(),
+            _ => "storage_error".into(),
+        };
+        Self(500, code)
     }
 }
 impl From<serde_json::Error> for Fault {

@@ -470,9 +470,13 @@ fn decode(reply: ModelReply, catalog: &[Value]) -> PResult<Selection> {
     }
     let mut selection: Selection =
         serde_json::from_value(value).map_err(|_| fault(502, "routing_invalid_response"))?;
-    if selection.reason.trim().is_empty()
-        || selection.reason.len() > crate::limits::ROUTING_REASON_BYTES
-        || !catalog.iter().any(|p| {
+    if selection.reason.trim().is_empty() {
+        return Err(fault(502, "routing_reason_empty"));
+    }
+    if selection.reason.len() > crate::limits::ROUTING_REASON_BYTES {
+        return Err(fault(502, "routing_reason_too_long"));
+    }
+    if !catalog.iter().any(|p| {
             p["preset_name"] == selection.preset_name
                 && p["preset_version"] == selection.preset_version
         })
@@ -518,6 +522,12 @@ impl Store {
         })
     }
     fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
+        let detail = error.map(|e| e.1.as_str());
+        let (code,reason) = match detail {
+            Some("routing_reason_empty" | "routing_reason_too_long") => (Some("routing_selection_not_allowed"),detail),
+            Some("routing_selection_not_allowed") => (detail,Some("preset_not_in_catalog")),
+            _ => (detail,None),
+        };
         self.transaction(|tx| {
             let delay = if error.is_some() {
                 (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)
@@ -529,18 +539,18 @@ impl Store {
                  WHERE id=? AND routing_attempts=? AND routing_state='routing'",
                 params![
                     if error.is_some() { "waiting" } else { "routed" },
-                    error.map(|e| e.1.as_str()),
+                    code,
                     now() + delay,
                     task,
                     attempt,
                 ],
             )?;
-            if updated == 1 && let Some(error) = error {
+            if updated == 1 && let Some(code) = code {
                 event(
                     tx,
                     "board.routing_deferred",
                     task,
-                    json!({"error":error.1,"retry_after_ms":delay}),
+                    json!({"error":code,"reason":reason,"retry_after_ms":delay}),
                 )?;
             }
             Ok(())
