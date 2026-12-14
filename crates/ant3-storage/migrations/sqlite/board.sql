@@ -105,3 +105,10 @@ CREATE TABLE IF NOT EXISTS board_assists(
  cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, offered_by TEXT NOT NULL REFERENCES runs(id),
  taken_by TEXT REFERENCES runs(id), PRIMARY KEY(root_id,cycle,gap_key)
 );
+
+-- A provisional lead is not an acceptance obligation. An explicit plan supersedes it.
+CREATE TABLE IF NOT EXISTS board_probes(
+ root_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, objective TEXT NOT NULL,
+ offered_by TEXT NOT NULL REFERENCES runs(id), receipt INTEGER NOT NULL
+);

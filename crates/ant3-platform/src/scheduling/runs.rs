@@ -119,6 +119,7 @@ impl Store {
             )?;
             // Exclusive process lock must be held by the daemon before this method.
             super::leases::recover_unstarted_leases(tx)?;
+            crate::presets::refresh_wandering_models(tx)?;
             tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
             let mut statement = tx.prepare(
                 "SELECT r.id,r.instance_id,coalesce(w.resume_count,0)
@@ -467,9 +468,12 @@ fn settle_run(
         params![state, report.to_string(), now(), run],
     )?;
     tx.execute(
-        "UPDATE instances SET state='ready' WHERE id=? AND state='busy'",
+        "UPDATE instances SET state='ready',
+         snapshot=coalesce((SELECT snapshot FROM fleets WHERE id=instances.fleet_id AND wandering=1),snapshot)
+         WHERE id=? AND state='busy'",
         [agent],
     )?;
+    tx.execute("DELETE FROM board_probes WHERE offered_by=?", [run])?;
     let settled = json!({"instance_id":agent,"state":state});
     #[cfg(debug_assertions)]
     let settled = {

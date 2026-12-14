@@ -101,7 +101,27 @@ pub(super) fn save_configuration(
          ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
         params![key(name, version), body, now()],
     )?;
+    refresh_wandering_models(tx)?;
     Ok(configuration)
+}
+
+// Wandering fleets are reusable stock. Preserve locked plugins, parameters and
+// the snapshot of every leased instance, including queued and suspended work.
+pub(crate) fn refresh_wandering_models(tx: &Transaction<'_>) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',json_extract(s.value,'$.model'))
+         FROM settings s WHERE f.wandering=1 AND f.state!='terminated'
+         AND s.key='preset-configuration:' || f.preset_name || '@' || f.preset_version
+         AND (json_extract(f.snapshot,'$.configuration.model.service') IS NOT json_extract(s.value,'$.model.service')
+           OR json_extract(f.snapshot,'$.configuration.model.model') IS NOT json_extract(s.value,'$.model.model'))",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE instances AS i SET snapshot=f.snapshot FROM fleets f
+         WHERE f.id=i.fleet_id AND f.wandering=1 AND i.state='ready' AND i.snapshot!=f.snapshot",
+        [],
+    )?;
+    Ok(())
 }
 
 fn key(name: &str, version: &str) -> String {

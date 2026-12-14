@@ -102,6 +102,8 @@ pub(super) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult
     store.transaction(|tx| {
         let scope = active_scope(tx,run)?;
         let id = scope["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
+        // Do not let an unclaimed suggestion race final delivery.
+        tx.execute("DELETE FROM board_probes WHERE root_id=? AND offered_by=?", params![id, run])?;
         let (missing, total): (usize,usize) = tx.query_row(
             "SELECT count(*) FILTER(WHERE (state!='completed' OR result IS NULL) AND error IS NOT 'goal_covered'), count(*)
              FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)",

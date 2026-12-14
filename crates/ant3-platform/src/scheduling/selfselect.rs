@@ -178,7 +178,8 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    if open.is_empty() && !tx.query_row("SELECT EXISTS(SELECT 1 FROM board_assists a JOIN board_tasks b ON b.id=a.root_id WHERE b.state='running' AND a.taken_by IS NULL)",[],|r|r.get::<_,bool>(0))? {
+    if open.is_empty() && !tx.query_row("SELECT EXISTS(SELECT 1 FROM board_assists a JOIN board_tasks b ON b.id=a.root_id WHERE b.state='running' AND a.taken_by IS NULL
+        UNION ALL SELECT 1 FROM board_probes p JOIN board_tasks b ON b.id=p.root_id WHERE b.state='running' AND b.run_id=p.offered_by)",[],|r|r.get::<_,bool>(0))? {
         return Ok(());
     }
     let mut stmt = tx.prepare(
@@ -274,7 +275,13 @@ fn respond_to_checks(
     let mut stmt=tx.prepare("SELECT a.root_id,a.cycle,a.gap_key,a.offered_by FROM board_assists a
         JOIN board_coverage c USING(root_id,cycle,gap_key) JOIN board_tasks b ON b.id=a.root_id
         JOIN runs r ON r.id=b.run_id WHERE c.status='open' AND a.taken_by IS NULL AND b.state='running'
-        AND b.collaboration=1 AND r.cancel_requested=0 AND r.state='running' AND r.id=a.offered_by")?;
+        AND b.collaboration=1 AND r.cancel_requested=0 AND r.state='running' AND r.id=a.offered_by
+        UNION ALL SELECT p.root_id,p.cycle,p.gap_key,p.offered_by FROM board_probes p
+        JOIN board_tasks b ON b.id=p.root_id JOIN runs r ON r.id=b.run_id
+        WHERE b.state='running' AND b.collaboration=1 AND r.state='running'
+        AND r.cancel_requested=0 AND r.id=p.offered_by
+        AND NOT EXISTS(SELECT 1 FROM board_coverage c WHERE c.root_id=p.root_id AND c.cycle=p.cycle)
+        AND NOT EXISTS(SELECT 1 FROM board_opportunities o WHERE o.root_id=p.root_id AND o.cycle=p.cycle)")?;
     let checks = stmt
         .query_map([], |r| {
             Ok((

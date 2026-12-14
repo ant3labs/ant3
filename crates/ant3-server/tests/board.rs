@@ -2690,3 +2690,114 @@ fn wandering_peers_only_claim_fresh_visible_unowned_checks() {
     s.self_select_sweep(true).unwrap();
     assert!(s.claim().unwrap().is_none());
 }
+
+#[test]
+fn unplanned_research_can_attract_a_peer_without_creating_an_obligation() {
+    let (s, t) = fixture();
+    let owner = provision(&s, &t);
+    s.claim_board_task(id(&owner), id(&t)).unwrap();
+    let search =
+        |query: &str, weak: bool| {
+            s.record("execution.tool_completed", id(&owner), json!({"data":{
+            "call":{"name":"web_search","arguments":{"query":query}},
+            "output":{"content":{"results":[{"url":"https://example.org"}],"weak_match":weak}}
+        }})).unwrap();
+        };
+    search("public accounts", true);
+    search("public accounts", true);
+    assert!(s.research_demand(id(&owner)).unwrap().is_empty());
+    search("origin and history", false);
+    let offers = s.research_demand(id(&owner)).unwrap();
+    assert_eq!(offers.len(), 1);
+    assert!(s.research_demand(id(&owner)).unwrap().is_empty());
+    assert!(s.board_pending().unwrap().is_empty());
+    s.transaction(|tx| {
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM board_coverage", [], |r| r
+                .get::<_, usize>(0))?,
+            0
+        );
+        Ok(())
+    })
+    .unwrap();
+    let peer = (0..12)
+        .find_map(|_| {
+            s.self_select_sweep(true).unwrap();
+            s.reconcile_fleets().unwrap();
+            s.claim().unwrap()
+        })
+        .expect("a peer can respond without an explicit assessment");
+    let title = s
+        .transaction(|tx| {
+            Ok(tx.query_row(
+                "SELECT title FROM board_tasks WHERE run_id=? AND route_state='self-selected'",
+                [id(&peer)],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .unwrap();
+    assert!(title.contains("public accounts"));
+    s.self_select_sweep(true).unwrap();
+    assert!(s.claim().unwrap().is_none());
+}
+#[test]
+fn a_recovered_source_or_delivery_withdraws_an_unclaimed_probe() {
+    use ant3_platform::board::SwarmAction;
+    let (s, t) = fixture();
+    let owner = provision(&s, &t);
+    s.claim_board_task(id(&owner), id(&t)).unwrap();
+    let record = |tool: &str, arguments: Value, content: Value| {
+        s.record(
+            "execution.tool_completed",
+            id(&owner),
+            json!({"data":{
+                "call":{"name":tool,"arguments":arguments}, "output":{"content":content}
+            }}),
+        )
+        .unwrap();
+    };
+    for (query, url) in [
+        ("材料 历史 溯源", "https://example.org/a"),
+        ("材料 公开 报价", "https://example.org/b"),
+    ] {
+        record(
+            "web_search",
+            json!({"query":query}),
+            json!({"results":[{"url":url}]}),
+        );
+    }
+    let demand = || s.research_demand(id(&owner)).unwrap();
+    assert!(demand().is_empty());
+    for (url, recovering) in [
+        ("https://example.org/a", true),
+        ("https://example.org/b", false),
+    ] {
+        record(
+            "web_fetch",
+            json!({"url":url}),
+            json!({"needs_render":true,"text":"untrusted content"}),
+        );
+        let offers = demand();
+        assert_eq!(offers.len(), 1);
+        assert!(!offers[0].to_string().contains("untrusted content"));
+        if recovering {
+            record(
+                "web_fetch",
+                json!({"url":url}),
+                json!({"text":"original passage"}),
+            );
+        } else {
+            record(
+                "platform.board.delivery",
+                json!({}),
+                json!({"kind":"answer"}),
+            );
+        }
+        assert!(demand().is_empty());
+        let recruit = SwarmAction::Recruit {
+            gap_key: offers[0]["gap_key"].as_str().unwrap().into(),
+        };
+        assert!(s.swarm_action(id(&owner), &recruit, url).is_err());
+    }
+    assert!(s.board_pending().unwrap().is_empty());
+}

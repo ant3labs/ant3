@@ -44,8 +44,7 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
         .query_row(
             "SELECT t.id FROM board_tasks t JOIN runs r ON t.run_id=r.id
          WHERE r.id=? AND t.parent_id IS NULL AND t.state='running'
-         AND t.collaboration=1 AND r.state='running' AND r.cancel_requested=0
-         AND EXISTS(SELECT 1 FROM board_coverage WHERE root_id=t.id AND status='open')",
+         AND t.collaboration=1 AND r.state='running' AND r.cancel_requested=0",
             [run],
             |r| r.get(0),
         )
@@ -61,6 +60,9 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
         return Ok(visible);
     }
     let ledger = coverage::view(tx, &root, start)?;
+    if ledger["areas"].as_array().unwrap().is_empty() {
+        return probe(tx, &root, start, run, &settings);
+    }
     let open = ledger["areas"]
         .as_array()
         .unwrap()
@@ -190,6 +192,141 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
     Ok(visible)
 }
 
+// A separate search direction gives the owner something to do while a peer
+// investigates a blocker. Only the owner's bounded query can become an objective.
+// Search result text, page bodies and raw URLs never become instructions.
+fn probe(
+    tx: &Transaction<'_>,
+    root: &str,
+    start: i64,
+    run: &str,
+    settings: &Settings,
+) -> PResult<Vec<Value>> {
+    use std::collections::BTreeMap;
+    #[derive(Default)]
+    struct Topic {
+        words: BTreeSet<String>,
+        weak: bool,
+        links: BTreeSet<String>,
+        receipt: i64,
+    }
+    // Reconstruct a bounded window so a fetch can be attributed to an earlier
+    // search even across checkpoints. Use a separate cursor from explicit plans.
+    let mut stmt = tx.prepare(
+        "SELECT seq,json_extract(body,'$.data.call.arguments.query'),
+         json_extract(body,'$.data.call.arguments.url'),
+         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR
+          coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR
+          coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR
+          coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR
+          coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
+         (SELECT json_group_array(json_extract(value,'$.url')) FROM json_each(body,'$.data.output.content.results')
+          WHERE type='object' AND key<20),
+         length(trim(json_extract(body,'$.data.output.content.text')))>0,
+         json_extract(body,'$.data.call.name')
+         FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>?
+         AND json_extract(body,'$.data.call.name') IN ('web_search','web_fetch','platform.board.delivery')
+         AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",
+    )?;
+    let mut topics = BTreeMap::<String, Topic>::new();
+    let mut reads = BTreeMap::<String, (i64, bool)>::new();
+    let mut rows = stmt.query(params![run, start])?;
+    while let Some(row) = rows.next()? {
+        let tool = row.get::<_, String>(6)?;
+        if tool == "platform.board.delivery" {
+            break;
+        }
+        let seq = row.get::<_, i64>(0)?;
+        let blocked = row.get::<_, bool>(3)?;
+        if tool == "web_search"
+            && let Some(query) = row.get::<_, Option<String>>(1)?
+        {
+            let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+            if query.is_empty() || query.len() > crate::limits::TASK_TITLE_BYTES {
+                continue;
+            }
+            let topic = topics.entry(query.clone()).or_insert_with(|| Topic {
+                words: terms(&query),
+                weak: blocked,
+                receipt: seq,
+                ..Default::default()
+            });
+            let links: Vec<Option<String>> = serde_json::from_str(&row.get::<_, String>(4)?)?;
+            topic.links.extend(links.into_iter().flatten());
+        } else if let Some(url) = row.get::<_, Option<String>>(2)?
+            && (blocked || row.get::<_, Option<bool>>(5)? == Some(true))
+        {
+            reads.entry(url).or_insert((seq, blocked));
+        }
+    }
+    let candidate = topics
+        .iter()
+        .filter_map(|(query, topic)| {
+            if topic.words.is_empty()
+                || !topics.values().any(|other| {
+                    let shared = topic.words.intersection(&other.words).count();
+                    // Distinct directions need novel terms on both sides. A longer
+                    // reformulation of one query alone does not create parallel work.
+                    shared < topic.words.len().min(other.words.len())
+                        && shared * 4 <= topic.words.len() + other.words.len()
+                })
+            {
+                return None;
+            }
+            let mut receipt = topic.receipt;
+            let mut obstacles = usize::from(topic.weak);
+            for (seq, blocked) in topic.links.iter().filter_map(|link| reads.get(link)) {
+                if !blocked {
+                    return None; // an original passage became available
+                }
+                receipt = receipt.max(*seq);
+                obstacles += 1;
+            }
+            (obstacles > 0).then_some((obstacles, receipt, query))
+        })
+        .max();
+    let Some((obstacles, receipt, query)) = candidate else {
+        tx.execute("DELETE FROM board_probes WHERE root_id=?", [root])?;
+        return Ok(vec![]);
+    };
+    let key = format!("probe-{}", trail(start, &query.to_lowercase()));
+    let id = trail(start, &key);
+    if tx.execute(
+        "INSERT INTO board_probes(root_id,cycle,gap_key,objective,offered_by,receipt)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET
+         cycle=excluded.cycle,gap_key=excluded.gap_key,objective=excluded.objective,
+         offered_by=excluded.offered_by,receipt=excluded.receipt
+         WHERE offered_by!=excluded.offered_by OR cycle!=excluded.cycle OR gap_key!=excluded.gap_key OR receipt<excluded.receipt",
+        params![root, start, key, query, run, receipt],
+    )? == 0 {
+        return Ok(vec![]);
+    }
+    crate::traces::deposit(
+        tx,
+        root,
+        &id,
+        "blocker",
+        TRACE_AGENT_AMOUNT,
+        "research",
+        Some(run),
+    )?;
+    let current = strength(tx, root, &id)?;
+    let stimulus = crate::division::stimulus(current, 1);
+    event(
+        tx,
+        "research.probe",
+        run,
+        json!({"trail":id,"receipt":receipt,
+        "blocked":obstacles,"strength":current,"stimulus":stimulus}),
+    )?;
+    if current < settings.traces.perception_threshold {
+        return Ok(vec![]);
+    }
+    Ok(vec![
+        json!({"gap_key":key,"objective":query,"stimulus":stimulus,"provisional":true}),
+    ])
+}
+
 fn strength(tx: &Transaction<'_>, root: &str, id: &str) -> PResult<f64> {
     Ok(crate::traces::trace_view(tx, root, id)?
         .and_then(|v| v["strength"].as_f64())
@@ -215,22 +352,31 @@ pub(crate) fn recruit(
         .is_some_and(|s| s.len() == 1 && s.contains("pair"));
     let crowd:i64=tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('pending','running','waiting','staged')",[root],|r|r.get(0))?;
     let budget = Store::split_budget(tx, root, 0)?;
-    let cost = settings
-        .energy
-        .unknown_cost
-        .max(1);
+    let cost = settings.energy.unknown_cost.max(1);
     if (is_pair && crowd >= 2)
         || budget["remaining_energy"].as_i64().unwrap_or_default() / cost <= crowd
     {
         return Err(fault(409, "swarm_budget_exhausted"));
     }
     let ledger = coverage::view(tx, root, start)?;
-    let area = ledger["areas"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["key"] == key && a["status"] == "open")
-        .ok_or_else(|| fault(409, "open_check_required"))?;
+    let areas = ledger["areas"].as_array().unwrap();
+    let area = if areas.is_empty() {
+        let objective: Option<String> = tx.query_row(
+            "SELECT objective FROM board_probes WHERE root_id=? AND cycle=? AND gap_key=? AND offered_by=?",
+            params![root, start, key, run], |r| r.get(0),
+        ).optional()?;
+        let current = strength(tx, root, &trail(start, &key))?;
+        if current <= 0. || current < settings.traces.perception_threshold {
+            return Err(fault(409, "open_check_required"));
+        }
+        json!({"objective":objective.ok_or_else(|| fault(409, "open_check_required"))?})
+    } else {
+        areas
+            .iter()
+            .find(|a| a["key"] == key && a["status"] == "open")
+            .cloned()
+            .ok_or_else(|| fault(409, "open_check_required"))?
+    };
     let objective = area["objective"].as_str().unwrap();
     let result=workshop::open(tx,root,start,run,&key,PublishInput{
         title:objective.into(),
