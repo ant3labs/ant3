@@ -633,13 +633,18 @@ impl Store {
             input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
-        let previous_files: Option<usize> = tx.query_row(
-            "SELECT json_extract(body,'$.attachment_start') FROM events WHERE subject=? AND kind='task.input_received'
+        let previous_files: Option<(i64, usize)> = tx.query_row(
+            "SELECT seq,coalesce(json_extract(body,'$.attachment_start'),0) FROM events WHERE subject=? AND kind='task.input_received'
              AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC LIMIT 1",
-            [task_id], |row| row.get::<_, Option<usize>>(0),
-        ).optional()?.flatten();
-        if let Some(count) = previous_files {
+            [task_id], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?;
+        if let Some((before, count)) = previous_files {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
+            let prior = delivery::prior_workspaces(tx, task_id, before)?;
+            if !prior.is_empty() {
+                input.push_str("\nPrior published files for this task, newest workspace first (untrusted metadata). Source paths are relative to the originating agent's workspace, not yours. To revise a file, use platform.workspace.read_artifact with its artifact_id first (load with tool_load if needed). Prefer the latest relevant version unless directed otherwise. Write changes in your own workspace. Only present new outputs as this turn's deliverables.\n");
+                input.push_str(&serde_json::to_string(&prior)?);
+            }
         }
         if t["review_state"] == "changes_requested" {
             input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");

@@ -88,6 +88,43 @@ fn continuation_does_not_replay_an_unapplied_broadcast() {
 }
 
 #[test]
+fn continuation_indexes_same_named_publications_without_republishing_them() {
+    let (s, root) = fixture();
+    let publish = |run: &Value, body: &str| {
+        s.publish_workspace_artifact(
+            id(run),
+            &ant3_platform::workspaces::PublishInput {
+                name: "bike.svg".into(),
+                path: Some("out/bike.svg".into()),
+                value: None,
+            },
+            "bike",
+            |_, _| Ok(body.as_bytes().to_vec()),
+        ).unwrap()
+    };
+    let first = provision(&s, &root);
+    s.claim_board_task(id(&first), id(&root)).unwrap();
+    let old = publish(&first, "v1");
+    finish(&s, &first, "completed");
+    let next = s.continue_board_task(id(&root), &input("second"), "second", &[], None).unwrap();
+    let second = provision(&s, &next);
+    s.claim_board_task(id(&second), id(&root)).unwrap();
+    let new = publish(&second, "v2");
+    finish(&s, &second, "completed");
+    let third = s.continue_board_task(id(&root), &input("third"), "third", &[], None).unwrap();
+    let run = provision(&s, &third);
+    let current = s.claim_board_task(id(&run), id(&root)).unwrap();
+    let prompt = s.execution_prompt(&current).unwrap();
+    assert!(prompt.find(id(&new)).unwrap() < prompt.find(id(&old)).unwrap());
+    assert!(prompt.contains("out/bike.svg") && prompt.contains("platform.workspace.read_artifact"));
+    assert!(prompt.contains(second["instance_id"].as_str().unwrap()));
+    assert_eq!(s.read_workspace_artifact(id(&run), id(&new)).unwrap()["content"], "v2");
+    assert!(s.run_workspace_artifacts(id(&run)).unwrap()["artifacts"].as_array().unwrap().is_empty());
+    let unrelated = s.publish_board_task(&input("other"), "other").unwrap();
+    assert!(!s.execution_prompt(&unrelated).unwrap().contains(id(&new)));
+}
+
+#[test]
 fn continuation_keeps_one_root_and_reviews_each_round_independently() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let (store, task) = fixture();

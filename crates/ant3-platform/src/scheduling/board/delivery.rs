@@ -46,6 +46,47 @@ pub(crate) fn manifest(tx: &Transaction<'_>, task: &str) -> PResult<(Vec<Value>,
     Ok((files, truncated))
 }
 
+/// Historical publications are inputs, kept out of the current delivery manifest.
+/// Use the continuation event boundary even when two runs share a timestamp.
+pub(super) fn prior_workspaces(tx: &Transaction<'_>, task: &str, before: i64) -> PResult<Vec<Value>> {
+    let mut sources = tx.prepare(
+        "SELECT b.run_id,b.instance_id
+         FROM events e JOIN board_members b ON b.run_id=json_extract(e.body,'$.run_id')
+         JOIN runs r ON r.id=b.run_id
+         WHERE e.subject=?1 AND e.kind='board.task_claimed' AND e.seq<?2
+           AND b.root_id=?1 AND b.claimed_task_id=?1 AND r.state='completed'
+           AND EXISTS(SELECT 1 FROM workspace_artifacts a WHERE a.run_id=b.run_id)
+         ORDER BY e.seq DESC LIMIT 3",
+    )?;
+    let mut publications = tx.prepare(
+        "SELECT id,name,path FROM workspace_artifacts WHERE run_id=?
+         ORDER BY created_at DESC,rowid DESC LIMIT 5",
+    )?;
+    let mut result = Vec::new();
+    let mut remaining = 6144;
+    for row in sources.query_map(params![task, before], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (run, instance) = row?;
+        let mut files = Vec::new();
+        for file in publications.query_map([&run], |r| {
+            Ok(json!({"artifact_id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?,
+                      "source_path":r.get::<_,Option<String>>(2)?}))
+        })? {
+            let file = file?;
+            let size = file.to_string().len();
+            if size <= remaining {
+                remaining -= size;
+                files.push(file);
+            }
+        }
+        if !files.is_empty() {
+            result.push(json!({"source_workspace":instance,"run_id":run,"files":files}));
+        }
+    }
+    Ok(result)
+}
+
 /// Give the worker stable handles, never the contents of an entire task tree.
 pub(super) fn index(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
     let (files, mut truncated) = manifest(tx, task)?;
