@@ -248,9 +248,10 @@ pub(super) async fn execute(
     let preset = ant3_platform::presets::runtime_preset(snapshot)?;
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
     let kind = AntKind::from_preset(&preset.name, &preset.version);
+    let settings = store.settings_config()?;
     let permissions = kind
-        .map(|kind| store.settings_config().map(|settings| settings.ant_permissions.for_kind(kind)))
-        .transpose()?.unwrap_or_default();
+        .map(|kind| settings.ant_permissions.for_kind(kind))
+        .unwrap_or_default();
     let provider = store.configured_preset_provider(&configuration, models, &preset);
     let demo = cfg!(feature = "test-support") && preset.protocol == Protocol::Demo;
     let agent_available = permissions.allows_external()
@@ -363,6 +364,9 @@ pub(super) async fn execute(
         if solo { instructions.push_str(" Work independently without delegation."); }
     } else {
         instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
+    }
+    if board.is_some() && !solo && audit.is_none() && settings.collaboration {
+        instructions.push_str(&settings.collaboration_preferences.guidance());
     }
     if root && !use_external_agent && !query {
         instructions.push_str("\nReply directly by default. For a standalone deliverable call platform.board.delivery with kind delivery before the final answer. Use review only for explicit sign-off. Choose one primary delivery surface. Check the delivery preflight before finishing. If coverage is unresolved, assess gaps first and retry delivery after reconciliation. For published files, omit summary, give key findings and limitations, and link each required file as [name](ant3-artifact:ID) using its returned ID. Distinguish revisions from superseded files. Repeat the full text only if explicitly requested. For an inline document supply a short summary in the tool call and complete Markdown in the reply. Execution approvals are separate.");

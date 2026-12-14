@@ -154,6 +154,7 @@ crates/
 ├── ant3-domain/
 │   ├── src/
 │   │   ├── board.rs
+│   │   ├── collaboration.rs
 │   │   ├── division.rs
 │   │   ├── energy.rs
 │   │   ├── fleets.rs

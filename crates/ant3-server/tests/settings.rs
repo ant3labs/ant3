@@ -92,3 +92,24 @@ fn colony_budget_accepts_the_full_configured_ceiling() {
         "invalid_settings"
     );
 }
+
+#[test]
+fn collaboration_preferences_merge_per_dimension_and_clear_to_automatic() {
+    use ant3_domain::collaboration::GROUPS;
+    assert_eq!(GROUPS.len(), 6);
+    assert_eq!(GROUPS.iter().flat_map(|g| g.dimensions).map(|row| row.id).collect::<std::collections::BTreeSet<_>>().len(), 24);
+    let store = Store::memory().unwrap();
+    let guidance = || store.settings_config().unwrap().collaboration_preferences.guidance();
+    assert!(guidance().is_empty());
+    let patch = |options| store.update_settings(json!({"collaboration_preferences":options}));
+    patch(json!({"goals":["shared","local"]})).unwrap();
+    patch(json!({"quality":["peer"]})).unwrap();
+    assert!(guidance().contains("共同目标、局部目标"));
+    assert!(patch(json!({"quality":["shared"]})).is_err());
+    assert!(patch(json!({"unknown":[]})).is_err());
+    patch(json!({"goals":[]})).unwrap();
+    assert!(!guidance().contains("目标组织"));
+    assert!(guidance().contains("互审"));
+    patch(json!({"quality":[]})).unwrap();
+    assert!(guidance().is_empty());
+}

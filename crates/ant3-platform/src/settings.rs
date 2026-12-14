@@ -25,6 +25,7 @@ pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub collaboration: bool,
+    pub collaboration_preferences: ant3_domain::collaboration::Preferences,
     pub default_work_ant: String,
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
@@ -37,6 +38,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             collaboration: true,
+            collaboration_preferences: Default::default(),
             default_work_ant: AntKind::Worker.preset().0.into(),
             traces: TraceSettings::default(),
             self_select: SelfSelectSettings::default(),
@@ -136,6 +138,7 @@ impl Settings {
         for (key, body) in rows {
             match key.as_str() {
                 "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
+                "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(&body)?,
                 "default_work_ant" => settings.default_work_ant = serde_json::from_str(&body)?,
                 "traces" => settings.traces = serde_json::from_str(&body)?,
                 "self_select" => settings.self_select = serde_json::from_str(&body)?,
@@ -153,6 +156,7 @@ impl Settings {
         settings.validate()?;
         for (key, section) in [
             ("collaboration", json!(settings.collaboration)),
+            ("collaboration_preferences", json!(settings.collaboration_preferences)),
             ("default_work_ant", json!(settings.default_work_ant)),
             ("traces", serde_json::to_value(&settings.traces)?),
             ("self_select", serde_json::to_value(&settings.self_select)?),
@@ -180,6 +184,7 @@ impl Settings {
     }
     pub fn validate(&self) -> PResult<()> {
         self.default_work_kind()?;
+        self.collaboration_preferences.validate()?;
         if self.acp_default_models.iter().any(|(executor, model)| {
             !valid_name(executor)
                 || model.trim().is_empty()
@@ -218,6 +223,7 @@ impl Settings {
     pub fn to_json(&self) -> Value {
         json!({
             "collaboration": self.collaboration,
+            "collaboration_preferences": self.collaboration_preferences,
             "default_work_ant": self.default_work_ant,
             "traces": self.traces,
             "self_select": self.self_select,

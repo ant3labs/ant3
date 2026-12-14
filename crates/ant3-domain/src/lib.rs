@@ -195,6 +195,7 @@ pub fn outcome_unknown(value: &Value) -> bool {
 }
 
 pub mod board;
+pub mod collaboration;
 pub mod division;
 pub mod energy;
 pub mod fleets;
