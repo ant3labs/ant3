@@ -170,7 +170,10 @@ impl Store {
         language: Language,
     ) -> PResult<Value> {
         let db = self.lock()?;
-        let mut stmt = db.prepare(
+        // Page distinct sequence numbers first. A single event can belong to
+        // multiple roots, all of which must be returned on the same page.
+        let direction = if after.is_some() { "ASC" } else { "DESC" };
+        let sql = format!(
             "WITH run_links AS (
                 SELECT run_id,root_id,task_id,instance_id FROM board_members WHERE run_id IS NOT NULL
                 UNION
@@ -180,20 +183,13 @@ impl Store {
             ), run_scope AS (
                 SELECT run_id,root_id,max(task_id) AS task_id,instance_id
                 FROM run_links GROUP BY run_id,root_id,instance_id
-            ), projected AS (
-            SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,
-                coalesce(t.root_id,s.root_id) AS root_id,coalesce(t.id,s.task_id) AS task_id,
-                coalesce(s.instance_id,json_extract(e.body,'$.instance_id')) AS instance_id,
-                r.id AS run_id,coalesce(a.preset_name,ta.preset_name) AS preset_name
-            FROM events e
-            LEFT JOIN board_tasks t ON t.id=e.subject
-            LEFT JOIN run_scope s ON s.run_id=e.subject
-            LEFT JOIN runs r ON r.id=s.run_id
-            LEFT JOIN instances a ON a.id=s.instance_id
-            LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')
-            WHERE coalesce(t.root_id,s.root_id) IS NOT NULL
-                AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
-                AND (?2 IS NULL OR e.seq>?2) AND (?3 IS NULL OR e.seq<?3)
+            ), page AS MATERIALIZED (
+            SELECT e.seq FROM events e
+            WHERE e.seq > coalesce(?2, 0) AND (?3 IS NULL OR e.seq < ?3)
+                AND e.subject IN (
+                    SELECT id FROM board_tasks WHERE ?1 IS NULL OR root_id=?1
+                    UNION ALL SELECT run_id FROM run_scope WHERE ?1 IS NULL OR root_id=?1
+                )
                 -- Legacy counters were immediately relayed up the task tree in the
                 -- same transaction. Inspect only that chain, before pagination.
                 AND (e.kind != 'board.progress_updated' OR NOT EXISTS (
@@ -228,13 +224,23 @@ impl Store {
                     'execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification',
                     'execution.acp_result','execution.acp_error','execution.acp_failed',
                     'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
-            ), ranked AS (
-                SELECT *,dense_rank() OVER (ORDER BY CASE WHEN ?2 IS NULL THEN -seq ELSE seq END) AS event_rank
-                FROM projected
+            ORDER BY e.seq {direction} LIMIT ?5
             )
-            SELECT * FROM ranked WHERE event_rank<=?5
-            ORDER BY event_rank,root_id"
-        )?;
+            SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,
+                coalesce(t.root_id,s.root_id) AS root_id,coalesce(t.id,s.task_id) AS task_id,
+                coalesce(s.instance_id,json_extract(e.body,'$.instance_id')) AS instance_id,
+                r.id AS run_id,coalesce(a.preset_name,ta.preset_name) AS preset_name
+            FROM page JOIN events e ON e.seq=page.seq
+            LEFT JOIN board_tasks t ON t.id=e.subject
+            LEFT JOIN run_scope s ON s.run_id=e.subject
+            LEFT JOIN runs r ON r.id=s.run_id
+            LEFT JOIN instances a ON a.id=s.instance_id
+            LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')
+            WHERE coalesce(t.root_id,s.root_id) IS NOT NULL
+                AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
+            ORDER BY e.seq {direction},root_id"
+        );
+        let mut stmt = db.prepare(&sql)?;
         let mut events = stmt.query_map(params![root,after,before,milestones,crate::limits::CHAT_EVENT_PAGE + 1], |r| {
             Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?))
         })?.map(|row| {

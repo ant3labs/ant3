@@ -2,6 +2,8 @@
 
 记录实际发生的测试和 CI 检查结果，用于决定保留、补充或调整哪些用例。范围包括单元测试、集成测试、回归测试和 CI 脚本。
 
+2026-12-15 漏检后补测。[历史分页测试](../crates/ant3-platform/src/collaboration/chat.rs)覆盖同一事件跨多个任务的分页边界，未覆盖首次打开的延迟。在本机约 4.9 万条事件的只读快照上，按全局和三个任务分别对照首页、较早页、增量及里程碑共 20 组查询，调整为先按序号分页后，结果和顺序一致。三个任务首页的 SQL 耗时从 197–221 毫秒降至 1.3–3.6 毫秒。运行 `cargo test -p ant3-platform --lib collaboration::chat` 和 `cargo test -p ant3-server --test board`，57 项通过，1 项按原配置忽略。
+
 2026-12-15 漏检后补测。[运行中插话测试](../crates/ant3-worker/src/runner.rs)用真实 Bash 和受控模型复现命令未结束时收不到补充信息的超时。修复后只有明确 STOP 才停止当前命令，KEEP 和未知输出保留命令，主会话各收到一次输入和一次工具回执。[续接回归](../crates/ant3-server/tests/board.rs)先复现取消后旧广播在新一轮重复投递，修复后只收到本轮新消息。运行 `cargo test -p ant3-server --test board`、`cargo test -p ant3-worker --features test-support --lib`、`cargo test -p ant3 --lib`，共 126 项通过，4 项按原配置忽略。
 
 2026-12-15 漏检后补测。[待命工蚁](../crates/ant3-server/tests/selfselect.rs)先复现换模型后待命实例仍用旧快照，修复后覆盖保存、启动修复与运行中任务结算。[工作坊](../crates/ant3-server/tests/board.rs)先复现没有显式计划时受阻的独立线索没有同伴可认领，修复后验证重复检索不拆分、自选认领、恢复和交付撤回。用原始调研回执离线回放，累计 2、12 条时产生候选，6、14 条时撤回。回放未调用模型。运行 `cargo test -p ant3-server --test board --test selfselect --test routing --test presets`，85 项通过，1 项跨主机测试按原条件忽略。
