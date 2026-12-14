@@ -1132,8 +1132,13 @@ impl Ant {
             .filter_map(|e| e.compaction.as_ref().map(|c| c.through))
             .collect::<BTreeSet<_>>()
             .len();
+        // The first run survives checkpoint restores and later turns in this session.
+        let cache_key = session.requests.first().map(|first| {
+            let hash = Sha256::digest(format!("ant3:{purpose}:{}", first.run_id));
+            hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        });
         Ok(
-            json!({"purpose":purpose,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
+            json!({"purpose":purpose,"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
             "tool_count":tools.len(),"tool_schema_bytes":encoded.len(),"tool_fingerprint":Sha256::digest(&encoded).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
             "compaction_generation":compaction_generation,"compaction_through":through}),
         )

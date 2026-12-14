@@ -457,6 +457,111 @@ async fn api_auth_origin_and_csrf_boundaries() {
     );
 }
 #[tokio::test]
+async fn responses_cache_affinity_survives_turns_and_explicit_rejection() {
+    use ant3::{
+        AgentProfile, Ant, InboundEvent, Limits, Registry, Source, session::MemorySessionStore,
+    };
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    struct Input;
+    impl Source for Input {
+        fn name(&self) -> &str {
+            "input"
+        }
+        fn decode(&self, _: &InboundEvent) -> ant3::Result<ant3::Request> {
+            Ok(ant3::Request {
+                task: "agent".into(),
+                text: "same request".into(),
+            })
+        }
+    }
+    struct Stream(Provider);
+    #[async_trait::async_trait]
+    impl ant3::Model for Stream {
+        async fn complete(
+            &self,
+            input: ModelInput,
+            live: &ant3::LiveOutput,
+            cancel: CancellationToken,
+        ) -> ant3::Result<ant3::ModelReply> {
+            self.0.complete_streamed(input, live, cancel).await
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let log = seen.clone();
+    let service = Router::new().route("/responses",post(move |Json(body):Json<Value>| {
+        let log = log.clone();
+        async move {
+            let mut log = log.lock().await;
+            log.push(body);
+            if log.len() == 3 {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error":{"message":"Unknown parameter: prompt_cache_key"}})));
+            }
+            (StatusCode::OK, Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],
+                "usage":{"input_tokens":2048,"output_tokens":1,"input_tokens_details":{"cached_tokens":1024}}})))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let provider =
+        Provider::new(Protocol::OpenaiResponses, "fixture".into(), base, "".into()).unwrap();
+    let mut registry = Registry::default();
+    registry.source(Arc::new(Input)).unwrap();
+    registry
+        .model("fixture", Arc::new(Stream(provider)))
+        .unwrap();
+    registry
+        .task(AgentProfile {
+            name: "agent".into(),
+            instructions: "Stable".into(),
+            tools: vec![],
+            required_tool: None,
+            skills: vec![],
+        })
+        .unwrap();
+    let harness = Ant::new(
+        registry,
+        Limits {
+            rounds: 2,
+            tool_calls: 2,
+            timeout: Duration::from_secs(5),
+        },
+    )
+    .with_provider_managed_context();
+    let store = MemorySessionStore::default();
+    for (index, session) in ["a", "a", "b", "b"].iter().enumerate() {
+        let report = harness
+            .run_session(
+                &store,
+                session,
+                InboundEvent {
+                    source: "input".into(),
+                    id: index.to_string(),
+                    payload: Value::Null,
+                },
+                "fixture",
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert_eq!(report.usage.unwrap().cached_input, Some(1024));
+    }
+    let sent = seen.lock().await;
+    assert_eq!(sent.len(), 5);
+    assert_eq!(sent[0]["stream"], true);
+    assert_eq!(sent[0]["prompt_cache_key"].as_str().unwrap().len(), 64);
+    assert_eq!(sent[0]["prompt_cache_key"], sent[1]["prompt_cache_key"]);
+    assert_eq!(sent[0]["input"][0], sent[1]["input"][0]);
+    assert_ne!(sent[0]["prompt_cache_key"], sent[2]["prompt_cache_key"]);
+    let mut retry = sent[2].clone();
+    retry.as_object_mut().unwrap().remove("prompt_cache_key");
+    assert_eq!(sent[3], retry);
+    assert!(sent[4].get("prompt_cache_key").is_none());
+    server.abort();
+}
+
+#[tokio::test]
 async fn provider_posts_real_http_with_expected_tool_protocol() {
     use axum::{Json, Router, routing::post};
     let service=Router::new().route("/v1/responses",post(|Json(body):Json<Value>|async move{
