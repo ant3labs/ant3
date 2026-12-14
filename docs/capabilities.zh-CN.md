@@ -123,6 +123,15 @@ crates/
 │   │   ├── entrances.rs
 │   │   └── startup.rs
 │   └── Cargo.toml
+├── ant3-computer-use/
+│   ├── src/
+│   │   ├── native/
+│   │   │   └── exploration.rs
+│   │   ├── guarded.rs
+│   │   ├── lib.rs
+│   │   └── native.rs
+│   ├── Cargo.toml
+│   └── build.rs
 ├── ant3-core/
 │   ├── examples/
 │   │   └── quickstart.rs
@@ -199,10 +208,12 @@ crates/
 │   │   │   ├── board/
 │   │   │   │   ├── attachments.rs
 │   │   │   │   ├── conversation.rs
+│   │   │   │   ├── handoff.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── schedules.rs
 │   │   │   │   ├── titles.rs
-│   │   │   │   └── tools.rs
+│   │   │   │   ├── tools.rs
+│   │   │   │   └── web_pages.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── decision.rs
 │   │   │   ├── division.rs
@@ -230,7 +241,8 @@ crates/
 │   │   ├── language.rs
 │   │   ├── lib.rs
 │   │   ├── messages.json
-│   │   └── settings.rs
+│   │   ├── settings.rs
+│   │   └── sources.rs
 │   ├── tests/
 │   │   └── support/
 │   │       └── routing.rs
@@ -291,6 +303,7 @@ crates/
 │   │   └── sqlite/
 │   │       ├── board.sql
 │   │       ├── schema.sql
+│   │       ├── sources.sql
 │   │       └── traces.sql
 │   ├── src/
 │   │   ├── migrations/
@@ -304,12 +317,31 @@ crates/
 │   ├── tests/
 │   │   └── database.rs
 │   └── Cargo.toml
+├── ant3-telemetry/
+│   ├── src/
+│   │   ├── lib.rs
+│   │   └── otel.sql
+│   └── Cargo.toml
 └── ant3-worker/
     ├── src/
     │   ├── acp/
     │   │   ├── mod.rs
     │   │   ├── timeline.rs
     │   │   └── transport.rs
+    │   ├── actions/
+    │   │   └── web/
+    │   │       ├── api.rs
+    │   │       ├── extract.rs
+    │   │       ├── mod.rs
+    │   │       ├── search.rs
+    │   │       └── tests.rs
+    │   ├── interaction/
+    │   │   ├── action.js
+    │   │   ├── browser.rs
+    │   │   ├── desktop.rs
+    │   │   ├── mod.rs
+    │   │   ├── snapshot.js
+    │   │   └── tests.rs
     │   ├── skills/
     │   │   ├── collaboration.md
     │   │   ├── manifest.json
@@ -340,6 +372,7 @@ crates/
     │   │   └── acp.py
     │   └── support/
     │       ├── acp.rs
+    │       ├── core_loop.rs
     │       └── model.rs
     └── Cargo.toml
 ```

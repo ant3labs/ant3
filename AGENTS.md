@@ -6,6 +6,8 @@ When handling a request about an Apple platform app, use the platform convention
 
 After completing and validating changes in this repository, commit them by default, push to the current branch's upstream, and verify that the remote contains the commit. Follow any explicit request to keep the commit local or skip the push.
 
+Before committing changes to `docs/implementation-status.json` or adding, removing, or renaming paths in `crates/`, run `python3 .github/scripts/render-progress.py` and include any resulting `docs/capabilities.zh-CN.md` changes in the same commit. Run `python3 .github/scripts/render-progress.py --check` before pushing.
+
 # Test Effectiveness
 
 Update [the test effectiveness log](docs/test-effectiveness.zh-CN.md) when a test or CI check catches a real issue, misses a confirmed regression, or fails for an unrelated reason. Record the test or command, the expected behavior, the observed result, and a link to the evidence. Track the follow-up and update the same entry when the test or check is improved and rerun. For regression fixes, record whether the test failed before the fix and passed afterward when both results are available.

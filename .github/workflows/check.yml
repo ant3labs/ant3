@@ -20,17 +20,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check the generated capability index
+        run: |
+          if ! python3 .github/scripts/render-progress.py --check; then
+            echo '::error file=docs/capabilities.zh-CN.md,title=Capability index check failed::See the step output for details. If the index is stale, run python3 .github/scripts/render-progress.py and commit docs/capabilities.zh-CN.md.'
+            exit 1
+          fi
+
+      - name: Check workspace boundaries
+        run: python3 .github/scripts/check-boundaries.py
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: stable
           components: clippy, rustfmt
-
-      - name: Check the generated capability index
-        run: python3 .github/scripts/render-progress.py --check
-
-      - name: Check workspace boundaries
-        run: python3 .github/scripts/check-boundaries.py
 
       - name: Restore and save Cargo dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
