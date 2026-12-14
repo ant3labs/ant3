@@ -9,6 +9,8 @@
 | 误报 | 失败来自过期断言、测试数据、环境或脚本，目标行为已核实符合预期。 |
 | 待验证 | 已观察到异常，仍缺少确认原因或判定效果的证据。 |
 
+2026-12-14 有效拦截。[时间线回归](../crates/ant3-server/tests/board.rs)在修复前返回真实进展以及两条自动统计。移除生成和工具计数播报，在[分页查询](../crates/ant3-platform/src/collaboration/chat.rs)中过滤旧统计及其逐级转发后，完整和里程碑视图均保留真实进展。Mac 的 fetches_share_the_execution_record_and_keep_their_details 测试先复现抓取未归组，修复后同组显示两项，仍可查看错误和原始地址。
+
 2026-12-14 有效拦截。[路由测试](../crates/ant3-server/tests/routing.rs)先复现自选开启后默认分派仍把协作任务改为 provisioned。修正筛选和 SQL 参数顺序后，协作任务留给待命池、单兵照常执行。[待命池](../crates/ant3-server/tests/selfselect.rs)验证淘汰阈值及关闭后的容量释放。[工作坊](../crates/ant3-server/tests/board.rs)覆盖计数不招募、衰减、认领竞争和封闭缺口。[搜索](../crates/ant3-worker/src/actions/web/tests.rs)先复现单条相关结果掩盖无关列表，修复后通过。[记忆召回](../crates/ant3-platform/src/colony_knowledge/harvest.rs)拦截收紧条件后完整名称漏召回，补充连续短语匹配后通过。[调参测试](../crates/ant3-platform/src/settings/tuning.rs)检查字段覆盖和批量更新原子性。
 
 2026-12-14 有效拦截。[共同问法检索测试](../crates/ant3-platform/src/colony_knowledge/harvest.rs)在仅有两个重合双字片段时误召回其他主题。收紧自动带入条件后，原失败用例通过。用仰望任务的四条覆盖记录回放，销量、历史、年款价格的首条结果均符合预期，另外三个公司问题均未命中。运行 `cargo test -p ant3-platform --lib colony_knowledge`。

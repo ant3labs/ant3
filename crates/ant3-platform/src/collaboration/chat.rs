@@ -194,6 +194,19 @@ impl Store {
             WHERE coalesce(t.root_id,s.root_id) IS NOT NULL
                 AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
                 AND (?2 IS NULL OR e.seq>?2) AND (?3 IS NULL OR e.seq<?3)
+                -- Legacy counters were immediately relayed up the task tree in the
+                -- same transaction. Inspect only that chain, before pagination.
+                AND (e.kind != 'board.progress_updated' OR NOT EXISTS (
+                    WITH RECURSIVE origin(seq,body) AS (
+                        SELECT e.seq,e.body UNION ALL
+                        SELECT p.seq,p.body FROM origin o JOIN events p ON p.seq=o.seq-1
+                        WHERE p.kind='board.progress_updated'
+                          AND p.subject=json_extract(o.body,'$.child_task_id')
+                    )
+                    SELECT 1 FROM origin WHERE json_extract(body,'$.generation_seconds') IS NOT NULL
+                        OR json_extract(body,'$.tool_calls') IS NOT NULL
+                        OR json_extract(body,'$.documents_read') IS NOT NULL
+                ))
                 AND e.kind IN ('board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.audit_settled','board.routing_deferred',

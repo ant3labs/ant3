@@ -7,40 +7,28 @@ use ant3_platform::{
 use serde_json::{Value, json};
 
 #[test]
-fn generation_updates_preserve_findings_without_stacking_timers() {
+fn activity_retains_real_updates_without_legacy_automatic_counters() {
     let (s,t)=fixture();
     let work=provision(&s,&t);
     s.claim_board_task(id(&work),id(&t)).unwrap();
     s.update_board_progress(id(&work),"verified first part","start").unwrap();
-    s.generation_progress(id(&work),45).unwrap();
-    assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],"verified first part");
-    s.transaction(|tx| {
-        tx.execute("UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",[id(&t)])?;
-        Ok(())
-    }).unwrap();
-    s.tool_activity_progress(id(&work),7).unwrap();
-    assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],
-        "本次执行已收到 7 条工具回执。\nverified first part");
-    for elapsed in [105,165] {
-        s.transaction(|tx| {
-            tx.execute("UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",[id(&t)])?;
-            Ok(())
-        }).unwrap();
-        s.generation_progress(id(&work),elapsed).unwrap();
-        assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],
-            format!("本轮模型生成已用 {elapsed} 秒。\nverified first part"));
+    for fields in [json!({"generation_seconds":10}),json!({"tool_calls":7,"documents_read":3})] {
+        let mut data=fields;
+        data["run_id"]=work["id"].clone();
+        data["message"]=json!("automatic counter");
+        s.record("board.progress_updated",id(&t),data).unwrap();
     }
-}
-
-#[test]
-fn generation_reports_latest_active_step() {
-    let (s,t)=fixture();
-    let r=provision(&s,&t);
-    s.claim_board_task(id(&r),id(&t)).unwrap();
-    s.record("execution.plan_updated",id(&r),json!({"steps":[
-        {"content":"research","status":"completed"},{"content":"merge","status":"in_progress"}]})).unwrap();
-    s.generation_progress(id(&r),15).unwrap();
-    assert!(s.board_task(id(&t)).unwrap()["progress"]["message"].as_str().unwrap().contains("merge"));
+    s.record("board.progress_updated","child",json!({"generation_seconds":20})).unwrap();
+    s.record("board.progress_updated",id(&t),json!({"child_task_id":"child","message":"relayed counter"})).unwrap();
+    s.record("board.progress_updated","child",json!({"message":"real update"})).unwrap();
+    s.record("board.progress_updated",id(&t),json!({"child_task_id":"child","message":"real update"})).unwrap();
+    for milestones in [true,false] {
+        let activity=s.chat_activity(Some(id(&t)),None,None,milestones).unwrap();
+        let progress=activity["events"].as_array().unwrap().iter()
+            .filter(|e|e["kind"]=="board.progress_updated")
+            .map(|e|e["data"]["message"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(progress,["verified first part","real update"]);
+    }
 }
 
 #[test]
@@ -2528,7 +2516,7 @@ fn peers_exchange_small_checks_and_reopen_late_evidence() {
     .unwrap();
     s.swarm_action(id(&a), &take, "retake").unwrap();
     let before = s.board_task(id(&t)).unwrap()["progress"].clone();
-    s.tool_activity_progress(id(&a), 15).unwrap();
+    s.record("execution.tool_completed",id(&a),json!({"data":{"call":{"name":"web_fetch"}}})).unwrap();
     assert_eq!(s.board_task(id(&t)).unwrap()["progress"], before);
     s.swarm_action(
         id(&owner),
@@ -2626,15 +2614,10 @@ fn tool_count_alone_cannot_trigger_collaboration() {
     };
     let response = s.swarm_action(id(&owner), &plan, "plan").unwrap();
     assert!(response["parallel_review"].is_object());
-    s.transaction(|tx| {
-        tx.execute(
-            "UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",
-            [id(&t)],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    s.tool_activity_progress(id(&owner), 12).unwrap();
+    for _ in 0..12 {
+        s.record("execution.tool_completed",id(&owner),json!({"data":{"call":{"name":"web_fetch"},"output":{"content":{"text":"useful source"}}}})).unwrap();
+    }
+    assert!(s.research_demand(id(&owner)).unwrap().is_empty());
     assert!(s.peer_changes(id(&owner), 0).unwrap().is_none());
     assert!(s.board_pending().unwrap().is_empty());
 }

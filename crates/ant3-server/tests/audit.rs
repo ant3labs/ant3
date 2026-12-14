@@ -464,7 +464,7 @@ fn revised_delivery_keeps_original_and_nested_evidence() {
     let child = split(&root, "appendix");
     let leaf = split(&child, "source");
     let author = start(&leaf);
-    s.generation_progress(id(&author), 45).unwrap();
+    s.update_board_progress(id(&author), "identified source", "found").unwrap();
     let progress = s.board_task(id(&root)).unwrap()["progress"].clone();
     s.update_board_progress(id(&author), "checking source", "step")
         .unwrap();
@@ -495,7 +495,7 @@ fn revised_delivery_keeps_original_and_nested_evidence() {
             .len(),
         4
     );
-    assert!(progress["message"].as_str().unwrap().contains("45"));
+    assert!(progress["message"].as_str().unwrap().contains("identified source"));
     assert!(
         milestone["message"]
             .as_str()

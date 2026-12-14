@@ -141,9 +141,6 @@ fn observation(result: PResult<()>, kind: &str) -> Result<()> {
 }
 
 struct RunObserver {
-    started: tokio::time::Instant,
-    next_update: std::sync::atomic::AtomicU64,
-    calls: std::sync::atomic::AtomicU64,
     store: Store,
     run: String,
 }
@@ -201,19 +198,12 @@ impl Model for StreamingModel {
         };
         tokio::pin!(future);
         let mut timer = tokio::time::interval(Duration::from_millis(150));
-        let started = tokio::time::Instant::now();
-        let mut next_update = 10;
         let mut offset = 0;
         loop {
             let outcome = tokio::select! {
                 result=&mut future=>Some(result),
                 _=timer.tick()=>None,
             };
-            let elapsed = started.elapsed().as_secs();
-            if outcome.is_none() && !live.is_internal() && elapsed >= next_update {
-                let _ = self.store.generation_progress(&self.run, elapsed);
-                next_update = elapsed + 15;
-            }
             let text = live.text_so_far();
             if text.len() > offset {
                 observation(self.store.record(
@@ -251,16 +241,6 @@ impl Model for StreamingModel {
 #[async_trait::async_trait]
 impl Observer for RunObserver {
     async fn on_event(&self, _: &Context, event: &Event) -> Result<()> {
-        // Several short generations can otherwise keep resetting the stream timer.
-        if event.kind == "tool_completed" {
-            use std::sync::atomic::Ordering::Relaxed;
-            let calls = self.calls.fetch_add(1, Relaxed) + 1;
-            let elapsed = self.started.elapsed().as_secs();
-            let next = self.next_update.load(Relaxed);
-            if elapsed >= next && self.next_update.compare_exchange(next, elapsed + 30, Relaxed, Relaxed).is_ok() {
-                let _ = self.store.tool_activity_progress(&self.run, calls);
-            }
-        }
         observation(self.store.record(
                 &format!("execution.{}", event.kind),
                 &self.run,
@@ -699,9 +679,6 @@ pub(super) async fn execute(
         "local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
     }))?;
     registry.observer(Arc::new(RunObserver {
-        started: tokio::time::Instant::now(),
-        next_update: 20.into(),
-        calls: 0.into(),
         store: store.clone(),
         run: run.into(),
     }));
