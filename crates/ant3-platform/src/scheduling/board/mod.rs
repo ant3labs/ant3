@@ -7,6 +7,7 @@ pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
 pub(crate) mod handoff;
+pub mod research;
 mod schedules;
 mod titles;
 mod tools;

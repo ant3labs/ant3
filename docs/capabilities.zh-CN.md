@@ -214,6 +214,7 @@ crates/
 │   │   │   │   ├── delivery.rs
 │   │   │   │   ├── handoff.rs
 │   │   │   │   ├── mod.rs
+│   │   │   │   ├── research.rs
 │   │   │   │   ├── schedules.rs
 │   │   │   │   ├── titles.rs
 │   │   │   │   ├── tools.rs

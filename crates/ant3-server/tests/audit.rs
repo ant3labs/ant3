@@ -610,3 +610,27 @@ fn skipped_coverage_gets_one_recovery_and_cannot_auto_pass() {
     )
     .unwrap();
 }
+
+#[test]
+fn substantial_research_requires_a_source_review_even_without_a_plan() {
+    let (s,t)=fixture(Some(policy()));
+    let r=work(&s,&t);
+    s.claim_board_task(id(&r),id(&t)).unwrap();
+    let observations:Vec<_>=["alpha","beta","gamma"].map(|q|
+        json!({"call":{"name":"web_search","arguments":{"query":q}},
+            "output":{"content":{"results":[{"title":"unread lead","url":"https://example.org/lead"}]}}})
+    ).into_iter().collect();
+    s.finish(id(&r),r["instance_id"].as_str().unwrap(),"completed",
+        json!({"output":"Limited report","observations":observations})).unwrap();
+    s.reconcile_board().unwrap();
+    let audit=dispatch_audit(&s);
+    let run=id(&audit);
+    let page=s.board_audit_evidence(run,0,12000).unwrap();
+    assert!(page.to_string().contains("research_evidence"));
+    let mut verdict=json!({"status":"passed","reason":"scope met"});
+    assert_eq!(s.submit_board_audit(run,&verdict).unwrap_err().1,"audit_source_review_required");
+    verdict["source_review"]=json!("  ");
+    assert!(s.submit_board_audit(run,&verdict).is_err());
+    verdict["source_review"]=json!("Only discovery was requested. No factual claim rests on an unread lead.");
+    assert_eq!(s.submit_board_audit(run,&verdict).unwrap()["accepted"],true);
+}
