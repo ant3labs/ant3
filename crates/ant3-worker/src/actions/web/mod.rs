@@ -106,6 +106,7 @@ pub(super) struct Research {
     observed: HashMap<String, String>,
     recorded: std::collections::HashSet<String>,
     leads: std::collections::HashSet<String>,
+    missing: std::collections::HashSet<String>,
     stale: usize,
     passages: std::collections::HashSet<(String, u64, u64)>,
     low_yield: usize,
@@ -149,6 +150,24 @@ impl Research {
                 "Few new passages recently. Use shared findings. Stop this line if supported, otherwise identify a material gap and change source or method."
             );
         }
+    }
+    fn recover_link(&mut self, raw: &str, error: &mut Error) {
+        if !matches!(error.details["status"].as_u64(),Some(404|410)) { return; }
+        let Ok(url) = source_url(raw,None) else { return; };
+        self.missing.insert(url.to_string());
+        let words = |path: &str| path.split(|c:char| !c.is_alphanumeric())
+            .filter(|s| s.len()>=3).map(str::to_lowercase).collect::<std::collections::BTreeSet<_>>();
+        let wanted = words(url.path());
+        let mut candidates = self.leads.iter().filter_map(|raw| {
+            if raw.len()>512 {return None;}
+            let candidate = source_url(raw,None).ok()?;
+            if url.origin()!=candidate.origin() || self.missing.contains(candidate.as_str()) {return None;}
+            let overlap = words(candidate.path()).intersection(&wanted).count();
+            (overlap>0).then_some((std::cmp::Reverse(overlap),candidate.to_string()))
+        }).collect::<Vec<_>>();
+        candidates.sort();
+        error.details["untrusted_discovered_links"]=json!(candidates.iter().take(3).map(|(_,url)|url).collect::<Vec<_>>());
+        error.details["next_action"]=json!("Check discovered links for relevance or search this site for the missing claim. Avoid guessing another URL. If unresolved report the gap.");
     }
     fn assess(&mut self, page: &mut Value) {
         let mut new = 0;
@@ -237,8 +256,16 @@ impl Action {
         if self.name == "web_fetch" {
             let mut research = self.useful.lock().await;
             match &mut result {
-                Ok(page) => research.passage(page),
-                Err(e) if e.code != "cancelled" => research.record_yield(false),
+                Ok(page) => {
+                    if page["format"] == "links" && let Some(links) = page["text"].as_str() {
+                        research.leads.extend(links.lines().filter(|l|l.len()<=512 && l.starts_with("https://")).take(64).map(str::to_owned));
+                    }
+                    research.passage(page);
+                }
+                Err(e) if e.code != "cancelled" => {
+                    research.record_yield(false);
+                    if let Some(url) = args["url"].as_str() { research.recover_link(url,e); }
+                }
                 _ => {}
             }
         }

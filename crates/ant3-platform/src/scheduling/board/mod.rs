@@ -901,7 +901,14 @@ impl Store {
                     params![id,run,pages],|r|r.get(0))?;
                 if same {return Ok(());}
             }
+            let stage: Option<String> = tx.query_row(
+                "SELECT substr(json_extract(step.value,'$.content'),1,96)
+                 FROM (SELECT body FROM events WHERE subject=? AND kind='execution.plan_updated'
+                       ORDER BY seq DESC LIMIT 1) p, json_each(p.body,'$.steps') step
+                 WHERE json_extract(step.value,'$.status')='in_progress' LIMIT 1",
+                [run],|r|r.get(0)).optional()?;
             let activity=match elapsed {
+                Some(seconds) if let Some(step)=stage=>format!("进行中 · {step}（本轮生成 {seconds} 秒）"),
                 Some(seconds) if pages>0=>format!("已读取 {pages} 份材料，其中 {documents} 份 PDF。本轮生成已用 {seconds} 秒。"),
                 Some(seconds)=>format!("本轮模型生成已用 {seconds} 秒。"),
                 None if pages>0=>format!("已读取 {pages} 份不同来源的材料，其中 {documents} 份为 PDF。"),
@@ -1046,7 +1053,8 @@ impl Store {
             if page["error"].is_string() {
                 let age=now()-at;
                 let retry_after=match (page["error"].as_str(),page["details"]["status"].as_i64()){
-                    (Some("web_http_error"),Some(403|404|429))=>60_000,
+                    (Some("web_http_error"),Some(404|410))=>900_000,
+                    (Some("web_http_error"),Some(403|429))=>60_000,
                     (Some("web_timeout"|"web_request_failed"|"web_dns_error"),_)=>10_000,
                     _=>0,
                 };

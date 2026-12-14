@@ -220,7 +220,41 @@ fn replace(original: &str, mut replacements: Vec<Replacement>) -> Result<(String
     Ok((output, diff))
 }
 
+// PDF layout adds runs of whitespace. Search a folded copy but return
+// byte offsets into the original extraction, including for the next match.
+fn phrase(text: &str, needle: &str, pdf: bool) -> Option<(usize,usize)> {
+    if !pdf || !needle.contains(char::is_whitespace) || needle.trim() != needle {
+        return text.find(needle).map(|i| (i,i+needle.len()));
+    }
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let query = words(needle);
+    let mut folded = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !folded.is_empty() { folded.push(' '); }
+        folded.push_str(word);
+    }
+    let start = folded.find(&query)?;
+    let end = start + query.len();
+    let mut cursor = 0;
+    let mut original = 0;
+    for word in text.split_whitespace() {
+        let offset = word.as_ptr() as usize - text.as_ptr() as usize;
+        if (cursor..cursor+word.len()).contains(&start) {
+            original = offset + (start-cursor);
+        }
+        if end <= cursor+word.len() {
+            return Some((original, offset + (end-cursor)));
+        }
+        cursor += word.len()+1;
+    }
+    None
+}
+
 pub(crate) fn passage(text: &str, args: &Value) -> Result<Value> {
+    document_passage(text,args,false)
+}
+
+pub(crate) fn document_passage(text: &str, args: &Value, pdf: bool) -> Result<Value> {
     let number = |key: &str, default| match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -240,16 +274,19 @@ pub(crate) fn passage(text: &str, args: &Value) -> Result<Value> {
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= limit)
             .ok_or_else(invalid)?;
-        let Some(index) = text[offset..].find(query) else {
+        let Some((index, end)) = phrase(&text[offset..],query,pdf) else {
             return Ok(
                 json!({"bytes":text.len(),"found":false,"text":"","truncated":false,"next_byte":null}),
             );
         };
         let pos = offset + index;
-        start = text.ceil_char_boundary(pos.saturating_sub((limit - query.len()) / 2));
+        start = text.ceil_char_boundary(pos.saturating_sub(limit.saturating_sub(end-index) / 2));
+        if text[pos..offset+end] != *query {
+            result["whitespace_normalized"] = json!(true);
+        }
         result["found"] = json!(true);
         result["match_byte"] = json!(pos);
-        result["next_match_byte"] = json!(pos + query.len());
+        result["next_match_byte"] = json!(offset + end);
     }
     let end = text.floor_char_boundary(start + limit);
     result["text"] = json!(&text[start..end]);
@@ -260,7 +297,7 @@ pub(crate) fn passage(text: &str, args: &Value) -> Result<Value> {
     Ok(result)
 }
 
-fn page(text: &str, args: &Value) -> Result<Value> {
+fn page(text: &str, args: &Value, pdf: bool) -> Result<Value> {
     if ["find", "byte_offset", "max_bytes"]
         .iter()
         .any(|key| args.get(key).is_some())
@@ -271,7 +308,7 @@ fn page(text: &str, args: &Value) -> Result<Value> {
         {
             return Err(invalid());
         }
-        let mut result = passage(text, args)?;
+        let mut result = document_passage(text, args, pdf)?;
         result["path"] = args["path"].clone();
         result["exit_code"] = json!(0);
         let body = result["text"].take();
@@ -376,7 +413,7 @@ pub(crate) fn run(
                     &cancel,
                 )?,
             };
-            let mut content = page(&extracted.text, &args)?;
+            let mut content = page(&extracted.text, &args, bytes.starts_with(b"%PDF-"))?;
             content["digest"] = json!(version);
             if let Some(entry) = args.get("entry") {
                 content["entry"] = entry.clone();
@@ -397,7 +434,7 @@ pub(crate) fn run(
         let content = match read() {
             Ok(text) => {
                 let version = check(&text)?;
-                let mut content = page(&text, &args)?;
+                let mut content = page(&text, &args, false)?;
                 content["digest"] = json!(version);
                 content
             }

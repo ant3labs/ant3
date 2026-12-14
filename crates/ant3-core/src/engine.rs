@@ -921,6 +921,15 @@ impl Ant {
                 if repeated_failure {
                     return Err(Error::new("tool_limit").explain("连续三次相同调用均存在参数或工具契约错误，或重复加载已加载技能，本轮已停止；已成功操作保留，其余目标尚未完成。", Value::Null));
                 }
+                if single_call && !self.user_input
+                    && let Some(required) = &task.required_tool
+                    && let Some(receipt) = report.observations.get(batch_start)
+                    && &receipt.call.name == required && receipt.output.changed
+                    && let Some(text) = self.registry.tools.get(required).and_then(|t| t.completion(receipt))
+                {
+                    report.output = Some(text);
+                    return Ok(());
+                }
                 cycles = repetitions.record(&report.observations[batch_start..]);
             }
             Err(Error::new("round_limit"))

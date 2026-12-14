@@ -41,6 +41,25 @@ fn note(key: &str, body: &str, rev: i64, support: Vec<&str>) -> NoteInput {
 }
 
 #[test]
+fn merge_sections_uses_active_revisions_in_one_workshop() {
+    let (s,t) = fixture();
+    let a = work(&s,&t);
+    let b = peer(&s,&t);
+    let parts = serde_json::json!(["# Draft",{"key":"part","revision":1},"End"]);
+    assert!(s.compose_sections(id(&a),&parts).is_err());
+    s.write_board_note(id(&b), &note("part","First",0,vec![]),"p1").unwrap();
+    assert_eq!(s.compose_sections(id(&a),&parts).unwrap(),"# Draft\n\nFirst\n\nEnd");
+    s.write_board_note(id(&b), &note("part","Second",1,vec![]),"p2").unwrap();
+    assert_eq!(s.compose_sections(id(&a),&parts).unwrap_err().1,"section_revision_changed");
+    let new = serde_json::json!({"key":"part","revision":2});
+    assert!(s.compose_sections(id(&a), &serde_json::json!([new,new])).is_err());
+    let other = s.publish_board_task(&PublishInput {title:"other".into(),instructions:"independent".into(),
+        acceptance:"ready".into(),verification:None,energy_budget:None},"other").unwrap();
+    let outsider = work(&s,&other);
+    assert!(s.compose_sections(id(&outsider),&serde_json::json!([new])).is_err());
+}
+
+#[test]
 fn cas_create_and_update_keep_superseded_history() {
     let (s, t) = fixture();
     let r = work(&s, &t);

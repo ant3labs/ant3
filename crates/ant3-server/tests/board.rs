@@ -33,6 +33,17 @@ fn generation_updates_preserve_findings_without_stacking_timers() {
 }
 
 #[test]
+fn generation_reports_latest_active_step() {
+    let (s,t)=fixture();
+    let r=provision(&s,&t);
+    s.claim_board_task(id(&r),id(&t)).unwrap();
+    s.record("execution.plan_updated",id(&r),json!({"steps":[
+        {"content":"research","status":"completed"},{"content":"merge","status":"in_progress"}]})).unwrap();
+    s.generation_progress(id(&r),15).unwrap();
+    assert!(s.board_task(id(&t)).unwrap()["progress"]["message"].as_str().unwrap().contains("merge"));
+}
+
+#[test]
 fn progress_requires_an_active_claim_and_retries_cannot_overwrite_newer_progress() {
     let (s, t) = fixture();
     let r = provision(&s, &t);
@@ -403,6 +414,15 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
             assert_eq!(receipt["untrusted_peer_results"][0]["excerpt"], "Evidence");
             assert_eq!(s.public_page(id(&work), url).unwrap().1.text, "verified");
             assert!(s.public_page(id(&work), url).unwrap().2);
+            let missing="https://example.org/missing";
+            s.transaction(|tx| {
+                tx.execute("UPDATE board_tasks SET created_at=created_at-180000 WHERE id=?",[id(&t)])?;
+                let body=json!({"data":{"call":{"name":"web_fetch","arguments":{"url":missing}},
+                    "output":{"content":{"error":"web_http_error","details":{"status":404}}}}});
+                tx.execute("INSERT INTO events(subject,kind,at,body) SELECT subject,kind,at-98000,? FROM events WHERE kind='execution.tool_completed' ORDER BY seq LIMIT 1",[body.to_string()])?;
+                Ok(())
+            }).unwrap();
+            assert_eq!(s.peer_web_receipt(id(&work),missing).unwrap().unwrap()["details"]["status"],404);
             assert_eq!(
                 s.peer_web_receipt(id(&work), url).unwrap().unwrap()["text"],
                 "verified"

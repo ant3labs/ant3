@@ -663,6 +663,21 @@ pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
         })
         .collect()
 }
+#[test]
+fn only_an_accepted_verdict_completes_the_audit() {
+    let tool = AuditTool { store:Store::memory().unwrap(),run:"test".into(),write:true };
+    let mut receipt = ant3::Observation {
+        call:ant3::Call {id:"verdict".into(),name:tool.spec().name,
+            arguments:json!({"status":"failed","reason":"missing artifact"})},
+        output:ToolOutput {changed:true,content:json!({"accepted":false})},
+    };
+    assert!(tool.completion(&receipt).is_none());
+    receipt.output.content["accepted"]=json!(true);
+    assert_eq!(tool.completion(&receipt).unwrap(),"failed · missing artifact");
+    receipt.output.changed=false;
+    assert!(tool.completion(&receipt).is_none());
+}
+
 struct AuditTool {
     store: Store,
     run: String,
@@ -670,6 +685,13 @@ struct AuditTool {
 }
 #[async_trait::async_trait]
 impl Tool for AuditTool {
+    fn completion(&self, receipt: &ant3::Observation) -> Option<String> {
+        if !self.write || !receipt.output.changed || receipt.output.content["accepted"] != true {
+            return None;
+        }
+        let verdict = &receipt.call.arguments;
+        Some(format!("{} · {}", verdict["status"].as_str()?, verdict["reason"].as_str()?))
+    }
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: if self.write { "platform.board.audit.report" } else { "platform.board.audit.evidence" }.into(),

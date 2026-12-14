@@ -246,6 +246,9 @@ impl ToolProgress {
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
+    /// Optional final text for an accepted required action. Only consulted
+    /// after a single changed receipt and its checkpoint have succeeded.
+    fn completion(&self, _receipt: &Observation) -> Option<String> { None }
     /// Opt in only when independent calls can overlap safely, including calls
     /// to this same tool. Shared caches, budgets and other internal state must
     /// synchronize themselves. Mutating tools remain execution barriers.

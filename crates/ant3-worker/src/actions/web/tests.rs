@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn pdf_phrase_preserves_original_offsets_across_layout_whitespace() {
+    let mut source = page(source_url("https://example.org/p.pdf",None).unwrap(),
+        "前言 limited  \n\u{a0}shipments 尾 limited\tshipments");
+    let query = json!({"find":"limited shipments"});
+    assert_eq!(source.page(&query).unwrap()["found"],false);
+    source.pdf = Some(Arc::from(&b"%PDF-"[..]));
+    let first = source.page(&query).unwrap();
+    assert_eq!(first["found"],true);
+    let start = first["match_byte"].as_u64().unwrap() as usize;
+    let end = first["next_match_byte"].as_u64().unwrap() as usize;
+    assert_eq!(&source.text[start..end],"limited  \n\u{a0}shipments");
+    let second = source.page(&json!({"find":"limited shipments","byte_offset":end})).unwrap();
+    assert_eq!(second["match_byte"],source.text.rfind("limited").unwrap());
+    assert_eq!(second["next_match_byte"],source.text.len());
+    assert_eq!(source.page(&json!({"find":"limited shipments","byte_offset":source.text.len()})).unwrap()["found"],false);
+}
+
+#[test]
 fn legacy_web_text_needs_an_explicit_encoding() {
     let (raw, _, _) = encoding_rs::GBK.encode("内容核验");
     assert!(decode_page(raw.to_vec(), "text/plain", false).is_err());
@@ -347,6 +365,17 @@ fn commercial_adapter_keeps_credentials_and_raw_fields_out_of_results() {
     assert_eq!(result["results"].as_array().unwrap().len(), 1);
     assert_eq!(result["results"][0]["snippet"], "Example text");
     assert!(!result.to_string().contains("hidden"));
+}
+
+#[test]
+fn missing_pages_suggest_only_relevant_discovered_same_origin_links() {
+    let mut research = Research::default();
+    research.assess(&mut json!({"results":[{"url":"https://example.org/archive/results-2025"},
+        {"url":"https://example.org/results"},{"url":"https://other.org/results"},
+        {"url":"https://example.org/jobs"}]}));
+    let mut error=Error::new("web_http_error").explain("missing",json!({"status":404}));
+    research.recover_link("https://example.org/results",&mut error);
+    assert_eq!(error.details["untrusted_discovered_links"],json!(["https://example.org/archive/results-2025"]));
 }
 
 #[test]
