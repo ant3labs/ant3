@@ -885,7 +885,7 @@ impl Store {
                    ORDER BY seq DESC LIMIT 1),(SELECT count(*) FROM workspace_artifacts WHERE run_id=?2)
                  FROM board_tasks WHERE id=?1 AND run_id=?2 AND state='running'
                  AND coalesce(progress_updated_at,0)<=?3",
-                params![id,run,at-30_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+                params![id,run,at-if elapsed.is_some() {10_000} else {30_000}], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let Some((previous, published)) = row else {return Ok(())};
             let (pages,documents):(usize,usize)=tx.query_row(
                 "SELECT count(DISTINCT json_extract(body,'$.data.output.content.digest')),
@@ -902,6 +902,7 @@ impl Store {
                 if same {return Ok(());}
             }
             let activity=match elapsed {
+                Some(seconds) if pages>0=>format!("已读取 {pages} 份材料，其中 {documents} 份 PDF。本轮生成已用 {seconds} 秒。"),
                 Some(seconds)=>format!("本轮模型生成已用 {seconds} 秒。"),
                 None if pages>0=>format!("已读取 {pages} 份不同来源的材料，其中 {documents} 份为 PDF。"),
                 None=>format!("本次执行已收到 {} 条工具回执。",calls.unwrap_or_default()),

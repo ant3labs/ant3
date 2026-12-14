@@ -80,6 +80,44 @@ fn source_url(source: &str, query: Option<&str>) -> Result<reqwest::Url> {
     Ok(url)
 }
 
+// A new origin must go through a fresh web_fetch and its own permission and
+// DNS checks. Never include a redirect query (which may carry credentials).
+fn redirect_hint(current: &reqwest::Url, target: &str) -> Option<String> {
+    let next = current.join(target).ok()?;
+    let mut next = source_url(next.as_str(), None).ok()?;
+    web::site(next.as_str())?;
+    if next.origin() == current.origin() { return None; }
+    next.set_query(None);
+    Some(next.into())
+}
+
+fn decode_page(mut bytes: Vec<u8>, media: &str, truncated: bool) -> Result<String> {
+    if truncated {
+        let end = complete_utf8_len(&bytes);
+        if std::str::from_utf8(&bytes[..end]).is_ok() { bytes.truncate(end); }
+    }
+    if std::str::from_utf8(&bytes).is_ok() {
+        return String::from_utf8(bytes).map_err(|_| Error::new("web_utf8_required"));
+    }
+    // Trust only an explicit label. Do not guess a legacy encoding for binary data.
+    let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    let label = |s: &str| {
+        let (_, rest) = s.split_once("charset")?;
+        let value = rest.trim_start().strip_prefix('=')?.trim_start()
+            .trim_start_matches(['"', '\'']);
+        let name = value.split(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '-'|'_'|'.')).next()?;
+        encoding_rs::Encoding::for_label(name.as_bytes())
+    };
+    let encoding = label(media).or_else(|| {
+        if !media.starts_with("text/html") { return None; }
+        prefix.split("<meta").skip(1).filter_map(|tag| tag.split_once('>'))
+            .find_map(|(attributes,_)| label(attributes))
+    }).ok_or_else(|| Error::new("web_utf8_required"))?;
+    let (text, malformed) = encoding.decode_without_bom_handling(&bytes);
+    if malformed && !truncated { return Err(Error::new("web_utf8_required")); }
+    Ok(text.into_owned())
+}
+
 #[cfg(test)]
 async fn fetch_text(url: reqwest::Url) -> Result<WebSource> {
     fetch_document(url,None).await
@@ -127,6 +165,13 @@ async fn fetch_document(url: reqwest::Url,api_query: Option<&str>) -> Result<Web
             response=client.get(next).send().await.map_err(request_error)?;
         }
     }
+    if api_query.is_none() && matches!(response.status().as_u16(),301|302|303|307|308)
+        && let Some(hint) = response.headers().get("location").and_then(|v|v.to_str().ok())
+            .and_then(|target|redirect_hint(response.url(),target)) {
+        return Err(Error::new("web_redirect_requires_review").explain(
+            "Cross-origin redirect. Check the untrusted destination and use a separate authorized fetch if relevant. Query omitted.",
+            json!({"status":response.status().as_u16(),"destination":hint,"untrusted_content":true})));
+    }
     if !response.status().is_success() {
         return Err(Error::new("web_http_error").explain(
             "Check the requested resource.",
@@ -171,10 +216,7 @@ async fn fetch_document(url: reqwest::Url,api_query: Option<&str>) -> Result<Web
         });
     }
     if pdf && !media.starts_with("text/") {return Err(Error::new("web_text_required"));}
-    if truncated {
-        bytes.truncate(complete_utf8_len(&bytes));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| Error::new("web_utf8_required"))?;
+    let text = decode_page(bytes, &media, truncated)?;
     Ok(WebSource {
         pdf:None, resolved_url:(response.url()!=&url).then(||response.url().to_string()),
         markdown:Default::default(),

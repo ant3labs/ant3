@@ -484,7 +484,7 @@ impl Ant {
                             session.requests.push(session::RequestRecord {
                                 compact_tool_history_v1:false,
                                 compact_web_history_v1:false,
-                                compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,
+                                compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
@@ -537,7 +537,7 @@ impl Ant {
                 session.requests.push(session::RequestRecord {
                     compact_tool_history_v1:self.compact_tool_history && !self.compact_context,
                     compact_web_history_v1:false,
-                    compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:self.compact_tool_history && !self.compact_context,
+                    compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,
                     purpose:None,
                     run_id:ctx.run_id.clone(), model:model_id.clone(), system,tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,

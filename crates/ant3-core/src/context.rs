@@ -143,6 +143,60 @@ pub(crate) fn stable_web_history(input: &mut ModelInput) {
     }
 }
 
+// Derive limits from preceding receipts only. Appending a turn must never
+// change the projected bytes of a previous turn. Keep raw observations for
+// audit and preserve all original links, explicit passages and document digests.
+pub(crate) fn lean_web_history(input: &mut ModelInput) {
+    stable_web_history(input);
+    let mut searches = 0;
+    for turn in &mut input.turns {
+        let Turn::Tools(items) = turn else { continue };
+        for item in items {
+            if item.call.name != "web_search" { continue; }
+            let content = &mut item.output.content;
+            if content["evidence"] != "search_leads_only" || !content["results"].is_array() { continue; }
+            let fields = content.as_object_mut().unwrap();
+            // The query is already in the call. The search page itself is
+            // not citable evidence, only its candidate URLs are useful here.
+            for key in ["source", "digest", "content_type"] { fields.remove(key); }
+            let limit = if searches < 6 { 240 } else { 144 };
+            searches += 1;
+            for row in fields.get_mut("results").unwrap().as_array_mut().unwrap() {
+                if let Some(obj) = row.as_object_mut() {
+                    if obj.get("url").is_some_and(|v|v.is_string()) { obj.remove("domain"); }
+                    if obj.get("snippet").is_some_and(|v|v.is_null()) { obj.remove("snippet"); }
+                    if let Some(text) = obj.get("snippet").and_then(|v|v.as_str()).filter(|t|t.len()>limit) {
+                        obj.insert("snippet".into(),json!(format!("{}…",&text[..text.floor_char_boundary(limit)])));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn search_leads_shrink_without_rewriting_cached_turns() {
+    use crate::{Call, Observation, ToolOutput};
+    let turn = Turn::Tools(vec![Observation {
+        call: Call { name:"web_search".into(), id:"q".into(),arguments:json!({}) },
+        output: ToolOutput {changed:false, content:json!({"source":"query","digest":"search",
+            "evidence":"search_leads_only","untrusted_content":true,
+            "results":[{"url":"https://example.org","snippet":"资料".repeat(80)}]})},
+    }]);
+    let mut short = ModelInput { text:String::new(),system:String::new(),tools:vec![],turns:vec![turn.clone();5] };
+    let mut long = short.clone();
+    long.turns.extend(vec![turn;10]);
+    lean_web_history(&mut short);
+    lean_web_history(&mut long);
+    assert_eq!(json!(short.turns),json!(long.turns[..5]));
+    let Turn::Tools(items) = &long.turns[14] else {panic!()};
+    let page = &items[0].output.content;
+    assert!(page.get("source").is_none());
+    assert_eq!(page["untrusted_content"],true);
+    assert_eq!(page["results"][0]["url"],"https://example.org");
+    assert_eq!(page["results"][0]["snippet"].as_str().unwrap().len(),147);
+}
+
 fn project_web(input:&mut ModelInput, lean:bool) {
     let width=if lean {768} else {1536};
     let mut batches = Vec::new();

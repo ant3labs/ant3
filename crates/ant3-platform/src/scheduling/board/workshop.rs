@@ -129,6 +129,29 @@ pub(crate) fn signal(
     )
 }
 
+// A model may have decided to publish before its latest peer event arrived.
+// Recheck only reopened obligations after this owner's explicit convergence.
+// Ordinary provisional artifacts and peer uploads remain available throughout.
+pub(crate) fn check_publication(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    let root: Option<String> = tx.query_row(
+        "SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id=root_id",
+        [run], |r| r.get(0)).optional()?;
+    let Some(root) = root else { return Ok(()) };
+    let start = cycle(tx, &root)?;
+    let stale: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM events e JOIN board_coverage c ON c.root_id=e.subject
+            AND c.cycle=?2 AND c.gap_key=json_extract(e.body,'$.data.key')
+            WHERE e.subject=?1 AND e.kind='board.workshop' AND c.status='open'
+            AND json_extract(e.body,'$.change')='reopened'
+            AND e.seq > (SELECT max(seq) FROM events WHERE subject=?1 AND seq>?2
+              AND kind='board.workshop' AND json_extract(body,'$.change')='converging'
+              AND json_extract(body,'$.source_run_id')=?3))",
+        params![root, start, run], |r| r.get(0))?;
+    if stale { return Err(fault(409, "peer_evidence_requires_review")); }
+    Ok(())
+}
+
 fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT coalesce((SELECT json_extract(body,'$.change')='converging' FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
@@ -438,9 +461,18 @@ impl Store {
             return Ok(None);
         }
         changes.reverse();
-        Ok(Some(
-            json!({"workshop_cursor":cursor,"untrusted_peer_changes":changes,"read_board_for_more":truncated}),
-        ))
+        let mut delta = json!({"workshop_cursor":cursor,"untrusted_peer_changes":changes,"read_board_for_more":truncated});
+        // Events can arrive out of order relative to tool batches. Offer only
+        // currently open, unclaimed checks, never a stale historical invitation.
+        if changes.iter().any(|e| matches!(e["change"].as_str(), Some("offered"|"released"|"note"|"conflict"|"reopened"))) {
+            let available: Vec<_> = assists::list(tx,&root,start)?.into_iter()
+                .filter(|a| a["taken_by"].is_null()).take(3).collect();
+            if !available.is_empty() { delta["untrusted_open_checks"] = json!(available); }
+            if changes.iter().any(|e| e["change"]=="reopened") {
+                delta["review_before_publish"] = true.into();
+            }
+        }
+        Ok(Some(delta))
     }
 }
 

@@ -4,6 +4,13 @@ use ant3_platform::presets::Configuration;
 
 pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 
+#[test]
+fn built_in_instructions_keep_the_tool_prefix_stable() {
+    let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+    assert_eq!(manifest["initial_tools"], json!([]));
+    assert!(manifest["tools"].as_array().unwrap().iter().any(|t| t == "platform.workspace.read_artifact"));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Start {
     Full,
@@ -66,6 +73,8 @@ pub(super) fn register(
         }
         registry.skill(skill)?;
     }
+    // The built-in skills are instructions only. Expose authorized note tools
+    // up front on full runs; keep less common artifact reads behind tool_load.
     if !audit {
         let initial: Vec<_> = registry
             .tool_names()
@@ -85,7 +94,6 @@ pub(super) fn register(
                         | "platform.workspace.read_artifact"
                         | "platform.board.trace"
                         | "platform.board.traces"
-                        | "platform.board.notes"
                 )
             })
             .collect();

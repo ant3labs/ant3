@@ -9,6 +9,8 @@
 | 误报 | 失败来自过期断言、测试数据、环境或脚本，目标行为已核实符合预期。 |
 | 待验证 | 已观察到异常，仍缺少确认原因或判定效果的证据。 |
 
+2026-12-14 有效拦截。[工作坊回归测试](../crates/ant3-server/tests/board.rs)在收敛后加入同伴更正，原先的发布请求仍写入旧版本，新增断言先失败。加入[事务内复核](../crates/ant3-platform/src/scheduling/board/workshop.rs)后，待复核时拒绝发布，解决缺口后同一请求可发布且重复调用返回同一文件。修正错误提示缺少宏引用的编译问题后，单项和整组均通过。[上下文测试](../crates/ant3-core/src/context.rs)覆盖增加搜索轮次时历史前缀稳定，[网页测试](../crates/ant3-worker/src/actions/web/tests.rs)覆盖字符编码、跨站跳转提示和低收益恢复。线上缓存命中与协作频率仍需实测。
+
 2026-12-14 漏检后补测。实际任务在事件写入失败后重新执行，原有记录丢失了底层错误码。[执行器回归](../crates/ant3-worker/src/runner.rs)覆盖 SQLite 忙、过期快照及租约失效，保留底层诊断。原始故障的具体原因仍未证实。[工作坊回归](../crates/ant3-server/tests/board.rs)验证重试接收原任务公开摘录、排除私有命令输出及追问隔离。[网页回归](../crates/ant3-worker/src/actions/web/tests.rs)验证同任务换执行者后无需联网即可复用 PDF 快照。只读抽查八份既有 PDF，七份有文本，一份演示稿无法提取正文。回归共通过 256 项，跳过 5 项。
 
 2026-12-14 有效拦截。[原始来源分页测试](../crates/ant3-worker/src/actions.rs)发现通用读取器允许不完整的 UTF-8 偏移，原有拒绝断言失败。将偏移纠正限定在 HTML 提取后的正文，保留原文件严格校验。[重定向与中文定位测试](../crates/ant3-worker/src/actions/web/tests.rs)和原用例复验通过。

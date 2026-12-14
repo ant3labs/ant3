@@ -1,4 +1,25 @@
 use super::*;
+
+#[test]
+fn legacy_web_text_needs_an_explicit_encoding() {
+    let (raw, _, _) = encoding_rs::GBK.encode("内容核验");
+    assert!(decode_page(raw.to_vec(), "text/plain", false).is_err());
+    assert_eq!(decode_page(raw.to_vec(), "text/html; charset=gb2312", false).unwrap(), "内容核验");
+    let mut html = b"<META charset='GBK'>".to_vec();
+    html.extend_from_slice(&raw);
+    assert!(decode_page(html, "text/html", false).unwrap().ends_with("内容核验"));
+    assert_eq!(decode_page(vec![65,0xe4,0xb8], "text/plain", true).unwrap(), "A");
+}
+
+#[test]
+fn redirect_hints_do_not_forward_queries_or_authorize_new_hosts() {
+    let url = source_url("https://example.org/a",None).unwrap();
+    assert_eq!(redirect_hint(&url,"//www.example.org/b?token=secret#private").as_deref(),Some("https://www.example.org/b"));
+    for target in ["/b","http://example.org","https://127.0.0.1","https://host.local/","https://a:b@other.org"] {
+        assert!(redirect_hint(&url,target).is_none());
+    }
+}
+
 #[test]
 fn ranking_survives_reopen_without_reseeding_observations() {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -326,6 +347,23 @@ fn commercial_adapter_keeps_credentials_and_raw_fields_out_of_results() {
     assert_eq!(result["results"].as_array().unwrap().len(), 1);
     assert_eq!(result["results"][0]["snippet"], "Example text");
     assert!(!result.to_string().contains("hidden"));
+}
+
+#[test]
+fn research_pressure_narrows_new_reads_and_recovers_after_useful_results() {
+    let mut research = Research::default();
+    let find = json!({"find":"目标"});
+    assert_eq!(research.default_limit(&find),3072);
+    research.passage(&mut json!({"digest":"d","start_byte":0,"end_byte":65536,"text":"x".repeat(65536)}));
+    assert_eq!(research.default_limit(&find),1536);
+    assert_eq!(research.default_limit(&json!({"byte_offset":120})),6144);
+    for _ in 0..6 { research.record_yield(false); }
+    research.record_yield(true);
+    let mut leads = json!({"results":[{"url":"https://a.org"}]});
+    research.assess(&mut leads);
+    assert!(leads["guidance"].is_string());
+    for _ in 0..3 { research.record_yield(true); }
+    assert!(!research.diminishing());
 }
 
 #[test]

@@ -29,6 +29,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
         }
     }
     let mut evidence = Vec::new();
+    let mut seen_passages = std::collections::HashSet::new();
     let mut remaining = budget;
     for obs in observations.iter().rev() {
         let name = obs["call"]["name"].as_str().unwrap_or_default();
@@ -39,6 +40,16 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                 item["receipt"] = content.clone();
             }
             "web_fetch" if content["digest"].is_string() => {
+                // Preserve distinct passages from the same source. Repeated
+                // reads and failed literal searches add no supporting text.
+                if excerpts {
+                    if content["found"] == false { continue; }
+                    if let (Some(source), Some(digest), Some(text)) =
+                        (content["source"].as_str(), content["digest"].as_str(), content["text"].as_str())
+                        && (text.is_empty() || !seen_passages.insert((source,digest,text))) {
+                        continue;
+                    }
+                }
                 item["source"] = content["source"].clone();
                 item["digest"] = content["digest"].clone();
                 if excerpts && let Some(text) = content["text"].as_str() {
@@ -88,6 +99,18 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
     evidence.reverse();
     result["evidence_samples"] = json!(evidence);
     result
+}
+
+#[test]
+fn audit_samples_keep_distinct_passages_and_skip_empty_searches() {
+    let observations:Vec<_> = ["one","one","two",""].into_iter().map(|text|
+        json!({"call":{"name":"web_fetch"},"output":{"content":{
+            "digest":"d","source":"url","text":text,"found":!text.is_empty()}}})).collect();
+    let audit = for_audit(&json!({"observations":observations}));
+    let samples = audit["evidence_samples"].as_array().unwrap();
+    assert_eq!(samples.len(),2);
+    assert_eq!(samples[0]["excerpt"], "one");
+    assert_eq!(samples[1]["excerpt"], "two");
 }
 
 #[test]

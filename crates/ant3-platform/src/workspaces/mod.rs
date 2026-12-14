@@ -181,6 +181,7 @@ impl Store {
         let checksum = digest(bytes);
         self.transaction(|tx|{
             let instance=scope(tx,run)?;if let Some(old)=prior(tx,run,key,&fingerprint)?{return Ok(old);}
+            crate::board::workshop::check_publication(tx, run)?;
             let id=new_id();tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,checksum,bytes.len(),now()])?;
             let value=artifact_in(tx,&id,false)?;receipt(tx,run,key,&fingerprint,&value)?;event(tx,"workspace.artifact_published",&id,json!({"run_id":run,"instance_id":instance,"kind":kind,"name":input.name}))?;
             if let Some(root)=tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL",

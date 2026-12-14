@@ -2480,10 +2480,14 @@ fn peers_exchange_small_checks_and_reopen_late_evidence() {
         title: "extra".into(),
     };
     s.swarm_action(id(&a), &offer, "offer").unwrap();
+    let offered = s.peer_changes(id(&b), 0).unwrap().unwrap();
+    assert_eq!(offered["untrusted_open_checks"][0]["key"], "extra");
     let take = SwarmAction::Take {
         gap_key: "extra".into(),
     };
     s.swarm_action(id(&b), &take, "take").unwrap();
+    let taken = s.peer_changes(id(&owner), 0).unwrap().unwrap();
+    assert!(taken.get("untrusted_open_checks").is_none());
     assert!(s.swarm_action(id(&a), &take, "duplicate").is_err());
     assert!(
         s.swarm_action(id(&owner), &opportunity("extra"), "competing")
@@ -2532,6 +2536,11 @@ fn peers_exchange_small_checks_and_reopen_late_evidence() {
         s.swarm_action(id(&owner), &close, "check").unwrap()["converged"],
         false
     );
+    let publish = |key| s.publish_workspace_artifact(id(&owner),
+        &ant3_platform::workspaces::PublishInput {
+            name: "report".into(), path: None, value: Some(json!({"ready":true})),
+        }, key, |_,_| unreachable!());
+    assert_eq!(publish("final-version").unwrap_err().1, "peer_evidence_requires_review");
     let challenge = SwarmAction::Challenge {
         gap_key: "extra".into(),
         reason: "contradicted by the revised source".into(),
@@ -2542,6 +2551,8 @@ fn peers_exchange_small_checks_and_reopen_late_evidence() {
     );
     s.swarm_action(id(&owner), &support(&["primary", "extra"]), "resolve")
         .unwrap();
+    let published = publish("final-version").unwrap();
+    assert_eq!(publish("final-version").unwrap()["id"],published["id"]);
     assert_eq!(
         s.swarm_action(id(&owner), &close, "finish").unwrap()["converged"],
         true

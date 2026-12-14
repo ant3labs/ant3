@@ -155,7 +155,12 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
             store.read_workspace_artifact(run, &i.artifact_id).and_then(|file| artifact_page(file, &i))
         }
     }
-    .map_err(|e| Error::new(e.1))
+    .map_err(|e| match e.1.as_str() {
+        "peer_evidence_requires_review" => Error::new(e.1).explain(
+            "Publication deferred. Check the reopened evidence, assess only affected areas and retry the verified file with the same key.",
+            serde_json::json!({"published":false})),
+        _ => Error::new(e.1),
+    })
 }
 
 fn artifact_page(mut file: Value, i: &Artifact) -> ant3_platform::domain::PResult<Value> {

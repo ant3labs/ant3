@@ -109,9 +109,25 @@ pub(super) struct Research {
     stale: usize,
     passages: std::collections::HashSet<(String, u64, u64)>,
     low_yield: usize,
+    read_bytes: usize,
+    recent: std::collections::VecDeque<bool>,
 }
 
 impl Research {
+    fn default_limit(&self, args: &Value) -> usize {
+        let scale = if self.read_bytes >= 64*1024 { 2 } else { 1 };
+        if let Some(needle) = args["find"].as_str() {
+            return (3072/scale).max(needle.len().min(3072));
+        }
+        if args.get("byte_offset").is_some() { 6144 } else { 6144/scale }
+    }
+    fn record_yield(&mut self, useful: bool) {
+        if self.recent.len() == 8 { self.recent.pop_front(); }
+        self.recent.push_back(useful);
+    }
+    fn diminishing(&self) -> bool {
+        self.recent.len() == 8 && self.recent.iter().filter(|v| **v).count() <= 2
+    }
     fn passage(&mut self, page: &mut Value) {
         let Some(digest) = page["digest"].as_str() else {
             return;
@@ -125,10 +141,12 @@ impl Research {
             && page["needs_render"] != true
             && range.2 > range.1
             && self.passages.insert(range);
+        self.read_bytes = self.read_bytes.saturating_add(page["text"].as_str().map_or(0,str::len));
+        self.record_yield(useful);
         self.low_yield = if useful { 0 } else { self.low_yield + 1 };
-        if self.low_yield >= 2 {
+        if self.low_yield >= 2 || self.diminishing() {
             page["guidance"] = json!(
-                "No new passage in consecutive reads. Use shared findings. Stop this line if supported, otherwise identify a material gap and change source or method."
+                "Few new passages recently. Use shared findings. Stop this line if supported, otherwise identify a material gap and change source or method."
             );
         }
     }
@@ -150,7 +168,7 @@ impl Research {
         } else {
             self.stale = 0;
         }
-        if self.stale >= 2 {
+        if self.stale >= 2 || self.diminishing() {
             page["guidance"] = json!(
                 "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change source or query. Disclose unresolved gaps."
             );
@@ -210,20 +228,21 @@ impl Action {
         let mut bounded;
         let args = if self.name == "web_fetch" && args.get("max_bytes").is_none() {
             bounded = args.clone();
-            bounded["max_bytes"] = json!(if args.get("find").is_some() {
-                3072
-            } else {
-                6144
-            });
+            bounded["max_bytes"] = json!(self.useful.lock().await.default_limit(args));
             &bounded
         } else {
             args
         };
-        let mut page = self.request_with(args, cancel, fetch_document).await?;
+        let mut result = self.request_with(args, cancel, fetch_document).await;
         if self.name == "web_fetch" {
-            self.useful.lock().await.passage(&mut page);
+            let mut research = self.useful.lock().await;
+            match &mut result {
+                Ok(page) => research.passage(page),
+                Err(e) if e.code != "cancelled" => research.record_yield(false),
+                _ => {}
+            }
         }
-        Ok(page)
+        result
     }
     async fn request_with(
         &self,
