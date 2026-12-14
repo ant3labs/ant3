@@ -150,3 +150,13 @@ CREATE TABLE IF NOT EXISTS colony_environment_entries (
     modified_at INTEGER,
     PRIMARY KEY (folder_id, path)
 ) WITHOUT ROWID;
+
+-- Workshop knowledge. Only the live revision participates in retrieval.
+CREATE TABLE IF NOT EXISTS colony_knowledge(
+ rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, body TEXT
+);
+CREATE INDEX IF NOT EXISTS knowledge_recent ON colony_knowledge(updated_at DESC);
+CREATE TABLE IF NOT EXISTS colony_knowledge_history(
+ id TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(id,revision)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS colony_recall USING fts5(topic,aspect,content,tokenize='unicode61');

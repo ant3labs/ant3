@@ -634,3 +634,31 @@ fn substantial_research_requires_a_source_review_even_without_a_plan() {
     verdict["source_review"]=json!("Only discovery was requested. No factual claim rests on an unread lead.");
     assert_eq!(s.submit_board_audit(run,&verdict).unwrap()["accepted"],true);
 }
+
+#[test]
+fn shared_memory_requires_settled_pass_and_original_receipt() {
+    let (s, t) = fixture(Some(policy()));
+    let r = work(&s, &t);
+    s.claim_board_task(id(&r), id(&t)).unwrap();
+    s.finish(
+        id(&r), r["instance_id"].as_str().unwrap(), "completed",
+        json!({"output":"Orchid runtime release", "observations":[{
+            "call":{"name":"web_fetch","arguments":{"url":"https://example.org/v1"}},
+            "output":{"content":{"digest":"sha256:example","source":"https://example.org/v1","text":"Orchid runtime v1 shipped."}}
+        }]}),
+    ).unwrap();
+    s.reconcile_board().unwrap();
+    let reviewer = dispatch_audit(&s);
+    read_all(&s, id(&reviewer));
+    let verdict = json!({"status":"passed","reason":"checked","memories":[
+        {"topic":"Orchid","aspect":"release","text":"v1 shipped","state":"known","quote":"Orchid runtime v1 shipped."},
+        {"topic":"Orchid","aspect":"roadmap","text":"date unknown","state":"open"}
+    ]});
+    s.submit_board_audit(id(&reviewer), &verdict).unwrap();
+    assert!(s.knowledge("", 0).unwrap().is_empty());
+    finish(&s, &reviewer, "done");
+    let recalled = s.recall_knowledge("How is Orchid doing?").unwrap();
+    assert_eq!(recalled.len(), 2);
+    assert!(recalled.iter().any(|v| v["state"]=="known" && v["source"]=="https://example.org/v1"));
+    assert!(recalled.iter().any(|v| v["state"]=="open"));
+}

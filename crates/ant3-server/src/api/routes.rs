@@ -79,6 +79,8 @@ pub fn router(app: App) -> Router {
             post(super::colony_environment::rescan),
         )
         .route("/api/v1/colony/environment/search", get(super::colony_environment::search))
+        .route("/api/v1/colony/environment/knowledge", get(super::colony_environment::knowledge))
+        .route("/api/v1/colony/environment/knowledge/{id}", axum::routing::put(super::colony_environment::change_knowledge))
         .route("/api/v1/colony/environment/memory",
             get(super::colony_environment::memory).put(super::colony_environment::save_memory))
         .route("/api/v1/colony/environment/memory/documents",

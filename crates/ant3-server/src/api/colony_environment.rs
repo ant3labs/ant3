@@ -129,3 +129,26 @@ pub(super) async fn search(
         .map_err(|_| fault(500, "colony_search_unavailable"))??;
     Ok(Json(result))
 }
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct KnowledgeQuery {
+    q: String,
+    offset: usize,
+}
+
+pub(super) async fn knowledge(
+    State(app): State<App>,
+    Query(input): Query<KnowledgeQuery>,
+) -> PResult<Json<Vec<ant3_platform::colony_knowledge::Item>>> {
+    Ok(Json(app.store.knowledge(&input.q, input.offset)?))
+}
+
+pub(super) async fn change_knowledge(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<ant3_platform::colony_knowledge::Change>,
+) -> PResult<Json<bool>> {
+    app.store.change_knowledge(&id, input)?;
+    Ok(Json(true))
+}

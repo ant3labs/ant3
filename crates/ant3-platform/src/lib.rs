@@ -1,6 +1,7 @@
 //! Local control-plane preview around the independent Ant³ runtime.
 pub mod collaboration;
 pub mod colony_environment;
+pub mod colony_knowledge;
 pub mod control;
 pub mod domain;
 pub mod imported_history;

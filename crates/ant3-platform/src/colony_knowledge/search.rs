@@ -1,0 +1,151 @@
+//! Pre-tokenize CJK (unicode61 treats an entire sentence as one word).
+//! Retain complete identifiers alongside their constituent words.
+use super::*;
+use rusqlite::Connection;
+use std::collections::BTreeSet;
+
+fn cjk(c: char) -> bool {
+    matches!(c as u32,0x3040..=0x30ff|0x3400..=0x9fff|0xac00..=0xd7af|0x20000..=0x323af)
+}
+
+static SEGMENTER: std::sync::LazyLock<jieba_rs::Jieba> =
+    std::sync::LazyLock::new(jieba_rs::Jieba::new);
+fn tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if s.chars().any(cjk) {
+        out.extend(
+            SEGMENTER
+                .cut(s, false)
+                .into_iter()
+                .filter(|w| w.chars().all(cjk) && w.chars().count() > 2)
+                .map(String::from),
+        );
+    }
+    let mut prior = None;
+    let mut word = String::new();
+    let mut part = String::new();
+    for c in s.chars().chain([' ']) {
+        if c.is_alphanumeric() && !cjk(c) {
+            if c.is_uppercase() && part.ends_with(char::is_lowercase) {
+                if part.len() > 1 {
+                    out.push(part.to_lowercase());
+                }
+                part.clear();
+            }
+            part.push(c);
+            word.push(c);
+            prior = None;
+        } else {
+            if part != word && part.len() > 1 {
+                out.push(part.to_lowercase());
+            }
+            if word.chars().count() > 1 {
+                out.push(word.to_lowercase());
+            }
+            word.clear();
+            part.clear();
+            if cjk(c) {
+                if let Some(p) = prior {
+                    out.push(format!("{p}{c}"));
+                }
+                prior = Some(c);
+            } else {
+                prior = None;
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn index(tx: &Transaction<'_>, row: i64, item: Option<&Item>) -> PResult<()> {
+    tx.execute("DELETE FROM colony_recall WHERE rowid=?", [row])?;
+    if let Some(i) = item {
+        let labels = format!("{} {}", i.topic, i.aliases.join(" "));
+        tx.execute(
+            "INSERT INTO colony_recall(rowid,topic,aspect,content) VALUES(?,?,?,?)",
+            params![
+                row,
+                tokens(&labels).join(" "),
+                tokens(&i.aspect).join(" "),
+                tokens(&i.text).join(" ")
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item>> {
+    // Bound both parsing cost and MATCH expression size. Preserve a trailing
+    // question even when the request starts with a long quoted passage.
+    let mut query = q.chars().take(1024).collect::<String>();
+    if query.len() < q.len() {
+        query.push(' ');
+        let tail = q[query.len() - 1..]
+            .chars()
+            .rev()
+            .take(1024)
+            .collect::<Vec<_>>();
+        query.extend(tail.into_iter().rev());
+    }
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM colony_knowledge WHERE body IS NOT NULL)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(vec![]);
+    }
+    let mut terms = BTreeSet::new();
+    let words = tokens(&query);
+    for t in words.iter().rev().take(32).chain(words.iter()).cloned() {
+        if t.len() <= 96 {
+            terms.insert(t);
+        }
+        if terms.len() == 96 {
+            break;
+        }
+    }
+    if terms.is_empty() {
+        return Ok(vec![]);
+    }
+    let expr = terms
+        .iter()
+        .map(|t| format!("\"{t}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let mut stmt = db.prepare(
+        "SELECT k.body FROM colony_recall JOIN colony_knowledge k ON k.rowid=colony_recall.rowid
+        WHERE colony_recall MATCH ? ORDER BY bm25(colony_recall,10,4,1),k.updated_at DESC LIMIT 96",
+    )?;
+    let mut hits = Vec::new();
+    let q = query.to_lowercase();
+    for row in stmt.query_map([expr], |r| r.get::<_, String>(0))? {
+        let item = decode(&row?)?;
+        let labels = std::iter::once(&item.topic).chain(item.aliases.iter());
+        let mut exact = false;
+        let mut overlap = 0;
+        for label in labels {
+            let lower = label.to_lowercase();
+            exact |= if lower.chars().any(cjk) {
+                q.contains(&lower)
+            } else {
+                q.match_indices(&lower).any(|(at, _)| {
+                    let boundary = |c: char| !c.is_alphanumeric() || cjk(c);
+                    q[..at].chars().next_back().is_none_or(boundary)
+                        && q[at + lower.len()..].chars().next().is_none_or(boundary)
+                })
+            };
+            let common = tokens(label)
+                .into_iter()
+                .filter(|t| terms.contains(t))
+                .collect::<BTreeSet<_>>();
+            overlap = overlap.max(common.len());
+        }
+        // Avoid injecting unrelated tasks based solely on generic body words.
+        if strict && !exact && overlap < 3 {
+            continue;
+        }
+        hits.push((!exact, item));
+    }
+    hits.sort_by_key(|(partial, _)| *partial);
+    Ok(hits.into_iter().map(|(_, item)| item).collect())
+}

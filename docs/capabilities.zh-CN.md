@@ -195,6 +195,10 @@ crates/
 │   │   │   ├── chat.rs
 │   │   │   ├── chat_execution.rs
 │   │   │   └── mod.rs
+│   │   ├── colony_knowledge/
+│   │   │   ├── harvest.rs
+│   │   │   ├── mod.rs
+│   │   │   └── search.rs
 │   │   ├── control/
 │   │   │   ├── presets/
 │   │   │   │   ├── config.rs
