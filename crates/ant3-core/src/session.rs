@@ -52,6 +52,8 @@ pub struct RequestRecord {
     pub compact_web_history_v2: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compact_web_history_v3: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stable_web_history: bool,
     /// None for a normal reply; internal requests are also durable and replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
@@ -316,7 +318,9 @@ impl Session {
         if r.compact_tool_history_v1 {
             crate::context::compact_tool_history_v1(&mut input, r.compact_web_history_v1);
         }
-        if r.compact_web_history_v3 {
+        if r.stable_web_history {
+            crate::context::stable_web_history(&mut input);
+        } else if r.compact_web_history_v3 {
             crate::context::compact_web_history_v3(&mut input);
         } else if r.compact_web_history_v2 {
             crate::context::compact_web_history_v2(&mut input);

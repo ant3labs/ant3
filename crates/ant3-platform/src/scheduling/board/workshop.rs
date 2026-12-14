@@ -388,6 +388,19 @@ impl Store {
             )
             .optional()?;
         let Some(root) = root else { return Ok(None) };
+        // Reconsider a still-serial plan once after meaningful work has elapsed.
+        // The checkpoint cursor consumes the advisory even if no peer exists.
+        let start = cycle(tx, &root)?;
+        let advisory: Option<i64> = tx
+            .query_row(
+                "SELECT e.seq FROM events e JOIN board_tasks b ON b.id=e.subject
+             WHERE e.subject=?1 AND e.kind='board.progress_updated' AND e.seq>?2
+             AND b.run_id=?3 AND b.collaboration=1 AND json_extract(e.body,'$.run_id')=?3
+             AND json_extract(e.body,'$.tool_calls')>=10 ORDER BY e.seq LIMIT 1",
+                params![root, start, run],
+                |r| r.get(0),
+            )
+            .optional()?;
         let mut stmt = tx.prepare(
             "SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop'
                 AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9",
@@ -407,6 +420,19 @@ impl Store {
             }
             remaining -= body.len();
             changes.push(serde_json::from_str::<Value>(&body)?);
+        }
+        if let Some(seq) = advisory.filter(|seq| *seq > after)
+            && !active(tx, &root)?
+        {
+            let ledger = coverage::view(tx, &root, start)?;
+            if ledger["unresolved"].as_array().unwrap().len() >= 2 {
+                let budget = Store::split_budget(tx, &root, 0)?;
+                if budget["estimated_child_capacity"] != 0 {
+                    changes.push(json!({"change":"parallel_review","data":{"open":ledger["unresolved"].as_array().unwrap().iter().take(8).collect::<Vec<_>>(),
+                        "check":"Several objectives still open. Reassess delegation of remaining independent checks against the work already done. Avoid duplicate work."}}));
+                    cursor = cursor.max(seq);
+                }
+            }
         }
         if cursor == after {
             return Ok(None);

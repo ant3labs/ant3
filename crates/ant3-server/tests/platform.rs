@@ -752,6 +752,7 @@ async fn changed_model_identity_cannot_reuse_provider_history() {
             compact_web_history_v1: false,
             compact_web_history_v2: false,
             compact_web_history_v3: false,
+            stable_web_history: false,
             purpose: None,
             override_input: None,
             run_id: "old".into(),

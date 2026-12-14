@@ -627,6 +627,10 @@ impl Store {
     fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
         let task_id = t["id"].as_str().ok_or_else(|| fault(400,"invalid_board_task"))?;
         let mut input = task_prompt(t);
+        if let Some(recovery)=web_pages::recovery(tx,task_id)? {
+            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
+            input.push_str(&recovery.to_string());
+        }
         let previous_files: Option<usize> = tx.query_row(
             "SELECT json_extract(body,'$.attachment_start') FROM events WHERE subject=? AND kind='task.input_received'
              AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC LIMIT 1",
@@ -883,8 +887,23 @@ impl Store {
                  AND coalesce(progress_updated_at,0)<=?3",
                 params![id,run,at-30_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let Some((previous, published)) = row else {return Ok(())};
+            let (pages,documents):(usize,usize)=tx.query_row(
+                "SELECT count(DISTINCT json_extract(body,'$.data.output.content.digest')),
+                 count(DISTINCT CASE WHEN json_extract(body,'$.data.output.content.format')='pdf_text'
+                      THEN json_extract(body,'$.data.output.content.digest') END)
+                 FROM events WHERE subject=? AND kind='execution.tool_completed'
+                 AND json_extract(body,'$.data.call.name')='web_fetch'
+                 AND json_extract(body,'$.data.output.content.text')!=''",
+                [run],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            if calls.is_some() && pages>0 {
+                let same:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.progress_updated'
+                    AND json_extract(body,'$.run_id')=? AND json_extract(body,'$.documents_read')=?)",
+                    params![id,run,pages],|r|r.get(0))?;
+                if same {return Ok(());}
+            }
             let activity=match elapsed {
                 Some(seconds)=>format!("本轮模型生成已用 {seconds} 秒。"),
+                None if pages>0=>format!("已读取 {pages} 份不同来源的材料，其中 {documents} 份为 PDF。"),
                 None=>format!("本次执行已收到 {} 条工具回执。",calls.unwrap_or_default()),
             };
             let mut message = if published > 0 {
@@ -896,7 +915,7 @@ impl Store {
             }
             message.truncate(message.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?",params![run,message,at,id])?;
-            event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed,"tool_calls":calls}))?;
+            event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed,"tool_calls":calls,"documents_read":calls.map(|_|pages)}))?;
             let parent: Option<String> = tx.query_row("SELECT parent_id FROM board_tasks WHERE id=?", [id], |r|r.get(0))?;
             if let Some(parent) = parent {
                 // Background timers from peers must not replace substantive root updates.

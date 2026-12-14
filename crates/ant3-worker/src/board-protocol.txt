@@ -12,3 +12,5 @@ Share early evidence via platform.board.note with stable keys and expected_revis
 Fork-join: publish independent tasks with platform.board.split. Give each peer a shared brief, precise boundary and acceptance. Finish this run immediately after splitting. Children start after success. Integrate when all finish. Do not split an integration again.
 
 Use platform.board.progress for meaningful milestones. Use complete handoffs directly. Read missing settled answers via platform.board.result and request full_report only for a specific evidence gap. Check the board for truncated updates, failed work and conflicts. Verify coverage before final delivery. Never treat a peer's completion as proof of acceptance.
+
+For shared public research use web_fetch for documents including PDFs before downloading them privately. Publish verified findings with source URLs and digests as you go. When parallel_review arrives, reassess the remaining independent checks using current evidence, user preferences and budget. Avoid delegating checks already completed.

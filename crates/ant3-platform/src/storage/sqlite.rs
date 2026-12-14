@@ -170,7 +170,9 @@ impl Store {
         rows.into_iter().map(|(seq,kind,subject,body,at)|Ok(json!({"seq":seq,"kind":kind,"subject":subject,"data":serde_json::from_str::<Value>(&body)?,"at":at}))).collect()
     }
     pub fn record(&self, kind: &str, subject: &str, body: Value) -> PResult<()> {
-        self.transaction(|tx| event(tx, kind, subject, body))
+        // Acquire the writer before reading the worker lease. A deferred
+        // transaction cannot upgrade a stale WAL snapshot after another commit.
+        self.board_transaction(|tx| event(tx, kind, subject, body))
     }
 }
 pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value) -> PResult<()> {

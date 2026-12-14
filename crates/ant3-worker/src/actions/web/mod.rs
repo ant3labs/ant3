@@ -207,6 +207,18 @@ impl Action {
         args: &Value,
         cancel: CancellationToken,
     ) -> Result<Value> {
+        let mut bounded;
+        let args = if self.name == "web_fetch" && args.get("max_bytes").is_none() {
+            bounded = args.clone();
+            bounded["max_bytes"] = json!(if args.get("find").is_some() {
+                3072
+            } else {
+                6144
+            });
+            &bounded
+        } else {
+            args
+        };
         let mut page = self.request_with(args, cancel, fetch_document).await?;
         if self.name == "web_fetch" {
             self.useful.lock().await.passage(&mut page);
@@ -286,6 +298,7 @@ impl Action {
             && expected.is_none_or(|digest| digest == raw.digest)
         {
             let source = WebSource {
+                pdf: raw.pdf.clone(),
                 resolved_url: raw.resolved_url.clone(),
                 markdown: raw.markdown.clone(),
                 url: raw.url.clone(),
@@ -402,6 +415,7 @@ impl Action {
                         self.store.remember_public_page(
                             &self.run,
                             ant3_platform::board::PublicPage {
+                                pdf: s.pdf.clone(),
                                 resolved_url: s.resolved_url.clone(),
                                 markdown: s.markdown.clone(),
                                 url: s.url.clone(),

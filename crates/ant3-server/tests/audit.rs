@@ -275,8 +275,8 @@ fn interaction_can_pass_while_the_deliverable_fails() {
 }
 
 #[test]
-fn default_soldier_reworks_only_blockers_and_only_once() {
-    for severity in ["warning", "blocking"] {
+fn default_soldier_reworks_blockers_and_material_corrections_only_once() {
+    for severity in ["warning", "blocking", "correction"] {
         let (s, t) = fixture(None);
         s.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
         for attempt in 0..2 {

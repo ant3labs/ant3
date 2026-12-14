@@ -37,6 +37,7 @@ fn action(name: &'static str) -> Action {
 }
 fn page(url: reqwest::Url, text: &str) -> WebSource {
     WebSource {
+        pdf:None,
         resolved_url: None,
         markdown: Default::default(),
         url: url.into(),
@@ -359,4 +360,44 @@ fn redirected_page_uses_final_base_and_keeps_character_boundaries() {
     );
     assert!(view(&doc, &json!({"byte_offset":90000}), false).is_err());
     assert!(doc.markdown.get().is_some());
+}
+
+#[tokio::test]
+async fn pdf_text_and_bytes_survive_a_retry_without_network() {
+    use ant3_platform::board::PublishInput;
+    let mut tool = action("web_fetch");
+    let store = &tool.store;
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    let task = store.publish_board_task(&PublishInput {
+        title: "inspect".into(), instructions: "check public evidence".into(),
+        acceptance: "verify".into(), verification: None, energy_budget: None,
+    }, "retry").unwrap();
+    let id = task["id"].as_str().unwrap();
+    let start = || {
+        let (name, version) = AntKind::Worker.preset();
+        store.provision_board_task(id, name, version, "live evidence").unwrap();
+        let run = store.claim().unwrap().unwrap();
+        store.claim_board_task(run["id"].as_str().unwrap(), id).unwrap();
+        run
+    };
+    let first = start();
+    tool.run = first["id"].as_str().unwrap().into();
+    let url = "https://example.org/annual.pdf";
+    let original = tool.request_with(&json!({"url":url}), CancellationToken::new(),
+        async |url, _| {
+            let mut src=page(url,"one document with a finding");
+            src.media="application/pdf".into();
+            src.pdf=Some(Arc::from(&b"%PDF-1.4"[..]));
+            Ok(src)
+        }).await.unwrap();
+    store.finish(&tool.run,first["instance_id"].as_str().unwrap(),"failed",json!({"error":{"code":"model_error"}})).unwrap();
+    store.reconcile_board().unwrap();
+    let retry=start();
+    tool.run=retry["id"].as_str().unwrap().into();
+    tool.sources=Default::default();
+    let next=tool.request_with(&json!({"url":url,"expected_digest":original["digest"],"find":"finding"}),
+        CancellationToken::new(),async |_,_|panic!("unnecessary network access")).await.unwrap();
+    assert_eq!(next["reuse_scope"],"peer");
+    assert_eq!(next["found"],true);
+    assert_eq!(next["pdf_bytes"],8);
 }

@@ -141,5 +141,15 @@ pub(super) fn assess(
         json!({"changes":changes,"more":areas.len()>8,
         "supported":all["supported"],"limited":all["limited"],"remaining":all["unresolved"].as_array().unwrap().len()}),
     )?;
-    Ok(json!({"coverage":compact(&all),"recruited":recruited}))
+    let mut response = json!({"coverage":compact(&all),"recruited":recruited});
+    if all["unresolved"].as_array().unwrap().len() >= 2 && !workshop::active(tx, root)? {
+        let budget = Store::split_budget(tx, root, 0)?;
+        if budget["estimated_child_capacity"] != 0
+            && budget["remaining_energy"].as_i64().unwrap_or_default() > 0
+        {
+            response["parallel_review"] = json!({"budget":budget,
+                "decision":"Compare the open checks. Delegate independent checks now if they can progress without shared mutable state. Retain coupled work locally."});
+        }
+    }
+    Ok(response)
 }

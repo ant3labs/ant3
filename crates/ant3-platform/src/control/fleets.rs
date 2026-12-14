@@ -144,7 +144,7 @@ impl Store {
         self.transaction(|tx| operation_json(tx, id))
     }
     pub fn reconcile_fleets(&self) -> PResult<()> {
-        self.transaction(reconcile)
+        self.board_transaction(reconcile)
     }
 }
 fn operation_json(tx: &Transaction<'_>, id: &str) -> PResult<Value> {

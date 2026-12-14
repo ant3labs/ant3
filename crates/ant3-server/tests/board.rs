@@ -382,6 +382,7 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
             s.remember_public_page(
                 id(&work),
                 ant3_platform::board::PublicPage {
+                    pdf:None,
                     resolved_url:None, markdown:Default::default(),
                     url: url.into(),
                     media: "text/plain".into(),
@@ -2545,4 +2546,73 @@ fn peers_exchange_small_checks_and_reopen_late_evidence() {
         s.swarm_action(id(&owner), &close, "finish").unwrap()["converged"],
         true
     );
+}
+#[test]
+fn retry_recovers_scoped_public_sources_not_private_tool_output() {
+    let (s, t) = fixture();
+    let r = provision(&s, &t);
+    s.claim_board_task(id(&r), id(&t)).unwrap();
+    s.update_board_progress(id(&r), "checked original", "p")
+        .unwrap();
+    for (name, body) in [("bash", "private text"), ("web_fetch", "public document")] {
+        s.record("execution.tool_completed",id(&r),json!({"data":{"call":{"name":name},"output":{"content":{
+            "source":"https://example.org/doc.pdf","digest":"sha256:sample","start_byte":44,"text":body
+        }}}})).unwrap();
+    }
+    finish(&s, &r, "failed");
+    let next = provision(&s, &t);
+    let prompt = next["input"].as_str().unwrap();
+    assert!(prompt.contains("checked original") && prompt.contains("public document"));
+    assert!(!prompt.contains("private text"));
+    s.claim_board_task(id(&next), id(&t)).unwrap();
+    finish(&s, &next, "completed");
+    let follow = s
+        .continue_board_task(id(&t), &input("different"), "different", &[], None)
+        .unwrap();
+    assert!(
+        !s.execution_prompt(&follow)
+            .unwrap()
+            .contains("public document")
+    );
+}
+
+#[test]
+fn serial_coverage_receives_one_budgeted_parallel_recheck() {
+    use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
+    let (s, t) = fixture();
+    let owner = provision(&s, &t);
+    s.claim_board_task(id(&owner), id(&t)).unwrap();
+    let plan = SwarmAction::Assess {
+        areas: ["a", "b"]
+            .into_iter()
+            .map(|key| Area {
+                key: key.into(),
+                objective: key.into(),
+                status: CoverageStatus::Open,
+                evidence: "check".into(),
+            })
+            .collect(),
+    };
+    let response = s.swarm_action(id(&owner), &plan, "plan").unwrap();
+    assert!(response["parallel_review"].is_object());
+    s.transaction(|tx| {
+        tx.execute(
+            "UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",
+            [id(&t)],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    s.tool_activity_progress(id(&owner), 12).unwrap();
+    let delta = s.peer_changes(id(&owner), 0).unwrap().unwrap();
+    assert_eq!(
+        delta["untrusted_peer_changes"][0]["change"],
+        "parallel_review"
+    );
+    assert!(
+        s.peer_changes(id(&owner), delta["workshop_cursor"].as_i64().unwrap())
+            .unwrap()
+            .is_none()
+    );
+    assert!(s.board_pending().unwrap().is_empty());
 }

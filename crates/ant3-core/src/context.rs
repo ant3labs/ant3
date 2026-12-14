@@ -118,6 +118,31 @@ pub(crate) fn compact_web_history_v3(input: &mut ModelInput) {
     project_web(input,true);
 }
 
+// New receipts have a stable projection from their first appearance. Never
+// shrink an explicit passage merely because more searches were appended.
+pub(crate) fn stable_web_history(input: &mut ModelInput) {
+    for turn in &mut input.turns {
+        let Turn::Tools(items) = turn else { continue };
+        for item in items {
+            if !matches!(item.call.name.as_str(), "web_fetch" | "web_search") {
+                continue;
+            }
+            let c=&mut item.output.content;
+            if c.get("error").is_some() {continue;}
+            let Some(fields)=c.as_object_mut() else {continue};
+            fields.remove("attempts");
+            fields.remove("reused_at");
+            if let Some(rows)=fields.get_mut("results").and_then(|v|v.as_array_mut()){
+                for row in rows {
+                    if let Some(snippet)=row["snippet"].as_str().filter(|s|s.len()>300) {
+                        row["snippet"]=json!(format!("{}…",&snippet[..snippet.floor_char_boundary(300)]));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn project_web(input:&mut ModelInput, lean:bool) {
     let width=if lean {768} else {1536};
     let mut batches = Vec::new();
@@ -207,6 +232,12 @@ fn web_projection_preserves_prefix_between_batches() {
             output: ToolOutput {changed:false, content:json!({"source":"https://example.org","digest":"v1","text":"文".repeat(2000),"match_byte":3000})},
         }]));
     }
+    let mut stable=input.clone();
+    stable_web_history(&mut stable);
+    let mut longer=input.clone();
+    longer.turns.extend_from_within(0..8);
+    stable_web_history(&mut longer);
+    assert_eq!(json!(stable.turns),json!(longer.turns[..12]));
     let mut lean=input.clone();
     compact_web_history_v3(&mut lean);
     let Turn::Tools(first)=&lean.turns[1] else { panic!() };
