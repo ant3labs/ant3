@@ -151,7 +151,7 @@ impl Router {
             let mut capabilities = Vec::new();
             let ordinary_tools = [
                 json!({"name":"platform.board.read","description":"Read shared task descriptions and peer contributions."}),
-                json!({"name":"platform.board.swarm","description":"Open a gap for immediate peer work in a shared goal while the owner continues. Converge when sufficient."}),
+                json!({"name":"platform.board.swarm","description":"Assess goal coverage, recruit for independent gaps and converge on verified evidence or documented limitations."}),
                 json!({"name":"platform.board.split","description":"Publish independent subtasks to the shared board; the control plane starts peers and reoffers the parent for integration after children finish."}),
                 json!({"name":"platform.board.result","description":"Read complete child results for comparison and integration."}),
                 json!({"name":"platform.board.progress","description":"Report concrete milestones or blockers on claimed work."}),

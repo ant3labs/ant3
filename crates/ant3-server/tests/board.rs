@@ -14,6 +14,13 @@ fn generation_updates_preserve_findings_without_stacking_timers() {
     s.update_board_progress(id(&work),"verified first part","start").unwrap();
     s.generation_progress(id(&work),45).unwrap();
     assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],"verified first part");
+    s.transaction(|tx| {
+        tx.execute("UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",[id(&t)])?;
+        Ok(())
+    }).unwrap();
+    s.tool_activity_progress(id(&work),7).unwrap();
+    assert_eq!(s.board_task(id(&t)).unwrap()["progress"]["message"],
+        "本次执行已收到 7 条工具回执。\nverified first part");
     for elapsed in [105,165] {
         s.transaction(|tx| {
             tx.execute("UPDATE board_tasks SET progress_updated_at=0 WHERE id=?",[id(&t)])?;
@@ -2165,6 +2172,9 @@ fn swarm_work_is_live_flat_scoped_and_wakes_before_the_last_peer() {
         "note",
     )
     .unwrap();
+    let update = s.board_task(id(&t)).unwrap()["progress"]["message"].clone();
+    assert!(update.as_str().unwrap().contains("证据更新"));
+    assert!(!update.as_str().unwrap().contains("dated source"));
     let delta = s.peer_changes(id(&b), cursor).unwrap().unwrap();
     assert_eq!(
         delta["untrusted_peer_changes"][0]["data"]["excerpt"],
@@ -2201,6 +2211,9 @@ fn swarm_work_is_live_flat_scoped_and_wakes_before_the_last_peer() {
     let extra = s
         .swarm_action(id(&b), &opportunity("extra"), "extra")
         .unwrap();
+    let pending = s.swarm_action(id(&resumed), &close, "check").unwrap();
+    assert_eq!(pending["coverage"]["unresolved"],json!(["counterexample","extra","source"]));
+    s.swarm_action(id(&resumed), &support(&["counterexample","extra","source"]), "assess").unwrap();
     let result = s.swarm_action(id(&resumed), &close, "covered").unwrap();
     assert_eq!(result["retired"], 1);
     assert_eq!(
@@ -2269,6 +2282,7 @@ fn swarm_evidence_resumes_owner_and_preserves_draft_after_peer_loss() {
         .execution_prompt(&s.board_task(id(&root)).unwrap())
         .unwrap();
     assert!(prompt.contains(id(&draft)));
+    s.swarm_action(id(&next), &support(&["explore"]), "assess").unwrap();
     s.swarm_action(
         id(&next),
         &SwarmAction::Converge {
@@ -2287,4 +2301,159 @@ fn swarm_evidence_resumes_owner_and_preserves_draft_after_peer_loss() {
     assert_eq!(files[0]["id"], final_file["id"]);
     assert_eq!(files[1]["id"], draft["id"]);
     assert!(s.board_pending().unwrap().is_empty());
+}
+
+fn support(keys: &[&str]) -> ant3_platform::board::SwarmAction {
+    use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
+    SwarmAction::Assess {
+        areas: keys
+            .iter()
+            .map(|key| Area {
+                key: key.to_string(),
+                objective: key.to_string(),
+                status: CoverageStatus::Supported,
+                evidence: format!("checked note primary for {key}"),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn coverage_recruits_atomically_and_requires_an_owner_decision() {
+    use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
+    let (s, t) = fixture();
+    let owner = provision(&s, &t);
+    s.claim_board_task(id(&owner), id(&t)).unwrap();
+    let patch = |evidence: &str| SwarmAction::Assess {
+        areas: vec![
+            Area {
+                key: "source".into(),
+                objective: "source".into(),
+                status: CoverageStatus::Delegate,
+                evidence: "collect primary records and return dates".into(),
+            },
+            Area {
+                key: "local".into(),
+                objective: "local".into(),
+                status: CoverageStatus::Supported,
+                evidence: evidence.into(),
+            },
+        ],
+    };
+    assert!(s.swarm_action(id(&owner), &patch(" "), "partial").is_err());
+    assert!(s.board_pending().unwrap().is_empty());
+    let plan = s
+        .swarm_action(id(&owner), &patch("note A"), "plan")
+        .unwrap();
+    assert_eq!(
+        plan,
+        s.swarm_action(id(&owner), &patch("note A"), "plan")
+            .unwrap()
+    );
+    assert_eq!(plan["coverage"]["unresolved"], json!(["source"]));
+    let child = plan["recruited"][0]["task_id"].as_str().unwrap();
+    let peer = provision(&s, &s.board_task(child).unwrap());
+    s.claim_board_task(id(&peer), child).unwrap();
+    let status = s.read_board_result(id(&owner), child, 0, 128).unwrap();
+    assert_eq!(status["ready"], false);
+    assert_eq!(status["state"], "running");
+    assert!(status.get("content").is_none());
+    assert!(
+        s.swarm_action(id(&peer), &support(&["source"]), "self")
+            .is_err()
+    );
+    finish(&s, &peer, "completed");
+    assert_eq!(
+        s.read_board_result(id(&owner), child, 0, 128).unwrap()["ready"],
+        true
+    );
+    let close = SwarmAction::Converge {
+        reason: "no material gains remain".into(),
+    };
+    assert_eq!(
+        s.swarm_action(id(&owner), &close, "premature").unwrap()["converged"],
+        false
+    );
+    let limited = SwarmAction::Assess {
+        areas: vec![Area {
+            key: "source".into(),
+            objective: "source".into(),
+            status: CoverageStatus::Limited,
+            evidence: "archive missing after checking both registries".into(),
+        }],
+    };
+    let result = s.swarm_action(id(&owner), &limited, "limits").unwrap();
+    assert_eq!(result["coverage"]["supported"], 1);
+    assert_eq!(result["coverage"]["limited"], 1);
+    assert_eq!(
+        s.swarm_action(id(&owner), &close, "done").unwrap()["converged"],
+        true
+    );
+}
+
+#[test]
+fn only_frozen_delivered_files_cross_roots_for_repeats_or_references() {
+    let (s, t) = fixture();
+    let author = provision(&s, &t);
+    s.claim_board_task(id(&author), id(&t)).unwrap();
+    let publish = |name: &str| {
+        s.publish_workspace_artifact(
+            id(&author),
+            &ant3_platform::workspaces::PublishInput {
+                name: name.into(),
+                path: Some(name.into()),
+                value: None,
+            },
+            name,
+            |_, _| Ok("原文\n## Sources\nprior evidence".as_bytes().to_vec()),
+        )
+        .unwrap()
+    };
+    let file = publish("report.md");
+    let draft = publish("draft.md");
+    s.finish(
+        id(&author),
+        author["instance_id"].as_str().unwrap(),
+        "completed",
+        json!({"output":format!("[report](ant3-artifact:{})",id(&file))}),
+    )
+    .unwrap();
+    s.reconcile_board().unwrap();
+    let attached=s.publish_board_task_with_attachments(&input("root"),"different-files",&[
+        ant3_platform::board::AttachmentInput{name:"input.txt".into(),media_type:"text/plain".into(),content:b"new input".to_vec()}
+    ]).unwrap();
+    let isolated=provision(&s,&attached);
+    s.claim_board_task(id(&isolated),id(&attached)).unwrap();
+    assert!(s.read_workspace_artifact(id(&isolated),id(&file)).is_err());
+    finish(&s,&isolated,"completed");
+    let mut quote = input("different");
+    quote.instructions = format!("[原任务时间线](ant3-task:{})\n\ncheck", id(&t));
+    for (request, key, allowed) in [
+        (input("root"), "same", true),
+        (quote, "quote", true),
+        (input("root!"), "different", false),
+    ] {
+        let current = s.publish_board_task(&request, key).unwrap();
+        let viewer = provision(&s, &current);
+        let context = s
+            .board_conversation_context(id(&current))
+            .unwrap()
+            .prompt(12000);
+        assert_eq!(
+            context.contains("readable_artifacts\""),
+            allowed,
+            "{context}"
+        );
+        assert!(!context.contains("prior evidence"));
+        s.claim_board_task(id(&viewer), id(&current)).unwrap();
+        let read = s.read_workspace_artifact(id(&viewer), id(&file));
+        if allowed {
+            assert!(context.contains("[3,\"Sources\"]"));
+            assert_eq!(read.unwrap()["content"], "原文\n## Sources\nprior evidence");
+        } else {
+            assert_eq!(read.unwrap_err().1, "workspace_artifact_out_of_scope");
+        }
+        assert!(s.read_workspace_artifact(id(&viewer), id(&draft)).is_err());
+        finish(&s, &viewer, "completed");
+    }
 }

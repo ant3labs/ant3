@@ -21,7 +21,7 @@ pub(crate) fn manifest(tx: &Transaction<'_>, task: &str) -> PResult<(Vec<Value>,
               AND r.id IS NOT b.run_id
             UNION ALL
             SELECT json_extract(e.body,'$.source_run_id'),2 FROM events e
-            WHERE e.subject=?1 AND e.kind='board.swarm_wait'
+            WHERE e.subject=?1 AND e.kind IN ('board.swarm_wait','board.coverage_retry')
               AND e.at >= (SELECT created_at FROM board_tasks WHERE id=?1)
               AND json_extract(e.body,'$.source_run_id') IS NOT (SELECT run_id FROM board_tasks WHERE id=?1)
          )
@@ -109,6 +109,14 @@ pub(super) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult
         let files = index(tx,id)?;
         receipt["preflight"] = json!({"children":total,"unresolved_children":missing,
             "untrusted_publications":files});
+        let ledger = coverage::current(tx,id)?;
+        if !ledger["areas"].as_array().unwrap().is_empty() {
+            receipt["preflight"]["coverage"] = coverage::compact(&ledger);
+            if !ledger["unresolved"].as_array().unwrap().is_empty() {
+                receipt.as_object_mut().unwrap().remove("kind");
+                receipt["next_action"]=json!("Assess unresolved areas before delivery. If waiting on active peers, yield a checkpoint.");
+            }
+        }
         Ok(receipt)
     })
 }

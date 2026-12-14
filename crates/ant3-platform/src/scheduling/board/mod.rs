@@ -1,6 +1,9 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod attachments;
 mod conversation;
+pub(crate) use conversation::{delivered_to, prior_outlines};
+pub(crate) mod coverage;
+pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
 pub(crate) mod handoff;
 mod schedules;
@@ -709,8 +712,8 @@ impl Store {
             let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
-            let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             attachments::insert(tx, &id, attachments)?;
+            let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             if let Some((name, version)) = route {
                 Self::provision_in_transaction(tx, &id, &name, &version, "operator_directed_follow_up")?;
             }
@@ -860,6 +863,12 @@ impl Store {
         })
     }
     pub fn generation_progress(&self, run: &str, elapsed: u64) -> PResult<()> {
+        self.activity_progress(run,Some(elapsed),None)
+    }
+    pub fn tool_activity_progress(&self, run: &str, calls: u64) -> PResult<()> {
+        self.activity_progress(run,None,Some(calls))
+    }
+    fn activity_progress(&self, run:&str, elapsed:Option<u64>, calls:Option<u64>) -> PResult<()> {
         self.board_transaction(|tx| {
             let Some(s) = scope(tx, run, true)? else {return Ok(())};
             let Some(id) = s["claimed_task_id"].as_str() else {return Ok(())};
@@ -867,24 +876,26 @@ impl Store {
             let row: Option<(Option<String>,usize)> = tx.query_row(
                 "SELECT (SELECT json_extract(body,'$.message') FROM events
                    WHERE subject=?1 AND kind='board.progress_updated'
-                     AND json_extract(body,'$.run_id')=?2 AND json_extract(body,'$.generation_seconds') IS NULL
+                     AND json_extract(body,'$.run_id')=?2 AND json_extract(body,'$.generation_seconds') IS NULL AND json_extract(body,'$.tool_calls') IS NULL
                    ORDER BY seq DESC LIMIT 1),(SELECT count(*) FROM workspace_artifacts WHERE run_id=?2)
                  FROM board_tasks WHERE id=?1 AND run_id=?2 AND state='running'
                  AND coalesce(progress_updated_at,0)<=?3",
-                params![id,run,at-40_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+                params![id,run,at-20_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let Some((previous, published)) = row else {return Ok(())};
-            let mut message = if published > 0 {
-                format!("已发布 {published} 份文件，本轮模型生成已用 {elapsed} 秒。")
-            } else {
-                format!("本轮模型生成已用 {elapsed} 秒。")
+            let activity=match elapsed {
+                Some(seconds)=>format!("本轮模型生成已用 {seconds} 秒。"),
+                None=>format!("本次执行已收到 {} 条工具回执。",calls.unwrap_or_default()),
             };
+            let mut message = if published > 0 {
+                format!("已发布 {published} 份文件，{activity}")
+            } else {activity};
             if let Some(previous) = previous {
                 message.push('\n');
                 message.push_str(&previous);
             }
             message.truncate(message.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?",params![run,message,at,id])?;
-            event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed}))?;
+            event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed,"tool_calls":calls}))?;
             let parent: Option<String> = tx.query_row("SELECT parent_id FROM board_tasks WHERE id=?", [id], |r|r.get(0))?;
             if let Some(parent) = parent {
                 relay_progress(tx, &parent, id, &message)?;
@@ -1114,6 +1125,11 @@ impl Store {
         self.board_transaction(|tx| {
             let s=active_scope(tx,run)?;let t=task(tx,id)?;
             if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
+            if t["result"].is_null() && (t["previous_result"].is_null() || !full_report) {
+                return Ok(json!({"task_id":id,"ready":false,"state":t["state"],"error":t["error"],
+                    "progress":t["progress"],"next_offset":null,
+                    "hint":"No current answer. Do not poll. Use workshop updates, continue independent work or yield a checkpoint."}));
+            }
             let previous=t["result"].is_null() && !t["previous_result"].is_null();
             let report=if previous {&t["previous_result"]}else{&t["result"]};
             let full=if full_report || report.is_null() {report.to_string()} else {handoff::compact(report).to_string()};
@@ -1127,7 +1143,7 @@ impl Store {
             if has_result && author.is_some_and(|author| author!=run) {
                 crate::traces::deposit_reuse_once(tx,s["root_id"].as_str().unwrap(),id,run)?;
             }
-            Ok(json!({"task_id":id,"run_id":if previous {&t["previous_run_id"]}else{&t["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
+            Ok(json!({"task_id":id,"ready":true,"run_id":if previous {&t["previous_run_id"]}else{&t["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
         })
     }
     /// Only switch a clarification-only run. Its workspace and approvals cannot be inherited.

@@ -567,3 +567,46 @@ fn oversized_publication_preserves_other_receipts_without_passing() {
         "audit_evidence_incomplete"
     );
 }
+#[test]
+fn skipped_coverage_gets_one_recovery_and_cannot_auto_pass() {
+    use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
+    let (s, t) = fixture(Some(policy()));
+    let owner = work(&s, &t);
+    s.claim_board_task(id(&owner), id(&t)).unwrap();
+    s.swarm_action(
+        id(&owner),
+        &SwarmAction::Assess {
+            areas: vec![Area {
+                key: "source".into(),
+                objective: "verify primary account".into(),
+                status: CoverageStatus::Open,
+                evidence: "check original date".into(),
+            }],
+        },
+        "area",
+    )
+    .unwrap();
+    finish(&s, &owner, "partial draft");
+    let pending = s.board_task(id(&t)).unwrap();
+    assert_eq!(pending["state"], "pending");
+    let resumed = work(&s, &t);
+    s.claim_board_task(id(&resumed), id(&t)).unwrap();
+    let prompt = s.execution_prompt(&s.board_task(id(&t)).unwrap()).unwrap();
+    assert!(prompt.contains("partial draft") && prompt.contains("verify primary account"));
+    finish(&s, &resumed, "still partial");
+    let reviewer = dispatch_audit(&s);
+    let page = s.board_audit_evidence(id(&reviewer), 0, 12000).unwrap();
+    let evidence: Value = serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+    assert_eq!(evidence["coverage"]["unresolved"], json!(["source"]));
+    assert_eq!(
+        s.submit_board_audit(id(&reviewer), &json!({"status":"passed","reason":"done"}))
+            .unwrap_err()
+            .1,
+        "audit_coverage_unresolved"
+    );
+    s.submit_board_audit(
+        id(&reviewer),
+        &json!({"status":"failed","reason":"missing primary account"}),
+    )
+    .unwrap();
+}

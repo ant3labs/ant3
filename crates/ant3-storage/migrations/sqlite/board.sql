@@ -91,3 +91,10 @@ CREATE INDEX IF NOT EXISTS board_goal_changes ON events(subject,seq) WHERE kind=
 CREATE INDEX IF NOT EXISTS board_goal_cycles ON events(subject,seq) WHERE kind IN ('board.task_reviewed','task.input_received');
 CREATE INDEX IF NOT EXISTS board_goal_waits ON events(subject,seq) WHERE kind='board.swarm_wait';
 CREATE INDEX IF NOT EXISTS board_goal_splits ON events(subject,seq) WHERE kind='board.task_split';
+
+CREATE TABLE IF NOT EXISTS board_coverage(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, objective TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('open','delegate','supported','limited')),
+ evidence TEXT NOT NULL, PRIMARY KEY(root_id,cycle,gap_key)
+);

@@ -253,7 +253,7 @@ impl Store {
                     params![&instance,v["instance_id"].as_str().unwrap()],
                     |r|r.get(0),
                 )?;
-                if !shared {
+                if !shared && !crate::board::delivered_to(tx,run,&v)? {
                     return Err(fault(403, "workspace_artifact_out_of_scope"));
                 }
             }

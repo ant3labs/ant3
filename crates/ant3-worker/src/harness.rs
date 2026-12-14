@@ -121,7 +121,7 @@ pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'stati
 
 pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     let stage = match phase {
-        "swarm" => "Advance the shared goal. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. Report failed or missing coverage honestly.",
+        "swarm" => "Advance the shared goal. Owner checks coverage against the original request and patches unresolved areas via assess. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. Report failed or missing coverage honestly.",
         "integrate" => {
             "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read platform.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
         }

@@ -53,6 +53,8 @@ struct Publish {
 #[serde(deny_unknown_fields)]
 struct Artifact {
     artifact_id: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 fn decode<T: serde::de::DeserializeOwned>(args: Value) -> Result<T> {
     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))
@@ -150,9 +152,46 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
         }
         _ => {
             let i: Artifact = decode(args)?;
-            store
-                .read_workspace_artifact(run, &i.artifact_id)
+            store.read_workspace_artifact(run, &i.artifact_id).and_then(|file| artifact_page(file, &i))
         }
     }
     .map_err(|e| Error::new(e.1))
+}
+
+fn artifact_page(mut file: Value, i: &Artifact) -> ant3_platform::domain::PResult<Value> {
+    if i.limit.is_some() || i.offset.is_some() {
+        let offset = i.offset.unwrap_or(0);
+        let limit = i.limit.unwrap_or(4000);
+        if !(1..=ant3_platform::limits::BOARD_RESULT_PAGE_CHARS).contains(&limit) {
+            return Err(ant3_platform::domain::fault(400, "invalid_artifact_page"));
+        }
+        if let Some(text) = file["content"].as_str() {
+            let mut chars = text.chars().skip(offset);
+            let page: String = chars.by_ref().take(limit).collect();
+            let next = chars.next().map(|_| offset.saturating_add(limit));
+            file.as_object_mut().unwrap().remove("value");
+            file["content"] = serde_json::json!(page);
+            file["offset"] = serde_json::json!(offset);
+            file["next_offset"] = serde_json::json!(next);
+        }
+    }
+    Ok(file)
+}
+
+#[test]
+fn artifact_offsets_are_characters_and_partial_json_has_no_full_copy() {
+    let file = serde_json::json!({"content":"原文\n资料1","value":{"extra":true}});
+    let mut request = Artifact {
+        artifact_id: "test".into(),
+        offset: Some(3),
+        limit: Some(2),
+    };
+    let page = artifact_page(file.clone(), &request).unwrap();
+    assert_eq!(page["content"], "资料");
+    assert_eq!(page["next_offset"], 5);
+    assert!(page.get("value").is_none());
+    request.offset = Some(5);
+    let last = artifact_page(file, &request).unwrap();
+    assert_eq!(last["content"], "1");
+    assert!(last["next_offset"].is_null());
 }

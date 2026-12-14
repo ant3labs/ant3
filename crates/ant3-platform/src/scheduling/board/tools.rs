@@ -47,9 +47,14 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         8 => (
             "platform.board.swarm",
-            "Open a distinct gap for immediate concurrent work in the same goal. Any peer may open one. Use a stable gap_key, title, instructions and acceptance. Continue useful work without waiting. Only the goal owner may converge with a reason when coverage is sufficient or further exploration adds no value. Convergence stops recruitment and retires unassigned gaps.",
+            "Any peer can open an independent gap with gap_key, title, instructions, acceptance. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
             json!({"type":"object","additionalProperties":false,"properties":{
-                "action":{"type":"string","enum":["open","converge"]},
+                "action":{"type":"string","enum":["open","assess","converge"]},
+                "areas":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
+                    "type":"object","additionalProperties":false,"required":["key","objective","status","evidence"],
+                    "properties":{"key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
+                    "objective":task["properties"]["title"],"status":{"type":"string","enum":["open","delegate","supported","limited"]},
+                    "evidence":{"type":"string","maxLength":1024}}}},
                 "gap_key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
                 "acceptance":task["properties"]["acceptance"],"reason":{"type":"string"},
@@ -58,7 +63,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         _ => (
             "platform.board.result",
-            "Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
+            "Only read settled results. Never poll active peers, their changes arrive automatically. Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
             json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
         ),
     };

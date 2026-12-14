@@ -107,6 +107,15 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     let mut snapshot = json!({"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
     snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
     snapshot["task"]["state"] = task["state"].clone();
+    let root = task["id"].as_str().unwrap();
+    let outlines = crate::board::prior_outlines(tx, root)?;
+    if !outlines.is_empty() {
+        snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
+    }
+    let ledger = crate::board::coverage::current(tx, root)?;
+    if !ledger["areas"].as_array().unwrap().is_empty() {
+        snapshot["coverage"] = ledger;
+    }
     if original.len() > limit / 2 {
         let mut summary = crate::board::handoff::for_audit(result);
         summary["observations_omitted"] = true.into();
@@ -615,7 +624,11 @@ impl Store {
                     [job["id"].as_str().unwrap()],
                     |r| r.get(0),
                 )?;
-                if serde_json::from_str::<Value>(&body)?["incomplete"] == true || !all_read(tx, job["id"].as_str().unwrap(), body.chars().count())? {
+                let evidence = serde_json::from_str::<Value>(&body)?;
+                if evidence["coverage"]["unresolved"].as_array().is_some_and(|gaps| !gaps.is_empty()) {
+                    return Err(fault(409, "audit_coverage_unresolved"));
+                }
+                if evidence["incomplete"] == true || !all_read(tx, job["id"].as_str().unwrap(), body.chars().count())? {
                     return Err(fault(409, "audit_evidence_incomplete"));
                 }
             }

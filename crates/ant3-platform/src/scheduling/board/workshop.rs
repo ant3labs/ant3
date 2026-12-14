@@ -12,6 +12,9 @@ pub enum SwarmAction {
         instructions: String,
         acceptance: String,
     },
+    Assess {
+        areas: Vec<Area>,
+    },
     Converge {
         reason: String,
     },
@@ -33,6 +36,58 @@ pub(crate) fn signal(
     kind: &str,
     data: Value,
 ) -> PResult<()> {
+    let mut throttle = 0;
+    let milestone = match kind {
+        "opened" => Some(format!(
+            "已开放协作任务「{}」。",
+            data["title"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect::<String>()
+        )),
+        "note" | "conflict" | "artifact" if active(tx, root)? => {
+            let (notes, files): (usize, usize) = tx.query_row(
+                "SELECT count(*) FILTER(WHERE json_extract(body,'$.change')='note'),
+                        count(*) FILTER(WHERE json_extract(body,'$.change')='artifact')
+                 FROM events WHERE subject=? AND kind='board.workshop' AND seq>?",
+                params![root, cycle(tx, root)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
+                throttle = 10_000;
+            }
+            Some(match kind {
+                "note" => format!("工作坊已收到 {} 次证据更新，待核对。", notes + 1),
+                "artifact" => format!("工作坊已收到 {} 份文件，待核对。", files + 1),
+                _ => "共享记录存在分歧，待核对。".into(),
+            })
+        }
+        "coverage" => Some(format!(
+            "已核实 {} 项，{} 项待核实，{} 项有局限。",
+            data["supported"], data["remaining"], data["limited"]
+        )),
+        "converging" => Some("已检查目标覆盖情况，正在整理交付内容。".into()),
+        _ => None,
+    };
+    if let Some(message) = milestone {
+        let at = now();
+
+        let owner:Option<String>=tx.query_row("UPDATE board_tasks SET progress_message=?1,
+            progress_run_id=run_id,progress_updated_at=?2 WHERE id=?3 AND state IN ('running','waiting')
+            AND run_id IS NOT NULL AND progress_message IS NOT ?1 AND coalesce(progress_updated_at,0)<=?4
+            RETURNING run_id", params![message,at,root,at-throttle],|r| r.get(0)).optional()?;
+        if let Some(owner) = owner {
+            event(
+                tx,
+                "board.progress_updated",
+                root,
+                json!({"run_id":owner,"message":message,"updated_at":at,"milestone":kind}),
+            )?;
+        }
+    }
     event(
         tx,
         "board.workshop",
@@ -92,12 +147,64 @@ pub(super) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
     };
     let mut view = json!({"id":root,"mode":mode,
         "can_recruit":enabled && !split && !closing(tx,root,start)?});
+    let ledger = coverage::view(tx, root, start)?;
+    if !ledger["areas"].as_array().unwrap().is_empty() {
+        view["coverage"] = coverage::compact(&ledger);
+        view["mode"] = json!("swarm");
+    }
     if !items.is_empty() {
         view["goal"] = json!(instructions);
         view["acceptance"] = json!(acceptance);
         view["opportunities"] = json!(items);
     }
     Ok(view)
+}
+
+pub(super) fn open(
+    tx: &Transaction<'_>,
+    root: &str,
+    start: i64,
+    run: &str,
+    gap_key: &str,
+    input: PublishInput,
+) -> PResult<Value> {
+    let gap = gap_key.trim().to_lowercase();
+    if gap.is_empty() || gap.len() > crate::limits::IDENTIFIER_BYTES {
+        return Err(fault(400, "invalid_gap_key"));
+    }
+    input.validate()?;
+    let items = gaps(tx, root, start)?;
+    let title = &input.title;
+    Ok(
+        if let Some(existing) = items.iter().find(|i| i["key"] == gap) {
+            json!({"existing":existing,"created":false})
+        } else {
+            let ledger = coverage::view(tx, root, start)?;
+            let areas = ledger["areas"].as_array().unwrap();
+            if let Some(area) = areas.iter().find(|a| a["key"] == gap) {
+                if matches!(area["status"].as_str(), Some("limited" | "supported")) {
+                    return Err(fault(409, "coverage_reopen_required"));
+                }
+            } else if areas.len() >= crate::limits::BOARD_SPLIT_CHILDREN {
+                return Err(fault(409, "coverage_capacity_exhausted"));
+            }
+            let budget = Store::split_budget(tx, root, 0)?;
+            if items.len() >= crate::limits::BOARD_SPLIT_CHILDREN
+                || budget["remaining_energy"].as_i64().unwrap_or(0) <= 0
+                || budget["estimated_child_capacity"] == 0
+            {
+                return Err(fault(409, "swarm_budget_exhausted"));
+            }
+            let id = new_id();
+            insert_task(tx, &id, root, Some(root), &input, 1, None)?;
+            tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)",
+                            params![id,root,start,gap,run])?;
+            let opened =
+                json!({"task_id":id,"key":gap,"title":title,"created":true,"state":"pending"});
+            signal(tx, root, run, "opened", opened.clone())?;
+            opened
+        },
+    )
 }
 
 impl Store {
@@ -148,45 +255,47 @@ impl Store {
                 title,
                 instructions,
                 acceptance,
-            } => {
-                let gap = gap_key.trim().to_lowercase();
-                if gap.is_empty() || gap.len() > crate::limits::IDENTIFIER_BYTES {
-                    return Err(fault(400, "invalid_gap_key"));
-                }
-                let input = PublishInput {
+            } => open(
+                tx,
+                root,
+                start,
+                run,
+                gap_key,
+                PublishInput {
                     title: title.clone(),
                     instructions: instructions.clone(),
                     acceptance: acceptance.clone(),
                     verification: None,
                     energy_budget: None,
-                };
-                input.validate()?;
-                if let Some(existing) = items.iter().find(|i| i["key"] == gap) {
-                    json!({"existing":existing,"created":false})
-                } else {
-                    let budget = Self::split_budget(tx, root, 0)?;
-                    if items.len() >= crate::limits::BOARD_SPLIT_CHILDREN
-                        || budget["remaining_energy"].as_i64().unwrap_or(0) <= 0
-                        || budget["estimated_child_capacity"] == 0
-                    {
-                        return Err(fault(409, "swarm_budget_exhausted"));
-                    }
-                    let id = new_id();
-                    insert_task(tx, &id, root, Some(root), &input, 1, None)?;
-                    tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)",
-                            params![id,root,start,gap,run])?;
-                    let opened = json!({"task_id":id,"key":gap,"title":title,"created":true,"state":"pending"});
-                    signal(tx, root, run, "opened", opened.clone())?;
-                    opened
+                },
+            )?,
+            SwarmAction::Assess { areas } => {
+                if claimed != root {
+                    return Err(fault(409, "coverage_goal_owner_required"));
                 }
+                coverage::assess(tx, root, start, run, areas)?
             }
             SwarmAction::Converge { reason } => {
                 if claimed != root
-                    || items.is_empty()
+                    || view["coverage"].is_null()
                     || reason.trim().is_empty()
                     || reason.len() > crate::limits::TASK_PROGRESS_BYTES
                 {
                     return Err(fault(409, "swarm_goal_owner_and_reason_required"));
+                }
+                if !view["coverage"]["unresolved"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+                {
+                    return receipt(
+                        tx,
+                        &command,
+                        key,
+                        fingerprint,
+                        json!({"converged":false,"coverage":view["coverage"],
+                       "next_action":"Assess unresolved keys with specific evidence or documented limits before converging."}),
+                    );
                 }
                 // Only retire unassigned work. Never abort a side effect or an active lease.
                 let mut retired = 0;
@@ -198,7 +307,7 @@ impl Store {
                         retired += 1;
                     }
                 }
-                let result = json!({"reason":reason.chars().take(400).collect::<String>(),"retired":retired,"finish_active_work":true});
+                let result = json!({"converged":true,"reason":reason.chars().take(400).collect::<String>(),"retired":retired,"finish_active_work":true});
                 signal(tx, root, run, "converging", result.clone())?;
                 result
             }
@@ -262,7 +371,26 @@ pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool>
         .filter(|i| matches!(i["state"].as_str(), Some("running" | "pending" | "waiting")))
         .count();
     if open == 0 {
-        return Ok(false);
+        // One bounded recovery for an owner that skipped the delivery preflight.
+        // Keep the draft as a handoff and never spin on a non-compliant model.
+        let ledger = coverage::view(tx, root, start)?;
+        if ledger["unresolved"].as_array().unwrap().is_empty()
+            || crate::energy::available(tx, root)? <= 0
+        {
+            return Ok(false);
+        }
+        let retried:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.coverage_retry')",params![root,start],|r|r.get(0))?;
+        if retried {
+            return Ok(false);
+        }
+        tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?",[root])?;
+        event(
+            tx,
+            "board.coverage_retry",
+            root,
+            json!({"source_run_id":run,"unresolved":ledger["unresolved"]}),
+        )?;
+        return Ok(true);
     }
     tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?", [root])?;
     event(
