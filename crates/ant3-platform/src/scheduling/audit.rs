@@ -170,20 +170,41 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         snapshot["updates"].as_array_mut().unwrap().push(update);
     }
     snapshot["updates"].as_array_mut().unwrap().reverse();
-    let mut files = tx.prepare("SELECT id,name,digest,bytes,CASE WHEN kind!='binary' AND bytes<=?1 THEN content END,run_id
-        FROM workspace_artifacts WHERE run_id=?2 OR run_id IN
-          (SELECT run_id FROM board_tasks WHERE parent_id=?3 AND created_at>=?4 AND state='completed')
-        ORDER BY run_id=?2 DESC,created_at,id LIMIT 65")?;
-    let rows = files.query_map(params![limit,run,task["id"].as_str(),task["created_at"].as_i64().unwrap_or_default()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,Option<String>>(4)?,row.get::<_,String>(5)?)))?;
-    for row in rows {
-        let (id,name,checksum,bytes,content,source) = row?;
-        if content.as_ref().is_none_or(|text|crate::workspaces::digest(text) != checksum) {snapshot["incomplete"] = true.into();}
-        let mut file = json!({"id":id,"name":name,"digest":checksum,"bytes":bytes,"content":content,"source_run_id":source});
-        if file.to_string().len()+1 > remaining { file["content"] = Value::Null; snapshot["incomplete"] = true.into(); }
-        let size = file.to_string().len()+1;
-        if size > remaining || snapshot["artifacts"].as_array().unwrap().len() == 64 {snapshot["incomplete"] = true.into();break;}
+    // Reserve the directory first. A large early file must not hide later receipts.
+    let (files, truncated) = crate::board::delivery::manifest(tx, task["id"].as_str().unwrap())?;
+    if truncated {
+        snapshot["incomplete"] = true.into();
+    }
+    for mut file in files {
+        file["content"] = Value::Null;
+        let size = file.to_string().len() + 1;
+        if size > remaining {
+            snapshot["incomplete"] = true.into();
+            break;
+        }
         remaining -= size;
         snapshot["artifacts"].as_array_mut().unwrap().push(file);
+    }
+    let mut read = tx.prepare(
+        "SELECT content FROM workspace_artifacts WHERE id=? AND kind!='binary' AND bytes<=?",
+    )?;
+    let mut incomplete = false;
+    for file in snapshot["artifacts"].as_array_mut().unwrap() {
+        let content: Option<String> = read.query_row(
+            params![file["id"].as_str(), remaining], |r| r.get(0),
+        ).optional()?;
+        if let Some(text) = content
+            && file["digest"] == crate::workspaces::digest(&text)
+            && let Some(left) = remaining.checked_sub(json!(&text).to_string().len())
+        {
+            file["content"] = Value::String(text);
+            remaining = left;
+        } else {
+            incomplete = true;
+        }
+    }
+    if incomplete {
+        snapshot["incomplete"] = true.into();
     }
     if snapshot.to_string().len() > limit {
         return Ok(json!({"source_digest":digest(&original),"incomplete":true,"reason":"Evidence exceeds the review limit"}).to_string());

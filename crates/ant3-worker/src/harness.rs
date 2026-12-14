@@ -105,11 +105,11 @@ pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'stati
     let Some(task) = task else {
         return "execute";
     };
-    if task["review_state"] == "changes_requested" {
-        return "revise";
-    }
     if !task["result"].is_null() && task["state"] == "running" {
         return "integrate";
+    }
+    if task["review_state"] == "changes_requested" {
+        return "revise";
     }
     if !task["parent_id"].is_null() {
         return "contribute";
@@ -120,10 +120,10 @@ pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'stati
 pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     let stage = match phase {
         "integrate" => {
-            "Read every completed child contribution in full via platform.board.result, including paginated results. Reconcile contradictory evidence, remove repetition, check every original requirement and deliver the integrated work itself. Do not split again or return a summary of who did what."
+            "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read platform.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
         }
         "revise" => {
-            "Apply the latest feedback to the previous version. Preserve accepted work and verify the changed portion before delivering the revision."
+            "Map blocking feedback to the smallest missing evidence or edits. Reuse verified materials and check only affected portions. Prefer a direct correction. Delegate only independent gaps worth the extra handoff."
         }
         "contribute" => {
             "Deliver your bounded contribution in full with sources and limitations, ready for integration. Keep the shared brief, voice and order."
@@ -144,7 +144,7 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     }
     if matches!(phase, "execute" | "integrate" | "revise" | "contribute") {
         prompt.push_str(" Inspect supplied material and verify important claims against original evidence. When research is needed, pursue independent sources and contrary evidence, check dates and scope, and cite the exact sources supporting each material claim. Distinguish observation from inference. Check truncated results and unresolved conflicts before concluding. Use only public search terms, never private attachment text. After a tool failure try a different permitted source or method. Never bypass a denial. If only the user can supply missing information, call platform.run.ask_user alone and wait instead of ending with a request. After the answer, continue the original deliverable. If a required capability remains unavailable, state the blocker and unfinished criteria explicitly.");
-        prompt.push_str(" Verify the final version against the requested format, scope and acceptance criteria. Return the actual answer or artifact first, then concise verification and material limitations. Keep execution logs out of the final reply. A writing request requires the complete finished text, not an outline or completion notice.");
+        prompt.push_str(" Before writing the final version, match each explicit requirement to supporting evidence or a named limitation. Resolve reachable gaps first. Verify the final format and scope. Return the actual answer or artifact first, then concise verification and material limitations. Keep execution logs out of the final reply. A writing request requires the complete finished text, not an outline or completion notice.");
         if publish {
             prompt.push_str(" For requested files, check the final file, call platform.workspace.publish with a stable command_key and cite its returned ID. A local write alone is not delivery.");
         } else {
@@ -152,4 +152,43 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
         }
     }
     prompt
+}
+
+/// The execution input already carries the task, feedback and a bounded
+/// handoff. Avoid replaying prior reviews and peer reports in the system
+/// prefix. The full board remains accessible through the read tool.
+pub(super) fn initial_board(mut view: Value, phase: &str) -> Value {
+    if !matches!(phase, "integrate" | "revise" | "contribute") {
+        return view;
+    }
+    let target = view["scope"]["claimed_task_id"].clone();
+    let tasks = view["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|task| task["id"] != target)
+        .map(|task| {
+            json!({"id":task["id"],"parent_id":task["parent_id"],
+            "title":task["title"],"state":task["state"]})
+        })
+        .collect::<Vec<_>>();
+    view["tasks"] = json!(tasks);
+    view["target_task"] = json!({"id":target,"depth":view["target_task"]["depth"],
+        "parent_id":view["target_task"]["parent_id"],"review_state":view["target_task"]["review_state"]});
+    view
+}
+
+#[test]
+fn revised_integration_uses_the_handoff_once() {
+    let task = json!({"id":"root","state":"running","result":{"output":"split"},
+        "review_state":"changes_requested","reviews":[{"feedback":"missing"}]});
+    let stage = phase(Some(&task), false, false);
+    assert_eq!(stage, "integrate");
+    let view = json!({"scope":{"claimed_task_id":"root"},"target_task":task,
+        "tasks":[task,{"id":"child","result":{"output":"lengthy evidence"}}]});
+    let input = initial_board(view, stage);
+    assert_eq!(input["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(input["tasks"][0]["id"], "child");
+    assert!(!input.to_string().contains("lengthy evidence"));
+    assert!(!input.to_string().contains("missing"));
 }

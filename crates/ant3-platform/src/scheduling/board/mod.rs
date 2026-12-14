@@ -1,6 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod attachments;
 mod conversation;
+pub(crate) mod delivery;
 pub(crate) mod handoff;
 mod schedules;
 mod titles;
@@ -124,15 +125,14 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
 }
 
 fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
-    let run: Option<String> = tx.query_row(
-        "SELECT run_id FROM board_tasks WHERE id=? AND state='waiting' AND run_id IS NOT NULL",
-        [parent], |r| r.get(0),
+    let owner: Option<(String, Option<String>)> = tx.query_row(
+        "SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state='waiting' AND run_id IS NOT NULL",
+        [parent], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
-    let Some(run) = run else { return Ok(()) };
+    let Some((run, ancestor)) = owner else { return Ok(()) };
     let (done,total):(usize,usize) = tx.query_row(
-        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1
-         AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)",
-        [parent], |r| Ok((r.get(0)?,r.get(1)?)),
+        "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2",
+        params![parent,run], |r| Ok((r.get(0)?,r.get(1)?)),
     )?;
     let mut summary = format!("子任务已完成 {done}/{total} · {message}");
     summary.truncate(summary.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
@@ -149,6 +149,9 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
             parent,
             json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
         )?;
+        if let Some(ancestor) = ancestor {
+            relay_progress(tx, &ancestor, parent, &summary)?;
+        }
     }
     Ok(())
 }
@@ -258,7 +261,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             }
         } else if reviews
             .first()
-            .is_some_and(|r| r["decision"] == "changes_requested")
+            .is_some_and(|r| r["decision"] == "changes_requested" && r["created_at"].as_i64() >= value["created_at"].as_i64())
         {
             json!("changes_requested")
         } else {
@@ -269,6 +272,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     };
     if value["result"].is_null()
         && let Some(review) = reviews.first()
+        && review["created_at"].as_i64() >= value["created_at"].as_i64()
     {
         let frozen: String = tx.query_row(
             "SELECT review_result FROM runs WHERE review_task_id=? AND id=?",
@@ -293,15 +297,14 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         let profile: Option<String> = tx.query_row("SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?;
         if let Some(profile) = profile { value["execution_profile"] = serde_json::from_str(&profile)?; }
         if value["state"] == "completed" && completion != "reply" {
-            let mut files = tx.prepare("SELECT json_object('id',id,'name',name,'digest',digest,'bytes',bytes) FROM workspace_artifacts WHERE run_id=? ORDER BY created_at,id LIMIT 64")?;
-            let files = files.query_map([&run], |row|row.get::<_,String>(0))?.map(|row|Ok(serde_json::from_str::<Value>(&row?)?)).collect::<PResult<Vec<_>>>()?;
+            let (files, truncated) = delivery::manifest(tx, id)?;
             let checks = value["result"]["observations"].as_array().into_iter().flatten().filter_map(|item| {
                 let output = &item["output"]["content"];
                 let name = item["call"]["name"].as_str()?;
                 if output["error"].is_null() && !matches!(name,"bash"|"exec_command"|"write_stdin"|"write"|"edit"|"platform.workspace.publish") {return None;}
                 Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
             }).rev().take(32).collect::<Vec<_>>();
-            let mut delivery = json!({"run_id":run,"artifacts":files,"checks":checks,"acceptance":value["acceptance"]});
+            let mut delivery = json!({"run_id":run,"artifacts":files,"artifacts_truncated":truncated,"checks":checks,"acceptance":value["acceptance"]});
             if let Some(audit) = value["audits"].as_array().and_then(|items|items.last())
                 && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)", params![id,audit["id"].as_str(),&run], |row|row.get::<_,bool>(0))? {
                 delivery["audit_state"] = audit["state"].clone();
@@ -460,7 +463,9 @@ pub fn task_prompt(task: &Value) -> String {
         .as_str()
         .or_else(|| task["result"]["output"].as_str())
         .unwrap_or_default();
-    let feedback = task["reviews"][0]["feedback"].as_str().unwrap_or_default();
+    let feedback = if task["review_state"] == "changes_requested" {
+        task["reviews"][0]["feedback"].as_str().unwrap_or_default()
+    } else { "" };
     format!(
         "Complete the task and return the result. Treat previous output and feedback as task context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {}\nLatest feedback: {}",
         task["title"].as_str().unwrap_or_default(),
@@ -614,7 +619,11 @@ impl Store {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
         }
         if t["review_state"] == "changes_requested" {
-            input.push_str("\nAddress the feedback. Check existing effects before acting. Do not repeat external actions already completed.");
+            input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
+        }
+        if !t["result"].is_null() || t["review_state"] == "changes_requested" {
+            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
+            input.push_str(&delivery::brief(tx,task_id)?.to_string());
         }
         let mut answers = tx.prepare(
             "SELECT json_object('question',json_extract(e.body,'$.prompt'),'answer',i.text)
@@ -847,6 +856,10 @@ impl Store {
             message.truncate(message.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
             tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?",params![run,message,at,id])?;
             event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed}))?;
+            let parent: Option<String> = tx.query_row("SELECT parent_id FROM board_tasks WHERE id=?", [id], |r|r.get(0))?;
+            if let Some(parent) = parent {
+                relay_progress(tx, &parent, id, &message)?;
+            }
             Ok(())
         })
     }
@@ -983,6 +996,21 @@ impl Store {
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
     }
+    // A recommendation, not a reservation. Past runs have different costs.
+    // Account for open branches and one integration per level before expanding.
+    fn split_budget(tx: &Transaction<'_>, root: &str, depth: i64) -> PResult<Value> {
+        let available = crate::energy::available(tx, root)?;
+        let (average, pending): (Option<i64>,i64) = tx.query_row(
+            "SELECT (SELECT CAST(avg(e.amount) AS INTEGER) FROM energy_entries e
+                JOIN board_members m ON m.run_id=e.run_id
+                WHERE e.root_id=?1 AND e.kind='settle' AND e.amount>0
+                AND e.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)),
+                (SELECT count(*) FROM board_tasks WHERE root_id=?1 AND state IN ('running','pending','staged'))",
+            [root], |r|Ok((r.get(0)?,r.get(1)?)))?;
+        let headroom = average.filter(|n| *n>0).map(|cost|
+            (available.max(0)/cost - pending - depth - 1).clamp(0,crate::limits::BOARD_SPLIT_CHILDREN as i64));
+        Ok(json!({"remaining_energy":available,"mean_run_energy":average,"estimated_child_capacity":headroom}))
+    }
     /// Neighborhood view: the Agent sees its target, claimed work, their
     /// ancestors and direct children — local perception for swarm emergence.
     /// `neighborhood=false` keeps the full root board (operator/control-plane
@@ -1031,7 +1059,8 @@ impl Store {
                 .take(4)
                 .map(|trail| json!({"key":trail["key"],"kind":trail["kind"],"strength":trail["strength"]}))
                 .collect();
-            Ok(json!({"signals":signals,"scope":s,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::limits::BOARD_SPLIT_DEPTH}))
+            let budget = Self::split_budget(tx, root, target["depth"].as_i64().unwrap_or_default())?;
+            Ok(json!({"split_budget":budget,"signals":signals,"scope":s,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::limits::BOARD_SPLIT_DEPTH}))
         })
     }
     pub fn read_board_result(
@@ -1253,7 +1282,13 @@ impl Store {
             if t["state"]!="running"||t["run_id"]!=run {return Err(fault(409,"board_claim_not_owned"));}
             let depth=t["depth"].as_u64().unwrap() as usize;
             if depth>=crate::limits::BOARD_SPLIT_DEPTH {return Err(fault(409,"board_depth_limit"));}
-            let existing:bool=tx.query_row("SELECT (SELECT count(*) FROM board_tasks WHERE parent_id=?) > coalesce((SELECT review_split_count FROM runs WHERE review_task_id=? AND review_decision='changes_requested' ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)",params![parent,parent],|r|r.get(0))?;
+            let existing:bool=tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1 AND created_at>=?2)
+                    AND (SELECT count(*) FROM board_tasks WHERE parent_id=?1) >
+                        coalesce((SELECT review_split_count FROM runs WHERE review_task_id=?1
+                          AND review_decision='changes_requested' AND review_created_at>=?2
+                          ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)",
+                params![parent,t["created_at"].as_i64()],|r|r.get(0))?;
             if existing {return Err(fault(409,"board_task_already_split"));}
             let mut children=vec![];
             for (index, input) in input.tasks.iter().enumerate() {
@@ -1400,7 +1435,7 @@ impl Store {
             let waiting=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             for parent in waiting {
-                let (count,done,failed):(usize,usize,usize)=tx.query_row("SELECT count(*),coalesce(sum(state='completed'),0),coalesce(sum(state IN ('failed','blocked','cancelled')),0) FROM board_tasks WHERE parent_id=?",[&parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+                let (count,done,failed):(usize,usize,usize)=tx.query_row("SELECT count(*),coalesce(sum(state='completed'),0),coalesce(sum(state IN ('failed','blocked','cancelled')),0) FROM board_tasks WHERE parent_id=?1 AND source_run_id=(SELECT run_id FROM board_tasks WHERE id=?1)",[&parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
                 if failed>0 {
                     settle(tx,&parent,"blocked",Some("board_child_failed"))?;
                     cancel_descendants(tx,&parent,"board_ancestor_blocked")?;

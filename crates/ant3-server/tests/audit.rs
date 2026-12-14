@@ -415,3 +415,155 @@ fn invalid_policies_and_verdicts_are_rejected() {
         "invalid_board_verification"
     );
 }
+
+#[test]
+fn revised_delivery_keeps_original_and_nested_evidence() {
+    use ant3_platform::board::SplitInput;
+    let (s, root) = fixture(Some(policy()));
+    let start = |task: &Value| {
+        let run = work(&s, task);
+        s.claim_board_task(id(&run), id(task)).unwrap();
+        run
+    };
+    let publish = |run: &Value, name: &str| {
+        s.publish_workspace_artifact(
+            id(run),
+            &ant3_platform::workspaces::PublishInput {
+                name: name.into(),
+                path: Some(name.into()),
+                value: None,
+            },
+            "publish",
+            |_, _| Ok(name.as_bytes().to_vec()),
+        )
+        .unwrap()
+    };
+    let original = start(&root);
+    publish(&original, "base.md");
+    finish(&s, &original, "Base report");
+    let reviewer = dispatch_audit(&s);
+    s.submit_board_audit(
+        id(&reviewer),
+        &json!({"status":"failed","reason":"missing appendix"}),
+    )
+    .unwrap();
+    finish(&s, &reviewer, "failed");
+    let split = |task: &Value, title: &str| {
+        let run = start(task);
+        s.split_board_task(
+            id(&run),
+            &SplitInput {
+                tasks: vec![input(title, None)],
+            },
+            "split",
+        )
+        .unwrap();
+        finish(&s, &run, "split");
+        s.board_pending().unwrap().remove(0)
+    };
+    let child = split(&root, "appendix");
+    let leaf = split(&child, "source");
+    let author = start(&leaf);
+    s.generation_progress(id(&author), 45).unwrap();
+    let progress = s.board_task(id(&root)).unwrap()["progress"].clone();
+    s.update_board_progress(id(&author), "checking source", "step")
+        .unwrap();
+    let milestone = s.board_task(id(&root)).unwrap()["progress"].clone();
+    publish(&author, "source.md");
+    finish(&s, &author, "verified");
+    let editor = start(&child);
+    publish(&editor, "appendix.md");
+    finish(&s, &editor, "appendix");
+    let revision = start(&root);
+    let prompt = s
+        .execution_prompt(&s.board_task(id(&root)).unwrap())
+        .unwrap();
+    publish(&revision, "revision.md");
+    finish(&s, &revision, "Revised");
+    let reviewer = dispatch_audit(&s);
+    let page = s.board_audit_evidence(id(&reviewer), 0, 12000).unwrap();
+    let evidence: Value = serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+    let files = evidence["artifacts"].as_array().unwrap();
+    assert_eq!(files.len(), 4);
+    assert_eq!(files[0]["name"], "revision.md");
+    assert!(files.iter().all(|f| f["content"] == f["name"]));
+    assert_eq!(evidence["incomplete"], false);
+    assert_eq!(
+        s.board_task(id(&root)).unwrap()["delivery"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(progress["message"].as_str().unwrap().contains("45"));
+    assert!(
+        milestone["message"]
+            .as_str()
+            .unwrap()
+            .contains("checking source")
+    );
+    assert!(prompt.contains("base.md") && prompt.contains("source.md"));
+    assert_eq!(files[0]["url"], format!("ant3-artifact:{}", id(&files[0])));
+    s.submit_board_audit(
+        id(&reviewer),
+        &json!({"status":"passed","reason":"complete"}),
+    )
+    .unwrap();
+    finish(&s, &reviewer, "accepted");
+    let next = s
+        .continue_board_task(id(&root), &input("follow-up", None), "next", &[], None)
+        .unwrap();
+    let follow_up = start(&next);
+    publish(&follow_up, "new.md");
+    finish(&s, &follow_up, "new");
+    let current = s.board_task(id(&root)).unwrap();
+    let fresh = current["delivery"]["artifacts"].as_array().unwrap();
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0]["name"], "new.md");
+}
+
+#[test]
+fn oversized_publication_preserves_other_receipts_without_passing() {
+    let (s, task) = fixture(Some(policy()));
+    let run = work(&s, &task);
+    s.claim_board_task(id(&run), id(&task)).unwrap();
+    for (name, bytes) in [
+        ("small.txt", 10),
+        ("large.txt", ant3_platform::limits::AUDIT_EVIDENCE_BYTES + 1),
+    ] {
+        s.publish_workspace_artifact(
+            id(&run),
+            &ant3_platform::workspaces::PublishInput {
+                name: name.into(),
+                path: Some(name.into()),
+                value: None,
+            },
+            name,
+            |_, _| Ok(vec![b'x'; bytes]),
+        )
+        .unwrap();
+    }
+    finish(&s, &run, "published");
+    let reviewer = dispatch_audit(&s);
+    let page = s.board_audit_evidence(id(&reviewer), 0, 12000).unwrap();
+    let evidence: Value = serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+    let files = evidence["artifacts"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(
+        files
+            .iter()
+            .any(|f| f["name"] == "large.txt" && f["content"].is_null())
+    );
+    assert!(
+        files
+            .iter()
+            .any(|f| f["name"] == "small.txt" && f["content"] == "xxxxxxxxxx")
+    );
+    assert_eq!(evidence["incomplete"], true);
+    assert_eq!(
+        s.submit_board_audit(id(&reviewer), &json!({"status":"passed","reason":"read"}))
+            .unwrap_err()
+            .1,
+        "audit_evidence_incomplete"
+    );
+}

@@ -208,6 +208,7 @@ crates/
 │   │   │   ├── board/
 │   │   │   │   ├── attachments.rs
 │   │   │   │   ├── conversation.rs
+│   │   │   │   ├── delivery.rs
 │   │   │   │   ├── handoff.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── schedules.rs

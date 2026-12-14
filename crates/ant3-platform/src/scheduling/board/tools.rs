@@ -39,7 +39,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         7 => (
             "platform.board.delivery",
-            "Present a standalone deliverable (delivery) or request explicit sign-off (review). After file publication omit summary and reply briefly with findings, limitations and file ID unless full text was requested. For an inline document supply summary and return full Markdown. Ordinary replies need no call. This cannot grant permission or accept work.",
+            "Present a standalone deliverable (delivery) or request explicit sign-off (review). After file publication omit summary and reply briefly with findings, limitations and file ID unless full text was requested. For an inline document supply summary and return full Markdown. Check the returned preflight for missing contributions and files before finalizing. Cite relevant published files as [name](ant3-artifact:ID). Ordinary replies need no call. This cannot grant permission or accept work.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "kind":{"type":"string","enum":["delivery","review"]},
                 "summary":{"type":"string","minLength":1,"maxLength":240,"description":"One or two plain sentences with the main finding and important limitations. No status or approval claims."}
@@ -227,7 +227,7 @@ impl Tool for BoardTool {
                     }
                     receipt["summary"] = json!(summary);
                 }
-                Ok(receipt)
+                super::delivery::preflight(&self.store, &self.run, receipt)
             }
             _ => {
                 let input: ResultPage =
