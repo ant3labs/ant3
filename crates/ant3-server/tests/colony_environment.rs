@@ -31,6 +31,7 @@ async fn start(dir: &Path) -> (Daemon, oneshot::Sender<()>) {
             model: String::new(),
             acp_executors: None,
             imported_history_db: None,
+            kernel: Vec::new(),
         },
         async {
             let _ = stopped.await;

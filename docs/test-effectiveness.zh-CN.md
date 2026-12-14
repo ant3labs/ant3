@@ -9,6 +9,8 @@
 | 误报 | 失败来自过期断言、测试数据、环境或脚本，目标行为已核实符合预期。 |
 | 待验证 | 已观察到异常，仍缺少确认原因或判定效果的证据。 |
 
+2026-12-14 有效拦截。[路由测试](../crates/ant3-server/tests/routing.rs)先复现自选开启后默认分派仍把协作任务改为 provisioned。修正筛选和 SQL 参数顺序后，协作任务留给待命池、单兵照常执行。[待命池](../crates/ant3-server/tests/selfselect.rs)验证淘汰阈值及关闭后的容量释放。[工作坊](../crates/ant3-server/tests/board.rs)覆盖计数不招募、衰减、认领竞争和封闭缺口。[搜索](../crates/ant3-worker/src/actions/web/tests.rs)先复现单条相关结果掩盖无关列表，修复后通过。[记忆召回](../crates/ant3-platform/src/colony_knowledge/harvest.rs)拦截收紧条件后完整名称漏召回，补充连续短语匹配后通过。[调参测试](../crates/ant3-platform/src/settings/tuning.rs)检查字段覆盖和批量更新原子性。
+
 2026-12-14 有效拦截。[共同问法检索测试](../crates/ant3-platform/src/colony_knowledge/harvest.rs)在仅有两个重合双字片段时误召回其他主题。收紧自动带入条件后，原失败用例通过。用仰望任务的四条覆盖记录回放，销量、历史、年款价格的首条结果均符合预期，另外三个公司问题均未命中。运行 `cargo test -p ant3-platform --lib colony_knowledge`。
 
 2026-12-14 漏检后补测。调研未主动登记目标时，验收可以跳过关键来源缺口。使用原始任务回执回放时，按搜索命中频率排序会让重复报道挤掉新出现的直接线索。调整后，写作前的复核已包含该线索。[调研检查测试](../crates/ant3-platform/src/scheduling/board/research.rs)覆盖候选排序、空正文、重复提示与单兵执行。[验收测试](../crates/ant3-server/tests/audit.rs)验证没有计划时，缺少来源复核说明的通过判定仍被拒绝。回放只验证线索进入上下文，未验证模型采用或最终事实准确率。

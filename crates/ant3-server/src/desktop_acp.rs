@@ -266,6 +266,7 @@ mod tests {
                 model: String::new(),
                 acp_executors: None,
                 imported_history_db: None,
+                kernel: Vec::new(),
             },
             async {
                 let _ = stopped.await;

@@ -5,10 +5,10 @@
 //! switches (`ANT3_SELF_SELECT`, `ANT3_BOARD_EXPLORATION`) on first boot; once
 //! saved, the stored value wins.
 use crate::{domain::*, store::Store};
-use ant3_domain::division::{IDLE_BURN_PER_MIN, POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
+use ant3_domain::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
 use ant3_domain::energy::{
-    ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT, ENERGY_RESERVE,
-    ENERGY_UNKNOWN_COST, TOKENS_PER_ENERGY,
+    ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
+    ENERGY_UNKNOWN_COST,
 };
 use ant3_domain::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 use rusqlite::{Transaction, params};
@@ -16,9 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Upper bound for the colony energy pool (2^30). Operators may park a large
-/// pool for long experiments; the ledger itself stays i64.
-pub use crate::limits::MAX_COLONY_BUDGET;
+pub mod tuning;
 pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,8 +61,6 @@ pub struct TraceSettings {
 pub struct SelfSelectSettings {
     pub enabled: bool,
     pub pool_max: i64,
-    pub idle_burn_per_min: i64,
-    pub colony_budget: i64,
     pub poor_failures: i64,
 }
 
@@ -72,11 +68,9 @@ pub struct SelfSelectSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct EnergySettings {
     pub default_budget: i64,
-    pub reserve: i64,
     pub unknown_cost: i64,
     pub complete_refund: i64,
     pub accept_refund: i64,
-    pub tokens_per_energy: i64,
 }
 
 fn env_on(name: &str) -> bool {
@@ -98,8 +92,6 @@ impl Default for SelfSelectSettings {
         Self {
             enabled: env_on("ANT3_SELF_SELECT"),
             pool_max: SELF_SELECT_POOL_MAX as i64,
-            idle_burn_per_min: IDLE_BURN_PER_MIN,
-            colony_budget: crate::limits::COLONY_BUDGET_DEFAULT,
             poor_failures: POOR_PRESET_FAILURES as i64,
         }
     }
@@ -108,11 +100,9 @@ impl Default for EnergySettings {
     fn default() -> Self {
         Self {
             default_budget: ENERGY_DEFAULT,
-            reserve: ENERGY_RESERVE,
             unknown_cost: ENERGY_UNKNOWN_COST,
             complete_refund: ENERGY_COMPLETE_REFUND,
             accept_refund: ENERGY_ACCEPT_REFUND,
-            tokens_per_energy: TOKENS_PER_ENERGY,
         }
     }
 }
@@ -202,19 +192,15 @@ impl Settings {
         }
         let s = &self.self_select;
         if !(1..=crate::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
-            || s.idle_burn_per_min != 0
-            || !(0..=MAX_COLONY_BUDGET).contains(&s.colony_budget)
             || !(1..=100).contains(&s.poor_failures)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let e = &self.energy;
         if !(1..=ant3_domain::energy::ENERGY_MAX).contains(&e.default_budget)
-            || e.reserve != 0
             || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
             || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
             || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
-            || e.tokens_per_energy != 1
         {
             return Err(fault(400, "invalid_settings"));
         }

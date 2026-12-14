@@ -10,7 +10,7 @@ fn cjk(c: char) -> bool {
 
 static SEGMENTER: std::sync::LazyLock<jieba_rs::Jieba> =
     std::sync::LazyLock::new(jieba_rs::Jieba::new);
-fn tokens(s: &str) -> Vec<String> {
+pub(crate) fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     if s.chars().any(cjk) {
         out.extend(
@@ -122,7 +122,7 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
         let item = decode(&row?)?;
         let labels = std::iter::once(&item.topic).chain(item.aliases.iter());
         let mut exact = false;
-        let mut overlap = 0;
+        let mut close = false;
         for label in labels {
             let lower = label.to_lowercase();
             exact |= if lower.chars().any(cjk) {
@@ -134,14 +134,16 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
                         && q[at + lower.len()..].chars().next().is_none_or(boundary)
                 })
             };
-            let common = tokens(label)
-                .into_iter()
-                .filter(|t| terms.contains(t))
-                .collect::<BTreeSet<_>>();
-            overlap = overlap.max(common.len());
+            let tokens = tokens(label).into_iter().collect::<BTreeSet<_>>();
+            let common = tokens.intersection(&terms).count();
+            // A multi-character phrase inside a conversational label can
+            // match even when the surrounding question is worded differently.
+            let chars=lower.chars().collect::<Vec<_>>();
+            let interior=chars.windows(4).skip(1).any(|w|w.iter().all(|c|cjk(*c)) && q.contains(&w.iter().collect::<String>()));
+            close |= common >= 3 && (common * 4 >= tokens.len() * 3 || interior);
         }
         // Avoid injecting unrelated tasks based solely on generic body words.
-        if strict && !exact && overlap < 3 {
+        if strict && !exact && !close {
             continue;
         }
         hits.push((!exact, item));

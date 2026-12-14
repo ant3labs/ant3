@@ -468,3 +468,14 @@ async fn pdf_text_and_bytes_survive_a_retry_without_network() {
     assert_eq!(next["found"],true);
     assert_eq!(next["pdf_bytes"],8);
 }
+
+#[test]
+fn a_single_matching_row_does_not_mask_unrelated_results_or_wrong_site() {
+    let rows = vec![json!({"url":"https://site.org/a","title":"Orchid Tower"}),
+        json!({"url":"https://other.org/b","title":"Orchid plants"}),
+        json!({"url":"https://other.org/c","title":"Orchid garden"}),
+        json!({"url":"https://other.org/d","title":"Orchid care"})];
+    assert!(search::weak_match(search::relevance("Orchid Tower documentation", &rows),rows.len()));
+    assert_eq!(search::relevance("site:example.com Orchid Tower", &rows[..1]),0);
+    assert_eq!(search::relevance("site:site.org Orchid Tower", &rows[..1]),1);
+}

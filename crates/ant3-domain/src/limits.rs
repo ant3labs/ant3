@@ -13,7 +13,6 @@ pub const REWORK_CHAIN_LIMIT: usize = 8;
 pub const REWORK_COOLDOWN_BASE_MS: i64 = 60_000;
 pub const REWORK_COOLDOWN_MAX_MS: i64 = 900_000;
 pub const SELF_SELECT_POOL_MAX: usize = 64;
-pub const IDLE_BURN_PER_MIN: i64 = 0;
 pub const POOR_PRESET_FAILURES: u32 = 3;
 pub const TRACE_HALF_LIFE_MS: i64 = 30 * 60 * 1000;
 pub const TRACE_MAX_STRENGTH: f64 = 100.0;
@@ -106,9 +105,6 @@ pub const ENERGY_RESERVE: i64 = 0;
 pub const ENERGY_UNKNOWN_COST: i64 = 1_500;
 pub const ENERGY_ACCEPT_REFUND: i64 = 4_000;
 pub const ENERGY_COMPLETE_REFUND: i64 = 500;
-pub const TOKENS_PER_ENERGY: i64 = 1;
-pub const MAX_COLONY_BUDGET: i64 = 1_073_741_824;
-pub const COLONY_BUDGET_DEFAULT: i64 = 200_000;
 pub const ENERGY_ADJUSTMENT_MAX: i64 = 1_000_000;
 
 // Product conversation context

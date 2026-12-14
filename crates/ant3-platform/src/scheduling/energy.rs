@@ -104,7 +104,7 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
         let input = usage["input"].as_u64().unwrap_or(0);
         let output = usage["output"].as_u64().unwrap_or(0);
         let cached = usage["cached_input"].as_u64();
-        (usage_cost_with(input, output, cached, settings.tokens_per_energy), "settle")
+        (usage_cost(input, output, cached), "settle")
     } else {
         (settings.unknown_cost, "settle_unknown")
     };
@@ -183,7 +183,7 @@ impl Store {
                 "spent": spent,
                 "refunded": refunded,
                 "available": budget + refunded - spent - reserved,
-                "reserve_per_run": Settings::load(tx)?.energy.reserve,
+                "reserve_per_run": ENERGY_RESERVE,
                 "ledger": entries,
             }))
         })

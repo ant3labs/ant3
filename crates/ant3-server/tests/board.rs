@@ -2608,7 +2608,7 @@ fn retry_recovers_scoped_public_sources_not_private_tool_output() {
 }
 
 #[test]
-fn serial_coverage_receives_one_budgeted_parallel_recheck() {
+fn tool_count_alone_cannot_trigger_collaboration() {
     use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
     let (s, t) = fixture();
     let owner = provision(&s, &t);
@@ -2635,15 +2635,75 @@ fn serial_coverage_receives_one_budgeted_parallel_recheck() {
     })
     .unwrap();
     s.tool_activity_progress(id(&owner), 12).unwrap();
-    let delta = s.peer_changes(id(&owner), 0).unwrap().unwrap();
-    assert_eq!(
-        delta["untrusted_peer_changes"][0]["change"],
-        "parallel_review"
-    );
-    assert!(
-        s.peer_changes(id(&owner), delta["workshop_cursor"].as_i64().unwrap())
-            .unwrap()
-            .is_none()
-    );
+    assert!(s.peer_changes(id(&owner), 0).unwrap().is_none());
     assert!(s.board_pending().unwrap().is_empty());
+}
+
+#[test]
+fn research_demand_is_receipt_scoped_and_cannot_recruit_twice_for_a_gap() {
+    use ant3_platform::board::{Area, CoverageStatus, SwarmAction};
+    let (s,t)=fixture();
+    let owner=provision(&s,&t);
+    s.claim_board_task(id(&owner),id(&t)).unwrap();
+    let plan=SwarmAction::Assess{areas:["history","costs","limitations"].into_iter().map(|key|Area{
+        key:key.into(),objective:format!("Check public {key}"),status:CoverageStatus::Open,evidence:"Compare original sources".into(),
+    }).collect()};
+    s.swarm_action(id(&owner),&plan,"early").unwrap();
+    assert!(s.board_pending().unwrap().is_empty());
+    for q in ["project history","maintenance costs","irrelevant"] {
+        s.record("execution.tool_completed",id(&owner),json!({"data":{"call":{"name":"web_search","arguments":{"query":q}},"output":{"content":{"results":[]}}}})).unwrap();
+    }
+    let offers=s.research_demand(id(&owner)).unwrap();
+    assert_eq!(offers.len(),2);
+    assert!(offers.iter().all(|a|a["gap_key"]!="limitations"));
+    assert!(s.research_demand(id(&owner)).unwrap().is_empty());
+    assert!(s.board_pending().unwrap().is_empty());
+    let invite=SwarmAction::Recruit{gap_key:"costs".into()};
+    let first=s.swarm_action(id(&owner),&invite,"invite").unwrap();
+    assert_eq!(first["created"],true);
+    assert_eq!(s.swarm_action(id(&owner),&invite,"again").unwrap()["created"],false);
+    assert_eq!(s.board_pending().unwrap().len(),1);
+    let peer=provision(&s,&json!({"id":first["task_id"]}));
+    s.claim_board_task(id(&peer),first["task_id"].as_str().unwrap()).unwrap();
+    s.swarm_action(id(&peer),&SwarmAction::Take{gap_key:"history".into()},"take").unwrap();
+    assert!(s.swarm_action(id(&owner),&SwarmAction::Recruit{gap_key:"history".into()},"race").is_err());
+    let settled=SwarmAction::Assess{areas:vec![Area{key:"history".into(),objective:"Check public history".into(),status:CoverageStatus::Supported,evidence:"verified original".into()}]};
+    s.swarm_action(id(&owner),&settled,"done").unwrap();
+    assert!(s.swarm_action(id(&owner),&SwarmAction::Recruit{gap_key:"history".into()},"late").is_err());
+}
+
+#[test]
+fn wandering_peers_only_claim_fresh_visible_unowned_checks() {
+    use ant3_platform::board::{Area,CoverageStatus,SwarmAction};
+    let (s,t)=fixture();
+    let owner=provision(&s,&t);
+    s.claim_board_task(id(&owner),id(&t)).unwrap();
+    let plan=SwarmAction::Assess{areas:["history","costs"].map(|key|Area{
+        key:key.into(),objective:format!("Check {key}"),status:CoverageStatus::Open,evidence:String::new(),
+    }).into()};
+    s.swarm_action(id(&owner),&plan,"assess").unwrap();
+    let blocked=|q:&str|s.record("execution.tool_completed",id(&owner),json!({"data":{"call":{"name":"web_search","arguments":{"query":q}},"output":{"content":{"weak_match":true}}}})).unwrap();
+    blocked("history");
+    assert_eq!(s.research_demand(id(&owner)).unwrap().len(),1);
+    s.transaction(|tx|{
+        tx.execute("UPDATE board_traces SET updated_at=0 WHERE kind='blocker'",[])?;
+        Ok(())
+    }).unwrap();
+    s.self_select_sweep(true).unwrap();
+    s.reconcile_fleets().unwrap();
+    s.self_select_sweep(true).unwrap();
+    assert!(s.claim().unwrap().is_none());
+    for q in ["project costs","costs audit","annual costs"] {blocked(q)}
+    assert_eq!(s.research_demand(id(&owner)).unwrap().len(),1);
+    s.self_select_sweep(false).unwrap();
+    assert!(s.claim().unwrap().is_none());
+    s.reconcile_fleets().unwrap();
+    s.self_select_sweep(true).unwrap();
+    s.reconcile_fleets().unwrap();
+    s.self_select_sweep(true).unwrap();
+    let picked=s.claim().unwrap().expect("a responsive wandering peer");
+    let child=s.transaction(|tx|Ok(tx.query_row("SELECT title FROM board_tasks WHERE run_id=? AND route_state='self-selected'",[id(&picked)],|r|r.get::<_,String>(0))?)).unwrap();
+    assert_eq!(child,"Check costs");
+    s.self_select_sweep(true).unwrap();
+    assert!(s.claim().unwrap().is_none());
 }

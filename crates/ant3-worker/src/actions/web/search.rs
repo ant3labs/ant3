@@ -130,7 +130,7 @@ fn clean(s: &str, limit: usize) -> String {
 
 // A weak match is a reason to try another approved engine. Keep the original
 // leads available for translations, aliases and other non-literal matches.
-pub(super) fn weak_match(query: &str, rows: &[Value]) -> bool {
+pub(super) fn relevance(query: &str, rows: &[Value]) -> usize {
     let query = query.to_lowercase();
     let words: Vec<_> = query
         .split_whitespace()
@@ -138,19 +138,45 @@ pub(super) fn weak_match(query: &str, rows: &[Value]) -> bool {
         .flat_map(|word| word.split(|c: char| !c.is_alphanumeric()))
         .filter(|word| word.chars().count() >= if word.is_ascii() { 3 } else { 2 })
         .collect();
-    if words.is_empty() {
-        return false;
-    }
-    !rows.iter().any(|row| {
-        let text = format!(
-            "{} {}",
-            row["title"].as_str().unwrap_or_default(),
-            row["snippet"].as_str().unwrap_or_default()
-        )
-        .to_lowercase();
-        let matches = words.iter().filter(|word| text.contains(**word)).count();
-        matches >= words.len().min(2) || text.contains(words[0])
-    })
+    let domains = query
+        .split_whitespace()
+        .filter_map(|w| w.strip_prefix("site:"))
+        .filter(|d| !d.is_empty())
+        .collect::<Vec<_>>();
+    rows.iter()
+        .filter(|row| {
+            if !domains.is_empty()
+                && !row["url"]
+                    .as_str()
+                    .and_then(|u| Url::parse(u).ok())
+                    .is_some_and(|url| {
+                        url.domain().is_some_and(|host| {
+                            domains
+                                .iter()
+                                .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+                        })
+                    })
+            {
+                return false;
+            }
+            if words.is_empty() {
+                return true;
+            }
+            let text = format!(
+                "{} {}",
+                row["title"].as_str().unwrap_or_default(),
+                row["snippet"].as_str().unwrap_or_default()
+            )
+            .to_lowercase();
+            let matches = words.iter().filter(|word| text.contains(**word)).count();
+            matches >= words.len().min(2)
+                || (rows.len() == 1 && words.len() == 2 && text.contains(words[0]))
+        })
+        .count()
+}
+
+pub(super) fn weak_match(relevant: usize, total: usize) -> bool {
+    relevant == 0 || relevant * 3 < total
 }
 
 pub(super) fn results(base: &Url, html: &str) -> Vec<Value> {

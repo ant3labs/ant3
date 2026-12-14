@@ -57,8 +57,6 @@ pub fn cost_adjusted_threshold(threshold: f64, efficiency: f64) -> f64 {
 /// atomicity). The wandering pool reproduces toward successful presets and
 /// starves out wasteful ones — colony composition emerges from experience.
 pub use crate::limits::SELF_SELECT_POOL_MAX;
-/// Idle energy burn per standing instance per minute (wander cost).
-pub use crate::limits::IDLE_BURN_PER_MIN;
 /// A preset with this many consecutive failures and no recent success is
 /// retired from the wandering pool.
 pub use crate::limits::POOR_PRESET_FAILURES;
@@ -74,9 +72,13 @@ pub fn responds(stimulus: f64, threshold: f64, sample: f64) -> bool {
 /// presets retired for sustained failure. At least one slot stays open for
 /// exploration when any preset is eligible.
 pub fn pool_targets(experience: &[(String, u32, u32)], pool_max: usize) -> Vec<(String, usize)> {
+    pool_targets_with_limit(experience,pool_max,POOR_PRESET_FAILURES)
+}
+
+pub fn pool_targets_with_limit(experience:&[(String,u32,u32)],pool_max:usize,failures:u32)->Vec<(String,usize)> {
     let eligible: Vec<_> = experience
         .iter()
-        .filter(|(_, s, f)| !(*f >= POOR_PRESET_FAILURES && *s == 0))
+        .filter(|(_, s, f)| !(*f >= failures && *s == 0))
         .collect();
     if eligible.is_empty() || pool_max == 0 {
         return Vec::new();

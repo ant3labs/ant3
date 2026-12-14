@@ -19,17 +19,9 @@ pub use crate::limits::ENERGY_UNKNOWN_COST;
 pub use crate::limits::ENERGY_ACCEPT_REFUND;
 /// Refund on plain completion of a child contribution.
 pub use crate::limits::ENERGY_COMPLETE_REFUND;
-/// Tokens per energy unit (input and output weighted equally; cached input
-/// is free — providers bill it separately and it signals efficient reuse).
-pub use crate::limits::TOKENS_PER_ENERGY;
-
-/// Energy cost of a model usage report. Unknown usage bills conservatively.
-pub fn usage_cost(input: u64, output: u64, cached_input: Option<u64>) -> i64 {
-    usage_cost_with(input, output, cached_input, TOKENS_PER_ENERGY)
-}
-/// Configurable variant of `usage_cost` (tokens per energy from settings).
-pub fn usage_cost_with(input: u64, output: u64, cached_input: Option<u64>, tokens_per_energy: i64) -> i64 {
-    let _ = (cached_input, tokens_per_energy);
+/// One energy unit per input or output token. Cache usage is reported
+/// separately and does not change the task budget.
+pub fn usage_cost(input: u64, output: u64, _cached_input: Option<u64>) -> i64 {
     input.saturating_add(output).min(i64::MAX as u64) as i64
 }
 

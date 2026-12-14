@@ -5,7 +5,7 @@
 //! classic threshold probability against its own cost-adjusted threshold;
 //! responding peers race to claim atomically. The control plane enforces
 //! only physics: capacity, energy reservation, atomicity. Idle wandering
-//! burns energy from a colony pool; sustained-failure presets are retired.
+//! is unbilled. Presets with failures and no verified success can retire.
 use crate::{
     domain::*,
     settings::{SelfSelectSettings, Settings},
@@ -43,7 +43,11 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
 /// number of standing idle instances after maintenance.
 fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usize> {
     let exp = experience(tx)?;
-    let targets = pool_targets(&exp, cfg.pool_max as usize);
+    let targets = ant3_domain::division::pool_targets_with_limit(
+        &exp,
+        cfg.pool_max as usize,
+        cfg.poor_failures as u32,
+    );
     // Retire idle instances of presets no longer targeted.
     let mut stmt = tx.prepare(
         "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
@@ -136,7 +140,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
     Ok(standing)
 }
 
-/// One self-selection sweep: maintain the pool, burn idle energy, and let
+/// One self-selection sweep: maintain the pool and let
 /// each idle peer respond to open tasks by its own threshold.
 pub(crate) fn sweep(tx: &Transaction<'_>) -> PResult<()> {
     let settings = Settings::load(tx)?;
@@ -151,6 +155,18 @@ pub(crate) fn sweep_with(tx: &Transaction<'_>, on: bool) -> PResult<()> {
 
 fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> PResult<()> {
     if !on {
+        // Do not hold capacity after the operator leaves self-selection mode.
+        // Busy instances keep their leases and settle normally.
+        let mut stmt = tx.prepare(
+            "SELECT i.id FROM instances i JOIN fleets f ON i.fleet_id=f.id
+            WHERE f.wandering=1 AND i.state='ready'",
+        )?;
+        let idle = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for agent in idle {
+            crate::lifecycle::drain(tx, &agent, false)?;
+        }
         return Ok(());
     }
     maintain_pool(tx, &settings.self_select)?;
@@ -162,7 +178,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    if open.is_empty() {
+    if open.is_empty() && !tx.query_row("SELECT EXISTS(SELECT 1 FROM board_assists a JOIN board_tasks b ON b.id=a.root_id WHERE b.state='running' AND a.taken_by IS NULL)",[],|r|r.get::<_,bool>(0))? {
         return Ok(());
     }
     let mut stmt = tx.prepare(
@@ -240,6 +256,103 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             }
         }
     }
+    respond_to_checks(tx, settings, &idle)
+}
+
+// Sample each peer once per signal revision. Repeated scheduler ticks do not
+// increase a faint trail's probability of attracting help.
+fn respond_to_checks(
+    tx: &Transaction<'_>,
+    settings: &Settings,
+    idle: &[(String, String, String)],
+) -> PResult<()> {
+    use crate::board::{demand, workshop};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if idle.is_empty() || !demand::allowed(settings) {
+        return Ok(());
+    }
+    let mut stmt=tx.prepare("SELECT a.root_id,a.cycle,a.gap_key,a.offered_by FROM board_assists a
+        JOIN board_coverage c USING(root_id,cycle,gap_key) JOIN board_tasks b ON b.id=a.root_id
+        JOIN runs r ON r.id=b.run_id WHERE c.status='open' AND a.taken_by IS NULL AND b.state='running'
+        AND b.collaboration=1 AND r.cancel_requested=0 AND r.state='running' AND r.id=a.offered_by")?;
+    let checks = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (root, start, key, owner) in checks {
+        let trail = demand::trail(start, &key);
+        let Some(trace) = crate::traces::trace_view(tx, &root, &trail)? else {
+            continue;
+        };
+        let strength = trace["strength"].as_f64().unwrap_or_default();
+        if strength <= 0.
+            || strength < settings.traces.perception_threshold
+            || start != workshop::cycle(tx, &root)?
+            || workshop::goal(tx, &root)?["can_recruit"] != true
+        {
+            continue;
+        }
+        let crowd:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('pending','running','waiting','staged')",[&root],|r|r.get(0))?;
+        let stimulus = crate::division::stimulus(strength, crowd);
+        for (agent, preset, version) in idle {
+            if !AntKind::takes_ordinary_work(preset, version) {
+                continue;
+            }
+            let Some(raw) = tx
+                .query_row(
+                    "SELECT snapshot FROM instances WHERE id=? AND state='ready'",
+                    [agent],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            else {
+                continue;
+            };
+            let config =
+                crate::presets::Configuration::from_snapshot(&serde_json::from_str(&raw)?)?;
+            let kind = AntKind::from_preset(preset, version);
+            let permissions = kind
+                .map(|k| settings.ant_permissions.for_kind(k))
+                .unwrap_or_default();
+            if config.agent_only || !config.allows_tool(kind, permissions, "web_fetch") {
+                continue;
+            }
+            let mut hash = DefaultHasher::new();
+            (&root, &trail, trace["deposits"].as_i64(), agent).hash(&mut hash);
+            let threshold = crate::division::evidence(tx, preset, version)?["response_threshold"]
+                .as_f64()
+                .unwrap_or(0.5);
+            if !responds(stimulus, threshold, hash.finish() as f64 / u64::MAX as f64) {
+                continue;
+            }
+            let work = match demand::recruit(tx, &root, start, &owner, &key) {
+                Ok(work) => work,
+                Err(e) if e.0 == 409 => break,
+                Err(e) => return Err(e),
+            };
+            if work["created"] == true {
+                claim_open(
+                    tx,
+                    Claim {
+                        task_id: work["task_id"].as_str().unwrap(),
+                        root: &root,
+                        agent,
+                        preset,
+                        version,
+                        stimulus,
+                        threshold,
+                    },
+                )?;
+            }
+            break;
+        }
+    }
     Ok(())
 }
 
@@ -313,19 +426,11 @@ impl Store {
                 .query_map([], |r| r.get::<_, String>(0))?
                 .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
                 .collect::<PResult<Vec<_>>>()?;
-            let spent: i64 = tx.query_row(
-                "SELECT coalesce(sum(amount),0) FROM energy_entries WHERE root_id='colony' AND kind='idle_burn'",
-                [],
-                |r| r.get(0),
-            )?;
             let settings = Settings::load(tx)?;
             Ok(json!({
                 "enabled": settings.self_select.enabled,
                 "peers": peers,
                 "pool_max": settings.self_select.pool_max,
-                "colony_budget": settings.self_select.colony_budget,
-                "colony_spent": spent,
-                "idle_burn_per_min": settings.self_select.idle_burn_per_min,
             }))
         })
     }

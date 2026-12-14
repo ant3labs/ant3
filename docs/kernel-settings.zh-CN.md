@@ -1,0 +1,98 @@
+# 内核开关与调参清单
+
+## 如何确认实际生效值
+
+Mac Debug 选择「设置 → 开发者 → 内核参数」。页面连接本机内核，显示当前值和参数名。修改后点「保存」，失败时整批不写入。点「重新读取」放弃编辑，点「恢复默认」先填入出厂值，保存后生效。Release 隐藏这个页面。OpenObserve 另有独立页面和 Debug、Release 两份配置。
+
+在 Mac 上退出图形应用后，可从终端带参数打开 Debug 应用。保持应用管理本机 daemon 的方式。
+
+```sh
+open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel self_select.pool_max=4
+```
+
+独立 CLI 部署可在启动命令后增加同名参数，例如 `ant3 up --kernel traces.half_life_minutes=15 --kernel traces.exploration=true`。独立 CLI 在工作线程启动前写入，Mac 应用在首次连接本机内核后写入一次，不会因重连反复覆盖。Mac 参数不可和外部运行时或自选数据目录混用。
+
+每个 `--kernel` 接受一个 `键=JSON数字或布尔值`。未知项、重复键、越界或类型错误会拒绝整批。参数和界面保存都写入当前数据库，下次启动仍保留。通过 `ant3 debug settings` 或经过鉴权的 `GET /api/v1/settings` 查看，`POST /api/v1/settings` 接受嵌套的局部更新。已保存值优先于环境默认值。界面和启动参数共用[字段表](../crates/ant3-platform/src/settings/tuning.rs)及[校验](../crates/ant3-platform/src/settings.rs)。
+
+## 开发者可调项
+
+| 键 | 出厂值 | 范围和作用 |
+| --- | --- | --- |
+| collaboration | true | 新任务发布时记录协作意愿。关闭后新任务单兵执行，已认领任务保留。 |
+| self_select.enabled | false | 协作任务由待命池竞争认领。关闭时走默认工蚁和候选选型，回收空闲待命实例。 |
+| self_select.pool_max | 64 | 1–64。按经验分配待命实例份额，实际数量受容量和候选限制。 |
+| self_select.poor_failures | 3 | 1–100。预设无成功记录且失败累计达到阈值时退出待命池。 |
+| traces.exploration | false | 在常规候选排序中加入探索。自选模式有独立响应概率。 |
+| traces.half_life_minutes | 30 | 1–1440。读取和续写时计算衰减。 |
+| traces.max_strength | 100 | 1–10000。限制信息素累积浓度。 |
+| traces.perception_threshold | 1 | 0 到浓度上限。控制默认可见性及受阻缺口提示。 |
+| energy.default_budget | 100000000 | 1–1000000000000。新根任务未指定预算时使用。 |
+| energy.unknown_cost | 1500 | 0–1000000。没有用量时的结算值，也供新协作检查估算成本。 |
+| energy.complete_refund | 500 | 0–1000000。完成贡献的返还。 |
+| energy.accept_refund | 4000 | 0–1000000。独立验收通过的返还。 |
+
+**协作、认领、探索分别控制三个环节。** 可以只开协作。模型仍能在共享工作坊发布、认领和释放缺口。自选开启时，未分派的协作任务由待命实例按经验、成本、信息素和拥挤程度竞争。自选没有合适实例时任务可能等待，检查 `GET /api/v1/swarm/pool`、模型和工具权限。待命上限不等于实际启动的模型请求数。无需为自选同时开启探索。
+
+[调研缺口](../crates/ant3-platform/src/scheduling/board/demand.rs)按当前任务周期关联已登记的开放目标。弱匹配、重复结果等受阻回执增强相关线索，匹配的正文读取降低强度。单纯增加调用次数不会创建任务。在线同伴可 take 或 release，需要独立复核时可 recruit。待命实例只在自选模式下响应，按实例与信号版本抽样。目标关闭、已有认领、收敛、取消和预算不足会限制招募。没有登记目标或没有匹配到目标时，仍可单兵完成。模型未启用工作坊工具的轻量阶段不产生这种自动提示。
+
+## 已有专用入口
+
+| 入口 | 字段与生效条件 |
+| --- | --- |
+| 协作 | default_work_ant 默认 worker-ant，选项包括 queen-ant、soldier-ant。默认分派路径使用。collaboration_preferences 默认空，由模型按任务选择。 |
+| 角色与授权 | ant_permissions.{queen,worker,soldier} 各自有 mode、workspace_write、shell、external。默认三个能力为 true，未设 mode 时根据能力解析，全部允许时为 auto。审批模式有 ask、accept_edits、auto、full_access。浏览器和电脑操作还要求三个能力均启用。 |
+| 模型与预设 | 服务 protocol、is_default、default_model、models。每个预设可覆盖 instructions、model、agent、agent_only、tools、skills、plugins。默认无覆盖，agent_only 为 false。工具还受角色、权限和执行阶段过滤。 |
+| 外部智能体 | acp_providers 每个执行器有 enabled、disabled_models、command、args、inherit_env、auth_method 等，acp_default_models 按执行器保存默认模型。禁用的执行器不进入可用列表。 |
+| 环境、个性化 | 工作区目录和个人记忆独立维护。共同知识按相关性带入，保存 known、review、open 和修订记录。可更正、复核、遗忘。没有另一个全局 BM25 或结巴开关。 |
+| 设备与共享 | linked_environments.enabled、路由、配对授权 client、worker、worker_only、有效期和撤销；连接与执行授权分离。任务可移植性还受 portable 约束。 |
+| 开发者 → OpenObserve | otel_export.enabled、endpoints、ca_pem、ingest_key。Debug 未配置时默认开启并尝试读取 ~/.config/ant3/openobserve.json，Release 未配置时默认关闭。地址、证书、密钥独立保存。 |
+| 任务和执行 | 发布可指定 energy_budget、verification 的 preset_name、preset_version、max_auto_reworks。定时任务使用 due_at、interval_ms。批准请求可按本次或本任务授权。执行可暂停、恢复、取消。 |
+| 工具参数 | 工作坊读取范围、full_report、分页、搜索 engine 和站点、网页 refresh、expected_digest、find 等随调用指定，不影响其他任务。 |
+
+协作偏好共有 24 个维度，可多选或留空。大部分通过提示影响决策，单选单兵或串行还会抑制自动调研邀请。具体选项见[共享词表](../crates/ant3-domain/src/collaboration.rs)。
+
+| 维度 | 配置键 | 可选值 |
+| --- | --- | --- |
+| 目标组织 | goals | 共同目标 (shared)、子目标 (subgoals)、局部目标 (local)、多目标权衡 (tradeoffs) |
+| 目标分解 | decomposition | 自顶向下 (top_down)、自底向上 (bottom_up)、递归分解 (recursive)、动态发现 (dynamic) |
+| 环境感知 | perception | 主动探索 (explore)、被动感知 (observe)、事件触发 (events)、痕迹感知 (traces) |
+| 认知协调 | understanding | 独立认知 (independent)、共享事实 (facts)、假设对齐 (align)、分歧保留 (dissent) |
+| 群体规模 | size | 单兵 (solo)、双人 (pair)、小组 (team)、大规模集群 (swarm)、动态伸缩 (elastic) |
+| 组织结构 | structure | 星型 (star)、树型 (tree)、网状 (mesh)、分组 (groups)、临时联盟 (alliance) |
+| 权力分布 | authority | 集中式 (central)、分布式 (distributed)、自治式 (autonomous)、混合式 (hybrid) |
+| 角色形成 | roles | 固定角色 (fixed)、能力匹配 (match)、动态角色 (dynamic)、角色轮换 (rotate)、自发形成 (emergent) |
+| 任务分配 | allocation | 指派 (assign)、认领 (claim)、竞标 (bid)、推荐 (recommend)、工作窃取 (steal) |
+| 成员调度 | staffing | 固定编制 (fixed)、动态招募 (recruit)、弹性扩缩 (elastic)、临时集结 (rally)、退出 (exit) |
+| 执行依赖 | dependencies | 独立 (independent)、串行 (serial)、并行 (parallel)、流水线 (pipeline)、依赖图 (graph)、循环迭代 (iterate) |
+| 行动协调 | coordination | 异步自主 (async)、同步屏障 (barrier)、互斥 (exclusive)、租约 (lease)、交接 (handoff)、协同操作 (joint) |
+| 通信方式 | communication | 点对点 (direct)、广播 (broadcast)、发布订阅 (pubsub)、间接通信 (indirect) |
+| 共享环境 | environment | 私有上下文 (private)、共享黑板 (blackboard)、共享文档 (document)、知识图谱 (graph)、工作坊 (workshop) |
+| 知识组织 | knowledge | 事实 (facts)、证据 (evidence)、假设 (hypotheses)、结论 (conclusions)、冲突 (conflicts)、来源 (sources)、置信度 (confidence) |
+| 记忆管理 | memory | 个体记忆 (individual)、任务记忆 (task)、群体记忆 (group)、长期记忆 (long_term)、遗忘与衰减 (decay) |
+| 决策机制 | decisions | 独立决策 (independent)、领导决策 (lead)、协商 (negotiate)、投票 (vote)、共识 (consensus)、仲裁 (arbitrate) |
+| 探索策略 | exploration | 广度优先 (breadth)、深度优先 (depth)、并行探索 (parallel)、探索与利用 (balance)、主动寻找反例 (counterexamples) |
+| 质量控制 | quality | 自检 (self)、结对 (pair)、互审 (peer)、独立验证 (verify)、辩论 (debate)、对抗测试 (adversarial) |
+| 资源分配 | resources | 固定预算 (fixed)、动态预算 (dynamic)、优先级 (priority)、边际收益 (marginal)、资源竞争 (compete)、预留资源 (reserve) |
+| 反馈与适应 | feedback | 正反馈 (positive)、负反馈 (negative)、信息素强化 (reinforce)、衰减 (decay)、动态重规划 (replan) |
+| 容错与恢复 | recovery | 重试 (retry)、接管 (takeover)、替补 (replace)、降级 (degrade)、回滚 (rollback)、重新分配 (reassign) |
+| 收敛与终止 | termination | 目标达成 (goal)、覆盖充分 (coverage)、边际收益降低 (marginal)、预算耗尽 (budget)、外部中止 (external) |
+| 群体学习 | learning | 经验沉淀 (experience)、能力评估 (evaluate)、策略优化 (optimize)、信誉更新 (reputation)、跨任务迁移 (transfer) |
+
+## 启动环境与编译边界
+
+| 位置 | 参数和默认行为 |
+| --- | --- |
+| 首次配置 | ANT3_SELF_SELECT、ANT3_BOARD_EXPLORATION 只有值 1 开启。已保存的同组设置优先。 |
+| CLI 运行时 | --data-dir、ANT3_DATA_DIR、--port（默认 7333）、--codex-config-dir、--model、--acp-executors、--share-bind、--share-relay、--share-route。MCP 单独使用 --allow-write 授权。 |
+| 模型环境 | ANT3_{OPENAI_COMPATIBLE,OPENAI_RESPONSES,ANTHROPIC}_{MODEL,BASE_URL,API_KEY}，按协议展开为九项。Codex 可从配置指定的环境变量读取凭据。 |
+| 选型 | ANT3_ROUTER_PROTOCOL、ANT3_ROUTER_MODEL、ANT3_ROUTER_BASE_URL、ANT3_ROUTER_API_KEY、ANT3_ROUTER_MIN_CONFIDENCE。未指定独立服务时使用默认模型。bailian-decision 可回退到 DASHSCOPE_API_KEY，最低置信度默认 0。 |
+| 检索与命令 | ANT3_SEARCH_URL、ANT3_SEARCH_API_URL、ANT3_SEARCH_API_KEY、ANT3_WEB_PROXY、ANT3_SHELL_CWD。ANT3_WORKSPACE 是命令运行时提供的工作目录。外部执行器环境按继承名单传递。 |
+| 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。主执行使用提供方上下文管理、compact_tool_history_v1 和 lean_web_history。compact_web_history_v1/v2/v3、stable_web_history 保留历史会话解释能力。 |
+| 编译特性 | ant3-computer-use/native、ant3-plugins/mcp 提供平台能力。ant3-platform/test-support、ant3-worker/test-support 用于测试。debug_assertions 区分开发者页面和遥测配置。 |
+| 固定边界 | 实例、工作线程、分解深度、单次工作坊容量和重试上限见[内核常量](../crates/ant3-domain/src/limits.rs)。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
+
+## 升级与检查
+
+数据库版本 44 移除 self_select.idle_burn_per_min、self_select.colony_budget、energy.reserve、energy.tokens_per_energy。待命不计费，派发检查可用余额，模型按输入加输出 Token 计费。历史结算保留。写入已删除的字段会报错。旧程序无法打开升级后的数据库，回滚需要对应备份。
+
+调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。

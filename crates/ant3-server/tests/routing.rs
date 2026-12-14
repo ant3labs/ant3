@@ -1166,3 +1166,17 @@ async fn board_api_auth_admission_idempotency_and_cancel() {
         "cancelled"
     );
 }
+
+#[tokio::test]
+async fn default_dispatch_respects_the_self_selection_boundary() {
+    let (store,models)=setup();
+    store.seed_builtin_presets(&Protocol::OpenaiCompatible).unwrap();
+    store.update_settings(json!({"self_select":{"enabled":true},"collaboration":true})).unwrap();
+    let shared=store.publish_board_task(&input("shared"),"shared").unwrap();
+    store.update_settings(json!({"collaboration":false})).unwrap();
+    let solo=store.publish_board_task(&input("solo"),"solo").unwrap();
+    let router=Router::with_model(Arc::new(Classifier{calls:Arc::new(AtomicUsize::new(0)),invalid:true}));
+    router.dispatch_roots(&store,&models).unwrap();
+    assert_eq!(store.board_task(shared["id"].as_str().unwrap()).unwrap()["route_state"],"unassigned");
+    assert_eq!(store.board_task(solo["id"].as_str().unwrap()).unwrap()["preset_name"],"worker-ant");
+}

@@ -47,9 +47,9 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         8 => (
             "platform.board.swarm",
-            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
+            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. To invite a peer for an independent read-only open area, use recruit with just gap_key and command_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
             json!({"type":"object","additionalProperties":false,"properties":{
-                "action":{"type":"string","enum":["open","assess","converge","offer","take","release","challenge"]},
+                "action":{"type":"string","enum":["open","assess","converge","offer","recruit","take","release","challenge"]},
                 "areas":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
                     "type":"object","additionalProperties":false,"required":["key","objective","status","evidence"],
                     "properties":{"key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},

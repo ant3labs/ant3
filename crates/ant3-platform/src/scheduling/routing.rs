@@ -294,18 +294,19 @@ impl Router {
         result
     }
     pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
-        let role = store.settings_config()?.default_work_kind()?;
+        let settings = store.settings_config()?;
+        let role = settings.default_work_kind()?;
         let tasks = store.transaction(|tx| {
             let mut stmt = tx.prepare(
                 "SELECT id FROM board_tasks WHERE parent_id IS NULL AND state='pending'
-                 AND route_state='unassigned' AND result IS NULL
+                 AND (collaboration=0 OR NOT ?) AND route_state='unassigned' AND result IS NULL
                  AND energy_budget+energy_refunded-energy_spent-energy_reserved>0
                  AND (routing_retry_at IS NULL OR routing_retry_at<=?)
                  AND EXISTS (SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)
                  ORDER BY created_at,rowid LIMIT 8",
             )?;
             let (name, version) = role.preset();
-            let ids = stmt.query_map(params![now(), name, version], |row| row.get::<_, String>(0))?
+            let ids = stmt.query_map(params![settings.self_select.enabled, now(), name, version], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ids)
         })?;

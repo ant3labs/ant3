@@ -65,6 +65,8 @@ impl Evidence {
                     return;
                 }
                 self.searches.insert(query.clone());
+                // Duplicate pages and weak batches do not corroborate a lead.
+                if out["weak_match"]==true || out["new_urls"]==0 { return; }
                 for row in out["results"].as_array().into_iter().flatten().take(12) {
                     let Some(url) = link(&row["url"]) else {
                         continue;

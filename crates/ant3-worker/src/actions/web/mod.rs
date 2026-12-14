@@ -428,18 +428,25 @@ impl Action {
             });
             match result {
                 Ok((mut s, mut page)) => {
-                    if searching
-                        && expected.is_none()
-                        && search::weak_match(
-                            args["query"].as_str().unwrap_or_default(),
-                            page["results"].as_array().unwrap(),
-                        )
-                    {
-                        attempts.push(json!({"domain":host,"outcome":"weak_match","ms":started.elapsed().as_millis()}));
-                        page["weak_match"] = json!(true);
+                    if searching {
+                        let mut ledger = self.useful.lock().await;
+                        let rows = page["results"].as_array().unwrap();
+                        let relevant = search::relevance(args["query"].as_str().unwrap_or_default(),rows);
+                        let poor = search::weak_match(relevant,rows.len());
+                        let fresh = rows.iter().filter_map(|r|r["url"].as_str()).filter(|u|!ledger.leads.contains(*u)).count();
+                        let rank = (!poor, relevant, fresh);
+                        page["relevant_results"] = json!(relevant);
                         page["engine"] = json!(host);
-                        weak.get_or_insert((s, page));
-                        continue;
+                        if poor { page["weak_match"] = json!(true); }
+                        if expected.is_none() && (poor || fresh==0) {
+                            let reason=if poor {"weak_match"}else{"repeated"};
+                            attempts.push(json!({"domain":host,"outcome":reason,"ms":started.elapsed().as_millis()}));
+                            if weak.as_ref().is_none_or(|(best,_,_)|rank>*best) {
+                                weak=Some((rank,s,page));
+                            }
+                            continue;
+                        }
+                        ledger.assess(&mut page);
                     }
                     let outcome = if page["needs_render"] == true {
                         "empty"
@@ -454,10 +461,7 @@ impl Action {
                         json!({"domain":host,"outcome":outcome,"ms":started.elapsed().as_millis()}),
                     );
                     page["attempts"] = json!(attempts);
-                    if searching {
-                        page["engine"] = json!(host);
-                        self.useful.lock().await.assess(&mut page);
-                    } else if s.eligible {
+                    if s.eligible {
                         self.store.remember_public_page(
                             &self.run,
                             ant3_platform::board::PublicPage {
@@ -501,7 +505,7 @@ impl Action {
                 }
             }
         }
-        if let Some((s, mut page)) = weak {
+        if let Some((_,s, mut page)) = weak {
             page["attempts"] = json!(attempts);
             self.useful.lock().await.assess(&mut page);
             let mut cache = self.sources.lock().await;

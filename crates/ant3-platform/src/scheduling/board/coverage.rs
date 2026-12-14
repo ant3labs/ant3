@@ -142,13 +142,13 @@ pub(super) fn assess(
         "supported":all["supported"],"limited":all["limited"],"remaining":all["unresolved"].as_array().unwrap().len()}),
     )?;
     let mut response = json!({"coverage":compact(&all),"recruited":recruited});
-    if all["unresolved"].as_array().unwrap().len() >= 2 && !workshop::active(tx, root)? {
+    if !all["unresolved"].as_array().unwrap().is_empty() && demand::allowed(&Settings::load(tx)?) && !workshop::active(tx, root)? {
         let budget = Store::split_budget(tx, root, 0)?;
         if budget["estimated_child_capacity"] != 0
             && budget["remaining_energy"].as_i64().unwrap_or_default() > 0
         {
             response["parallel_review"] = json!({"budget":budget,
-                "decision":"Compare the open checks. Delegate independent checks now if they can progress without shared mutable state. Retain coupled work locally."});
+                "decision":"Independent read-only checks can attract peers. To request help, use recruit with gap_key and command_key if the expected gain justifies the cost. Keep coupled work local."});
         }
     }
     Ok(response)

@@ -198,7 +198,8 @@ crates/
 │   │   ├── colony_knowledge/
 │   │   │   ├── harvest.rs
 │   │   │   ├── mod.rs
-│   │   │   └── search.rs
+│   │   │   ├── search.rs
+│   │   │   └── subject.rs
 │   │   ├── control/
 │   │   │   ├── presets/
 │   │   │   │   ├── config.rs
@@ -216,6 +217,7 @@ crates/
 │   │   │   │   ├── conversation.rs
 │   │   │   │   ├── coverage.rs
 │   │   │   │   ├── delivery.rs
+│   │   │   │   ├── demand.rs
 │   │   │   │   ├── handoff.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── research.rs
@@ -236,6 +238,8 @@ crates/
 │   │   │   ├── runs.rs
 │   │   │   ├── selfselect.rs
 │   │   │   └── traces.rs
+│   │   ├── settings/
+│   │   │   └── tuning.rs
 │   │   ├── storage/
 │   │   │   ├── ids.rs
 │   │   │   ├── migrations.rs

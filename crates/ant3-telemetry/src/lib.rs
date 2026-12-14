@@ -638,7 +638,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
         "SELECT kind,at,body FROM events WHERE subject=? AND kind IN ('execution.profile','execution.started',
         'execution.text_delta','execution.plan_updated','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_completed',
         'run.input_applied','run.transferred','run.paused','run.resumed','run.waiting','run.question','run.question_expired',
-        'run.approval_decided','run.approval_closed') ORDER BY seq")?;
+        'knowledge.recall','knowledge.write','research.demand','run.approval_decided','run.approval_closed') ORDER BY seq")?;
     let mut rows = events.query([&run])?;
     while let Some(row) = rows.next()? {
         let kind: String = row.get(0)?;
@@ -660,6 +660,16 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
         let body: Value = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
         let data = &body["data"];
         match kind.as_str() {
+            "knowledge.recall" | "knowledge.write" | "research.demand" => {
+                for key in ["hits","items","known","open","review","bytes","blocked","progress","offers"] {
+                    if let Some(n)=body[key].as_i64(){
+                        let attr=format!("ant3.{kind}.{key}");
+                        if let Some(existing)=agent.attributes.iter_mut().find(|a|a.key.as_str()==attr) {
+                            if let opentelemetry::Value::I64(total)=&mut existing.value { *total+=n; }
+                        } else {agent.attributes.push(KeyValue::new(attr,n));}
+                    }
+                }
+            }
             "execution.profile" => {
                 agent.name = format!(
                     "{} · {}",
@@ -807,6 +817,15 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     let failed = !result["error"].is_null()
                         || result["exit_code"].as_i64().is_some_and(|code| code != 0);
                     tools.record(&mut span, result, at, failed);
+                    if span.name == "web_search" {
+                        for key in ["new_urls","relevant_results"] {
+                            if let Some(n)=result[key].as_i64(){span.attributes.push(KeyValue::new(format!("ant3.web.{key}"),n));}
+                        }
+                        if let Some(attempts)=result["attempts"].as_array(){
+                            span.attributes.push(KeyValue::new("ant3.web.attempts",attempts.len() as i64));
+                            span.attributes.push(KeyValue::new("ant3.web.weak_match",result["weak_match"]==true));
+                        }
+                    }
                     if span.name == "web_fetch" {
                         let reuse = match result["reuse_scope"].as_str() {
                             Some("peer") => "peer",

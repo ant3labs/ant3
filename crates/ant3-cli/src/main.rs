@@ -85,6 +85,9 @@ enum Command {
     },
     /// Start the local daemon and persistent workers.
     Up {
+        /// Persist a kernel tuning option before workers start. Repeat for multiple keys.
+        #[arg(long, value_name = "KEY=VALUE")]
+        kernel: Vec<String>,
         /// Loopback port. Use 0 to let the system choose a free port.
         #[arg(long, default_value = "7333")]
         port: u16,
@@ -367,6 +370,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             }
         }
         Command::Up {
+            kernel,
             port,
             codex_config_dir,
             model,
@@ -383,6 +387,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                     model,
                     acp_executors,
                     imported_history_db: None,
+                    kernel,
                 },
                 &share_bind,
                 share_relay.as_deref(),

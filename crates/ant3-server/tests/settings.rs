@@ -11,7 +11,7 @@ fn settings_defaults_merge_partial_updates_and_reload() {
     assert_eq!(defaults["traces"]["half_life_minutes"], 30);
     assert_eq!(defaults["traces"]["max_strength"], 100.0);
     assert_eq!(defaults["self_select"]["pool_max"], 64);
-    assert_eq!(defaults["self_select"]["colony_budget"], 200_000);
+    assert!(defaults["self_select"].get("colony_budget").is_none());
     assert_eq!(defaults["energy"]["default_budget"], 100_000_000);
 
     let updated = store
@@ -74,23 +74,11 @@ fn saved_settings_drive_new_pools_and_trace_views() {
 }
 
 #[test]
-fn colony_budget_accepts_the_full_configured_ceiling() {
-    let store = Store::memory().unwrap();
-    let updated = store
-        .update_settings(json!({"self_select":{"colony_budget":1_073_741_824_i64}}))
-        .unwrap();
-    assert_eq!(updated["self_select"]["colony_budget"], 1_073_741_824_i64);
-    assert_eq!(
-        store.settings_config().unwrap().self_select.colony_budget,
-        1_073_741_824
-    );
-    assert_eq!(
-        store
-            .update_settings(json!({"self_select":{"colony_budget":1_073_741_825_i64}}))
-            .unwrap_err()
-            .1,
-        "invalid_settings"
-    );
+fn retired_fields_cannot_be_silently_saved() {
+    let store=Store::memory().unwrap();
+    for patch in [json!({"self_select":{"colony_budget":1}}),json!({"energy":{"reserve":0}}),json!({"energy":{"tokens_per_energy":1}}),json!({"self_select":{"idle_burn_per_min":0}})] {
+        assert!(store.update_settings(patch).is_err());
+    }
 }
 
 #[test]

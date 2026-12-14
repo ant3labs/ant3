@@ -25,6 +25,11 @@ pub(super) fn apply(tx: &Transaction<'_>, version: i64) -> PResult<()> {
     if version < 41 {
         crate::colony_environment::migrate_colony_index_exclusions(tx)?;
     }
+    if version < 44 {
+        tx.execute_batch("UPDATE settings SET value=json_remove(value,'$.idle_burn_per_min','$.colony_budget') WHERE key='self_select';
+           UPDATE settings SET value=json_remove(value,'$.reserve','$.tokens_per_energy') WHERE key='energy';")?;
+        crate::colony_knowledge::repair_subjects(tx)?;
+    }
     tx.execute(
         "UPDATE board_tasks SET energy_budget=? WHERE parent_id IS NULL AND energy_budget IS NULL",
         [crate::energy::ENERGY_DEFAULT],

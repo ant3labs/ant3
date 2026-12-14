@@ -93,3 +93,24 @@ fn disabled_mode_keeps_the_classifier_path() {
     assert!(s.claim().unwrap().is_none());
     assert_eq!(s.board_pending().unwrap().len(), 1);
 }
+
+#[test]
+fn saved_failure_limit_controls_reproduction_and_disabling_releases_idle_peers() {
+    let s=Store::memory().unwrap();
+    s.publish(preset("scout")).unwrap();
+    s.transaction(|tx|{
+        tx.execute("INSERT INTO preset_experience(preset_name,preset_version,successes,failures,energy_spent) VALUES('scout','1',0,2,0)",[])?;
+        Ok(())
+    }).unwrap();
+    s.update_settings(json!({"self_select":{"enabled":true,"poor_failures":2,"pool_max":2}})).unwrap();
+    s.reconcile_board().unwrap();
+    s.reconcile_fleets().unwrap();
+    assert!(s.swarm_pool().unwrap()["peers"].as_array().unwrap().is_empty());
+    s.update_settings(json!({"self_select":{"poor_failures":3}})).unwrap();
+    s.reconcile_board().unwrap();
+    s.reconcile_fleets().unwrap();
+    assert!(!s.swarm_pool().unwrap()["peers"].as_array().unwrap().is_empty());
+    s.update_settings(json!({"self_select":{"enabled":false}})).unwrap();
+    s.reconcile_board().unwrap();
+    assert!(s.swarm_pool().unwrap()["peers"].as_array().unwrap().is_empty());
+}

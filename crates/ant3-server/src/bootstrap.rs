@@ -28,6 +28,7 @@ pub struct Options {
     pub acp_executors: Option<PathBuf>,
     /// An embedded desktop may keep imports in a separate local database.
     pub imported_history_db: Option<PathBuf>,
+    pub kernel: Vec<String>,
 }
 pub struct Daemon {
     pub port: u16,
@@ -214,6 +215,7 @@ pub async fn start_with_desktop_preferences(
         model,
         acp_executors,
         imported_history_db,
+        kernel,
     } = options;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
@@ -260,6 +262,7 @@ pub async fn start_with_desktop_preferences(
     let database = ant3_storage::database::prepare_for_daemon(&data_dir)?;
     let trace_database = database.clone();
     let mut store = Store::open(&database)?;
+    if !kernel.is_empty() { store.apply_kernel_options(&kernel)?; }
     let acp = match acp_executors {
         Some(path) => runtime::AcpExecutors::load(&path)?.into(),
         None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,

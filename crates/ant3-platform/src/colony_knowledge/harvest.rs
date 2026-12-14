@@ -28,7 +28,7 @@ pub(crate) fn valid(v: &Value) -> bool {
 }
 
 pub(crate) fn schema() -> Value {
-    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires a short exact supporting quote from web_fetch text, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
+    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires a short exact supporting quote from web_fetch or public browser text, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
     "items":{"type":"object","additionalProperties":false,"required":["topic","aspect","text","state"],"properties":{
         "coverage_key":{"type":"string","maxLength":128,"description":"Matching coverage area key, if present."},"topic":{"type":"string","maxLength":64},"aliases":{"type":"array","items":{"type":"string","maxLength":64},"maxItems":4},
         "aspect":{"type":"string","maxLength":96},"text":{"type":"string","maxLength":240},
@@ -45,14 +45,16 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         .as_array()
         .or_else(|| report["evidence_samples"].as_array())?;
     receipts.iter().find_map(|r| {
-        let c = if r["call"]["name"] == "web_fetch" {
+        let browser = r["call"]["name"] == "browser";
+        let c = if browser || r["call"]["name"] == "web_fetch" {
             &r["output"]["content"]
         } else if r["tool"] == "web_fetch" {
             r
         } else {
             return None;
         };
-        if !c["digest"].is_string()
+        if (!browser && !c["digest"].is_string())
+            || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))
             || c["found"] == false
             || !c["text"]
                 .as_str()
@@ -61,7 +63,8 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         {
             return None;
         }
-        let mut url = reqwest::Url::parse(c["source"].as_str()?).ok()?;
+        let mut url =
+            reqwest::Url::parse(c[if browser { "url" } else { "source" }].as_str()?).ok()?;
         if url.scheme() != "https"
             || !url.username().is_empty()
             || url.password().is_some()
@@ -74,6 +77,17 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         url.set_query(None);
         Some(url.to_string())
     })
+}
+
+fn identity(topic: &str, aspect: &str) -> String {
+    Sha256::digest(format!(
+        "{}\0{}",
+        topic.to_lowercase(),
+        aspect.to_lowercase()
+    ))
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect()
 }
 
 fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) -> PResult<()> {
@@ -108,14 +122,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
     c.aliases
         .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
     c.aliases.truncate(4);
-    let id: String = Sha256::digest(format!(
-        "{}\0{}",
-        topic.to_lowercase(),
-        aspect.to_lowercase()
-    ))
-    .iter()
-    .map(|b| format!("{b:02x}"))
-    .collect();
+    let id = identity(topic, aspect);
     let old: Option<Option<String>> = tx
         .query_row("SELECT body FROM colony_knowledge WHERE id=?", [&id], |r| {
             r.get(0)
@@ -198,39 +205,17 @@ pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
         let title = tx.query_row("SELECT title FROM board_tasks WHERE id=?", [root], |r| {
             r.get::<_, String>(0)
         })?;
-        // Prefer an observed subject over a conversational title. Require
-        // the title and two separate searches to agree on the same term.
-        let mut repeated =
-            std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
-        for obs in frozen["report"]["observations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            if obs["call"]["name"] != "web_search" {
-                continue;
-            }
-            if let Some(q) = obs["call"]["arguments"]["query"].as_str() {
-                for term in q
-                    .split_whitespace()
-                    .filter(|word| word.chars().count() >= 2 && title.contains(word))
-                {
-                    repeated.entry(term).or_default().insert(q);
-                }
-            }
-        }
-        let subject = repeated
-            .into_iter()
-            .filter(|(_, queries)| queries.len() >= 2)
-            .max_by_key(|(term, queries)| (term.chars().count(), queries.len()))
-            .map(|(term, _)| term);
-        let topic = candidates
+        let (topic, aliases) = if let Some(c) = candidates
             .iter()
-            .filter_map(|v| v["topic"].as_str())
-            .find(|t| title.contains(t))
-            .or(subject)
-            .unwrap_or(&title)
-            .to_string();
+            .find(|v| v["topic"].as_str().is_some_and(|t| title.contains(t)))
+        {
+            (
+                c["topic"].as_str().unwrap().to_owned(),
+                serde_json::from_value(c["aliases"].clone()).unwrap_or_default(),
+            )
+        } else {
+            subject::infer(&title, &frozen)
+        };
         for a in areas.iter().take(8) {
             if !candidates.is_empty()
                 && (a["status"] == "supported"
@@ -257,7 +242,7 @@ pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
                 &frozen,
                 Candidate {
                     topic: topic.clone(),
-                    aliases: vec![],
+                    aliases: aliases.clone(),
                     aspect,
                     text,
                     state,
@@ -267,6 +252,10 @@ pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
                 },
             )?;
         }
+    }
+    if let (Some(audit),Some(run))=(job["run_id"].as_str(), frozen["source_run_id"].as_str()){
+        let counts:Value=tx.query_row("SELECT count(*),count(*) FILTER(WHERE json_extract(body,'$.state')='known'),count(*) FILTER(WHERE json_extract(body,'$.state')='review'),count(*) FILTER(WHERE json_extract(body,'$.state')='open') FROM colony_knowledge WHERE json_extract(body,'$.source_run')=?",[run],|r|Ok(json!({"items":r.get::<_,i64>(0)?,"known":r.get::<_,i64>(1)?,"review":r.get::<_,i64>(2)?,"open":r.get::<_,i64>(3)?})))?;
+        crate::store::event(tx,"knowledge.write",audit,counts)?;
     }
     Ok(())
 }
@@ -412,4 +401,74 @@ fn shared_sentence_prefix_is_not_a_subject() {
             .is_empty()
     );
     assert_eq!(db.recall_knowledge("再查仰望汽车的资料").unwrap().len(), 1);
+}
+
+// Only re-key unedited first-revision fallback entries that exactly match their
+// frozen evidence. Preserve history and never overwrite a correction or tombstone.
+pub(crate) fn repair_subjects(tx: &Transaction<'_>) -> PResult<()> {
+    let mut stmt = tx.prepare(
+        "SELECT DISTINCT t.id,t.title,v.id FROM colony_knowledge k
+       JOIN board_tasks t ON t.id=json_extract(k.body,'$.source_task')
+       JOIN board_verifications v ON v.task_id=t.id AND v.state='passed'
+       WHERE k.revision=1 AND k.body IS NOT NULL AND json_extract(k.body,'$.source')=''
+       AND coalesce(json_array_length(v.verdict,'$.memories'),0)=0",
+    )?;
+    let jobs = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (root, title, job) in jobs {
+        let raw: String = tx.query_row(
+            "SELECT evidence FROM board_verifications WHERE id=?",
+            [job],
+            |r| r.get(0),
+        )?;
+        let Ok(frozen) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let (topic, aliases) = subject::infer(&title, &frozen);
+        if topic == title
+            || topic.chars().count() > 96
+            || !frozen["task"]["instructions"]
+                .as_str()
+                .is_some_and(|s| s.contains(&topic))
+        {
+            continue;
+        }
+        let mut items=tx.prepare("SELECT body FROM colony_knowledge WHERE revision=1 AND json_extract(body,'$.source_task')=?")?;
+        let items = items
+            .query_map([&root], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for raw in items {
+            let mut item = decode(&raw)?;
+            if item.corrected
+                || item.state == State::Known
+                || !item.aliases.is_empty()
+                || !item.quote.is_empty()
+                || item.source_run != frozen["source_run_id"]
+                || item.topic == topic
+                || !topic.contains(&item.topic)
+                || !frozen["coverage"]["areas"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|a| a["objective"] == item.aspect && a["evidence"] == item.text)
+            {
+                continue;
+            }
+            let id = identity(&topic, &item.aspect);
+            if tx.execute("UPDATE colony_knowledge SET id=?1 WHERE id=?2 AND NOT EXISTS(SELECT 1 FROM colony_knowledge WHERE id=?1)",params![id,item.id])?==0{continue}
+            item.id = id;
+            item.revision += 1;
+            item.topic = topic.clone();
+            item.aliases = aliases.clone();
+            save(tx, &item)?;
+        }
+    }
+    Ok(())
 }
