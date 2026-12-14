@@ -118,3 +118,23 @@ pub async fn index_colony_folders(store: Store, shutdown: CancellationToken) {
         }
     }
 }
+
+#[test]
+fn indexed_counts_respect_folder_type_and_time() {
+    use ant3_platform::colony_environment::Search;
+    let store = Store::memory().unwrap();
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let folder = add_colony_folders(&store, vec![root]).unwrap().remove(0);
+    let job = store.take_colony_scan().unwrap().unwrap();
+    let entries = ["a.MP3", "b.wav", "c.mp3", "d.txt"].into_iter().enumerate()
+        .map(|(index,path)| Entry { path:path.into(),kind:"file",modified_at:Some(index as i64) }).collect();
+    store.finish_colony_scan(job, Ok(Scan {entries,incomplete:true})).unwrap();
+    let mut query = Search {folder_id:Some(folder.id), extensions: vec!["mp3".into(), ".WAV".into()],
+        modified_before:Some(2),count_only:true,..Default::default()};
+    let result = store.colony_environment_search(&query).unwrap();
+    assert_eq!(result["indexed_matches"],2);
+    assert_eq!(result["incomplete_folders"],1);
+    query.count_only = false;
+    query.modified_since=Some(1);
+    assert_eq!(store.colony_environment_search(&query).unwrap()["entries"][0]["path"],"b.wav");
+}

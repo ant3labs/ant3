@@ -187,6 +187,13 @@ pub struct Search {
     pub query: String,
     pub folder_id: Option<String>,
     #[serde(default)]
+    pub extensions: Vec<String>,
+    pub modified_since: Option<i64>,
+    pub modified_before: Option<i64>,
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub count_only: bool,
+    #[serde(default)]
     pub offset: usize,
 }
 
@@ -274,21 +281,38 @@ impl Store {
     }
 
     pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
-        if search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES
+        if search.extensions.len() > 64
+            || search.extensions.iter().any(|ext| ext.is_empty() || ext.len()>32 || ext.contains('/'))
+            || search.kind.as_deref().is_some_and(|kind| !matches!(kind, "directory" | "file"))
+            || search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES
             || search.offset > i64::MAX as usize - PAGE_SIZE
         {
             return Err(fault(400, "invalid_colony_search"));
         }
         let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT e.folder_id, f.path, e.path, e.kind, e.modified_at
-             FROM colony_environment_entries e JOIN colony_environment_folders f ON f.id = e.folder_id
+        let extensions: Vec<_> = search.extensions.iter().map(|s| s.trim_start_matches('.').to_ascii_lowercase()).collect();
+        if extensions.iter().any(String::is_empty) { return Err(fault(400, "invalid_colony_search")); }
+        let filter = "FROM colony_environment_entries e JOIN colony_environment_folders f ON f.id = e.folder_id
              WHERE (?1 IS NULL OR e.folder_id = ?1)
                AND (instr(lower(e.path), lower(?2)) > 0 OR instr(lower(f.path), lower(?2)) > 0)
-             ORDER BY e.folder_id, e.path LIMIT ?3 OFFSET ?4",
-        )?;
+               AND (?3 IS NULL OR e.kind=?3)
+               AND (?4 IS NULL OR e.modified_at>=?4) AND (?5 IS NULL OR e.modified_at<?5)
+               AND (?6='[]' OR (e.kind='file' AND EXISTS
+                    (SELECT 1 FROM json_each(?6) WHERE lower(substr(e.path,-length(value)-1))='.'||value)))";
+        let extensions = serde_json::to_string(&extensions)?;
+        let filters = params![search.folder_id, search.query.trim(), search.kind, search.modified_since, search.modified_before, extensions];
+        if search.count_only {
+            let count: i64 = connection.query_row(&format!("SELECT count(*) {filter}"), filters, |r| r.get(0))?;
+            let incomplete: i64 = connection.query_row(
+                "SELECT count(*) FROM colony_environment_folders WHERE (?1 IS NULL OR id=?1) AND state!='ready'",
+                [&search.folder_id], |r| r.get(0))?;
+            return Ok(serde_json::json!({"indexed_matches":count,"incomplete_folders":incomplete}));
+        }
+        let mut statement = connection.prepare(&format!(
+            "SELECT e.folder_id, f.path, e.path, e.kind, e.modified_at {filter}
+             ORDER BY e.folder_id, e.path LIMIT ?7 OFFSET ?8"))?;
         let rows = statement.query_map(
-            params![search.folder_id, search.query.trim(), PAGE_SIZE + 1, search.offset],
+            params![search.folder_id, search.query.trim(), search.kind, search.modified_since, search.modified_before, extensions, PAGE_SIZE + 1, search.offset],
             |row| Ok(serde_json::json!({
                 "folder_id": row.get::<_, String>(0)?,
                 "folder": row.get::<_, String>(1)?,

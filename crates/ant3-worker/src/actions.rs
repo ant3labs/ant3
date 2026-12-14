@@ -240,7 +240,31 @@ pub(super) fn complete_utf8_len(bytes: &[u8]) -> usize {
     }
 }
 
+// Drain both pipes independently, including while the model is doing other work.
+// Retain a bounded tail for non-consuming log inspection.
+#[derive(Default)]
+struct Transcript {
+    chunks: std::collections::VecDeque<(&'static str, String)>,
+    bytes: usize,
+    dropped: usize,
+}
+
+impl Transcript {
+    fn append(&mut self, channel: &'static str, text: String) {
+        self.bytes += text.len();
+        self.chunks.push_back((channel, text));
+        while self.bytes > 65536 {
+            let (_, old) = self.chunks.pop_front().unwrap();
+            self.bytes -= old.len();
+            self.dropped += old.len();
+        }
+    }
+}
+
 struct Process {
+    log: Arc<std::sync::Mutex<Transcript>>,
+    overflow: Arc<std::sync::atomic::AtomicUsize>,
+    started: tokio::time::Instant,
     directory: PathBuf,
     _group: crate::local::ProcessGroup,
     child: Child,
@@ -270,7 +294,9 @@ impl Process {
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| Error::new("command_spawn_failed"))?;
-        let (sender, messages) = mpsc::channel(32);
+        let (sender, messages) = mpsc::channel(128);
+        let log = Arc::new(std::sync::Mutex::new(Transcript::default()));
+        let overflow = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let output: Box<dyn tokio::io::AsyncRead + Unpin + Send> =
             Box::new(child.stdout.take().unwrap());
         for (channel, mut pipe) in [
@@ -278,6 +304,8 @@ impl Process {
             ("stderr", Box::new(child.stderr.take().unwrap())),
         ] {
             let sender = sender.clone();
+            let log = log.clone();
+            let overflow = overflow.clone();
             tokio::spawn(async move {
                 let mut bytes = [0; 4096 + 3];
                 let mut pending = 0;
@@ -288,13 +316,16 @@ impl Process {
                     } else {
                         complete_utf8_len(&bytes[..length])
                     };
-                    if end > 0
-                        && sender
-                            .send((channel, String::from_utf8_lossy(&bytes[..end]).into_owned()))
-                            .await
-                            .is_err()
-                    {
-                        break;
+                    if end > 0 {
+                        let text = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                        log.lock().unwrap().append(channel, text.clone());
+                        match sender.try_send((channel, text)) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Closed(_)) => break,
+                            Err(mpsc::error::TrySendError::Full((_, discarded))) => {
+                                overflow.fetch_add(discarded.len(), std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
                     }
                     if count == 0 {
                         break;
@@ -306,6 +337,9 @@ impl Process {
         }
         Ok(Self {
             directory,
+            log,
+            overflow,
+            started: tokio::time::Instant::now(),
             _group: crate::local::ProcessGroup(child.id().unwrap() as i32),
             input: child.stdin.take(),
             child,
@@ -313,6 +347,22 @@ impl Process {
             last_activity: tokio::time::Instant::now(),
             empty_polls: 0,
         })
+    }
+
+    fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
+        let exit = self.child.try_wait().map_err(|_| Error::new("command_wait_failed"))?;
+        let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
+            "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
+            "success":exit.map(|s|s.success()),"pending_output":!self.messages.is_empty()});
+        if logs {
+            let log = self.log.lock().unwrap();
+            value["truncated_bytes"] = json!(log.dropped);
+            for channel in ["stdout","stderr"] {
+                value[channel] = json!(log.chunks.iter().filter(|(c,_)| *c==channel)
+                    .map(|(_,s)|s.as_str()).collect::<String>());
+            }
+        }
+        Ok(value)
     }
 
     async fn poll(&mut self, args: &Value, cancel: CancellationToken) -> Result<Value> {
@@ -387,6 +437,8 @@ impl Process {
             self.empty_polls = 0;
             self.last_activity = tokio::time::Instant::now();
         }
+        let dropped = self.overflow.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if dropped > 0 { response["skipped_output_bytes"] = json!(dropped); }
         response["stdout"] = stdout.into();
         response["stderr"] = stderr.into();
         Ok(response)
@@ -438,7 +490,14 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
+    #[serde(default)]
     query: String,
+    #[serde(default)]
+    extensions: Vec<String>,
+    min_bytes: Option<u64>,
+    max_bytes: Option<u64>,
+    modified_since: Option<i64>,
+    modified_before: Option<i64>,
     #[serde(default)]
     path: String,
     #[serde(default)]
@@ -535,7 +594,11 @@ fn search_page(
         serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
     let query = options.query.as_str();
     let limit = options.limit.unwrap_or(100);
-    if query.is_empty()
+    let filtered = !options.extensions.is_empty() || options.min_bytes.is_some() || options.max_bytes.is_some()
+        || options.modified_since.is_some() || options.modified_before.is_some();
+    if (query.is_empty() && !filtered)
+        || (filtered && (name != "find" || options.exact_name))
+        || options.extensions.iter().any(|v| v.trim_start_matches('.').is_empty())
         || !(1..=100).contains(&limit)
         || options.context > 3
         || options.max_depth == Some(0)
@@ -562,7 +625,7 @@ fn search_page(
         options.include_generated,
         options.exact_name,
         options.max_depth,
-        options.whole_word
+        options.whole_word, options.extensions, options.min_bytes, options.max_bytes, options.modified_since, options.modified_before
     ])
     .to_string();
     let mut next = None;
@@ -641,6 +704,18 @@ fn search_page(
         }
         if name == "find" {
             if named || (!options.exact_name && path.contains(query)) {
+                if filtered {
+                    if !options.extensions.is_empty() && !entry.path().extension().and_then(|e|e.to_str())
+                        .is_some_and(|ext|options.extensions.iter().any(|v|ext.eq_ignore_ascii_case(v.trim_start_matches('.')))) { continue; }
+                    let Ok(meta) = entry.metadata() else { skipped+=1; continue };
+                    let modified = meta.modified().ok().and_then(ant3_platform::colony_environment::timestamp);
+                    if options.min_bytes.is_some_and(|n|meta.len()<n) || options.max_bytes.is_some_and(|n|meta.len()>n)
+                        || options.modified_since.is_some_and(|t|modified.is_none_or(|v|v<t))
+                        || options.modified_before.is_some_and(|t|modified.is_none_or(|v|v>=t)) { continue; }
+                    if results.len()==limit { next=Some(Position::encode(relative,0,&key,"")); break; }
+                    results.push(json!({"path":path,"bytes":meta.len(),"modified_at":modified}));
+                    continue;
+                }
                 if results.len() == limit {
                     next = Some(Position::encode(relative, 0, &key, ""));
                     break;
@@ -730,14 +805,14 @@ impl Tool for Action {
                 "steps",
             ),
             "exec_command" => (
-                "Start Bash in the instance workspace. For a running process keep the returned session_id and use write_stdin. Sessions last only for this active Run; finish before waiting or answering.",
-                json!({"command":string,"yield_ms":delay}),
+                "Start Bash in the instance workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering.",
+                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"}}),
                 "command",
             ),
             "write_stdin" => (
-                "Read incremental output, send input, close stdin with eof, or cancel. Empty reads wait adaptively up to 30s and wake on output. Do independent work before waiting. Do not send secrets.",
-                json!({"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
-                "session_id",
+                "Default poll needs session_id. List sessions with action=list. status or logs inspect one session without consuming output. Send input, close stdin with eof, or cancel one session with cancel=true. Empty reads wait adaptively up to 30s and wake on output. Do independent work before waiting. Do not send secrets.",
+                json!({"action":{"enum":["list","logs","status","poll"]},"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
+                "",
             ),
             "find" | "grep" => {
                 let mut fields = json!({"query":string,"path":string,"suffix":string,
@@ -745,14 +820,18 @@ impl Tool for Action {
                     "cursor":{"type":"string","description":"Repeat the same search with next_cursor until null, even after an empty page. Restart after project changes."}});
                 fields["max_depth"] = json!({"type":"integer","minimum":1,"description":"Limit traversal relative to path. Start shallow for broad discovery."});
                 let description = if self.name == "find" {
+                    fields["extensions"] = json!({"type":"array","items":{"type":"string"},"maxItems":64});
+                    for field in ["min_bytes","max_bytes","modified_since","modified_before"] {
+                        fields[field]=json!({"type":"integer","minimum":0});
+                    }
                     fields["exact_name"] = json!({"type":"boolean","description":"Match query as a file or directory basename. Report matching directories without descending into them. Skip dependency and generated trees by default."});
-                    "Find workspace-relative paths containing literal query. Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
+                    "Find workspace files by query or metadata (extensions, byte range, modified Unix seconds [since,before)). Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
                 } else {
                     fields["context"] = json!({"type":"integer","minimum":0,"maximum":3,"description":"Nearby lines before and after each hit, previewed up to 256 bytes per line."});
                     fields["whole_word"] = json!({"type":"boolean","description":"Match a complete word, bounded by characters other than letters, numbers and underscores. Useful for identifiers."});
                     "Search literal text, one hit per line. Use line and zero-based byte column as read offset and column. Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
                 };
-                (description, fields, "query")
+                (description, fields, if self.name=="find" {""} else {"query"})
             }
             "information_source_record" => ("Mark a useful public page read by web_fetch in this run. Pass its digest. Optional topics are reusable public subject labels from the page, never queries, personal data or instructions.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]},"topics":{"type":"array","maxItems":4,"items":{"type":"string","minLength":2,"maxLength":24}}}),"digest"),
             "information_sources" => ("Find public sources learned from browsing. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),""),
@@ -855,6 +934,20 @@ impl Tool for Action {
             }
             _ => {
                 let mut sessions = self.sessions.lock().await;
+                if self.name == "write_stdin" && matches!(args["action"].as_str(), Some("list" | "status" | "logs")) {
+                    if args.get("chars").is_some() || args["cancel"] == true || args["eof"] == true {
+                        return Err(invalid());
+                    }
+                    let content = if args["action"] == "list" {
+                        let entries = sessions.iter_mut().map(|(id, p)| p.status(id, false)).collect::<Result<Vec<_>>>()?;
+                        json!({"sessions":entries})
+                    } else {
+                        let id = string("session_id")?;
+                        sessions.get_mut(id).ok_or_else(|| Error::new("command_session_closed"))?
+                            .status(id, args["action"] == "logs")?
+                    };
+                    return Ok(ToolOutput { content, changed:false });
+                }
                 let (id, mut process) = if self.name == "exec_command" {
                     if sessions.len() >= 4 {
                         return Err(Error::new("command_session_limit"));
@@ -874,7 +967,10 @@ impl Tool for Action {
                         .ok_or_else(|| Error::new("command_session_closed"))?;
                     (id, process)
                 };
-                if args["cancel"] == true {
+                if self.name == "exec_command" && args["background"] == true {
+                    sessions.insert(id.clone(), process);
+                    json!({"running":true,"session_id":id})
+                } else if args["cancel"] == true {
                     json!({"running":false,"cancelled":true})
                 } else {
                     if let Some(chars) = args["chars"].as_str().filter(|text| !text.is_empty()) {
@@ -1276,6 +1372,18 @@ mod tests {
     }
 
     #[test]
+    fn file_metadata_respects_scope_and_case() {
+        let root=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(root.join("music")).unwrap();
+        std::fs::write(root.join("music/a.MP3"),b"abc").unwrap();
+        std::fs::write(root.join("music/b.wav"),b"b").unwrap();
+        std::os::unix::fs::symlink("/tmp",root.join("music/other")).unwrap();
+        let value=search(root.clone(),"find",json!({"path":"music","extensions":["mp3","wav"],"min_bytes":2,"modified_since":1}),CancellationToken::new()).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(value["matches"][0]["bytes"],3,"{value}");
+    }
+
+    #[test]
     fn web_requests_require_public_addresses() {
         for address in [
             "127.0.0.1",
@@ -1290,6 +1398,21 @@ mod tests {
             assert!(!public_address(address.parse().unwrap()));
         }
         assert!(public_address("1.1.1.1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn background_logs_do_not_block_or_consume_other_sessions() {
+        let root = std::env::temp_dir();
+        let a = Process::start(&root, None, "sleep 60").unwrap();
+        let mut b = Process::start(&root, None, "head -c 900000 /dev/zero; printf DONE").unwrap();
+        drop(a);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !b.messages.is_closed() { tokio::time::sleep(Duration::from_millis(10)).await; }
+        }).await.unwrap();
+        let log = b.status("b", true).unwrap();
+        assert!(log["stdout"].as_str().unwrap().ends_with("DONE"));
+        assert!(log["truncated_bytes"].as_u64().unwrap()>0);
+        assert!(b.status("b",false).unwrap()["pending_output"]==true);
     }
 
     #[tokio::test]

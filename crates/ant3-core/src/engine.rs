@@ -735,22 +735,24 @@ impl Ant {
                                 });
                                 let execute = self.execute_call(&ctx, &sequence, call.clone(), start, batch_cancel.clone());
                                 pending.push(Box::pin(async move {
-                                    match shared {
+                                    let began = std::time::Instant::now();
+                                    let (call, output) = match shared {
                                         Some(result) => {
                                             let output = result.get_or_init(|| async {execute.await.1}).await;
                                             (call, output.clone())
                                         }
                                         None => execute.await,
-                                    }
+                                    };
+                                    (call, output, began.elapsed())
                                 }));
                             }
                         }
                     }
-                    let (original_call, call, mut output) = if !pending.is_empty() {
+                    let (original_call, call, mut output, elapsed) = if !pending.is_empty() {
                         // Poll in this task: host task-local scope stays intact.
                         // Persist each completed receipt without waiting for a
                         // slower peer, and never drop peers on a handled error.
-                        let (index, (call, output)) = std::future::poll_fn(|cx| {
+                        let (index, (call, output, elapsed)) = std::future::poll_fn(|cx| {
                             for (index, future) in pending.iter_mut().enumerate() {
                                 if let Poll::Ready(result) = future.as_mut().poll(cx) {
                                     return Poll::Ready((index, result));
@@ -759,7 +761,7 @@ impl Ant {
                             Poll::Pending
                         }).await;
                         drop(pending.swap_remove(index));
-                        (call.clone(), call, output)
+                        (call.clone(), call, output, elapsed)
                     } else {
                         let call = calls.pop_front().expect("a pending call or tool future");
                         let original_call = call.clone();
@@ -794,6 +796,7 @@ impl Ant {
                             session.checkpoint(store,session_id).await?;
                         }
                         self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
+                        let began = std::time::Instant::now();
                         let output = if let Some(error) = denied {
                             ToolOutput { changed:false, content:json!({"error":error.code,"message":error.message}) }
                         } else if self.user_input && call.name == ASK_TOOL {
@@ -877,7 +880,7 @@ impl Ant {
                                 }
                             }
                         };
-                        (original_call, call, output)
+                        (original_call, call, output, began.elapsed())
                     };
                     let read_failed = matches!(call.name.as_str(), "web_search" | "web_fetch" | "read")
                         && output.content.get("error").is_some_and(Value::is_string);
@@ -904,8 +907,22 @@ impl Ant {
                     let observation = Observation { call: original_call, output };
                     report.observations.push(observation.clone());
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
+                    // Trace and DB use the same receipt. Keep telemetry out of model history.
+                    let mut receipt = serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?;
+                    let content = &observation.output.content;
+                    let outcome = if content["cancelled"] == true || content["error"] == "cancelled" {
+                        "cancelled"
+                    } else if !content["error"].is_null() || content["success"] == false
+                        || content["exit_code"].as_i64().is_some_and(|code| code != 0) {
+                        "error"
+                    } else if content["running"] == true {
+                        "running"
+                    } else {
+                        "returned"
+                    };
+                    receipt["metrics"] = json!({"elapsed_ms":elapsed.as_millis(),"outcome":outcome});
                     if report.wait.is_some() || report.question.is_some() {
-                        self.emit(&ctx,&sequence,"tool_completed",serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?).await?;
+                        self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         // Persist the timer and its receipt together at settlement.
                         return Ok(());
                     }
@@ -917,7 +934,7 @@ impl Ant {
                                 r=tokio::time::timeout(self.remaining(start)?, policy.after_tool(&ctx, &observation))=>r.map_err(|_|Error::new("timeout"))??
                             }
                         }
-                        self.emit(&ctx,&sequence,"tool_completed",serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?).await?;
+                        self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         Ok::<_, Error>(())
                     }.await;
                     if let Err(error) = recorded {

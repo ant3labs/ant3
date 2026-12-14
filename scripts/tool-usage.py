@@ -1,0 +1,69 @@
+"""Summarize native tool receipts locally without exporting arguments, output or run IDs."""
+import argparse
+import hashlib
+import json
+import math
+import sqlite3
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+def report(path, since):
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    pending, seen = {}, set()
+    stats, durations, runs = defaultdict(Counter), defaultdict(list), defaultdict(set)
+    for run, kind, at, body in db.execute("""
+        SELECT subject,kind,at,body FROM events
+        WHERE kind IN ('execution.tool_started','execution.tool_completed') AND at>=?
+        ORDER BY seq""", (since,)):
+        event = json.loads(body)['data']
+        started = kind == 'execution.tool_started'
+        call = event if started else event['call']
+        name = call['name']
+        key = run, call['id']
+        row = stats[name]
+        runs[name].add(run)
+        if started:
+            args = json.dumps(call['arguments'], sort_keys=True).encode()
+            fingerprint = run, name, hashlib.sha256(args).digest()
+            row['same_args'] += fingerprint in seen
+            seen.add(fingerprint)
+            row['starts'] += 1
+            pending[key] = at
+            continue
+        begin = pending.pop(key, None)
+        row['receipts'] += 1
+        metrics = event.get('metrics', {})
+        output = event['output']['content']
+        if not isinstance(output, dict):
+            output = {}
+        error = output.get('error')
+        if output.get('cancelled') or error == 'cancelled':
+            state = 'cancelled'
+        elif error is not None or output.get('success') is False or output.get('exit_code'):
+            state = 'error'
+        else:
+            state = 'running' if output.get('running') else 'returned'
+        row[metrics.get('outcome', state)] += 1
+        if 'elapsed_ms' in metrics:
+            durations[name].append(metrics['elapsed_ms'])
+            row['timed'] += 1
+        elif begin is not None and at >= begin:
+            durations[name].append(at - begin)
+            row['estimated'] += 1
+    db.close()
+    for name, counts in stats.items():
+        times = sorted(durations[name])
+        counts['runs'] = len(runs[name])
+        if times:
+            for percentile in (50, 95):
+                counts[f'p{percentile}_ms'] = times[math.ceil(len(times)*percentile/100)-1]
+    return dict(sorted(stats.items(), key=lambda pair: -pair[1]['starts']))
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('db', type=Path)
+    parser.add_argument('--hours', type=float, help='Limit events to this many hours before now')
+    args = parser.parse_args()
+    since = int((time.time()-args.hours*3600)*1000) if args.hours else 0
+    print(json.dumps(report(args.db, since), indent=2))
