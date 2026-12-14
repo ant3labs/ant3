@@ -243,7 +243,13 @@ impl Store {
     pub fn enable_operator_input(&self, run: &str) -> PResult<()> {
         self.transaction(|tx| {
             tx.execute(
-                "INSERT OR IGNORE INTO run_input_cursors(run_id,seq) VALUES(?,0)",
+                "INSERT OR IGNORE INTO run_input_cursors(run_id,seq)
+                 VALUES(?1, coalesce((
+                     SELECT json_extract(body,'$.previous_input_seq') FROM events
+                     WHERE subject=(SELECT root_id FROM board_members WHERE run_id=?1)
+                       AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation'
+                     ORDER BY seq DESC LIMIT 1
+                 ),0))",
                 [run],
             )?;
             Ok(())

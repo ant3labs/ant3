@@ -770,8 +770,15 @@ impl Store {
                  routing_error=NULL,routing_model=NULL WHERE id=?",
                 params![request.title, input.instructions, input.acceptance, started, id],
             )?;
+            // Broadcasts belong to the turn in which they were posted, even if
+            // cancellation prevented the previous worker from applying them.
+            let previous_input_seq: i64 = tx.query_row(
+                "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL",
+                [id], |row| row.get(0),
+            )?;
             event(tx, "task.input_received", id, json!({
                 "mode":"continuation", "text":input.instructions,
+                "previous_input_seq":previous_input_seq,
                 "previous_title":previous["title"],
                 "previous_request":previous["instructions"], "previous_created_at":previous["created_at"],
                 "previous_output":previous["result"]["output"], "previous_run_id":previous["run_id"],

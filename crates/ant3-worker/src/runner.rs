@@ -205,7 +205,7 @@ impl Model for StreamingModel {
                 _=timer.tick()=>None,
             };
             let text = live.text_so_far();
-            if text.len() > offset {
+            if !live.is_internal() && text.len() > offset {
                 observation(self.store.record(
                         "execution.text_delta",
                         &self.run,
@@ -214,7 +214,9 @@ impl Model for StreamingModel {
                 offset = text.len();
             }
             if let Some(result) = outcome {
-                observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
+                if !live.is_internal() {
+                    observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
+                }
                 if let (Some(root), Ok(reply)) = (&root, &result) {
                     let cost = reply
                         .usage
@@ -1033,6 +1035,84 @@ async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_autho
     assert!(!tools.iter().any(|tool| tool.as_str().unwrap().starts_with("platform.board.audit.")));
     for name in ["verification", "collaboration", "review"] {
         assert!(profile["skills"].as_array().unwrap().iter().any(|skill| skill == name), "{name}");
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn running_command_uses_model_decision() {
+    use ant3_platform::{board::PublishInput, scheduling::interaction::TaskInput};
+    use std::fs;
+    struct Decide(std::path::PathBuf, &'static str);
+    #[async_trait::async_trait]
+    impl Model for Decide {
+        async fn complete(&self, input: ModelInput, live: &LiveOutput, _: CancellationToken) -> Result<ModelReply> {
+            let mut reply = ModelReply {
+                text: String::new(), calls: vec![], usage: None, continuation: Value::Null, reasoning: None,
+            };
+            if live.is_internal() {
+                assert!(input.tools.is_empty());
+                assert!(input.text.contains("music") && input.text.contains("bash"));
+                assert!(self.0.join("started").exists());
+                if self.1 != "STOP" { fs::write(self.0.join("finish"), "").unwrap(); }
+                reply.text = self.1.into();
+            } else if input.turns.iter().any(|t| matches!(t, Turn::Tools(_))) {
+                assert_eq!(input.turns.iter().filter(|t| matches!(t,Turn::User(s) if s.contains("music"))).count(), 1);
+                reply.text = "updated".into();
+            } else {
+                reply.calls.push(Call { id:"slow".into(), name:"bash".into(),
+                    arguments:json!({"command":"touch started; while [ ! -e finish ]; do sleep 0.05; done; echo complete"}) });
+            }
+            Ok(reply)
+        }
+    }
+    for decision in ["STOP", "KEEP", "unknown"] {
+        let store = Store::memory().unwrap();
+        store.seed_builtin_presets(&Protocol::Demo).unwrap();
+        let task = store.publish_board_task(&PublishInput {
+            title:"count".into(), instructions:"Count songs".into(),
+            acceptance:"Give count".into(), verification:None, energy_budget:None,
+        }, "test").unwrap();
+        let id = task["id"].as_str().unwrap();
+        let (name, version) = AntKind::Worker.preset();
+        store.provision_board_task(id, name, version, "test").unwrap();
+        let claim = store.claim().unwrap().unwrap();
+        let run = claim["id"].as_str().unwrap();
+        let agent = claim["instance_id"].as_str().unwrap();
+        store.claim_board_task(run, id).unwrap();
+        store.enable_operator_input(run).unwrap();
+        let workspace = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut registry = Registry::default();
+        registry.source(Arc::new(InputSource)).unwrap();
+        registry.model("decide", Arc::new(Decide(workspace.clone(), decision))).unwrap();
+        registry.tool(Arc::new(super::local::LocalTool {
+            name:"bash", store:store.clone(), workspace:workspace.clone(), shell_cwd:None,
+        })).unwrap();
+        registry.task(AgentProfile {name:"agent".into(),instructions:"Count".into(),tools:vec!["bash".into()],
+            required_tool:None,skills:vec![]}).unwrap();
+        let ant = Ant::new(registry, Limits::default()).with_user_input();
+        let interactive = InteractiveStore {store:&store, run, research:false, can_coordinate:false};
+        let execution = ant.run_session(&interactive, agent, InboundEvent {
+            source:"platform".into(),id:run.into(),payload:json!({"text":"Count songs"}),
+        }, "decide", CancellationToken::new());
+        let update = async {
+            while !workspace.join("started").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+            store.post_task_input(id, &TaskInput {text:"Use music".into(),run_id:None,question_id:None}, "update").unwrap();
+        };
+        let (report, _) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(execution, update) })
+            .await.expect("the model must see new input before bash finishes");
+        let report = report.unwrap();
+        assert_eq!(report.output.as_deref(), Some("updated"), "{:?}",report.error);
+        assert_eq!(report.observations.len(), 1);
+        let content = &report.observations[0].output.content;
+        if decision == "STOP" {
+            assert_eq!(content["error"], "cancelled");
+            assert_eq!(content["outcome_unknown"], true);
+        } else {
+            assert_eq!(content["stdout"]["text"], "complete\n");
+        }
+        assert!(store.operator_input(run).unwrap().messages.is_empty());
+        fs::remove_dir_all(workspace).unwrap();
     }
 }
 

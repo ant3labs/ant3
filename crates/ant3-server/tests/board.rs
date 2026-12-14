@@ -65,6 +65,29 @@ fn progress_requires_an_active_claim_and_retries_cannot_overwrite_newer_progress
 }
 
 #[test]
+fn continuation_does_not_replay_an_unapplied_broadcast() {
+    use ant3_platform::scheduling::interaction::TaskInput;
+    let (store, task) = fixture();
+    let root = id(&task);
+    let first = provision(&store, &task);
+    store.claim_board_task(id(&first), root).unwrap();
+    store.enable_operator_input(id(&first)).unwrap();
+    let mut update = TaskInput { text: "old".into(), run_id: None, question_id: None };
+    store.post_task_input(root, &update, "old").unwrap();
+    store.cancel_board_task(root).unwrap();
+    finish(&store, &first, "cancelled");
+
+    let pending = store.continue_board_task(root, &input("continue"), "again", &[], None).unwrap();
+    let next = provision(&store, &pending);
+    store.claim_board_task(id(&next), root).unwrap();
+    store.enable_operator_input(id(&next)).unwrap();
+    assert!(store.operator_input(id(&next)).unwrap().messages.is_empty());
+    update.text = "new".into();
+    store.post_task_input(root, &update, "new").unwrap();
+    assert_eq!(store.operator_input(id(&next)).unwrap().messages, ["User update for this task:\nnew"]);
+}
+
+#[test]
 fn continuation_keeps_one_root_and_reviews_each_round_independently() {
     use ant3_platform::board::{ReviewDecision, ReviewInput};
     let (store, task) = fixture();
