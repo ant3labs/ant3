@@ -590,7 +590,7 @@ pub(super) async fn execute(
                     "platform.board.claim" => false,
                     "platform.board.delivery" => root,
                     "platform.board.split" => !solo && phase != "integrate" && phase != "swarm",
-                    "platform.board.swarm" => !solo && !queen && target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true),
+                    "platform.board.swarm" => !solo && !queen && target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true || t["workshop"]["mode"]=="swarm"),
                     "platform.board.progress" => true,
                     _ => !solo,
                 };

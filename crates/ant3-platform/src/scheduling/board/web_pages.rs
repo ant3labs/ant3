@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 // Raw public responses stay in memory. Each reader extracts its own passage.
 pub struct PublicPage {
+    pub resolved_url: Option<String>,
+    pub markdown: Arc<std::sync::OnceLock<String>>,
     pub url: String,
     pub media: String,
     pub text: String,
@@ -47,7 +49,12 @@ impl Store {
         pages.0.retain(|entry| {
             at - entry.at < 900_000 && !(entry.scope == scope && entry.page.url == page.url)
         });
-        if pages.0.len() >= 24 {
+        // A document count alone prematurely evicts small reference pages.
+        let size = |p: &PublicPage| p.text.len() + p.markdown.get().map_or(0, String::len);
+        let mut bytes = pages.0.iter().map(|e| size(&e.page)).sum::<usize>() + size(&page);
+        while pages.0.len() >= 128 || bytes > 48 * 1024 * 1024 {
+            let Some(old) = pages.0.front() else { return };
+            bytes -= size(&old.page);
             pages.0.pop_front();
         }
         pages.0.push_back(Entry {
@@ -60,16 +67,15 @@ impl Store {
 
     pub fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)> {
         let scope = self.page_scope(run).ok()?;
-        let pages = self.web_pages.lock().ok()?;
-        pages
-            .0
-            .iter()
-            .rev()
-            .find(|entry| {
-                entry.scope == scope
-                    && entry.page.url == url
-                    && (0..900_000).contains(&(now() - entry.at))
-            })
-            .map(|entry| (entry.at, entry.page.clone(), entry.run != run))
+        let mut pages = self.web_pages.lock().ok()?;
+        let index = pages.0.iter().position(|entry| {
+            entry.scope == scope
+                && entry.page.url == url
+                && (0..900_000).contains(&(now() - entry.at))
+        })?;
+        let entry = pages.0.remove(index)?;
+        let result = (entry.at, entry.page.clone(), entry.run != run);
+        pages.0.push_back(entry);
+        Some(result)
     }
 }

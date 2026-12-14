@@ -722,6 +722,20 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
             }
             "execution.model_completed" => {
                 if let Some(mut span) = pending.remove("model") {
+                    let projection=&data["cache_projection"];
+                    if let Some(phase)=projection["phase"].as_str(){
+                        span.attributes.push(KeyValue::new("ant3.cache.phase",phase.to_owned()));
+                        for key in ["previous_turns","shared_turns"] {
+                            if let Some(n)=projection[key].as_i64(){
+                                span.attributes.push(KeyValue::new(format!("ant3.cache.{key}"),n));
+                            }
+                        }
+                        for key in ["header_changed","tools_changed"] {
+                            if let Some(value)=projection[key].as_bool(){
+                                span.attributes.push(KeyValue::new(format!("ant3.cache.{key}"),value));
+                            }
+                        }
+                    }
                     let usage = &data["usage"];
                     span.attributes.push(KeyValue::new(
                         "ant3.usage_missing",
@@ -968,7 +982,7 @@ mod tests {
               (9,'t','board.audit_settled',45,'{"id":"v"}'),
               (10,'t','board.task_reviewed',60,'{"author_kind":"operator","run_id":"r","decision":"accepted"}'),
               (11,'a','execution.model_started',35,'{"data":{"model":"gpt-6.1-terra","round":1}}'),
-              (12,'a','execution.model_completed',40,'{"data":{"usage":{"input":100,"cached_input":20,"output":10}}}');
+              (12,'a','execution.model_completed',40,'{"data":{"cache_projection":{"phase":"continuation","shared_turns":6,"previous_turns":8,"header_changed":false},"usage":{"input":100,"cached_input":20,"output":10}}}');
         "#)?;
         db.execute(
             "UPDATE events SET body=json_object('debug_build',?1) WHERE kind='run.settled'",
@@ -1034,6 +1048,8 @@ mod tests {
         assert_eq!(model.span_kind, SpanKind::Client);
         assert_eq!(model.parent_span_id, spans[0].span_context.span_id());
         for kv in [
+            KeyValue::new("ant3.cache.phase", "continuation"),
+            KeyValue::new("ant3.cache.shared_turns", 6_i64),
             KeyValue::new("ant3.cache.ratio", 0.2),
             KeyValue::new("ant3.cache.uncached_tokens", 80_i64),
             KeyValue::new("gen_ai.usage.input_tokens", 100_i64),

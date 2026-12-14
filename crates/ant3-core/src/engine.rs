@@ -16,6 +16,19 @@ const WAIT_TOOL: &str = "platform.run.wait";
 #[derive(Default)]
 struct Repetitions(VecDeque<u64>);
 
+fn projection_fingerprints(input: &ModelInput) -> Result<Vec<u64>> {
+    use std::hash::{DefaultHasher,Hash,Hasher};
+    fn fingerprint(value: &impl serde::Serialize) -> Result<u64> {
+        let mut hash=DefaultHasher::new();
+        serde_json::to_vec(value).map_err(|_|Error::new("protocol"))?.hash(&mut hash);
+        Ok(hash.finish())
+    }
+    let mut prefix=Vec::with_capacity(input.turns.len()+1);
+    prefix.push(fingerprint(&(&input.text,&input.system,&input.tools))?);
+    for turn in &input.turns { prefix.push(fingerprint(turn)?); }
+    Ok(prefix)
+}
+
 impl Repetitions {
     fn record(&mut self, batch: &[Observation]) -> usize {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -365,6 +378,7 @@ impl Ant {
         // Contract failures retain their shorter per-call limit.
         let mut stalled_call: Option<(String, usize)> = None;
         let mut repetitions = Repetitions::default();
+        let mut prior_prefix: Vec<u64> = Vec::new();
         let mut cycles = 0;
         // Token accounting across every model round of this turn: summed usage
         // plus the time actually spent inside model calls (not tool work).
@@ -470,7 +484,7 @@ impl Ant {
                             session.requests.push(session::RequestRecord {
                                 compact_tool_history_v1:false,
                                 compact_web_history_v1:false,
-                                compact_web_history_v2:false,
+                                compact_web_history_v2:false,compact_web_history_v3:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
@@ -523,7 +537,7 @@ impl Ant {
                 session.requests.push(session::RequestRecord {
                     compact_tool_history_v1:self.compact_tool_history && !self.compact_context,
                     compact_web_history_v1:false,
-                    compact_web_history_v2:self.compact_tool_history && !self.compact_context,
+                    compact_web_history_v2:false,compact_web_history_v3:self.compact_tool_history && !self.compact_context,
                     purpose:None,
                     run_id:ctx.run_id.clone(), model:model_id.clone(), system,tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
@@ -560,7 +574,15 @@ impl Ant {
                 }
                 session.checkpoint(store,session_id).await?;
                 let input = session.request_input(session.requests.len()-1)?;
-                live.set_metadata(Self::call_metadata(&session, &input.tools, "agent")?);
+                let metadata=Self::call_metadata(&session, &input.tools, "agent")?;
+                // Compare projections before provider encoding. No prompts or hashes leave the run.
+                let prefix=projection_fingerprints(&input)?;
+                let shared=prior_prefix.iter().zip(&prefix).take_while(|(a,b)|a==b).count();
+                let cache=json!({"phase":metadata["cache_phase"],"tools_changed":metadata["tools_changed"],
+                    "previous_turns":prior_prefix.len().saturating_sub(1),"shared_turns":shared.saturating_sub(1),
+                    "header_changed":!prior_prefix.is_empty() && shared==0});
+                prior_prefix=prefix;
+                live.set_metadata(metadata);
                 self.trace(&ctx,"model_request",json!({"model":model.metadata(),"input":input})).await;
                 let remaining = self.remaining(start)?;
                 let model_started = Instant::now();
@@ -650,6 +672,7 @@ impl Ant {
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});
                 completed["usage"] = json!(reply.usage);
+                completed["cache_projection"]=cache;
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
                 }

@@ -37,6 +37,8 @@ fn action(name: &'static str) -> Action {
 }
 fn page(url: reqwest::Url, text: &str) -> WebSource {
     WebSource {
+        resolved_url: None,
+        markdown: Default::default(),
         url: url.into(),
         text: text.into(),
         media: "text/html".into(),
@@ -237,7 +239,18 @@ async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
     let text = receipt["text"].as_str().unwrap();
     assert!(text.contains("https://docs.example.org/read") && !text.contains("nope"));
     assert!(tool.record_source(&json!({"digest":"fake"})).await.is_err());
-    let feedback = json!({"digest":receipt["digest"],"kind":"technical",
+    let bare = receipt["digest"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("sha256:")
+        .unwrap()
+        .to_uppercase();
+    assert!(
+        tool.record_source(&json!({"digest":"0".repeat(64)}))
+            .await
+            .is_err()
+    );
+    let feedback = json!({"digest":bare,"kind":"technical",
         "topics":["source","secret","https://docs.example.org","source"]});
     tool.record_source(&feedback).await.unwrap();
     tool.record_source(&feedback).await.unwrap();
@@ -270,11 +283,25 @@ fn local_candidates_rank_relevant_origins_and_demote_recent_failures() {
     let candidates = store.source_candidates("site59.example.org 开源").unwrap();
     assert_eq!(candidates[0][0], "site59.example.org");
     assert_eq!(candidates.len(), 12);
-    assert_eq!(candidates.iter().filter(|entry| entry[6] == "builtin").count(), 8);
-    store.mark_useful_site("site59.example.org", None, &["AI"]).unwrap();
-    assert_eq!(store.source_candidates("查一下AI研究").unwrap()[0][0], "site59.example.org");
+    assert_eq!(
+        candidates
+            .iter()
+            .filter(|entry| entry[6] == "builtin")
+            .count(),
+        8
+    );
+    store
+        .mark_useful_site("site59.example.org", None, &["AI"])
+        .unwrap();
+    assert_eq!(
+        store.source_candidates("查一下AI研究").unwrap()[0][0],
+        "site59.example.org"
+    );
     assert_eq!(store.source_candidates("email").unwrap().len(), 8);
-    assert_eq!(store.source_candidates("开源").unwrap()[0][0], "site59.example.org");
+    assert_eq!(
+        store.source_candidates("开源").unwrap()[0][0],
+        "site59.example.org"
+    );
     assert_eq!(store.source_candidates("无关").unwrap().len(), 8);
 }
 
@@ -298,4 +325,38 @@ fn commercial_adapter_keeps_credentials_and_raw_fields_out_of_results() {
     assert_eq!(result["results"].as_array().unwrap().len(), 1);
     assert_eq!(result["results"][0]["snippet"], "Example text");
     assert!(!result.to_string().contains("hidden"));
+}
+
+#[test]
+fn duplicate_passages_and_misses_advise_stopping_until_evidence_changes() {
+    let mut research = Research::default();
+    let mut fresh = json!({"digest":"d","start_byte":0,"end_byte":20});
+    research.passage(&mut fresh);
+    research.passage(&mut fresh);
+    assert!(fresh["guidance"].is_null());
+    let mut miss = json!({"digest":"d","found":false});
+    research.passage(&mut miss);
+    assert!(miss["guidance"].is_string());
+    let mut next = json!({"digest":"d","start_byte":20,"end_byte":40});
+    research.passage(&mut next);
+    assert!(next["guidance"].is_null());
+}
+
+#[test]
+fn redirected_page_uses_final_base_and_keeps_character_boundaries() {
+    let mut doc = page(
+        reqwest::Url::parse("https://example.org/start").unwrap(),
+        "<p>中文<a href='source'>evidence</a></p>",
+    );
+    doc.resolved_url = Some("https://example.org/news/article".into());
+    let result = view(&doc, &json!({"byte_offset":1}), false).unwrap();
+    assert_eq!(result["start_byte"], 0);
+    assert!(
+        result["text"]
+            .as_str()
+            .unwrap()
+            .contains("https://example.org/news/source")
+    );
+    assert!(view(&doc, &json!({"byte_offset":90000}), false).is_err());
+    assert!(doc.markdown.get().is_some());
 }

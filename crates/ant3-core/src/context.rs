@@ -111,6 +111,15 @@ pub(crate) fn compact_tool_history_v1(input: &mut ModelInput, include_web: bool)
 // Keep the newest exchanges intact. Fold older web results in fixed groups so
 // the prefix does not move on every request. Raw receipts stay in the session.
 pub(crate) fn compact_web_history_v2(input: &mut ModelInput) {
+    project_web(input,false);
+}
+
+pub(crate) fn compact_web_history_v3(input: &mut ModelInput) {
+    project_web(input,true);
+}
+
+fn project_web(input:&mut ModelInput, lean:bool) {
+    let width=if lean {768} else {1536};
     let mut batches = Vec::new();
     let mut first = true;
     for (index, turn) in input.turns.iter().enumerate() {
@@ -143,22 +152,32 @@ pub(crate) fn compact_web_history_v2(input: &mut ModelInput) {
                 continue;
             }
             let mut shortened = false;
+            if lean {
+                // Transport attempts and extraction hints do not support claims.
+                for key in ["attempts","content_type","next_action","guidance","reused_at","reuse_scope"] {
+                    c.as_object_mut().unwrap().remove(key);
+                }
+            }
             if let Some(rows) = c["results"].as_array_mut() {
+                if lean && rows.len()>4 {
+                    rows.truncate(4);
+                    shortened=true;
+                }
                 for row in rows {
                     if let Some(obj) = row.as_object_mut() {
                         shortened |= obj.remove("snippet").is_some();
                     }
                 }
             }
-            if let Some(text) = c["text"].as_str().filter(|s| s.len() > 1536) {
+            if let Some(text) = c["text"].as_str().filter(|s| s.len() > width) {
                 let base = c["start_byte"].as_u64().unwrap_or(0);
                 let center = c["match_byte"]
                     .as_u64()
                     .unwrap_or(base)
                     .saturating_sub(base) as usize;
                 let start =
-                    text.floor_char_boundary(center.saturating_sub(384).min(text.len() - 1536));
-                let end = text.floor_char_boundary(start + 1536);
+                    text.floor_char_boundary(center.saturating_sub(width/4).min(text.len() - width));
+                let end = text.floor_char_boundary(start + width);
                 c["text"] = json!(&text[start..end]);
                 c["preview_start_byte"] = json!(base.saturating_add(start as u64));
                 shortened = true;
@@ -188,6 +207,12 @@ fn web_projection_preserves_prefix_between_batches() {
             output: ToolOutput {changed:false, content:json!({"source":"https://example.org","digest":"v1","text":"文".repeat(2000),"match_byte":3000})},
         }]));
     }
+    let mut lean=input.clone();
+    compact_web_history_v3(&mut lean);
+    let Turn::Tools(first)=&lean.turns[1] else { panic!() };
+    assert_eq!(first[0].output.content["text"].as_str().unwrap().len(),768);
+    assert_eq!(first[0].output.content["preview_start_byte"],2808);
+    assert_eq!(json!(&lean.turns[8..]),json!(&input.turns[8..]));
     let mut projected = input.clone();
     compact_web_history_v2(&mut projected);
     let Turn::Tools(first) = &projected.turns[1] else {

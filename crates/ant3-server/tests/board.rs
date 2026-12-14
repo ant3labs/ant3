@@ -382,6 +382,7 @@ fn split_routes_children_then_reoffers_parent_to_any_peer() {
             s.remember_public_page(
                 id(&work),
                 ant3_platform::board::PublicPage {
+                    resolved_url:None, markdown:Default::default(),
                     url: url.into(),
                     media: "text/plain".into(),
                     text: "verified".into(),
@@ -2456,4 +2457,92 @@ fn only_frozen_delivered_files_cross_roots_for_repeats_or_references() {
         assert!(s.read_workspace_artifact(id(&viewer), id(&draft)).is_err());
         finish(&s, &viewer, "completed");
     }
+}
+#[test]
+fn peers_exchange_small_checks_and_reopen_late_evidence() {
+    use ant3_platform::board::SwarmAction;
+    let (s, t) = fixture();
+    let start = |task: &Value| {
+        let r = provision(&s, task);
+        s.claim_board_task(id(&r), id(task)).unwrap();
+        r
+    };
+    let owner = start(&t);
+    let recruit = |key: &str| {
+        let job = s.swarm_action(id(&owner), &opportunity(key), key).unwrap();
+        start(&s.board_task(job["task_id"].as_str().unwrap()).unwrap())
+    };
+    let a = recruit("primary");
+    let b = recruit("second");
+    let offer = SwarmAction::Offer {
+        gap_key: "extra".into(),
+        title: "extra".into(),
+    };
+    s.swarm_action(id(&a), &offer, "offer").unwrap();
+    let take = SwarmAction::Take {
+        gap_key: "extra".into(),
+    };
+    s.swarm_action(id(&b), &take, "take").unwrap();
+    assert!(s.swarm_action(id(&a), &take, "duplicate").is_err());
+    assert!(
+        s.swarm_action(id(&owner), &opportunity("extra"), "competing")
+            .is_err()
+    );
+    assert!(s.board_pending().unwrap().is_empty());
+    assert_eq!(
+        s.board_task(id(&t)).unwrap()["workshop"]["assists"][0]["taken_by"],
+        b["id"]
+    );
+    s.swarm_action(
+        id(&b),
+        &SwarmAction::Release {
+            gap_key: "extra".into(),
+        },
+        "release",
+    )
+    .unwrap();
+    s.swarm_action(id(&a), &take, "retake").unwrap();
+    let before = s.board_task(id(&t)).unwrap()["progress"].clone();
+    s.tool_activity_progress(id(&a), 15).unwrap();
+    assert_eq!(s.board_task(id(&t)).unwrap()["progress"], before);
+    s.swarm_action(
+        id(&owner),
+        &support(&["primary", "second", "extra"]),
+        "review",
+    )
+    .unwrap();
+    let close = SwarmAction::Converge {
+        reason: "verified all areas".into(),
+    };
+    s.swarm_action(id(&owner), &close, "close").unwrap();
+    assert_eq!(
+        s.board_task(id(&t)).unwrap()["workshop"]["can_recruit"],
+        false
+    );
+    s.update_board_progress(id(&a), "new evidence changes date", "correction")
+        .unwrap();
+    let view = s.board_task(id(&t)).unwrap();
+    assert_eq!(view["workshop"]["can_recruit"], true);
+    assert_eq!(
+        view["workshop"]["coverage"]["unresolved"],
+        json!(["primary"])
+    );
+    assert_eq!(
+        s.swarm_action(id(&owner), &close, "check").unwrap()["converged"],
+        false
+    );
+    let challenge = SwarmAction::Challenge {
+        gap_key: "extra".into(),
+        reason: "contradicted by the revised source".into(),
+    };
+    assert_eq!(
+        s.swarm_action(id(&b), &challenge, "dispute").unwrap()["reopened"],
+        true
+    );
+    s.swarm_action(id(&owner), &support(&["primary", "extra"]), "resolve")
+        .unwrap();
+    assert_eq!(
+        s.swarm_action(id(&owner), &close, "finish").unwrap()["converged"],
+        true
+    );
 }

@@ -12,6 +12,20 @@ pub enum SwarmAction {
         instructions: String,
         acceptance: String,
     },
+    Offer {
+        gap_key: String,
+        title: String,
+    },
+    Take {
+        gap_key: String,
+    },
+    Release {
+        gap_key: String,
+    },
+    Challenge {
+        gap_key: String,
+        reason: String,
+    },
     Assess {
         areas: Vec<Area>,
     },
@@ -36,8 +50,27 @@ pub(crate) fn signal(
     kind: &str,
     data: Value,
 ) -> PResult<()> {
+    if matches!(kind, "note" | "conflict" | "artifact" | "progress") && active(tx, root)? {
+        let detail = data["excerpt"]
+            .as_str()
+            .or_else(|| data["name"].as_str())
+            .unwrap_or_default();
+        let reason = format!(
+            "New peer {kind}: {}",
+            detail.chars().take(200).collect::<String>()
+        );
+        assists::revisit(tx, root, run, None, &reason)?;
+        if matches!(kind, "note" | "conflict")
+            && let Some(key) = data["key"].as_str()
+            && !key.trim().is_empty()
+            && key.trim().to_lowercase().len() <= crate::limits::IDENTIFIER_BYTES
+        {
+            assists::revisit(tx, root, run, Some(key), &reason)?;
+        }
+    }
     let mut throttle = 0;
     let milestone = match kind {
+        "reopened" => Some("收到新证据，正在复核相关结论。".into()),
         "opened" => Some(format!(
             "已开放协作任务「{}」。",
             data["title"]
@@ -98,8 +131,8 @@ pub(crate) fn signal(
 
 fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
-        AND json_extract(body,'$.change')='converging')",
+        "SELECT coalesce((SELECT json_extract(body,'$.change')='converging' FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
+        AND json_extract(body,'$.change') IN ('converging','reopened') ORDER BY seq DESC LIMIT 1),0)",
         params![root, start],
         |r| r.get(0),
     )?)
@@ -149,6 +182,10 @@ pub(super) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
         "can_recruit":enabled && !split && !closing(tx,root,start)?});
     let ledger = coverage::view(tx, root, start)?;
     if !ledger["areas"].as_array().unwrap().is_empty() {
+        let offers = assists::list(tx, root, start)?;
+        if !offers.is_empty() {
+            view["assists"] = json!(offers);
+        }
         view["coverage"] = coverage::compact(&ledger);
         view["mode"] = json!("swarm");
     }
@@ -188,6 +225,12 @@ pub(super) fn open(
             } else if areas.len() >= crate::limits::BOARD_SPLIT_CHILDREN {
                 return Err(fault(409, "coverage_capacity_exhausted"));
             }
+            if assists::list(tx, root, start)?
+                .iter()
+                .any(|a| a["key"] == gap && a["taken_by"].is_string())
+            {
+                return Err(fault(409, "assist_in_progress"));
+            }
             let budget = Store::split_budget(tx, root, 0)?;
             if items.len() >= crate::limits::BOARD_SPLIT_CHILDREN
                 || budget["remaining_energy"].as_i64().unwrap_or(0) <= 0
@@ -196,6 +239,10 @@ pub(super) fn open(
                 return Err(fault(409, "swarm_budget_exhausted"));
             }
             let id = new_id();
+            tx.execute(
+                "DELETE FROM board_assists WHERE root_id=? AND cycle=? AND gap_key=?",
+                params![root, start, gap],
+            )?;
             insert_task(tx, &id, root, Some(root), &input, 1, None)?;
             tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)",
                             params![id,root,start,gap,run])?;
@@ -242,6 +289,10 @@ impl Store {
         }
         let start = cycle(tx, root)?;
         let view = goal(tx, root)?;
+        if let SwarmAction::Challenge { gap_key, reason } = action {
+            let response = assists::revisit(tx, root, run, Some(gap_key), reason)?;
+            return receipt(tx, &command, key, fingerprint, response);
+        }
         if view["can_recruit"] != true {
             return Err(fault(409, "swarm_closed_or_split"));
         }
@@ -250,6 +301,12 @@ impl Store {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let response = match action {
+            SwarmAction::Challenge { .. } => unreachable!(),
+            SwarmAction::Offer { gap_key, title } => {
+                assists::offer(tx, root, start, run, gap_key, title)?
+            }
+            SwarmAction::Take { gap_key } => assists::take(tx, root, start, run, gap_key, false)?,
+            SwarmAction::Release { gap_key } => assists::take(tx, root, start, run, gap_key, true)?,
             SwarmAction::Open {
                 gap_key,
                 title,
@@ -420,7 +477,7 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
         .count();
     let changed: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
-        AND json_extract(body,'$.change') IN ('note','artifact','conflict'))",
+        AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))",
         params![root, seq],
         |r| r.get(0),
     )?;

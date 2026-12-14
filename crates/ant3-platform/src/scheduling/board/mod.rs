@@ -1,4 +1,5 @@
 //! Shared work is published before any Agent identity or Preset is selected.
+mod assists;
 mod attachments;
 mod conversation;
 pub(crate) use conversation::{delivered_to, prior_outlines};
@@ -880,7 +881,7 @@ impl Store {
                    ORDER BY seq DESC LIMIT 1),(SELECT count(*) FROM workspace_artifacts WHERE run_id=?2)
                  FROM board_tasks WHERE id=?1 AND run_id=?2 AND state='running'
                  AND coalesce(progress_updated_at,0)<=?3",
-                params![id,run,at-20_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+                params![id,run,at-30_000], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let Some((previous, published)) = row else {return Ok(())};
             let activity=match elapsed {
                 Some(seconds)=>format!("本轮模型生成已用 {seconds} 秒。"),
@@ -898,7 +899,8 @@ impl Store {
             event(tx,"board.progress_updated",id,json!({"run_id":run,"message":message,"updated_at":at,"generation_seconds":elapsed,"tool_calls":calls}))?;
             let parent: Option<String> = tx.query_row("SELECT parent_id FROM board_tasks WHERE id=?", [id], |r|r.get(0))?;
             if let Some(parent) = parent {
-                relay_progress(tx, &parent, id, &message)?;
+                // Background timers from peers must not replace substantive root updates.
+                if !workshop::active(tx,&parent)? { relay_progress(tx, &parent, id, &message)?; }
             }
             Ok(())
         })
@@ -1010,10 +1012,11 @@ impl Store {
                    AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch'
                    AND json_extract(e.body,'$.data.call.arguments.url')=?4
                    AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL
-                   AND json_extract(e.body,'$.data.call.arguments.find') IS NULL
+                   AND (json_extract(e.body,'$.data.output.content.error') IS NOT NULL OR
+                       (json_extract(e.body,'$.data.call.arguments.find') IS NULL
                    AND json_extract(e.body,'$.data.call.arguments.selector') IS NULL
                    AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL
-                   AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'
+                   AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'))
                  ORDER BY e.seq DESC LIMIT 1",
                 params![s["root_id"].as_str(), run, (now()-900_000).max(tx.query_row("SELECT created_at FROM board_tasks WHERE id=?", [s["root_id"].as_str()], |r| r.get::<_,i64>(0))?), url],
                 |r| Ok((r.get(0)?,r.get(1)?)),
@@ -1021,7 +1024,13 @@ impl Store {
             let Some((at, content)) = recent else { return Ok(None) };
             let mut page: Value = serde_json::from_str(&content)?;
             if page["error"].is_string() {
-                if now()-at > 60_000 || !matches!(page["details"]["status"].as_i64(), Some(403|404|429)) {
+                let age=now()-at;
+                let retry_after=match (page["error"].as_str(),page["details"]["status"].as_i64()){
+                    (Some("web_http_error"),Some(403|404|429))=>60_000,
+                    (Some("web_timeout"|"web_request_failed"|"web_dns_error"),_)=>10_000,
+                    _=>0,
+                };
+                if retry_after==0 || age>retry_after {
                     return Ok(None);
                 }
             } else if page["source"] != url || !page["digest"].is_string()

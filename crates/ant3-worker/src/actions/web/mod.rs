@@ -107,9 +107,31 @@ pub(super) struct Research {
     recorded: std::collections::HashSet<String>,
     leads: std::collections::HashSet<String>,
     stale: usize,
+    passages: std::collections::HashSet<(String, u64, u64)>,
+    low_yield: usize,
 }
 
 impl Research {
+    fn passage(&mut self, page: &mut Value) {
+        let Some(digest) = page["digest"].as_str() else {
+            return;
+        };
+        let range = (
+            digest.to_owned(),
+            page["start_byte"].as_u64().unwrap_or_default(),
+            page["end_byte"].as_u64().unwrap_or_default(),
+        );
+        let useful = page["found"] != false
+            && page["needs_render"] != true
+            && range.2 > range.1
+            && self.passages.insert(range);
+        self.low_yield = if useful { 0 } else { self.low_yield + 1 };
+        if self.low_yield >= 2 {
+            page["guidance"] = json!(
+                "No new passage in consecutive reads. Use shared findings. Stop this line if supported, otherwise identify a material gap and change source or method."
+            );
+        }
+    }
     fn assess(&mut self, page: &mut Value) {
         let mut new = 0;
         for url in page["results"]
@@ -147,14 +169,13 @@ impl Action {
         }) {
             return Err(Error::new("invalid_source_kind"));
         }
+        let digest = normalize_digest(args["digest"].as_str().unwrap_or_default());
         let cache = self.sources.lock().await;
-        let source = cache
-            .iter()
-            .find(|s| args["digest"] == s.digest && s.eligible);
+        let source = cache.iter().find(|s| digest == s.digest && s.eligible);
         let mut useful = self.useful.lock().await;
-        let host = args["digest"]
-            .as_str()
-            .and_then(|d| useful.observed.get(d))
+        let host = useful
+            .observed
+            .get(&digest)
             .cloned()
             .ok_or_else(|| Error::new("source_not_observed"))?;
         if useful.recorded.contains(&host) {
@@ -186,7 +207,11 @@ impl Action {
         args: &Value,
         cancel: CancellationToken,
     ) -> Result<Value> {
-        self.request_with(args, cancel, fetch_document).await
+        let mut page = self.request_with(args, cancel, fetch_document).await?;
+        if self.name == "web_fetch" {
+            self.useful.lock().await.passage(&mut page);
+        }
+        Ok(page)
     }
     async fn request_with(
         &self,
@@ -218,10 +243,12 @@ impl Action {
             }
         }
         let commercial = searching && args["engine"] == "api";
-        let expected = args
+        let normalized = args
             .get("expected_digest")
             .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_digest")))
-            .transpose()?;
+            .transpose()?
+            .map(normalize_digest);
+        let expected = normalized.as_deref();
         if let Some(digest) = expected {
             let key = commercial.then(|| {
                 ant3_platform::workspaces::digest(args["query"].as_str().unwrap().as_bytes())
@@ -259,6 +286,8 @@ impl Action {
             && expected.is_none_or(|digest| digest == raw.digest)
         {
             let source = WebSource {
+                resolved_url: raw.resolved_url.clone(),
+                markdown: raw.markdown.clone(),
                 url: raw.url.clone(),
                 media: raw.media.clone(),
                 text: raw.text.clone(),
@@ -292,10 +321,6 @@ impl Action {
         if !searching
             && expected.is_none()
             && args["refresh"] != true
-            && args["format"].as_str().unwrap_or("markdown") == "markdown"
-            && ["find", "selector", "byte_offset"]
-                .iter()
-                .all(|k| args.get(k).is_none())
             && !cancel.is_cancelled()
             && let Ok(Some(mut page)) = self
                 .store
@@ -308,7 +333,11 @@ impl Action {
                 ));
             }
             let limit = args["max_bytes"].as_u64().unwrap_or(65536);
-            if (512..=65536).contains(&limit)
+            if args["format"].as_str().unwrap_or("markdown") == "markdown"
+                && ["find", "selector", "byte_offset"]
+                    .iter()
+                    .all(|k| args.get(k).is_none())
+                && (512..=65536).contains(&limit)
                 && page["text"]
                     .as_str()
                     .is_some_and(|s| s.len() <= limit as usize)
@@ -373,6 +402,8 @@ impl Action {
                         self.store.remember_public_page(
                             &self.run,
                             ant3_platform::board::PublicPage {
+                                resolved_url: s.resolved_url.clone(),
+                                markdown: s.markdown.clone(),
                                 url: s.url.clone(),
                                 media: s.media.clone(),
                                 text: s.text.clone(),
@@ -425,7 +456,18 @@ impl Action {
     }
 }
 
+fn normalize_digest(raw: &str) -> String {
+    let value = raw.trim();
+    let hex = value.strip_prefix("sha256:").unwrap_or(value);
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("sha256:{}", hex.to_ascii_lowercase())
+    } else {
+        raw.into()
+    }
+}
+
 fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
+    let base = s.resolved_url.as_deref().unwrap_or(&s.url);
     let html = s.media.contains("html");
     if searching {
         let rows = if s.media.starts_with("application/json") {
@@ -433,7 +475,7 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
         } else if s.api_query_digest.is_some() {
             return Err(Error::new("invalid_search_response"));
         } else {
-            search::results(&source_url(&s.url, None)?, &s.text)
+            search::results(&source_url(base, None)?, &s.text)
         };
         if rows.is_empty() {
             return Err(Error::new("no_search_results"));
@@ -451,10 +493,40 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
     }
     let format = args["format"].as_str().unwrap_or("markdown");
     if html && format != "html" {
-        let text = extract::extract_static(&s.text, &s.url, format, args["selector"].as_str())
-            .map_err(|_| Error::new("invalid_selector"))?;
-        let mut page = crate::workspaces::text::passage(&text, args)?;
+        let extract = || {
+            extract::extract_static(&s.text, base, format, args["selector"].as_str())
+                .map_err(|_| Error::new("invalid_selector"))
+        };
+        let local;
+        let text = if format == "markdown" && args.get("selector").is_none() {
+            if s.markdown.get().is_none() {
+                let _ = s.markdown.set(extract()?);
+            }
+            s.markdown.get().unwrap()
+        } else {
+            local = extract()?;
+            &local
+        };
+        // Estimated offsets on extracted HTML may bisect a UTF-8 character.
+        // Preserve strict offsets for raw sources, files and out-of-range requests.
+        let mut adjusted;
+        let request = if let Some(offset) = args["byte_offset"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            && offset < text.len()
+            && !text.is_char_boundary(offset)
+        {
+            adjusted = args.clone();
+            adjusted["byte_offset"] = json!(text.floor_char_boundary(offset));
+            &adjusted
+        } else {
+            args
+        };
+        let mut page = crate::workspaces::text::passage(text, request)?;
         page["source"] = json!(s.url);
+        if s.resolved_url.is_some() {
+            page["resolved_url"] = json!(base);
+        }
         page["digest"] = json!(s.digest);
         page["format"] = json!(format);
         page["untrusted_content"] = json!(true);

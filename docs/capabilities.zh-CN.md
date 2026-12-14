@@ -207,6 +207,7 @@ crates/
 │   │   │   └── mod.rs
 │   │   ├── scheduling/
 │   │   │   ├── board/
+│   │   │   │   ├── assists.rs
 │   │   │   │   ├── attachments.rs
 │   │   │   │   ├── conversation.rs
 │   │   │   │   ├── coverage.rs

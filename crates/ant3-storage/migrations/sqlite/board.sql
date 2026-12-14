@@ -98,3 +98,10 @@ CREATE TABLE IF NOT EXISTS board_coverage(
  status TEXT NOT NULL CHECK(status IN ('open','delegate','supported','limited')),
  evidence TEXT NOT NULL, PRIMARY KEY(root_id,cycle,gap_key)
 );
+
+-- Voluntary, read-only checks within existing runs. No new task or lease.
+CREATE TABLE IF NOT EXISTS board_assists(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, offered_by TEXT NOT NULL REFERENCES runs(id),
+ taken_by TEXT REFERENCES runs(id), PRIMARY KEY(root_id,cycle,gap_key)
+);
