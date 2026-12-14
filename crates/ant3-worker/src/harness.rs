@@ -44,6 +44,53 @@ fn short_questions_keep_followups_and_changes_on_the_full_path() {
     }
 }
 
+fn skill_bundle() -> Result<FileBundle> {
+    FileBundle::embedded(&[
+        ("manifest.json", MANIFEST),
+        ("deep_research.md", include_str!("skills/deep_research.md")),
+        ("browser_operation.md", include_str!("skills/browser_operation.md")),
+        ("desktop_operation.md", include_str!("skills/desktop_operation.md")),
+        ("programming.md", include_str!("skills/programming.md")),
+        ("visual_design.md", include_str!("skills/visual_design.md")),
+        ("animation.md", include_str!("skills/animation.md")),
+        ("documents.md", include_str!("skills/documents.md")),
+        ("data_analysis.md", include_str!("skills/data_analysis.md")),
+        ("file_management.md", include_str!("skills/file_management.md")),
+        ("verification.md", include_str!("skills/verification.md")),
+        ("collaboration.md", include_str!("skills/collaboration.md")),
+        ("review.md", include_str!("skills/review.md")),
+    ])
+}
+
+#[tokio::test]
+async fn skill_catalog_matches_loadable_workflows_and_respects_role_filters() {
+    let mut names = Vec::new();
+    for skill in skill_bundle().unwrap().skills().unwrap() {
+        let loaded = skill.load(CancellationToken::new()).await.unwrap();
+        assert!(!loaded.instructions.trim().is_empty());
+        assert_eq!(loaded.info.name, skill.info().name);
+        names.push(loaded.info.name);
+    }
+    assert_eq!(names.len(), 12);
+    assert_eq!(names, Configuration::skill_options(Some(AntKind::Soldier)));
+    for (kind, expected) in [(Some(AntKind::Queen), 10), (Some(AntKind::Worker), 11),
+                             (None, 11), (Some(AntKind::Soldier), 12)] {
+        let mut registry = Registry::default();
+        register(&mut registry, &Configuration::default(), kind, true, false, Start::Full).unwrap();
+        let available = registry.skill_names();
+        assert_eq!(available.len(), expected);
+        assert_eq!(available.contains(&"review".to_owned()), kind == Some(AntKind::Soldier));
+        assert_eq!(available.contains(&"collaboration".to_owned()), kind != Some(AntKind::Queen));
+    }
+    let mut audit = Registry::default();
+    register(&mut audit, &Configuration::default(), Some(AntKind::Soldier), false, true, Start::Full).unwrap();
+    assert_eq!(audit.skill_names(), ["review"]);
+    let mut solo = Registry::default();
+    let config = Configuration { skills: Some(vec!["animation".into(), "collaboration".into()]), ..Default::default() };
+    register(&mut solo, &config, None, false, false, Start::Query).unwrap();
+    assert_eq!(solo.skill_names(), ["animation"]);
+}
+
 pub(super) fn register(
     registry: &mut Registry,
     configuration: &Configuration,
@@ -52,13 +99,7 @@ pub(super) fn register(
     audit: bool,
     start: Start,
 ) -> Result<()> {
-    let bundle = FileBundle::embedded(&[
-        ("manifest.json", MANIFEST),
-        ("writing.md", include_str!("skills/writing.md")),
-        ("verification.md", include_str!("skills/verification.md")),
-        ("collaboration.md", include_str!("skills/collaboration.md")),
-        ("review.md", include_str!("skills/review.md")),
-    ])?;
+    let bundle = skill_bundle()?;
     for skill in bundle.skills()? {
         let name = skill.info().name;
         if (audit && name != "review")

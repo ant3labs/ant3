@@ -86,6 +86,7 @@ impl Database {
             let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
             migrations::upgrade(tx, version)?;
             apply_data_migrations(tx, version)?;
+            tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
         })
@@ -200,4 +201,24 @@ impl Database {
         tx.execute("INSERT INTO sessions(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",params![id,body]).map_err(|_|Error::new("session_storage"))?;
         Ok(())
     }
+}
+
+#[test]
+fn tool_executions_pair_parallel_receipts_without_reusing_a_later_retry() {
+    let db = Database::open(Path::new(":memory:")).unwrap();
+    db.upgrade(|_, _| Ok(())).unwrap();
+    let conn = db.lock().unwrap();
+    conn.execute_batch(r#"
+        INSERT INTO events(subject,kind,at,body) VALUES
+        ('r','execution.tool_started',1,'{"data":{"id":"a","name":"read"}}'),
+        ('r','execution.tool_started',2,'{"data":{"id":"b","name":"skill_load","arguments":{"name":"animation"}}}'),
+        ('r','execution.tool_completed',5,'{"data":{"call":{"id":"b"},"metrics":{"outcome":"returned","elapsed_ms":2}}}'),
+        ('r','execution.tool_started',6,'{"data":{"id":"a","name":"read"}}'),
+        ('r','execution.tool_completed',10,'{"data":{"call":{"id":"a"},"output":{"content":{"error":"missing"}}}}');
+    "#).unwrap();
+    let rows: String = conn.query_row(
+        "SELECT group_concat(outcome || '/' || coalesce(skill,'-') || '/' || coalesce(elapsed_ms,'-') || '/' || estimated, ',' ORDER BY start_seq) FROM tool_executions",
+        [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(rows, "incomplete/-/-/0,returned/animation/2/0,error/-/4/1");
 }

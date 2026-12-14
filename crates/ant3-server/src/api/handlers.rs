@@ -3,12 +3,23 @@ use super::*;
 use sha2::{Digest, Sha256};
 use ant3_worker::{AcpExecutors, AcpSource};
 
+fn skill_options() -> Value {
+    use ant3_domain::{AntKind, presets::Configuration};
+    json!({
+        "queen": Configuration::skill_options(Some(AntKind::Queen)),
+        "worker": Configuration::skill_options(Some(AntKind::Worker)),
+        "soldier": Configuration::skill_options(Some(AntKind::Soldier)),
+        "custom": Configuration::skill_options(None),
+    })
+}
+
 pub(super) async fn snapshot(
     State(app): State<App>,
     axum::Extension(language): axum::Extension<Language>,
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    value["skill_options"] = skill_options();
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
         "task_title": limits::TASK_TITLE_BYTES,
@@ -526,6 +537,7 @@ pub(super) async fn settings_catalog(
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
     Ok(Json(json!({
         "presets": app.store.preset_catalog(language)?,
+        "skill_options": skill_options(),
         "models": app.store.configured_models(&app.models).1.describe(),
         "model_services": app.store.model_services()?,
         "plugins": app.store.list("plugins")?,

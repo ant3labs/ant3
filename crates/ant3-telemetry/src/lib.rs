@@ -800,6 +800,13 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                         input[key] = args[key].clone();
                     }
                 }
+                let mut attributes = vec![KeyValue::new("tool.name", name.to_owned())];
+                if let Some(id) = data["id"].as_str() {
+                    attributes.push(KeyValue::new("ant3.tool.call_id", id.to_owned()));
+                }
+                if name == "skill_load" && let Some(skill) = args["name"].as_str() {
+                    attributes.push(KeyValue::new("ant3.skill.name", skill.to_owned()));
+                }
                 pending.insert(
                     format!("tool:{}", data["id"]),
                     Span {
@@ -807,15 +814,27 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                         kind: "TOOL",
                         start: at,
                         input,
-                        attributes: vec![KeyValue::new("tool.name", name.to_owned())],
+                        attributes,
                     },
                 );
             }
             "execution.tool_completed" => {
                 if let Some(mut span) = pending.remove(&format!("tool:{}", data["call"]["id"])) {
                     let result = &data["output"]["content"];
-                    let failed = !result["error"].is_null()
-                        || result["exit_code"].as_i64().is_some_and(|code| code != 0);
+                    let elapsed = data["metrics"]["elapsed_ms"].as_i64();
+                    let outcome = data["metrics"]["outcome"].as_str().unwrap_or_else(|| {
+                        if result["cancelled"] == true || result["error"] == "cancelled" { "cancelled" }
+                        else if !result["error"].is_null() || result["success"] == false
+                            || result["exit_code"].as_i64().is_some_and(|code| code != 0) { "error" }
+                        else if result["running"] == true { "running" }
+                        else { "returned" }
+                    });
+                    span.attributes.extend([
+                        KeyValue::new("ant3.tool.outcome", outcome.to_owned()),
+                        KeyValue::new("ant3.tool.elapsed_ms", elapsed.unwrap_or((at - span.start).max(0))),
+                        KeyValue::new("ant3.tool.estimated", elapsed.is_none()),
+                    ]);
+                    let failed = matches!(outcome, "error" | "cancelled");
                     tools.record(&mut span, result, at, failed);
                     if span.name == "web_search" {
                         for key in ["new_urls","relevant_results"] {
@@ -932,8 +951,9 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
     }
     let mut open: Vec<_> = pending.into_iter().collect();
     open.sort_by(|left, right| left.0.cmp(&right.0));
-    for (_, span) in open {
+    for (_, mut span) in open {
         if span.kind == "TOOL" {
+            span.attributes.push(KeyValue::new("ant3.tool.outcome", "incomplete"));
             tools.calls += 1;
         }
         let failed = span.kind != "DEFAULT";
@@ -1107,6 +1127,9 @@ mod tests {
                 .iter()
                 .any(|a| a.value.to_string().contains("private"))
         );
+        assert!(worker[2].attributes.contains(&KeyValue::new("ant3.tool.call_id", "c")));
+        assert!(worker[2].attributes.contains(&KeyValue::new("ant3.tool.elapsed_ms", 5_i64)));
+        assert!(worker[2].attributes.contains(&KeyValue::new("ant3.tool.outcome", "error")));
         assert_eq!(worker[2].events.events[0].name, "exception");
         assert_eq!(worker[0].status, Status::Ok);
         assert!(matches!(reviewer[0].status, Status::Error { .. }));

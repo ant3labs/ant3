@@ -49,10 +49,16 @@ impl Configuration {
     }
 
     pub fn skill_options(kind: Option<AntKind>) -> &'static [&'static str] {
+        // Collaboration excludes queens. Independent review is reserved for soldiers.
+        const ALL: &[&str] = &[
+            "deep_research", "browser_operation", "desktop_operation", "programming",
+            "visual_design", "animation", "documents", "data_analysis", "file_management",
+            "verification", "collaboration", "review",
+        ];
         match kind {
-            Some(AntKind::Queen) => &["verification"],
-            Some(AntKind::Soldier) => &["verification", "collaboration", "review"],
-            _ => &["verification", "collaboration"],
+            Some(AntKind::Queen) => &ALL[..ALL.len() - 2],
+            Some(AntKind::Soldier) => ALL,
+            _ => &ALL[..ALL.len() - 1],
         }
     }
 

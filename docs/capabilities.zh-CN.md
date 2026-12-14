@@ -318,6 +318,7 @@ crates/
 │   │       ├── board.sql
 │   │       ├── schema.sql
 │   │       ├── sources.sql
+│   │       ├── tool_executions.sql
 │   │       └── traces.sql
 │   ├── src/
 │   │   ├── migrations/
@@ -357,11 +358,19 @@ crates/
     │   │   ├── snapshot.js
     │   │   └── tests.rs
     │   ├── skills/
+    │   │   ├── animation.md
+    │   │   ├── browser_operation.md
     │   │   ├── collaboration.md
+    │   │   ├── data_analysis.md
+    │   │   ├── deep_research.md
+    │   │   ├── desktop_operation.md
+    │   │   ├── documents.md
+    │   │   ├── file_management.md
     │   │   ├── manifest.json
+    │   │   ├── programming.md
     │   │   ├── review.md
     │   │   ├── verification.md
-    │   │   └── writing.md
+    │   │   └── visual_design.md
     │   ├── workspaces/
     │   │   ├── documents.rs
     │   │   ├── mod.rs
