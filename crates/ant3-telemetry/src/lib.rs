@@ -102,7 +102,7 @@ impl Settings {
             .endpoints
             .iter()
             .filter(|endpoint| !endpoint.is_empty())
-            .map(|endpoint| Url::parse(&endpoint))
+            .map(|endpoint| Url::parse(endpoint))
             .collect::<Result<Vec<_>, _>>()
             .context("Trace 地址格式错误")?;
         ensure!(
