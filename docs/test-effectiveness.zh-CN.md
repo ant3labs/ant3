@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 有效拦截。`cargo check --workspace --all-targets --locked` 在升级 `zip` 9.0.5 后发现归档条目名称改为可失败的接口，Worker 文档读取代码编译失败。处理名称解码错误后，工作区编译、严格 Clippy 和两项文档测试通过，覆盖中文文件名、越界路径、Word 文本和 Excel 工作表读取。[失败检查](https://github.com/ant3labs/ant3/actions/runs/49490826999/job/152356800902) · [文档读取用例](../crates/ant3-worker/src/workspaces/documents.rs)
+
 2026-12-15 Server 发行验收。[原生构建](https://github.com/ant3labs/ant3/actions/runs/49485912509)预期链接 Obscura，Linux 和 Windows ARM64 报六个 simdutf 符号缺失。按启用的功能更正六份 [V8 摘要](../.github/scripts/v8.sha256) 后，本机并行构建又读到了被第二次解压截断的静态库。[预热脚本](../.github/scripts/release-v8.py)改为编译前校验、原子展开并写入上游 URL 标记，macOS ARM64 Release 重建通过。工作区检查另拦截了 sha2 0.11 不支持 LowerHex 的问题，改为逐字节编码后 check、Clippy、CLI 测试和[真实包验收](../.github/scripts/server-release.py)通过，包括拒绝错误摘要、升级和保留数据。
 
 2026-12-15 技能加载补测。首次执行 `cargo test -p ant3 -p ant3-worker --lib --features ant3-worker/test-support` 时，工蚁编译读到缺少 workflows 的 Manifest，重新编译本地内核后通过。[运行测试](../crates/ant3-worker/src/harness.rs)通过脚本模型按轮加载研究技能、读取专项指南并调用实际来源工具，同时检查未授权工具和禁用指南不出现在回执中。

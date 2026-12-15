@@ -118,7 +118,10 @@ pub(super) fn extract_entry(
         if file.enclosed_name().is_none() || file.is_symlink() {
             return Err(Error::new("unsafe_archive_entry"));
         }
-        let name = file.name();
+        let name = file
+            .name()
+            .map_err(|_| Error::new("unsafe_archive_entry"))?;
+        let name = name.as_ref();
         let selected = if let Some(entry) = entry {
             entry == name
         } else {
