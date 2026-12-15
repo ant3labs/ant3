@@ -28,6 +28,7 @@ fn skill_options(custom: &[String]) -> Value {
 }
 
 pub(super) async fn snapshot(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     axum::Extension(language): axum::Extension<Language>,
     executors: Option<axum::Extension<AcpSource>>,
@@ -65,6 +66,7 @@ pub(super) async fn snapshot(
     value["agent_executors"] = json!(executors.ids().collect::<Vec<_>>());
     value["agents"] = json!(executors.display());
     value["board"] = board_value(&app, &executors)?;
+    if let Some(group) = group { group.merge(&mut value["board"]); }
     Ok(Json(value))
 }
 fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
@@ -125,6 +127,7 @@ impl MobileBoards {
 }
 
 pub(super) async fn board_list(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     axum::Extension(history): axum::Extension<MobileBoards>,
     Query(query): Query<BoardQuery>,
@@ -132,6 +135,7 @@ pub(super) async fn board_list(
 ) -> PResult<Json<Value>> {
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
     let mut board = board_value(&app, &executors)?;
+    if let Some(group) = group { group.merge(&mut board); }
     if query.mobile_sync != Some(true) {
         return Ok(Json(board));
     }

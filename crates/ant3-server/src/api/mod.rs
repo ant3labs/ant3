@@ -115,3 +115,5 @@ mod routes;
 mod status;
 pub(crate) mod worker;
 pub use routes::router;
+
+pub(crate) mod workshop;

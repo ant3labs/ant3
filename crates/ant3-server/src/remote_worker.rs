@@ -75,7 +75,7 @@ pub async fn run_with_ready(
                     Ok(Value::Null) => {}
                     Ok(assignment) => {
                         let assignment = serde_json::from_value(assignment)?;
-                        if let Err(error) = execute(&connector, &connection.token, model.as_ref(), assignment).await {
+                        if let Err(error) = execute(&Transport::Gateway(&connector, &connection.token), model.as_ref(), assignment).await {
                             eprintln!("Remote Run: {error}");
                         }
                         continue;
@@ -168,9 +168,22 @@ pub async fn leave(data_dir: &Path) -> ServerResult<()> {
     Ok(())
 }
 
-async fn execute(
-    connector: &Connector,
-    token: &str,
+pub(crate) enum Transport<'a> {
+    Gateway(&'a Connector, &'a str),
+    Workshop(&'a crate::api::workshop::Peer),
+}
+
+impl Transport<'_> {
+    async fn call(&self, operation: &Operation) -> ServerResult<Value> {
+        match self {
+            Self::Gateway(connector, token) => rpc(connector, token, operation).await,
+            Self::Workshop(peer) => peer.worker(operation).await,
+        }
+    }
+}
+
+pub(crate) async fn execute(
+    transport: &Transport<'_>,
     model: &dyn Model,
     assignment: Assignment,
 ) -> ServerResult<()> {
@@ -179,17 +192,13 @@ async fn execute(
         task,
         instructions,
     } = assignment;
-    rpc(
-        connector,
-        token,
+    transport.call(
         &Operation::Start {
             lease: lease.clone(),
         },
     )
     .await?;
-    let _ = rpc(
-        connector,
-        token,
+    let _ = transport.call(
         &Operation::Progress {
             lease: lease.clone(),
             message: "已由远程设备领取，正在生成结果。".into(),
@@ -221,7 +230,7 @@ async fn execute(
                 _ => Outcome::Failed,
             },
             _ = heartbeat.tick() => {
-                let status = rpc(connector, token, &Operation::Renew { lease: lease.clone() }).await?;
+                let status = transport.call(&Operation::Renew { lease: lease.clone() }).await?;
                 if status["stop"] == true {
                     break Outcome::Cancelled;
                 }
@@ -233,11 +242,11 @@ async fn execute(
     };
     let finish = Operation::Finish { lease, outcome };
     for _ in 0..2 {
-        if rpc(connector, token, &finish).await.is_ok() {
+        if transport.call(&finish).await.is_ok() {
             return Ok(());
         }
     }
-    rpc(connector, token, &finish).await?;
+    transport.call(&finish).await?;
     Ok(())
 }
 

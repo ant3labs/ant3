@@ -132,6 +132,11 @@ enum Command {
     },
     /// Create invitations and manage paired devices.
     Share(sharing::ShareArgs),
+    /// Configure trusted workshop members via JSON on stdin, or leave. Restart to apply.
+    Workshop {
+        #[arg(long)]
+        leave: bool,
+    },
     /// Join a colony and run portable tasks on this device.
     Worker {
         #[command(subcommand)]
@@ -357,6 +362,15 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
         Command::Uninstall { bin_dir } => install::uninstall(bin_dir.as_deref(), mode)?,
         Command::Install { bin_dir } => install::run(bin_dir.as_deref(), mode).await?,
         Command::Share(args) => sharing::run(args, &data_dir, mode)?,
+        Command::Workshop { leave } => {
+            let data_dir = cli::data_dir(explicit_dir, false)?;
+            let mut input = String::new();
+            if !leave {
+                std::io::stdin().take(65537).read_to_string(&mut input)?;
+            }
+            let result = ant3_server::configure_workshop(&data_dir, (!leave).then_some(input.as_str()))?;
+            mode.detail("Restart to apply workshop membership", result)?;
+        }
         Command::Worker { command } => {
             let data_dir = cli::data_dir(explicit_dir, false)?;
             match command {

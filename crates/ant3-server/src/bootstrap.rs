@@ -352,12 +352,16 @@ pub async fn start_with_desktop_preferences(
         acp.clone(),
         work_gate.clone(),
     ));
-    let app = router(App {
+    let state = App {
         store: store.clone(),
         token,
         cancellations,
         models,
-    });
+    };
+    let mut app = router(state.clone());
+    if let Some(group) = crate::api::workshop::start(state, shutdown.clone(), work_gate.clone())? {
+        app = app.layer(axum::Extension(group));
+    }
     let app = app.layer(axum::Extension(acp))
         .layer(axum::Extension(work_gate.clone()))
         .layer(axum::Extension(shutdown.clone()));

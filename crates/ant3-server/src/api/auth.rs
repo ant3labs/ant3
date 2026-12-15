@@ -6,7 +6,7 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
         .and_then(|s| s.strip_prefix("Bearer "));
     bearer.is_some_and(|candidate| constant_time_eq(candidate.as_bytes(), token.as_bytes()))
 }
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

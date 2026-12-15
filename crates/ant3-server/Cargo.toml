@@ -11,6 +11,7 @@ default = ["desktop"]
 desktop = ["ant3-worker/desktop"]
 
 [dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 ant3-telemetry = { path = "../ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
@@ -34,7 +35,6 @@ uuid = { version = "1", features = ["v4"] }
 ant3-worker = { path = "../ant3-worker", features = ["test-support"] }
 ant3-platform = { path = "../ant3-platform", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 async-trait = "0.1"
 
 [[example]]

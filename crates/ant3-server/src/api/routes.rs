@@ -16,16 +16,7 @@ pub fn router(app: App) -> Router {
         )
         .route(ant3_link::WORKER_PATH, post(super::worker::service))
         .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))
-        .route("/api/v1/board/tasks", post(board_create))
-        .route("/api/v1/board/tasks/{id}", get(board_show))
-        .route("/api/v1/board/tasks/{id}/complete-reminder", post(board_complete_reminder))
-        .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
-        .route("/api/v1/board/tasks/{id}/review", post(board_review))
-        .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
-        .route("/api/v1/board/tasks/{id}/follow-up", post(queue_followup))
-        .route("/api/v1/board/tasks/{id}/approval", post(decide_approval))
-        .route("/api/v1/board/tasks/{id}/control", post(control_task_run))
-        .route("/api/v1/board/tasks/{id}/energy", get(board_energy))
+        .merge(task_routes())
         .route("/api/v1/board/traces", get(board_traces))
         .route("/api/v1/presets/experience", get(preset_experience))
         .route("/api/v1/swarm/pool", get(swarm_pool))
@@ -103,6 +94,7 @@ pub fn router(app: App) -> Router {
                 ant3_platform::board::MAX_ATTACHMENT_BYTES + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
+        .layer(middleware::from_fn(super::workshop::route))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .layer(middleware::from_fn(localize))
         .with_state(app)
@@ -113,4 +105,18 @@ async fn health(shutdown: Option<axum::Extension<ant3::CancellationToken>>) -> R
         return fault(503, "worker_unavailable").into_response();
     }
     Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview"})).into_response()
+}
+
+pub(super) fn task_routes() -> Router<App> {
+    Router::new()
+        .route("/api/v1/board/tasks", post(board_create))
+        .route("/api/v1/board/tasks/{id}", get(board_show))
+        .route("/api/v1/board/tasks/{id}/complete-reminder", post(board_complete_reminder))
+        .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
+        .route("/api/v1/board/tasks/{id}/review", post(board_review))
+        .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
+        .route("/api/v1/board/tasks/{id}/follow-up", post(queue_followup))
+        .route("/api/v1/board/tasks/{id}/approval", post(decide_approval))
+        .route("/api/v1/board/tasks/{id}/control", post(control_task_run))
+        .route("/api/v1/board/tasks/{id}/energy", get(board_energy))
 }

@@ -291,7 +291,8 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   ├── routes.rs
 │   │   │   ├── status.rs
-│   │   │   └── worker.rs
+│   │   │   ├── worker.rs
+│   │   │   └── workshop.rs
 │   │   ├── bootstrap.rs
 │   │   ├── desktop_acp.rs
 │   │   ├── lib.rs
