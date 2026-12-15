@@ -38,6 +38,7 @@ struct Mirror {
     board: Value,
     last_seen: i64,
     version: i64,
+    hashes: HashMap<String, String>,
 }
 #[derive(Clone)]
 pub(crate) struct Group {
@@ -46,6 +47,10 @@ pub(crate) struct Group {
     peers: Vec<Peer>,
 }
 fn private(addr: SocketAddr) -> bool {
+    #[cfg(test)]
+    if addr.ip().is_loopback() {
+        return true;
+    }
     matches!(addr.ip(),IpAddr::V4(ip) if ip.octets()[0]==100 && (64..128).contains(&ip.octets()[1]))
 }
 
@@ -108,6 +113,7 @@ pub(crate) fn start(
                 version,
                 board: serde_json::from_str(&s)?,
                 last_seen: 0,
+                hashes: HashMap::new(),
             },
             None => Mirror::default(),
         };
@@ -387,26 +393,24 @@ async fn snapshot(
 ) -> PResult<Json<Snapshot>> {
     let (version,records,messages)=app.store.transaction(|tx|{
         let records=records(tx,&group,Records::new())?;
-        let version=tx.query_row("SELECT coalesce(max(seq),0) FROM events WHERE kind NOT IN ('chat.message','workshop.synced')",[],|r|r.get::<_,i64>(0))?;
+        let version=tx.query_row("SELECT coalesce(max(seq),0) FROM events",[],|r|r.get::<_,i64>(0))?;
         let mut stmt=tx.prepare("SELECT seq,at,body FROM events e WHERE seq>? AND kind='chat.message' AND NOT EXISTS(SELECT 1 FROM workshop_chat WHERE local_seq=e.seq) ORDER BY seq LIMIT 64")?;
         let messages=stmt.query_map([cursor.chat],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<Result<Vec<_>,_>>()?;
         Ok((version,records,messages))
     })?;
     let board = if cursor.version != version || version == 0 {
-        {
-            let mut board = app.store.board_snapshot()?;
-            board["artifacts"] = app.store.workspace_artifacts()?["artifacts"].take();
-            if let Some(tasks) = board["tasks"].as_array_mut() {
-                for t in tasks {
-                    t.as_object_mut().unwrap().remove("trace");
-                    let hash = digest(t);
-                    if cursor.tasks.get(t["id"].as_str().unwrap_or("")) == Some(&hash) {
-                        *t = json!({"cached":t["id"]});
-                    }
+        let mut board = app.store.board_snapshot()?;
+        board["artifacts"] = app.store.workspace_artifacts()?["artifacts"].take();
+        if let Some(tasks) = board["tasks"].as_array_mut() {
+            for t in tasks {
+                t.as_object_mut().unwrap().remove("trace");
+                let hash = digest(t);
+                if cursor.tasks.get(t["id"].as_str().unwrap_or("")) == Some(&hash) {
+                    *t = json!({"cached":t["id"]});
                 }
             }
-            Some(board)
         }
+        Some(board)
     } else {
         None
     };
@@ -431,12 +435,7 @@ impl Peer {
             )?)
         })?;
         let version = self.mirror.read().unwrap().version;
-        let tasks = self.mirror.read().unwrap().board["tasks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| Some((t["id"].as_str()?.to_owned(), digest(t))))
-            .collect();
+        let tasks = self.mirror.read().unwrap().hashes.clone();
         let cursor = Cursor {
             version,
             chat,
@@ -479,6 +478,7 @@ impl Peer {
         store.transaction(|tx|{
             records(tx,group,snapshot.records)?;
             for (seq,at,body) in snapshot.messages {
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
                 let mut message:Value=serde_json::from_str(&body)?;
                 let reply=if let Some(reply)=message["reply_to"].as_i64(){
                     tx.query_row("SELECT local_seq FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?",params![group.workshop,id,reply],|r|r.get::<_,i64>(0)).optional()?
@@ -495,6 +495,12 @@ impl Peer {
         })?;
         let mut mirror = self.mirror.write().unwrap();
         if let Some(board) = snapshot.board {
+            mirror.hashes = board["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| Some((t["id"].as_str()?.to_owned(), digest(t))))
+                .collect();
             mirror.board = board;
             mirror.version = snapshot.version
         }
@@ -582,19 +588,40 @@ pub(super) async fn route(req: Request, next: Next) -> Response {
             .and_then(|q| q.split('&').find_map(|s| s.strip_prefix("root_id=")))
             .map(str::to_owned);
     }
+    let mut target = None;
     let body = if path == "/api/v1/board/tasks" {
         let Ok(bytes) = axum::body::to_bytes(body, ant3_domain::limits::HTTP_JSON_BYTES).await
         else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
-        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-            id = v["continue_task_id"].as_str().map(str::to_owned)
+        if let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) {
+            id = v["continue_task_id"]
+                .as_str()
+                .or_else(|| {
+                    ant3_domain::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
+                })
+                .map(str::to_owned);
+            if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {
+                if id.is_some() || device.as_str().is_none() {
+                    return fault(400, "invalid_execution_device").into_response();
+                }
+                if device != group.device {
+                    target = group.peers.iter().find(|p| device == p.member.id);
+                    if target.is_none() {
+                        return fault(404, "unknown_execution_device").into_response();
+                    }
+                }
+                Body::from(v.to_string())
+            } else {
+                Body::from(bytes)
+            }
+        } else {
+            Body::from(bytes)
         }
-        Body::from(bytes)
     } else {
         body
     };
-    let Some(peer) = id.as_deref().and_then(|id| group.owner(id)) else {
+    let Some(peer) = target.or_else(|| id.as_deref().and_then(|id| group.owner(id))) else {
         return next.run(Request::from_parts(parts, body)).await;
     };
     let get = parts.method == axum::http::Method::GET;
@@ -660,7 +687,7 @@ fn validate(config: &Config) -> ServerResult<()> {
         if m.id == config.device
             || !private(m.addr)
             || m.addr.port() == 0
-            || m.addr.ip() == config.bind.ip()
+            || (m.addr.ip() == config.bind.ip() && !cfg!(test))
             || m.secret.len() != 64
             || !m.secret.bytes().all(|b| b.is_ascii_hexdigit())
             || config.peers[..i]
@@ -779,5 +806,100 @@ mod tests {
         assert_eq!(board["tasks"][0]["source_device"], "remote");
         assert_eq!(group.owner("t").unwrap().member.name, "other");
         assert!(store.board_pending().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn private_network_delta_and_continuation() -> ServerResult<()> {
+        let stores = [Store::memory()?, Store::memory()?];
+        let devices = [Uuid::new_v4().to_string(), Uuid::new_v4().to_string()];
+        let workshop = Uuid::new_v4().to_string();
+        let listeners = [
+            std::net::TcpListener::bind("127.0.0.1:0")?,
+            std::net::TcpListener::bind("127.0.0.1:0")?,
+        ];
+        let addrs = [listeners[0].local_addr()?, listeners[1].local_addr()?];
+        drop(listeners);
+        let stop = ant3::CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        let mut groups = Vec::new();
+        let mut routers = Vec::new();
+        for i in 0..2 {
+            let store = stores[i].clone();
+            let config = json!({"workshop":workshop,"device":devices[i],"bind":addrs[i],"peers":[{"id":devices[1-i],"name":"peer","addr":addrs[1-i],"secret":"f".repeat(64)}]});
+            store.transaction(|tx| {
+                tx.execute_batch("CREATE TABLE workshop_membership(id INTEGER,body TEXT);")?;
+                tx.execute(
+                    "INSERT INTO workshop_membership VALUES(1,?)",
+                    [config.to_string()],
+                )?;
+                Ok(())
+            })?;
+            let app = App {
+                store,
+                models: Models::from_env(),
+                token: "owner".into(),
+                cancellations: Default::default(),
+            };
+            groups.push(start(app.clone(), stop.clone(), Default::default())?.unwrap());
+            routers.push(router(app).layer(Extension(groups[i].clone())));
+        }
+        let input =
+            serde_json::from_value(json!({"title":"test","instructions":"one","acceptance":"ok"}))?;
+        let task = stores[0].publish_board_task(&input, "one")?;
+        stores[0].post_channel_message("hello", "hello", None)?;
+        stores[0].save_colony_memory("origin")?;
+        tokio::task::yield_now().await;
+        let peer = &groups[1].peers[0];
+        peer.pull(&groups[1], &stores[1]).await?;
+        assert_eq!(stores[1].colony_memory()?, "origin");
+        assert!(stores[1].board_pending()?.is_empty());
+        stores[0].publish_board_task(&input, "two")?;
+        peer.pull(&groups[1], &stores[1]).await?;
+        assert_eq!(
+            stores[1].channel_messages(None)?["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        use tower::ServiceExt;
+        let get = |path: &str| {
+            Request::builder()
+                .uri(path)
+                .header("host", "localhost")
+                .header("authorization", "Bearer owner")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let response = routers[1].clone().oneshot(get("/api/v1/board")).await?;
+        let board: Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1000000).await?)?;
+        assert_eq!(board["tasks"].as_array().unwrap().len(), 2);
+        let path = format!("/api/v1/board/tasks/{}", task["id"].as_str().unwrap());
+        assert_eq!(routers[1].clone().oneshot(get(&path)).await?.status(), 200);
+        let cancel = Request::builder()
+            .method("POST")
+            .uri(format!("{path}/cancel"))
+            .header("host", "localhost")
+            .header("authorization", "Bearer owner")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(routers[1].clone().oneshot(cancel).await?.status(), 200);
+        assert_eq!(
+            stores[0].board_task(task["id"].as_str().unwrap())?["state"],
+            "cancelled"
+        );
+        for _ in 0..2 {
+            let publish=Request::builder().method("POST").uri("/api/v1/board/tasks").header("host","localhost").header("content-type","application/json").header("authorization","Bearer owner").header("idempotency-key","routed").body(Body::from(json!({"execution_device":devices[0],"title":"from peer","instructions":"test","acceptance":"ok"}).to_string())).unwrap();
+            assert_eq!(routers[1].clone().oneshot(publish).await?.status(), 201);
+        }
+        assert_eq!(stores[0].board_snapshot()?["roots_total"], 3);
+        assert_eq!(stores[1].board_snapshot()?["roots_total"], 0);
+        let denied = peer
+            .client
+            .post(format!("http://{}/sync", addrs[0]))
+            .send()
+            .await?;
+        assert_eq!(denied.status(), 401);
+        Ok(())
     }
 }
