@@ -130,11 +130,12 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
     Ok(())
 }
 
-pub(super) fn project(board: &mut Value) {
+pub(super) fn project(g: &Group, board: &mut Value) {
     let Some(tasks) = board["tasks"].as_array_mut() else {
         return;
     };
     let mut collapsed = 0;
+    let mut owners = HashMap::new();
     let roots = tasks
         .iter()
         .filter(|t| t["id"] == t["participation_root"])
@@ -145,8 +146,14 @@ pub(super) fn project(board: &mut Value) {
         let Some(root) = task["participation_root"].as_str().map(str::to_owned) else {
             continue;
         };
-        joined.entry(root.clone()).or_default().push(json!({"device_id":task["source_device"],"instance_id":task["instance_id"],"run_id":task["run_id"],"task_id":task["id"],"state":task["state"],"output":task["result"]["output"],"error":task["error"]}));
+        let name = g
+            .peers
+            .iter()
+            .find(|p| p.member.id == task["source_device"])
+            .map_or("本机", |p| p.member.name.as_str());
+        joined.entry(root.clone()).or_default().push(json!({"device_name":name,"questions":task["questions"],"finished_at":task["finished_at"],"device_id":task["source_device"],"instance_id":task["instance_id"],"run_id":task["run_id"],"task_id":task["id"],"state":task["state"],"output":task["result"]["output"],"error":task["error"]}));
         if task["id"] != root && roots.contains(&task["participation_root"]) {
+            owners.insert(task["id"].clone(), json!(root));
             collapsed += 1;
             task["parent_id"] = json!(root);
             task["root_id"] = json!(root);
@@ -154,6 +161,12 @@ pub(super) fn project(board: &mut Value) {
         }
     }
     for task in tasks {
+        if let Some(root) = owners.get(&task["root_id"]) {
+            task["root_id"] = root.clone();
+            if let Some(depth) = task["depth"].as_u64() {
+                task["depth"] = json!(depth + 1);
+            }
+        }
         let Some(mut parts) = task["id"].as_str().and_then(|id| joined.remove(id)) else {
             continue;
         };
@@ -183,7 +196,76 @@ pub(super) fn project(board: &mut Value) {
         } else {
             "waiting"
         });
+        if expected > 1 {
+            // Build a public view only. Never overwrite the execution ledger
+            // or feed the combined output back into the next sync snapshot.
+            let mut questions = Vec::new();
+            for part in &parts {
+                for q in part["questions"].as_array().into_iter().flatten() {
+                    let mut question = q.clone();
+                    if part["task_id"] != task["id"] {
+                        if q["kind"] != "approval" {
+                            continue;
+                        }
+                        question["id"] = json!(format!(
+                            "member/{}/{}",
+                            part["task_id"].as_str().unwrap_or_default(),
+                            q["id"].as_str().unwrap_or_default()
+                        ));
+                        question["can_allow_task"] = json!(false);
+                    }
+                    question["prompt"] = json!(format!(
+                        "{} · {}",
+                        part["device_name"].as_str().unwrap_or_default(),
+                        q["prompt"].as_str().unwrap_or_default()
+                    ));
+                    questions.push(question);
+                }
+            }
+            task["questions"] = json!(questions);
+            task["can_continue"] = json!(false);
+            if complete == expected {
+                let output = parts
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "**{}**\n\n{}",
+                            p["device_name"].as_str().unwrap_or_default(),
+                            p["output"].as_str().unwrap_or("（无文本结果）")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                task["result"] = json!({"output":output,"output_characters":output.chars().count(),"output_truncated":false,"is_document":false});
+                task["finished_at"] =
+                    json!(parts.iter().filter_map(|p| p["finished_at"].as_i64()).max());
+            } else if task["state"] == "completed" {
+                let all_terminal = parts.len() == expected
+                    && parts.iter().all(|p| {
+                        matches!(
+                            p["state"].as_str(),
+                            Some("completed" | "failed" | "cancelled" | "interrupted")
+                        )
+                    });
+                if all_terminal || task["participation_state"] == "expired" {
+                    task["state"] = json!("failed");
+                    task["error"] = json!(format!("工作坊任务未全部完成（{complete}/{expected}）"));
+                } else {
+                    task["state"] = json!("waiting");
+                    task["finished_at"] = Value::Null;
+                }
+                task["result"] = Value::Null;
+                task["review_state"] = Value::Null;
+            }
+        }
         task["responses"] = Value::Array(parts);
+    }
+    // Auxiliary runs retain their own task and run IDs for controls, but
+    // belong to the same conversation as all other members of this request.
+    for agent in board["agents"].as_array_mut().into_iter().flatten() {
+        if let Some(root) = owners.get(&agent["root_id"]) {
+            agent["root_id"] = root.clone();
+        }
     }
     for key in ["roots_total", "roots_included"] {
         if let Some(n) = board[key].as_u64() {
@@ -211,4 +293,69 @@ pub(super) fn settle(store: &Store, g: &Group) -> ServerResult<()> {
         Ok(())
     })?;
     Ok(())
+}
+
+pub(in crate::api) fn root_view(store: &Store, g: &Group, id: &str) -> PResult<Option<Value>> {
+    if !store.transaction(|tx|Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_participation WHERE workshop=? AND task=? AND root=task)",params![g.workshop,id],|r|r.get::<_,bool>(0))?))? {return Ok(None);}
+    let mut board = json!({"tasks":[store.board_task(id)?]});
+    annotate(store, g, &mut board)?;
+    if board["tasks"][0]["participation_root"] != id {
+        return Ok(None);
+    }
+    g.merge(&mut board);
+    Ok(board["tasks"]
+        .as_array_mut()
+        .and_then(|ts| ts.iter_mut().find(|t| t["id"] == id))
+        .map(Value::take))
+}
+
+pub(in crate::api) async fn approve(
+    app: &App,
+    g: &Group,
+    root: &str,
+    question: &str,
+    allow: bool,
+    key: &str,
+) -> PResult<Json<Value>> {
+    let (child, qid) = question
+        .strip_prefix("member/")
+        .and_then(|v| v.split_once('/'))
+        .ok_or_else(|| fault(409, "question_closed"))?;
+    let mut task = root_view(&app.store, g, root)?.ok_or_else(|| fault(409, "question_closed"))?;
+    let source = task["responses"]
+        .as_array()
+        .and_then(|ts| {
+            ts.iter().find(|t| {
+                t["task_id"] == child
+                    && t["questions"].as_array().is_some_and(|qs| {
+                        qs.iter().any(|q| q["kind"] == "approval" && q["id"] == qid)
+                    })
+            })
+        })
+        .ok_or_else(|| fault(409, "question_closed"))?;
+    let peer = g
+        .peers
+        .iter()
+        .find(|p| p.member.id == source["device_id"])
+        .ok_or_else(|| fault(409, "question_closed"))?;
+    if ant3_domain::id_suffix(child, "").is_none() {
+        return Err(fault(409, "question_closed"));
+    }
+    let response = peer
+        .request(
+            reqwest::Method::POST,
+            &format!("/api/v1/board/tasks/{child}/approval"),
+        )
+        .header("idempotency-key", key)
+        .json(&json!({"id":qid,"allow":allow,"allow_task":false}))
+        .send()
+        .await
+        .map_err(|_| fault(503, "workshop_source_unreachable"))?;
+    if !response.status().is_success() {
+        return Err(fault(response.status().as_u16(), "question_closed"));
+    }
+    if let Some(questions) = task["questions"].as_array_mut() {
+        questions.retain(|q| q["id"] != question);
+    }
+    Ok(Json(task))
 }

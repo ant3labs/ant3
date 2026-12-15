@@ -156,6 +156,10 @@ pub(super) async fn board_list(
     if let Some(tasks)=conversation["tasks"].as_array_mut(){
         let children:std::collections::HashSet<_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["participation_root"].is_string() && t["parent_id"].is_string()).map(|t|&t["id"]).collect();
         tasks.retain(|t|!children.contains(&t["id"]));
+        let shared:std::collections::HashMap<_,_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["responses"].is_array()).map(|t|(&t["id"],t)).collect();
+        for task in tasks {
+            if let Some(current)=shared.get(&task["id"]) { *task=(*current).clone(); }
+        }
     }
     let changed = query.board_version.as_deref() != Some(&version);
     let order = if query.task_delta == Some(true) && changed {
@@ -171,12 +175,17 @@ pub(super) async fn board_list(
     })))
 }
 pub(super) async fn task_execution_status(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     axum::Extension(language): axum::Extension<Language>,
     Path(task): Path<String>,
 ) -> PResult<Json<Value>> {
     let task = app.store.canonical_id(ResourceId::Task, task)?;
-    Ok(Json(app.store.task_execution_status_in(&task, language)?))
+    let mut status=app.store.task_execution_status_in(&task, language)?;
+    if let Some(group)=group && let Some(view)=super::workshop::participation::root_view(&app.store,&group,&task)? && view["questions"].is_array() {
+        status["questions"]=view["questions"].clone();
+    }
+    Ok(Json(status))
 }
 
 #[derive(Deserialize)]
@@ -188,8 +197,16 @@ pub(super) struct ApprovalDecision {
     allow_task: bool,
 }
 
-pub(super) async fn decide_approval(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(input):Json<ApprovalDecision>) -> PResult<Json<Value>> {
+pub(super) async fn decide_approval(group: Option<axum::Extension<super::workshop::Group>>, State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(input):Json<ApprovalDecision>) -> PResult<Json<Value>> {
     let task=app.store.canonical_id(ResourceId::Task,task)?;
+    if let Some(group)=group {
+        if input.id.starts_with("member/"){
+            if input.allow_task{return Err(fault(400,"invalid_approval"));}
+            return super::workshop::participation::approve(&app,&group,&task,&input.id,input.allow,key(&headers)?).await;
+        }
+        let local=app.store.decide_scoped_approval(&task,&input.id,input.allow,input.allow_task,key(&headers)?)?;
+        return Ok(Json(super::workshop::participation::root_view(&app.store,&group,&task)?.unwrap_or(local)));
+    }
     Ok(Json(app.store.decide_scoped_approval(&task,&input.id,input.allow,input.allow_task,key(&headers)?)?))
 }
 
@@ -276,6 +293,7 @@ pub(super) struct BoardTaskQuery {
 }
 
 pub(super) async fn board_show(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     Path(id): Path<String>,
     Query(query): Query<BoardTaskQuery>,
@@ -283,6 +301,9 @@ pub(super) async fn board_show(
     let id = app.store.canonical_id(ResourceId::Task, id)?;
     if let Some(position) = query.attachment {
         return download(move || app.store.board_attachment(&id, position)).await;
+    }
+    if let Some(group)=group && let Some(task)=super::workshop::participation::root_view(&app.store,&group,&id)? {
+        return Ok(Json(task).into_response());
     }
     Ok(Json(app.store.board_task(&id)?).into_response())
 }

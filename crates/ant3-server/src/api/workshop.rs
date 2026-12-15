@@ -851,7 +851,7 @@ impl Group {
         if let Some(agents) = board["agents"].as_array_mut() {
             number_members(agents);
         }
-        participation::project(board);
+        participation::project(self, board);
         board["workshop_protocol"] = json!(2);
         board["workshop_id"] = json!(self.workshop);
         board["device_id"] = json!(self.device);
@@ -946,7 +946,13 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                     ant3_domain::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
                 })
                 .map(str::to_owned);
-            if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {
+            // Older clients omit the routing hint. Explicit top-level requests
+            // have the same meaning regardless of the publishing client.
+            let device = v.as_object_mut().and_then(|o| o.remove("execution_device"));
+            let collective = id.is_none()
+                && v["reply_to_instance_id"].is_null()
+                && v["instructions"].as_str().is_some_and(dispatch::per_device);
+            if let Some(device) = device.or_else(|| collective.then(|| json!("all"))) {
                 if id.is_some() {
                     return fault(400, "invalid_execution_device").into_response();
                 }
@@ -958,11 +964,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                 } else {
                     None
                 };
-                if device == "all"
-                    || targets.is_some()
-                    || (device == "auto"
-                        && v["instructions"].as_str().is_some_and(dispatch::per_device))
-                {
+                if device == "all" || targets.is_some() || (device == "auto" && collective) {
                     return match participation::publish(&app, &group, &parts.headers, v, targets) {
                         Ok(r) => r,
                         Err(e) => e.into_response(),
@@ -1507,8 +1509,21 @@ mod tests {
                 + stores[1].board_snapshot()?["roots_total"].as_u64().unwrap(),
             4
         );
-        for _ in 0..2 {
-            let request=Request::builder().method("POST").uri("/api/v1/board/tasks").header("host","localhost").header("content-type","application/json").header("authorization","Bearer owner").header("idempotency-key","all-devices").body(Body::from(json!({"execution_device":"auto","title":"本机环境","instructions":"每台机器上的蚂蚁都检查本机操作系统","acceptance":"ok"}).to_string()))?;
+        // A phone with a queued, pre-routing JSON payload must be able to
+        // retry the same publication after upgrading to the auto-aware client.
+        for auto in [false, true] {
+            let mut body = json!({"title":"本机环境","instructions":"/all 检查本机操作系统","acceptance":"ok"});
+            if auto {
+                body["execution_device"] = json!("auto");
+            }
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/board/tasks")
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .header("authorization", "Bearer owner")
+                .header("idempotency-key", "all-devices")
+                .body(Body::from(body.to_string()))?;
             let response = routers[0].clone().oneshot(request).await?;
             let ack: Value = serde_json::from_slice(
                 &axum::body::to_bytes(response.into_body(), 1000000).await?,
@@ -1546,6 +1561,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0]["responses"].as_array().unwrap().len(), 2);
+        groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
+        stores[0].transaction(|tx|{
+            tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','primary') WHERE id=?",[&root])?;
+            Ok(())
+        })?;
+        let detail = || get(&format!("/api/v1/board/tasks/{root}"));
+        let response = routers[0].clone().oneshot(detail()).await?;
+        let interim: Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1000000).await?)?;
+        assert_eq!(interim["state"], "waiting", "{interim}");
+        assert!(interim["result"].is_null());
         for db in &stores {
             db.transaction(|tx|{
                 tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','from local instance') WHERE title='本机环境'",[])?;
@@ -1558,6 +1584,19 @@ mod tests {
             }
             peer.pull(&groups[1], &stores[1]).await?;
         }
+        groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
+        let response = routers[0].clone().oneshot(detail()).await?;
+        let done: Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1000000).await?)?;
+        assert_eq!(done["state"], "completed");
+        assert_eq!(
+            done["result"]["output"]
+                .as_str()
+                .unwrap()
+                .matches("from local instance")
+                .count(),
+            2
+        );
         let replies = stores[1].channel_messages(None)?;
         assert_eq!(
             replies["messages"]

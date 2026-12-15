@@ -243,3 +243,8 @@
 - 实机操作要求每台设备各执行一次，旧任务树的三个分支却都在发起机上运行。原先的单设备定向发布测试无法证明各设备主动参与。[双节点测试](../crates/ant3-server/src/api/workshop.rs) 增加仅发起端发布、对端拉取、重复认领与重复结算的断言，检查单根任务和两条独立回复。
 - 新增的 shared_policy_and_device_boundaries 首次发现未配置设备的默认协作策略会覆盖显式配置。将初始默认值置于较低版本，复验通过。[合并逻辑](../crates/ant3-server/src/api/workshop.rs)
 - 严格 Clippy 检出 [联合查询](../crates/ant3-server/src/api/workshop/knowledge.rs) 多余的临时返回变量，改为直接返回后通过。
+
+### 2026-12-16 手机发布全员任务的兼容性
+
+- 用户从手机发送 `/all` 后只有发起机执行并显示完成。先前测试显式传入路由参数，漏掉旧版手机只发正文的路径。移除参数后，[双节点测试](../crates/ant3-server/src/api/workshop.rs) 在参与者列表断言处失败。
+- 修复新任务的指令识别，重试时兼容带路由参数的请求。增加发起机先结束仍显示等待、最终详情包含两份回复的断言。服务端 12 项测试、工作区检查及严格 Clippy 复验通过。[聚合逻辑](../crates/ant3-server/src/api/workshop/participation.rs)
