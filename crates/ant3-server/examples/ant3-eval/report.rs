@@ -12,6 +12,10 @@ pub(super) struct Trial {
     pub model_calls: u64,
     pub tool_calls: u64,
     pub interventions: u64,
+    #[serde(default)]
+    pub intervention_kinds: Vec<String>,
+    #[serde(default)]
+    pub tools_started: Vec<String>,
     pub usage_samples: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -33,7 +37,20 @@ impl Trial {
                 }
             }
             Some("execution.tool_completed") => self.tool_calls += 1,
-            Some("run.question") => self.interventions += 1,
+            Some("execution.tool_started") => {
+                if let Some(name) = data["name"].as_str() {
+                    self.tools_started.push(name.to_owned());
+                }
+            }
+            Some("run.question") => {
+                self.interventions += 1;
+                let kind = if event["data"]["kind"] == "approval" {
+                    "approval"
+                } else {
+                    "question"
+                };
+                self.intervention_kinds.push(kind.into());
+            }
             _ => {}
         }
     }
@@ -86,6 +103,8 @@ impl Report {
             });
         json!({"total":n,"passed":passed,"completed":completed,"completed_but_rejected":completed-passed,
             "success_rate":passed as f64/n as f64,
+            "outputs_correct":rows.iter().filter(|r|r.errors.is_empty()).count(),
+            "waiting":rows.iter().filter(|r|r.state=="waiting").count(),
             "timeouts":rows.iter().filter(|r|r.state=="timeout").count(),
             "average_ms":rows.iter().map(|r|r.elapsed_ms).sum::<u64>() as f64/n as f64,"energy_spent":energy,"energy_per_success":(passed>0).then(||energy as f64/passed as f64),
             "tokens":tokens,"elapsed_ms":rows.iter().map(|r|r.elapsed_ms).sum::<u64>(),
@@ -123,4 +142,29 @@ impl Report {
             "before":Self::summarize(&self.trials),"after":Self::summarize(&after.trials)}),
         )
     }
+}
+
+#[test]
+fn waiting_is_not_success_and_diagnostics_omit_arguments() {
+    let mut trial = Trial {
+        state: "waiting".into(),
+        ..Default::default()
+    };
+    trial.observe(&json!({"kind":"execution.tool_started","data":{"data":{
+        "name":"platform.workspace.publish","arguments":{"path":"private-path"}
+    }}}));
+    trial.observe(
+        &json!({"kind":"run.question","data":{"kind":"approval","prompt":"private-path"}}),
+    );
+    trial.observe(&json!({"kind":"run.question","data":{"prompt":"private-question"}}));
+    assert_eq!(trial.intervention_kinds, ["approval", "question"]);
+    assert_eq!(trial.tools_started, ["platform.workspace.publish"]);
+    let mut old = json!(trial);
+    assert!(!old.to_string().contains("private"));
+    old.as_object_mut().unwrap().remove("tools_started");
+    old.as_object_mut().unwrap().remove("intervention_kinds");
+    let summary = Report::summarize(&[serde_json::from_value(old).unwrap()]);
+    assert_eq!(summary["outputs_correct"], 1);
+    assert_eq!(summary["waiting"], 1);
+    assert_eq!(summary["passed"], 0);
 }

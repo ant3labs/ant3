@@ -16,8 +16,8 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             vec!["path"],
         ),
         "write" => (
-            "Create or replace a UTF-8 workspace file, including parent directories. Use edit for targeted changes. Writing does not publish a deliverable.",
-            json!({"path":string,"content":string}),
+            "Write a local UTF-8 file including parent directories. Use create_only=true for new files without a prior lookup. Use edit for targeted changes.",
+            json!({"path":string,"content":string,"create_only":{"type":"boolean","description":"Fail on an existing path. Incompatible with expected_digest."}}),
             vec!["path", "content"],
         ),
         "apply_patch" => (
@@ -461,7 +461,15 @@ pub(crate) fn run(
             changed: false,
         });
     }
+    let create_only = match (name, args.get("create_only")) {
+        (_, None) => false,
+        ("write", Some(serde_json::Value::Bool(flag))) if !flag || expected.is_none() => *flag,
+        _ => return Err(invalid()),
+    };
     let exists = path.try_exists().map_err(io)?;
+    if create_only && exists {
+        return Err(conflict(&relative));
+    }
     if !exists && expected.is_some() {
         return Err(conflict(&relative));
     }
@@ -539,7 +547,20 @@ pub(crate) fn run(
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
-        fs::rename(&temporary, &path).map_err(io)
+        if create_only {
+            // Attach the complete file without replacing a concurrent writer.
+            fs::hard_link(&temporary, &path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    conflict(&relative)
+                } else {
+                    io(error)
+                }
+            })?;
+            let _ = fs::remove_file(&temporary);
+            Ok(())
+        } else {
+            fs::rename(&temporary, &path).map_err(io)
+        }
     };
     if let Err(error) = commit() {
         let _ = fs::remove_file(temporary);
@@ -554,6 +575,21 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn create_only_leaves_existing_content_untouched() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let call = |args| run(&root, "write", args, CancellationToken::new());
+        let mut args = json!({"path":"result.txt","content":"first","create_only":true});
+        assert_eq!(call(args.clone()).unwrap().content["created"], true);
+        args["content"] = json!("second");
+        assert!(matches!(call(args.clone()), Err(e) if e.code == "edit_conflict"));
+        args["expected_digest"] = json!(digest("first"));
+        assert!(call(args).is_err());
+        assert_eq!(fs::read_to_string(root.join("result.txt")).unwrap(), "first");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn stale_pages_and_mutations_do_not_overwrite_concurrent_changes() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
