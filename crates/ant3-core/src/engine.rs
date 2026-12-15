@@ -586,6 +586,11 @@ impl Ant {
                 self.trace(&ctx,"model_request",json!({"model":model.metadata(),"input":input})).await;
                 let remaining = self.remaining(start)?;
                 let model_started = Instant::now();
+                // Count only instruction-bearing receipts in the final projection, after
+                // compaction and policy edits. Keep the instructions out of analytics.
+                let skill_context: Vec<_> = Self::skill_receipts(&input.turns)
+                    .map(|(name, id)| json!({"name":name, "call_id":id}))
+                    .collect();
                 let admitted_tools = input.tools.clone();
                 live.reset();
                 live_unreported = true;
@@ -672,6 +677,8 @@ impl Ant {
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});
                 completed["usage"] = json!(reply.usage);
+                completed["skill_context"] = Value::Array(skill_context);
+                completed["request_index"] = json!(session.requests.len() - 1);
                 completed["cache_projection"]=cache;
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
@@ -859,7 +866,7 @@ impl Ant {
                                 let related = provider.tools();
                                 let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
                                 loaded_skills.insert(name.to_owned());
-                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision})).await?;
+                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id})).await?;
                                 ToolOutput{content:json!({"name":loaded.info.name,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
@@ -1120,34 +1127,24 @@ impl Ant {
     }
     fn visible_skill_names(session: &session::Session) -> BTreeSet<String> {
         let start = session.compaction.as_ref().map_or(0, |c| c.through);
-        session.turns[start..]
-            .iter()
-            .filter_map(|turn| {
-                if let Turn::Tools(items) = turn {
-                    Some(items)
-                } else {
-                    None
-                }
-            })
-            .flatten()
-            .filter(|item| {
-                item.call.name == "skill_load"
-                    && item
-                        .output
-                        .content
-                        .get("instructions")
-                        .and_then(Value::as_str)
-                        .is_some()
-            })
-            .filter_map(|item| {
-                item.output
-                    .content
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
+        Self::skill_receipts(&session.turns[start..])
+            .map(|(name, _)| name.to_owned())
             .collect()
     }
+
+    fn skill_receipts(turns: &[Turn]) -> impl Iterator<Item = (&str, &str)> {
+        turns.iter().filter_map(|turn| match turn {
+            Turn::Tools(items) => Some(items),
+            _ => None,
+        }).flatten().filter_map(|item| {
+            let content = &item.output.content;
+            if item.call.name != "skill_load" || !content.get("instructions")?.is_string() {
+                return None;
+            }
+            Some((content.get("name")?.as_str()?, item.call.id.as_str()))
+        })
+    }
+
     fn call_metadata(
         session: &session::Session,
         tools: &[ToolSpec],
@@ -1302,6 +1299,23 @@ fn timer_wait(arguments: &Value) -> Option<TimerWait> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_context_only_counts_projected_instruction_receipts() {
+        let receipt = |id: &str, name: &str, content| Observation {
+            call: Call { id: id.into(), name: name.into(), arguments: json!({}) },
+            output: ToolOutput { changed: false, content },
+        };
+        let instructions = json!({"name":"animation","instructions":"private guidance"});
+        let turns = vec![Turn::Tools(vec![
+            receipt("a", "skill_load", instructions.clone()),
+            receipt("b", "skill_load", json!({"name":"animation","already_loaded":true})),
+            receipt("c", "skill_load", json!({"error":"unknown_skill"})),
+            receipt("d", "read", instructions),
+        ]), Turn::User("continue".into())];
+        assert_eq!(Ant::skill_receipts(&turns).collect::<Vec<_>>(), [("animation", "a")]);
+        assert_eq!(Ant::skill_receipts(&turns[1..]).count(), 0);
+    }
 
     struct ProgressTool(tokio::sync::Notify);
 

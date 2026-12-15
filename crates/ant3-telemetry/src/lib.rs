@@ -636,7 +636,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
     let mut spans = Vec::new();
     let mut events=tx.prepare(
         "SELECT kind,at,body FROM events WHERE subject=? AND kind IN ('execution.profile','execution.started',
-        'execution.text_delta','execution.plan_updated','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_completed',
+        'execution.text_delta','execution.plan_updated','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_completed','execution.skill_loaded',
         'run.input_applied','run.transferred','run.paused','run.resumed','run.waiting','run.question','run.question_expired',
         'knowledge.recall','knowledge.write','research.demand','run.approval_decided','run.approval_closed') ORDER BY seq")?;
     let mut rows = events.query([&run])?;
@@ -680,6 +680,9 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     agent
                         .attributes
                         .push(KeyValue::new("ant3.phase", phase.to_owned()));
+                }
+                if let Some(version) = body["skill_version"].as_str() {
+                    agent.attributes.push(KeyValue::new("ant3.skill.version", version.to_owned()));
                 }
                 agent.input["profile"] = body;
             }
@@ -732,6 +735,10 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
             }
             "execution.model_completed" => {
                 if let Some(mut span) = pending.remove("model") {
+                    if let Some(skills) = data["skill_context"].as_array() {
+                        let names = skills.iter().filter_map(|item| item["name"].as_str()).collect::<Vec<_>>();
+                        span.attributes.push(KeyValue::new("ant3.skill.context", names.join(",")));
+                    }
                     let projection=&data["cache_projection"];
                     if let Some(phase)=projection["phase"].as_str(){
                         span.attributes.push(KeyValue::new("ant3.cache.phase",phase.to_owned()));
@@ -818,6 +825,14 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     },
                 );
             }
+            "execution.skill_loaded" => {
+                if let Some(span) = pending.get_mut(&format!("tool:{}", data["call_id"]))
+                    && span.name == "skill_load"
+                    && let Some(revision) = data["revision"].as_str()
+                {
+                    span.attributes.push(KeyValue::new("ant3.skill.revision", revision.to_owned()));
+                }
+            }
             "execution.tool_completed" => {
                 if let Some(mut span) = pending.remove(&format!("tool:{}", data["call"]["id"])) {
                     let result = &data["output"]["content"];
@@ -835,6 +850,13 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                         KeyValue::new("ant3.tool.estimated", elapsed.is_none()),
                     ]);
                     let failed = matches!(outcome, "error" | "cancelled");
+                    if span.name == "skill_load" {
+                        let status = if failed { outcome }
+                            else if result["already_loaded"] == true { "reused" }
+                            else if result["instructions"].is_string() { "loaded" }
+                            else { "unknown" };
+                        span.attributes.push(KeyValue::new("ant3.skill.status", status.to_owned()));
+                    }
                     tools.record(&mut span, result, at, failed);
                     if span.name == "web_search" {
                         for key in ["new_urls","relevant_results"] {
@@ -954,6 +976,9 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
     for (_, mut span) in open {
         if span.kind == "TOOL" {
             span.attributes.push(KeyValue::new("ant3.tool.outcome", "incomplete"));
+            if span.name == "skill_load" {
+                span.attributes.push(KeyValue::new("ant3.skill.status", "incomplete"));
+            }
             tools.calls += 1;
         }
         let failed = span.kind != "DEFAULT";
@@ -1021,7 +1046,7 @@ mod tests {
               (9,'t','board.audit_settled',45,'{"id":"v"}'),
               (10,'t','board.task_reviewed',60,'{"author_kind":"operator","run_id":"r","decision":"accepted"}'),
               (11,'a','execution.model_started',35,'{"data":{"model":"gpt-6.1-terra","round":1}}'),
-              (12,'a','execution.model_completed',40,'{"data":{"cache_projection":{"phase":"continuation","shared_turns":6,"previous_turns":8,"header_changed":false},"usage":{"input":100,"cached_input":20,"output":10}}}');
+              (12,'a','execution.model_completed',40,'{"data":{"skill_context":[{"name":"review","call_id":"c1"}],"cache_projection":{"phase":"continuation","shared_turns":6,"previous_turns":8,"header_changed":false},"usage":{"input":100,"cached_input":20,"output":10}}}');
         "#)?;
         db.execute(
             "UPDATE events SET body=json_object('debug_build',?1) WHERE kind='run.settled'",
@@ -1087,6 +1112,7 @@ mod tests {
         assert_eq!(model.span_kind, SpanKind::Client);
         assert_eq!(model.parent_span_id, spans[0].span_context.span_id());
         for kv in [
+            KeyValue::new("ant3.skill.context", "review"),
             KeyValue::new("ant3.cache.phase", "continuation"),
             KeyValue::new("ant3.cache.shared_turns", 6_i64),
             KeyValue::new("ant3.cache.ratio", 0.2),

@@ -30,3 +30,48 @@ FROM pairs p JOIN events s ON s.seq=p.seq
 LEFT JOIN events c ON c.seq=p.next_seq AND c.kind='execution.tool_completed'
 LEFT JOIN board_members b ON b.run_id=p.run_id
 WHERE p.kind='execution.tool_started';
+
+-- The profile is the catalog offered for this phase, not evidence of a load.
+CREATE VIEW IF NOT EXISTS skill_availability AS
+SELECT e.seq AS profile_seq, e.subject AS run_id, e.at AS recorded_at,
+       json_extract(e.body,'$.preset') AS preset, json_extract(e.body,'$.phase') AS phase,
+       json_extract(e.body,'$.skill_version') AS bundle_version, skill.value AS skill
+FROM events e, json_each(e.body,'$.skills') skill
+WHERE e.kind='execution.profile' AND skill.type='text';
+
+-- One row per instruction-bearing receipt in a completed model request.
+-- This can include receipts inherited from an earlier turn of the session.
+CREATE VIEW IF NOT EXISTS skill_contexts AS
+SELECT e.seq AS model_seq, e.subject AS run_id, e.at AS completed_at,
+       json_extract(e.body,'$.data.request_index') AS request_index,
+       json_extract(item.value,'$.name') AS skill, json_extract(item.value,'$.call_id') AS call_id
+FROM events e, json_each(e.body,'$.data.skill_context') item
+WHERE e.kind='execution.model_completed' AND item.type='object';
+
+-- Retain failures and missing receipts. Older runs have no context counters.
+CREATE VIEW IF NOT EXISTS skill_executions AS
+WITH loads AS (
+    SELECT t.*, c.body AS receipt,
+           (SELECT max(seq) FROM events WHERE subject=t.run_id AND kind='execution.profile'
+               AND seq<t.start_seq) AS profile_seq,
+           (SELECT max(seq) FROM events WHERE subject=t.run_id AND kind='execution.skill_loaded'
+               AND seq>t.start_seq AND seq<t.receipt_seq AND json_extract(body,'$.data.name')=t.skill
+               AND coalesce(json_extract(body,'$.data.call_id'),t.call_id)=t.call_id) AS loaded_seq
+    FROM tool_executions t LEFT JOIN events c ON c.seq=t.receipt_seq WHERE t.tool='skill_load'
+)
+SELECT l.start_seq,l.receipt_seq,l.run_id,l.root_id,l.task_id,l.call_id,l.skill,
+       json_extract(p.body,'$.preset') AS preset,json_extract(p.body,'$.phase') AS phase,
+       json_extract(p.body,'$.skill_version') AS bundle_version,
+       json_extract(d.body,'$.data.revision') AS revision,
+       l.started_at,l.finished_at,l.elapsed_ms,l.estimated,
+       CASE WHEN l.outcome!='returned' THEN l.outcome
+            WHEN json_extract(l.receipt,'$.data.output.content.already_loaded')=1 THEN 'reused'
+            WHEN l.loaded_seq IS NOT NULL OR json_type(l.receipt,'$.data.output.content.instructions')='text' THEN 'loaded'
+            ELSE 'unknown' END AS status,
+       json_extract(l.receipt,'$.data.output.content.error') AS error_code,
+       CASE WHEN EXISTS (SELECT 1 FROM events m WHERE m.subject=l.run_id AND m.kind='execution.model_completed'
+                 AND m.seq>l.start_seq AND json_type(m.body,'$.data.skill_context')='array')
+            THEN (SELECT count(*) FROM skill_contexts x WHERE x.run_id=l.run_id AND x.call_id=l.call_id
+                  AND x.skill=l.skill AND x.model_seq>l.start_seq)
+       END AS context_rounds
+FROM loads l LEFT JOIN events p ON p.seq=l.profile_seq LEFT JOIN events d ON d.seq=l.loaded_seq;
