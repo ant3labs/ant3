@@ -1,6 +1,8 @@
 //! A trusted personal workshop. Only the device accepting a task schedules it.
 //! Mirrors are projections; never insert another scheduler's work into board_tasks.
 use super::*;
+mod deliveries;
+pub(super) use deliveries::Library;
 mod dispatch;
 mod relay;
 use crate::{ServerResult, remote_worker};
@@ -513,7 +515,8 @@ async fn snapshot(
     })?;
     let board = if cursor.version != version || version == 0 {
         let mut board = app.store.board_snapshot()?;
-        board["artifacts"] = app.store.workspace_artifacts()?["artifacts"].take();
+        board["artifacts"] = Value::Array(Library::Files.local(&app.store)?);
+        board["completed_work"] = Value::Array(Library::Work.local(&app.store)?);
         if let Some(tasks) = board["tasks"].as_array_mut() {
             for t in tasks {
                 t.as_object_mut().unwrap().remove("trace");
@@ -571,7 +574,14 @@ impl Peer {
                 |r| r.get(0),
             )?)
         })?;
-        let version = self.mirror.read().unwrap().version;
+        let version = {
+            let m = self.mirror.read().unwrap();
+            if m.board.get("completed_work").is_some() {
+                m.version
+            } else {
+                -1
+            }
+        };
         let tasks = self.mirror.read().unwrap().hashes.clone();
         let cursor = Cursor {
             version,
@@ -739,7 +749,7 @@ impl Group {
                 agents
                     .iter()
                     .any(|a| a["instance_id"] == id || a["run_id"] == id)
-            }) || ["tasks", "artifacts"].iter().any(|key| {
+            }) || ["tasks", "artifacts", "completed_work"].iter().any(|key| {
                 m.board[*key]
                     .as_array()
                     .is_some_and(|ts| ts.iter().any(|t| t["id"] == id))
@@ -763,7 +773,11 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         }
     }
     if let Some(artifact) = path.strip_prefix("/api/v1/workspace-artifacts/") {
-        id = Some(artifact.to_owned());
+        id = Some(
+            ant3_domain::id_suffix(artifact, "fileartifact_")
+                .unwrap_or(artifact)
+                .to_owned(),
+        );
     }
     if path == "/api/chat/history" {
         id = parts
@@ -871,7 +885,12 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
     }
     if let Ok(reply) = remote.send().await {
         let mut response = Response::builder().status(reply.status());
-        for name in ["content-type", "content-disposition", "content-language"] {
+        for name in [
+            "content-type",
+            "content-disposition",
+            "content-language",
+            "cache-control",
+        ] {
             if let Some(h) = reply.headers().get(name) {
                 response = response.header(name, h)
             }
@@ -879,6 +898,15 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         return response
             .body(Body::from_stream(reply.bytes_stream()))
             .unwrap();
+    }
+    if get
+        && path.starts_with("/api/v1/workspace-artifacts/")
+        && let Some(id) = id.as_ref()
+        && let Ok(query) = Query::<handlers::ArtifactQuery>::try_from_uri(&parts.uri)
+        && let Ok(response) =
+            relay::artifact(&group, peer, id.clone(), query.download == Some(true)).await
+    {
+        return response;
     }
     if let Some(op) = fallback
         && let Ok((status, value)) = relay::call(&group, peer, op).await
@@ -1072,6 +1100,47 @@ mod tests {
         assert_eq!(group.owner("t").unwrap().member.name, "other");
         assert!(store.board_pending().unwrap().is_empty());
     }
+    #[test]
+    fn delivery_pages_keep_old_files_and_source_on_disconnect() {
+        let (store, mut group) = node("local");
+        let peer = Peer {
+            member: Arc::new(Member {
+                id: "peer".into(),
+                name: "mini".into(),
+                secret: String::new(),
+                addr: "100.64.1.2:7345".parse().unwrap(),
+                projects: vec![],
+            }),
+            client: reqwest::Client::new(),
+            mirror: Arc::default(),
+        };
+        let files = (0..51)
+            .map(|i| json!({"id":format!("file-{i:02}"), "created_at":1}))
+            .collect::<Vec<_>>();
+        peer.mirror.write().unwrap().board =
+            json!({"artifacts":files,"completed_work":[{"id":"old-task","finished_at":0}]});
+        group.peers.push(peer);
+        let page = group.deliveries(&store, Library::Files, None).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 50);
+        assert_eq!(page["items"][0]["source_name"], "mini");
+        assert_eq!(page["items"][0]["source_online"], false);
+        group.peers[0].mirror.write().unwrap().board["artifacts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"new","created_at":2}));
+        let next = group
+            .deliveries(&store, Library::Files, page["next_before"].as_i64())
+            .unwrap();
+        assert_eq!(next["items"].as_array().unwrap().len(), 1);
+        assert_eq!(next["items"][0]["id"], "file-50");
+        assert!(next["next_before"].is_null());
+        assert_eq!(
+            group.artifacts(&store).unwrap()["artifacts"][0]["id"],
+            "new"
+        );
+        assert_eq!(group.owner("old-task").unwrap().member.id, "peer");
+    }
+
     #[tokio::test]
     async fn broken_direct_link_syncs_and_publishes_once_via_another_member() -> ServerResult<()> {
         let stores = [Store::memory()?, Store::memory()?, Store::memory()?];
@@ -1119,6 +1188,8 @@ mod tests {
             secret: dest.member.secret.clone(),
             projects: vec![],
         });
+        let missing = relay::artifact(g, &dest, Uuid::new_v4().simple().to_string(), true).await?;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         let publish = || relay::Call::Publish {
             key: "replayed".into(),
             task: json!({"title":"test","instructions":"one","acceptance":"ok"}),

@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 #[derive(Serialize, Deserialize)]
 pub(super) enum Call {
     Sync(Cursor),
+    Artifact { id: String, download: bool },
     Reserve(dispatch::Proposal),
     Publish { key: String, task: Value },
 }
@@ -54,6 +55,12 @@ fn open(secret: &str, context: &[u8], mut packet: Vec<u8>) -> ServerResult<Vec<u
 }
 
 pub(super) async fn call(g: &Group, dest: &Peer, op: Call) -> ServerResult<(StatusCode, Value)> {
+    let plain = exchange(g, dest, op).await?;
+    let (status, value): (u16, Value) = serde_json::from_slice(&plain)?;
+    Ok((StatusCode::from_u16(status)?, value))
+}
+
+async fn exchange(g: &Group, dest: &Peer, op: Call) -> ServerResult<Vec<u8>> {
     let context = serde_json::to_vec(&(&g.workshop, &g.device, &dest.member.id))?;
     let secret = &dest.member.secret;
     let packet = Bytes::from(seal(secret, &context, serde_json::to_vec(&(now(), op))?)?);
@@ -77,11 +84,32 @@ pub(super) async fn call(g: &Group, dest: &Peer, op: Call) -> ServerResult<(Stat
         if let Ok(data) = result
             && let Ok(plain) = open(secret, &binding, data.to_vec())
         {
-            let (status, value): (u16, Value) = serde_json::from_slice(&plain)?;
-            return Ok((StatusCode::from_u16(status)?, value));
+            return Ok(plain);
         }
     }
     Err("workshop relay unavailable".into())
+}
+pub(super) async fn artifact(
+    g: &Group,
+    dest: &Peer,
+    id: String,
+    download: bool,
+) -> ServerResult<Response> {
+    let packet = exchange(g, dest, Call::Artifact { id, download }).await?;
+    let status = StatusCode::from_u16(u16::from_be_bytes(
+        packet.get(..2).ok_or("short relay response")?.try_into()?,
+    ))?;
+    let mut reply = Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store");
+    if download && status.is_success() {
+        reply = reply
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_DISPOSITION, "attachment");
+    } else {
+        reply = reply.header(header::CONTENT_TYPE, "application/json");
+    }
+    Ok(reply.body(Body::from(Bytes::from(packet).slice(2..)))?)
 }
 pub(super) async fn forward(
     Extension(g): Extension<Group>,
@@ -128,6 +156,27 @@ pub(super) async fn receive(
         return Err(StatusCode::UNAUTHORIZED);
     }
     let response = match call {
+        Call::Artifact { id, download } => {
+            let reply = handlers::workspace_artifact(
+                State(app),
+                Path(id),
+                Query(handlers::ArtifactQuery {
+                    download: Some(download),
+                }),
+            )
+            .await
+            .into_response();
+            let status = reply.status();
+            let body = axum::body::to_bytes(reply.into_body(), 64 * 1024 * 1024)
+                .await
+                .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            let mut plain = Vec::with_capacity(body.len() + 2);
+            plain.extend(status.as_u16().to_be_bytes());
+            plain.extend(body);
+            return seal(&sender.secret, &Sha256::digest(&data), plain)
+                .map(Bytes::from)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        }
         Call::Sync(cursor) => snapshot(
             State(app),
             Extension(g),

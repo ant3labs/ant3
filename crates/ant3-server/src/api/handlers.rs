@@ -741,26 +741,38 @@ pub(super) struct DeliveryQuery {
 }
 
 pub(super) async fn completed_work(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     Query(query): Query<DeliveryQuery>,
 ) -> PResult<Json<Value>> {
+    if let Some(group) = group {
+        return Ok(Json(group.deliveries(&app.store, super::workshop::Library::Work, query.before)?));
+    }
     Ok(Json(app.store.completed_work(query.before)?))
 }
 
 pub(super) async fn published_files(
+    group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
     Query(query): Query<DeliveryQuery>,
 ) -> PResult<Json<Value>> {
+    if let Some(group) = group {
+        return Ok(Json(group.deliveries(&app.store, super::workshop::Library::Files, query.before)?));
+    }
     Ok(Json(app.store.published_files(query.before)?))
 }
 
-pub(super) async fn workspace_artifacts(State(app): State<App>) -> PResult<Json<Value>> {
+pub(super) async fn workspace_artifacts(
+    group: Option<axum::Extension<super::workshop::Group>>,
+    State(app): State<App>,
+) -> PResult<Json<Value>> {
+    if let Some(group) = group { return Ok(Json(group.artifacts(&app.store)?)); }
     Ok(Json(app.store.workspace_artifacts()?))
 }
 
 #[derive(Deserialize)]
 pub(super) struct ArtifactQuery {
-    download: Option<bool>,
+    pub(super) download: Option<bool>,
 }
 
 pub(super) async fn workspace_artifact(
