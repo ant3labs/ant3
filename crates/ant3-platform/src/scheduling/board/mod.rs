@@ -10,6 +10,7 @@ pub(crate) mod delivery;
 pub(crate) mod handoff;
 pub mod research;
 mod schedules;
+pub mod management;
 mod titles;
 mod tools;
 mod web_pages;
@@ -176,11 +177,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
-    if value["state"] == "scheduled" {
-        value["scheduled_at"] = json!(tx.query_row(
-            "SELECT due_at FROM board_schedules WHERE task_id=?", [id], |row| row.get::<_, i64>(0),
-        ).optional()?);
-    }
+    schedules::project(tx,id,&mut value)?;
     if let Some(run) = value["run_id"].as_str() {
         let control: Option<String> = tx.query_row(
             "SELECT CASE
@@ -836,7 +833,7 @@ impl Store {
 
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('pending','running','waiting') OR (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,created_at DESC,rowid DESC LIMIT ?")?;
+            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('scheduled','pending','running','waiting') OR (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,coalesce((SELECT fired_at FROM board_schedule_fires WHERE task_id=t.id),created_at) DESC,rowid DESC LIMIT ?")?;
             let roots=stmt.query_map([crate::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             let mut tasks=vec![];let mut agents=vec![];

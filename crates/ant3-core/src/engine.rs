@@ -416,7 +416,7 @@ impl Ant {
                 instructions.push_str(&format!("\n\n{}", rendered));
             }
 
-            let mut loaded_skills = Self::visible_skill_names(&session);
+            let mut loaded_skills = self.visible_skill_names(&session);
             if !task.skills.is_empty() {
                 let catalog = task.skills.iter().map(|name| {
                     self.registry.skills.get(name).map(|s| s.info()).ok_or_else(|| Error::new("unknown_skill"))
@@ -534,7 +534,7 @@ impl Ant {
                                 return Err(error);
                             }
                             self.trace(&ctx,"compaction_completed",json!({"through":through,"before_tokens":before,"after_tokens_estimate":after})).await;
-                            loaded_skills = Self::visible_skill_names(&session);
+                            loaded_skills = self.visible_skill_names(&session);
                             used = after;
                         }
                     }
@@ -875,7 +875,7 @@ impl Ant {
                                 let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
                                 loaded_skills.insert(name.to_owned());
                                 self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id,"tools":selected.iter().map(|t| &t.name).collect::<Vec<_>>()})).await?;
-                                ToolOutput{content:json!({"name":loaded.info.name,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
+                                ToolOutput{content:json!({"name":loaded.info.name,"revision":loaded.revision,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
                             let error = Self::tool_not_allowed(task, &call.name);
@@ -1133,11 +1133,22 @@ impl Ant {
             .collect::<Vec<_>>()
             .join("\n")
     }
-    fn visible_skill_names(session: &session::Session) -> BTreeSet<String> {
+    fn visible_skill_names(&self, session: &session::Session) -> BTreeSet<String> {
         let start = session.compaction.as_ref().map_or(0, |c| c.through);
-        Self::skill_receipts(&session.turns[start..])
-            .map(|(name, _)| name.to_owned())
-            .collect()
+        let mut names = BTreeSet::new();
+        for turn in &session.turns[start..] {
+            let Turn::Tools(items) = turn else { continue };
+            for item in items {
+                let content = &item.output.content;
+                if item.call.name != "skill_load" || !content["instructions"].is_string() { continue }
+                let Some(name) = content["name"].as_str() else { continue };
+                let revision = self.registry.skills.get(name).and_then(|skill| skill.cache_revision());
+                if revision.is_none() || revision == content["revision"].as_str() {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        names
     }
 
     fn skill_receipts(turns: &[Turn]) -> impl Iterator<Item = (&str, &str)> {

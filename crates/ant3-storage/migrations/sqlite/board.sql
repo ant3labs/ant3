@@ -122,3 +122,25 @@ CREATE TABLE IF NOT EXISTS board_probes(
  cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, objective TEXT NOT NULL,
  offered_by TEXT NOT NULL REFERENCES runs(id), receipt INTEGER NOT NULL
 );
+
+-- Optional metadata keeps existing interval, one-shot and file triggers valid.
+CREATE TABLE IF NOT EXISTS board_schedule_options(
+ task_id TEXT PRIMARY KEY REFERENCES board_schedules(task_id) ON DELETE CASCADE,
+ reminder INTEGER NOT NULL DEFAULT 0 CHECK(reminder IN (0,1)),
+ calendar TEXT CHECK(calendar IS NULL OR json_valid(calendar)),
+ paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS user_skills(
+ name TEXT PRIMARY KEY,
+ description TEXT NOT NULL,
+ instructions TEXT NOT NULL,
+ revision INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS board_schedule_fires(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ schedule_id TEXT NOT NULL,
+ due_at INTEGER NOT NULL,
+ fired_at INTEGER NOT NULL,
+ reminder INTEGER NOT NULL
+);

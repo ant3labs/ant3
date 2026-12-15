@@ -16,13 +16,14 @@ fn tool_options() -> Value {
         }).collect::<Vec<_>>())
 }
 
-fn skill_options() -> Value {
+fn skill_options(custom: &[String]) -> Value {
     use ant3_domain::{AntKind, presets::Configuration};
+    let options = |kind| Configuration::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
     json!({
-        "queen": Configuration::skill_options(Some(AntKind::Queen)),
-        "worker": Configuration::skill_options(Some(AntKind::Worker)),
-        "soldier": Configuration::skill_options(Some(AntKind::Soldier)),
-        "custom": Configuration::skill_options(None),
+        "queen": options(Some(AntKind::Queen)),
+        "worker": options(Some(AntKind::Worker)),
+        "soldier": options(Some(AntKind::Soldier)),
+        "custom": options(None),
     })
 }
 
@@ -33,7 +34,7 @@ pub(super) async fn snapshot(
 ) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     value["tool_options"] = tool_options();
-    value["skill_options"] = skill_options();
+    value["skill_options"] = skill_options(&app.store.user_skill_names()?);
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
         "task_title": limits::TASK_TITLE_BYTES,
@@ -565,7 +566,7 @@ pub(super) async fn settings_catalog(
     Ok(Json(json!({
         "presets": app.store.preset_catalog(language)?,
         "tool_options": tool_options(),
-        "skill_options": skill_options(),
+        "skill_options": skill_options(&app.store.user_skill_names()?),
         "models": app.store.configured_models(&app.models).1.describe(),
         "model_services": managed,
         "effective_model_services": app.store.effective_model_services(&managed),

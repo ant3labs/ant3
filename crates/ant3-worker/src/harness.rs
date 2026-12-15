@@ -8,7 +8,7 @@ pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 fn built_in_instructions_keep_the_tool_prefix_stable() {
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     assert_eq!(manifest["initial_tools"], json!([]));
-    assert_eq!(manifest["workflows"].as_object().unwrap().len(), 12);
+    assert_eq!(manifest["workflows"].as_object().unwrap().len(), 14);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +58,8 @@ fn skill_bundle() -> Result<FileBundle> {
         ("data_analysis.md", include_str!("skills/data_analysis.md")),
         ("file_management.md", include_str!("skills/file_management.md")),
         ("verification.md", include_str!("skills/verification.md")),
+        ("task_scheduling.md", include_str!("skills/task_scheduling.md")),
+        ("skill_creator.md", include_str!("skills/skill_creator.md")),
         ("collaboration.md", include_str!("skills/collaboration.md")),
         ("review.md", include_str!("skills/review.md")),
         ("guides/evidence.md", include_str!("skills/guides/evidence.md")),
@@ -104,10 +106,10 @@ async fn skill_catalog_matches_loadable_workflows_and_respects_role_filters() {
         }
         names.push(loaded.info.name);
     }
-    assert_eq!(names.len(), 12);
+    assert_eq!(names.len(), 14);
     assert_eq!(names, Configuration::skill_options(Some(AntKind::Soldier)));
-    for (kind, expected) in [(Some(AntKind::Queen), 10), (Some(AntKind::Worker), 11),
-                             (None, 11), (Some(AntKind::Soldier), 12)] {
+    for (kind, expected) in [(Some(AntKind::Queen), 12), (Some(AntKind::Worker), 13),
+                             (None, 13), (Some(AntKind::Soldier), 14)] {
         let mut registry = Registry::default();
         register(&mut registry, &Configuration::default(), kind, true, false, Start::Full).unwrap();
         let available = registry.skill_names();
@@ -186,6 +188,8 @@ pub(super) fn register(
                         | "data_analysis" | "media_inspect" | "media_export" | "image_create"
                         | "platform.board.trace"
                         | "platform.board.traces"
+                        | "platform.schedule.list" | "platform.schedule.change"
+                        | "platform.skill.list" | "platform.skill.save"
                 )
             })
             .collect();

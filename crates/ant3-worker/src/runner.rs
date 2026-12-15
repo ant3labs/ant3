@@ -108,7 +108,9 @@ impl Tool for ClaimedTool {
         if self.mode.is_some_and(|mode| mode.asks_for_action(&name, args["action"].as_str())) {
             let detail = ["command", "path", "url", "query", "executor", "patch", "input"]
                 .iter().find_map(|key| args[*key].as_str()).unwrap_or_default();
-            let prompt = if matches!(name.as_str(), "computer_use" | "browser") {
+            let prompt = if matches!(name.as_str(), "platform.schedule.change" | "platform.skill.save") {
+                format!("{name} · {args}")
+            } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
             } else if name == "web_search" {
                 let hosts = super::actions::web::approval(&self.store,&args)?;
@@ -680,6 +682,19 @@ pub(super) async fn execute(
                     registry.tool(tool).map_err(core_error)?;
                 }
             }
+        }
+        if root {
+            for tool in ant3_platform::board::management::tools(store, run) {
+                let name = tool.spec().name;
+                let skill = if name.starts_with("platform.schedule.") { "task_scheduling" } else { "skill_creator" };
+                if allows(&name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill)) {
+                    tools.push(name);
+                    registry.tool(work_tool(tool)).map_err(core_error)?;
+                }
+            }
+        }
+        for skill in store.user_skills(&configuration)? {
+            registry.skill(skill).map_err(core_error)?;
         }
         if !queen && board.is_some() && !solo {
             for tool in ant3_platform::notes::tools(store.clone(), run) {

@@ -219,6 +219,7 @@ crates/
 │   │   │   │   ├── delivery.rs
 │   │   │   │   ├── demand.rs
 │   │   │   │   ├── handoff.rs
+│   │   │   │   ├── management.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── research.rs
 │   │   │   │   ├── schedules.rs
@@ -398,6 +399,8 @@ crates/
     │   │   ├── manifest.json
     │   │   ├── programming.md
     │   │   ├── review.md
+    │   │   ├── skill_creator.md
+    │   │   ├── task_scheduling.md
     │   │   ├── verification.md
     │   │   └── visual_design.md
     │   ├── workspaces/

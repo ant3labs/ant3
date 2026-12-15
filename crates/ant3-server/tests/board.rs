@@ -2969,3 +2969,73 @@ fn a_follow_up_after_interruption_recovers_public_evidence_only() {
     assert!(prompt.contains("public evidence"));
     assert!(!prompt.contains("private command"));
 }
+
+#[tokio::test]
+async fn root_manages_schedules_and_reusable_skills_through_authorized_tools() {
+    use ant3::{CancellationToken, Context};
+    use ant3_platform::board::management;
+    let (store, root) = fixture();
+    let work = provision(&store, &root);
+    let ctx = Context {
+        run_id: id(&work).into(), source: "board".into(), event_id: "input".into(),
+        task: "agent".into(), original_text: String::new(), metadata: json!({}),
+    };
+    let tools = management::tools(&store, id(&work));
+    let tool = |name: &str| tools.iter().find(|t| t.spec().name == name).unwrap();
+    let call = |name: &str, args| tool(name).execute(&ctx, args, CancellationToken::new());
+    let schedule = "platform.schedule.change";
+    let save = "platform.skill.save";
+    let mut skill = json!({"command_key":"save","expected_revision":0,"name":"morning_report",
+        "description":"生成晨报","instructions":"先查来源再摘要"});
+    assert!(call(save, skill.clone()).await.is_err());
+    store.claim_board_task(id(&work), id(&root)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(call(save, skill.clone()).await.unwrap().content["revision"], 1);
+    }
+    skill["command_key"] = json!("edit");
+    skill["instructions"] = json!("逐条列出来源");
+    assert!(call(save, skill.clone()).await.is_err());
+    skill["expected_revision"] = json!(1);
+    assert_eq!(call(save, skill.clone()).await.unwrap().content["revision"], 2);
+    skill["name"] = json!("skill_creator");
+    skill["expected_revision"] = json!(0);
+    skill["command_key"] = json!("collision");
+    assert!(call(save, skill).await.is_err());
+    let read = call("platform.skill.list", json!({"name":"morning_report"})).await.unwrap().content;
+    assert_eq!(read["instructions"], "逐条列出来源");
+    let disabled = ant3_platform::presets::Configuration { skills: Some(vec![]), ..Default::default() };
+    assert!(store.user_skills(&disabled).unwrap().is_empty());
+
+    let create = json!({"action":"create","command_key":"daily","instructions":"生成晨报","rule":{"every_ms":3600000}});
+    let item = call(schedule, create.clone()).await.unwrap().content;
+    assert_eq!(call(schedule, create).await.unwrap().content, item);
+    let sid = id(&item);
+    let list = call("platform.schedule.list", json!({})).await.unwrap().content;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let change = |action: &str| call(schedule,json!({"id":sid,"command_key":action,"action":action}));
+    assert_eq!(change("pause").await.unwrap().content["paused"], true);
+    let updated = call(schedule, json!({"id":sid,"action":"update","command_key":"weekdays",
+        "instructions":"加载 morning_report 生成晨报","rule":{"calendar":{"time":"09:00","timezone":"Asia/Shanghai","weekdays":[1,2,3,4,5]}}})).await.unwrap().content;
+    assert!(updated["next_at"].is_null());
+    assert_eq!(store.release_due_board_tasks(now()+864000000).unwrap(), 0);
+    let resumed = change("resume").await.unwrap().content;
+    assert_eq!(resumed["rule"]["calendar"]["time"], "09:00");
+    let due = store.board_task(sid).unwrap()["scheduled_at"].as_i64().unwrap();
+    assert_eq!(store.release_due_board_tasks(due-1).unwrap(), 0);
+    assert_eq!(store.release_due_board_tasks(due).unwrap(), 1);
+    let detail = call("platform.schedule.list",json!({"id":sid})).await.unwrap().content;
+    let fired = store.board_task(detail["last_task_id"].as_str().unwrap()).unwrap();
+    assert_eq!(fired["instructions"], "加载 morning_report 生成晨报");
+    assert_eq!(change("cancel").await.unwrap().content["state"], "cancelled");
+    assert_eq!(store.release_due_board_tasks(due+864000000).unwrap(), 0);
+    finish(&store, &work, "completed");
+    let run = provision(&store, &fired);
+    store.claim_board_task(id(&run),id(&fired)).unwrap();
+    let loaded = store.user_skills(&Default::default()).unwrap()[0].load(CancellationToken::new()).await.unwrap();
+    assert_eq!(loaded.instructions, "逐条列出来源");
+    assert_eq!(loaded.revision, "2");
+    let scheduled_tools = management::tools(&store,id(&run));
+    let result = scheduled_tools.iter().find(|t| t.spec().name==schedule).unwrap()
+        .execute(&ctx,json!({"action":"create","command_key":"nested","instructions":"recursive","rule":{"after_ms":1000}}),CancellationToken::new()).await;
+    assert_eq!(result.err().unwrap().code,"user_root_required");
+}

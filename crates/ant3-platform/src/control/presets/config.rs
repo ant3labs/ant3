@@ -85,8 +85,9 @@ pub(super) fn save_configuration(
         return Err(fault(400, "invalid_preset_tools"));
     }
     let options = Configuration::skill_options(AntKind::from_preset(name, version));
+    let custom = crate::board::management::names(tx)?;
     if configuration.skills.as_ref().is_some_and(|skills| {
-        skills.len() > options.len() || skills.iter().any(|skill| !options.contains(&skill.as_str()))
+        skills.len() > options.len() + custom.len() || skills.iter().any(|skill| !options.contains(&skill.as_str()) && !custom.contains(skill))
             || skills.iter().collect::<std::collections::BTreeSet<_>>().len() != skills.len()
     }) {
         return Err(fault(400, "invalid_preset_skills"));

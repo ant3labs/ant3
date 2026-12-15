@@ -61,6 +61,8 @@ impl Configuration {
 
     pub(crate) fn workspace_tool(name: &str) -> Option<&str> {
         match name {
+            "platform.schedule.list" | "platform.skill.list" => Some("read"),
+            "platform.schedule.change" | "platform.skill.save" => Some("write"),
             "platform.workspace.read" | "find" | "grep" | "platform.workspace.list"
             | "visual_inspect" | "render_preview" | "document_read" | "data_analysis" | "media_inspect" | "web_fetch" | "web_search" | "information_sources" => Some("read"),
             "media_export" | "image_create" | "document_export" | "information_source_record" => Some("write"),
@@ -76,7 +78,7 @@ impl Configuration {
         const ALL: &[&str] = &[
             "deep_research", "browser_operation", "desktop_operation", "programming",
             "visual_design", "animation", "documents", "data_analysis", "file_management",
-            "verification", "collaboration", "review",
+            "verification", "task_scheduling", "skill_creator", "collaboration", "review",
         ];
         match kind {
             Some(AntKind::Queen) => &ALL[..ALL.len() - 2],
