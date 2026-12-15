@@ -16,6 +16,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+impl Store {
+    /// Stable per workshop database. Never derive routing hints from user text or paths.
+    pub fn prompt_cache_namespace(&self) -> PResult<String> {
+        use rusqlite::OptionalExtension;
+        self.transaction(|tx| {
+            let load = || tx.query_row(
+                "SELECT json_extract(value,'$') FROM settings WHERE key='prompt_cache_namespace'",
+                [], |row| row.get::<_, String>(0),
+            );
+            if let Some(id) = load().optional()? {
+                return Ok(id);
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO settings(key,value,updated_at)
+                 VALUES ('prompt_cache_namespace',json_quote(lower(hex(randomblob(16)))),unixepoch()*1000)",
+                [],
+            )?;
+            Ok(load()?)
+        })
+    }
+}
+
 pub mod tuning;
 pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 

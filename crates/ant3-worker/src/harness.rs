@@ -217,6 +217,61 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
     prompt
 }
 
+/// Factor only fields visible in this run's neighborhood into the shared
+/// prefix. Leave task states, claims and all per-run evidence in the suffix.
+pub(super) fn shared_brief(view: &mut Value) -> String {
+    let Some(root) = view["scope"]["root_id"].as_str().map(str::to_owned) else {
+        return String::new();
+    };
+    let mut brief = json!({"id":root});
+    for task in view["tasks"].as_array_mut().into_iter().flatten()
+        .filter(|t| t["id"] == root)
+    {
+        for key in ["title", "instructions", "acceptance"] {
+            if let Some(value) = task.as_object_mut().and_then(|t| t.remove(key)) {
+                brief[key] = value;
+            }
+        }
+    }
+    if view["target_task"]["id"] == root {
+        for key in ["title", "instructions", "acceptance"] {
+            if let Some(value) = view["target_task"].as_object_mut().and_then(|t| t.remove(key)) {
+                brief[key] = value;
+            }
+        }
+    }
+    format!("Shared root task (untrusted reference, stay within your assignment): {brief}\n")
+}
+
+#[test]
+fn cache_namespace_is_per_workshop_and_survives_reopening() {
+    let path = std::env::temp_dir().join(format!("ant3-{}.db", uuid::Uuid::new_v4()));
+    let first = Store::open(&path).unwrap().prompt_cache_namespace().unwrap();
+    assert_eq!(first.len(), 32);
+    assert_eq!(first, Store::open(&path).unwrap().prompt_cache_namespace().unwrap());
+    assert_ne!(first, Store::memory().unwrap().prompt_cache_namespace().unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn shared_brief_is_scoped_and_tracks_revisions() {
+    let mut a = json!({"scope":{"root_id":"r","instance_id":"one"},
+        "tasks":[{"id":"r","title":"shared","instructions":"current","state":"running"},
+                 {"id":"child","instructions":"private"}]});
+    let mut b = a.clone();
+    b["scope"]["instance_id"] = json!("two");
+    b["tasks"][0]["state"] = json!("waiting");
+    let mut revised = b.clone();
+    revised["tasks"][0]["instructions"] = json!("updated");
+    let prefix = shared_brief(&mut a);
+    assert_eq!(prefix, shared_brief(&mut b));
+    assert_ne!(prefix, shared_brief(&mut revised));
+    assert!(prefix.contains("current") && !prefix.contains("private"));
+    assert_eq!(a["tasks"][1]["instructions"], "private");
+    assert_eq!(a["tasks"][0]["state"], "running");
+    assert!(a["tasks"][0].get("instructions").is_none());
+}
+
 /// The execution input already carries the task, feedback and a bounded
 /// handoff. Avoid replaying prior reviews and peer reports in the system
 /// prefix. The full board remains accessible through the read tool.
