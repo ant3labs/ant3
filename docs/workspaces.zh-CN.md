@@ -1,8 +1,8 @@
-# 实例文件工作区与共享文件产物
+# 任务工作区与共享文件产物
 
-本地 daemon 在数据目录的 `workspaces/<instance_id>/` 保存实例文件。每个 Agent 通过 `platform.workspace` 插件读写自己的相对路径；需要让同一个根任务的其他 Agent 使用某份文件时，发布不可变快照。文件工具不会直接共享整个实例目录。
+认领后，文件、命令、浏览器和 ACP 在同一设备使用 `workspaces/task-<task_id>/`。同任务的追问、重试和换人保留工作文件。已有任务优先使用本机最近一个可用的旧实例目录，不移动或合并其他目录。独立子任务各自有目录，未认领的实例仍按实例隔离。工作区是实时文件，发布后保存的快照不随工作文件变化。
 
-跨轮次使用上一轮的草稿或成果是后续设计，见[跨轮次工作区续接](workspace-continuation.zh-CN.md)。
+跨任务只复用已交付成果，不开放其他任务的草稿目录。见[跨轮次工作区续接](workspace-continuation.zh-CN.md)。
 
 ## 文件交接流程
 
@@ -35,11 +35,11 @@
 
 | 工具 | 输入 | 作用 |
 |---|---|---|
-| `platform.workspace.list` | `path`，根目录为 `""` | 浏览本实例文件目录 |
+| `platform.workspace.list` | `path`，根目录为 `""` | 浏览当前工作目录 |
 | `platform.workspace.read` | `path` | 读取 UTF-8 文件 |
 | `platform.workspace.write` | `path`、`content`、`command_key` | 创建或替换文件，自动创建父目录 |
 | `platform.workspace.publish` | `name`、`command_key`，以及 `path` / `value` 二选一 | 发布文件或结构化 JSON 快照 |
-| `platform.workspace.artifacts` | 空对象 | 查询本实例或同一个根任务产物 |
+| `platform.workspace.artifacts` | 空对象或 `history_query`、`offset` | 默认查询本实例产物，提供检索词时分页查找已完成任务和交付物 |
 | `platform.workspace.read_artifact` | `artifact_id` | 读取不可变原文、摘要、来源 Run 与状态 |
 
 工作区文本与 JSON 原文每份最多 8 MiB，文件快照每份最多 256 MiB，列表每次最多 200 项（Agent 共享产物查询为最近 100 项）。写入采用完整替换，不提供删除和追加。相同 `command_key` 与相同输入重放取得原回执，改变输入返回冲突；发布回执重放不会重新读取已改变的原文件。

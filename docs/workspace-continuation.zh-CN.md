@@ -1,12 +1,12 @@
 # 跨轮次工作区续接
 
-当前处于设计讨论阶段，首选原型为可分支的工作区。
+同任务已支持本机工作目录续接。主工作坊新建任务时提供近期对话摘要和已交付文件索引，无需重复相同指令。可分支工作区仍是设计方案。
 
 ## 场景
 
 用户让 Ant³ 做一份销售报告。第一轮 Agent 留下报告草稿、原始数据和绘图脚本。用户接着说「把第二张图改成按月统计」，新 Agent 需要找到这一整套文件。用户也可能指着更早一轮说「从这版再做一份给财务」。同一段对话中可以多次切换 Agent，每次执行都有自己的工作目录。
 
-现有实现会把近期对话和显式引用的任务摘要传给新 Agent。引用任务的摘要可带已发布产物的 ID 和摘录，Worker 会将本轮上传的附件写入工作区。上一轮留下的原始文件和未发布草稿仍在对应实例的目录里。 [对话上下文](../crates/ant3-platform/src/scheduling/board/conversation.rs) · [附件准备](../crates/ant3-platform/src/scheduling/board/attachments.rs) · [实例文件工作区](workspaces.zh-CN.md)
+详情追问继续使用同一任务的文件。主工作坊可通过 `platform.workspace.artifacts` 的 `history_query` 按标题、请求、回复或文件名检索此前已完成的任务，每页 8 项。用 `platform.workspace.read_artifact` 读取交付快照，或向 `platform.workspace.write` 提供 `artifact_id`、新路径和 `command_key` 复制到当前任务，已有文件不会被覆盖。工作区不自动跨设备同步。 [对话上下文](../crates/ant3-platform/src/scheduling/board/conversation.rs) · [任务工作区](workspaces.zh-CN.md)
 
 ## 讨论过的方案
 
