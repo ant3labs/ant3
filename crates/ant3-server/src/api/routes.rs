@@ -18,6 +18,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))
         .route("/api/v1/workshop/artifacts/{id}/preserve",post(super::workshop::transfers::preserve))
         .route("/api/v1/workshop/artifacts/{id}/handoff",post(super::workshop::transfers::handoff))
+        .route("/api/v1/workshop/tasks/{id}/resume",post(super::workshop::checkpoints::publish))
         .route("/api/v1/workshop/knowledge",post(super::workshop::knowledge::search))
         .merge(task_routes())
         .route("/api/v1/board/traces", get(board_traces))

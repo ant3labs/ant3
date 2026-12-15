@@ -3,6 +3,7 @@
 use super::*;
 mod deliveries;
 pub(super) use deliveries::Library;
+pub(super) mod checkpoints;
 mod dispatch;
 pub(super) mod knowledge;
 pub(super) mod participation;
@@ -146,6 +147,8 @@ pub(crate) fn start(
     app.store.transaction(|tx| {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS workshop_commands(workshop TEXT,key TEXT,fingerprint TEXT,owner TEXT,body TEXT,created_at INTEGER,status INTEGER,PRIMARY KEY(workshop,key)); CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
         CREATE TABLE IF NOT EXISTS workshop_records(workshop TEXT,key TEXT,body TEXT,PRIMARY KEY(workshop,key));
+        CREATE TABLE IF NOT EXISTS workshop_successors(workshop TEXT,key TEXT,run TEXT,fingerprint TEXT,target TEXT,expires INTEGER,body TEXT,PRIMARY KEY(workshop,run),UNIQUE(workshop,key));
+        CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
         CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
         CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
         CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));")?;
@@ -542,6 +545,8 @@ struct Cursor {
 struct Snapshot {
     #[serde(default)]
     offers: Vec<participation::Offer>,
+    #[serde(default)]
+    checkpoints: Vec<checkpoints::Checkpoint>,
     workshop: String,
     device: String,
     version: i64,
@@ -608,6 +613,7 @@ async fn snapshot(
         .collect();
     let capabilities = capabilities(&app)?;
     Ok(Json(Snapshot {
+        checkpoints: checkpoints::pending(&app.store, &group, &member)?,
         offers: participation::offers(&app.store, &group)?
             .into_iter()
             .filter(|o| o.participants.contains(&member.id))
@@ -732,6 +738,11 @@ impl Peer {
             }
             Ok(())
         })?;
+        for cp in snapshot.checkpoints {
+            if let Err(e) = checkpoints::claim(store, group, &self.member, cp) {
+                eprintln!("Workshop resume: {e}");
+            }
+        }
         for offer in &snapshot.offers {
             if let Err(err) = participation::claim(store, group, &self.member, offer) {
                 eprintln!("Workshop claim: {err}");
@@ -760,7 +771,12 @@ impl Peer {
 fn number_members(agents: &mut [Value]) {
     let mut ids: Vec<_> = agents
         .iter()
-        .filter_map(|a| a["instance_id"].as_str().map(str::to_owned))
+        .filter_map(|a| {
+            a["agent_id"]
+                .as_str()
+                .or_else(|| a["instance_id"].as_str())
+                .map(str::to_owned)
+        })
         .collect();
     ids.sort();
     ids.dedup();
@@ -778,8 +794,9 @@ fn number_members(agents: &mut [Value]) {
         assigned.insert(id, number);
     }
     for agent in agents {
-        if let Some(n) = agent["instance_id"]
+        if let Some(n) = agent["agent_id"]
             .as_str()
+            .or_else(|| agent["instance_id"].as_str())
             .and_then(|id| assigned.get(id))
         {
             agent["number"] = json!(n);
@@ -1551,6 +1568,103 @@ mod tests {
                 .count(),
             2
         );
+        // Transfer a binary publication over the peer connection, drop only
+        // the last chunk and verify that a retry reuses the durable prefix.
+        let origin = &stores[0];
+        origin.publish(ant3_domain::Preset {
+            name: "reader".into(),
+            version: "1".into(),
+            purpose: "Read evidence".into(),
+            objective: "Report findings".into(),
+            instructions: "Inspect supplied evidence".into(),
+            protocol: ant3_domain::Protocol::Demo,
+            plugin: None,
+        })?;
+        let job = origin.publish_board_task(&input, "binary")?;
+        let job_id = job["id"].as_str().unwrap();
+        origin.provision_board_task(job_id, "reader", "1", "produce binary evidence")?;
+        let run = origin.claim()?.unwrap();
+        let run_id = run["id"].as_str().unwrap();
+        origin.claim_board_task(run_id, job_id)?;
+        let data = vec![0xff; 1024 * 1024 + 23];
+        let artifact = origin.publish_workspace_artifact(
+            run_id,
+            &ant3_platform::workspaces::PublishInput {
+                name: "clip.bin".into(),
+                path: Some("clip.bin".into()),
+                value: None,
+            },
+            "clip",
+            |_, _| Ok(data.clone()),
+        )?;
+        let id = artifact["id"].as_str().unwrap();
+        peer.pull(&groups[1], &stores[1]).await?;
+        for reused in [0, 1024 * 1024, data.len()] {
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/workshop/artifacts/{id}/preserve"))
+                .header("host", "localhost")
+                .header("authorization", "Bearer owner")
+                .body(Body::empty())?;
+            let response = routers[1].clone().oneshot(request).await?;
+            let receipt: Value =
+                serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 10000).await?)?;
+            assert_eq!(receipt["reused_bytes"], reused, "{receipt}");
+            if reused == 0 {
+                stores[1].transaction(|tx| {
+                    tx.execute("DELETE FROM workshop_chunks WHERE offset>0", [])?;
+                    Ok(())
+                })?;
+                assert!(transfers::offline(&stores[1], &groups[1], id).is_none());
+            }
+        }
+        let cached = transfers::offline(&stores[1], &groups[1], id).unwrap();
+        assert_eq!(
+            axum::body::to_bytes(cached.into_body(), data.len()).await?,
+            data
+        );
+        let denied_search = peer
+            .request(reqwest::Method::POST, "/knowledge")
+            .json(&json!({"project":"private","query":"test"}))
+            .send()
+            .await?;
+        assert_eq!(denied_search.status(), 403);
+        let resume = || {
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/workshop/tasks/{job_id}/resume"))
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .header("authorization", "Bearer owner")
+                .header("idempotency-key", "resume-test")
+                .body(Body::from(
+                    json!({"run_id":run_id,"device":devices[1],"task":input}).to_string(),
+                ))
+                .unwrap()
+        };
+        assert_eq!(routers[0].clone().oneshot(resume()).await?.status(), 409);
+        origin.finish(
+            run_id,
+            run["instance_id"].as_str().unwrap(),
+            "completed",
+            json!({"output":"terminal report"}),
+        )?;
+        origin.reconcile_board()?;
+        for _ in 0..2 {
+            assert_eq!(routers[0].clone().oneshot(resume()).await?.status(), 200);
+            peer.pull(&groups[1], &stores[1]).await?;
+        }
+        let mut view = stores[1].board_snapshot()?;
+        checkpoints::annotate(&stores[1], &groups[1], &mut view).unwrap();
+        let resumed = view["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["checkpoint_run_id"] == run_id)
+            .collect::<Vec<_>>();
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0]["agent_id"], run["instance_id"]);
+        assert_eq!(resumed[0]["attachments"][0]["name"], "checkpoint.json");
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))

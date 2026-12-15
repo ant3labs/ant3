@@ -285,6 +285,7 @@ crates/
 │   ├── src/
 │   │   ├── api/
 │   │   │   ├── workshop/
+│   │   │   │   ├── checkpoints.rs
 │   │   │   │   ├── deliveries.rs
 │   │   │   │   ├── dispatch.rs
 │   │   │   │   ├── knowledge.rs

@@ -99,6 +99,7 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, offer: &Offer) -> S
 }
 
 pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<()> {
+    checkpoints::annotate(store, g, board)?;
     let links = store.transaction(|tx| {
         let mut q = tx.prepare(
             "SELECT task,root,members,expires FROM workshop_participation WHERE workshop=?",
@@ -202,7 +203,8 @@ pub(super) fn settle(store: &Store, g: &Group) -> ServerResult<()> {
             let text=output.filter(|s|!s.trim().is_empty()).unwrap_or_else(||format!("任务状态 · {state}"));
             let text=text.chars().take(12000).collect::<String>();
             let model:Option<String>=tx.query_row("SELECT json_extract(body,'$.data.model') FROM events WHERE kind='execution.model_started' AND subject=? ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?.flatten();
-            let body=json!({"model":model,"text":text,"quote":title,"source_device":g.device,"instance_id":instance,"run_id":run,"task_id":id,"participation_root":root,"state":state});
+            let agent:Option<String>=tx.query_row("SELECT agent FROM workshop_lineage WHERE workshop=? AND task=?",params![g.workshop,id],|r|r.get(0)).optional()?;
+            let body=json!({"agent_id":agent.or(instance.clone()),"model":model,"text":text,"quote":title,"source_device":g.device,"instance_id":instance,"run_id":run,"task_id":id,"participation_root":root,"state":state});
             tx.execute("INSERT INTO events(kind,subject,body,at) VALUES('chat.message',?,?,?)",params![format!("participant:{root}:{}",g.device),body.to_string(),now()])?;
             tx.execute("UPDATE workshop_participation SET sent=1 WHERE workshop=? AND root=?",params![g.workshop,root])?;
         }
