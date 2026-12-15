@@ -372,6 +372,8 @@ fn watch_is_scoped_and_coalesces_edits() {
     let task = store
         .schedule_board_task(&input, &schedule, "watch")
         .unwrap();
+    assert_eq!(task["schedule_rule"], json!({"file_watch": true}));
+    assert!(task["notification_dates"].is_null());
     let due = task["scheduled_at"].as_i64().unwrap();
     assert_eq!(store.release_due_board_tasks(due).unwrap(), 0);
     std::fs::write(&file, "ab").unwrap();
@@ -659,12 +661,23 @@ pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResu
              FROM board_schedules s LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
              LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",[id],
              |r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?;
+        // Clients can browse arbitrarily far ahead using the rule. Keep the
+        // notification queue finite and never publish the watched file path.
+        let calendar: Option<Calendar> = calendar.as_deref().map(serde_json::from_str).transpose()?;
+        task["schedule_rule"] = if watch {
+            json!({"file_watch": true})
+        } else if let Some(rule) = &calendar {
+            json!({"calendar": rule})
+        } else if let Some(ms) = interval {
+            json!({"every_ms": ms})
+        } else {
+            json!({"at": due})
+        };
         task["schedule_paused"]=json!(paused);
         task["reminder"]=json!(reminder);
         if !paused {
             task["scheduled_at"]=json!(due);
             if !watch {
-                let calendar:Option<Calendar>=calendar.as_deref().map(serde_json::from_str).transpose()?;
                 let mut dates=vec![due];
                 for _ in 1..8 {
                     let last=*dates.last().unwrap();
@@ -716,5 +729,24 @@ fn personal_reminders_create_a_single_todo_without_a_model_run() {
         assert_eq!(store.complete_reminder(occurrence).unwrap(), completed);
         assert_eq!(store.board_task(occurrence).unwrap(), completed);
         assert!(store.board_pending().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn board_exposes_schedule_rules_even_while_paused() {
+    let store = Store::memory().unwrap();
+    for rule in [
+        json!({"every_ms": 90000}),
+        json!({"calendar": {"time": "17:30", "timezone": "UTC", "weekdays": [1, 3, 5]}}),
+    ] {
+        let plan = store.board_transaction(|tx| change(tx, json!({
+            "action": "create", "title": "归档", "instructions": "归档", "rule": rule
+        }))).unwrap();
+        let id = plan["id"].as_str().unwrap();
+        assert_eq!(store.board_task(id).unwrap()["schedule_rule"], rule);
+        store.board_transaction(|tx| change(tx, json!({"action": "pause", "id": id}))).unwrap();
+        let paused = store.board_task(id).unwrap();
+        assert_eq!(paused["schedule_rule"], rule);
+        assert!(paused["notification_dates"].is_null());
     }
 }
