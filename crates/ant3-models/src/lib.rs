@@ -31,6 +31,7 @@ pub struct Provider {
     pub model: String,
     pub base: String,
     key: String,
+    codex_config: bool,
     client: reqwest::Client,
     cache_key_rejected: std::sync::atomic::AtomicBool,
 }
@@ -70,10 +71,23 @@ impl Provider {
             model,
             base: base.trim_end_matches('/').into(),
             key,
+            codex_config: false,
             client,
             cache_key_rejected: Default::default(),
         })
     }
+    pub fn startup_source(&self) -> &'static str {
+        if self.codex_config {
+            "codex"
+        } else {
+            "environment"
+        }
+    }
+
+    pub fn key_for_storage(&self) -> &str {
+        &self.key
+    }
+
     pub async fn discover_models(&self) -> PResult<Vec<String>> {
         let request = self.client.get(format!("{}/models", self.base));
         let response = self.settings_request(request).await?;
@@ -680,12 +694,14 @@ impl Models {
                 .ok_or_else(|| fault(400, "codex_api_key_missing"))?
                 .to_owned()
         };
-        self.responses = Some(std::sync::Arc::new(Provider::new(
+        let mut provider = Provider::new(
             Protocol::OpenaiResponses,
             model.into(),
             base.into(),
             key,
-        )?));
+        )?;
+        provider.codex_config = true;
+        self.responses = Some(std::sync::Arc::new(provider));
         Ok(())
     }
     pub fn default_provider(&self) -> Option<std::sync::Arc<Provider>> {

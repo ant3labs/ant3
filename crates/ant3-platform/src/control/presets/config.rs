@@ -11,7 +11,7 @@ impl Store {
         preset: &Preset,
     ) -> PResult<Arc<ant3_models::Provider>> {
         match &configuration.model {
-            Some(choice) => Ok(Arc::new(self.preset_model(choice)?)),
+            Some(choice) => self.preset_model(choice),
             None => Ok(models.worker_provider(preset)?),
         }
     }
@@ -30,7 +30,7 @@ impl Store {
                 "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
                 params![name, version], |row| row.get(0)
             ).optional()?.ok_or_else(|| fault(404, "preset_not_found"))?;
-            save_configuration(tx, name, version, &template, configuration)
+            save_configuration(self, tx, name, version, &template, configuration)
         })
     }
 
@@ -43,12 +43,13 @@ impl Store {
         })
     }
 
-    pub fn preset_model(&self, choice: &ModelChoice) -> PResult<ant3_models::Provider> {
-        self.transaction(|tx| model_provider_in(tx, choice))
+    pub fn preset_model(&self, choice: &ModelChoice) -> PResult<Arc<ant3_models::Provider>> {
+        self.transaction(|tx| model_provider_in(self, tx, choice))
     }
 }
 
 pub(super) fn save_configuration(
+    store: &Store,
     tx: &Transaction<'_>,
     name: &str,
     version: &str,
@@ -91,7 +92,7 @@ pub(super) fn save_configuration(
         return Err(fault(400, "invalid_preset_skills"));
     }
     if let Some(model) = &configuration.model {
-        model_provider_in(tx, model)?;
+        model_provider_in(store, tx, model)?;
     }
     let snapshot = apply(tx, serde_json::from_str(template)?, &configuration)?;
     core(&snapshot)?.validate()?;
@@ -132,24 +133,37 @@ fn key(name: &str, version: &str) -> String {
     format!("preset-configuration:{name}@{version}")
 }
 
-fn model_provider_in(tx: &Transaction<'_>, choice: &ModelChoice) -> PResult<ant3_models::Provider> {
-    let (protocol, base, key, models): (String, String, String, String) = tx
+fn model_provider_in(
+    store: &Store,
+    tx: &Transaction<'_>,
+    choice: &ModelChoice,
+) -> PResult<Arc<ant3_models::Provider>> {
+    let saved: Option<(String, String, String, String)> = tx
         .query_row(
             "SELECT protocol,base_url,api_key,models FROM model_services WHERE id=?",
             [&choice.service],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
-        .optional()?
-        .ok_or_else(|| fault(404, "preset_model_service_not_found"))?;
+        .optional()?;
+    let Some((protocol, base, key, models)) = saved else {
+        let provider = store
+            .startup_models
+            .get(&choice.service)
+            .ok_or_else(|| fault(404, "preset_model_service_not_found"))?;
+        if choice.model != provider.model {
+            return Err(fault(400, "preset_model_not_available"));
+        }
+        return Ok(provider.clone());
+    };
     if !serde_json::from_str::<Vec<String>>(&models)?.contains(&choice.model) {
         return Err(fault(400, "preset_model_not_available"));
     }
-    Ok(ant3_models::Provider::new(
+    Ok(Arc::new(ant3_models::Provider::new(
         serde_json::from_value(json!(protocol))?,
         choice.model.clone(),
         base,
         key,
-    )?)
+    )?))
 }
 
 pub(crate) fn saved_configuration(

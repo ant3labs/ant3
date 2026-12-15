@@ -2,6 +2,7 @@
 use crate::{domain::*, store::Store};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +61,48 @@ fn inherited_key(
 }
 
 impl Store {
+    // Startup providers remain in memory until explicitly imported. A key rotation
+    // preserves references, but a different endpoint or model gets a new identity.
+    pub fn set_startup_models(&mut self, models: &ant3_models::Models) {
+        self.startup_models = std::sync::Arc::new(
+            [&models.responses, &models.compatible, &models.anthropic]
+                .into_iter()
+                .flatten()
+                .map(|provider| {
+                    let identity = json!([
+                        provider.startup_source(),
+                        provider.protocol,
+                        provider.base,
+                        provider.model
+                    ]);
+                    let hash = Sha256::digest(identity.to_string());
+                    let id = format!("startup-{}", uuid::Uuid::from_slice(&hash[..16]).unwrap());
+                    (id, provider.clone())
+                })
+                .collect(),
+        );
+    }
+
+    pub fn import_startup_model(&self, id: &str) -> PResult<()> {
+        let provider = self
+            .startup_models
+            .get(id)
+            .ok_or_else(|| fault(404, "model_service_missing"))?;
+        // Never accept a client-supplied destination for a startup credential.
+        self.save_service(
+            ModelServiceInput {
+                id: None,
+                protocol: provider.protocol.clone(),
+                name: json!(provider.protocol).as_str().unwrap().to_owned(),
+                base_url: provider.base.clone(),
+                models: vec![provider.model.clone()],
+                default_model: Some(provider.model.clone()),
+                api_key: Some(provider.key_for_storage().to_owned()),
+            },
+            Some(id),
+        )
+    }
+
     pub fn save_model_provider(
         &self,
         protocol: Protocol,
@@ -99,6 +142,10 @@ impl Store {
     }
 
     pub fn save_model_service(&self, input: ModelServiceInput) -> PResult<()> {
+        self.save_service(input, None)
+    }
+
+    fn save_service(&self, input: ModelServiceInput, startup_id: Option<&str>) -> PResult<()> {
         let protocol = json!(input.protocol);
         let name = input.name.trim();
         let base = input.base_url.trim().trim_end_matches('/');
@@ -141,8 +188,11 @@ impl Store {
             } else {
                 tx.execute(
                     "INSERT INTO model_services(id,protocol,name,base_url,models,api_key,default_model,is_default)
-                     VALUES(?,?,?,?,?,?,?, NOT EXISTS(SELECT 1 FROM model_services))",
-                    params![uuid::Uuid::new_v4().to_string(),protocol.as_str(),name,base,json!(models).to_string(),key,default_model],
+                     VALUES(?,?,?,?,?,?,?, ? AND NOT EXISTS(SELECT 1 FROM model_services WHERE is_default=1))
+                     ON CONFLICT(id) DO NOTHING",
+                    params![startup_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                            protocol.as_str(),name,base,json!(models).to_string(),key,default_model,
+                            startup_id.is_none() || self.startup_default_id() == startup_id],
                 )?;
             }
             load(tx)
@@ -228,6 +278,52 @@ impl Store {
                 Ok(json!({"id":id,"protocol":protocol,"name":name,"base_url":base_url,"models":models,"has_key":has_key,"is_default":is_default,"default_model":default_model}))
             }).collect()
         })
+    }
+
+    fn startup_default_id(&self) -> Option<&str> {
+        self.startup_models
+            .iter()
+            .min_by_key(|(_, p)| match p.protocol {
+                Protocol::OpenaiResponses => 0,
+                Protocol::OpenaiCompatible => 1,
+                _ => 2,
+            })
+            .map(|(id, _)| id.as_str())
+    }
+
+    // Keep the original managed-only list for clients that assume every row is editable.
+    pub fn effective_model_services(&self, managed: &[Value]) -> Vec<Value> {
+        let mut services = Vec::new();
+        for (id, provider) in self.startup_models.iter() {
+            if managed.iter().any(|service| service["id"] == *id) {
+                continue;
+            }
+            services.push(json!({
+                "id": id, "source": provider.startup_source(), "name": provider.protocol,
+                "protocol": provider.protocol, "base_url": provider.base, "models": [provider.model],
+                "default_model": provider.model, "has_key": !provider.key_for_storage().is_empty(),
+                "is_default": false
+            }));
+        }
+        for mut service in managed.iter().cloned() {
+            service["source"] = json!("managed");
+            services.push(service);
+        }
+        // Match load(): an explicit default wins, then the latest managed row per protocol.
+        let mut selected = services.iter().position(|s| s["is_default"] == true);
+        for protocol in ["openai-responses", "openai-compatible", "anthropic"] {
+            let index = selected
+                .filter(|&i| services[i]["protocol"] == protocol)
+                .or_else(|| services.iter().rposition(|s| s["protocol"] == protocol));
+            if let Some(i) = index {
+                services[i]["protocol_default"] = json!(true);
+                selected.get_or_insert(i);
+            }
+        }
+        if let Some(i) = selected {
+            services[i]["is_default"] = json!(true);
+        }
+        services
     }
 
     pub fn configured_models(&self, defaults: &ant3_models::Models) -> (u64, ant3_models::Models) {

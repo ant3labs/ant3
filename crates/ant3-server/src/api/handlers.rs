@@ -510,14 +510,26 @@ use ant3_platform::storage::sqlite::ModelServiceInput;
 
 pub(super) async fn model_services(State(app): State<App>) -> PResult<Json<Value>> {
     let models = app.store.configured_models(&app.models).1;
+    let managed = app.store.model_services()?;
     Ok(Json(json!({
-        "model_services": app.store.model_services()?,
+        "model_services": managed,
+        "effective_model_services": app.store.effective_model_services(&managed),
         "model_configured": models.default_provider().is_some(),
     })))
 }
 
-pub(super) async fn save_model_service(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Value>> {
-    app.store.save_model_service(input)?;
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum ServiceChange {
+    Save(ModelServiceInput),
+    Import { import_startup: String },
+}
+
+pub(super) async fn save_model_service(State(app): State<App>, Json(input): Json<ServiceChange>) -> PResult<Json<Value>> {
+    match input {
+        ServiceChange::Save(input) => app.store.save_model_service(input)?,
+        ServiceChange::Import { import_startup } => app.store.import_startup_model(&import_startup)?,
+    }
     model_services(State(app)).await
 }
 
@@ -549,12 +561,14 @@ pub(super) async fn settings_catalog(
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
+    let managed = app.store.model_services()?;
     Ok(Json(json!({
         "presets": app.store.preset_catalog(language)?,
         "tool_options": tool_options(),
         "skill_options": skill_options(),
         "models": app.store.configured_models(&app.models).1.describe(),
-        "model_services": app.store.model_services()?,
+        "model_services": managed,
+        "effective_model_services": app.store.effective_model_services(&managed),
         "plugins": app.store.list("plugins")?,
         "agent_executors": executors.ids().collect::<Vec<_>>(),
         "agents": executors.display(),

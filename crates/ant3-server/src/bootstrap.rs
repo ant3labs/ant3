@@ -291,6 +291,7 @@ pub async fn start_with_desktop_preferences(
     if let Some(root) = codex_config_dir {
         models.load_codex_responses(&root, &model)?;
     }
+    store.set_startup_models(&models);
     let (_, configured_models) = store.configured_models(&models);
     let protocol = if configured_models.responses.is_some() {
         Protocol::OpenaiResponses

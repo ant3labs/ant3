@@ -488,7 +488,7 @@ impl Store {
             if body.len()>crate::limits::PRESET_SNAPSHOT_BYTES {return Err(fault(400,"preset_snapshot_too_large"));}
             tx.execute("INSERT INTO presets(name,version,body,created_at) VALUES(?,?,?,?)",params![draft.name,draft.version,body,now()])?;
             if let Some(configuration) = draft.configuration {
-                config::save_configuration(tx, &draft.name, &draft.version, &body, configuration)?;
+                config::save_configuration(self, tx, &draft.name, &draft.version, &body, configuration)?;
             }
             event(tx,"preset.published",&draft.name,json!({"version":draft.version,"extends":snapshot.get("extends"),"bindings":references.len()}))?;
             Ok(snapshot)

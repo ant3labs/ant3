@@ -101,3 +101,135 @@ fn collaboration_preferences_merge_per_dimension_and_clear_to_automatic() {
     patch(json!({"quality":[]})).unwrap();
     assert!(guidance().is_empty());
 }
+
+#[tokio::test]
+async fn startup_models_are_selectable_and_import_without_sending_keys() {
+    use ant3_domain::{Protocol, presets::ModelChoice};
+    use ant3_models::{Models, Provider};
+    use ant3_server::api::{App, router};
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let mut store = Store::memory().unwrap();
+    let mut models = Models::default();
+    for (protocol, model) in [
+        (Protocol::OpenaiCompatible, "chat"),
+        (Protocol::OpenaiResponses, "terra"),
+    ] {
+        models
+            .set_provider(
+                Provider::new(
+                    protocol,
+                    model.into(),
+                    "https://example.org/v1".into(),
+                    "test-secret".into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    store.set_startup_models(&models);
+    store
+        .seed_builtin_presets(&Protocol::OpenaiResponses)
+        .unwrap();
+    let app = router(App {
+        store: store.clone(),
+        models: models.clone(),
+        token: "test".into(),
+        cancellations: Default::default(),
+    });
+    let request = async |method: &str, path: &str, body: Value| {
+        let req = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1/{path}"))
+            .header("host", "localhost")
+            .header("authorization", "Bearer test")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("test-secret"));
+        assert!(status.is_success(), "{status}: {bytes:?}");
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let catalog = request("GET", "settings/catalog", Value::Null).await;
+    assert_eq!(catalog["model_services"], json!([]));
+    let services = catalog["effective_model_services"].as_array().unwrap();
+    assert_eq!(services.len(), 2);
+    assert_eq!(
+        services.iter().find(|s| s["is_default"] == true).unwrap()["default_model"],
+        "terra"
+    );
+    let chat = services
+        .iter()
+        .find(|s| s["default_model"] == "chat")
+        .unwrap();
+    assert_eq!(chat["source"], "environment");
+    let id = chat["id"].as_str().unwrap();
+    let choice = ModelChoice {
+        service: id.into(),
+        model: "chat".into(),
+    };
+    request(
+        "PUT",
+        "presets/worker-ant/1.0.0/configuration",
+        json!({"model":choice}),
+    )
+    .await;
+    assert_eq!(store.preset_model(&choice).unwrap().model, "chat");
+    assert!(store.model_services().unwrap().is_empty());
+    assert!(
+        store
+            .preset_model(&ModelChoice {
+                service: id.into(),
+                model: "unlisted".into()
+            })
+            .is_err()
+    );
+    for _ in 0..2 {
+        let result = request(
+            "POST",
+            "settings/model-services",
+            json!({"import_startup":id}),
+        )
+        .await;
+        assert_eq!(result["model_services"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            result["effective_model_services"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(result["model_services"][0]["id"], id);
+        assert_eq!(
+            store
+                .configured_models(&models)
+                .1
+                .default_provider()
+                .unwrap()
+                .model,
+            "terra"
+        );
+    }
+    store.update_model_service(id, false).unwrap();
+    let pinned = request("GET", "settings/catalog", Value::Null).await;
+    let selected = pinned["effective_model_services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["is_default"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["source"], "managed");
+    assert_eq!(selected[0]["id"], id);
+    store.set_startup_models(&Models::default());
+    assert_eq!(
+        store.preset_model(&choice).unwrap().key_for_storage(),
+        "test-secret"
+    );
+    assert!(store.import_startup_model("unknown").is_err());
+}
