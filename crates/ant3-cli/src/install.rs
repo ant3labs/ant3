@@ -68,6 +68,9 @@ fn replace(path: &Path, mut source: impl Read, expected: Option<&str>) -> Client
         }
         out.flush()?;
         out.sync_all()?;
+        // The immediately invoked closure can otherwise retain the writable
+        // handle through and_then. Linux refuses exec with ETXTBSY in that case.
+        drop(out);
         Ok(())
     })()
     .and_then(|()| {
@@ -302,4 +305,22 @@ fn checksum_must_match_exact_platform() {
             .to_string(),
         "SHA256 mismatch"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_executable_can_run_before_replacing_the_old_version() {
+    let dir = std::env::temp_dir().join(format!("ant3-upgrade-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join(BIN);
+    fs::write(&path, b"previous").unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo 'ant3 0.1.1 {} sample';;\ndoctor) test \"$2\" = --harness;;\n*) exit 1;;\nesac\n",
+        env!("ANT3_TARGET")
+    );
+    assert!(replace(&path, script.as_bytes(), Some("0.1.2")).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"previous");
+    replace(&path, script.as_bytes(), Some("0.1.1")).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), script);
+    fs::remove_dir_all(dir).unwrap();
 }

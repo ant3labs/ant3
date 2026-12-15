@@ -112,6 +112,14 @@ def smoke(archive, target, exe, tmp):
     run("update", "--from", archive, "--sha256", digest(archive))
     verify()
     run("uninstall", "--bin-dir", dest)
+    # Windows cannot delete a mapped image until the process exits. Allow
+    # the cleanup helper to finish before removing the temporary directory.
+    if os.name == "nt":
+        deadline = time.monotonic() + 30
+        while any(dest.glob(".ant3-*.old")):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("pending executable cleanup")
+            time.sleep(0.25)
     if binary.exists() or not (data / "ant3.db").is_file() or (data / "token").read_bytes() != token:
         raise RuntimeError("uninstall or data retention failed")
     print("Verified installation, Harness, health, restart, stop, checksum rejection, update and uninstall")

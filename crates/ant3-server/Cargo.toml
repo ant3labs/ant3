@@ -6,6 +6,10 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 
+[features]
+default = ["desktop"]
+desktop = ["ant3-worker/desktop"]
+
 [dependencies]
 ant3-telemetry = { path = "../ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
@@ -14,7 +18,7 @@ ant3-link = { path = "../ant3-link" }
 ant3-platform = { path = "../ant3-platform" }
 ant3-domain = { path = "../ant3-domain" }
 ant3-models = { path = "../ant3-models" }
-ant3-worker = { path = "../ant3-worker" }
+ant3-worker = { path = "../ant3-worker", default-features = false }
 ant3 = { path = "../ant3-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

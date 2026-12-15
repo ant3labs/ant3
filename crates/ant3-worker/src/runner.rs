@@ -1270,7 +1270,7 @@ async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_autho
     let tools = profile["tools"].as_array().unwrap();
     for name in ["read", "write", "edit", "bash", "exec_command", "write_stdin",
         "grep", "find", "web_fetch", "web_search", "browser",
-        #[cfg(target_os = "macos")] "computer_use",
+        #[cfg(all(target_os = "macos", feature = "desktop"))] "computer_use",
         "platform.run.ask_user", "platform.board.delivery"] {
         assert!(tools.iter().any(|tool| tool == name), "{name}");
     }

@@ -2,7 +2,7 @@ use super::*;
 use ant3_computer_use::Image;
 mod browser;
 mod files;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "desktop"))]
 mod desktop;
 #[cfg(test)]
 mod tests;
@@ -14,7 +14,7 @@ pub fn file_runtime_available() -> bool {
 pub(super) fn tools(frames: Frames,store:&Store, root: std::path::PathBuf) -> Vec<Arc<dyn Tool>> {
     let mut tools = files::tools(frames.clone(), store,root.clone());
     tools.push(Arc::new(browser::Browser::new(frames.clone()).with_store(store.clone(),root)));
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "desktop"))]
     tools.push(Arc::new(desktop::Desktop::new(frames)));
     tools
 }

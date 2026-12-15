@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 [六平台验收](https://github.com/ant3labs/ant3/actions/runs/49490467241)通过 V8 链接。两个 Linux 和两个 Windows 包在执行待更新程序时分别报 ETXTBSY 和共享冲突。[安装器](../crates/ant3-cli/src/install.rs)显式关闭写句柄后，本机新增用例验证可以运行待更新程序，版本不匹配时旧程序保留。两个 macOS 主机编译桌面采集依赖时缺少 Metal SDK API。独立 CLI 关闭桌面控制，保留 App 的默认特性。同步 zip 9 时仍使用旧锁文件的本机构建报 E0599，按同一提交的依赖和源码重新验收。
+
 2026-12-15 有效拦截。`cargo check --workspace --all-targets --locked` 在升级 `zip` 9.0.5 后发现归档条目名称改为可失败的接口，Worker 文档读取代码编译失败。处理名称解码错误后，工作区编译、严格 Clippy 和两项文档测试通过，覆盖中文文件名、越界路径、Word 文本和 Excel 工作表读取。[失败检查](https://github.com/ant3labs/ant3/actions/runs/49490826999/job/152356800902) · [文档读取用例](../crates/ant3-worker/src/workspaces/documents.rs)
 
 2026-12-15 Server 发行验收。[原生构建](https://github.com/ant3labs/ant3/actions/runs/49485912509)预期链接 Obscura，Linux 和 Windows ARM64 报六个 simdutf 符号缺失。按启用的功能更正六份 [V8 摘要](../.github/scripts/v8.sha256) 后，本机并行构建又读到了被第二次解压截断的静态库。[预热脚本](../.github/scripts/release-v8.py)改为编译前校验、原子展开并写入上游 URL 标记，macOS ARM64 Release 重建通过。工作区检查另拦截了 sha2 0.11 不支持 LowerHex 的问题，改为逐字节编码后 check、Clippy、CLI 测试和[真实包验收](../.github/scripts/server-release.py)通过，包括拒绝错误摘要、升级和保留数据。

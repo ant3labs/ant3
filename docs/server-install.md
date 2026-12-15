@@ -1,6 +1,6 @@
 ## Ant³ Server
 
-Download one archive and `SHA256SUMS` from [GitHub Releases](https://github.com/ant3labs/ant3/releases/latest). Each archive contains one executable with the CLI, server, Harness, SQLite and V8. No Rust, source checkout or desktop app is needed.
+Download one archive and `SHA256SUMS` from [GitHub Releases](https://github.com/ant3labs/ant3/releases/latest). Each archive contains one executable with the CLI, server, Harness, SQLite and V8. No Rust, source checkout or desktop app is needed. Standalone builds omit native Mac desktop control. Browser tools remain available.
 
 | System | Intel / AMD 64-bit | ARM64 |
 | --- | --- | --- |

@@ -110,7 +110,7 @@ async fn restricted_inputs_and_cancellation() {
         assert!(!p.allows(name));
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "desktop"))]
 #[tokio::test]
 async fn desktop_catalog_and_missing_observation() {
     let desktop = desktop::Desktop::new(Frames::default());
