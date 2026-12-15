@@ -5,7 +5,7 @@ use crate::{
     session::{Compaction, Session},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const SUMMARY_PREFIX: &str =
@@ -148,6 +148,7 @@ pub(crate) fn stable_web_history(input: &mut ModelInput) {
 // audit and preserve all original links, explicit passages and document digests.
 pub(crate) fn lean_web_history(input: &mut ModelInput) {
     stable_web_history(input);
+    let mut seen = std::collections::HashSet::new();
     let mut searches = 0;
     for turn in &mut input.turns {
         let Turn::Tools(items) = turn else { continue };
@@ -159,10 +160,18 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
             // The query is already in the call. The search page itself is
             // not citable evidence, only its candidate URLs are useful here.
             for key in ["source", "digest", "content_type"] { fields.remove(key); }
+            let dedup = fields.remove("deduplicate_leads") == Some(json!(true));
             let limit = if searches < 6 { 240 } else { 144 };
             searches += 1;
             for row in fields.get_mut("results").unwrap().as_array_mut().unwrap() {
                 if let Some(obj) = row.as_object_mut() {
+                    // Drop only duplicate snippets in this projection. Retain the
+                    // citation, changed snippets and the first copy in this window.
+                    if dedup && let (Some(url),Some(text)) = (
+                        obj.get("url").and_then(Value::as_str),obj.get("snippet").and_then(Value::as_str)
+                    ) && !seen.insert((url.to_owned(),text.to_owned())) {
+                        obj.remove("snippet");
+                    }
                     if obj.get("url").is_some_and(|v|v.is_string()) { obj.remove("domain"); }
                     if obj.get("snippet").is_some_and(|v|v.is_null()) { obj.remove("snippet"); }
                     if let Some(text) = obj.get("snippet").and_then(|v|v.as_str()).filter(|t|t.len()>limit) {
@@ -172,6 +181,23 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
             }
         }
     }
+}
+
+#[test]
+fn repeated_leads_reuse_the_first_snippet_but_keep_new_evidence() {
+    use crate::{Call, Observation, ToolOutput};
+    let lead=|text:&str| Turn::Tools(vec![Observation {
+        call: Call { name:"web_search".into(), id:"q".into(),arguments:json!({}) },
+        output: ToolOutput {changed:false,content:json!({"deduplicate_leads":true,
+            "evidence":"search_leads_only","results":[{"url":"https://example.org","snippet":text}]})},
+    }]);
+    let mut input=ModelInput{text:String::new(),system:String::new(),tools:vec![],
+        turns:vec![lead("first passage"),lead("first passage"),lead("another passage")]};
+    lean_web_history(&mut input);
+    let result=json!(input.turns).to_string();
+    assert_eq!(result.matches("first passage").count(),1);
+    assert_eq!(result.matches("https://example.org").count(),3);
+    assert!(result.contains("another passage"));
 }
 
 #[test]

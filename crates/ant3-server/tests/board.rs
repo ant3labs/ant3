@@ -341,6 +341,10 @@ fn fixture() -> (Store, Value) {
 }
 
 fn fixture_with_store(s: Store) -> (Store, Value) {
+    research_fixture(s, "root")
+}
+
+fn research_fixture(s: Store, goal: &str) -> (Store, Value) {
     s.publish(Preset {
         name: "reader".into(),
         version: "1".into(),
@@ -351,7 +355,7 @@ fn fixture_with_store(s: Store) -> (Store, Value) {
         plugin: None,
     })
     .unwrap();
-    let t = s.publish_board_task(&input("root"), "root").unwrap();
+    let t = s.publish_board_task(&input(goal), "root").unwrap();
     (s, t)
 }
 fn id(v: &Value) -> &str {
@@ -2753,7 +2757,7 @@ fn wandering_peers_only_claim_fresh_visible_unowned_checks() {
 
 #[test]
 fn unplanned_research_can_attract_a_peer_without_creating_an_obligation() {
-    let (s, t) = fixture();
+    let (s, t) = research_fixture(Store::memory().unwrap(), "public accounts and origin history");
     let owner = provision(&s, &t);
     s.claim_board_task(id(&owner), id(&t)).unwrap();
     let search =
@@ -2797,13 +2801,22 @@ fn unplanned_research_can_attract_a_peer_without_creating_an_obligation() {
         })
         .unwrap();
     assert!(title.contains("public accounts"));
+    let child = s.transaction(|tx| Ok(tx.query_row(
+        "SELECT id FROM board_tasks WHERE run_id=?", [id(&peer)], |r|r.get::<_,String>(0)
+    )?)).unwrap();
+    s.claim_board_task(id(&peer), &child).unwrap();
+    finish(&s, &peer, "completed");
+    let update = s.peer_changes(id(&owner), 0).unwrap().unwrap();
+    assert_eq!(update["review_before_publish"], true);
+    assert_eq!(update["untrusted_pending_results"][0]["gap_key"], offers[0]["gap_key"]);
+    assert!(s.peer_changes(id(&owner),update["workshop_cursor"].as_i64().unwrap()).unwrap().is_none());
     s.self_select_sweep(true).unwrap();
     assert!(s.claim().unwrap().is_none());
 }
 #[test]
 fn a_recovered_source_or_delivery_withdraws_an_unclaimed_probe() {
     use ant3_platform::board::SwarmAction;
-    let (s, t) = fixture();
+    let (s, t) = research_fixture(Store::memory().unwrap(), "材料 历史 报价");
     let owner = provision(&s, &t);
     s.claim_board_task(id(&owner), id(&t)).unwrap();
     let record = |tool: &str, arguments: Value, content: Value| {
@@ -2860,4 +2873,41 @@ fn a_recovered_source_or_delivery_withdraws_an_unclaimed_probe() {
         assert!(s.swarm_action(id(&owner), &recruit, url).is_err());
     }
     assert!(s.board_pending().unwrap().is_empty());
+}
+
+#[test]
+fn independent_obstacles_are_ranked_against_the_current_goal() {
+    let (s, t) = research_fixture(Store::memory().unwrap(), "Orchid connector protocol integration");
+    let r = provision(&s,&t);
+    s.claim_board_task(id(&r),id(&t)).unwrap();
+    let search = |query:&str, weak:bool| {
+        s.record("execution.tool_completed",id(&r),json!({"data":{"call":{"name":"web_search",
+            "arguments":{"query":query}},"output":{"content":{"weak_match":weak}}}})).unwrap();
+    };
+    search("Orchid connector protocol",false);
+    search("Orchid unrelated storage configuration",true);
+    assert!(s.research_demand(id(&r)).unwrap().is_empty());
+    search("Orchid integration implementation",true);
+    search("Orchid unrelated storage configuration",true);
+    let hits=s.research_demand(id(&r)).unwrap();
+    assert_eq!(hits[0]["objective"],"Orchid integration implementation");
+}
+
+#[test]
+fn a_follow_up_after_interruption_recovers_public_evidence_only() {
+    let (s, t) = fixture();
+    let r = provision(&s, &t);
+    s.claim_board_task(id(&r), id(&t)).unwrap();
+    for (tool,text) in [("web_fetch","public evidence"),("bash","private command")] {
+        s.record("execution.tool_completed", id(&r), json!({"data":{
+            "call":{"name":tool},"output":{"content":{"source":"https://example.org/page",
+                "text":text,"digest":"sha256:test"}}}})).unwrap();
+    }
+    s.finish(id(&r), r["instance_id"].as_str().unwrap(), "interrupted",
+        json!({"error":{"code":"interrupted_outcome_unknown"}})).unwrap();
+    s.reconcile_board().unwrap();
+    let next = s.continue_board_task(id(&t), &input("continue"), "next", &[], None).unwrap();
+    let prompt = s.execution_prompt(&next).unwrap();
+    assert!(prompt.contains("public evidence"));
+    assert!(!prompt.contains("private command"));
 }

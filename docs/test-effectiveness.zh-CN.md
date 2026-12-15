@@ -2,6 +2,8 @@
 
 记录实际发生的测试和 CI 检查结果，用于决定保留、补充或调整哪些用例。范围包括单元测试、集成测试、回归测试和 CI 脚本。
 
+2026-12-15 漏检后补测。[验收](../crates/ant3-server/tests/audit.rs)先复现追问缺少原始要求，后验证按用户轮次重置预算、保留同轮上限及修订对照。旧用例直接提交通过时被修订证据检查拦截，补充目标和证据后通过。[工作坊](../crates/ant3-server/tests/board.rs)覆盖旁支受阻、增量复核和中断后只恢复公开来源。修正测试中多余的待认领任务和遗漏的认领步骤后通过。[续约](../crates/ant3-worker/src/scheduler.rs)阻塞单线程执行超过租期仍保有所有权。[知识入库](../crates/ant3-platform/src/colony_knowledge/harvest.rs)用两份历史验收记录离线回放，四条候选可召回，三条有原文依据。[上下文](../crates/ant3-core/src/context.rs)验证重复摘要只保留一份且新增内容不丢失。[网站登记](../crates/ant3-worker/src/actions/web/tests.rs)覆盖摘要前缀和正文淘汰。实际缓存收益和图形交付正确性仍需新任务验证。
+
 2026-12-15 漏检后补测。[历史分页测试](../crates/ant3-platform/src/collaboration/chat.rs)覆盖同一事件跨多个任务的分页边界，未覆盖首次打开的延迟。在本机约 4.9 万条事件的只读快照上，按全局和三个任务分别对照首页、较早页、增量及里程碑共 20 组查询，调整为先按序号分页后，结果和顺序一致。三个任务首页的 SQL 耗时从 197–221 毫秒降至 1.3–3.6 毫秒。运行 `cargo test -p ant3-platform --lib collaboration::chat` 和 `cargo test -p ant3-server --test board`，57 项通过，1 项按原配置忽略。
 
 2026-12-15 漏检后补测。[运行中插话测试](../crates/ant3-worker/src/runner.rs)用真实 Bash 和受控模型复现命令未结束时收不到补充信息的超时。修复后只有明确 STOP 才停止当前命令，KEEP 和未知输出保留命令，主会话各收到一次输入和一次工具回执。[续接回归](../crates/ant3-server/tests/board.rs)先复现取消后旧广播在新一轮重复投递，修复后只收到本轮新消息。运行 `cargo test -p ant3-server --test board`、`cargo test -p ant3-worker --features test-support --lib`、`cargo test -p ant3 --lib`，共 126 项通过，4 项按原配置忽略。

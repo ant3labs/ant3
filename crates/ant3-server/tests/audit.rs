@@ -504,11 +504,12 @@ fn revised_delivery_keeps_original_and_nested_evidence() {
     );
     assert!(prompt.contains("base.md") && prompt.contains("source.md"));
     assert_eq!(files[0]["url"], format!("ant3-artifact:{}", id(&files[0])));
-    s.submit_board_audit(
-        id(&reviewer),
-        &json!({"status":"passed","reason":"complete"}),
-    )
-    .unwrap();
+    assert_eq!(evidence["prior_artifacts_for_comparison_only"][0]["name"],"base.md");
+    assert_eq!(s.submit_board_audit(id(&reviewer), &json!({"status":"passed","reason":"complete"}))
+        .unwrap_err().1, "audit_revision_review_required");
+    s.submit_board_audit(id(&reviewer), &json!({"status":"passed","reason":"complete",
+        "objectives":[{"goal":"preserve base while adding appendix","status":"passed",
+        "evidence":"base.md preserved alongside all three new files"}]})).unwrap();
     finish(&s, &reviewer, "accepted");
     let next = s
         .continue_board_task(id(&root), &input("follow-up", None), "next", &[], None)
@@ -661,4 +662,29 @@ fn shared_memory_requires_settled_pass_and_original_receipt() {
     assert_eq!(recalled.len(), 2);
     assert!(recalled.iter().any(|v| v["state"]=="known" && v["source"]=="https://example.org/v1"));
     assert!(recalled.iter().any(|v| v["state"]=="open"));
+}
+
+#[test]
+fn continuation_preserves_the_goal_and_renews_only_the_turn_budget() {
+    let (s, root) = fixture(Some(policy()));
+    for turn in 0..2 {
+        for attempt in 0..2 {
+            let r = work(&s, &root);
+            s.claim_board_task(id(&r), id(&root)).unwrap();
+            finish(&s, &r, "partial");
+            let reviewer = dispatch_audit(&s);
+            let page = s.board_audit_evidence(id(&reviewer), 0, 12000).unwrap();
+            if turn == 1 {
+                let frozen:Value = serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+                assert_eq!(frozen["task"]["prior_requests"][0], "Inspect root");
+                assert_eq!(frozen["task"]["instructions"], "Inspect continue");
+            }
+            s.submit_board_audit(id(&reviewer), &json!({"status":"failed","reason":"missing result"})).unwrap();
+            finish(&s, &reviewer, "reviewed");
+            assert_eq!(s.board_task(id(&root)).unwrap()["state"], if attempt==0 {"pending"} else {"completed"});
+        }
+        if turn == 0 {
+            s.continue_board_task(id(&root), &input("continue",None), "next", &[], None).unwrap();
+        }
+    }
 }

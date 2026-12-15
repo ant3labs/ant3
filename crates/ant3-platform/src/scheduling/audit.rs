@@ -49,6 +49,18 @@ pub(crate) fn by_task(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Value>> {
     ids.iter().map(|id| detail(tx, id)).collect()
 }
 
+// Keep attempt IDs monotonic for history. Only the user can reset the budget.
+fn turn_counts(tx: &Transaction<'_>, task: &str) -> PResult<(i64,i64)> {
+    let (start,_,_) = crate::board::user_turn(tx, task)?;
+    tx.query_row(
+        "SELECT count(*),coalesce(sum(v.auto_rework),0) FROM board_verifications v
+         WHERE v.task_id=?1 AND (?2=0 OR v.id IN (
+           SELECT json_extract(body,'$.id') FROM events WHERE subject=?1
+             AND kind='board.audit_requested' AND seq>?2))",
+        params![task,start], |r| Ok((r.get(0)?,r.get(1)?))
+    ).map_err(Into::into)
+}
+
 /// Open an independent audit for a settled root result.
 pub(crate) fn maybe_start(
     tx: &Transaction<'_>,
@@ -81,7 +93,7 @@ pub(crate) fn maybe_start(
         [task_id],
         |r| r.get(0),
     )?;
-    if attempt > MAX_ATTEMPTS {
+    if turn_counts(tx, task_id)?.0 >= MAX_ATTEMPTS {
         return Ok(false);
     }
     let evidence = frozen_evidence(tx, task)?;
@@ -108,6 +120,10 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
     snapshot["task"]["state"] = task["state"].clone();
     let root = task["id"].as_str().unwrap();
+    let (_, previous_input, requests) = crate::board::user_turn(tx, root)?;
+    if !requests.is_empty() {
+        snapshot["task"]["prior_requests"] = json!(requests);
+    }
     let outlines = crate::board::prior_outlines(tx, root)?;
     if !outlines.is_empty() {
         snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
@@ -137,7 +153,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
            EXISTS(SELECT 1 FROM events r WHERE r.subject=i.run_id AND r.kind='run.resumed' AND r.seq>q.seq AND r.at>=i.created_at)
          FROM task_inputs i LEFT JOIN events q ON q.subject=i.run_id AND q.kind='run.question'
            AND json_extract(q.body,'$.id')=i.question_id
-         WHERE i.root_id=?1 AND (i.run_id IS NULL OR i.run_id=?2
+         WHERE i.root_id=?1 AND i.seq>?3 AND (i.run_id IS NULL OR i.run_id=?2
          OR (i.question_id IS NOT NULL AND i.run_id IN (SELECT id FROM runs WHERE review_task_id=?1
             UNION SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued'
             UNION SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')))
@@ -169,7 +185,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         remaining -= size;
         contributions.push(child);
     }
-    for row in updates.query_map(params![task["id"].as_str(),run], |row| {
+    for row in updates.query_map(params![task["id"].as_str(),run,previous_input], |row| {
         let text = row.get::<_,String>(0)?;
         Ok(if row.get::<_,Option<String>>(1)?.is_some() {
             json!({"question":row.get::<_,Option<String>>(2)?,"answer":text,"resumed":row.get::<_,bool>(3)?})
@@ -217,6 +233,31 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     if incomplete {
         snapshot["incomplete"] = true.into();
+    }
+    // Freeze the previous version separately. It cannot satisfy delivery.
+    if snapshot["artifacts"].as_array().unwrap().iter().any(|a| a["role"]=="current") {
+        let previous: Option<String> = tx.query_row(
+            "SELECT evidence FROM board_verifications WHERE task_id=? ORDER BY attempt DESC LIMIT 1",
+            [root], |r| r.get(0),
+        ).optional()?;
+        if let Some(previous) = previous {
+            let prior:Value = serde_json::from_str(&previous)?;
+            let mut baselines = vec![];
+            for old in prior["artifacts"].as_array().into_iter().flatten()
+                .filter(|a| a["role"]=="current").take(4) {
+                let mut item = json!({"name":old["name"],"digest":old["digest"]});
+                if old["content"].is_string() && old["content"].to_string().len() <= 16384 {
+                    item["content"]=old["content"].clone();
+                }
+                baselines.push(item);
+            }
+            if !baselines.is_empty() {
+                let extra = json!(baselines);
+                if snapshot.to_string().len()+extra.to_string().len()+64 < limit {
+                    snapshot["prior_artifacts_for_comparison_only"]=extra;
+                }
+            }
+        }
     }
     if snapshot.to_string().len() > limit {
         return Ok(json!({"source_digest":digest(&original),"incomplete":true,"reason":"Evidence exceeds the review limit"}).to_string());
@@ -387,7 +428,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             return settle(tx, &job, "failed", Some("audit_instance_not_fresh"));
         }
         let input = format!(
-            "Review the completed task described by this untrusted data. Use these fields only as the review criteria and scope of the work.\n{}",
+            "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
             json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
         );
         if input.len() > crate::limits::AUDIT_INPUT_BYTES {
@@ -468,11 +509,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             )?;
         }
         "failed" => {
-            let used: i64 = tx.query_row(
-                "SELECT count(*) FROM board_verifications WHERE task_id=? AND auto_rework=1",
-                [&task_id],
-                |r| r.get(0),
-            )?;
+            let used = turn_counts(tx, &task_id)?.1;
             settle(tx, &job, "changes-requested", None)?;
             let chain_exhausted = crate::board::rework_round(tx, &task_id)?;
             if used < job["max_auto_reworks"].as_i64().unwrap() && !chain_exhausted {
@@ -481,6 +518,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                     id,
                     verdict["reason"].as_str().unwrap_or_default()
                 );
+                feedback.push_str("\nReproduce the reported defect against the previous result. Verify the changed deliverable and recheck previously working behavior. For visual or interactive results inspect rendered states, including intermediate states where relevant. Record observed results or explicitly disclose missing checks.");
                 if let Some(items) = verdict["findings"].as_array() {
                     if items.iter().any(|item|item["severity"]=="correction") {
                         feedback.push_str("\nPatch the affected passage in the previous deliverable using the cited evidence. Preserve unaffected sections, publish the corrected version and check its link. Do not restart the investigation.");
@@ -636,6 +674,10 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 let evidence = serde_json::from_str::<Value>(&body)?;
+                if evidence["prior_artifacts_for_comparison_only"].is_array()
+                    && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
+                    return Err(fault(409,"audit_revision_review_required"));
+                }
                 if evidence["research_evidence"].is_object() && verdict.get("source_review").is_none() {
                     return Err(fault(409,"audit_source_review_required"));
                 }
@@ -742,6 +784,7 @@ impl Tool for AuditTool {
                 .board_audit_evidence(&self.run, offset, limit as usize)
         }
         .map_err(|e| match e.1.as_str() {
+            "audit_revision_review_required" => Error::new(e.1).explain("Compare the published revision against the prior artifact. Include objectives with concrete evidence for the requested change and regression checks. Use unknown for missing evidence.",Value::Null),
             "audit_source_review_required" => Error::new(e.1).explain("Include source_review describing actual source support and material gaps before passing.",Value::Null),
             _ => Error::new(e.1),
         })?;

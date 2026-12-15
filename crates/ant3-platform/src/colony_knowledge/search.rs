@@ -118,6 +118,7 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
     )?;
     let mut hits = Vec::new();
     let q = query.to_lowercase();
+    let joined = q.split_whitespace().collect::<String>();
     for row in stmt.query_map([expr], |r| r.get::<_, String>(0))? {
         let item = decode(&row?)?;
         let labels = std::iter::once(&item.topic).chain(item.aliases.iter());
@@ -126,7 +127,7 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
         for label in labels {
             let lower = label.to_lowercase();
             exact |= if lower.chars().any(cjk) {
-                q.contains(&lower)
+                joined.contains(&lower.split_whitespace().collect::<String>())
             } else {
                 q.match_indices(&lower).any(|(at, _)| {
                     let boundary = |c: char| !c.is_alphanumeric() || cjk(c);

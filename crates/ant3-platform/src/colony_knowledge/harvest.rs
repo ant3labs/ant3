@@ -53,7 +53,7 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         } else {
             return None;
         };
-        if (!browser && !c["digest"].is_string())
+        if c["needs_render"] == true || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))
             || c["found"] == false
             || !c["text"]
@@ -90,6 +90,22 @@ fn identity(topic: &str, aspect: &str) -> String {
     .collect()
 }
 
+// Accept typographic variants only when the entire label occurs contiguously.
+// Separate Latin/CJK names can also appear as a parenthesized pair in reverse.
+fn observed_label(label: &str, text: &str) -> bool {
+    let label = label.to_lowercase();
+    if text.contains(&label) { return true; }
+    if !label.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {return false;}
+    let compact = |s:&str| s.chars().filter(|c| !c.is_whitespace()
+        && !matches!(c,'(' | ')' | '（' | '）' | '*')).collect::<String>();
+    let haystack = compact(text);
+    if haystack.contains(&compact(&label)) {return true;}
+    let parts = label.split_whitespace().collect::<Vec<_>>();
+    matches!(parts.as_slice(), [a,b] if a.is_ascii()!=b.is_ascii()
+        && a.chars().count()>=2 && b.chars().count()>=2
+        && haystack.contains(&format!("{b}{a}")))
+}
+
 fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) -> PResult<()> {
     let run = snapshot["source_run_id"].as_str().unwrap_or_default();
     let topic = c.topic.trim();
@@ -114,10 +130,22 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
         .unwrap_or_default()
         .to_lowercase();
     let observed = |label: &str| {
-        task.contains(&label.to_lowercase()) || answer.contains(&label.to_lowercase())
+        observed_label(label, &task) || observed_label(label, &answer)
     };
     if !observed(topic) {
         return Ok(());
+    }
+    // Index the independently observed local spelling of a bilingual pair.
+    let parts = topic.split_whitespace().collect::<Vec<_>>();
+    if let [a,b] = parts.as_slice()
+        && a.is_ascii()!=b.is_ascii() && observed(a) && observed(b)
+        && (answer.contains(&format!("{a}（{b}）").to_lowercase())
+          || answer.contains(&format!("{b}（{a}）").to_lowercase())
+          || answer.contains(&format!("{a} ({b})").to_lowercase())
+          || answer.contains(&format!("{b} ({a})").to_lowercase())) {
+        for name in [a,b] {
+            if !c.aliases.iter().any(|s| s==*name) {c.aliases.push(name.to_string());}
+        }
     }
     c.aliases
         .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
@@ -288,6 +316,13 @@ mod tests {
             )
         })
         .unwrap();
+    }
+    #[test]
+    fn subject_variants_require_contiguous_evidence() {
+        assert!(observed_label("Orchid 兰花", "厂商兰花（orchid）"));
+        assert!(observed_label("北风AI平台", "北风 ai 平台"));
+        assert!(!observed_label("Orchid 兰花", "兰花与其他厂商 orchid"));
+        assert!(!observed_label("BlueSky", "blue sky"));
     }
     #[test]
     fn multilingual_recall_and_precision() {

@@ -181,6 +181,8 @@ impl Research {
                 new += 1;
             }
         }
+        // Opt in new receipts only. Historical sessions replay their original projection.
+        page["deduplicate_leads"] = json!(true);
         page["new_urls"] = json!(new);
         if new == 0 || page["weak_match"] == true {
             self.stale += 1;
@@ -206,10 +208,25 @@ impl Action {
         }) {
             return Err(Error::new("invalid_source_kind"));
         }
-        let digest = normalize_digest(args["digest"].as_str().unwrap_or_default());
+        let mut digest = normalize_digest(args["digest"].as_str().unwrap_or_default());
         let cache = self.sources.lock().await;
-        let source = cache.iter().find(|s| digest == s.digest && s.eligible);
         let mut useful = self.useful.lock().await;
+        // Handles are local to this run. Never relax expected_digest for reads.
+        let prefix = digest.strip_prefix("sha256:").unwrap_or(&digest);
+        if (16..64).contains(&prefix.len()) && prefix.bytes().all(|c|c.is_ascii_hexdigit()) {
+            let full = format!("sha256:{}", prefix.to_ascii_lowercase());
+            let mut matches = useful.observed.keys().filter(|key| key.starts_with(&full));
+            if let Some(key) = matches.next() {
+                if matches.next().is_some() { return Err(Error::new("ambiguous_source_digest")); }
+                digest = key.clone();
+            }
+        }
+        let source = cache.iter().find(|s| digest == s.digest && s.eligible);
+        if source.is_none() && !useful.observed.contains_key(&digest)
+            && cache.iter().any(|s| s.digest==digest && !s.eligible) {
+            return Err(Error::new("source_not_readable").explain(
+                "This receipt is a lead or has no readable passage. Obtain readable source text before recording it.", Value::Null));
+        }
         let host = useful
             .observed
             .get(&digest)
@@ -602,6 +619,7 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
         page["needs_render"] =
             json!(text.trim().is_empty() || (text.len() < 240 && s.text.contains("<script")));
         if page["needs_render"] == true {
+            page["source_recordable"] = json!(false);
             page["next_action"] =
                 json!("Use browser open for JavaScript and verify the rendered page.")
         }

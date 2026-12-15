@@ -334,3 +334,26 @@ impl Store {
             .unwrap_or_default())
     }
 }
+
+// Keep the first goal and the latest refinements from this thread only.
+// Unlike a workshop cycle, a verifier's rework never starts a new user turn.
+pub(crate) fn user_turn(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, Vec<String>)> {
+    let mut stmt = tx.prepare(
+        "SELECT seq, coalesce(json_extract(body,'$.previous_input_seq'),0),
+                substr(json_extract(body,'$.previous_request'),1,1024)
+         FROM events WHERE subject=? AND kind='task.input_received'
+         AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC"
+    )?;
+    let mut rows = stmt.query([root])?;
+    let mut boundary = (0,0);
+    let mut requests = Vec::new();
+    while let Some(row) = rows.next()? {
+        if requests.is_empty() {
+            boundary = (row.get(0)?, row.get(1)?);
+        }
+        if requests.len() == 4 { requests.pop(); }
+        requests.push(row.get::<_,Option<String>>(2)?.unwrap_or_default());
+    }
+    requests.reverse();
+    Ok((boundary.0,boundary.1,requests))
+}

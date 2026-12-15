@@ -259,10 +259,31 @@ fn probe(
             reads.entry(url).or_insert((seq, blocked));
         }
     }
+    // Compare against the user's objective before considering friction. Use
+    // the last request for an elliptical follow-up with no lexical anchors.
+    let goal:String = tx.query_row("SELECT instructions FROM board_tasks WHERE id=?", [root], |r| r.get(0))?;
+    let mut anchors = terms(&goal);
+    let overlaps = |words: &BTreeSet<String>| topics.values().any(|t| !t.words.is_disjoint(words));
+    if !overlaps(&anchors) {
+        for prior in user_turn(tx, root)?.2.iter().rev() {
+            anchors = terms(prior);
+            if overlaps(&anchors) { break; }
+        }
+    }
+    let relevance = |topic: &Topic| {
+        let shared = topic.words.intersection(&anchors).count();
+        // Normalize for verbose searches. Independent terms that occur only
+        // in one direction matter more than a shared subject or site name.
+        let distinctive = topic.words.intersection(&anchors)
+            .filter(|w| topics.values().any(|other| !other.words.contains(*w))).count();
+        (shared + distinctive) * 100 / topic.words.len().max(1)
+    };
+    let best = topics.values().map(relevance).max().unwrap_or_default();
     let candidate = topics
         .iter()
         .filter_map(|(query, topic)| {
-            if topic.words.is_empty()
+            let affinity = relevance(topic);
+            if affinity == 0 || affinity * 2 < best || topic.words.is_empty()
                 || !topics.values().any(|other| {
                     let shared = topic.words.intersection(&other.words).count();
                     // Distinct directions need novel terms on both sides. A longer
@@ -282,10 +303,10 @@ fn probe(
                 receipt = receipt.max(*seq);
                 obstacles += 1;
             }
-            (obstacles > 0).then_some((obstacles, receipt, query))
+            (obstacles > 0).then_some((affinity, obstacles, receipt, query))
         })
         .max();
-    let Some((obstacles, receipt, query)) = candidate else {
+    let Some((affinity, obstacles, receipt, query)) = candidate else {
         tx.execute("DELETE FROM board_probes WHERE root_id=?", [root])?;
         return Ok(vec![]);
     };
@@ -317,7 +338,7 @@ fn probe(
         "research.probe",
         run,
         json!({"trail":id,"receipt":receipt,
-        "blocked":obstacles,"strength":current,"stimulus":stimulus}),
+        "goal_affinity":affinity,"blocked":obstacles,"strength":current,"stimulus":stimulus}),
     )?;
     if current < settings.traces.perception_threshold {
         return Ok(vec![]);

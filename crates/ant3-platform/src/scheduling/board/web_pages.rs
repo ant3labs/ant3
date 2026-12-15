@@ -104,7 +104,21 @@ pub(super) fn recovery(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>>
         )
         .optional()?
         .flatten();
-    let Some(run) = run else { return Ok(None) };
+    // A user continuation after a lost lease can reuse public receipts. Do
+    // not replay tools, or carry sources across ordinary completed turns.
+    let run = match run {
+        Some(run) => run,
+        None => {
+            let previous:Option<String> = tx.query_row(
+                "SELECT json_extract(body,'$.previous_run_id') FROM events
+                 WHERE subject=? AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation'
+                 ORDER BY seq DESC LIMIT 1", [id], |r|r.get(0)).optional()?.flatten();
+            let Some(previous) = previous else {return Ok(None)};
+            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND state='interrupted')",
+                [&previous],|r|r.get::<_,bool>(0))? { return Ok(None); }
+            previous
+        }
+    };
     let progress:Option<String>=tx.query_row("SELECT substr(json_extract(body,'$.message'),1,500) FROM events
         WHERE subject=? AND kind='board.progress_updated' AND json_extract(body,'$.run_id')=?
         AND json_extract(body,'$.generation_seconds') IS NULL AND json_extract(body,'$.tool_calls') IS NULL
@@ -116,6 +130,7 @@ pub(super) fn recovery(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>>
         AND json_extract(body,'$.data.call.name')='web_fetch'
         AND json_extract(body,'$.data.output.content.source') LIKE 'https://%'
         AND json_extract(body,'$.data.output.content.text')!=''
+        AND coalesce(json_extract(body,'$.data.output.content.needs_render'),0)=0
         AND json_type(body,'$.data.output.content.digest')='text'
         ORDER BY seq DESC LIMIT 48")?;
     let mut seen = std::collections::HashSet::new();

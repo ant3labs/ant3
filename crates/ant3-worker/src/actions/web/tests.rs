@@ -290,7 +290,8 @@ async fn readable_origins_and_feedback_are_bounded_to_real_observations() {
             .await
             .is_err()
     );
-    let feedback = json!({"digest":bare,"kind":"technical",
+    assert!(tool.record_source(&json!({"digest":&bare[..8]})).await.is_err());
+    let feedback = json!({"digest":&bare[..43],"kind":"technical",
         "topics":["source","secret","https://docs.example.org","source"]});
     tool.record_source(&feedback).await.unwrap();
     tool.record_source(&feedback).await.unwrap();

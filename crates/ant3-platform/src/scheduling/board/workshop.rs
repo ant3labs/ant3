@@ -439,6 +439,20 @@ impl Store {
         }
         changes.reverse();
         let mut delta = json!({"workshop_cursor":cursor,"untrusted_peer_changes":changes,"read_board_for_more":truncated});
+        if changes.iter().any(|e| e["change"]=="result") {
+            let ledger = coverage::view(tx, &root, start)?;
+            let mut pending = Vec::new();
+            for item in gaps(tx, &root, start)? {
+                if item["state"]=="completed" && ledger["unresolved"].as_array().unwrap().contains(&item["key"]) {
+                    pending.push(json!({"gap_key":item["key"],"task_id":item["task_id"],"title":item["title"]}));
+                }
+            }
+            if !pending.is_empty() {
+                delta["untrusted_pending_results"] = json!(pending.iter().take(6).collect::<Vec<_>>());
+                delta["review_before_publish"] = true.into();
+                delta["next_action"] = json!("Review these contributions now. Read missing detail with platform.board.result. Reuse supported findings, check only conflicts and gaps, then use platform.board.swarm assess with the exact keys and supporting evidence or limits before delivery.");
+            }
+        }
         // Events can arrive out of order relative to tool batches. Offer only
         // currently open, unclaimed checks, never a stale historical invitation.
         if changes.iter().any(|e| matches!(e["change"].as_str(), Some("offered"|"released"|"note"|"conflict"|"reopened"))) {

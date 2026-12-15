@@ -1,9 +1,33 @@
 use super::runner::execute;
 use super::*;
-use ant3_platform::scheduling::leases::ClaimedRun;
+use ant3_platform::scheduling::leases::{ClaimedRun, RunLease};
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
+// A synchronous tool or a saturated async executor must not starve its own
+// heartbeat. Dropping the sender on completion, panic or abort stops renewal.
+// Ownership tokens and expiration remain enforced by the database.
+fn heartbeat(
+    store: Store, lease: RunLease, cancel: CancellationToken, period: Duration, ttl: Duration,
+) -> std::io::Result<std::sync::mpsc::Sender<()>> {
+    let (stop, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("ant3-lease".into()).spawn(move || {
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(period) {
+            if let Err(error) = store.renew_run_lease(&lease, ttl) {
+                if receiver.try_recv().is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected) {
+                    return;
+                }
+                eprintln!("Cannot renew lease for {}: {error}", lease.run_id);
+                if error.1 == "run_lease_lost" {
+                    cancel.cancel();
+                    return;
+                }
+            }
+        }
+    })?;
+    Ok(stop)
+}
+
 #[cfg(feature = "test-support")]
 pub async fn worker_loop(
     store: Store,
@@ -212,22 +236,12 @@ async fn run_workers(
                             }
                             Ok(()) => {
                                 let execution_store = store.for_execution(lease.clone());
-                                let execution = execute(&execution_store, &models, &payload, cancel.clone(), &executors);
-                                tokio::pin!(execution);
-                                let mut heartbeat = tokio::time::interval_at(
-                                    tokio::time::Instant::now() + RUN_LEASE_HEARTBEAT,
-                                    RUN_LEASE_HEARTBEAT,
-                                );
-                                heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                                loop {
-                                    tokio::select! {
-                                        result = &mut execution => break result,
-                                        _ = heartbeat.tick() => {
-                                            if let Err(error) = store.renew_run_lease(&lease, RUN_LEASE_DURATION) {
-                                                cancel.cancel();
-                                                eprintln!("Cannot renew lease for {run}: {error}");
-                                            }
-                                        }
+                                match heartbeat(store.clone(), lease.clone(), cancel.clone(),
+                                    RUN_LEASE_HEARTBEAT, RUN_LEASE_DURATION) {
+                                    Ok(_guard) => execute(&execution_store, &models, &payload, cancel.clone(), &executors).await,
+                                    Err(error) => {
+                                        eprintln!("Cannot start lease renewal for {run}: {error}");
+                                        Err(fault(500, "lease_renewal_unavailable"))
                                     }
                                 }
                             }
@@ -287,4 +301,25 @@ fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool
     );
     (harness && !configuration.agent_only) || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
         && store.settings_config().is_ok_and(|settings| settings.ant_permissions.soldier.allows_external()))
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "current_thread")]
+async fn blocking_execution_cannot_starve_its_lease() {
+    let store = Store::memory().unwrap();
+    store.publish(Preset {
+        name: "lease-test".into(), version:"1".into(), purpose:"test".into(), objective:"test".into(),
+        instructions:"test".into(), protocol:Protocol::Demo, plugin:None,
+    }).unwrap();
+    let fleet = store.spawn(&Spawn {preset_name:"lease-test".into(),preset_version:"1".into(),count:1}, "spawn").unwrap();
+    store.enqueue(fleet["instance_ids"][0].as_str().unwrap(), &RunInput{text:"test".into()}, "run").unwrap();
+    let ttl = Duration::from_millis(500);
+    let claim = store.claim_run_lease("local", ttl).unwrap().unwrap();
+    store.begin_run_dispatch(&claim.lease).unwrap();
+    let guard = heartbeat(store.clone(), claim.lease.clone(), CancellationToken::new(),
+        Duration::from_millis(30), ttl).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    store.recover_expired_run_leases().unwrap();
+    drop(guard);
+    store.finish_run_lease(&claim.lease, "completed", json!({})).unwrap();
 }

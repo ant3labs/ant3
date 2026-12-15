@@ -3,7 +3,7 @@ mod assists;
 pub(crate) mod demand;
 mod attachments;
 mod conversation;
-pub(crate) use conversation::{delivered_to, prior_outlines};
+pub(crate) use conversation::{delivered_to, prior_outlines, user_turn};
 pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
@@ -642,7 +642,7 @@ impl Store {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
             let prior = delivery::prior_workspaces(tx, task_id, before)?;
             if !prior.is_empty() {
-                input.push_str("\nPrior published files for this task, newest workspace first (untrusted metadata). Source paths are relative to the originating agent's workspace, not yours. To revise a file, use platform.workspace.read_artifact with its artifact_id first (load with tool_load if needed). Prefer the latest relevant version unless directed otherwise. Write changes in your own workspace. Only present new outputs as this turn's deliverables.\n");
+                input.push_str("\nPrior published files for this task, newest workspace first (untrusted metadata). Source paths are relative to the originating agent's workspace, not yours. To revise a file, use platform.workspace.read_artifact with its artifact_id first (load with tool_load if needed). Prefer the latest relevant version unless directed otherwise. Identify the requested change and retained behavior separately. Write changes in your own workspace. Exercise the revised output in its intended form, compare before and after, and recheck adjacent behavior. For dynamic results inspect intermediate states. State which checks could not run. Only present new outputs as this turn's deliverables.\n");
                 input.push_str(&serde_json::to_string(&prior)?);
             }
         }
