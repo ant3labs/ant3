@@ -50,35 +50,9 @@ cargo run --locked -p ant3-cli -- up
 
 ## 架构
 
-```mermaid
----
-config:
-  flowchart:
-    rankSpacing: 26
-    padding: 10
-    wrappingWidth: 320
----
-flowchart TB
-    accTitle: Ant³ 架构
-    accDescr: 访问层接入控制面。对等 Agent 通过共享环境交换任务、成果和痕迹。SQLite 保存协作记录、会话和执行回执。
-
-    Access("<b>访问层</b><br/>macOS 和 iOS App（开发中）<br/>CLI · HTTP API · MCP"):::entry
-    Control("<b>控制面</b><br/>Preset 选型 · Agent 池<br/>容量 · 权限 · 能量预算"):::control
-    Agents("<b>对等 Agent</b><br/>认领 · 拆分 · 整合 · 验证<br/>Ant 运行时或 ACP 执行器"):::execution
-    Shared("<b>共享环境</b><br/>任务板 · 信息素痕迹场<br/>根任务黑板 · 能量账本"):::shared
-    Store[("<b>SQLite</b><br/>任务 · 痕迹 · 会话 · 回执")]:::storage
-
-    Access -->|发布 · 验收| Control
-    Control -->|按约束供应实例| Agents
-    Agents <-->|任务 · 成果 · 痕迹| Shared
-    Shared -->|持久化状态| Store
-
-    classDef entry fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
-    classDef control fill:#EDF1F9,stroke:#A1AFCB,color:#25334B,stroke-width:1px
-    classDef shared fill:#FFF0E7,stroke:#DA7952,color:#552B1B,stroke-width:2px
-    classDef execution fill:#EAF4EF,stroke:#8BAFA0,color:#234337,stroke-width:1px
-    classDef storage fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
-```
+<p align="center">
+  <img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 架构。访问层接入控制面，由控制面供应对等 Agent。对等 Agent 通过共享环境交换任务、成果和痕迹，SQLite 保存协作记录。" width="400">
+</p>
 
 每个 Agent 拥有独立的会话、权限和工作区。对等 Agent 使用同一协议，可随任务进展承担不同角色。[架构设计](docs/managed-agents.zh-CN.md)
 

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="506" viewBox="0 0 400 506" xml:lang="en" role="img" aria-labelledby="title description">
+  <title id="title">Ant³ architecture</title>
+  <desc id="description">The access layer connects to the control plane. Peer agents exchange tasks, results, and traces through a shared environment. SQLite stores collaboration records, sessions, and execution receipts.</desc>
+
+  <g fill="none" stroke="#838b96">
+    <path d="M200 78v8 M200 103v10"/>
+    <path d="M200 183v8 M200 208v10"/>
+    <path d="M200 288v8 M200 313v10"/>
+    <path d="M200 393v8 M200 418v10"/>
+  </g>
+  <g fill="#838b96">
+    <path d="M196 106h8l-4 7z M196 211h8l-4 7z M196 316h8l-4 7z M196 421h8l-4 7z"/>
+    <path d="M196 295h8l-4-7z"/>
+  </g>
+
+  <g text-anchor="middle" font-family="system-ui, sans-serif" font-size="14">
+    <g font-size="12" fill="#414852">
+      <rect x="112" y="86" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="98">Publish · Review</text>
+      <rect x="112" y="191" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="203">Provision within limits</text>
+      <rect x="112" y="296" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="308">Tasks · Results · Traces</text>
+      <rect x="112" y="401" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="413">Persist state</text>
+    </g>
+
+    <g fill="#22251f">
+      <rect x="30" y="8" width="340" height="70" rx="7" fill="#f4f3ef" stroke="#a6aa9a"/>
+      <text x="200" y="29" font-weight="700">Access</text>
+      <text x="200" y="49">macOS and iOS apps (in development)</text>
+      <text x="200" y="67">CLI · HTTP API · MCP</text>
+    </g>
+
+    <g fill="#25334b">
+      <rect x="30" y="113" width="340" height="70" rx="7" fill="#edf1f9" stroke="#92a4c9"/>
+      <text x="200" y="134" font-weight="700">Control plane</text>
+      <text x="200" y="154">Preset selection · Agent pool</text>
+      <text x="200" y="172">Capacity · Permissions · Energy budgets</text>
+    </g>
+
+    <g fill="#234337">
+      <rect x="30" y="218" width="340" height="70" rx="7" fill="#eaf4ef" stroke="#7ea596"/>
+      <text x="200" y="239" font-weight="700">Peer agents</text>
+      <text x="200" y="259">Claim · Split · Integrate · Verify</text>
+      <text x="200" y="277">Ant runtime or ACP executor</text>
+    </g>
+
+    <g fill="#552b1b">
+      <rect x="30" y="323" width="340" height="70" rx="7" fill="#fff0e7" stroke="#c66743" stroke-width="2"/>
+      <text x="200" y="344" font-weight="700">Shared environment</text>
+      <text x="200" y="364">Task board · Trace field</text>
+      <text x="200" y="382">Root blackboard · Energy ledger</text>
+    </g>
+
+    <g fill="#22251f">
+      <path d="M30 438v50c0 6 30 10 170 10s170-4 170-10v-50z" fill="#f4f3ef" stroke="#a6aa9a"/>
+      <ellipse cx="200" cy="438" rx="170" ry="10" fill="#faf9f6" stroke="#a6aa9a"/>
+      <text x="200" y="469" font-weight="700">SQLite</text>
+      <text x="200" y="487">Tasks · Traces · Sessions · Receipts</text>
+    </g>
+  </g>
+</svg>

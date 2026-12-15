@@ -5,7 +5,7 @@ pub(super) use transport::approve;
 
 use crate::Mutex;
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
-use ant3_platform::{presets::AgentChoice, store::Store};
+use ant3_platform::{domain::permissions::ApprovalMode, presets::AgentChoice, store::Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +22,12 @@ use crate::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
+
+pub(super) struct SelectedRequest {
+    pub choice: AgentChoice,
+    pub mode: Option<ApprovalMode>,
+    pub prompt: String,
+}
 
 #[derive(Clone)]
 pub struct AcpSource(Arc<dyn Fn() -> AcpExecutors + Send + Sync>);
@@ -164,7 +170,7 @@ impl AcpExecutors {
         store: Store,
         workspace: PathBuf,
         choice: Option<AgentChoice>,
-        mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
+        mode: Option<ApprovalMode>,
     ) -> Option<Arc<dyn Tool>> {
         self.executor_tool(store, workspace, choice)
             .map(|mut tool| {
@@ -204,12 +210,11 @@ impl AcpExecutors {
         &self,
         store: Store,
         workspace: PathBuf,
-        choice: AgentChoice,
         run: &str,
-        mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
-        prompt: String,
+        request: SelectedRequest,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
+        let SelectedRequest { choice, mode, prompt } = request;
         let executor = choice.executor.clone();
         let mut tool = self
             .executor_tool(store, workspace, Some(choice))
@@ -240,7 +245,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 struct AcpTool {
-    mode: Option<ant3_platform::domain::permissions::ApprovalMode>,
+    mode: Option<ApprovalMode>,
     executors: AcpExecutors,
     store: Store,
     workspace: PathBuf,

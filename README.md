@@ -50,35 +50,9 @@ Run `cargo run --locked --example quickstart` to try the standalone `ant3` runti
 
 ## Architecture
 
-```mermaid
----
-config:
-  flowchart:
-    rankSpacing: 26
-    padding: 10
-    wrappingWidth: 320
----
-flowchart TB
-    accTitle: Ant³ architecture
-    accDescr: The access layer connects to the control plane. Peer agents exchange tasks, results, and traces through a shared environment. SQLite stores collaboration records, sessions, and execution receipts.
-
-    Access("<b>Access</b><br/>macOS and iOS apps (in development)<br/>CLI · HTTP API · MCP"):::entry
-    Control("<b>Control plane</b><br/>Preset selection · Agent pool<br/>Capacity · Permissions · Energy budgets"):::control
-    Agents("<b>Peer agents</b><br/>Claim · Split · Integrate · Verify<br/>Ant runtime or ACP executor"):::execution
-    Shared("<b>Shared environment</b><br/>Task board · Trace field<br/>Root blackboard · Energy ledger"):::shared
-    Store[("<b>SQLite</b><br/>Tasks · Traces · Sessions · Receipts")]:::storage
-
-    Access -->|Publish · Review| Control
-    Control -->|Provision within limits| Agents
-    Agents <-->|Tasks · Results · Traces| Shared
-    Shared -->|Persist state| Store
-
-    classDef entry fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
-    classDef control fill:#EDF1F9,stroke:#A1AFCB,color:#25334B,stroke-width:1px
-    classDef shared fill:#FFF0E7,stroke:#DA7952,color:#552B1B,stroke-width:2px
-    classDef execution fill:#EAF4EF,stroke:#8BAFA0,color:#234337,stroke-width:1px
-    classDef storage fill:#F4F3EF,stroke:#B5B8AC,color:#22251F,stroke-width:1px
-```
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="Ant³ architecture. The access layer connects to the control plane, which provisions peer agents. Peers exchange tasks, results, and traces through a shared environment backed by SQLite." width="400">
+</p>
 
 Each agent has its own session, permissions, and workspace. Peers use a shared protocol and can take on different roles as work progresses. [Architecture design](docs/managed-agents.zh-CN.md)
 
