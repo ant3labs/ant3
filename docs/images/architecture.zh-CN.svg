@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="506" viewBox="0 0 400 506" xml:lang="zh-CN" role="img" aria-labelledby="title description">
+  <title id="title">Ant³ 架构</title>
+  <desc id="description">访问层接入控制面。对等 Agent 通过共享环境交换任务、成果和痕迹。SQLite 保存协作记录、会话和执行回执。</desc>
+
+  <g fill="none" stroke="#838b96">
+    <path d="M200 78v8 M200 103v10"/>
+    <path d="M200 183v8 M200 208v10"/>
+    <path d="M200 288v8 M200 313v10"/>
+    <path d="M200 393v8 M200 418v10"/>
+  </g>
+  <g fill="#838b96">
+    <path d="M196 106h8l-4 7z M196 211h8l-4 7z M196 316h8l-4 7z M196 421h8l-4 7z"/>
+    <path d="M196 295h8l-4-7z"/>
+  </g>
+
+  <g text-anchor="middle" font-family="system-ui, sans-serif" font-size="14">
+    <g font-size="12" fill="#414852">
+      <rect x="112" y="86" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="98">发布 · 验收</text>
+      <rect x="112" y="191" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="203">按约束供应实例</text>
+      <rect x="112" y="296" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="308">任务 · 成果 · 痕迹</text>
+      <rect x="112" y="401" width="176" height="17" rx="3" fill="#eef0f3"/>
+      <text x="200" y="413">持久化状态</text>
+    </g>
+
+    <g fill="#22251f">
+      <rect x="30" y="8" width="340" height="70" rx="7" fill="#f4f3ef" stroke="#a6aa9a"/>
+      <text x="200" y="29" font-weight="700">访问层</text>
+      <text x="200" y="49">macOS 和 iOS App（开发中）</text>
+      <text x="200" y="67">CLI · HTTP API · MCP</text>
+    </g>
+
+    <g fill="#25334b">
+      <rect x="30" y="113" width="340" height="70" rx="7" fill="#edf1f9" stroke="#92a4c9"/>
+      <text x="200" y="134" font-weight="700">控制面</text>
+      <text x="200" y="154">Preset 选型 · Agent 池</text>
+      <text x="200" y="172">容量 · 权限 · 能量预算</text>
+    </g>
+
+    <g fill="#234337">
+      <rect x="30" y="218" width="340" height="70" rx="7" fill="#eaf4ef" stroke="#7ea596"/>
+      <text x="200" y="239" font-weight="700">对等 Agent</text>
+      <text x="200" y="259">认领 · 拆分 · 整合 · 验证</text>
+      <text x="200" y="277">Ant 运行时或 ACP 执行器</text>
+    </g>
+
+    <g fill="#552b1b">
+      <rect x="30" y="323" width="340" height="70" rx="7" fill="#fff0e7" stroke="#c66743" stroke-width="2"/>
+      <text x="200" y="344" font-weight="700">共享环境</text>
+      <text x="200" y="364">任务板 · 信息素痕迹场</text>
+      <text x="200" y="382">根任务黑板 · 能量账本</text>
+    </g>
+
+    <g fill="#22251f">
+      <path d="M30 438v50c0 6 30 10 170 10s170-4 170-10v-50z" fill="#f4f3ef" stroke="#a6aa9a"/>
+      <ellipse cx="200" cy="438" rx="170" ry="10" fill="#faf9f6" stroke="#a6aa9a"/>
+      <text x="200" y="469" font-weight="700">SQLite</text>
+      <text x="200" y="487">任务 · 痕迹 · 会话 · 回执</text>
+    </g>
+  </g>
+</svg>
