@@ -16,6 +16,7 @@ mod core_loop;
 mod limits;
 mod acp;
 mod colony_memory;
+mod learning;
 pub mod colony_index;
 mod local;
 mod harness;

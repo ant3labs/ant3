@@ -28,7 +28,7 @@ pub struct MemoryUpdate {
     pub revision: Option<i64>,
 }
 
-fn memory_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
+fn manual_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
     let mut statement = connection.prepare(
         "SELECT id,name,text,revision FROM colony_memory_documents ORDER BY name COLLATE NOCASE,id",
     )?;
@@ -41,6 +41,20 @@ fn memory_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocu
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn memory_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
+    let mut docs = manual_documents(connection)?;
+    let mut stmt = connection.prepare(
+        "SELECT id,name,text,revision FROM learned_memory WHERE text IS NOT NULL
+         AND (expires_at IS NULL OR expires_at>?) ORDER BY corrected DESC,observed_at DESC,id",
+    )?;
+    for row in stmt.query_map([now()], |r| Ok(MemoryDocument {
+        id: r.get(0)?, name: r.get(1)?, text: r.get(2)?, revision: r.get(3)?,
+    }))? {
+        docs.push(row?);
+    }
+    Ok(docs)
 }
 
 fn write_memory(
@@ -56,10 +70,20 @@ fn write_memory(
     if input.text.len() > MEMORY_BYTES {
         return Err(fault(400, "colony_memory_too_large"));
     }
-    let documents = memory_documents(tx)?;
+    if id.starts_with("learned-") {
+        if input.text.trim().is_empty() || tx.execute(
+            "UPDATE learned_memory SET name=?,text=?,corrected=1,revision=revision+1,expires_at=NULL
+             WHERE id=? AND revision=? AND text IS NOT NULL",
+            params![name,input.text,id,input.revision],
+        )? != 1 {
+            return Err(fault(409, "colony_memory_changed"));
+        }
+        return memory_documents(tx);
+    }
+    let documents = manual_documents(tx)?;
     let existing = documents.iter().find(|document| document.id == id);
     if existing.is_some_and(|document| document.name == name && document.text == input.text) {
-        return Ok(documents);
+        return memory_documents(tx);
     }
     if !legacy && existing.map(|document| document.revision) != input.revision {
         return Err(fault(409, "colony_memory_changed"));
@@ -90,6 +114,10 @@ fn write_memory(
 }
 
 impl Store {
+    pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
+        manual_documents(&*self.lock()?)
+    }
+
     pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
         let connection = self.lock()?;
         memory_documents(&connection)
@@ -100,7 +128,7 @@ impl Store {
         id: &str,
         input: MemoryUpdate,
     ) -> PResult<Vec<MemoryDocument>> {
-        if id != LEGACY_MEMORY_ID && Uuid::parse_str(id).is_err() {
+        if id != LEGACY_MEMORY_ID && !id.starts_with("learned-") && Uuid::parse_str(id).is_err() {
             return Err(fault(400, "invalid_colony_memory_id"));
         }
         self.transaction(|tx| write_memory(tx, id, input, false))
@@ -108,6 +136,18 @@ impl Store {
 
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
         self.transaction(|tx| {
+            if id.starts_with("learned-") {
+                let changed = tx.execute(
+                    "UPDATE learned_memory SET kind=NULL,scope=NULL,name=NULL,text=NULL,source_run=NULL,
+                     evidence=NULL,observed_at=NULL,expires_at=NULL,corrected=0,confirmations=0,revision=revision+1
+                     WHERE id=? AND revision=? AND text IS NOT NULL",params![id,revision])?;
+                if changed == 0 && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM learned_memory WHERE id=? AND text IS NOT NULL)",
+                    [id], |r| r.get::<_,bool>(0))? {
+                    return Err(fault(409,"colony_memory_changed"));
+                }
+                return memory_documents(tx);
+            }
             let current: Option<i64> = tx
                 .query_row(
                     "SELECT revision FROM colony_memory_documents WHERE id=?",

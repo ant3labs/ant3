@@ -253,6 +253,7 @@ crates/
 │   │   ├── colony_environment.rs
 │   │   ├── imported_history.rs
 │   │   ├── language.rs
+│   │   ├── learning.rs
 │   │   ├── lib.rs
 │   │   ├── messages.json
 │   │   ├── settings.rs
@@ -409,6 +410,7 @@ crates/
     │   ├── colony_index.rs
     │   ├── colony_memory.rs
     │   ├── harness.rs
+    │   ├── learning.rs
     │   ├── lib.rs
     │   ├── limits.rs
     │   ├── local.rs

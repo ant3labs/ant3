@@ -6,6 +6,7 @@ pub mod control;
 pub mod domain;
 pub mod imported_history;
 pub mod language;
+pub mod learning;
 pub use ant3_domain::limits;
 pub use ant3_models as models;
 pub mod scheduling;

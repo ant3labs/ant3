@@ -96,3 +96,19 @@ open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel se
 数据库版本 44 移除 self_select.idle_burn_per_min、self_select.colony_budget、energy.reserve、energy.tokens_per_energy。待命不计费，派发检查可用余额，模型按输入加输出 Token 计费。历史结算保留。写入已删除的字段会报错。旧程序无法打开升级后的数据库，回滚需要对应备份。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
+
+### 主动记忆
+
+内置执行器在主任务返回最终报告时，使用本次模型做一次不带工具的提取，最多等待 8 秒，最多输出 640 token。此次调用会消耗模型额度，使用原有能量记账。提取超时、格式不符或无可记内容时照常交付。设置宿主环境变量 `ANT3_DISABLE_MEMORY_LEARNING=1` 可停用新增提取，保留历史记忆的使用。等待答复、取消、子任务、审核和外接 ACP 不触发该调用。
+
+| 类型 | 写入依据 | 默认保留或复核 |
+|---|---|---|
+| 偏好 | 本轮请求和已接收补充中的用户原话 | 180 天 |
+| 环境 | 成功的工具回执 | 30 天 |
+| 方法 | 正常结束的任务中退出码为零的命令 | 90 天 |
+| 失败 | 工具报错、非零退出码或明确失败状态 | 7 天 |
+| 公共事实 | 独立审核通过后由工作坊知识库核验引文，保留来源和待复核状态 | 按证据复核期限 |
+
+前四类保存在执行设备的 `ant3.db`，通过已有个人记忆设置管理。手动文档独立维护。自动记录按类别、范围和记忆键合并，手动更正后不再自动覆盖或过期。删除后保留该键的摘要以阻止重放，原始会话和回执仍按原策略保留。最多保留 256 条未经人工更正的有效自动记录。
+
+内置任务最多带入 10 条、约 4 KiB 的个人经验，除全局偏好外需匹配项目或主题原词。历史内容仅供参考，不能代替当次授权。提取时提供用户请求、已有匹配标签及有限的工具元数据，可包含命令和工作目录，不传网页正文和命令输出。使用 `memory.extracted`、`memory.recall` 和 `knowledge.recall` 区分写入、私有召回和公共知识召回。

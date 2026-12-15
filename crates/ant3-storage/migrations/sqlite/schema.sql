@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS colony_memory_documents(
  revision INTEGER NOT NULL DEFAULT 1
 );
 
+-- Device-local lessons. A forgotten key retains only a digest and revision.
+CREATE TABLE IF NOT EXISTS learned_memory(
+ id TEXT PRIMARY KEY, kind TEXT, scope TEXT, name TEXT, text TEXT,
+ source_run TEXT, evidence TEXT, observed_at INTEGER, expires_at INTEGER,
+ revision INTEGER NOT NULL DEFAULT 1, corrected INTEGER NOT NULL DEFAULT 0,
+ confirmations INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS learned_memory_active ON learned_memory(observed_at DESC) WHERE text IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS model_services (
     id TEXT PRIMARY KEY,
     protocol TEXT NOT NULL,
