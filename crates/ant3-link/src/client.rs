@@ -233,8 +233,9 @@ impl Connector {
                 (address, tunnel.endpoint.clone())
             } else {
                 let catalog = catalog.as_ref();
-                let checks = stream::iter(batch.iter().copied().enumerate())
-                    .map(|(index, (url, learned))| async move {
+                let checks = stream::iter(0..batch.len())
+                    .map(|index| async move {
+                        let (url, learned) = batch[index];
                         if index != 0 {
                             tokio::time::sleep(Duration::from_millis(400)).await;
                         }

@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 桌面端 `cargo check --workspace --all-targets --locked` 发现多路径检查在后台任务中无法编译。原用例直接等待连接，漏掉了跨线程要求。[慢线路用例](../crates/ant3-link/tests/multi_route.rs)改用 `tokio::spawn` 后复现 `FnOnce` 生命周期错误。[并发检查](../crates/ant3-link/src/client.rs)改为按索引取路径后，5 项多路径测试和 74 项桌面测试通过。
+
 2026-12-15 [慢线路身份验证](../crates/ant3-link/tests/multi_route.rs)用 1.2 秒响应模拟远端。修复前 `cargo test --locked -p ant3-link --test multi_route slow_identity_is_usable` 在 0.91 秒返回路径不可用。修复后单条慢路径可用，第二条快速路径在 1 秒内胜出，5 项多路径测试通过。
 
 2026-12-15 [六平台验收](https://github.com/ant3labs/ant3/actions/runs/49490467241)通过 V8 链接。两个 Linux 和两个 Windows 包在执行待更新程序时分别报 ETXTBSY 和共享冲突。[安装器](../crates/ant3-cli/src/install.rs)显式关闭写句柄后，本机新增用例验证可以运行待更新程序，版本不匹配时旧程序保留。两个 macOS 主机编译桌面采集依赖时缺少 Metal SDK API。独立 CLI 关闭桌面控制，保留 App 的默认特性。同步 zip 9 时仍使用旧锁文件的本机构建报 E0599，按同一提交的依赖和源码重新验收。

@@ -432,7 +432,9 @@ async fn slow_identity_is_usable_and_does_not_block_a_fast_alternative() {
     let slow = serve(Duration::from_millis(1200)).await;
     let fast = serve(Duration::ZERO).await;
     let single = Connector::new(Routes::new([&slow]).unwrap(), Some("workshop".into())).unwrap();
-    assert_eq!(single.endpoint().await.unwrap(), slow);
+    // Desktop callers resolve routes inside tasks on a multithreaded runtime.
+    let endpoint = tokio::spawn(async move { single.endpoint().await }).await.unwrap();
+    assert_eq!(endpoint.unwrap(), slow);
     let both = Connector::new(Routes::new([&slow, &fast]).unwrap(), Some("workshop".into())).unwrap();
     let winner = tokio::time::timeout(Duration::from_secs(1), both.endpoint()).await.unwrap();
     assert_eq!(winner.unwrap(), fast);
