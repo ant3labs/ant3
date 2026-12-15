@@ -10,7 +10,7 @@ chmod +x ./ant3
 ~/.local/bin/ant3 up --data-dir "$HOME/.ant3"
 ```
 
-安装器会检查 Bash 和 Python 3.9+，在 APT 或 DNF 系统上按需安装缺少的依赖。内置 Harness 的自检通过后，二进制会安装到 `~/.local/bin/ant3`。
+从 [Releases](https://github.com/ant3labs/ant3/releases/latest) 下载与架构匹配的 Linux 包，对照 SHA256SUMS 验证后解压。基础运行需要 Bash 和 glibc，Python 仅在特定工具需要时安装。内置 Harness 的自检通过后，二进制会安装到 `~/.local/bin/ant3`。
 
 数据和配对信息保存在 `~/.ant3`，每个工蚁的实例文件保存在 `~/.ant3/workspaces/<instance_id>/`。
 

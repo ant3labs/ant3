@@ -1,10 +1,23 @@
 name: Server binaries
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Build candidates, build and publish, or promote verified candidates
+        type: choice
+        options: [prewarm, publish, promote]
+        default: prewarm
+      run_id:
+        description: Successful prewarm run on this main commit (promote only)
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: server-release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'promote'
     strategy:
       fail-fast: false
       matrix:
@@ -16,9 +29,10 @@ jobs:
           - { runner: windows-2025, target: x86_64-pc-windows-msvc }
           - { runner: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       TARGET: ${{ matrix.target }}
+      ANT3_REVISION: ${{ github.sha }}
       CARGO_PROFILE_RELEASE_STRIP: debuginfo
       CARGO_NET_RETRY: 5
     steps:
@@ -28,15 +42,68 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: stable
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .release-v8
-          key: rusty-v8-${{ matrix.target }}-${{ hashFiles('.github/scripts/v8.sha256') }}
-      - run: python3 .github/scripts/release-v8.py
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: server-${{ matrix.target }}
           cache-bin: 'false'
           cache-on-failure: 'true'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: v8
+        with:
+          path: .release-v8
+          key: rusty-v8-${{ matrix.target }}-${{ hashFiles('.github/scripts/v8.sha256') }}
+      - run: python3 .github/scripts/release-v8.py
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.v8.outputs.cache-hit != 'true'
+        with:
+          path: .release-v8
+          key: ${{ steps.v8.outputs.cache-primary-key }}
       - run: cargo build --release --locked -p ant3-cli
-      - run: ./target/release/ant3 doctor --harness
+      - run: python3 .github/scripts/server-release.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: server-${{ matrix.target }}
+          path: target/server-dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+      - name: Exclude duplicate native library and archives from Cargo cache
+        if: always()
+        run: python3 -c "import shutil; [shutil.rmtree('target/'+d, ignore_errors=True) for d in ('release/build/gn_out','server-dist')]"
+  release:
+    needs: build
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((inputs.mode == 'publish' && needs.build.result == 'success') ||
+       (inputs.mode == 'promote' && needs.build.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify candidate provenance
+        if: inputs.mode == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e '.path == ".github/workflows/server.yml" and .head_sha == env.GITHUB_SHA and
+                   .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.mode == 'promote' && inputs.run_id || github.run_id }}
+          pattern: server-*
+          path: target/server-dist
+          merge-multiple: true
+      - name: Verify all six digests and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/server-release.py publish

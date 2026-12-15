@@ -61,3 +61,19 @@ Use a before-and-after example when it clarifies a behavior change. Keep externa
 Use the [issue templates](https://github.com/ant3labs/ant3/issues/new/choose). Include the Git revision, Rust version, minimal reproduction, expected behavior, and observed outcome. Remove credentials, private conversations, and sensitive trace payloads. Follow [SECURITY.md](SECURITY.md) for vulnerabilities.
 
 Contributions are provided under the repository's [MIT license](LICENSE). Participation follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Standalone server releases
+
+Set the single release version in `[workspace.package]`, refresh Cargo.lock and commit both. For local validation on a supported native host with stable Rust, use a clean checkout and run from the repository root.
+
+```sh
+export TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+export ANT3_REVISION="$(git rev-parse HEAD)"
+python3 .github/scripts/release-v8.py
+cargo build --release --locked -p ant3-cli
+python3 .github/scripts/server-release.py package
+```
+
+Dispatch **Server binaries** on main once with **publish** to build, test and release all six archives. For advance preparation, use **prewarm** instead. Within seven days run **promote** with the successful run ID on the same commit to publish those exact archives without rebuilding. Use **Re-run failed jobs** after a transient failure. Successful jobs retain their artifacts. A changed commit requires new packages. Normal pushes do not start the release matrix.
+
+Cargo dependencies are shared per native target across modes. V8 archives are cached separately and verified on each use. When updating v8, review its feature suffix, native library paths and URL cache behavior, then update the six upstream SHA-256 values in `.github/scripts/v8.sha256`.

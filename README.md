@@ -36,13 +36,14 @@ The evaluation harness compares a single agent and a swarm on the same task and 
 
 ## Quick start
 
-Requires **Rust 1.99+**. The server runs as a single binary with embedded SQLite.
+Download the [Server archive](https://github.com/ant3labs/ant3/releases/latest) for Linux, macOS or Windows (x86_64 or ARM64). Verify its SHA-256 and extract it. The executable includes SQLite and the built-in Harness. [Installation and upgrades](docs/server-install.md)
 
 ```sh
-git clone https://github.com/ant3labs/ant3.git
-cd ant3
-cargo run --locked -p ant3-cli -- up
+./ant3 install
+~/.local/bin/ant3 up
 ```
+
+On Windows, run `.\ant3.exe install` in PowerShell, then `ant3 up` in a new terminal. Building from source requires Rust 1.99+.
 
 Configure a model or register an ACP executor before publishing tasks. Use `ant3 board` to manage tasks and `ant3 debug` for runtime diagnostics (add `--json` for scripts). [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 

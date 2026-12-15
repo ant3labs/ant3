@@ -4,6 +4,8 @@
 
 ## 启动
 
+[下载 Server 包](https://github.com/ant3labs/ant3/releases/latest)，核对 SHA256SUMS 后解压。Linux 和 macOS 使用下方命令，Windows 在 PowerShell 运行 `.\ant3.exe install` 后打开新终端执行 `ant3 up`。用另一个终端执行 `ant3 status`、`ant3 doctor`、`ant3 restart` 或 `ant3 stop`。停止服务并备份数据后可用 `ant3 update` 升级，再用 `ant3 up` 启动。卸载命令 `ant3 uninstall` 保留数据。[完整说明](server-install.md)
+
 **Linux** 使用负责运行服务的普通用户安装并启动。常驻服务配置见 [Linux 安装](install-linux.zh-CN.md)。
 
 ```sh

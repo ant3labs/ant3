@@ -4,13 +4,16 @@ use std::{path::PathBuf, process::Stdio};
 use tokio::io::AsyncWriteExt;
 
 pub(super) fn runtime() -> Option<PathBuf> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let python = std::env::var_os("ANT3_TOOL_RUNTIME")
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".local/share/ant3/tool-runtime")))?
-        .join("bin/python");
+        .join(if cfg!(windows) { "Scripts/python.exe" } else { "bin/python" });
     let metadata = python.metadata().ok()?;
-    (python.is_absolute() && metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    if metadata.permissions().mode() & 0o111 == 0 { return None; }
+    (python.is_absolute() && metadata.is_file())
         .then_some(python)
 }
 
@@ -139,7 +142,7 @@ impl Tool for FileTool {
             }
             None
         };
-        let mut child = tokio::process::Command::new(&self.python)
+        let (mut child, _group) = crate::process::spawn(tokio::process::Command::new(&self.python)
             .args(["-I", "-B", "-c", include_str!("files.py"), self.name])
             .current_dir(std::env::temp_dir())
             .env_clear()
@@ -148,18 +151,14 @@ impl Tool for FileTool {
                 std::env::var("ANT3_LOCAL_IMAGE_PORT").unwrap_or_default(),
             )
             .env("HOME", std::env::home_dir().unwrap_or_default())
-            .env(
-                "PATH",
-                "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin:/usr/local/bin",
-            )
+            .envs(["SystemRoot", "TEMP", "TMP"].into_iter().filter_map(|key|std::env::var_os(key).map(|v|(key,v))))
+            .env("PATH", if cfg!(windows) { std::env::var_os("PATH").unwrap_or_default() }
+                  else { std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin:/usr/local/bin") })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
+        )
             .map_err(|_| Error::new("file_runtime_unavailable"))?;
-        let _group = crate::local::ProcessGroup(child.id().unwrap() as i32);
         let job = async {
             let mut stdin = child.stdin.take().unwrap();
             stdin.write_all(args.to_string().as_bytes()).await?;

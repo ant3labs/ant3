@@ -97,7 +97,8 @@ fn relative(path: &str) -> PResult<PathBuf> {
     let p = Path::new(path);
     if p.is_absolute()
         || path.len() > 512
-        || path.contains('\\')
+        || (!cfg!(windows) && path.contains('\\'))
+        || (cfg!(windows) && path.contains(':'))
         || p.components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {

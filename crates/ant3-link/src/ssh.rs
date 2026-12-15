@@ -55,7 +55,7 @@ impl Tunnel {
 fn ssh_command(route: &SshRoute, flag: &str, mapping: &str) -> Command {
     let mut command = Command::new("/usr/bin/ssh");
     command
-        .args(["-F", "/dev/null", "-N", "-T", "-o", "BatchMode=yes"])
+        .args(["-F", "none", "-N", "-T", "-o", "BatchMode=yes"])
         .args([
             "-o",
             "StrictHostKeyChecking=yes",

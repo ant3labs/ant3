@@ -4,7 +4,7 @@ pub mod desktop_acp;
 pub mod remote_worker;
 pub use bootstrap::{
     Daemon, Options, Startup, start, start_with_desktop_preferences, up, up_with_sharing,
-    up_with_sharing_report,
+    up_with_sharing_report, up_with_sharing_until,
 };
 
 pub type ServerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;

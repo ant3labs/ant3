@@ -36,13 +36,14 @@ Ant³ 是本地优先的对等 Agent 平台。Agent 在共享任务板上认领�
 
 ## 快速开始
 
-需要 **Rust 1.99+**。服务端以单二进制运行，内置 SQLite。
+从 [GitHub Releases](https://github.com/ant3labs/ant3/releases/latest) 下载 Linux、macOS 或 Windows 的 Server 包，按处理器选择 x86_64 或 ARM64。核对 SHA-256 后解压，单个可执行文件内置 SQLite 和 Harness，无需 Rust、源码或桌面 App。[安装和升级](docs/server-install.md)
 
 ```sh
-git clone https://github.com/ant3labs/ant3.git
-cd ant3
-cargo run --locked -p ant3-cli -- up
+./ant3 install
+~/.local/bin/ant3 up
 ```
+
+Windows 在 PowerShell 中运行 `.\ant3.exe install`，再打开新终端执行 `ant3 up`。从源码构建需要 Rust 1.99+。
 
 发布任务前先配置模型或注册 ACP 执行器。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看运行诊断（脚本可加 `--json`）。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
 

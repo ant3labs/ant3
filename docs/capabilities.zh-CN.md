@@ -111,9 +111,9 @@ crates/
 │   │   ├── client.rs
 │   │   ├── commands.rs
 │   │   ├── debug.rs
-│   │   ├── install-dependencies.sh
 │   │   ├── install.rs
 │   │   ├── lib.rs
+│   │   ├── lifecycle.rs
 │   │   ├── main.rs
 │   │   ├── mcp.rs
 │   │   ├── output.rs
@@ -122,7 +122,8 @@ crates/
 │   ├── tests/
 │   │   ├── entrances.rs
 │   │   └── startup.rs
-│   └── Cargo.toml
+│   ├── Cargo.toml
+│   └── build.rs
 ├── ant3-computer-use/
 │   ├── src/
 │   │   ├── native/
@@ -418,6 +419,7 @@ crates/
     │   ├── limits.rs
     │   ├── local.rs
     │   ├── plugins.rs
+    │   ├── process.rs
     │   ├── recovery.rs
     │   ├── runner.rs
     │   ├── scheduler.rs

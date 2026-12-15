@@ -25,6 +25,9 @@ impl Model for CheckModel {
                 Call {
                     id: "shell-check".into(),
                     name: "bash".into(),
+                    #[cfg(windows)]
+                    arguments: json!({"command":"if (!(Test-Path -LiteralPath (Join-Path $env:ANT3_WORKSPACE marker))) { exit 1 }; [Console]::WriteLine((Get-Location).Path)"}),
+                    #[cfg(unix)]
                     arguments: json!({"command":"test -f \"$ANT3_WORKSPACE/marker\" && pwd -P"}),
                 },
                 Call {
@@ -52,10 +55,14 @@ impl Drop for Scratch {
 pub async fn check_harness(
     workspace: Option<&Path>,
 ) -> std::result::Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
 
     let path = std::env::temp_dir().join(format!("{MARKER}-{}", uuid::Uuid::new_v4()));
-    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&path)?;
     let scratch = Scratch(path);
     let cwd = workspace.unwrap_or(&scratch.0).canonicalize()?;
     if !cwd.is_dir() {
@@ -115,9 +122,19 @@ pub async fn check_harness(
             .iter()
             .find(|item| item.call.name == name)
             .map(|item| &item.output.content);
-        if !output
-            .is_some_and(|output| output["exit_code"] == 0 && output["stdout"]["text"] == expected)
-        {
+        if !output.is_some_and(|output| {
+            output["exit_code"] == 0
+                && match (cfg!(windows), name) {
+                    (true, "bash") => {
+                        output["stdout"]["text"]
+                            .as_str()
+                            .and_then(|s| Path::new(s.trim_end()).canonicalize().ok())
+                            .as_ref()
+                            == Some(&cwd)
+                    }
+                    _ => output["stdout"]["text"] == expected,
+                }
+        }) {
             return Err(format!("built-in Harness {name} check failed: {output:?}").into());
         }
     }

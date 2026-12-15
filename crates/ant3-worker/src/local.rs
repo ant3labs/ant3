@@ -5,10 +5,7 @@ use std::{
     path::PathBuf,
     process::Stdio,
 };
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-};
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::limits::COMMAND_OUTPUT_BYTES as OUTPUT_LIMIT;
 
@@ -96,16 +93,6 @@ async fn capture(
     Ok(json!({"text":text,"truncated":omitted>0,"bytes":total,"omitted_bytes":omitted}))
 }
 
-// The harness may drop the tool future on timeout, including while its pipes drain.
-pub(super) struct ProcessGroup(pub(super) i32);
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        unsafe {
-            libc::kill(-self.0, libc::SIGKILL);
-        }
-    }
-}
-
 #[async_trait::async_trait]
 impl Tool for LocalTool {
     fn spec(&self) -> ToolSpec {
@@ -119,6 +106,8 @@ impl Tool for LocalTool {
             ),
             _ => "Run a Bash command in the instance workspace. Inspect exit_code, stdout and stderr.".into(),
         };
+        #[cfg(windows)]
+        let description = description.replace("Bash", "Windows PowerShell").replace("$ANT3_WORKSPACE", "$env:ANT3_WORKSPACE");
         ToolSpec {
             name: self.name.into(),
             description,
@@ -163,23 +152,18 @@ impl Tool for LocalTool {
                 .filter(|n| (1024..=OUTPUT_LIMIT).contains(n))
                 .ok_or_else(|| Error::new("invalid_arguments"))?,
         };
-        let mut command = Command::new("/bin/bash");
-        command.args(["-c", args["command"].as_str().ok_or_else(|| Error::new("invalid_local_tool_input"))?]);
+        let mut command = crate::process::shell(args["command"].as_str().ok_or_else(|| Error::new("invalid_local_tool_input"))?);
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
         let cwd = directory.as_ref().or(self.shell_cwd.as_ref()).unwrap_or(&self.workspace);
-        let mut child = command
+        let (mut child, _group) = crate::process::spawn(command
             .current_dir(cwd)
             .env("ANT3_WORKSPACE", &self.workspace)
             .env("PATH", execution_path())
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(io)?;
-        let _group = ProcessGroup(child.id().unwrap() as i32);
+        ).map_err(io)?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let (status, stdout, stderr) = tokio::select! {

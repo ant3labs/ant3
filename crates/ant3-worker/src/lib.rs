@@ -19,6 +19,7 @@ mod colony_memory;
 mod learning;
 pub mod colony_index;
 mod local;
+mod process;
 mod harness;
 mod actions;
 mod interaction;

@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 Server 发行验收。[原生构建](https://github.com/ant3labs/ant3/actions/runs/49485912509)预期链接 Obscura，Linux 和 Windows ARM64 报六个 simdutf 符号缺失。按启用的功能更正六份 [V8 摘要](../.github/scripts/v8.sha256) 后，本机并行构建又读到了被第二次解压截断的静态库。[预热脚本](../.github/scripts/release-v8.py)改为编译前校验、原子展开并写入上游 URL 标记，macOS ARM64 Release 重建通过。工作区检查另拦截了 sha2 0.11 不支持 LowerHex 的问题，改为逐字节编码后 check、Clippy、CLI 测试和[真实包验收](../.github/scripts/server-release.py)通过，包括拒绝错误摘要、升级和保留数据。
+
 2026-12-15 技能加载补测。首次执行 `cargo test -p ant3 -p ant3-worker --lib --features ant3-worker/test-support` 时，工蚁编译读到缺少 workflows 的 Manifest，重新编译本地内核后通过。[运行测试](../crates/ant3-worker/src/harness.rs)通过脚本模型按轮加载研究技能、读取专项指南并调用实际来源工具，同时检查未授权工具和禁用指南不出现在回执中。
 
 2026-12-15 漏检后补测。启动时加载的模型可以执行任务，却未出现在设备模型服务列表中。新增[设置接口用例](../crates/ant3-server/tests/settings.rs)验证实际默认项、工蚁选择、重复导入和密钥不回传。运行 `cargo test -p ant3-server --test settings --locked` 时，工作区另一项改动引用了尚未写入的 learning 模块，编译中断。隔离本次变更后 6 项通过。

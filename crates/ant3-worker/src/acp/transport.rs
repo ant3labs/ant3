@@ -15,8 +15,7 @@ use crate::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
 type ProtocolResult<T> = Result<T, &'static str>;
 
 pub(super) struct Session {
-    #[cfg(unix)]
-    _group: crate::local::ProcessGroup,
+    _group: crate::process::Group,
     _child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -159,7 +158,7 @@ impl Session {
             .current_dir(workspace)
             .env_clear()
             .envs(
-                ["PATH", "HOME", "USER", "TMPDIR", "LANG"]
+                ["PATH", "HOME", "USER", "TMPDIR", "LANG", "SystemRoot", "USERPROFILE", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA"]
                     .into_iter()
                     .chain(executor.inherit_env.iter().map(String::as_str))
                     .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
@@ -168,13 +167,8 @@ impl Session {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = command.spawn().map_err(|_| "acp_spawn_failed")?;
-        #[cfg(unix)]
-        let group = crate::local::ProcessGroup(child.id().ok_or("acp_spawn_failed")? as i32);
+        let (mut child, group) = crate::process::spawn(&mut command).map_err(|_| "acp_spawn_failed")?;
         let mut session = Self {
-            #[cfg(unix)]
             _group: group,
             input: child.stdin.take().ok_or("acp_pipe_closed")?,
             output: BufReader::new(child.stdout.take().ok_or("acp_pipe_closed")?),

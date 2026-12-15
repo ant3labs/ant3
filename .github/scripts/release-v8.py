@@ -1,4 +1,6 @@
 """Resolve the exact prebuilt archive for the native Rust host before Cargo runs."""
+import gzip
+import shutil
 import hashlib
 import os
 from pathlib import Path
@@ -24,5 +26,19 @@ for attempt in range(2):
     archive.unlink()
 else:
     raise SystemExit("V8 checksum mismatch")
-with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-    print(f"RUSTY_V8_ARCHIVE={archive}", file=out)
+# v8 150.4.0 copies local paths unconditionally. Host build scripts and
+# normal dependencies can then truncate the same library while rustc reads
+# it. Populate its URL cache atomically before starting either compilation.
+profile = os.environ.get("PROFILE", "release")
+root = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / profile / "build/gn_out/obj"
+root.mkdir(parents=True, exist_ok=True)
+lib = root / ("rusty_v8.lib" if "windows" in target else "librusty_v8.a")
+tmp = lib.with_suffix(".part")
+with gzip.open(archive, "rb") as src, tmp.open("wb") as dst:
+    shutil.copyfileobj(src, dst)
+tmp.replace(lib)
+lib.with_suffix(".sum").write_bytes(url.encode())
+if "GITHUB_ENV" in os.environ:
+    with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
+        print(f"RUSTY_V8_ARCHIVE={url}", file=out)
+print(f"Verified {name} and prepared {lib}")

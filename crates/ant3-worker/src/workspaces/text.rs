@@ -2,7 +2,7 @@ use super::{MAX_BYTES, digest, read_file, resolved};
 use ant3::{CancellationToken, Error, Result, ToolOutput, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{fs, io::Write, path::Path};
 
 const PAGE: usize = 64 * 1024;
 
@@ -524,11 +524,10 @@ pub(crate) fn run(
     let parent = path.parent().ok_or_else(invalid)?;
     fs::create_dir_all(parent).map_err(io)?;
     let temporary = parent.join(format!(".ant3-{}", uuid::Uuid::new_v4()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.write(true).create_new(true).open(&temporary)
         .map_err(io)?;
     let mut commit = || -> Result<()> {
         file.write_all(text.as_bytes()).map_err(io)?;

@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 
 fn public_address(address: std::net::IpAddr) -> bool {
@@ -266,7 +266,7 @@ struct Process {
     overflow: Arc<std::sync::atomic::AtomicUsize>,
     started: tokio::time::Instant,
     directory: PathBuf,
-    _group: crate::local::ProcessGroup,
+    _group: crate::process::Group,
     child: Child,
     input: Option<ChildStdin>,
     messages: mpsc::Receiver<(&'static str, String)>,
@@ -283,8 +283,7 @@ impl Process {
     fn launch(root: &PathBuf, directory: Option<PathBuf>, command: &str, background: bool) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let directory = directory.unwrap_or_else(|| root.clone());
-        let mut child = Command::new("/bin/bash")
-            .args(["-c", command])
+        let (mut child, group) = crate::process::spawn(crate::process::shell(command)
             .current_dir(&directory)
             .env("ANT3_WORKSPACE", root)
             .env(
@@ -295,9 +294,7 @@ impl Process {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
+        )
             .map_err(|_| Error::new("command_spawn_failed"))?;
         let (sender, messages) = mpsc::channel(128);
         let log = Arc::new(std::sync::Mutex::new(Transcript::default()));
@@ -348,7 +345,7 @@ impl Process {
             log,
             overflow,
             started: tokio::time::Instant::now(),
-            _group: crate::local::ProcessGroup(child.id().unwrap() as i32),
+            _group: group,
             input: child.stdin.take(),
             child,
             messages,
@@ -549,6 +546,7 @@ struct Position {
 impl Position {
     fn decode(cursor: &str) -> Result<Self> {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        #[cfg(unix)]
         use std::os::unix::ffi::OsStringExt;
         let invalid = || Error::new("invalid_search_cursor");
         let mut parts = cursor.splitn(3, '.');
@@ -561,7 +559,10 @@ impl Position {
             .decode(parts.next().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
         Ok(Self {
+            #[cfg(unix)]
             path: std::ffi::OsString::from_vec(bytes).into(),
+            #[cfg(windows)]
+            path: String::from_utf8(bytes).map_err(|_| invalid())?.into(),
             line,
         })
     }
@@ -813,7 +814,7 @@ impl Tool for Action {
                 "steps",
             ),
             "exec_command" => (
-                "Start Bash in the instance workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering.",
+                if cfg!(windows) { "Start Windows PowerShell in the instance workspace. Use $env:ANT3_WORKSPACE and write_stdin for background sessions." } else { "Start Bash in the instance workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering." },
                 json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"}}),
                 "command",
             ),

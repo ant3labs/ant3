@@ -87,6 +87,8 @@ pub async fn up_with_sharing(
 
 #[derive(serde::Serialize)]
 pub struct Startup {
+    #[serde(skip)]
+    port: u16,
     api: String,
     data_dir: PathBuf,
     token_file: PathBuf,
@@ -97,6 +99,10 @@ pub struct Startup {
 }
 
 impl Startup {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     pub fn banner(&self) -> String {
         let mut banner = format!(
             "Ant³ API: {}\nData: {}\nAPI token file: {}\nWorker slots: {} · instance quota: {}\n",
@@ -124,6 +130,17 @@ pub async fn up_with_sharing_report(
     advertised: &[String],
     report: impl FnOnce(&Startup) -> crate::ServerResult<()>,
 ) -> crate::ServerResult<()> {
+    up_with_sharing_until(options,binds,relay,advertised,report,std::future::pending()).await
+}
+
+pub async fn up_with_sharing_until(
+    options: Options,
+    binds: &[SocketAddr],
+    relay: Option<&str>,
+    advertised: &[String],
+    report: impl FnOnce(&Startup) -> crate::ServerResult<()>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> crate::ServerResult<()> {
     if !advertised.is_empty() && binds.is_empty() {
         return Err("advertised routes require a sharing listener".into());
     }
@@ -140,6 +157,7 @@ pub async fn up_with_sharing_report(
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = stopping => {}
+            _ = shutdown => {}
         }
     })
     .await?;
@@ -172,6 +190,7 @@ pub async fn up_with_sharing_report(
         }
     };
     let startup = Startup {
+        port: daemon.port,
         api: format!("http://127.0.0.1:{}/api/v1", daemon.port),
         token_file: data_dir.join("token"),
         data_dir,

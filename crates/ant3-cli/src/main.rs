@@ -8,6 +8,7 @@ use std::{
 mod commands;
 mod debug;
 mod install;
+mod lifecycle;
 mod output;
 mod sharing;
 mod task_output;
@@ -16,7 +17,7 @@ use output::Mode;
 use serde_json::json;
 
 #[derive(Parser)]
-#[command(name = "ant3", version, about = "Ant³ local kernel control plane")]
+#[command(name = "ant3", version, long_version=concat!(env!("CARGO_PKG_VERSION"), " ", env!("ANT3_TARGET"), " ", env!("ANT3_REVISION")), about = "Ant³ local kernel control plane")]
 struct Cli {
     /// Print command results as JSON for this invocation.
     #[arg(long, global = true, conflicts_with = "human")]
@@ -77,7 +78,26 @@ enum Command {
         #[command(subcommand)]
         command: McpCommand,
     },
-    /// Verify the built-in Harness and install the ant3 binary on Linux or macOS.
+    /// Show the standalone server registered in this data directory.
+    Status,
+    /// Gracefully drain and stop a standalone server.
+    Stop,
+    /// Restart the standalone server with its existing options.
+    Restart,
+    /// Upgrade this executable from a verified GitHub Release.
+    Update {
+        /// Use a local release archive and its trusted SHA-256 instead of GitHub.
+        #[arg(long, requires = "sha256")]
+        from: Option<PathBuf>,
+        #[arg(long, requires = "from")]
+        sha256: Option<String>,
+    },
+    /// Remove the installed binary, keeping the database and workspaces.
+    Uninstall {
+        #[arg(long, value_name = "DIR")]
+        bin_dir: Option<PathBuf>,
+    },
+    /// Verify the built-in Harness and install ant3 for the current user.
     Install {
         /// Install the binary in this directory. Defaults to ~/.local/bin.
         #[arg(long, value_name = "DIR")]
@@ -324,6 +344,17 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                 mode.detail("Ant³ daemon healthy", health)?;
             }
         }
+        Command::Status => {
+            lifecycle::control(&cli::data_dir(explicit_dir, false)?, "status", mode).await?
+        }
+        Command::Stop => {
+            lifecycle::control(&cli::data_dir(explicit_dir, false)?, "stop", mode).await?
+        }
+        Command::Restart => {
+            lifecycle::control(&cli::data_dir(explicit_dir, false)?, "restart", mode).await?
+        }
+        Command::Update { from, sha256 } => install::update(mode, from.zip(sha256)).await?,
+        Command::Uninstall { bin_dir } => install::uninstall(bin_dir.as_deref(), mode)?,
         Command::Install { bin_dir } => install::run(bin_dir.as_deref(), mode).await?,
         Command::Share(args) => sharing::run(args, &data_dir, mode)?,
         Command::Worker { command } => {
@@ -379,7 +410,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             share_relay,
             share_route,
         } => {
-            ant3_server::up_with_sharing_report(
+            lifecycle::run(
                 ant3_server::Options {
                     port,
                     data_dir: cli::data_dir(explicit_dir, false)?,
@@ -392,7 +423,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                 &share_bind,
                 share_relay.as_deref(),
                 &share_route,
-                |startup| mode.write(&serde_json::to_value(startup)?, || startup.banner()),
+                mode,
             )
             .await?;
         }
