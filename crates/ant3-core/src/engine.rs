@@ -94,6 +94,7 @@ pub struct Ant {
     compact_context: bool,
     compact_tool_history: bool,
     task_context: String,
+    cache_scope: Option<String>,
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
@@ -123,6 +124,7 @@ impl Ant {
             compact_context: true,
             compact_tool_history: false,
             task_context: String::new(),
+            cache_scope: None,
         }
     }
     /// Enable durable timer requests for a host that can park and resume runs.
@@ -152,6 +154,11 @@ impl Ant {
     /// Append per-run data after reusable instructions, sections and skill descriptions.
     pub fn with_task_context(mut self, context: String) -> Self {
         self.task_context = context;
+        self
+    }
+    /// A routing hint only. Independent sessions never read one another's turns.
+    pub fn with_cache_scope(mut self, scope: Option<&str>) -> Self {
+        self.cache_scope = scope.filter(|s| !s.is_empty()).map(str::to_owned);
         self
     }
     /// Every event this harness produced, newest last. Trace is owned by the
@@ -501,7 +508,7 @@ impl Ant {
                             session.checkpoint(store, session_id).await?;
                             self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
                             let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64);
-                            internal.set_metadata(Self::call_metadata(&session, &[], "compaction")?);
+                            internal.set_metadata(self.call_metadata(&session, &[], "compaction")?);
                             let began = Instant::now();
                             let outcome = tokio::select! { biased;
                                 _=cancel.cancelled()=>Err(Error::new("cancelled")),
@@ -577,7 +584,7 @@ impl Ant {
                     session.requests.last_mut().unwrap().override_input = Some(input.clone());
                 }
                 session.checkpoint(store,session_id).await?;
-                let metadata=Self::call_metadata(&session, &input.tools, "agent")?;
+                let metadata=self.call_metadata(&session, &input.tools, "agent")?;
                 // Compare projections before provider encoding. No prompts or hashes leave the run.
                 let prefix=projection_fingerprints(&input)?;
                 let shared=prior_prefix.iter().zip(&prefix).take_while(|(a,b)|a==b).count();
@@ -1147,6 +1154,7 @@ impl Ant {
     }
 
     fn call_metadata(
+        &self,
         session: &session::Session,
         tools: &[ToolSpec],
         purpose: &str,
@@ -1196,9 +1204,14 @@ impl Ant {
             .filter_map(|e| e.compaction.as_ref().map(|c| c.through))
             .collect::<BTreeSet<_>>()
             .len();
-        // The first run survives checkpoint restores and later turns in this session.
+        // Share routing within a host-selected scope. Standalone sessions retain
+        // their original affinity across checkpoint restores and later turns.
         let cache_key = session.requests.first().map(|first| {
-            let hash = Sha256::digest(format!("ant3:{purpose}:{}", first.run_id));
+            let key = match &self.cache_scope {
+                Some(scope) => format!("ant3:{purpose}:scope:{scope}"),
+                None => format!("ant3:{purpose}:{}", first.run_id),
+            };
+            let hash = Sha256::digest(key);
             hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
         });
         Ok(

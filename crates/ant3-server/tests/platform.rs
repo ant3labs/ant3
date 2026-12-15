@@ -493,7 +493,7 @@ async fn responses_cache_affinity_survives_turns_and_explicit_rejection() {
         async move {
             let mut log = log.lock().await;
             log.push(body);
-            if log.len() == 3 {
+            if log.len() == 6 {
                 return (StatusCode::BAD_REQUEST, Json(json!({"error":{"message":"Unknown parameter: prompt_cache_key"}})));
             }
             (StatusCode::OK, Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],
@@ -529,7 +529,13 @@ async fn responses_cache_affinity_survives_turns_and_explicit_rejection() {
     )
     .with_provider_managed_context();
     let store = MemorySessionStore::default();
-    for (index, session) in ["a", "a", "b", "b"].iter().enumerate() {
+    let mut harness = harness;
+    for (index, session) in ["a", "a", "b", "ant-1", "ant-2", "ant-3", "ant-3"].iter().enumerate() {
+        harness = harness.with_cache_scope(match index {
+            3 | 4 => Some("root-one"),
+            5 | 6 => Some("root-two"),
+            _ => None,
+        });
         let report = harness
             .run_session(
                 &store,
@@ -548,16 +554,19 @@ async fn responses_cache_affinity_survives_turns_and_explicit_rejection() {
         assert_eq!(report.usage.unwrap().cached_input, Some(1024));
     }
     let sent = seen.lock().await;
-    assert_eq!(sent.len(), 5);
+    assert_eq!(sent.len(), 8);
     assert_eq!(sent[0]["stream"], true);
     assert_eq!(sent[0]["prompt_cache_key"].as_str().unwrap().len(), 64);
     assert_eq!(sent[0]["prompt_cache_key"], sent[1]["prompt_cache_key"]);
     assert_eq!(sent[0]["input"][0], sent[1]["input"][0]);
     assert_ne!(sent[0]["prompt_cache_key"], sent[2]["prompt_cache_key"]);
-    let mut retry = sent[2].clone();
+    assert_eq!(sent[3]["prompt_cache_key"], sent[4]["prompt_cache_key"]);
+    assert_ne!(sent[4]["prompt_cache_key"], sent[5]["prompt_cache_key"]);
+    assert_eq!(sent[4]["input"].as_array().unwrap().len(), 1);
+    let mut retry = sent[5].clone();
     retry.as_object_mut().unwrap().remove("prompt_cache_key");
-    assert_eq!(sent[3], retry);
-    assert!(sent[4].get("prompt_cache_key").is_none());
+    assert_eq!(sent[6], retry);
+    assert!(sent[7].get("prompt_cache_key").is_none());
     server.abort();
 }
 

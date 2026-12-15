@@ -777,6 +777,8 @@ pub(super) async fn execute(
         },
     )
     .with_task_context(task_context)
+    .with_cache_scope(board.as_ref().filter(|_| !solo && audit.is_none())
+        .and_then(|scope| scope["root_id"].as_str()))
     .with_provider_managed_context()
     .with_compact_tool_history();
     let interactive_store = InteractiveStore { store, run, research, can_coordinate };
