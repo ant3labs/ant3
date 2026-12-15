@@ -94,6 +94,13 @@ fn binary_publication_keeps_exact_bytes_in_an_immutable_snapshot() {
     assert_eq!(metadata["kind"], "binary");
     assert_eq!(metadata["integrity_verified"], true);
     assert!(metadata.get("content").is_none());
+    let local = LocalWorkspace::new(&f.store);
+    let reader = &f.runs[1];
+    assert!(local.import_artifact(rid(reader), id, "copy.png", "copy").is_err());
+    f.store.finish(rid(run), run["instance_id"].as_str().unwrap(), "completed", json!({})).unwrap();
+    local.import_artifact(rid(reader), id, "copy.png", "copy").unwrap();
+    let copy = f.root.join(reader["instance_id"].as_str().unwrap()).join("copy.png");
+    assert_eq!(std::fs::read(copy).unwrap(), original);
 }
 #[test]
 fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {

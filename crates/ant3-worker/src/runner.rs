@@ -375,6 +375,8 @@ pub(super) async fn execute(
         _ => Start::Full,
     };
     let query = start == Start::Query;
+    let workspace = store.workspace_root().ok()
+        .map(|root| super::workspaces::workspace_path(store, &root, agent)).transpose()?;
     let attachments = if board.is_some() && audit.is_none() {
         let store = store.clone();
         let run = run.to_owned();
@@ -527,7 +529,7 @@ pub(super) async fn execute(
         let output = acp
             .run_selected(
                 store.clone(),
-                super::workspaces::workspace_path(&store.workspace_root()?, agent),
+                workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?,
                 run,
                 super::acp::SelectedRequest {
                     choice,
@@ -560,8 +562,7 @@ pub(super) async fn execute(
         Arc::new(StreamingModel {
             frames: frames.clone(),
             provider: provider?,
-            workspace: store.workspace_root().ok().filter(|_| audit.is_none() && allows("read"))
-                .map(|root| super::workspaces::workspace_path(&root, agent)),
+            workspace: workspace.clone().filter(|_| audit.is_none() && allows("read")),
             store: store.clone(),
             run: run.into(),
         })
@@ -627,10 +628,10 @@ pub(super) async fn execute(
             tools.push(tool.spec().name);
             registry.tool(tool).map_err(core_error)?;
         }
-        if let Ok(root) = store.workspace_root() {
+        if let Some(root) = workspace {
             {
-                for tool in super::actions::tools(store, run, super::workspaces::workspace_path(&root, agent))
-                    .into_iter().chain(super::interaction::tools(frames,store,super::workspaces::workspace_path(&root, agent))) {
+                for tool in super::actions::tools(store, run, root.clone())
+                    .into_iter().chain(super::interaction::tools(frames,store,root.clone())) {
                     let name = tool.spec().name;
                     if allows(&name) {
                         tools.push(name);
@@ -641,7 +642,7 @@ pub(super) async fn execute(
             if permissions.allows_external() && (configuration.agent.is_some()
                 || (snapshot.get("configuration").is_none() && !solo && !queen))
                 && let Some(tool) =
-                    acp.tool(store.clone(), super::workspaces::workspace_path(&root, agent), configuration.agent.clone(), permissions.mode)
+                    acp.tool(store.clone(), root.clone(), configuration.agent.clone(), permissions.mode)
             {
                 tools.push(tool.spec().name);
                 registry.tool(scope_tool(tool, true)).map_err(core_error)?;
@@ -654,7 +655,7 @@ pub(super) async fn execute(
                     Arc::new(super::local::LocalTool {
                         name,
                         store: store.clone(),
-                        workspace: super::workspaces::workspace_path(&root, agent),
+                        workspace: root.clone(),
                         shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
                     }),
                     queen && matches!(name, "read" | "write" | "edit"),
@@ -766,9 +767,8 @@ pub(super) async fn execute(
             super::harness::initial_board(view, phase)
         ));
     }
-    if !query {
-        task_context.push_str(&conversation.prompt(if start == Start::Web { 3072 } else { ant3_platform::limits::CONVERSATION_PROMPT_BYTES }));
-    }
+    let context_budget = if query || start == Start::Web { 6144 } else { ant3_platform::limits::CONVERSATION_PROMPT_BYTES };
+    task_context.push_str(&conversation.prompt(context_budget));
     task_context.push_str(&individual);
     if web_sources {
         let query = match &target {

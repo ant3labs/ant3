@@ -73,6 +73,24 @@ fn receipt(
     Ok(())
 }
 impl Store {
+    /// An invitation is not a claim. Never share the root's writable files
+    /// with unclaimed peers, auditors or workers assigned to a different child.
+    pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
+        self.transaction(|tx| {
+            let task: Option<String> = tx.query_row(
+                "SELECT claimed_task_id FROM board_members WHERE instance_id=? AND claimed_task_id IS NOT NULL",
+                [instance], |row| row.get(0),
+            ).optional()?;
+            let Some(task) = task else { return Ok(None) };
+            let mut stmt = tx.prepare(
+                "SELECT instance_id FROM board_members WHERE claimed_task_id=?
+                 ORDER BY invitation_order DESC, rowid DESC",
+            )?;
+            let legacy = stmt.query_map([&task], |row| row.get(0))?.collect::<Result<_, _>>()?;
+            Ok(Some((task, legacy)))
+        })
+    }
+
     pub fn workspace_catalog(&self) -> PResult<Value> {
         let instances=self.transaction(|tx|{
             let mut stmt=tx.prepare("SELECT json_object('id',i.id,'preset_name',i.preset_name,'state',i.state,'artifact_count',(SELECT count(*) FROM workspace_artifacts a WHERE a.instance_id=i.id)) FROM instances i ORDER BY i.created_at DESC LIMIT 200")?;
@@ -99,12 +117,34 @@ impl Store {
             return Err(fault(400, "invalid_workspace_write"));
         }
         let fingerprint = format!("write:{}", serde_json::to_string(input)?);
+        self.save_workspace_file(run, &input.path, key, &fingerprint, input.content.as_bytes(), write_file)
+    }
+
+    pub fn import_workspace_artifact(
+        &self, run: &str, path: &str, key: &str, artifact: &str,
+        create: impl FnOnce(&str, &[u8]) -> PResult<()>,
+    ) -> PResult<Value> {
+        if path.trim().is_empty() { return Err(fault(400, "invalid_workspace_write")); }
+        let meta = self.read_workspace_artifact(run, artifact)?;
+        if meta["source_state"] != "completed" || meta["integrity_verified"] != true {
+            return Err(fault(409, "workspace_artifact_not_ready"));
+        }
+        drop(meta);
+        let bytes = self.workspace_artifact_bytes(artifact)?;
+        let fingerprint = format!("import:{}", json!([artifact, path]));
+        self.save_workspace_file(run, path, key, &fingerprint, &bytes, |instance| create(instance, &bytes))
+    }
+
+    fn save_workspace_file(
+        &self, run: &str, path: &str, key: &str, fingerprint: &str, bytes: &[u8],
+        write_file: impl FnOnce(&str) -> PResult<()>,
+    ) -> PResult<Value> {
         // Keep concurrent local writes and their retries ordered while allowing other
         // database operations to proceed during the filesystem callback.
         let _write = self.workspace_writes.lock()
             .map_err(|_| fault(500, "workspace_write_lock_poisoned"))?;
         let (instance, saved) = self.transaction(|tx| {
-            Ok((scope(tx, run)?, prior(tx, run, key, &fingerprint)?))
+            Ok((scope(tx, run)?, prior(tx, run, key, fingerprint)?))
         })?;
         if let Some(saved) = saved {
             return Ok(saved);
@@ -112,19 +152,19 @@ impl Store {
         write_file(&instance)?;
         let value = json!({
             "instance_id": instance,
-            "path": input.path,
-            "bytes": input.content.len(),
-            "digest": digest(&input.content),
+            "path": path,
+            "bytes": bytes.len(),
+            "digest": digest(bytes),
             "saved": true,
         });
         self.transaction(|tx| {
             scope(tx, run)?;
-            receipt(tx, run, key, &fingerprint, &value)?;
+            receipt(tx, run, key, fingerprint, &value)?;
             event(
                 tx,
                 "workspace.file_written",
                 &instance,
-                json!({"run_id":run,"path":input.path,"bytes":input.content.len()}),
+                json!({"run_id":run,"path":path,"bytes":bytes.len()}),
             )?;
             Ok(value)
         })

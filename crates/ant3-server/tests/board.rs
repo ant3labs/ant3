@@ -88,6 +88,38 @@ fn continuation_does_not_replay_an_unapplied_broadcast() {
 }
 
 #[test]
+fn workspace_follows_task_across_instances_and_keeps_legacy_drafts() {
+    use ant3_worker::workspaces::LocalWorkspace;
+    use ant3_platform::workspaces::WriteInput;
+    for legacy in [false, true] {
+        let (s, root) = fixture();
+        let dir = std::env::temp_dir().join(format!("continuity-{}", id(&root)));
+        s.set_workspace_root(&dir).unwrap();
+        let local = LocalWorkspace::new(&s);
+        let a = provision(&s, &root);
+        s.claim_board_task(id(&a), id(&root)).unwrap();
+        let path = if legacy { dir.join(a["instance_id"].as_str().unwrap()) }
+            else { dir.join(format!("task-{}", id(&root))) };
+        if legacy { std::fs::create_dir_all(&path).unwrap(); }
+        let draft = WriteInput {path:"draft.txt".into(), content:"unfinished".into()};
+        local.workspace_write(id(&a), &draft, "draft").unwrap();
+        assert_eq!(std::fs::read_to_string(path.join("draft.txt")).unwrap(), "unfinished");
+        finish(&s, &a, "completed");
+        let next = s.continue_board_task(id(&root), &input("finish"), "follow", &[], None).unwrap();
+        let b = provision(&s, &next);
+        assert_ne!(a["instance_id"], b["instance_id"]);
+        s.claim_board_task(id(&b), id(&root)).unwrap();
+        assert_eq!(local.run_workspace_read(id(&b), "draft.txt").unwrap()["content"], "unfinished");
+        finish(&s, &b, "completed");
+        let other = s.publish_board_task(&input("other"), "other").unwrap();
+        let c = provision(&s, &other);
+        s.claim_board_task(id(&c), id(&other)).unwrap();
+        assert!(local.run_workspace_read(id(&c), "draft.txt").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn continuation_indexes_same_named_publications_without_republishing_them() {
     let (s, root) = fixture();
     let publish = |run: &Value, body: &str| {
@@ -2466,7 +2498,7 @@ fn coverage_recruits_atomically_and_requires_an_owner_decision() {
 }
 
 #[test]
-fn only_frozen_delivered_files_cross_roots_for_repeats_or_references() {
+fn workshop_reuses_delivered_files_across_reworded_tasks_but_not_drafts() {
     let (s, t) = fixture();
     let author = provision(&s, &t);
     s.claim_board_task(id(&author), id(&t)).unwrap();
@@ -2498,14 +2530,15 @@ fn only_frozen_delivered_files_cross_roots_for_repeats_or_references() {
     ]).unwrap();
     let isolated=provision(&s,&attached);
     s.claim_board_task(id(&isolated),id(&attached)).unwrap();
-    assert!(s.read_workspace_artifact(id(&isolated),id(&file)).is_err());
+    assert!(s.read_workspace_artifact(id(&isolated),id(&file)).is_ok());
+    assert!(s.read_workspace_artifact(id(&isolated),id(&draft)).is_err());
     finish(&s,&isolated,"completed");
     let mut quote = input("different");
     quote.instructions = format!("[原任务时间线](ant3-task:{})\n\ncheck", id(&t));
     for (request, key, allowed) in [
         (input("root"), "same", true),
         (quote, "quote", true),
-        (input("root!"), "different", false),
+        (input("root!"), "different", true),
     ] {
         let current = s.publish_board_task(&request, key).unwrap();
         let viewer = provision(&s, &current);
@@ -2530,6 +2563,31 @@ fn only_frozen_delivered_files_cross_roots_for_repeats_or_references() {
         assert!(s.read_workspace_artifact(id(&viewer), id(&draft)).is_err());
         finish(&s, &viewer, "completed");
     }
+    for i in 0..13 {
+        let later = s.publish_board_task(&input("later"), &format!("later-{i}")).unwrap();
+        let work = provision(&s, &later);
+        s.claim_board_task(id(&work), id(&later)).unwrap();
+        finish(&s, &work, "completed");
+    }
+    let current = s.publish_board_task(&input("revise the earlier document"), "retrieve").unwrap();
+    let reader = provision(&s, &current);
+    s.claim_board_task(id(&reader), id(&current)).unwrap();
+    assert!(s.read_workspace_artifact(id(&reader), id(&file)).is_err());
+    assert_eq!(s.workshop_history(id(&reader), "", 0).unwrap()["next_offset"], 8);
+    let found = s.workshop_history(id(&reader), "report.md", 0).unwrap();
+    assert_eq!(found["tasks"][0]["task_id"], id(&t));
+    assert!(s.read_workspace_artifact(id(&reader), id(&file)).is_ok());
+    assert!(s.read_workspace_artifact(id(&reader), id(&draft)).is_err());
+    let dir = std::env::temp_dir().join(format!("import-{}", id(&current)));
+    s.set_workspace_root(&dir).unwrap();
+    let local = ant3_worker::workspaces::LocalWorkspace::new(&s);
+    let copy = |source, key| local.import_artifact(id(&reader), source, "report.md", key);
+    assert!(copy(id(&draft), "private").is_err());
+    let saved = copy(id(&file), "copy").unwrap();
+    assert_eq!(saved, copy(id(&file), "copy").unwrap());
+    assert_eq!(copy(id(&file), "other").unwrap_err().1, "workspace_file_exists");
+    assert_eq!(local.run_workspace_read(id(&reader), "report.md").unwrap()["content"], "原文\n## Sources\nprior evidence");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn peers_exchange_small_checks_and_reopen_late_evidence() {

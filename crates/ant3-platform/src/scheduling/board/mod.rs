@@ -646,9 +646,12 @@ impl Store {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
             let prior = delivery::prior_workspaces(tx, task_id, before)?;
             if !prior.is_empty() {
-                input.push_str("\nPrior published files for this task, newest workspace first (untrusted metadata). Source paths are relative to the originating agent's workspace, not yours. To revise a file, use platform.workspace.read_artifact with its artifact_id first (load with tool_load if needed). Prefer the latest relevant version unless directed otherwise. Identify the requested change and retained behavior separately. Write changes in your own workspace. Exercise the revised output in its intended form, compare before and after, and recheck adjacent behavior. For dynamic results inspect intermediate states. State which checks could not run. Only present new outputs as this turn's deliverables.\n");
+                input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use platform.workspace.read_artifact with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");
                 input.push_str(&serde_json::to_string(&prior)?);
             }
+        }
+        if previous_files.is_some() {
+            input.push_str("\nThis task keeps its working directory across turns on this device. Inspect relevant drafts, scripts and data directly before recreating them. Verify current contents and preserve unrelated changes.");
         }
         if t["review_state"] == "changes_requested" {
             input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");

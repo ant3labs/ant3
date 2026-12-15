@@ -34,9 +34,17 @@ struct PathInput {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct HistoryInput {
+    history_query: String,
+    #[serde(default)]
+    offset: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Write {
     path: String,
-    content: String,
+    content: Option<String>,
+    artifact_id: Option<String>,
     command_key: String,
 }
 #[derive(Deserialize)]
@@ -118,14 +126,14 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
         }
         2 => {
             let i: Write = decode(args)?;
-            workspace.workspace_write(
-                run,
-                &WriteInput {
-                    path: i.path,
-                    content: i.content,
-                },
-                &i.command_key,
-            )
+            match (i.content, i.artifact_id) {
+                (Some(content), None) => workspace.workspace_write(
+                    run, &WriteInput { path: i.path, content }, &i.command_key,
+                ),
+                (None, Some(id)) if workspace.directory.is_none() =>
+                    workspace.import_artifact(run, &id, &i.path, &i.command_key),
+                _ => return Err(Error::new("invalid_arguments")),
+            }
         }
         3 => {
             let i: Publish = decode(args)?;
@@ -145,10 +153,12 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
             })
         }
         4 => {
-            if args.as_object().is_none_or(|o| !o.is_empty()) {
-                return Err(Error::new("invalid_arguments"));
+            if args.as_object().is_some_and(|o| o.is_empty()) {
+                store.run_workspace_artifacts(run)
+            } else {
+                let i: HistoryInput = decode(args)?;
+                store.workshop_history(run, &i.history_query, i.offset)
             }
-            store.run_workspace_artifacts(run)
         }
         _ => {
             let i: Artifact = decode(args)?;

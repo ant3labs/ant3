@@ -15,7 +15,7 @@ fn spec(index: usize) -> ToolSpec {
     let key = json!({"type":"string","minLength":1,"maxLength":160});
     let (description, properties, required) = match index {
         0 => (
-            "List files in your own instance workspace. Use relative paths; an empty path lists the root.",
+            "List files in the current task workspace. Use relative paths; an empty path lists the root.",
             json!({"path":path}),
             vec!["path"],
         ),
@@ -25,9 +25,9 @@ fn spec(index: usize) -> ToolSpec {
             vec!["path"],
         ),
         2 => (
-            "Write or replace a UTF-8 file in your instance workspace, creating parent directories. Relative paths only, at most 8 MiB. Use a stable command_key; no append or delete operation exists.",
-            json!({"path":path,"content":{"type":"string","maxLength":crate::limits::WORKSPACE_TEXT_BYTES},"command_key":key}),
-            vec!["path", "content", "command_key"],
+            "Supply either content to write UTF-8 (up to 8 MiB), or artifact_id to copy a readable completed snapshot including binary files into a NEW task-local path (omit workdir). Use a stable command_key.",
+            json!({"path":path,"content":{"type":"string","maxLength":crate::limits::WORKSPACE_TEXT_BYTES},"artifact_id":{"type":"string"},"command_key":key}),
+            vec!["path", "command_key"],
         ),
         3 => (
             "Publish an immutable named file or JSON snapshot with source Run identity. Provide exactly one of path or value. Files can be text or binary up to 256 MiB. JSON values are limited to 8 MiB. Snapshots stay attributable to your instance; cite their artifact IDs in task output or messages. Published content from running/failed sources is provisional evidence; publishing does not complete your task or certify truth.",
@@ -35,8 +35,8 @@ fn spec(index: usize) -> ToolSpec {
             vec!["name", "command_key"],
         ),
         4 => (
-            "List published file and JSON evidence from your own instance. Check source_state and digest; running/failed sources are provisional. This does not expose private peer files.",
-            json!({}),
+            "Without arguments list this instance's publications. Supply history_query to find earlier completed workshop tasks by title, request, reply or delivered filename. Empty query lists recent history. Use next_offset for older pages. No private drafts.",
+            json!({"history_query":{"type":"string","maxLength":256},"offset":{"type":"integer","minimum":0}}),
             vec![],
         ),
         _ => (
