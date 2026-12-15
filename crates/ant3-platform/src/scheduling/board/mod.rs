@@ -1040,6 +1040,23 @@ impl Store {
             (available.max(0)/cost - pending - depth - 1).clamp(0,crate::limits::BOARD_SPLIT_CHILDREN as i64));
         Ok(json!({"remaining_energy":available,"mean_run_energy":average,"estimated_child_capacity":headroom}))
     }
+    /// Diagnostic profiles describe individual runs, including peers and old
+    /// attempts. Only the runner can describe the current model's authority.
+    pub fn agent_board_view(
+        &self, run: &str, offset: usize, limit: usize, neighborhood: bool,
+    ) -> PResult<Value> {
+        let mut view = self.read_board_view(run, offset, limit, neighborhood)?;
+        if let Some(target) = view["target_task"].as_object_mut() {
+            target.remove("execution_profile");
+        }
+        for task in view["tasks"].as_array_mut().into_iter().flatten() {
+            if let Some(fields) = task.as_object_mut() {
+                fields.remove("execution_profile");
+            }
+        }
+        Ok(view)
+    }
+
     /// Neighborhood view: the Agent sees its target, claimed work, their
     /// ancestors and direct children — local perception for swarm emergence.
     /// `neighborhood=false` keeps the full root board (operator/control-plane

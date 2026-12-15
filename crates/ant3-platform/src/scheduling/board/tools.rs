@@ -176,7 +176,7 @@ impl Tool for BoardTool {
                     Some("all") => false,
                     _ => return Err(Error::new("invalid_arguments")),
                 };
-                self.store.read_board_view(
+                self.store.agent_board_view(
                     &self.run,
                     input.offset,
                     input.limit,

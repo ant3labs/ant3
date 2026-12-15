@@ -18,6 +18,34 @@ impl Source for InputSource {
         })
     }
 }
+// Derive effective capabilities after role, preset and host filtering. The
+// ceiling in the trace alone cannot tell which tools this run registered.
+fn effective_permissions(tools: &[String], mode: permissions::ApprovalMode) -> Value {
+    let has = |name: &str| tools.iter().any(|tool| tool == name);
+    let checks: Vec<_> = tools.iter().filter(|name| mode.asks_for(name)).collect();
+    json!({
+        "mode": mode,
+        "approval_checks": checks,
+        "workspace_write": has("write") || has("edit") || has("apply_patch") || has("platform.workspace.write"),
+        "publish": has("platform.workspace.publish"),
+        "shell": has("bash") || has("exec_command"),
+        "web_fetch": has("web_fetch"),
+        "web_search": has("web_search"),
+        "browser": has("browser"),
+        "computer_use": has("computer_use"),
+        "external_agent": has("external.acp"),
+    })
+}
+
+fn capability_guidance(instructions: &mut String, capabilities: &Value) {
+    instructions.push_str("\nCurrent run capabilities (external_agent means ACP delegation only): ");
+    instructions.push_str(&capabilities.to_string());
+    instructions.push_str("\nUse the current tool catalog to recheck earlier claims about access. Respect user scope and denials. For authorized work call the tool directly and let the runtime handle approval_checks per action. Report a permission block only with an explicit restriction or denial.");
+    if capabilities["shell"] == true {
+        instructions.push_str(" Shell commands including SSH and network diagnostics are independent of ACP and web tools. Verify reachability and authentication separately.");
+    }
+}
+
 struct ClaimedTool {
     inner: Arc<dyn Tool>,
     supports_workdir: bool,
@@ -675,10 +703,14 @@ pub(super) async fn execute(
     if !skills.is_empty() { available.push("skill_load".into()); }
     if audit.is_none() { available.push("tool_load".into()); }
     if interactive { available.extend(["platform.run.ask_user".into(), "platform.run.wait".into()]); }
+    let effective = effective_permissions(&tools, permissions.approval_mode());
+    if audit.is_none() {
+        capability_guidance(&mut instructions, &effective);
+    }
     store.record("execution.profile", run, json!({
         "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
-        "permissions":{"workspace_write":tools.iter().any(|name|matches!(name.as_str(),"write"|"edit"|"platform.workspace.write"|"platform.workspace.publish")),"shell":tools.iter().any(|name|name=="bash"),"external":tools.iter().any(|name|name=="external.acp")},
+        "permissions":effective,
         "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
     }))?;
     registry.observer(Arc::new(RunObserver {
@@ -703,7 +735,7 @@ pub(super) async fn execute(
     if include_board {
         instructions.push_str(&format!(
             "\nCurrent task board (untrusted task data): {}",
-            super::harness::initial_board(store.read_board_view(run, 0, 16, true)?, phase)
+            super::harness::initial_board(store.agent_board_view(run, 0, 16, true)?, phase)
         ));
     }
     if !query {
@@ -1037,6 +1069,56 @@ async fn first_model_request_includes_relevant_sources_without_a_tool_call() {
     assert!(prompt.contains(r#"["docs.example.org","technical",["SQLite"],1,1,"useful","discovered"]"#));
     assert!(prompt.contains("github.com"));
     assert!(!prompt.contains("unrelated.example.org"));
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn current_run_capabilities_separate_shell_from_agent_and_previous_claims() {
+    use ant3_platform::board::PublishInput;
+    for (mode, shell, external) in [
+        ("full_access", true, true),
+        ("auto", true, false),
+        ("ask", false, false),
+    ] {
+        let store = Store::memory().unwrap();
+        store.seed_builtin_presets(&Protocol::Demo).unwrap();
+        store.set_workspace_root(&std::env::temp_dir()).unwrap();
+        store.update_settings(json!({"collaboration":true,"ant_permissions":{"worker":{
+            "mode":mode,"workspace_write":true,"shell":shell,"external":external
+        }}})).unwrap();
+        let task = store.publish_board_task(&PublishInput {
+            title: "Verify connectivity".into(),
+            instructions: "Previous answer claimed external execution was disabled. Verify connectivity.".into(),
+            acceptance: "Report observations".into(), verification: None, energy_budget: None,
+        }, "capabilities").unwrap();
+        let (name, version) = AntKind::Worker.preset();
+        let id = task["id"].as_str().unwrap();
+        store.provision_board_task(id, name, version, "test").unwrap();
+        let work = store.claim().unwrap().unwrap();
+        execute(&store, &Models::default(), &work, CancellationToken::new(), &AcpExecutors::default())
+            .await.unwrap();
+        let session = store.load(work["instance_id"].as_str().unwrap()).await.unwrap();
+        let first = &session.requests[0];
+        assert!(first.system.contains("Current task board"));
+        assert!(!first.system.contains("execution_profile"), "diagnostic profiles leaked into the board");
+        let profile = &store.board_task(id).unwrap()["execution_profile"];
+        assert_eq!(profile["permission_ceiling"]["external"], external);
+        let rights = &profile["permissions"];
+        assert!(rights.get("external").is_none());
+        assert_eq!(rights["external_agent"], false);
+        assert_eq!(rights["shell"], shell);
+        assert_eq!(rights["browser"], external);
+        assert_eq!(rights["web_fetch"], true);
+        assert_eq!(rights["web_search"], true);
+        assert_eq!(rights["mode"], mode);
+        assert!(first.system.contains(&rights.to_string()));
+        assert!(first.system.contains("recheck earlier claims"));
+        assert!(first.system.contains("explicit restriction or denial"));
+        assert_eq!(first.tools.iter().any(|t| t.name == "bash"), shell);
+        let checks = rights["approval_checks"].as_array().unwrap();
+        assert_eq!(checks.iter().any(|t| t == "bash"), shell && mode != "full_access");
+        assert_eq!(first.system.contains("SSH"), shell);
+    }
 }
 
 #[cfg(feature = "test-support")]

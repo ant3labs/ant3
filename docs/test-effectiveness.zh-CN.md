@@ -2,6 +2,8 @@
 
 记录实际发生的测试和 CI 检查结果，用于决定保留、补充或调整哪些用例。范围包括单元测试、集成测试、回归测试和 CI 脚本。
 
+2026-12-15 漏检后补测。[工蚁首轮请求测试](../crates/ant3-worker/src/runner.rs)预期模型按本轮命令权限判断能否执行，旧版实际将任务看板的诊断配置一并发送，缺少 ACP 的工蚁看到含义不清的 `external: false`。修复前断言看板不含诊断配置失败。分离[模型看板](../crates/ant3-platform/src/scheduling/board/mod.rs)与运行记录后，完全访问、命令需审批且外部智能体关闭、命令停用三种配置均通过，任务详情仍保留诊断记录。该测试检查模型实际输入和工具注册，不连接远端。
+
 2026-12-15 无关失败及补测。`cargo test -p ant3-server --test presets --test routing` 首次在[遥测模块](../crates/ant3-telemetry/src/lib.rs)编译时遇到借用生命周期错误 E0597，未执行配置检查。修正后 28 项通过。[命令会话测试](../crates/ant3-worker/src/actions.rs)分别验证前台完整读取 900000 字节和后台无人轮询时仍保留尾部、退出且不影响其他会话。此前未覆盖前台大输出，补测后通过。
 
 2026-12-15 漏检后补测。[验收](../crates/ant3-server/tests/audit.rs)先复现追问缺少原始要求，后验证按用户轮次重置预算、保留同轮上限及修订对照。旧用例直接提交通过时被修订证据检查拦截，补充目标和证据后通过。[工作坊](../crates/ant3-server/tests/board.rs)覆盖旁支受阻、增量复核和中断后只恢复公开来源。修正测试中多余的待认领任务和遗漏的认领步骤后通过。[续约](../crates/ant3-worker/src/scheduler.rs)阻塞单线程执行超过租期仍保有所有权。[知识入库](../crates/ant3-platform/src/colony_knowledge/harvest.rs)用两份历史验收记录离线回放，四条候选可召回，三条有原文依据。[上下文](../crates/ant3-core/src/context.rs)验证重复摘要只保留一份且新增内容不丢失。[网站登记](../crates/ant3-worker/src/actions/web/tests.rs)覆盖摘要前缀和正文淘汰。实际缓存收益和图形交付正确性仍需新任务验证。
