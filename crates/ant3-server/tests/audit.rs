@@ -275,6 +275,98 @@ fn interaction_can_pass_while_the_deliverable_fails() {
 }
 
 #[test]
+fn previous_database_keeps_tasks_and_backfills_review_levels() {
+    let path = std::env::temp_dir().join(format!("review-{}.sqlite", uuid::Uuid::new_v4()));
+    let s = Store::open(&path).unwrap();
+    let collaborative = s.publish_board_task(&input("group", None), "group").unwrap();
+    s.update_settings(json!({"collaboration":false})).unwrap();
+    let solo = s.publish_board_task(&input("solo", None), "solo").unwrap();
+    drop(s);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("ALTER TABLE board_tasks DROP COLUMN review_level;
+        DELETE FROM settings WHERE key='review_level';
+        PRAGMA user_version=44;").unwrap();
+    drop(db);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.board_task(id(&collaborative)).unwrap()["review_level"], "L3");
+    assert_eq!(s.board_task(id(&solo)).unwrap()["review_level"], "L1");
+    assert_eq!(s.settings().unwrap()["review_level"], "L3");
+    drop(s);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn review_level_is_snapshotted_and_routes_to_the_right_reviewer() {
+    use ant3_platform::audit::Reviewers;
+    for (level, worker, soldier, expected) in [
+        ("L1", true, true, "none"),
+        ("L2", true, true, "worker"),
+        ("L2", false, true, "unavailable"),
+        ("L3", true, true, "soldier"),
+        ("L3", true, false, "worker"),
+        ("L3", false, false, "unavailable"),
+        ("L4", true, true, "soldier"),
+        ("L4", true, false, "unavailable"),
+    ] {
+        let s = Store::memory().unwrap();
+        s.seed_builtin_presets(&Protocol::Demo).unwrap();
+        s.publish(preset("worker")).unwrap();
+        assert_eq!(s.settings().unwrap()["review_level"], "L3");
+        s.update_settings(json!({"review_level":level})).unwrap();
+        let t = s.publish_board_task(&input("review", None), "review").unwrap();
+        assert_eq!(t["review_level"], level);
+        s.update_settings(json!({"review_level":"L1"})).unwrap();
+        let r = work(&s, &t);
+        s.claim_board_task(id(&r), id(&t)).unwrap();
+        s.finish(id(&r), r["instance_id"].as_str().unwrap(), "completed",
+            json!({"output":"Evidence.", "completion_kind":"delivery"})).unwrap();
+        s.reconcile_board_with_reviewers(Reviewers { worker, soldier }).unwrap();
+        let task = s.board_task(id(&t)).unwrap();
+        if expected == "none" {
+            assert_eq!(task["audits"], json!([]));
+            continue;
+        }
+        assert_eq!(task["delivery"]["review_level"], level);
+        if expected == "unavailable" {
+            assert_eq!(task["delivery"]["audit_state"], "inconclusive");
+            assert_eq!(task["delivery"]["verdict"]["status"], "unknown");
+            assert!(s.claim().unwrap().is_none());
+            continue;
+        }
+        let reviewer = dispatch_audit(&s);
+        assert_ne!(r["instance_id"], reviewer["instance_id"]);
+        assert_eq!(reviewer["snapshot"]["ant_kind"], expected);
+        read_all(&s, id(&reviewer));
+        let mut verdict = json!({"status":"passed","reason":"checked"});
+        if level == "L4" {
+            assert_eq!(s.submit_board_audit(id(&reviewer), &verdict).unwrap_err().1, "audit_objectives_required");
+            verdict["objectives"] = json!([{"goal":"report","status":"passed","evidence":"verified report"}]);
+        }
+        s.submit_board_audit(id(&reviewer), &verdict).unwrap();
+        finish(&s, &reviewer, "checked");
+        assert_eq!(s.board_task(id(&t)).unwrap()["delivery"]["audit_state"], "passed");
+    }
+}
+
+#[test]
+fn review_levels_respect_explicit_verification_and_solo_mode() {
+    let s = Store::memory().unwrap();
+    s.publish(preset("worker")).unwrap();
+    s.publish(preset("auditor")).unwrap();
+    assert!(s.update_settings(json!({"review_level":"L5"})).is_err());
+    s.update_settings(json!({"review_level":"L1"})).unwrap();
+    let t = s.publish_board_task(&input("review", Some(policy())), "review").unwrap();
+    let run = work(&s, &t);
+    s.claim_board_task(id(&run), id(&t)).unwrap();
+    finish(&s, &run, "Evidence.");
+    assert_eq!(s.board_task(id(&t)).unwrap()["audits"][0]["preset_name"], "auditor");
+    s.update_settings(json!({"collaboration":false,"review_level":"L4"})).unwrap();
+    let t = s.publish_board_task(&input("solo", None), "solo").unwrap();
+    assert_eq!(t["review_level"], "L1");
+    assert_eq!(s.settings().unwrap()["review_level"], "L4");
+}
+
+#[test]
 fn default_soldier_reworks_blockers_and_material_corrections_only_once() {
     for severity in ["warning", "blocking", "correction"] {
         let (s, t) = fixture(None);

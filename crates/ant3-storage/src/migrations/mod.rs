@@ -116,6 +116,14 @@ pub(super) fn upgrade(tx: &Transaction<'_>, version: i64) -> PResult<()> {
     if version < 43 {
         schema43::migrate(tx)?;
     }
+    if version < 45 && !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_tasks') WHERE name='review_level')",
+        [], |row| row.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE board_tasks ADD COLUMN review_level TEXT NOT NULL DEFAULT 'L3'
+            CHECK(review_level IN ('L1','L2','L3','L4'));
+            UPDATE board_tasks SET review_level='L1' WHERE collaboration=0;")?;
+    }
     Ok(())
 }
 

@@ -2,6 +2,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Default to the existing independent review, with a worker fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReviewLevel {
+    L1,
+    L2,
+    #[default]
+    L3,
+    L4,
+}
+
 pub struct Group {
     pub title: &'static str,
     pub dimensions: &'static [Dimension],

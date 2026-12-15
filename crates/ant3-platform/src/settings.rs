@@ -23,6 +23,7 @@ pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub collaboration: bool,
+    pub review_level: ant3_domain::collaboration::ReviewLevel,
     pub collaboration_preferences: ant3_domain::collaboration::Preferences,
     pub default_work_ant: String,
     pub traces: TraceSettings,
@@ -36,6 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             collaboration: true,
+            review_level: Default::default(),
             collaboration_preferences: Default::default(),
             default_work_ant: AntKind::Worker.preset().0.into(),
             traces: TraceSettings::default(),
@@ -127,6 +129,7 @@ impl Settings {
             .collect::<Result<Vec<_>, _>>()?;
         for (key, body) in rows {
             match key.as_str() {
+                "review_level" => settings.review_level = serde_json::from_str(&body)?,
                 "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
                 "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(&body)?,
                 "default_work_ant" => settings.default_work_ant = serde_json::from_str(&body)?,
@@ -145,6 +148,7 @@ impl Settings {
     pub(crate) fn save(tx: &Transaction<'_>, settings: &Self) -> PResult<()> {
         settings.validate()?;
         for (key, section) in [
+            ("review_level", json!(settings.review_level)),
             ("collaboration", json!(settings.collaboration)),
             ("collaboration_preferences", json!(settings.collaboration_preferences)),
             ("default_work_ant", json!(settings.default_work_ant)),
@@ -209,6 +213,7 @@ impl Settings {
     pub fn to_json(&self) -> Value {
         json!({
             "collaboration": self.collaboration,
+            "review_level": self.review_level,
             "collaboration_preferences": self.collaboration_preferences,
             "default_work_ant": self.default_work_ant,
             "traces": self.traces,

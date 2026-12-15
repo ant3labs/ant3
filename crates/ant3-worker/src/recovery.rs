@@ -4,14 +4,18 @@ pub(super) fn core_error(error: Error) -> Fault {
 }
 
 pub async fn recover(store: &Store) -> PResult<()> {
-    recover_platform(store, false).await
+    recover_platform(store, Default::default()).await
 }
 
 pub async fn recover_with_models(store: &Store, models: &Models) -> PResult<()> {
-    recover_platform(store, models.default_provider().is_some()).await
+    recover_with_executors(store, models, &AcpExecutors::default()).await
 }
 
-async fn recover_platform(store: &Store, soldier_available: bool) -> PResult<()> {
+pub async fn recover_with_executors(store: &Store, models: &Models, acp: &AcpExecutors) -> PResult<()> {
+    recover_platform(store, scheduler::reviewers(store, models, acp)).await
+}
+
+async fn recover_platform(store: &Store, reviewers: ant3_platform::audit::Reviewers) -> PResult<()> {
     // The daemon's OS file lock proves no older platform process still owns these sessions.
     for agent in store.active_sessions()? {
         let session = store.load(&agent).await.map_err(core_error)?;
@@ -26,5 +30,5 @@ async fn recover_platform(store: &Store, soldier_available: bool) -> PResult<()>
     store.recover_startup()?;
     store.reconcile_fleets()?;
     store.reconcile_messages()?;
-    store.reconcile_board_with_soldier(soldier_available)
+    store.reconcile_board_with_reviewers(reviewers)
 }

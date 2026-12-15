@@ -31,7 +31,7 @@ mod self_check;
 pub mod workspaces;
 #[cfg(feature = "test-support")]
 use fixture::DemoModel;
-pub use recovery::{recover, recover_with_models};
+pub use recovery::{recover, recover_with_executors, recover_with_models};
 pub use acp::{AcpExecutors, AcpSource};
 pub use colony_memory::STDIO_FLAG as COLONY_ENVIRONMENT_MCP_FLAG;
 pub use ant3_plugins::mcp::stdio_bridge as colony_environment_mcp;

@@ -194,7 +194,7 @@ async fn run_workers(
         let (_, active_models) = store.configured_models(&models);
         let executors = acp.snapshot();
         if let Err(error) =
-            store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &executors))
+            store.reconcile_board_with_reviewers(reviewers(&store, &active_models, &executors))
         {
             eprintln!("Task board reconciliation failed: {error}");
         }
@@ -284,14 +284,21 @@ async fn run_workers(
     }
     let (_, active_models) = store.configured_models(&models);
     if let Err(error) =
-        store.reconcile_board_with_soldier(soldier_available(&store, &active_models, &acp.snapshot()))
+        store.reconcile_board_with_reviewers(reviewers(&store, &active_models, &acp.snapshot()))
     {
         eprintln!("Task board settlement failed: {error}");
     }
 }
 
-fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool {
-    let (name, version) = AntKind::Soldier.preset();
+pub(super) fn reviewers(store: &Store, models: &Models, acp: &AcpExecutors) -> ant3_platform::audit::Reviewers {
+    ant3_platform::audit::Reviewers {
+        soldier: reviewer_available(store, models, acp, AntKind::Soldier),
+        worker: reviewer_available(store, models, acp, AntKind::Worker),
+    }
+}
+
+fn reviewer_available(store: &Store, models: &Models, acp: &AcpExecutors, kind: AntKind) -> bool {
+    let (name, version) = kind.preset();
     let Ok(configuration) = store.preset_configuration(name, version) else {
         return false;
     };
@@ -300,7 +307,7 @@ fn soldier_available(store: &Store, models: &Models, acp: &AcpExecutors) -> bool
         |choice| store.preset_model(choice).is_ok(),
     );
     (harness && !configuration.agent_only) || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
-        && store.settings_config().is_ok_and(|settings| settings.ant_permissions.soldier.allows_external()))
+        && store.settings_config().is_ok_and(|settings| settings.ant_permissions.for_kind(kind).allows_external()))
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS board_tasks(
  preset_name TEXT,preset_version TEXT,route_reason TEXT,instance_id TEXT REFERENCES instances(id),
  run_id TEXT REFERENCES runs(id),source_run_id TEXT REFERENCES runs(id),result TEXT,error TEXT,verification TEXT,
  collaboration INTEGER NOT NULL DEFAULT 1,
+ review_level TEXT NOT NULL DEFAULT 'L3' CHECK(review_level IN ('L1','L2','L3','L4')),
  created_at INTEGER NOT NULL,finished_at INTEGER,
  progress_run_id TEXT REFERENCES runs(id),progress_message TEXT,progress_updated_at INTEGER,
  retry_attempts INTEGER NOT NULL DEFAULT 0,rework_chain INTEGER NOT NULL DEFAULT 0,

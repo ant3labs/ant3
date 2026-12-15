@@ -32,7 +32,7 @@ fn digest(body: &str) -> String {
 
 fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let row: String = tx.query_row(
-        "SELECT json_object('id',id,'task_id',task_id,'attempt',attempt,'state',state,'preset_name',preset_name,'preset_version',preset_version,'max_auto_reworks',max_auto_reworks,'evidence_digest',evidence_digest,'acceptance',acceptance,'fleet_id',fleet_id,'instance_id',instance_id,'run_id',run_id,'verdict',json(verdict),'auto_rework',auto_rework,'error',error,'created_at',created_at,'finished_at',finished_at,'expires_at',expires_at) FROM board_verifications WHERE id=?",
+        "SELECT json_object('id',id,'task_id',task_id,'review_level',(SELECT review_level FROM board_tasks WHERE id=board_verifications.task_id AND verification IS NULL),'attempt',attempt,'state',state,'preset_name',preset_name,'preset_version',preset_version,'max_auto_reworks',max_auto_reworks,'evidence_digest',evidence_digest,'acceptance',acceptance,'fleet_id',fleet_id,'instance_id',instance_id,'run_id',run_id,'verdict',json(verdict),'auto_rework',auto_rework,'error',error,'created_at',created_at,'finished_at',finished_at,'expires_at',expires_at) FROM board_verifications WHERE id=?",
         [id], |r| r.get(0),
     ).optional()?.ok_or_else(|| fault(404, "board_verification_not_found"))?;
     Ok(serde_json::from_str(&row)?)
@@ -61,31 +61,51 @@ fn turn_counts(tx: &Transaction<'_>, task: &str) -> PResult<(i64,i64)> {
     ).map_err(Into::into)
 }
 
-/// Open an independent audit for a settled root result.
+#[derive(Clone, Copy, Default)]
+pub struct Reviewers {
+    pub worker: bool,
+    pub soldier: bool,
+}
+
+/// The explicit policy owns acceptance and its own budget. Automatic reviews
+/// are advisory and never transfer final approval away from the operator.
 pub(crate) fn maybe_start(
     tx: &Transaction<'_>,
     task: &Value,
-    soldier_available: bool,
+    reviewers: Option<Reviewers>,
 ) -> PResult<bool> {
+    use ant3_domain::collaboration::ReviewLevel;
+    let mut unavailable = None;
     let policy = if !task["verification"].is_null() {
         serde_json::from_value::<BoardVerification>(task["verification"].clone())?
-    } else if soldier_available {
-        let (name, version) = AntKind::Soldier.preset();
-        let seeded = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
-            params![name, version],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if !seeded {
-            return Ok(false);
+    } else {
+        let Some(reviewers) = reviewers else { return Ok(false) };
+        let level: ReviewLevel = serde_json::from_value(task["review_level"].clone())?;
+        let available = |kind: AntKind, enabled: bool| -> PResult<bool> {
+            if !enabled { return Ok(false); }
+            let (name, version) = kind.preset();
+            Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
+                params![name, version], |row| row.get::<_, bool>(0))?)
+        };
+        let soldier = matches!(level, ReviewLevel::L3 | ReviewLevel::L4)
+            && available(AntKind::Soldier, reviewers.soldier)?;
+        let kind = match level {
+            ReviewLevel::L2 => AntKind::Worker,
+            ReviewLevel::L3 if !soldier => AntKind::Worker,
+            ReviewLevel::L3 | ReviewLevel::L4 => AntKind::Soldier,
+            ReviewLevel::L1 => return Ok(false),
+        };
+        if kind == AntKind::Soldier && !soldier {
+            unavailable = Some(("soldier_unavailable", "兵蚁不可用，未完成 L4 专业审计。"));
+        } else if kind == AntKind::Worker && !available(kind, reviewers.worker)? {
+            unavailable = Some(("reviewer_unavailable", "没有可用的核验者，请人工复核。"));
         }
+        let (name, version) = kind.preset();
         BoardVerification {
             preset_name: name.into(),
             preset_version: version.into(),
             max_auto_reworks: 1,
         }
-    } else {
-        return Ok(false);
     };
     let task_id = task["id"].as_str().unwrap();
     let attempt: i64 = tx.query_row(
@@ -108,6 +128,11 @@ pub(crate) fn maybe_start(
         task_id,
         json!({"id":id,"attempt":attempt,"source_run_id":task["run_id"]}),
     )?;
+    if let Some((code, reason)) = unavailable {
+        tx.execute("UPDATE board_verifications SET verdict=? WHERE id=?",
+            params![json!({"status":"unknown","reason":reason}).to_string(),id])?;
+        settle(tx, &detail(tx, &id)?, "inconclusive", Some(code))?;
+    }
     Ok(true)
 }
 
@@ -118,6 +143,9 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     let run = task["run_id"].as_str().unwrap_or_default();
     let mut snapshot = json!({"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
     snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
+    if task["verification"].is_null() {
+        snapshot["review_level"] = task["review_level"].clone();
+    }
     snapshot["task"]["state"] = task["state"].clone();
     let root = task["id"].as_str().unwrap();
     let (_, previous_input, requests) = crate::board::user_turn(tx, root)?;
@@ -674,6 +702,9 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 let evidence = serde_json::from_str::<Value>(&body)?;
+                if job["review_level"] == "L4" && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
+                    return Err(fault(409,"audit_objectives_required"));
+                }
                 if evidence["prior_artifacts_for_comparison_only"].is_array()
                     && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
                     return Err(fault(409,"audit_revision_review_required"));
@@ -784,6 +815,7 @@ impl Tool for AuditTool {
                 .board_audit_evidence(&self.run, offset, limit as usize)
         }
         .map_err(|e| match e.1.as_str() {
+            "audit_objectives_required" => Error::new(e.1).explain("L4 requires objectives and evidence for each goal, including applicable authorization and risk checks.",Value::Null),
             "audit_revision_review_required" => Error::new(e.1).explain("Compare the published revision against the prior artifact. Include objectives with concrete evidence for the requested change and regression checks. Use unknown for missing evidence.",Value::Null),
             "audit_source_review_required" => Error::new(e.1).explain("Include source_review describing actual source support and material gaps before passing.",Value::Null),
             _ => Error::new(e.1),

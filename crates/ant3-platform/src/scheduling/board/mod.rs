@@ -173,7 +173,7 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
 }
 
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
+    let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
     if value["state"] == "scheduled" {
@@ -327,6 +327,8 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             if let Some(audit) = value["audits"].as_array().and_then(|items|items.last())
                 && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)", params![id,audit["id"].as_str(),&run], |row|row.get::<_,bool>(0))? {
                 delivery["audit_state"] = audit["state"].clone();
+                delivery["review_level"] = value["review_level"].clone();
+                delivery["reviewer"] = audit["preset_name"].clone();
                 delivery["verdict"] = audit["verdict"].clone();
             }
             value["delivery"] = delivery;
@@ -438,13 +440,15 @@ fn insert_task(
 ) -> PResult<()> {
     tx.execute("INSERT INTO board_tasks(id,root_id,parent_id,title,instructions,acceptance,state,depth,source_run_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",params![id,root,parent,input.title,input.instructions,input.acceptance,if source.is_some(){"staged"}else{"pending"},depth,source,now()])?;
     if parent.is_none() {
-        let collaboration = Settings::load(tx)?.collaboration;
+        let settings = Settings::load(tx)?;
+        let collaboration = settings.collaboration;
+        let level = if collaboration { settings.review_level } else { ant3_domain::collaboration::ReviewLevel::L1 };
         if !collaboration && input.verification.is_some() {
             return Err(fault(409, "verification_requires_collaboration"));
         }
         tx.execute(
-            "UPDATE board_tasks SET collaboration=? WHERE id=?",
-            params![collaboration, id],
+            "UPDATE board_tasks SET collaboration=?,review_level=? WHERE id=?",
+            params![collaboration, json!(level).as_str(), id],
         )?;
     }
     if parent.is_none()
@@ -1370,6 +1374,14 @@ impl Store {
         self.reconcile_board_with_soldier(false)
     }
     pub fn reconcile_board_with_soldier(&self, soldier_available: bool) -> PResult<()> {
+        self.reconcile_with_policy(soldier_available.then_some(crate::audit::Reviewers {
+            soldier: true, worker: false,
+        }))
+    }
+    pub fn reconcile_board_with_reviewers(&self, reviewers: crate::audit::Reviewers) -> PResult<()> {
+        self.reconcile_with_policy(Some(reviewers))
+    }
+    fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
         self.board_transaction(|tx| {
             let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running','waiting') ORDER BY a.created_at,a.invitation_order")?;
             let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
@@ -1428,7 +1440,7 @@ impl Store {
                                 if t["parent_id"].is_null() && t["collaboration"] == true {
                                     let fresh=task(tx,claimed)?;
                                     if fresh["completion_kind"] != "reply" {
-                                        crate::audit::maybe_start(tx, &fresh, soldier_available)?;
+                                        crate::audit::maybe_start(tx, &fresh, reviewers)?;
                                     }
                                 }
                             }
