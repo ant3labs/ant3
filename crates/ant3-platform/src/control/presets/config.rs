@@ -224,3 +224,24 @@ pub(crate) fn instantiate_configured(
     }
     instantiate(definition, parameters)
 }
+
+// Model services, executors, plugins and device permissions are never imported.
+// Defer settings for an unknown preset or a skill not installed on this device.
+pub fn apply_workshop_options(tx:&Transaction<'_>,name:&str,version:&str,options:Configuration)->PResult<bool>{
+    let Some(template)=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+        params![name,version],|r|r.get::<_,String>(0)).optional()? else{return Ok(false)};
+    let mut current:Configuration=saved_configuration(tx,name,version)?.map(serde_json::from_value).transpose()?.unwrap_or_default();
+    current.skills=options.skills;
+    current.tools=options.tools;
+    current.tool_groups=options.tool_groups;
+    let groups=Configuration::TOOL_GROUPS;
+    if current.tool_groups.as_ref().is_some_and(|v|v.iter().any(|s|!groups.iter().any(|(n,_)|*n==s))) ||
+        current.tools.as_ref().is_some_and(|v|v.iter().any(|s|!Configuration::WORKSPACE_TOOLS.contains(&s.as_str()))) {return Ok(false)}
+    let builtin=Configuration::skill_options(AntKind::from_preset(name,version));
+    let local=crate::board::management::names(tx)?;
+    if current.skills.as_ref().is_some_and(|v|v.iter().any(|s|!builtin.contains(&s.as_str())&&!local.contains(s))) {return Ok(false)}
+    let body=serde_json::to_string(&current)?;
+    if body.len()>crate::limits::PRESET_WORKER_CONFIG_BYTES || apply(tx,serde_json::from_str(&template)?,&current).is_err(){return Ok(false)}
+    tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![key(name,version),body,now()])?;
+    Ok(true)
+}

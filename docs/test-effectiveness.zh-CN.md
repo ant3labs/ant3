@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-16 [点名续做回归](../crates/ant3-server/tests/board.rs)首次执行返回 storage_sqlite_275，成员记录不能先置空再邀请。改为原子更新本轮认领、运行和顺序后，原实例连续完成两轮。工作坊联机测试覆盖跨入口重复提交、来源字段缺失的偏好召回和项目经验过滤。
+
 2026-12-15 有效拦截。[工作坊联机用例](../crates/ant3-server/src/api/workshop.rs)预期两个同步请求只持久化一次聊天事件，首次运行报 storage_sqlite_2067。事务内按工作坊、设备和来源序号去重后，`cargo test --locked -p ant3-server --lib workshop` 四项通过，覆盖断线副本、遗忘、配置隔离、跨机派发重试和取消。
 
 2026-12-15 漏检后补测。旧版在暂停 SSH 检查时终止了本机进程，但把含有 `outcome_unknown` 的 Bash 回执结算为任务失败。[暂停回归](../crates/ant3-server/tests/board.rs)修复前未得到 `paused`，修复后保留部分执行风险，等待明确恢复。[任务结算](../crates/ant3-platform/src/scheduling/runs.rs)首次改动给无工具报告添加了空 observations，人工验收和重启快照两项测试拦截，改为仅访问已有字段后通过。`cargo test --locked -p ant3-server --test board --test chat` 合计 68 项通过，2 项忽略。[执行中追问](../crates/ant3-worker/src/runner.rs)以真实本地命令和测试模型验证命令结束前显示进度、发送简答，以及新消息取代尚未返回的判断。

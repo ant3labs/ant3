@@ -94,7 +94,7 @@ pub fn router(app: App) -> Router {
                 ant3_platform::board::MAX_ATTACHMENT_BYTES + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
-        .layer(middleware::from_fn(super::workshop::route))
+        .layer(middleware::from_fn_with_state(app.clone(),super::workshop::route))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .layer(middleware::from_fn(localize))
         .with_state(app)

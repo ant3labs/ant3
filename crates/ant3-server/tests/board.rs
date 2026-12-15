@@ -3064,3 +3064,19 @@ async fn root_manages_schedules_and_reusable_skills_through_authorized_tools() {
         .execute(&ctx,json!({"action":"create","command_key":"nested","instructions":"recursive","rule":{"after_ms":1000}}),CancellationToken::new()).await;
     assert_eq!(result.err().unwrap().code,"user_root_required");
 }
+
+#[test]
+fn direct_continuation_restores_original_member_and_workspace_identity(){
+    let (s,t)=fixture();
+    let run=provision(&s,&t);
+    s.claim_board_task(id(&run),id(&t)).unwrap();
+    finish(&s,&run,"completed");
+    let agent=run["instance_id"].as_str().unwrap();
+    s.continue_board_task(id(&t),&input("carry on"),"again",&[],Some(agent)).unwrap();
+    let next=s.claim().unwrap().unwrap();
+    assert_eq!(next["instance_id"],agent);
+    assert_ne!(next["id"],run["id"]);
+    s.claim_board_task(id(&next),id(&t)).unwrap();
+    finish(&s,&next,"completed");
+    assert_eq!(s.board_task(id(&t)).unwrap()["state"],"completed");
+}

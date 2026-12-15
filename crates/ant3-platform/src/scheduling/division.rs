@@ -73,7 +73,7 @@ pub(crate) fn record_outcome(
 fn stats(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<(u32, u32, i64)> {
     let row: Option<(u32, u32, i64)> = tx
         .query_row(
-            "SELECT successes,failures,energy_spent FROM preset_experience WHERE preset_name=? AND preset_version=?",
+            "SELECT successes,failures,energy_spent FROM swarm_experience WHERE preset_name=? AND preset_version=?",
             params![name, version],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -110,7 +110,7 @@ impl Store {
     pub fn preset_experience(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT preset_name,preset_version,successes,failures,energy_spent FROM preset_experience ORDER BY preset_name,preset_version",
+                "SELECT preset_name,preset_version,successes,failures,energy_spent FROM swarm_experience ORDER BY preset_name,preset_version",
             )?;
             let reserve = 2_000;
             let rows = stmt

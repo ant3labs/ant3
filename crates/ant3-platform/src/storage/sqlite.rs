@@ -31,7 +31,19 @@ impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
         database.upgrade(super::migrations::apply)?;
-        let models = database.transaction(super::model_services::load)?;
+        let models = database.transaction(|tx| {
+            // Each publisher reports its own cumulative counters. Never export this view.
+            tx.execute_batch("CREATE TEMP TABLE workshop_experience(
+                device TEXT, preset_name TEXT, preset_version TEXT, successes INTEGER,
+                failures INTEGER, energy_spent INTEGER, PRIMARY KEY(device,preset_name,preset_version));
+                CREATE TEMP VIEW swarm_experience AS
+                SELECT preset_name,preset_version,sum(successes) successes,sum(failures) failures,
+                  sum(energy_spent) energy_spent FROM (
+                    SELECT preset_name,preset_version,successes,failures,energy_spent FROM preset_experience
+                    UNION ALL SELECT preset_name,preset_version,successes,failures,energy_spent FROM workshop_experience
+                ) GROUP BY preset_name,preset_version;")?;
+            super::model_services::load(tx)
+        })?;
         Ok(Self {
             database,
             execution_lease: None,

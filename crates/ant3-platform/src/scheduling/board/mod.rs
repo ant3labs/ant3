@@ -797,7 +797,8 @@ impl Store {
                 "attachment_count":files.len()
             }))?;
             if let Some((name, version)) = route {
-                Self::provision_in_transaction(tx, id, &name, &version, "operator_directed_follow_up")?;
+                let agent=crate::storage::ids::ResourceId::Instance.resolve(tx,reply_to.unwrap_or_default())?.ok_or_else(||fault(409,"board_member_unavailable"))?;
+                Self::recall_member(tx,id,&agent,&name,&version)?;
             }
             receipt(tx, "publish", key, &fingerprint, task(tx, id)?)
         })
@@ -1223,6 +1224,28 @@ impl Store {
         reason: &str,
     ) -> PResult<Value> {
         self.board_transaction(|tx| Self::provision_in_transaction(tx, task_id, name, version, reason))
+    }
+
+    // A direct reply to a finished task reuses the identity, session and workspace.
+    // Do not re-enable an expired instance or steal a member from a live run.
+    fn recall_member(tx:&Transaction<'_>,id:&str,agent:&str,name:&str,version:&str)->PResult<()> {
+        let capacity:bool=tx.query_row("SELECT count(*)<? FROM board_members m JOIN runs r ON m.run_id=r.id WHERE r.state IN ('queued','running','waiting')",[crate::limits::WORKERS],|r|r.get(0))?;
+        if !capacity || crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"board_worker_capacity"))}
+        let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(409,"board_member_unavailable"))?;
+        let snapshot=crate::presets::instantiate_configured(tx,serde_json::from_str(&template)?,&serde_json::Map::new())?;
+        if tx.execute("UPDATE instances SET state='busy',snapshot=? WHERE id=? AND state IN ('terminated','ready','suspended') AND (expires_at IS NULL OR expires_at>?) AND NOT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",params![snapshot.to_string(),agent,now(),agent])?!=1{return Err(fault(409,"board_member_unavailable"))}
+        let run=new_id();
+        let prompt=Self::prompt_in_transaction(tx,&task(tx,id)?)?;
+        tx.execute("INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",params![run,agent,prompt,now()])?;
+        if tx.execute("UPDATE board_members SET run_id=?,task_id=?,processed=0,claimed_task_id=NULL,created_at=?,
+            invitation_order=(SELECT coalesce(max(invitation_order),0)+1 FROM board_members)
+            WHERE instance_id=? AND root_id=? AND processed=1",params![run,id,now(),agent,id])?!=1{
+            return Err(fault(409,"board_member_unavailable"))
+        }
+        crate::energy::reserve(tx,id,&run)?;
+        tx.execute("UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason='operator_directed_follow_up' WHERE id=?",params![name,version,id])?;
+        event(tx,"board.member_recalled",id,json!({"instance_id":agent,"run_id":run}))?;
+        Ok(())
     }
 
     fn provision_in_transaction(

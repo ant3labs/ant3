@@ -206,7 +206,7 @@ impl Store {
                     text=excluded.text,source_run=excluded.source_run,evidence=excluded.evidence,
                     observed_at=excluded.observed_at,expires_at=excluded.expires_at,revision=revision+1,
                     confirmations=CASE WHEN text=excluded.text THEN confirmations+1 ELSE 1 END
-                    WHERE corrected=0 AND text IS NOT NULL AND source_run!=excluded.source_run AND observed_at<excluded.observed_at",
+                    WHERE corrected=0 AND text IS NOT NULL AND source_run IS NOT excluded.source_run AND observed_at<excluded.observed_at",
                     params![id,kind,scope,name,text,run,reference,at,at+days*86_400_000])?;
             }
             tx.execute("DELETE FROM learned_memory WHERE corrected=0 AND text IS NOT NULL AND
@@ -219,7 +219,7 @@ impl Store {
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
         let db = self.lock()?;
         let mut stmt = db.prepare(
-            "SELECT kind,scope,name,text,source_run,evidence,observed_at,corrected,confirmations
+            "SELECT kind,scope,name,text,coalesce(source_run,'workshop'),coalesce(evidence,'workshop'),observed_at,corrected,confirmations
             FROM learned_memory WHERE text IS NOT NULL AND (expires_at IS NULL OR expires_at>?)
             ORDER BY corrected DESC,(scope!='*') DESC,observed_at DESC,id",
         )?;

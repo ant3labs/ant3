@@ -1,6 +1,6 @@
 //! Immutable single-parent publication, capability locks and instance parameters.
 mod config;
-pub use config::{AgentChoice, Configuration, ModelChoice};
+pub use config::{apply_workshop_options, AgentChoice, Configuration, ModelChoice};
 pub(crate) use config::{instantiate_configured, refresh_wandering_models};
 
 use crate::{

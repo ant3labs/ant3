@@ -230,10 +230,10 @@ fn require_worker(shutdown: Option<axum::Extension<ant3::CancellationToken>>) ->
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BoardPublication {
-    continue_task_id: Option<String>,
-    reply_to_instance_id: Option<String>,
+    pub(super) continue_task_id: Option<String>,
+    pub(super) reply_to_instance_id: Option<String>,
     #[serde(flatten)]
-    task: ant3_platform::board::PublishInput,
+    pub(super) task: ant3_platform::board::PublishInput,
 }
 
 pub(super) async fn board_create(

@@ -1,6 +1,7 @@
 //! A trusted personal workshop. Only the device accepting a task schedules it.
 //! Mirrors are projections; never insert another scheduler's work into board_tasks.
 use super::*;
+mod dispatch;
 use crate::{ServerResult, remote_worker};
 use ant3_domain::now;
 use axum::{Extension, body::Body, extract::ConnectInfo};
@@ -26,6 +27,8 @@ struct Member {
     name: String,
     addr: SocketAddr,
     secret: String,
+    #[serde(default)]
+    projects: Vec<String>,
 }
 #[derive(Clone)]
 pub(crate) struct Peer {
@@ -39,12 +42,48 @@ struct Mirror {
     last_seen: i64,
     version: i64,
     hashes: HashMap<String, String>,
+    capabilities: Value,
 }
 #[derive(Clone)]
 pub(crate) struct Group {
     workshop: String,
     device: String,
     peers: Vec<Peer>,
+}
+fn shares(key: &str, member: &Member) -> bool {
+    !key.starts_with("project/")
+        || key.split('/').nth(1).is_some_and(|scope| {
+            member
+                .projects
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(scope))
+        })
+}
+fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
+    let folders = app
+        .store
+        .colony_folders()?
+        .into_iter()
+        .filter_map(|f| {
+            std::path::Path::new(&f.path)
+                .file_name()?
+                .to_str()
+                .map(|s| digest(&json!(s.to_lowercase())))
+        })
+        .collect::<Vec<_>>();
+    let busy = app.store.transaction(|tx| {
+        Ok(tx.query_row(
+            "SELECT count(*) FROM runs WHERE state IN ('queued','running')",
+            [],
+            |r| r.get::<_, usize>(0),
+        )?)
+    })?;
+    Ok(
+        json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+        "model":app.store.configured_models(&app.models).1.default_provider().is_some(),
+        "free":ant3_platform::limits::WORKERS.saturating_sub(busy),"folders":folders,
+        "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
+    )
 }
 fn private(addr: SocketAddr) -> bool {
     #[cfg(test)]
@@ -93,7 +132,7 @@ pub(crate) fn start(
         .connect_timeout(Duration::from_secs(5))
         .build()?;
     app.store.transaction(|tx| {
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS workshop_commands(workshop TEXT,key TEXT,fingerprint TEXT,owner TEXT,body TEXT,created_at INTEGER,status INTEGER,PRIMARY KEY(workshop,key)); CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
         CREATE TABLE IF NOT EXISTS workshop_records(workshop TEXT,key TEXT,body TEXT,PRIMARY KEY(workshop,key));
         CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));")?;
         Ok(())
@@ -114,6 +153,7 @@ pub(crate) fn start(
                 board: serde_json::from_str(&s)?,
                 last_seen: 0,
                 hashes: HashMap::new(),
+                capabilities: Value::Null,
             },
             None => Mirror::default(),
         };
@@ -125,8 +165,29 @@ pub(crate) fn start(
     }
     let api = routes::task_routes()
         .route("/sync", post(snapshot))
+        .route("/reserve", post(dispatch::reserve))
         .route(ant3_link::WORKER_PATH, post(worker::service))
         .route("/api/chat/history", get(chat::history))
+        .route(
+            "/api/v1/agent-instances/{id}/messages",
+            post(handlers::send_message),
+        )
+        .route(
+            "/api/v1/agent-instances/{id}/workspace",
+            get(handlers::workspace_files),
+        )
+        .route(
+            "/api/v1/agent-instances/{id}/workspace/file",
+            get(handlers::workspace_file),
+        )
+        .route("/api/v1/runs/{id}", get(handlers::run))
+        .route(
+            "/api/v1/board/tasks/with-attachments",
+            post(handlers::board_create_with_attachments).layer(DefaultBodyLimit::max(
+                ant3_platform::board::MAX_ATTACHMENT_BYTES
+                    + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
+            )),
+        )
         .route(
             "/api/v1/workspace-artifacts/{id}",
             get(handlers::workspace_artifact),
@@ -174,6 +235,7 @@ pub(crate) fn start(
             tokio::select! {_=shutdown.cancelled()=>{},_=run=>{}}
         });
     }
+    tokio::spawn(dispatch::recover(app.clone(), group.clone(), stop.clone()));
     let workers = group.peers.clone();
     tokio::spawn(async move {
         let poll = async {
@@ -232,6 +294,7 @@ async fn authorize(
     };
     req.headers_mut()
         .insert(ant3_link::WORKER_ID_HEADER, peer.member.id.parse().unwrap());
+    req.extensions_mut().insert(peer.member.clone());
     next.run(req).await
 }
 impl Peer {
@@ -279,13 +342,24 @@ fn records(
     let mut local = HashMap::new();
     let mut current=tx.prepare("SELECT 'doc/'||id,json_object('name',name,'text',text) FROM colony_memory_documents
         UNION ALL SELECT 'pref/'||id,json_object('name',name,'text',text,'scope',scope,'observed',observed_at,'expires',expires_at,'corrected',corrected) FROM learned_memory WHERE kind='user' AND text IS NOT NULL
-        UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions')) FROM settings WHERE key LIKE 'preset-configuration:%'")?;
+        UNION ALL SELECT 'project/'||lower(scope)||'/'||id,json_object('name',name,'kind',kind,'scope',scope,'text',text,'observed',observed_at,'expires',expires_at,'corrected',corrected)
+            FROM learned_memory WHERE kind IN ('procedure','failure') AND text IS NOT NULL AND scope!='*' AND instr(scope,'/')=0 AND instr(text,'/')=0
+        UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions')) FROM settings WHERE key LIKE 'preset-configuration:%'
+        UNION ALL SELECT 'options/'||substr(key,22),json_object('skills',json_extract(value,'$.skills'),'tools',json_extract(value,'$.tools'),'tool_groups',json_extract(value,'$.tool_groups')) FROM settings WHERE key LIKE 'preset-configuration:%'")?;
     for row in current.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (key, body) = row?;
-        local.insert(key, serde_json::from_str::<Value>(&body)?);
+        let mut value = serde_json::from_str::<Value>(&body)?;
+        if key.starts_with("options/")
+            && value
+                .as_object()
+                .is_some_and(|o| o.values().all(Value::is_null))
+        {
+            value = Value::Null
+        }
+        local.insert(key, value);
     }
     for key in stored.keys() {
-        if key.starts_with("doc/") || key.starts_with("pref/") {
+        if key.starts_with("doc/") || key.starts_with("pref/") || key.starts_with("project/") {
             local.entry(key.clone()).or_insert(Value::Null);
         }
     }
@@ -336,22 +410,51 @@ fn records(
             } else {
                 continue;
             }
-        } else if let Some(id) = key.strip_prefix("pref/") {
+        } else if let Some(id) = key
+            .strip_prefix("pref/")
+            .or_else(|| key.strip_prefix("project/")?.split_once('/').map(|x| x.1))
+        {
+            let kind = if key.starts_with("pref/") {
+                "user"
+            } else {
+                v["kind"].as_str().unwrap_or("")
+            };
             if !id.starts_with("learned-") {
                 continue;
             }
             if v.is_null() {
-                tx.execute("UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1 WHERE id=? AND kind='user'",[id])?;
+                tx.execute("UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1 WHERE id=? AND kind IN ('user','procedure','failure')",[id])?;
             } else {
-                if name.is_empty() || text.len() > 8192 {
+                if name.is_empty()
+                    || text.len() > 8192
+                    || !matches!(kind, "user" | "procedure" | "failure")
+                    || v["observed"].as_i64().is_none()
+                    || v["scope"].as_str().is_none()
+                {
                     continue;
                 }
-                let n=tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,observed_at,expires_at,corrected) VALUES(?,'user',?,?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1 WHERE kind='user'",
-                    params![id,v["scope"].as_str(),name,text,v["observed"].as_i64(),v["expires"].as_i64(),v["corrected"].as_i64().unwrap_or(0)])?;
+                let n=tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,observed_at,expires_at,corrected) VALUES(?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1 WHERE kind=excluded.kind",
+                    params![id,kind,v["scope"].as_str(),name,text,v["observed"].as_i64(),v["expires"].as_i64(),v["corrected"].as_i64().unwrap_or(0)])?;
                 if n == 0 {
                     continue;
                 }
+            }
+        } else if let Some(preset) = key.strip_prefix("options/") {
+            let Some((name, version)) = preset.split_once('@') else {
+                continue;
+            };
+            let Ok(cfg) =
+                serde_json::from_value::<ant3_platform::presets::Configuration>(if v.is_null() {
+                    json!({})
+                } else {
+                    v.clone()
+                })
+            else {
+                continue;
+            };
+            if !ant3_platform::presets::apply_workshop_options(tx, name, version, cfg)? {
+                continue;
             }
         } else if let Some(preset) = key.strip_prefix("preset-configuration:") {
             if !v.is_null() && v.as_str().is_none_or(|s| s.len() > 8192) {
@@ -385,10 +488,17 @@ struct Snapshot {
     board: Option<Value>,
     records: Records,
     messages: Vec<(i64, i64, String)>,
+    #[serde(default)]
+    presets: Vec<Value>,
+    #[serde(default)]
+    experience: Vec<(String, String, u32, u32, i64)>,
+    #[serde(default)]
+    capabilities: Value,
 }
 async fn snapshot(
     State(app): State<App>,
     Extension(group): Extension<Group>,
+    Extension(member): Extension<Arc<Member>>,
     Json(cursor): Json<Cursor>,
 ) -> PResult<Json<Snapshot>> {
     let (version,records,messages)=app.store.transaction(|tx|{
@@ -414,7 +524,31 @@ async fn snapshot(
     } else {
         None
     };
+    let presets=app.store.transaction(|tx|{
+        let mut q=tx.prepare("SELECT body FROM presets WHERE retired=0 AND name NOT IN ('default-ant','queen-ant','soldier-ant','worker-ant')")?;
+        let mut items=vec![];
+        for row in q.query_map([],|r|r.get::<_,String>(0))?{
+            let mut value:Value=serde_json::from_str(&row?)?;
+            if let Some(o)=value.as_object_mut(){
+                o.retain(|k,v|!v.is_null() && matches!(k.as_str(),"name"|"version"|"purpose"|"objective"|"instructions"|"protocol"|"parameters_schema"|"parameter_defaults"|"plugins"|"plugin"));
+                items.push(value);
+            }
+        }
+        Ok(items)
+    })?;
+    let experience=app.store.transaction(|tx|{
+        let mut q=tx.prepare("SELECT preset_name,preset_version,successes,failures,energy_spent FROM preset_experience")?;
+        Ok(q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?.collect::<Result<Vec<_>,_>>()?)
+    })?;
+    let records = records
+        .into_iter()
+        .filter(|(k, _)| shares(k, &member))
+        .collect();
+    let capabilities = capabilities(&app)?;
     Ok(Json(Snapshot {
+        experience,
+        presets,
+        capabilities,
         workshop: group.workshop,
         device: group.device,
         version,
@@ -452,6 +586,18 @@ impl Peer {
         if snapshot.workshop != group.workshop || snapshot.device != *id {
             return Err("Workshop identity mismatch".into());
         }
+        for definition in snapshot.presets {
+            let missing = store.transaction(|tx| {
+                Ok(tx.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
+                    params![definition["name"].as_str(), definition["version"].as_str()],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })?;
+            if missing {
+                let _ = store.publish_definition(definition);
+            }
+        }
         if let Some(tasks) = snapshot
             .board
             .as_mut()
@@ -476,6 +622,11 @@ impl Peer {
             .map(serde_json::to_string)
             .transpose()?;
         store.transaction(|tx|{
+            tx.execute("DELETE FROM workshop_experience WHERE device=?",[id])?;
+            for (name,version,wins,losses,spent) in &snapshot.experience{
+                tx.execute("INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",params![id,name,version,wins,losses,spent.max(&0)])?;
+            }
+            snapshot.records.retain(|key,_|shares(key,&self.member));
             records(tx,group,snapshot.records)?;
             for (seq,at,body) in snapshot.messages {
                 if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
@@ -504,6 +655,7 @@ impl Peer {
             mirror.board = board;
             mirror.version = snapshot.version
         }
+        mirror.capabilities = snapshot.capabilities;
         mirror.last_seen = now();
         Ok(())
     }
@@ -523,7 +675,7 @@ impl Group {
             let online = p.online();
             let m = p.mirror.read().unwrap();
             devices.push(
-                json!({"id":p.member.id,"name":p.member.name,"online":online,"version":m.version}),
+                json!({"id":p.member.id,"name":p.member.name,"online":online,"version":m.version,"capabilities":m.capabilities}),
             );
             if let (Some(all), Some(tasks)) =
                 (board["tasks"].as_array_mut(), m.board["tasks"].as_array())
@@ -553,6 +705,16 @@ impl Group {
         if let Some(tasks) = board["tasks"].as_array_mut() {
             tasks.sort_by_key(|t| std::cmp::Reverse(t["created_at"].as_i64()));
         }
+        if let Some(agents) = board["agents"].as_array_mut() {
+            for agent in agents {
+                if let Some(id) = agent["instance_id"].as_str() {
+                    let tag = digest(&json!(id));
+                    agent["number"] =
+                        json!(1 + u32::from_str_radix(&tag[..6], 16).unwrap() % 99999);
+                }
+            }
+        }
+        board["workshop_protocol"] = json!(2);
         board["workshop_id"] = json!(self.workshop);
         board["device_id"] = json!(self.device);
         board["peers"] = json!(devices);
@@ -560,7 +722,11 @@ impl Group {
     fn owner(&self, id: &str) -> Option<&Peer> {
         self.peers.iter().find(|p| {
             let m = p.mirror.read().unwrap();
-            ["tasks", "artifacts"].iter().any(|key| {
+            m.board["agents"].as_array().is_some_and(|agents| {
+                agents
+                    .iter()
+                    .any(|a| a["instance_id"] == id || a["run_id"] == id)
+            }) || ["tasks", "artifacts"].iter().any(|key| {
                 m.board[*key]
                     .as_array()
                     .is_some_and(|ts| ts.iter().any(|t| t["id"] == id))
@@ -568,7 +734,7 @@ impl Group {
         })
     }
 }
-pub(super) async fn route(req: Request, next: Next) -> Response {
+pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> Response {
     let Some(group) = req.extensions().get::<Group>().cloned() else {
         return next.run(req).await;
     };
@@ -578,6 +744,11 @@ pub(super) async fn route(req: Request, next: Next) -> Response {
         .strip_prefix("/api/v1/board/tasks/")
         .and_then(|s| s.split('/').next())
         .map(str::to_owned);
+    for prefix in ["/api/v1/agent-instances/", "/api/v1/runs/"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            id = rest.split('/').next().map(str::to_owned)
+        }
+    }
     if let Some(artifact) = path.strip_prefix("/api/v1/workspace-artifacts/") {
         id = Some(artifact.to_owned());
     }
@@ -589,9 +760,41 @@ pub(super) async fn route(req: Request, next: Next) -> Response {
             .map(str::to_owned);
     }
     let mut target = None;
-    let body = if path == "/api/v1/board/tasks" {
-        let Ok(bytes) = axum::body::to_bytes(body, ant3_domain::limits::HTTP_JSON_BYTES).await
-        else {
+    let multipart = path == "/api/v1/board/tasks/with-attachments";
+    let max_body = if multipart {
+        ant3_platform::board::MAX_ATTACHMENT_BYTES
+            + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES
+    } else {
+        ant3_domain::limits::HTTP_JSON_BYTES
+    };
+    let body = if multipart {
+        let Ok(bytes) = axum::body::to_bytes(body, max_body).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        use axum::extract::FromRequest;
+        let mut copy = Request::new(Body::from(bytes.clone()));
+        *copy.headers_mut() = parts.headers.clone();
+        if let Ok(mut fields) = axum::extract::Multipart::from_request(copy, &()).await {
+            while let Ok(Some(field)) = fields.next_field().await {
+                if field.name() == Some("task") {
+                    if let Ok(data) = field.bytes().await
+                        && let Ok(v) = serde_json::from_slice::<Value>(&data)
+                    {
+                        id = v["continue_task_id"]
+                            .as_str()
+                            .or_else(|| {
+                                ant3_domain::board::task_reference(v["instructions"].as_str()?)
+                                    .map(|x| x.0)
+                            })
+                            .map(str::to_owned);
+                    }
+                    break;
+                }
+            }
+        }
+        Body::from(bytes)
+    } else if path == "/api/v1/board/tasks" {
+        let Ok(bytes) = axum::body::to_bytes(body, max_body).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         if let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) {
@@ -604,6 +807,12 @@ pub(super) async fn route(req: Request, next: Next) -> Response {
             if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {
                 if id.is_some() || device.as_str().is_none() {
                     return fault(400, "invalid_execution_device").into_response();
+                }
+                if device == "auto" {
+                    return match dispatch::automatic(&app, &group, &parts.headers, v).await {
+                        Ok(r) => r,
+                        Err(e) => e.into_response(),
+                    };
                 }
                 if device != group.device {
                     target = group.peers.iter().find(|p| device == p.member.id);
@@ -632,8 +841,7 @@ pub(super) async fn route(req: Request, next: Next) -> Response {
         }
     }
     if !get {
-        let Ok(bytes) = axum::body::to_bytes(body, ant3_domain::limits::HTTP_JSON_BYTES).await
-        else {
+        let Ok(bytes) = axum::body::to_bytes(body, max_body).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         remote = remote.body(bytes);
@@ -786,6 +994,32 @@ mod tests {
         assert!(value.contains("private-b") && value.contains("test instruction"));
     }
     #[test]
+    fn preference_recall_and_scoped_lessons_survive_replication() {
+        let a = node("a");
+        let b = node("b");
+        a.0.transaction(|tx|{
+            tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,source_run,evidence,observed_at) VALUES('learned-1','user','*','language','concise','r','request:0',1),('learned-2','procedure','sample','test','cargo test','r','receipt:0',1)",[])?;
+            Ok(())
+        }).unwrap();
+        let data = exchange(&a, Records::new());
+        let mut m = Member {
+            id: "a".into(),
+            name: "A".into(),
+            secret: String::new(),
+            addr: "100.64.1.1:1234".parse().unwrap(),
+            projects: vec![],
+        };
+        assert!(!shares("project/sample/learned-2", &m));
+        m.projects.push("sample".into());
+        exchange(
+            &b,
+            data.into_iter().filter(|(k, _)| shares(k, &m)).collect(),
+        );
+        assert_eq!(b.0.recall_private("elsewhere").unwrap().len(), 1);
+        assert_eq!(b.0.recall_private("sample").unwrap().len(), 2);
+    }
+
+    #[test]
     fn replicated_tasks_are_not_local_work() {
         let (store, mut group) = node("local");
         let p = Peer {
@@ -794,6 +1028,7 @@ mod tests {
                 addr: "100.64.1.2:7345".parse().unwrap(),
                 name: "other".into(),
                 secret: "a".repeat(64),
+                projects: vec![],
             }),
             client: reqwest::Client::new(),
             mirror: Arc::default(),
@@ -894,6 +1129,15 @@ mod tests {
         }
         assert_eq!(stores[0].board_snapshot()?["roots_total"], 3);
         assert_eq!(stores[1].board_snapshot()?["roots_total"], 0);
+        for i in [1, 0] {
+            let publish=Request::builder().method("POST").uri("/api/v1/board/tasks").header("host","localhost").header("content-type","application/json").header("authorization","Bearer owner").header("idempotency-key","coordinated").body(Body::from(json!({"execution_device":"auto","title":"quorum","instructions":"test","acceptance":"ok"}).to_string())).unwrap();
+            assert_eq!(routers[i].clone().oneshot(publish).await?.status(), 201);
+        }
+        assert_eq!(
+            stores[0].board_snapshot()?["roots_total"].as_u64().unwrap()
+                + stores[1].board_snapshot()?["roots_total"].as_u64().unwrap(),
+            4
+        );
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))
