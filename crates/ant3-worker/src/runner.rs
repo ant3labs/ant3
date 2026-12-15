@@ -528,10 +528,12 @@ pub(super) async fn execute(
             .run_selected(
                 store.clone(),
                 super::workspaces::workspace_path(&store.workspace_root()?, agent),
-                choice,
                 run,
-                permissions.mode,
-                prompt,
+                super::acp::SelectedRequest {
+                    choice,
+                    mode: permissions.mode,
+                    prompt,
+                },
                 cancel,
             )
             .await
