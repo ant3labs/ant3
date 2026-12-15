@@ -412,3 +412,28 @@ async fn a_failed_bind_does_not_block_other_sharing_addresses() {
     sharing.refresh_listeners(&desired).unwrap();
     assert!(sharing.gateway().listens_on(&desired));
 }
+
+#[tokio::test]
+async fn slow_identity_is_usable_and_does_not_block_a_fast_alternative() {
+    async fn serve(delay: Duration) -> String {
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let app = Router::new().route(
+            "/ant3-share/identity",
+            get(move || async move {
+                tokio::time::sleep(delay).await;
+                Json(serde_json::json!({"host_id": "workshop"}))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    let slow = serve(Duration::from_millis(1200)).await;
+    let fast = serve(Duration::ZERO).await;
+    let single = Connector::new(Routes::new([&slow]).unwrap(), Some("workshop".into())).unwrap();
+    assert_eq!(single.endpoint().await.unwrap(), slow);
+    let both = Connector::new(Routes::new([&slow, &fast]).unwrap(), Some("workshop".into())).unwrap();
+    let winner = tokio::time::timeout(Duration::from_secs(1), both.endpoint()).await.unwrap();
+    assert_eq!(winner.unwrap(), fast);
+}

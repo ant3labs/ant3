@@ -3,6 +3,7 @@ use crate::ssh::Tunnel;
 use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
 use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, stream};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use rusqlite::OptionalExtension as _;
 use std::{
@@ -12,7 +13,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+const ROUTE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Connector {
@@ -47,7 +48,7 @@ struct ActiveRoute {
 impl Connector {
     pub fn new(routes: Routes, host_id: Option<String>) -> Result<Self> {
         let http = Client::builder()
-            .connect_timeout(Duration::from_secs(2))
+            .connect_timeout(ROUTE_TIMEOUT)
             .redirect(Policy::none())
             .no_proxy()
             .build()?;
@@ -123,7 +124,7 @@ impl Connector {
                 .http
                 .get(format!("{}{PREFIX}/routes", route.endpoint))
                 .bearer_auth(&discovery.token)
-                .timeout(route_timeout(&route.address, Duration::from_millis(700)))
+                .timeout(ROUTE_TIMEOUT)
                 .send()
                 .await?
                 .error_for_status()?;
@@ -209,9 +210,13 @@ impl Connector {
         {
             candidates[..=index].rotate_right(1);
         }
-        for (address, learned) in candidates {
-            let timeout = route_timeout(address, Duration::from_millis(900));
-            let endpoint = if address.starts_with("ssh://") {
+        // Only race unauthenticated checks. Respect explicit SSH boundaries:
+        // never start a tunnel while a preceding direct route can still win.
+        for batch in candidates.chunk_by(|a, b| {
+            !a.0.starts_with("ssh://") && !b.0.starts_with("ssh://")
+        }) {
+            let (address, learned) = batch[0];
+            let (address, endpoint) = if address.starts_with("ssh://") {
                 if !state
                     .tunnel
                     .as_mut()
@@ -222,35 +227,47 @@ impl Connector {
                 let Some(tunnel) = &state.tunnel else {
                     continue;
                 };
-                tunnel.endpoint.clone()
-            } else {
-                address.clone()
-            };
-            let verified = if learned {
-                match &catalog {
-                    Some(catalog) => self.prove_route(&endpoint, catalog, timeout).await,
-                    None => false,
+                if !self.verified(&tunnel.endpoint, learned, catalog.as_ref()).await {
+                    continue;
                 }
-            } else if let Some(expected) = self
-                .host_id
-                .as_deref()
-                .or_else(|| catalog.as_ref().map(|entry| entry.host_id.as_str()))
-            {
-                self.match_identity(&endpoint, expected, timeout).await
+                (address, tunnel.endpoint.clone())
             } else {
-                true
+                let catalog = catalog.as_ref();
+                let checks = stream::iter(batch.iter().copied().enumerate())
+                    .map(|(index, (url, learned))| async move {
+                        if index != 0 {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
+                        self.verified(url, learned, catalog).await.then_some(url)
+                    })
+                    .buffer_unordered(3);
+                let Some(url) = checks.filter_map(std::future::ready).next().await else {
+                    continue;
+                };
+                (url, url.clone())
             };
-            if verified {
-                return Ok(ActiveRoute {
-                    address: address.clone(),
-                    endpoint,
-                    checked: Some(Instant::now()),
-                });
-            }
+            return Ok(ActiveRoute {
+                address: address.clone(),
+                endpoint,
+                checked: Some(Instant::now()),
+            });
         }
         state.active = None;
         state.tunnel = None;
         bail!("无法通过已保存的路径连接此 Ant³ 环境");
+    }
+
+    async fn verified(&self, endpoint: &str, learned: bool, catalog: Option<&RouteCatalog>) -> bool {
+        if learned {
+            return match catalog {
+                Some(catalog) => self.prove_route(endpoint, catalog, ROUTE_TIMEOUT).await,
+                None => false,
+            };
+        }
+        match self.host_id.as_deref().or_else(|| catalog.map(|c| c.host_id.as_str())) {
+            Some(expected) => self.match_identity(endpoint, expected, ROUTE_TIMEOUT).await,
+            None => true,
+        }
     }
 
     async fn match_identity(&self, endpoint: &str, expected: &str, timeout: Duration) -> bool {
@@ -348,7 +365,7 @@ impl Connector {
         let response = connector
             .http
             .post(format!("{endpoint}{PREFIX}/pair"))
-            .timeout(Duration::from_secs(8))
+            .timeout(ROUTE_TIMEOUT)
             .json(&PairRequest {
                 code: invitation.code.clone(),
                 name,
@@ -374,15 +391,6 @@ impl Connector {
             response,
             connector.active_endpoint().await.unwrap_or(endpoint),
         ))
-    }
-}
-
-fn route_timeout(address: &str, direct_timeout: Duration) -> Duration {
-    if address.starts_with("ssh://") {
-        // The loopback request still opens a channel over the remote SSH link.
-        SSH_PROBE_TIMEOUT
-    } else {
-        direct_timeout
     }
 }
 
