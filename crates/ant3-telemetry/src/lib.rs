@@ -831,6 +831,10 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
                     && let Some(revision) = data["revision"].as_str()
                 {
                     span.attributes.push(KeyValue::new("ant3.skill.revision", revision.to_owned()));
+                    if let Some(tools) = data["tools"].as_array() {
+                        let names = tools.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+                        span.attributes.push(KeyValue::new("ant3.skill.tools", names.join(",")));
+                    }
                 }
             }
             "execution.tool_completed" => {

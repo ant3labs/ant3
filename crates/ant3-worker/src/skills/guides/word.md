@@ -1,0 +1,3 @@
+Read representative sections, headers, footers and tables. Map each requested change to its heading, paragraph or cell. Work on a copy and preserve style IDs, numbering, fields, embedded assets, comments and section breaks. For a new report use named heading styles, a concise summary and a traceable source for each key figure. Keep captions with objects, repeat table headers and avoid orphan headings.
+
+For layout-sensitive output use an available compatible editor or library. Reopen the DOCX, compare changed paragraphs and unaffected structure, render to pages if possible and inspect boundary pages, CJK fallback, captions and tables. Extracted text alone cannot confirm pagination.

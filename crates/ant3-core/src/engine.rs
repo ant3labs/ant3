@@ -98,7 +98,7 @@ pub struct Ant {
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
-        let message = if task.skills.iter().any(|skill| skill == name) {
+        let message = if !task.tools.iter().any(|tool| tool == name) && task.skills.iter().any(|skill| skill == name) {
             format!(
                 "这是技能名，不是工具名。请先调用 skill_load({})，收到成功回执后再调用其提供的工具。",
                 json!({"name":name})
@@ -421,7 +421,7 @@ impl Ant {
                 let catalog = task.skills.iter().map(|name| {
                     self.registry.skills.get(name).map(|s| s.info()).ok_or_else(|| Error::new("unknown_skill"))
                 }).collect::<Result<Vec<_>>>()?;
-                instructions.push_str("\n\n可用技能（以下名称用于 skill_load，不是业务工具）：已有工具可直接使用。按需加载相关技能，复用会话中已加载的说明和工具。闲聊无需加载技能。");
+                instructions.push_str("\n\n可用技能（以下名称用于 skill_load，不是业务工具）：按用户目标和交付物选择技能。涉及专业制作、多步操作或验收时，即使已有基础工具，也优先用 skill_load 加载最相关的流程，按需读取其中的专项指南。复用已加载的说明和工具。简单查询和闲聊可直接处理。工具以当次授权和加载回执为准。");
                 if progressive {
                     instructions.push_str("缺少工具且不知道名称时，调用 tool_load({}) 查看授权目录；已知名称时，调用 tool_load({\"names\":[\"工具名\"]}) 加载定义。");
                 }
@@ -874,7 +874,7 @@ impl Ant {
                                 let related = provider.tools();
                                 let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
                                 loaded_skills.insert(name.to_owned());
-                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id})).await?;
+                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id,"tools":selected.iter().map(|t| &t.name).collect::<Vec<_>>()})).await?;
                                 ToolOutput{content:json!({"name":loaded.info.name,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
@@ -1313,6 +1313,16 @@ fn timer_wait(arguments: &Value) -> Option<TimerWait> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_tool_sharing_a_skill_name_offers_the_tool_loader() {
+        let task = AgentProfile {
+            name: "worker".into(), instructions: String::new(), required_tool: None,
+            tools: vec!["data_analysis".into()], skills: vec!["data_analysis".into()],
+        };
+        let error = Ant::tool_not_allowed(&task, "data_analysis");
+        assert!(error.message.unwrap().contains("tool_load"));
+    }
 
     #[test]
     fn skill_context_only_counts_projected_instruction_receipts() {

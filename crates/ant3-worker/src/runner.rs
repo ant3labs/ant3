@@ -705,7 +705,7 @@ pub(super) async fn execute(
             _ => 2,
         });
     }
-    super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some(),start).map_err(core_error)?;
+    tools.extend(super::harness::register(&mut registry, &configuration, kind, board.is_some() && !solo && !queen, audit.is_some(),start).map_err(core_error)?);
     if tools.iter().any(|name| name == "platform.board.progress") {
         instructions.push_str("\nFor slow tasks share verified progress via platform.board.progress without repeating updates.");
     }

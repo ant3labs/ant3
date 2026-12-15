@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::Read,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -21,6 +21,14 @@ pub struct Resource {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Workflow {
+    pub initial_tools: Vec<String>,
+    #[serde(default)]
+    pub related_tools: Vec<String>,
+    pub resources: Vec<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
     pub name: String,
@@ -32,6 +40,9 @@ pub struct Manifest {
     pub skills: Vec<String>,
     #[serde(default)]
     pub resources: Vec<Resource>,
+    /// Optional per-skill overrides. Bundles without overrides keep their shared catalog.
+    #[serde(default)]
+    pub workflows: BTreeMap<String, Workflow>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SkillInfo {
@@ -197,7 +208,8 @@ impl FileBundle {
             return Err(Error::new("capability_manifest_invalid"));
         }
         let mut names = BTreeSet::new();
-        self.manifest
+        let skills = self
+            .manifest
             .skills
             .iter()
             .map(|path| {
@@ -205,13 +217,42 @@ impl FileBundle {
                 if !names.insert(info.name.clone()) {
                     return Err(Error::new("duplicate_skill"));
                 }
+                let mut bundle = self.clone();
+                if let Some(flow) = self.manifest.workflows.get(&info.name) {
+                    let manifest = &mut bundle.manifest;
+                    manifest.initial_tools.clone_from(&flow.initial_tools);
+                    manifest.tools.clone_from(&flow.initial_tools);
+                    manifest.tools.extend_from_slice(&flow.related_tools);
+                    manifest
+                        .resources
+                        .retain(|r| flow.resources.contains(&r.id));
+                    let distinct = manifest.tools.iter().collect::<BTreeSet<_>>();
+                    if manifest.initial_tools.len() > 8
+                        || manifest.tools.len() > 32
+                        || distinct.len() != manifest.tools.len()
+                        || manifest.resources.len() != flow.resources.len()
+                        || manifest.tools.iter().any(|t| crate::name(t).is_err())
+                    {
+                        return Err(Error::new("capability_manifest_invalid"));
+                    }
+                }
+                bundle.manifest.workflows.clear();
                 Ok(Arc::new(FileSkill {
-                    bundle: self.clone(),
+                    bundle,
                     path: path.clone(),
                     info,
                 }) as Arc<dyn Skill>)
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        if self
+            .manifest
+            .workflows
+            .keys()
+            .any(|key| !names.contains(key))
+        {
+            return Err(Error::new("unknown_skill"));
+        }
+        Ok(skills)
     }
     pub fn resource(&self, id: &str) -> Result<String> {
         let item = self

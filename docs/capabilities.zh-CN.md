@@ -366,6 +366,26 @@ crates/
     │   │   ├── snapshot.js
     │   │   └── tests.rs
     │   ├── skills/
+    │   │   ├── guides/
+    │   │   │   ├── acceptance.md
+    │   │   │   ├── coordination.md
+    │   │   │   ├── evidence.md
+    │   │   │   ├── frames.md
+    │   │   │   ├── inspection.md
+    │   │   │   ├── inventory.md
+    │   │   │   ├── layout.md
+    │   │   │   ├── metrics.md
+    │   │   │   ├── motion.md
+    │   │   │   ├── pdf.md
+    │   │   │   ├── processes.md
+    │   │   │   ├── repair.md
+    │   │   │   ├── sheets.md
+    │   │   │   ├── shipment.md
+    │   │   │   ├── slides.md
+    │   │   │   ├── transfers.md
+    │   │   │   ├── verdict.md
+    │   │   │   ├── windows.md
+    │   │   │   └── word.md
     │   │   ├── animation.md
     │   │   ├── browser_operation.md
     │   │   ├── collaboration.md

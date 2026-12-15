@@ -8,7 +8,7 @@ pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 fn built_in_instructions_keep_the_tool_prefix_stable() {
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     assert_eq!(manifest["initial_tools"], json!([]));
-    assert!(manifest["tools"].as_array().unwrap().iter().any(|t| t == "platform.workspace.read_artifact"));
+    assert_eq!(manifest["workflows"].as_object().unwrap().len(), 12);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,16 +60,48 @@ fn skill_bundle() -> Result<FileBundle> {
         ("verification.md", include_str!("skills/verification.md")),
         ("collaboration.md", include_str!("skills/collaboration.md")),
         ("review.md", include_str!("skills/review.md")),
+        ("guides/evidence.md", include_str!("skills/guides/evidence.md")),
+        ("guides/transfers.md", include_str!("skills/guides/transfers.md")),
+        ("guides/windows.md", include_str!("skills/guides/windows.md")),
+        ("guides/repair.md", include_str!("skills/guides/repair.md")),
+        ("guides/processes.md", include_str!("skills/guides/processes.md")),
+        ("guides/layout.md", include_str!("skills/guides/layout.md")),
+        ("guides/inspection.md", include_str!("skills/guides/inspection.md")),
+        ("guides/motion.md", include_str!("skills/guides/motion.md")),
+        ("guides/frames.md", include_str!("skills/guides/frames.md")),
+        ("guides/word.md", include_str!("skills/guides/word.md")),
+        ("guides/slides.md", include_str!("skills/guides/slides.md")),
+        ("guides/sheets.md", include_str!("skills/guides/sheets.md")),
+        ("guides/pdf.md", include_str!("skills/guides/pdf.md")),
+        ("guides/metrics.md", include_str!("skills/guides/metrics.md")),
+        ("guides/inventory.md", include_str!("skills/guides/inventory.md")),
+        ("guides/acceptance.md", include_str!("skills/guides/acceptance.md")),
+        ("guides/shipment.md", include_str!("skills/guides/shipment.md")),
+        ("guides/coordination.md", include_str!("skills/guides/coordination.md")),
+        ("guides/verdict.md", include_str!("skills/guides/verdict.md")),
     ])
 }
 
 #[tokio::test]
 async fn skill_catalog_matches_loadable_workflows_and_respects_role_filters() {
+    let bundle = skill_bundle().unwrap();
     let mut names = Vec::new();
-    for skill in skill_bundle().unwrap().skills().unwrap() {
+    for skill in bundle.skills().unwrap() {
         let loaded = skill.load(CancellationToken::new()).await.unwrap();
         assert!(!loaded.instructions.trim().is_empty());
         assert_eq!(loaded.info.name, skill.info().name);
+        let flow = &bundle.manifest.workflows[&loaded.info.name];
+        assert!(!flow.initial_tools.is_empty());
+        for name in &flow.initial_tools {
+            assert!(skill.initial_tools().contains(name));
+        }
+        for guide in &bundle.manifest.resources {
+            let listed = loaded.instructions.contains(&format!("\n{}: ", guide.id));
+            assert_eq!(listed, flow.resources.contains(&guide.id));
+            if listed {
+                assert!(!bundle.resource(&guide.id).unwrap().trim().is_empty());
+            }
+        }
         names.push(loaded.info.name);
     }
     assert_eq!(names.len(), 12);
@@ -86,10 +118,12 @@ async fn skill_catalog_matches_loadable_workflows_and_respects_role_filters() {
     let mut audit = Registry::default();
     register(&mut audit, &Configuration::default(), Some(AntKind::Soldier), false, true, Start::Full).unwrap();
     assert_eq!(audit.skill_names(), ["review"]);
+    assert_eq!(audit.tool_spec(&bundle.resource_tool_name()).unwrap().parameters["properties"]["id"]["enum"], json!(["verdict"]));
     let mut solo = Registry::default();
     let config = Configuration { skills: Some(vec!["animation".into(), "collaboration".into()]), ..Default::default() };
     register(&mut solo, &config, None, false, false, Start::Query).unwrap();
     assert_eq!(solo.skill_names(), ["animation"]);
+    assert_eq!(solo.tool_spec(&bundle.resource_tool_name()).unwrap().parameters["properties"]["id"]["enum"], json!(["motion","frames"]));
 }
 
 pub(super) fn register(
@@ -99,8 +133,8 @@ pub(super) fn register(
     collaboration: bool,
     audit: bool,
     start: Start,
-) -> Result<()> {
-    let bundle = skill_bundle()?;
+) -> Result<Option<String>> {
+    let mut bundle = skill_bundle()?;
     for skill in bundle.skills()? {
         let name = skill.info().name;
         if (audit && name != "review")
@@ -115,8 +149,14 @@ pub(super) fn register(
         }
         registry.skill(skill)?;
     }
-    // The built-in skills are instructions only. Expose authorized note tools
-    // up front on full runs; load specialized file schemas only when needed.
+    // Keep the reader out of the initial catalog and restrict even direct
+    // resource requests to the workflows enabled for this run.
+    let enabled = registry.skill_names();
+    let workflows = &bundle.manifest.workflows;
+    bundle.manifest.resources.retain(|resource| {
+        enabled.iter().filter_map(|name| workflows.get(name))
+            .any(|flow| flow.resources.contains(&resource.id))
+    });
     if !audit {
         let initial: Vec<_> = registry
             .tool_names()
@@ -151,7 +191,11 @@ pub(super) fn register(
             .collect();
         registry.provide("progressive-tools", Arc::new(initial))?;
     }
-    Ok(())
+    if bundle.manifest.resources.is_empty() {
+        return Ok(None);
+    }
+    registry.tool(bundle.resource_tool())?;
+    Ok(Some(bundle.resource_tool_name()))
 }
 
 pub(super) fn phase(task: Option<&Value>, audit: bool, handoff: bool) -> &'static str {
@@ -309,4 +353,127 @@ fn revised_integration_uses_the_handoff_once() {
     assert_eq!(input["tasks"][0]["id"], "child");
     assert!(!input.to_string().contains("lengthy evidence"));
     assert!(!input.to_string().contains("missing"));
+}
+
+#[tokio::test]
+async fn loaded_workflow_exposes_only_authorized_tools_and_guides() {
+    struct Check;
+    #[async_trait::async_trait]
+    impl Model for Check {
+        async fn complete(
+            &self,
+            input: ModelInput,
+            _: &LiveOutput,
+            _: CancellationToken,
+        ) -> Result<ModelReply> {
+            let reader = "skill_read_ant3_work_resource";
+            let has = |name: &str| input.tools.iter().any(|t| t.name == name);
+            let mut reply = ModelReply {
+                text: String::new(),
+                calls: vec![],
+                usage: None,
+                continuation: Value::Null,
+                reasoning: None,
+            };
+            let last = match input.turns.last() {
+                Some(Turn::Tools(items)) => items.last(),
+                _ => None,
+            };
+            assert!(!has("document_export"));
+            let (name, arguments) = match last {
+                None => {
+                    assert!(!has(reader) && !has("information_sources"));
+                    ("skill_load", json!({"name":"deep_research"}))
+                }
+                Some(item) if item.call.name == "skill_load" => {
+                    assert!(has(reader) && has("information_sources"));
+                    let receipt = &item.output.content;
+                    assert!(
+                        receipt["instructions"]
+                            .as_str()
+                            .unwrap()
+                            .contains("evidence:")
+                    );
+                    assert_eq!(receipt["loaded"], json!(["information_sources", reader]));
+                    assert_eq!(receipt["available"], "");
+                    (reader, json!({"id":"evidence"}))
+                }
+                Some(item) if item.call.name == reader => {
+                    assert!(
+                        item.output.content["text"]
+                            .as_str()
+                            .unwrap()
+                            .contains("primary evidence")
+                    );
+                    ("information_sources", json!({}))
+                }
+                Some(item) => {
+                    assert_eq!(item.call.name, "information_sources");
+                    assert!(item.output.content.get("error").is_none());
+                    reply.text = "verified".into();
+                    return Ok(reply);
+                }
+            };
+            reply.calls.push(Call {
+                id: format!("call-{}", input.turns.len()),
+                name: name.into(),
+                arguments,
+            });
+            Ok(reply)
+        }
+    }
+    let store = Store::memory().unwrap();
+    let mut registry = Registry::default();
+    registry
+        .source(Arc::new(super::runner::InputSource))
+        .unwrap();
+    registry.model("check", Arc::new(Check)).unwrap();
+    let source = super::actions::tools(&store, "check", std::env::temp_dir())
+        .into_iter()
+        .find(|tool| tool.spec().name == "information_sources")
+        .unwrap();
+    registry.tool(source).unwrap();
+    let config = Configuration {
+        skills: Some(vec!["deep_research".into()]),
+        ..Default::default()
+    };
+    let reader = register(&mut registry, &config, None, false, false, Start::Solo)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        registry.tool_spec(&reader).unwrap().parameters["properties"]["id"]["enum"],
+        json!(["evidence"])
+    );
+    registry
+        .task(AgentProfile {
+            name: "agent".into(),
+            instructions: String::new(),
+            required_tool: None,
+            tools: vec!["information_sources".into(), reader],
+            skills: registry.skill_names(),
+        })
+        .unwrap();
+    let report = Ant::new(
+        registry,
+        Limits {
+            rounds: 5,
+            tool_calls: 4,
+            timeout: Duration::from_secs(10),
+        },
+    )
+    .run_session(
+        &store,
+        "check",
+        InboundEvent {
+            source: "platform".into(),
+            id: "check".into(),
+            payload: json!({"text":"Check the source catalog"}),
+        },
+        "check",
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(report.observations.len(), 3);
 }

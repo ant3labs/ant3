@@ -1,0 +1,5 @@
+Use tabs to recover an existing tab, then bind tab_id on each action. After switching domains or accounts verify a visible account marker before submitting. Keep sensitive values out of screenshots and progress messages. After an uncertain submission inspect the record or confirmation number in the same session before retrying.
+
+For upload, confirm destination origin and the unique file input. Use upload with the expected origin and authorized path. Check the displayed filename and completion state separately from final submission.
+
+For download use a captured request_id or a selector for a base64 data link and a fresh destination path. On download_unavailable inspect the actual response and link type. On download_destination_unavailable check for an existing file before choosing another name. Files over 16 MiB need another supported transfer route. Never copy session secrets between tools. Check the saved bytes, format and expected content with read or document_read before publishing. A login page, empty file or HTML error is a failed download.

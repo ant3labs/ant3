@@ -1,0 +1,3 @@
+Map the audience decision to a sequence of claims. Give each slide a title that states its takeaway, one main visual and a source for data. Reuse the template master and aspect ratio. Align titles, chart axes, margins and footers across slides. Keep text and charts editable when required. Split dense tables by the comparison readers need.
+
+After saving reopen the deck and count slides. Render using a compatible presentation engine if available. Inspect a contact sheet for rhythm and every dense or changed slide at display size for wrapping, clipping, font substitution and illegible labels. Check builds, links and speaker notes separately when requested. A PDF proof cannot validate transitions.

@@ -1,0 +1,3 @@
+Read sheet names, keys, sample formulas and date system. Preserve leading zeros and long IDs as text. Separate inputs, assumptions, calculations and outputs. Keep untrusted text literal. Use appropriate absolute references for assumptions and relative references for rows. Preserve named ranges, filters, validation and hidden dependencies in existing workbooks.
+
+Use a formula-aware writer when formulas must survive. Reopen in formula mode and inspect first, last and boundary rows. Recalculate in an available compatible engine and compare cached values with an independent calculation. Check blanks, zero denominators, rounding and broken references. Report when recalculation was unavailable. Never substitute stale cached totals for confirmed results.

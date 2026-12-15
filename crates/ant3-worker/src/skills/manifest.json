@@ -1,7 +1,7 @@
 {
   "id": "ant3.work",
-  "name": "Ant³",
-  "version": "1.1.0",
+  "name": "Ant\u00b3",
+  "version": "1.2.0",
   "description": "Task workflows",
   "skills": [
     "deep_research.md",
@@ -17,6 +17,319 @@
     "collaboration.md",
     "review.md"
   ],
-  "tools": ["platform.workspace.artifacts", "platform.workspace.read_artifact", "platform.board.notes", "platform.board.note"],
-  "initial_tools": []
+  "tools": [],
+  "initial_tools": [],
+  "workflows": {
+    "deep_research": {
+      "initial_tools": [
+        "web_search",
+        "web_fetch",
+        "information_sources",
+        "information_source_record"
+      ],
+      "related_tools": [
+        "browser",
+        "document_read",
+        "platform.board.note",
+        "platform.board.notes",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "evidence"
+      ]
+    },
+    "browser_operation": {
+      "initial_tools": [
+        "browser",
+        "read"
+      ],
+      "related_tools": [
+        "web_fetch",
+        "document_read",
+        "visual_inspect",
+        "platform.workspace.publish"
+      ],
+      "resources": [
+        "transfers"
+      ]
+    },
+    "desktop_operation": {
+      "initial_tools": [
+        "computer_use"
+      ],
+      "related_tools": [
+        "visual_inspect",
+        "read"
+      ],
+      "resources": [
+        "windows"
+      ]
+    },
+    "programming": {
+      "initial_tools": [
+        "find",
+        "grep",
+        "read",
+        "apply_patch",
+        "exec_command",
+        "write_stdin"
+      ],
+      "related_tools": [
+        "write",
+        "edit",
+        "bash",
+        "platform.colony_environment.search",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "repair",
+        "processes"
+      ]
+    },
+    "visual_design": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "image_create"
+      ],
+      "related_tools": [
+        "read",
+        "write",
+        "edit",
+        "browser",
+        "computer_use"
+      ],
+      "resources": [
+        "layout",
+        "inspection"
+      ]
+    },
+    "animation": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "media_inspect",
+        "media_export"
+      ],
+      "related_tools": [
+        "write",
+        "edit",
+        "read",
+        "browser",
+        "platform.workspace.publish",
+        "platform.workspace.read_artifact"
+      ],
+      "resources": [
+        "motion",
+        "frames"
+      ]
+    },
+    "documents": {
+      "initial_tools": [
+        "document_read",
+        "document_export",
+        "render_preview"
+      ],
+      "related_tools": [
+        "visual_inspect",
+        "write",
+        "exec_command",
+        "write_stdin",
+        "platform.workspace.publish",
+        "platform.workspace.read_artifact"
+      ],
+      "resources": [
+        "word",
+        "slides",
+        "sheets",
+        "pdf"
+      ]
+    },
+    "data_analysis": {
+      "initial_tools": [
+        "data_analysis",
+        "document_read"
+      ],
+      "related_tools": [
+        "read",
+        "write",
+        "exec_command",
+        "write_stdin",
+        "document_export",
+        "visual_inspect"
+      ],
+      "resources": [
+        "metrics"
+      ]
+    },
+    "file_management": {
+      "initial_tools": [
+        "platform.colony_environment.search",
+        "find",
+        "grep",
+        "read"
+      ],
+      "related_tools": [
+        "exec_command",
+        "write_stdin",
+        "bash",
+        "platform.workspace.list",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "inventory"
+      ]
+    },
+    "verification": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "document_read",
+        "media_inspect",
+        "platform.workspace.artifacts",
+        "platform.workspace.read_artifact"
+      ],
+      "related_tools": [
+        "browser",
+        "computer_use",
+        "exec_command",
+        "write_stdin",
+        "platform.board.delivery"
+      ],
+      "resources": [
+        "acceptance",
+        "shipment"
+      ]
+    },
+    "collaboration": {
+      "initial_tools": [
+        "platform.board.read",
+        "platform.board.swarm",
+        "platform.board.split",
+        "platform.board.notes",
+        "platform.board.note",
+        "platform.board.progress"
+      ],
+      "related_tools": [
+        "platform.board.result",
+        "platform.board.delivery",
+        "platform.workspace.artifacts",
+        "platform.workspace.read_artifact"
+      ],
+      "resources": [
+        "coordination"
+      ]
+    },
+    "review": {
+      "initial_tools": [
+        "platform.board.audit.evidence",
+        "platform.board.audit.report"
+      ],
+      "related_tools": [
+        "read",
+        "grep",
+        "find"
+      ],
+      "resources": [
+        "verdict"
+      ]
+    }
+  },
+  "resources": [
+    {
+      "id": "evidence",
+      "path": "guides/evidence.md",
+      "description": "Resolve contradictory sources and hand off evidence"
+    },
+    {
+      "id": "transfers",
+      "path": "guides/transfers.md",
+      "description": "Authenticated forms, upload and verified download"
+    },
+    {
+      "id": "windows",
+      "path": "guides/windows.md",
+      "description": "macOS focus, dialogs and multi-app recovery"
+    },
+    {
+      "id": "repair",
+      "path": "guides/repair.md",
+      "description": "Trace a defect, patch the correct checkout and verify rollout"
+    },
+    {
+      "id": "processes",
+      "path": "guides/processes.md",
+      "description": "Long commands, new user input and bounded recovery"
+    },
+    {
+      "id": "layout",
+      "path": "guides/layout.md",
+      "description": "Build a layout for the target medium"
+    },
+    {
+      "id": "inspection",
+      "path": "guides/inspection.md",
+      "description": "Measure a requested visual change and check regressions"
+    },
+    {
+      "id": "motion",
+      "path": "guides/motion.md",
+      "description": "Shared timing, articulated limbs and attached objects"
+    },
+    {
+      "id": "frames",
+      "path": "guides/frames.md",
+      "description": "Render sampled frames and verify the published artifact"
+    },
+    {
+      "id": "word",
+      "path": "guides/word.md",
+      "description": "Editable reports, template fidelity and pagination"
+    },
+    {
+      "id": "slides",
+      "path": "guides/slides.md",
+      "description": "Editable slide decks, masters and overflow"
+    },
+    {
+      "id": "sheets",
+      "path": "guides/sheets.md",
+      "description": "Workbook formulas, recalculation and reconciliation"
+    },
+    {
+      "id": "pdf",
+      "path": "guides/pdf.md",
+      "description": "PDF layout, scanned pages and delivery checks"
+    },
+    {
+      "id": "metrics",
+      "path": "guides/metrics.md",
+      "description": "CSV, JSON, SQLite and chart checks"
+    },
+    {
+      "id": "inventory",
+      "path": "guides/inventory.md",
+      "description": "Indexed search, partial counts and safe bulk changes"
+    },
+    {
+      "id": "acceptance",
+      "path": "guides/acceptance.md",
+      "description": "Turn requirements into observable regression checks"
+    },
+    {
+      "id": "shipment",
+      "path": "guides/shipment.md",
+      "description": "Published revisions, links and file validation"
+    },
+    {
+      "id": "coordination",
+      "path": "guides/coordination.md",
+      "description": "Split, convergence, recovery and single delivery"
+    },
+    {
+      "id": "verdict",
+      "path": "guides/verdict.md",
+      "description": "Review levels, frozen evidence and actionable verdicts"
+    }
+  ]
 }

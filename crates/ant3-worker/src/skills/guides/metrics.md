@@ -1,0 +1,5 @@
+For CSV verify encoding, headers, delimiter and numeric conventions. JSON must be an array of records. For SQLite use a consistent snapshot including committed changes, especially with WAL. Supply a read-only sql query and project only needed fields. Aggregate before returning large results. The tool accepts at most 100000 rows and previews the first 20. Use count and valid to distinguish total rows from numeric coverage.
+
+Before a join count rows and distinct keys on both sides. Check unmatched rows, duplicates and total inflation. For rates calculate summed numerators divided by summed eligible denominators. Compare results with a separately grouped query or hand-checked sample. Vary exclusions to assess stability.
+
+For chart=true sort records by the intended sequence first and check missing values that could bridge gaps. For category comparisons use labeled bars with an appropriate baseline. Verify axis units, series order, extrema and a sample point against computed values. Keep the transformation query and source version for reproduction.

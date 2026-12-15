@@ -1,0 +1,5 @@
+Resolve a named folder against platform.colony_environment.search. Inspect freshness, roots, pagination and skipped locations. Confirm promising paths with find and search contents with grep. An offline source or stale index can explain an empty result. Report the device and coverage gap. Do not widen to a home directory by default.
+
+For a song count inspect the workspace music folder first. Decide whether the unit is paths, unique recordings or tracks. Count case-insensitive supported extensions, report exclusions and distinguish a path count from content deduplication. For a long scan use an authorized background command and keep the session ID. Reassess the command when the user narrows scope. Exclude results outside the revised scope and stop work that is no longer authorized.
+
+Before moving files prepare a source-to-target map. Check case and Unicode normalization collisions and hard links. Test a small batch and compare counts and hashes. Preserve originals until authorized removal and verification. Resume from confirmed destinations after interruption.

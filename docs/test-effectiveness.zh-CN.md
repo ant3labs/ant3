@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 技能加载补测。首次执行 `cargo test -p ant3 -p ant3-worker --lib --features ant3-worker/test-support` 时，工蚁编译读到缺少 workflows 的 Manifest，重新编译本地内核后通过。[运行测试](../crates/ant3-worker/src/harness.rs)通过脚本模型按轮加载研究技能、读取专项指南并调用实际来源工具，同时检查未授权工具和禁用指南不出现在回执中。
+
 2026-12-15 漏检后补测。启动时加载的模型可以执行任务，却未出现在设备模型服务列表中。新增[设置接口用例](../crates/ant3-server/tests/settings.rs)验证实际默认项、工蚁选择、重复导入和密钥不回传。运行 `cargo test -p ant3-server --test settings --locked` 时，工作区另一项改动引用了尚未写入的 learning 模块，编译中断。隔离本次变更后 6 项通过。
 
 2026-12-15 有效拦截。运行 \`cargo test -p ant3-server --test audit\` 时，[人工验收用例](../crates/ant3-server/tests/audit.rs)预期未启用自动审核的调用不创建记录，首次接入分级验收却新增了一条无法判定的记录。[调度入口](../crates/ant3-platform/src/scheduling/board/mod.rs)现已区分未启用自动审核和已启用但核验者不可用两种情况。复测通过，并覆盖档位选择、兵蚁缺席、单蚁和显式验证策略。
