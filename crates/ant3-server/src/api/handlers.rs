@@ -343,6 +343,14 @@ pub(super) async fn board_create_with_attachments(
     }).await.map_err(|_| fault(500, "task_publish_failed"))??;
     Ok((StatusCode::CREATED, Json(task)))
 }
+pub(super) async fn board_complete_reminder(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
+    Ok(Json(app.store.complete_reminder(&id)?))
+}
+
 pub(super) async fn board_cancel(
     State(app): State<App>,
     Path(id): Path<String>,

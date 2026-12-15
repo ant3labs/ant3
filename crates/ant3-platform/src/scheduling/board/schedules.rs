@@ -631,6 +631,25 @@ fn legacy_schedule_pauses_resumes_and_does_not_replay_missed_intervals() {
     assert_eq!(store.release_due_board_tasks(now()).unwrap(), 0);
 }
 
+impl Store {
+    pub fn complete_reminder(&self, id: &str) -> PResult<Value> {
+        self.board_transaction(|tx| {
+            let current = task(tx, id)?;
+            if current["reminder"] != true || current["schedule_fired_at"].is_null() {
+                return Err(fault(409, "not_a_due_reminder"));
+            }
+            if current["reminder_completed_at"].is_null() {
+                tx.execute(
+                    "UPDATE board_tasks SET result=json_set(result,'$.reminder_completed_at',?) WHERE id=?",
+                    params![now(), id],
+                )?;
+                event(tx, "board.reminder_completed", id, json!({}))?;
+            }
+            task(tx, id)
+        })
+    }
+}
+
 // Clients can arm a bounded number of upcoming alerts even when backgrounded.
 // File watches have a poll deadline, never a predicted notification time.
 pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResult<()> {
@@ -662,6 +681,7 @@ pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResu
         task["schedule_id"]=json!(schedule);
         task["schedule_due_at"]=json!(due);
         task["schedule_fired_at"]=json!(at);
+        task["reminder_completed_at"] = task["result"]["reminder_completed_at"].clone();
         task["reminder"]=json!(reminder);
     }
     Ok(())
@@ -690,6 +710,11 @@ fn personal_reminders_create_a_single_todo_without_a_model_run() {
         assert_eq!(row["state"], "completed");
         assert!(row["review_state"].is_null() && row["run_id"].is_null());
         assert_eq!(row["result"]["output"], "去开会");
+        let occurrence = row["id"].as_str().unwrap();
+        let completed = store.complete_reminder(occurrence).unwrap();
+        assert!(completed["reminder_completed_at"].is_number());
+        assert_eq!(store.complete_reminder(occurrence).unwrap(), completed);
+        assert_eq!(store.board_task(occurrence).unwrap(), completed);
         assert!(store.board_pending().unwrap().is_empty());
     }
 }

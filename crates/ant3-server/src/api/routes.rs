@@ -18,6 +18,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))
         .route("/api/v1/board/tasks", post(board_create))
         .route("/api/v1/board/tasks/{id}", get(board_show))
+        .route("/api/v1/board/tasks/{id}/complete-reminder", post(board_complete_reminder))
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
         .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
