@@ -157,7 +157,8 @@ pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
 pub(crate) fn attach_images(store: &Store, root: &Path, input: &mut ant3::ModelInput) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     // Each receipt can occupy its own turn, even within a parallel tool batch.
-    let start = input.turns.iter().rposition(|turn| !matches!(turn, ant3::Turn::Tools(_)))
+    let start = input.turns.iter().rposition(|turn| !matches!(turn, ant3::Turn::Tools(_))
+        && !matches!(turn, ant3::Turn::Context(v) if v["execution_feedback"].is_string()))
         .map_or(0, |index| index + 1);
     let items = input.turns[start..].iter_mut().filter_map(|turn| match turn {
         ant3::Turn::Tools(items) => Some(items),

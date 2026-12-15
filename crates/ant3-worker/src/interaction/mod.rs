@@ -93,6 +93,7 @@ impl Frames {
             .turns
             .iter()
             .rev()
+            .skip_while(|t| matches!(t, Turn::Context(v) if v["execution_feedback"].is_string()))
             .map_while(|t| match t {
                 Turn::Tools(items) => Some(items),
                 _ => None,

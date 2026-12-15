@@ -131,7 +131,8 @@ impl Model for Reader {
         let mut requests = self.requests.lock().unwrap();
         requests.push(serde_json::to_vec(&input).unwrap());
         let step = requests.len();
-        let warned = input.system.contains("identical results");
+        let warned = input.turns.iter().any(|turn| matches!(turn,
+            Turn::Context(v) if v["execution_feedback"].as_str().is_some_and(|s| s.contains("identical results"))));
         assert_eq!(warned, step >= 7);
         let mut reply = ModelReply {
             text: String::new(),
@@ -228,6 +229,11 @@ async fn repeated_reads_warn_then_recover_or_stop_with_replayable_receipts() {
         for (index, sent) in requests.iter().enumerate() {
             let replay = session.request_input(index).unwrap();
             assert_eq!(&serde_json::to_vec(&replay).unwrap(), sent);
+            if index > 0 {
+                let previous = session.request_input(index - 1).unwrap();
+                assert_eq!(previous.system, replay.system);
+                assert_eq!(json!(previous.turns), json!(replay.turns[..previous.turns.len()]));
+            }
         }
         let compact = session.request_input(6).unwrap();
         let results: Vec<_> = compact
@@ -238,15 +244,20 @@ async fn repeated_reads_warn_then_recover_or_stop_with_replayable_receipts() {
                 _ => None,
             })
             .collect();
-        assert!(results[0]["history_preview"].is_string());
+        assert_eq!(results[0]["stdout"]["text"].as_str().unwrap().len(), 65536);
         assert_eq!(results[0]["digest"], results[4]["digest"]);
-        for result in &results[4..] {
-            assert_eq!(result["stdout"]["text"].as_str().unwrap().len(), 65536);
+        for (index, result) in results[2..].iter().enumerate() {
+            assert_eq!(result["same_output_as_call"], format!("read-{}", 1 + index % 2));
+            assert!(result.get("stdout").is_none());
         }
+        session.requests[6].compact_tool_history_v2 = false;
+        session.requests[6].compact_tool_history_v1 = true;
+        let legacy = session.request_input(6).unwrap();
+        assert!(json!(legacy.turns).to_string().contains("history_preview"));
         session.requests[6].compact_tool_history_v1 = false;
         let full = session.request_input(6).unwrap();
         let full_bytes = serde_json::to_vec(&full).unwrap().len();
-        eprintln!("six reads: {} -> {} bytes", full_bytes, requests[6].len());
+        eprintln!("six reads: raw {}, v1 {}, v2 {} bytes", full_bytes, serde_json::to_vec(&legacy).unwrap().len(), requests[6].len());
         assert!(requests[6].len() < full_bytes / 2);
         assert_eq!(full.text, compact.text);
         assert!(full_bytes >= 6 * 65536);

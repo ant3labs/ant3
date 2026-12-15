@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 /// Shape of a durable checkpoint. A store that meets a newer value must refuse
 /// it rather than guess at fields it does not know.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Immutable checkpoint delta. Its index is the stable event cursor. Replay
 /// never invokes a model, tool, observer or transport.
@@ -46,6 +46,8 @@ pub struct RequestRecord {
     /// Replay the same bounded tool history used when admitting this request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compact_tool_history_v1: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_tool_history_v2: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compact_web_history_v1: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -317,7 +319,9 @@ impl Session {
             .get(r.history_start..r.history_end)
             .ok_or_else(|| Error::new("invalid_session_history"))?;
         let mut input = Self::project(history, r.compaction.as_ref(), &r.system, &r.tools)?;
-        if r.compact_tool_history_v1 {
+        if r.compact_tool_history_v2 {
+            crate::context::compact_tool_history_v2(&mut input)?;
+        } else if r.compact_tool_history_v1 {
             crate::context::compact_tool_history_v1(&mut input, r.compact_web_history_v1);
         }
         if r.lean_web_history {
@@ -328,6 +332,9 @@ impl Session {
             crate::context::compact_web_history_v3(&mut input);
         } else if r.compact_web_history_v2 {
             crate::context::compact_web_history_v2(&mut input);
+        }
+        if r.compact_tool_history_v2 {
+            crate::context::reuse_web_payloads(&mut input)?;
         }
         Ok(input)
     }

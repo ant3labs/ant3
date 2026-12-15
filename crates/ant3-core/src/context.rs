@@ -13,11 +13,170 @@ const SUMMARY_PREFIX: &str =
 
 // Keep this projection deterministic for replay. Only the model's copy changes.
 pub(crate) fn compact_tool_history_v1(input: &mut ModelInput, include_web: bool) {
-    const MAX_BYTES: usize = 192 * 1024;
+    compact_receipts(&mut input.turns, include_web, 192 * 1024, 2);
+}
+
+// Build forward so an extra read cannot move the cutoff on every request.
+// Only exact duplicates of a still-visible receipt can become references.
+pub(crate) fn compact_tool_history_v2(input: &mut ModelInput) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::collections::{HashMap, VecDeque};
+
+    let mut seen = HashMap::new();
+    let mut window = VecDeque::new();
+    let mut bytes = 0;
+    let mut cutoff = 0;
+    let mut batch = 0;
+    for (index, turn) in input.turns.iter_mut().enumerate() {
+        let Turn::Tools(items) = turn else {
+            if matches!(turn, Turn::Assistant(_) | Turn::User(_)) {
+                batch += 1;
+            }
+            continue;
+        };
+        for item in items {
+            let name = item.call.name.as_str();
+            let content = &mut item.output.content;
+            if !matches!(name, "read" | "grep" | "find" | "bash")
+                || !content.is_object() || content.get("error").is_some()
+                || content["image_type"].is_string()
+            {
+                continue;
+            }
+            let encoded = serde_json::to_vec(&content).map_err(|_| Error::new("protocol"))?;
+            let mut key = None;
+            if encoded.len() >= 2048 && content["success"] != false {
+                let mut hash = Sha256::new();
+                hash.update(serde_json::to_vec(&(name, &item.call.arguments)).map_err(|_| Error::new("protocol"))?);
+                hash.update(&encoded);
+                let digest = hash.finalize();
+                if let Some(first) = seen.get(&digest) {
+                    for field in ["stdout", "stderr", "matches"] {
+                        content.as_object_mut().unwrap().remove(field);
+                    }
+                    content["same_output_as_call"] = json!(first);
+                    continue;
+                }
+                seen.insert(digest, item.call.id.clone());
+                key = Some(digest);
+            }
+            window.push_back((batch, index, encoded.len(), key));
+            bytes += encoded.len();
+        }
+        if bytes > 192 * 1024 {
+            // Leave headroom and keep the two newest tool batches intact.
+            while let Some(&(oldest, ..)) = window.front() {
+                if bytes <= 96 * 1024 || oldest + 1 >= batch {
+                    break;
+                }
+                // A parallel batch can span several adjacent tool turns.
+                while window.front().is_some_and(|&(b, ..)| b == oldest) {
+                    let (_, i, size, key) = window.pop_front().unwrap();
+                    cutoff = i + 1;
+                    bytes -= size;
+                    if let Some(key) = key {
+                        seen.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+    compact_receipts(&mut input.turns[..cutoff], false, 0, 0);
+    Ok(())
+}
+
+// Only reference identical payloads already visible in this projection. Keep
+// each fetch's source, offsets, version, errors and call identity independent.
+pub(crate) fn reuse_web_payloads(input: &mut ModelInput) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut seen = std::collections::HashMap::new();
+    for turn in &mut input.turns {
+        let Turn::Tools(items) = turn else { continue };
+        for item in items {
+            let field = match item.call.name.as_str() {
+                "web_search" => "results",
+                "web_fetch" => "text",
+                _ => continue,
+            };
+            let content = &mut item.output.content;
+            if content.get("error").is_some() || content.get(field).is_none() {
+                continue;
+            }
+            let encoded = serde_json::to_vec(&content[field]).map_err(|_| Error::new("protocol"))?;
+            if encoded.len() < 512 {
+                continue;
+            }
+            let key = (field, Sha256::digest(encoded));
+            if let Some(first) = seen.get(&key) {
+                content.as_object_mut().unwrap().remove(field);
+                content["same_payload"] = json!({"field":field,"call_id":first});
+            } else {
+                seen.insert(key, item.call.id.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_web_payloads_keep_provenance_and_changed_text() {
+    use crate::{Call, Observation, ToolOutput};
+    let mut input = ModelInput { text: String::new(), system: String::new(), tools: vec![], turns: vec![] };
+    for (id, suffix) in [("a", ""), ("b", ""), ("c", "!")] {
+        input.turns.push(Turn::Tools(vec![Observation {
+            call: Call { name:"web_fetch".into(), id:id.into(), arguments:json!({}) },
+            output: ToolOutput { changed:false, content:json!({"source":id,"digest":id,
+                "text":format!("{}{suffix}", "文".repeat(1000))}) },
+        }]));
+    }
+    reuse_web_payloads(&mut input).unwrap();
+    let receipt = |i: usize| match &input.turns[i] {
+        Turn::Tools(items) => &items[0].output.content,
+        _ => unreachable!(),
+    };
+    assert!(receipt(0)["text"].is_string());
+    assert_eq!(receipt(1), &json!({"source":"b","digest":"b","same_payload":{"field":"text","call_id":"a"}}));
+    assert!(receipt(2)["text"].as_str().unwrap().ends_with('!'));
+}
+
+#[test]
+fn distinct_reads_fold_in_batches_and_reopen_evicted_evidence() {
+    use crate::{Call, Observation, ToolOutput};
+    let mut raw = ModelInput { text: String::new(), system: String::new(), tools: vec![], turns: vec![] };
+    let mut previous = [Vec::new(), Vec::new()];
+    let mut rewrites = [0, 0];
+    for i in 0..32 {
+        raw.turns.push(Turn::User("continue".into()));
+        let text = format!("{}{}", if i == 31 { 0 } else { i }, "文".repeat(8000));
+        raw.turns.push(Turn::Tools(vec![Observation {
+            call: Call { name: "read".into(), id: i.to_string(), arguments: json!({"path":"test"}) },
+            output: ToolOutput { changed: false, content: json!({"stdout":{"text":text}}) },
+        }]));
+        for version in 0..2 {
+            let mut input = raw.clone();
+            if version == 0 {
+                compact_tool_history_v1(&mut input, false);
+            } else {
+                compact_tool_history_v2(&mut input).unwrap();
+            }
+            let Turn::Tools(last) = input.turns.last().unwrap() else { panic!() };
+            assert_eq!(last[0].output.content["stdout"]["text"], text);
+            let turns: Vec<_> = input.turns.iter().map(|t| serde_json::to_vec(t).unwrap()).collect();
+            if !turns.starts_with(&previous[version]) {
+                rewrites[version] += 1;
+            }
+            previous[version] = turns;
+        }
+    }
+    eprintln!("32 reads, prefix rewrites: v1 {}, v2 {}", rewrites[0], rewrites[1]);
+    assert!(rewrites[1] > 0 && rewrites[1] < rewrites[0] / 2);
+}
+
+fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: usize) {
     let mut recent = 0;
     let mut bytes = 0;
     let mut in_batch = false;
-    for turn in input.turns.iter_mut().rev() {
+    for turn in turns.iter_mut().rev() {
         let Turn::Tools(items) = turn else {
             if matches!(turn, Turn::Assistant(_) | Turn::User(_)) {
                 in_batch = false;
@@ -43,7 +202,7 @@ pub(crate) fn compact_tool_history_v1(input: &mut ModelInput, include_web: bool)
                 continue;
             };
             bytes += encoded.len();
-            if recent <= 2 || bytes <= MAX_BYTES || encoded.len() < 2048 {
+            if recent <= keep || bytes <= limit || encoded.len() < 2048 {
                 continue;
             }
             match name {

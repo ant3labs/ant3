@@ -93,6 +93,7 @@ pub struct Ant {
     context_budget: Option<context::ContextBudget>,
     compact_context: bool,
     compact_tool_history: bool,
+    task_context: String,
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
@@ -121,6 +122,7 @@ impl Ant {
             context_budget: None,
             compact_context: true,
             compact_tool_history: false,
+            task_context: String::new(),
         }
     }
     /// Enable durable timer requests for a host that can park and resume runs.
@@ -145,6 +147,11 @@ impl Ant {
     /// Limit older file, search and shell receipts in provider-managed requests.
     pub fn with_compact_tool_history(mut self) -> Self {
         self.compact_tool_history = true;
+        self
+    }
+    /// Append per-run data after reusable instructions, sections and skill descriptions.
+    pub fn with_task_context(mut self, context: String) -> Self {
+        self.task_context = context;
         self
     }
     /// Every event this harness produced, newest last. Trace is owned by the
@@ -371,9 +378,7 @@ impl Ant {
         let start = Instant::now();
         let mut count = 0u64;
         let mut seen = BTreeSet::new();
-        let mut repair_tool_json = false;
         let mut tool_json_repair_attempted = false;
-        let mut repair_empty_response = false;
         let mut empty_response_repair_attempted = false;
         // Contract failures retain their shorter per-call limit.
         let mut stalled_call: Option<(String, usize)> = None;
@@ -418,6 +423,10 @@ impl Ant {
                     instructions.push_str(&format!("\n{}: {}", skill.name, skill.description));
                 }
                 tools.push(ToolSpec { name:"skill_load".into(),description:"读取相关技能，同时加载该技能的常用工具并返回其余工具目录，下一轮可直接使用；已有说明和工具无需重复加载。".into(),parameters:json!({"type":"object","properties":{"name":{"type":"string","enum":task.skills}},"required":["name"],"additionalProperties":false}),mutates:false });
+            }
+            if !self.task_context.is_empty() {
+                instructions.push_str("\n\n");
+                instructions.push_str(&self.task_context);
             }
             // Tools this session loaded in an earlier turn stay loaded. A block
             // that resets to the starting set every turn would force the model to
@@ -482,7 +491,7 @@ impl Ant {
                             if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
                             if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
                             session.requests.push(session::RequestRecord {
-                                compact_tool_history_v1:false,
+                                compact_tool_history_v1:false,compact_tool_history_v2:false,
                                 compact_web_history_v1:false,
                                 compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
@@ -529,27 +538,21 @@ impl Ant {
                     "protocol":model_metadata.get("protocol"), "request_index":session.requests.len(),
                     "history_len":session.turns.len()});
                 self.emit(&ctx,&sequence,"model_started",started).await?;
-                let mut system = instructions.clone();
                 if cycles >= 3 || matches!(&stalled_call, Some((_, 2))) {
-                    system.push_str("\nRecent tool calls repeated with identical results. Use the evidence already obtained. Change your approach or narrow the query. If blocked, explain what remains and why. Do not repeat side effects.");
+                    session.turns.push(Turn::Context(json!({"execution_feedback":"Recent tool calls repeated with identical results. Use the evidence already obtained. Change your approach or narrow the query. If blocked, explain what remains and why. Do not repeat side effects."})));
                     self.trace(&ctx,"tool_cycle_warning",json!({"cycles":cycles})).await;
                 }
                 session.requests.push(session::RequestRecord {
-                    compact_tool_history_v1:self.compact_tool_history && !self.compact_context,
+                    compact_tool_history_v1:false,compact_tool_history_v2:self.compact_tool_history && !self.compact_context,
                     compact_web_history_v1:false,
                     compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,
                     purpose:None,
-                    run_id:ctx.run_id.clone(), model:model_id.clone(), system,tools:tools.clone(),
+                    run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
                 });
                 let mut input = session.request_input(session.requests.len()-1)?;
-                let original = serde_json::to_value(&input).map_err(|_|Error::new("protocol"))?;
-                if repair_tool_json {
-                    input.system.push_str("\n上一轮响应的工具参数不是合法 JSON，该响应中的工具均未执行。请重新生成当前步骤；工具参数必须是严格 JSON，字符串正确转义，不使用注释、尾逗号或未定义值。沿用此前成功工具回执，不重复已经完成的操作。");
-                }
-                if repair_empty_response {
-                    input.system.push_str("\n上一轮没有返回可展示的文本或工具调用。请根据已有上下文返回答复，或调用完成任务所需的工具；此前成功的操作已完成，不要重复执行。若无法完成，明确说明原因，不要返回空响应。");
-                }
+                let original = (!self.registry.policies.is_empty()).then(|| serde_json::to_value(&input))
+                    .transpose().map_err(|_|Error::new("protocol"))?;
                 for policy in &self.registry.policies {
                     let decision = tokio::select! { biased;
                         _=cancel.cancelled()=>Err(Error::new("cancelled")),
@@ -569,11 +572,11 @@ impl Ant {
                     session.requests.pop();
                     return Err(Error::new("context_limit"));
                 }
-                if serde_json::to_value(&input).map_err(|_|Error::new("protocol"))? != original {
-                    session.requests.last_mut().unwrap().override_input = Some(input);
+                if let Some(original) = original
+                    && serde_json::to_value(&input).map_err(|_|Error::new("protocol"))? != original {
+                    session.requests.last_mut().unwrap().override_input = Some(input.clone());
                 }
                 session.checkpoint(store,session_id).await?;
-                let input = session.request_input(session.requests.len()-1)?;
                 let metadata=Self::call_metadata(&session, &input.tools, "agent")?;
                 // Compare projections before provider encoding. No prompts or hashes leave the run.
                 let prefix=projection_fingerprints(&input)?;
@@ -633,14 +636,13 @@ impl Ant {
                         // No reply has been admitted or dispatched yet. Retry only
                         // generation, under the same run deadline and round budget.
                         self.trace(&ctx, "model_response_rejected", json!({"error":error,"retry":true})).await;
-                        repair_tool_json = true;
+                        session.turns.push(Turn::Context(json!({"execution_feedback":"上一轮响应的工具参数不是合法 JSON，该响应中的工具均未执行。请重新生成当前步骤，工具参数必须是严格 JSON。沿用此前成功工具回执，不重复已经完成的操作。"})));
                         tool_json_repair_attempted = true;
                         live_unreported = false;
                         continue;
                     }
                     other => other?,
                 };
-                repair_tool_json = false;
                 if let Some(tokens) = &reply.usage {
                     saw_usage = true;
                     total_input += tokens.input;
@@ -653,11 +655,10 @@ impl Ant {
                     let retry = !empty_response_repair_attempted && round + 1 < round_limit;
                     self.trace(&ctx, "model_response_rejected", json!({"error":{"code":"empty_response"},"retry":retry})).await;
                     if !retry { return Err(Error::new("empty_response")); }
-                    repair_empty_response = true;
+                    session.turns.push(Turn::Context(json!({"execution_feedback":"上一轮没有返回可展示的文本或工具调用。请根据已有上下文返回答复，或调用完成任务所需的工具。不要重复此前成功的操作。若无法完成，明确说明原因，不要返回空响应。"})));
                     empty_response_repair_attempted = true;
                     continue;
                 }
-                repair_empty_response = false;
                 // Validate correlation before storing a provider reply. Malformed
                 // call IDs cannot be paired into a valid subsequent request.
                 for call in &reply.calls {

@@ -288,7 +288,10 @@ impl Provider {
                     &body["usage"],
                     "prompt_tokens",
                     "completion_tokens",
-                    body["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64(),
+                    body["usage"]["prompt_tokens_details"]["cached_tokens"]
+                        .as_u64()
+                        .or_else(|| body["usage"]["prompt_cache_hit_tokens"].as_u64())
+                        .filter(|&hit| body["usage"]["prompt_tokens"].as_u64().is_some_and(|n| hit <= n)),
                 );
             }
             Protocol::OpenaiResponses => {

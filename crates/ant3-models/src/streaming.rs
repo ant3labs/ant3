@@ -272,6 +272,26 @@ mod tests {
         assert_eq!(reply.usage.unwrap().input, 20);
     }
     #[test]
+    fn compatible_cache_usage_preserves_zero_and_unknown_without_double_counting() {
+        for (extra, expected) in [
+            (json!({"prompt_cache_hit_tokens":16,"prompt_cache_miss_tokens":4}), Some(16)),
+            (json!({"prompt_cache_hit_tokens":0}), Some(0)),
+            (json!({"prompt_tokens_details":{"cached_tokens":12},"prompt_cache_hit_tokens":16}), Some(12)),
+            (json!({"prompt_cache_hit_tokens":21}), None),
+            (json!({}), None),
+        ] {
+            let live = LiveOutput::default();
+            let mut d = Decoder::new(&Protocol::OpenaiCompatible);
+            d.event(&json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}).to_string(), &live).unwrap();
+            let mut usage = json!({"prompt_tokens":20,"completion_tokens":5});
+            usage.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            d.event(&json!({"choices":[],"usage":usage}).to_string(), &live).unwrap();
+            d.event("[DONE]", &live).unwrap();
+            let tokens = d.finish().unwrap().usage.unwrap();
+            assert_eq!((tokens.input, tokens.cached_input), (20, expected));
+        }
+    }
+    #[test]
     fn responses_keeps_final_continuation_and_anthropic_keeps_tool_input() {
         let live = LiveOutput::default();
         let mut d = Decoder::new(&Protocol::OpenaiResponses);
