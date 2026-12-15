@@ -308,6 +308,24 @@ pub(super) fn finish_run(
         [run],
         |row| row.get(0),
     )?;
+    // The shell has returned a cancellation receipt. Keep the original
+    // outcome_unknown in session history for the model, but distinguish a
+    // controlled stop from a lost dispatch when settling the task.
+    if !cancelled && let Some(items) = report.get_mut("observations").and_then(Value::as_array_mut) {
+        for item in items {
+            if item["call"]["name"] != "bash" {
+                continue;
+            }
+            let Some(content) = item.pointer_mut("/output/content") else { continue };
+            if content["error"] == "cancelled" && content["outcome_unknown"] == true
+                && (pause_requested || content["interrupted_by_update"] == true)
+                && let Some(fields) = content.as_object_mut()
+            {
+                fields.remove("outcome_unknown");
+                fields.insert("partial_effects_possible".into(), json!(true));
+            }
+        }
+    }
     if pause_requested
         && !cancelled
         && !outcome_unknown(&report)

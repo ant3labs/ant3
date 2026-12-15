@@ -271,7 +271,24 @@ impl Model for StreamingModel {
 }
 #[async_trait::async_trait]
 impl Observer for RunObserver {
-    async fn on_event(&self, _: &Context, event: &Event) -> Result<()> {
+    async fn on_event(&self, ctx: &Context, event: &Event) -> Result<()> {
+        if event.kind == "command_update" {
+            let data = &event.data;
+            if let Some(answer) = data["answer"].as_str() {
+                let key = format!("command-answer-{}", data["cursor"]);
+                return observation(self.store.update_board_progress(&self.run, answer, &key).map(|_| ()), &event.kind);
+            }
+            let elapsed = data["elapsed_secs"].as_u64().unwrap_or_default();
+            let quiet = data["quiet_secs"].as_u64().unwrap_or_default();
+            let bytes = data["output_bytes"].as_u64().unwrap_or_default();
+            let message = if ctx.original_text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+                format!("收到。当前命令已运行 {elapsed} 秒，累计输出 {bytes} 字节，最近 {quiet} 秒没有新输出。仅凭这些还无法判断是否卡住。")
+            } else {
+                format!("Update received. The command has been running for {elapsed}s with {bytes} bytes of output and no new output for {quiet}s. Silence alone does not confirm a stall.")
+            };
+            let key = format!("command-update-{}", data["cursor"]);
+            return observation(self.store.update_board_progress(&self.run, &message, &key).map(|_| ()), &event.kind);
+        }
         observation(self.store.record(
                 &format!("execution.{}", event.kind),
                 &self.run,
@@ -857,7 +874,7 @@ pub(super) async fn execute(
     let text = if resume_count == 0 {
         task_input
     } else if work["operator_resume"] == true {
-        json!("The operator resumed this task. Continue with their latest instructions and the recorded tool results. Do not repeat effects already submitted.")
+        json!("The operator resumed this task. Continue with the latest instructions and recorded results. A stopped command may have had partial or remote effects. Check the destination before retrying. Do not repeat effects already submitted.")
     } else if work["question_timed_out"] == true {
         json!("The question timed out without a user answer. Never infer consent or repeat this question. Continue only with safe independent work and existing evidence. If blocked, report exactly what is missing. Do not repeat submitted effects.")
     } else if work["user_answered"] == true {
@@ -1296,8 +1313,16 @@ async fn running_command_uses_model_decision() {
                 assert!(input.tools.is_empty());
                 assert!(input.text.contains("music") && input.text.contains("bash"));
                 assert!(self.0.join("started").exists());
-                if self.1 != "STOP" { fs::write(self.0.join("finish"), "").unwrap(); }
-                reply.text = self.1.into();
+                if self.1 == "superseded" && !input.text.contains("keep going") {
+                    fs::write(self.0.join("deciding"), "").unwrap();
+                    std::future::pending::<()>().await;
+                }
+                if self.1 != "STOP" && self.1 != "answer" { fs::write(self.0.join("finish"), "").unwrap(); }
+                reply.text = match self.1 {
+                    "superseded" => "KEEP",
+                    "answer" => "KEEP\nWaiting for the local check.",
+                    other => other,
+                }.into();
             } else if input.turns.iter().any(|t| matches!(t, Turn::Tools(_))) {
                 assert_eq!(input.turns.iter().filter(|t| matches!(t,Turn::User(s) if s.contains("music"))).count(), 1);
                 reply.text = "updated".into();
@@ -1308,7 +1333,7 @@ async fn running_command_uses_model_decision() {
             Ok(reply)
         }
     }
-    for decision in ["STOP", "KEEP", "unknown"] {
+    for decision in ["STOP", "KEEP", "unknown", "superseded", "answer"] {
         let store = Store::memory().unwrap();
         store.seed_builtin_presets(&Protocol::Demo).unwrap();
         let task = store.publish_board_task(&PublishInput {
@@ -1327,6 +1352,7 @@ async fn running_command_uses_model_decision() {
         let mut registry = Registry::default();
         registry.source(Arc::new(InputSource)).unwrap();
         registry.model("decide", Arc::new(Decide(workspace.clone(), decision))).unwrap();
+        registry.observer(Arc::new(RunObserver { store: store.clone(), run: run.into() }));
         registry.tool(Arc::new(super::local::LocalTool {
             name:"bash", store:store.clone(), workspace:workspace.clone(), shell_cwd:None,
         })).unwrap();
@@ -1340,11 +1366,31 @@ async fn running_command_uses_model_decision() {
         let update = async {
             while !workspace.join("started").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
             store.post_task_input(id, &TaskInput {text:"Use music".into(),run_id:None,question_id:None}, "update").unwrap();
+            if decision == "answer" {
+                while store.board_task(id).unwrap()["progress"]["message"] != "Waiting for the local check." {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                fs::write(workspace.join("finish"), "").unwrap();
+            }
+            if decision == "superseded" {
+                while !workspace.join("deciding").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+                assert!(!workspace.join("finish").exists());
+                assert!(store.board_task(id).unwrap()["progress"]["message"].is_string());
+                store.post_task_input(id, &TaskInput {text:"keep going".into(),run_id:None,question_id:None}, "newer").unwrap();
+            }
         };
         let (report, _) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(execution, update) })
             .await.expect("the model must see new input before bash finishes");
         let report = report.unwrap();
         assert_eq!(report.output.as_deref(), Some("updated"), "{:?}",report.error);
+        let activity = store.chat_activity(Some(id), Some(0), None, true).unwrap();
+        let events = activity["events"].as_array().unwrap();
+        assert_eq!(events.iter().filter(|e| e["kind"]=="board.progress_updated").count(),
+            if matches!(decision, "superseded" | "answer") { 2 } else { 1 });
+        let notice = events.iter().find(|e| e["kind"]=="board.progress_updated").unwrap();
+        let receipt = events.iter().find(|e| e["kind"]=="execution.tool_completed").unwrap();
+        assert!(notice["seq"].as_i64() < receipt["seq"].as_i64());
+        assert!(!notice.to_string().contains("touch started"));
         assert_eq!(report.observations.len(), 1);
         let content = &report.observations[0].output.content;
         if decision == "STOP" {

@@ -1871,6 +1871,31 @@ async fn queued_followups_wait_for_final_checkpoints_in_order() {
 }
 
 #[test]
+fn paused_bash_keeps_partial_effects_and_resumes_without_replaying() {
+    use ant3_platform::scheduling::interaction::RunControl;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    let agent = run["instance_id"].as_str().unwrap();
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    let mut control = RunControl { run_id: id(&run).into(), pause: true };
+    store.control_task_run(id(&task), &control, "pause").unwrap();
+    store.finish(id(&run), agent, "cancelled", json!({
+        "observations":[{"call":{"name":"bash"},"output":{"content":{"error":"cancelled","outcome_unknown":true}}}],
+        "error":{"code":"cancelled"}
+    })).unwrap();
+    assert_eq!(store.board_task(id(&task)).unwrap()["run_control"], "paused");
+    assert!(store.claim().unwrap().is_none());
+    control.pause = false;
+    store.control_task_run(id(&task), &control, "resume").unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["operator_resume"], true);
+    store.finish(id(&run), agent, "completed", json!({"output":"verified"})).unwrap();
+    let saved = store.run(id(&run)).unwrap();
+    assert_eq!(saved["state"], "completed");
+    assert_eq!(saved["report"]["observations"][0]["output"]["content"]["partial_effects_possible"], true);
+}
+
+#[test]
 fn operator_pause_preserves_the_run_and_receipts_until_explicit_resume() {
     use ant3_platform::scheduling::interaction::{RunControl, TaskInput};
 

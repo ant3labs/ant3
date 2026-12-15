@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-15 漏检后补测。旧版在暂停 SSH 检查时终止了本机进程，但把含有 `outcome_unknown` 的 Bash 回执结算为任务失败。[暂停回归](../crates/ant3-server/tests/board.rs)修复前未得到 `paused`，修复后保留部分执行风险，等待明确恢复。[任务结算](../crates/ant3-platform/src/scheduling/runs.rs)首次改动给无工具报告添加了空 observations，人工验收和重启快照两项测试拦截，改为仅访问已有字段后通过。`cargo test --locked -p ant3-server --test board --test chat` 合计 68 项通过，2 项忽略。[执行中追问](../crates/ant3-worker/src/runner.rs)以真实本地命令和测试模型验证命令结束前显示进度、发送简答，以及新消息取代尚未返回的判断。
+
 2026-12-15 桌面端 `cargo check --workspace --all-targets --locked` 发现多路径检查在后台任务中无法编译。原用例直接等待连接，漏掉了跨线程要求。[慢线路用例](../crates/ant3-link/tests/multi_route.rs)改用 `tokio::spawn` 后复现 `FnOnce` 生命周期错误。[并发检查](../crates/ant3-link/src/client.rs)改为按索引取路径后，5 项多路径测试和 74 项桌面测试通过。
 
 2026-12-15 [慢线路身份验证](../crates/ant3-link/tests/multi_route.rs)用 1.2 秒响应模拟远端。修复前 `cargo test --locked -p ant3-link --test multi_route slow_identity_is_usable` 在 0.91 秒返回路径不可用。修复后单条慢路径可用，第二条快速路径在 1 秒内胜出，5 项多路径测试通过。
