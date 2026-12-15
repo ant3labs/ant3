@@ -3,6 +3,19 @@ use super::*;
 use sha2::{Digest, Sha256};
 use ant3_worker::{AcpExecutors, AcpSource};
 
+fn tool_options() -> Value {
+    let files = ant3_worker::file_runtime_available();
+    json!(ant3_domain::presets::Configuration::TOOL_GROUPS.iter()
+        .map(|&(id, legacy)| {
+            let supported = match id {
+                "visual" | "documents_read" | "analysis" | "media" | "export" | "image_create" => files,
+                "computer_use" => cfg!(target_os = "macos"),
+                _ => true,
+            };
+            json!({"id":id,"legacy":legacy,"supported":supported})
+        }).collect::<Vec<_>>())
+}
+
 fn skill_options() -> Value {
     use ant3_domain::{AntKind, presets::Configuration};
     json!({
@@ -19,6 +32,7 @@ pub(super) async fn snapshot(
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    value["tool_options"] = tool_options();
     value["skill_options"] = skill_options();
     use ant3_domain::limits;
     value["limits"]["input"] = json!({
@@ -537,6 +551,7 @@ pub(super) async fn settings_catalog(
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
     Ok(Json(json!({
         "presets": app.store.preset_catalog(language)?,
+        "tool_options": tool_options(),
         "skill_options": skill_options(),
         "models": app.store.configured_models(&app.models).1.describe(),
         "model_services": app.store.model_services()?,

@@ -44,7 +44,17 @@ def report(path, since):
             state = 'error'
         else:
             state = 'running' if output.get('running') else 'returned'
-        row[metrics.get('outcome', state)] += 1
+        outcome = metrics.get("outcome", state)
+        row[outcome] += 1
+        if outcome == "error":
+            # Never promote arbitrary messages, paths or URLs into report keys.
+            if error in ("web_http_error", "web_timeout", "web_request_failed",
+                         "web_text_required", "invalid_arguments", "browser_navigation_failed"):
+                row["reason_" + error] += 1
+            elif output.get("exit_code"):
+                row["reason_exit_code"] += 1
+            else:
+                row["reason_other"] += 1
         if 'elapsed_ms' in metrics:
             durations[name].append(metrics['elapsed_ms'])
             row['timed'] += 1

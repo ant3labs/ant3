@@ -154,3 +154,38 @@ async fn public_browser_page() {
     assert!(body.contains("documentation"));
     assert!(!body.contains("svg{display"));
 }
+
+#[tokio::test]
+async fn render_timed_svg_and_check_region_without_network() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let tools = files::tools(Frames::default(), &Store::memory().unwrap(), root.clone());
+    if tools.is_empty() {return}
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("sample.svg"),r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><circle cy="50" r="15"><animate attributeName="cx" from="20" to="320" dur="1s" repeatCount="indefinite"/></circle></svg>"#).unwrap();
+    let tool = tools.iter().find(|t| t.spec().name=="render_preview").unwrap();
+    let reply=call(tool.as_ref(),json!({"path":"sample.svg","times_ms":[0,500,500]})).await.unwrap().content;
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(reply["frame_id"].is_string(),"{reply}");
+    assert!(reply["differences"][0]["changed_pixels"].as_i64().unwrap()>100);
+    assert_eq!(reply["differences"][1]["changed_pixels"],0);
+}
+
+#[tokio::test]
+async fn tabs_hold_independent_state_and_download_without_overwriting() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&root).unwrap();
+    let browser = browser::Browser::new(Frames::default()).with_store(Store::memory().unwrap(),root.clone());
+    let a=call(&browser,json!({"action":"open","html":"<p>first</p>"})).await.unwrap().content;
+    let b=call(&browser,json!({"action":"new_tab","html":"<a href='data:text/plain;base64,aGk='>download</a>"})).await.unwrap().content;
+    assert_ne!(a["tab_id"],b["tab_id"]);
+    let download=json!({"action":"download","selector":"a","path":"a.txt"});
+    call(&browser,download.clone()).await.unwrap();
+    assert!(call(&browser,download).await.is_err());
+    assert_eq!(std::fs::read(root.join("a.txt")).unwrap(),b"hi");
+    let verify=json!({"action":"verify","selector":"p","expected":"first"});
+    assert!(call(&browser,verify.clone()).await.is_err());
+    call(&browser,json!({"action":"session","tab_id":a["tab_id"]})).await.unwrap();
+    assert_eq!(call(&browser,verify).await.unwrap().content["verified"],true);
+    assert!(call(&browser,json!({"action":"upload","path":"a.txt","selector":"input","origin":"https://example.org"})).await.is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

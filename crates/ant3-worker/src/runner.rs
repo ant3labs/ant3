@@ -539,7 +539,7 @@ pub(super) async fn execute(
             let name = inner.spec().name;
             let mode = Some(permissions.approval_mode());
             let supports_workdir = memory.is_some() && matches!(name.as_str(),
-                "read" | "write" | "edit" | "apply_patch" | "bash" | "exec_command" | "find" | "grep"
+                "read" | "write" | "edit" | "apply_patch" | "bash" | "exec_command" | "find" | "grep" | "visual_inspect" | "render_preview" | "document_read" | "document_export" | "data_analysis" | "media_inspect" | "media_export" | "image_create"
                 | "platform.workspace.list" | "platform.workspace.read" | "platform.workspace.write" | "platform.workspace.publish");
             if supports_workdir || require_claim || mode.is_some_and(|mode| mode.asks_for(&name)) {
                 Arc::new(ClaimedTool {
@@ -571,7 +571,7 @@ pub(super) async fn execute(
         if let Ok(root) = store.workspace_root() {
             {
                 for tool in super::actions::tools(store, run, super::workspaces::workspace_path(&root, agent))
-                    .into_iter().chain(super::interaction::tools(frames,store)) {
+                    .into_iter().chain(super::interaction::tools(frames,store,super::workspaces::workspace_path(&root, agent))) {
                     let name = tool.spec().name;
                     if allows(&name) {
                         tools.push(name);
@@ -678,7 +678,7 @@ pub(super) async fn execute(
         "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":{"workspace_write":tools.iter().any(|name|matches!(name.as_str(),"write"|"edit"|"platform.workspace.write"|"platform.workspace.publish")),"shell":tools.iter().any(|name|name=="bash"),"external":tools.iter().any(|name|name=="external.acp")},
-        "local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
+        "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
     }))?;
     registry.observer(Arc::new(RunObserver {
         store: store.clone(),

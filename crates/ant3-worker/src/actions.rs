@@ -275,7 +275,12 @@ struct Process {
 }
 
 impl Process {
+    #[cfg(test)]
     fn start(root: &PathBuf, directory: Option<PathBuf>, command: &str) -> Result<Self> {
+        Self::launch(root, directory, command, false)
+    }
+
+    fn launch(root: &PathBuf, directory: Option<PathBuf>, command: &str, background: bool) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let directory = directory.unwrap_or_else(|| root.clone());
         let mut child = Command::new("/bin/bash")
@@ -322,6 +327,9 @@ impl Process {
                         match sender.try_send((channel, text)) {
                             Ok(()) => {}
                             Err(mpsc::error::TrySendError::Closed(_)) => break,
+                            Err(mpsc::error::TrySendError::Full(item)) if !background => {
+                                if sender.send(item).await.is_err() { break; }
+                            }
                             Err(mpsc::error::TrySendError::Full((_, discarded))) => {
                                 overflow.fetch_add(discarded.len(), std::sync::atomic::Ordering::Relaxed);
                             }
@@ -954,10 +962,11 @@ impl Tool for Action {
                     }
                     (
                         uuid::Uuid::new_v4().to_string(),
-                        Process::start(
+                        Process::launch(
                             &self.root,
                             crate::colony_memory::workdir(&self.store, &args)?,
                             string("command")?,
+                            args["background"] == true,
                         )?,
                     )
                 } else {
@@ -1401,10 +1410,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn foreground_session_keeps_output_larger_than_the_channel() {
+        let mut process = Process::start(&std::env::temp_dir(), None, "head -c 900000 /dev/zero").unwrap();
+        let mut bytes = 0;
+        while let Some((_, text)) = process.messages.recv().await { bytes += text.len(); }
+        assert_eq!(bytes, 900000);
+    }
+
+    #[tokio::test]
     async fn background_logs_do_not_block_or_consume_other_sessions() {
         let root = std::env::temp_dir();
         let a = Process::start(&root, None, "sleep 60").unwrap();
-        let mut b = Process::start(&root, None, "head -c 900000 /dev/zero; printf DONE").unwrap();
+        let mut b = Process::launch(&root, None, "head -c 900000 /dev/zero; printf DONE", true).unwrap();
         drop(a);
         tokio::time::timeout(Duration::from_secs(5), async {
             while !b.messages.is_closed() { tokio::time::sleep(Duration::from_millis(10)).await; }

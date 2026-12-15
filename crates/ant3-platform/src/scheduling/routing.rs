@@ -184,7 +184,7 @@ impl Router {
                     ("browser", "Render and interact with a web page in an isolated Obscura session"),
                     #[cfg(target_os = "macos")]
                     ("computer_use", "Observe and control an authorized macOS window using CUA"),
-                    ("find", "Find files by name in the workspace"),
+                    ("find", "Find workspace files by name, size, type and time"),
                     ("grep", "Search workspace file contents"),
                     ("update_plan", "Maintain a user-visible work plan"),
                     ("exec_command", "Start a command session in the workspace"),

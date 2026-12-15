@@ -1,17 +1,22 @@
 use super::*;
 use ant3_computer_use::Image;
 mod browser;
+mod files;
 #[cfg(target_os = "macos")]
 mod desktop;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn tools(frames: Frames,store:&Store) -> Vec<Arc<dyn Tool>> {
-    vec![
-        Arc::new(browser::Browser::new(frames.clone()).with_store(store.clone())),
-        #[cfg(target_os = "macos")]
-        Arc::new(desktop::Desktop::new(frames)),
-    ]
+pub fn file_runtime_available() -> bool {
+    files::runtime().is_some()
+}
+
+pub(super) fn tools(frames: Frames,store:&Store, root: std::path::PathBuf) -> Vec<Arc<dyn Tool>> {
+    let mut tools = files::tools(frames.clone(), store,root.clone());
+    tools.push(Arc::new(browser::Browser::new(frames.clone()).with_store(store.clone(),root)));
+    #[cfg(target_os = "macos")]
+    tools.push(Arc::new(desktop::Desktop::new(frames)));
+    tools
 }
 
 pub(super) fn approval(name: &str, args: &Value) -> String {
@@ -94,7 +99,7 @@ impl Frames {
             })
             .flatten()
             .find(|o| {
-                matches!(o.call.name.as_str(), "browser" | "computer_use")
+                matches!(o.call.name.as_str(), "browser" | "computer_use" | "visual_inspect" | "render_preview" | "data_analysis")
                     && o.output.content["frame_id"] == *id
             })
             .map(|o| &o.call);

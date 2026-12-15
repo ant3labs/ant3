@@ -115,7 +115,7 @@ pub(super) fn register(
         registry.skill(skill)?;
     }
     // The built-in skills are instructions only. Expose authorized note tools
-    // up front on full runs; keep less common artifact reads behind tool_load.
+    // up front on full runs; load specialized file schemas only when needed.
     if !audit {
         let initial: Vec<_> = registry
             .tool_names()
@@ -133,6 +133,9 @@ pub(super) fn register(
                         | "platform.workspace.write"
                         | "platform.workspace.artifacts"
                         | "platform.workspace.read_artifact"
+                        | "visual_inspect" | "render_preview"
+                        | "document_read" | "document_export"
+                        | "data_analysis" | "media_inspect" | "media_export" | "image_create"
                         | "platform.board.trace"
                         | "platform.board.traces"
                 )

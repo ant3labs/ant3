@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS board_schedules(
  publication TEXT NOT NULL CHECK(json_valid(publication)),
  last_task_id TEXT REFERENCES board_tasks(id)
 );
+CREATE TABLE IF NOT EXISTS board_file_watches(
+ task_id TEXT PRIMARY KEY REFERENCES board_schedules(task_id) ON DELETE CASCADE,
+ folder_id TEXT NOT NULL,
+ path TEXT NOT NULL,
+ version TEXT NOT NULL,
+ candidate TEXT,
+ changed_at INTEGER,
+ checked_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS board_schedules_due ON board_schedules(due_at);
 CREATE TABLE IF NOT EXISTS board_conversation_context(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,

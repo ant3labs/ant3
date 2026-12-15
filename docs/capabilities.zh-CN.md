@@ -360,6 +360,8 @@ crates/
     │   │   ├── action.js
     │   │   ├── browser.rs
     │   │   ├── desktop.rs
+    │   │   ├── files.py
+    │   │   ├── files.rs
     │   │   ├── mod.rs
     │   │   ├── snapshot.js
     │   │   └── tests.rs

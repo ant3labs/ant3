@@ -73,6 +73,10 @@ pub(super) fn save_configuration(
     }) {
         return Err(fault(400, "invalid_preset_agent"));
     }
+    if configuration.tool_groups.as_ref().is_some_and(|groups| {
+        groups.len() > Configuration::TOOL_GROUPS.len() ||
+        groups.iter().any(|group| !Configuration::TOOL_GROUPS.iter().any(|(id,_)| group==id))
+    }) { return Err(fault(400,"invalid_preset_tools")); }
     if configuration.tools.as_ref().is_some_and(|tools| {
         tools.len() > Configuration::WORKSPACE_TOOLS.len()
             || tools.iter().any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))

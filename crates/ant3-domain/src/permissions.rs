@@ -39,7 +39,7 @@ pub enum ApprovalMode {
 impl ApprovalMode {
     pub fn asks_for(self, tool: &str) -> bool {
         match tool {
-            "write" | "edit" | "apply_patch" | "platform.workspace.write" | "information_source_record" => self == Self::Ask,
+            "write" | "edit" | "apply_patch" | "platform.workspace.write" | "media_export" | "image_create" | "document_export" | "information_source_record" => self == Self::Ask,
             "platform.workspace.publish" => matches!(self, Self::Ask | Self::AcceptEdits),
             "web_fetch" | "web_search" => matches!(self, Self::Ask | Self::AcceptEdits),
             "bash" | "exec_command" | "write_stdin" | "external.acp" | "browser"

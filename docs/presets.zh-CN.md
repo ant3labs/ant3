@@ -75,3 +75,21 @@ parameters_schema 使用严格有界的 JSON Schema 子集，根必须为 object
 HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/agent-fleets` 并返回 202 和 Operation。原生蚁型设置通过 `PUT /api/v1/presets/{name}/{version}/configuration` 保存执行配置。该配置用于后续执行，已发布版本与已保存的运行快照仍可追溯。
 
 任务可选择内置 Harness 或已注册的 ACP 执行器。按 Preset 的执行偏好与可用配置选择。[ACP 执行器](acp-executors.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
+
+## 通用工具与调用记录
+
+蚁种设置从连接的内核读取 `tool_options` 框选工具组，从 `skill_options` 选择角色可用的技能。旧版的读、写、编辑、命令按 `legacy` 映射。显式设置 `tool_groups` 后按组授权，同时受角色、执行权限和审批模式限制。设备支持表示本机具有对应工具入口，具体操作仍可能需要系统权限、外部程序或模型。每轮实际授权列表见 `execution.profile` 的 `tools` 和 `skills`。
+
+| 使用场景 | 工具选择与边界 |
+| --- | --- |
+| 查找资料 | 发现来源用 `web_search`，有明确地址用 `web_fetch`，需要脚本、登录或交互时再用 `browser`。先检查失败原因，避免反复请求同一失效地址。来源登记与网络访问独立。 |
+| 浏览器与桌面 | 同一次运行的标签共享会话。用 `session` 查 Cookie 是否存在，再用 `verify` 核验账号相关页面状态。上传须匹配来源和文件控件，下载创建新文件。桌面操作单独授权。 |
+| 文件与终端 | 已登记目录先查 `platform.colony_environment.search` 的索引，实际目录用 `find`，正文用 `grep`。检查索引完整性、跳过项和分页。短命令用 `bash`，长命令用 `exec_command` 的 `background`。同一次运行用 `write_stdin` 的 list、status、logs 查询，按会话 ID 继续或取消。后台只保留有限日志。 |
+| 图片与成果验证 | `visual_inspect` 读取、裁剪、缩放、OCR 和像素对比。用 `render_preview` 离线渲染自包含的 SVG、HTML 或 PDF 页。动画需对比不同时间的画面，静态截图不能证明动作正确。 |
+| 办公与数据 | `document_read` 和 `document_export` 分开授权。PDF、DOCX、XLSX、PPTX 按内容转换，版式和公式不保证保留。`data_analysis` 接受记录数组、CSV 或 SQLite 只读快照，可做统计与折线图。 |
+| 媒体与图片生成 | `media_inspect` 查媒体参数、音量和转录，`media_export` 负责抽帧、剪辑、转码。`image_create` 可绘制 PNG 素材、裁剪和局部覆盖。提示词模式要求执行设备显式设置 `ANT3_LOCAL_IMAGE_PORT`，仅连接回环地址上的 `/sdapi/v1/txt2img`。 |
+| 调度 | 用户直接发送 `定时 5分钟后 汇总进度`、`定时 每2小时 汇总进度` 或 `定时 文件变化 "/已登记目录/记录.csv" 汇总数据`。监视已存在的普通文件，按大小和修改时间识别变化，稳定一秒后触发。同一计划不并发，取消父计划后停止。 |
+
+执行设备可用 `sh scripts/install-tool-runtime.sh` 安装独立 Python 环境，依赖 uv。默认路径为 `~/.local/share/ant3/tool-runtime`，可用 `ANT3_TOOL_RUNTIME` 指定绝对路径。媒体处理需要 FFmpeg 和 ffprobe，设置 `ANT3_INSTALL_SPEECH=1` 可选装 Whisper 权重。用该环境的 Python 执行 `scripts/test-tool-runtime.py` 检验读写、转换和分析。专用工具的参数定义通过 `tool_load` 按需加载。
+
+在本机执行 `python3 scripts/tool-usage.py /path/to/ant3.db --hours 24` 可按工具统计调用、错误类别、同轮同参数和耗时分位数。脚本只读，报告不含参数、结果正文和任务标识。SQLite 视图 `tool_executions` 将开始与回执配对。旧记录的 `estimated=1` 表示耗时用事件时间估算，可能包括等待。新回执使用 `metrics.elapsed_ms`。未完成、取消、后台运行和返回错误应分开分析。同参轮询可能是正常等待，工具返回也不等于任务验收通过。

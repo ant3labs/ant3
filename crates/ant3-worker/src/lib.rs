@@ -21,6 +21,7 @@ mod local;
 mod harness;
 mod actions;
 mod interaction;
+pub use interaction::file_runtime_available;
 mod plugins;
 mod recovery;
 mod runner;
