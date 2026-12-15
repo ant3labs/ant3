@@ -285,7 +285,8 @@ crates/
 │   ├── src/
 │   │   ├── api/
 │   │   │   ├── workshop/
-│   │   │   │   └── dispatch.rs
+│   │   │   │   ├── dispatch.rs
+│   │   │   │   └── relay.rs
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── colony_environment.rs

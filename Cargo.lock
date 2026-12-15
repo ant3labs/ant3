@@ -361,6 +361,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "reqwest 0.13.5",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

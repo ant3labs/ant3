@@ -63,13 +63,7 @@ fn select(group: &Group, app: &App, requirements: &Value, key: &str) -> PResult<
     candidates
         .into_iter()
         .filter(|(_, cap)| eligible(cap, requirements))
-        .max_by_key(|(id, cap)| {
-            (
-                cap["free"].as_u64().unwrap_or(0),
-                id == &group.device,
-                digest(&json!([key, id])),
-            )
-        })
+        .max_by_key(|(id, cap)| (cap["free"].as_u64().unwrap_or(0), digest(&json!([key, id]))))
         .map(|(id, _)| id)
         .ok_or_else(|| fault(503, "workshop_capability_unavailable"))
 }
@@ -116,17 +110,22 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
     let mut calls = FuturesUnordered::new();
     for peer in &g.peers {
         calls.push(async move {
-            peer.request(reqwest::Method::POST, "/reserve")
-                .timeout(Duration::from_secs(6))
+            match peer
+                .request(reqwest::Method::POST, "/reserve")
+                .timeout(Duration::from_secs(5))
                 .json(p)
                 .send()
                 .await
-                .ok()?
-                .error_for_status()
-                .ok()?
-                .json::<String>()
-                .await
-                .ok()
+            {
+                Ok(res) => res.error_for_status().ok()?.json::<String>().await.ok(),
+                Err(_) => match relay::call(g, peer, relay::Call::Reserve(p.clone()))
+                    .await
+                    .ok()?
+                {
+                    (StatusCode::OK, owner) => owner.as_str().map(str::to_owned),
+                    _ => None,
+                },
+            }
         });
     }
     let mut chosen = own;
@@ -165,18 +164,31 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
             .iter()
             .find(|p| p.member.id == chosen)
             .ok_or_else(|| fault(503, "workshop_source_unreachable"))?;
-        let reply = peer
+        let (status, value) = match peer
             .request(reqwest::Method::POST, "/api/v1/board/tasks")
             .header("idempotency-key", &p.key)
             .json(&p.task)
             .send()
             .await
-            .map_err(|_| fault(503, "workshop_source_unreachable"))?;
-        let status = reply.status();
-        let value = reply
-            .json::<Value>()
+        {
+            Ok(reply) => (
+                reply.status(),
+                reply
+                    .json::<Value>()
+                    .await
+                    .map_err(|_| fault(503, "workshop_response_unavailable"))?,
+            ),
+            Err(_) => relay::call(
+                g,
+                peer,
+                relay::Call::Publish {
+                    key: p.key.clone(),
+                    task: p.task.clone(),
+                },
+            )
             .await
-            .map_err(|_| fault(503, "workshop_response_unavailable"))?;
+            .map_err(|_| fault(503, "workshop_source_unreachable"))?,
+        };
         (status, Json(value)).into_response()
     };
     if response.status().is_success() || response.status().is_client_error() {
@@ -213,7 +225,20 @@ pub(super) async fn automatic(
             req = json!({"os":"linux"});
         }
     }
-    let device = select(g, app, &req, &key)?;
+    // A retry must honor the durable owner even while its capabilities are stale.
+    let existing = app.store.transaction(|tx| {
+        Ok(tx
+            .query_row(
+                "SELECT owner FROM workshop_commands WHERE workshop=? AND key=?",
+                params![g.workshop, key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    })?;
+    let device = match existing {
+        Some(id) => id,
+        None => select(g, app, &req, &key)?,
+    };
     let p = Proposal {
         workshop: g.workshop.clone(),
         members: roster(g),

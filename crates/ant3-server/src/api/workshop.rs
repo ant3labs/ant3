@@ -2,6 +2,7 @@
 //! Mirrors are projections; never insert another scheduler's work into board_tasks.
 use super::*;
 mod dispatch;
+mod relay;
 use crate::{ServerResult, remote_worker};
 use ant3_domain::now;
 use axum::{Extension, body::Body, extract::ConnectInfo};
@@ -165,6 +166,8 @@ pub(crate) fn start(
     }
     let api = routes::task_routes()
         .route("/sync", post(snapshot))
+        .route("/forward/{id}", post(relay::forward))
+        .route("/receive/{id}", post(relay::receive))
         .route("/reserve", post(dispatch::reserve))
         .route(ant3_link::WORKER_PATH, post(worker::service))
         .route("/api/chat/history", get(chat::history))
@@ -575,14 +578,24 @@ impl Peer {
             chat,
             tasks,
         };
-        let mut snapshot: Snapshot = self
-            .request(reqwest::Method::POST, "/sync")
-            .json(&cursor)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let direct = async {
+            self.request(reqwest::Method::POST, "/sync")
+                .timeout(Duration::from_secs(7))
+                .json(&cursor)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Snapshot>()
+                .await
+        }
+        .await;
+        let mut snapshot = match direct {
+            Ok(value) => value,
+            Err(err) => match relay::call(group, self, relay::Call::Sync(cursor)).await {
+                Ok((StatusCode::OK, value)) => serde_json::from_value(value)?,
+                _ => return Err(err.into()),
+            },
+        };
         if snapshot.workshop != group.workshop || snapshot.device != *id {
             return Err("Workshop identity mismatch".into());
         }
@@ -840,10 +853,20 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
             remote = remote.header(name, h)
         }
     }
+    let mut fallback = None;
     if !get {
         let Ok(bytes) = axum::body::to_bytes(body, max_body).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
+        if path == "/api/v1/board/tasks"
+            && let Ok(key) = handlers::key(&parts.headers)
+            && let Ok(task) = serde_json::from_slice(&bytes)
+        {
+            fallback = Some(relay::Call::Publish {
+                key: key.to_owned(),
+                task,
+            });
+        }
         remote = remote.body(bytes);
     }
     if let Ok(reply) = remote.send().await {
@@ -856,6 +879,11 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         return response
             .body(Body::from_stream(reply.bytes_stream()))
             .unwrap();
+    }
+    if let Some(op) = fallback
+        && let Ok((status, value)) = relay::call(&group, peer, op).await
+    {
+        return (status, Json(value)).into_response();
     }
     if get
         && parts.uri.query().is_none()
@@ -898,9 +926,11 @@ fn validate(config: &Config) -> ServerResult<()> {
             || (m.addr.ip() == config.bind.ip() && !cfg!(test))
             || m.secret.len() != 64
             || !m.secret.bytes().all(|b| b.is_ascii_hexdigit())
-            || config.peers[..i]
-                .iter()
-                .any(|p| p.id == m.id || p.addr.ip() == m.addr.ip() || p.secret == m.secret)
+            || config.peers[..i].iter().any(|p| {
+                p.id == m.id
+                    || (p.addr.ip() == m.addr.ip() && (!cfg!(test) || p.addr == m.addr))
+                    || p.secret == m.secret
+            })
         {
             return Err("Invalid workshop member".into());
         }
@@ -1042,6 +1072,70 @@ mod tests {
         assert_eq!(group.owner("t").unwrap().member.name, "other");
         assert!(store.board_pending().unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn broken_direct_link_syncs_and_publishes_once_via_another_member() -> ServerResult<()> {
+        let stores = [Store::memory()?, Store::memory()?, Store::memory()?];
+        let devices = [(); 3].map(|_| Uuid::new_v4().to_string());
+        let workshop = Uuid::new_v4().to_string();
+        let listeners = (0..3)
+            .map(|_| std::net::TcpListener::bind("127.0.0.1:0"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let addrs = listeners
+            .iter()
+            .map(|l| l.local_addr().unwrap())
+            .collect::<Vec<_>>();
+        drop(listeners);
+        let stop = ant3::CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        let mut groups = vec![];
+        for i in 0..3 {
+            let peers=(0..3).filter(|j|*j!=i).map(|j|json!({"id":devices[j],"name":"peer","addr":addrs[j],"secret":format!("{:064x}",i+j)})).collect::<Vec<_>>();
+            let cfg =
+                json!({"workshop":workshop,"device":devices[i],"bind":addrs[i],"peers":peers});
+            stores[i].transaction(|tx| {
+                tx.execute_batch("CREATE TABLE workshop_membership(id INTEGER,body TEXT);")?;
+                tx.execute(
+                    "INSERT INTO workshop_membership VALUES(1,?)",
+                    [cfg.to_string()],
+                )?;
+                Ok(())
+            })?;
+            let app = App {
+                store: stores[i].clone(),
+                models: Models::from_env(),
+                token: "owner".into(),
+                cancellations: Default::default(),
+            };
+            groups.push(start(app, stop.clone(), Default::default())?.unwrap());
+        }
+        tokio::task::yield_now().await;
+        let g = &groups[0];
+        g.peers[0].pull(g, &stores[0]).await?;
+        let mut dest = g.peers[1].clone();
+        dest.member = Arc::new(Member {
+            id: devices[2].clone(),
+            addr: "127.0.0.1:0".parse()?,
+            name: "unreachable".into(),
+            secret: dest.member.secret.clone(),
+            projects: vec![],
+        });
+        let publish = || relay::Call::Publish {
+            key: "replayed".into(),
+            task: json!({"title":"test","instructions":"one","acceptance":"ok"}),
+        };
+        let (status, task) = relay::call(g, &dest, publish()).await?;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(relay::call(g, &dest, publish()).await?.1["id"], task["id"]);
+        dest.pull(g, &stores[0]).await?;
+        assert_eq!(
+            dest.mirror.read().unwrap().board["tasks"][0]["id"],
+            task["id"]
+        );
+        assert_eq!(stores[2].board_pending()?.len(), 1);
+        assert!(stores[1].board_pending()?.is_empty());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn private_network_delta_and_continuation() -> ServerResult<()> {
         let stores = [Store::memory()?, Store::memory()?];
