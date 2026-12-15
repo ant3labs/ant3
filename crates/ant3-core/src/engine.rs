@@ -469,10 +469,10 @@ impl Ant {
                         session.turns.truncate(previous_turns);
                     }
                 }
-                if self.user_input {
-                    if let Some(update) = store.peer_context(&session.turns[session.active_start..]).await? {
-                        session.turns.push(Turn::Context(update));
-                    }
+                if self.user_input
+                    && let Some(update) = store.peer_context(&session.turns[session.active_start..]).await?
+                {
+                    session.turns.push(Turn::Context(update));
                 }
                 if cycles >= 5 {
                     return Err(Error::new("tool_limit").explain(
