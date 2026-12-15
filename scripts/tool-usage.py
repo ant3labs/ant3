@@ -47,8 +47,12 @@ def report(path, since):
         outcome = metrics.get("outcome", state)
         row[outcome] += 1
         if outcome == "error":
+            details = output.get("details")
+            status = details.get("status") if isinstance(details, dict) else None
+            if error in ("web_http_error", "web_redirect_requires_review") and isinstance(status, int) and 100 <= status <= 599:
+                row[f"http_{status}"] += 1
             # Never promote arbitrary messages, paths or URLs into report keys.
-            if error in ("web_http_error", "web_timeout", "web_request_failed",
+            if error in ("web_http_error", "web_redirect_requires_review", "web_timeout", "web_request_failed",
                          "web_text_required", "invalid_arguments", "browser_navigation_failed"):
                 row["reason_" + error] += 1
             elif output.get("exit_code"):

@@ -137,6 +137,21 @@ struct State {
 fn eval(page: &mut Page, source: &str) -> Value {
     page.evaluate_with_timeout(source, Duration::from_secs(2))
 }
+fn set_upload(page: &mut Page, selector: &str, file: &Value) -> Value {
+    eval(page,&format!(r#"((s,f)=>{{const nodes=document.querySelectorAll(s), el=nodes[0];if(nodes.length!==1 || el.type!=='file')return false;__obscura_setInputFiles(el,[f]);return el.files[0].size===f.size;}})({},{})"#,json!(selector),file))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn upload_populates_an_actual_file_input() {
+    let mut state = State::default();
+    state.execute(json!({"action":"open","html":"<input id='file' type='file'>"})).await.unwrap();
+    let page = &mut state.tabs.get_mut(&state.active).unwrap().0;
+    let file = json!({"name":"test.txt","size":2,"b64":"aGk="});
+    assert_eq!(set_upload(page, "#file", &file), true);
+    assert_eq!(eval(page, "document.querySelector('#file').files[0].name"), "test.txt");
+}
+
 impl State {
     async fn execute(&mut self, args: Value) -> Result<(Value, Option<Vec<u8>>)> {
         let invalid = || Error::new("invalid_browser_arguments");
@@ -209,7 +224,7 @@ impl State {
         if action=="upload" {
             let origin=reqwest::Url::parse(&page.url_string()).map_err(|_|invalid())?.origin().ascii_serialization();
             if origin=="null" || args["origin"]!=origin || selector.is_empty(){return Err(Error::new("upload_origin_or_target_mismatch"))}
-            let ok=eval(page,&format!(r#"((s,f)=>{{const nodes=document.querySelectorAll(s), el=nodes[0];if(nodes.length!==1 || el.type!=='file')return false;__obscura_setInputFiles(el,[f]);return el.files[0].size===f.size;}})({},{})"#,json!(selector),args["_upload"]));
+            let ok = set_upload(page, selector, &args["_upload"]);
             if ok!=true{return Err(Error::new("browser_upload_unverified"))}
         }
         if action=="download" {
