@@ -237,3 +237,9 @@
 - **用例** `schema_upgrade_preserves_completed_results_and_review_snapshots_survive_restart`，用于验证旧版数据库升级和重新打开后仍保留任务结果与评审快照。[测试源码](../crates/ant3-server/tests/board.rs)
 - **实际** 新迁移将数据库版本升级到 38，测试最后一条版本断言仍要求 37，前面的评审数据断言已通过。[失败运行](https://github.com/ant3labs/ant3/actions/runs/48192406025)
 - **处理与复验** 更新版本断言，同时新增 37→38 的默认模型回填和重新打开测试，后续 CI 通过。后续版本变更可检查哪些用例需要断言当前版本，哪些只需判定迁移后的业务数据。[修复提交](https://github.com/ant3labs/ant3/commit/f39613cc338fda245454c097a19c7e07dad5ec84) · [通过运行](https://github.com/ant3labs/ant3/actions/runs/48205605561)
+
+### 2026-12-16 工作坊自主认领与配置合并
+
+- 实机操作要求每台设备各执行一次，旧任务树的三个分支却都在发起机上运行。原先的单设备定向发布测试无法证明各设备主动参与。[双节点测试](../crates/ant3-server/src/api/workshop.rs) 增加仅发起端发布、对端拉取、重复认领与重复结算的断言，检查单根任务和两条独立回复。
+- 新增的 shared_policy_and_device_boundaries 首次发现未配置设备的默认协作策略会覆盖显式配置。将初始默认值置于较低版本，复验通过。[合并逻辑](../crates/ant3-server/src/api/workshop.rs)
+- 严格 Clippy 检出 [联合查询](../crates/ant3-server/src/api/workshop/knowledge.rs) 多余的临时返回变量，改为直接返回后通过。

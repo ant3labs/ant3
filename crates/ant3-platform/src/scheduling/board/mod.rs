@@ -709,6 +709,12 @@ impl Store {
         attachments: &[AttachmentInput],
         reply_to: Option<&str>,
     ) -> PResult<Value> {
+        self.publish_with_members(input,key,attachments,reply_to,None)
+    }
+    pub fn publish_participation(&self,input:&PublishInput,key:&str,workshop:&str,device:&str,root:Option<&str>,members:&[String])->PResult<Value>{
+        self.publish_with_members(input,key,&[],None,Some((workshop,device,root,members)))
+    }
+    fn publish_with_members(&self,input:&PublishInput,key:&str,attachments:&[AttachmentInput],reply_to:Option<&str>,participation:Option<(&str,&str,Option<&str>,&[String])>)->PResult<Value>{
         let mut publication = input.clone();
         let automatic = input.uses_automatic_title()
             && input.title.len() <= ant3_domain::limits::TASK_TITLE_BYTES;
@@ -723,11 +729,16 @@ impl Store {
             Some(instance) => serde_json::to_string(&(instance, fingerprint))?,
             None => fingerprint,
         };
+        let fingerprint=if let Some(info)=participation {serde_json::to_string(&(info,fingerprint))?}else{fingerprint};
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
+            if let Some((workshop,device,root,members))=participation {
+                tx.execute("INSERT INTO workshop_participation(workshop,root,task,device,members,input,expires) VALUES(?,?,?,?,?,?,?)",
+                    params![workshop,root.unwrap_or(&id),id,device,serde_json::to_string(members)?,serde_json::to_string(input)?,now()+86_400_000])?;
+            }
             attachments::insert(tx, &id, attachments)?;
             let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             if let Some((name, version)) = route {

@@ -104,6 +104,22 @@ impl ExecutionPermissions {
         })
     }
 
+    pub fn intersect(self, other: Self) -> Self {
+        use ApprovalMode::*;
+        let mode = match (self.approval_mode(), other.approval_mode()) {
+            (Ask, _) | (_, Ask) => Ask,
+            (AcceptEdits, _) | (_, AcceptEdits) => AcceptEdits,
+            (Auto, _) | (_, Auto) => Auto,
+            _ => FullAccess,
+        };
+        Self {
+            mode: Some(mode),
+            workspace_write: self.workspace_write && other.workspace_write,
+            shell: self.shell && other.shell,
+            external: self.external && other.external,
+        }
+    }
+
     pub fn allows_external(self) -> bool {
         self.workspace_write && self.shell && self.external
     }

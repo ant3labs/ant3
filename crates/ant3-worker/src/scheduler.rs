@@ -307,7 +307,7 @@ fn reviewer_available(store: &Store, models: &Models, acp: &AcpExecutors, kind: 
         |choice| store.preset_model(choice).is_ok(),
     );
     (harness && !configuration.agent_only) || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
-        && store.settings_config().is_ok_and(|settings| settings.ant_permissions.for_kind(kind).allows_external()))
+        && store.workshop_permissions(kind).is_ok_and(|rights| rights.allows_external()))
 }
 
 #[cfg(test)]

@@ -1,0 +1,107 @@
+//! Live, read-only federated recall. Both sides must allow the exact project.
+//! Never send an operator query to an unrelated or unapproved member.
+use super::*;
+use futures_util::{StreamExt, stream::FuturesUnordered};
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::api) struct Search {
+    project: String,
+    query: String,
+}
+
+fn validate(input: &Search) -> PResult<()> {
+    if input.project.trim().is_empty()
+        || input.project.contains('/')
+        || input.project == "*"
+        || input.project.len() > 128
+        || input.query.trim().is_empty()
+        || input.query.len() > 1024
+    {
+        return Err(fault(400, "invalid_workshop_query"));
+    }
+    Ok(())
+}
+
+fn permitted(member: &Member, project: &str) -> bool {
+    member
+        .projects
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(project))
+}
+
+fn lookup(store: &Store, input: &Search) -> PResult<Vec<Value>> {
+    let project = &input.project;
+    let mut found = vec![];
+    for item in store.recall_knowledge(&input.query)? {
+        if item["topic"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(project))
+            && item["state"] == "known"
+        {
+            found.push(item)
+        }
+    }
+    for item in store.recall_private(&format!("{} {}", project, input.query))? {
+        if item["scope"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(project))
+            && matches!(item["kind"].as_str(), Some("procedure" | "failure"))
+            && item["text"].as_str().is_some_and(|s| {
+                !s.contains('/') && s.to_lowercase().contains(&input.query.to_lowercase())
+            })
+        {
+            found.push(item)
+        }
+    }
+    Ok(found)
+}
+
+pub(super) async fn search_peer(
+    State(app): State<App>,
+    Extension(member): Extension<Arc<Member>>,
+    Json(input): Json<Search>,
+) -> PResult<Json<Vec<Value>>> {
+    validate(&input)?;
+    if !permitted(&member, &input.project) {
+        return Err(fault(403, "workshop_project_denied"));
+    }
+    Ok(Json(lookup(&app.store, &input)?))
+}
+
+pub(in crate::api) async fn search(
+    State(app): State<App>,
+    Extension(g): Extension<Group>,
+    Json(input): Json<Search>,
+) -> PResult<Json<Value>> {
+    validate(&input)?;
+    let mut sources = vec![json!({"device":g.device,"items":lookup(&app.store,&input)?})];
+    let mut calls = FuturesUnordered::new();
+    for peer in &g.peers {
+        if !permitted(&peer.member, &input.project) {
+            continue;
+        }
+        let req = peer
+            .request(reqwest::Method::POST, "/knowledge")
+            .timeout(Duration::from_secs(6))
+            .json(&input);
+        calls.push(async move {
+            match req.send().await {
+                Ok(r) if r.status() == StatusCode::FORBIDDEN => {
+                    json!({"device":peer.member.id,"state":"denied"})
+                }
+                Ok(r) if r.status().is_success() => match r.json::<Vec<Value>>().await {
+                    Ok(items) => json!({"device":peer.member.id,"items":items}),
+                    Err(_) => json!({"device":peer.member.id,"state":"invalid_response"}),
+                },
+                _ => json!({"device":peer.member.id,"state":"unreachable"}),
+            }
+        });
+    }
+    while let Some(items) = calls.next().await {
+        sources.push(items)
+    }
+    Ok(Json(
+        json!({"project":input.project,"sources":sources,"untrusted_content":true}),
+    ))
+}

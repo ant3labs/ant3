@@ -315,9 +315,7 @@ pub(super) async fn execute(
     let configuration = ant3_platform::presets::Configuration::from_snapshot(snapshot)?;
     let kind = AntKind::from_preset(&preset.name, &preset.version);
     let settings = store.settings_config()?;
-    let permissions = kind
-        .map(|kind| settings.ant_permissions.for_kind(kind))
-        .unwrap_or_default();
+    let permissions = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
     let provider = store.configured_preset_provider(&configuration, models, &preset);
     let demo = cfg!(feature = "test-support") && preset.protocol == Protocol::Demo;
     let agent_available = permissions.allows_external()

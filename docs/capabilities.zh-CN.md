@@ -287,7 +287,10 @@ crates/
 │   │   │   ├── workshop/
 │   │   │   │   ├── deliveries.rs
 │   │   │   │   ├── dispatch.rs
-│   │   │   │   └── relay.rs
+│   │   │   │   ├── knowledge.rs
+│   │   │   │   ├── participation.rs
+│   │   │   │   ├── relay.rs
+│   │   │   │   └── transfers.rs
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── colony_environment.rs

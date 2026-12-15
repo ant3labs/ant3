@@ -143,6 +143,30 @@ impl Settings {
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
     }
 
+    /// Shared settings are allowlisted. Local credentials, models and grants stay local.
+    pub fn workshop_sections(tx: &Transaction<'_>) -> PResult<Vec<(&'static str, Value)>> {
+        let mut settings = Self::load(tx)?.to_json();
+        Ok(Self::SHARED.iter().map(|&key| (key, settings[key].take())).collect())
+    }
+
+    const SHARED: &'static [&'static str] = &[
+        "review_level", "collaboration", "collaboration_preferences", "default_work_ant",
+        "traces", "self_select", "energy",
+    ];
+
+    pub fn apply_workshop_section(tx: &Transaction<'_>, key: &str, value: &Value) -> PResult<bool> {
+        if !Self::SHARED.contains(&key) { return Ok(false); }
+        let mut settings = Self::load(tx)?.to_json();
+        settings[key] = value.clone();
+        let Ok(candidate) = serde_json::from_value::<Self>(settings) else { return Ok(false) };
+        if candidate.validate().is_err() { return Ok(false); }
+        tx.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![key, value.to_string(), now()],
+        )?;
+        Ok(true)
+    }
+
     pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
         let mut settings = Self::default();
         let mut stmt = tx.prepare("SELECT key,value FROM settings")?;
@@ -266,6 +290,20 @@ fn merge(target: &mut Value, patch: &Value) {
 }
 
 impl Store {
+    /// Execute under the intersection of member ceilings. Do not write these
+    /// effective grants back to local configuration, even while a peer is offline.
+    pub fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions> {
+        self.transaction(|tx| {
+            let mut rights = Settings::load(tx)?.ant_permissions.for_kind(kind);
+            let mut query = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
+            for row in query.query_map([], |r| r.get::<_, String>(0))? {
+                let ceiling: AntPermissions = serde_json::from_str(&row?)?;
+                rights = rights.intersect(ceiling.for_kind(kind));
+            }
+            Ok(rights)
+        })
+    }
+
     pub fn settings_config(&self) -> PResult<Settings> {
         self.transaction(Settings::load)
     }

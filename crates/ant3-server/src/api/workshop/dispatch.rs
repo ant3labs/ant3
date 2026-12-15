@@ -34,6 +34,21 @@ fn eligible(c: &Value, requirements: &Value) -> bool {
     {
         return false;
     }
+    if let Some(arch) = requirements["arch"].as_str()
+        && c["arch"] != arch
+    {
+        return false;
+    }
+    for tool in ["shell", "workspace_write", "external"] {
+        if requirements[tool] == true && c["effective"][tool] != true {
+            return false;
+        }
+    }
+    if let Some(limit) = requirements["max_cost"].as_u64()
+        && c["cost"].as_u64().is_none_or(|cost| cost > limit)
+    {
+        return false;
+    }
     if requirements["xcode"] == true && c["xcode"] != true {
         return false;
     }
@@ -63,13 +78,26 @@ fn select(group: &Group, app: &App, requirements: &Value, key: &str) -> PResult<
     candidates
         .into_iter()
         .filter(|(_, cap)| eligible(cap, requirements))
-        .max_by_key(|(id, cap)| (cap["free"].as_u64().unwrap_or(0), digest(&json!([key, id]))))
+        .max_by_key(|(id, cap)| {
+            let free = cap["free"].as_u64().unwrap_or(0);
+            let affinity = requirements["data_device"].as_str() == Some(id.as_str());
+            let cost = cap["cost"].as_u64().unwrap_or(1).max(1);
+            (
+                free > 0,
+                affinity,
+                free.saturating_mul(1000) / cost,
+                digest(&json!([key, id])),
+            )
+        })
         .map(|(id, _)| id)
         .ok_or_else(|| fault(503, "workshop_capability_unavailable"))
 }
 
 fn vote(store: &Store, g: &Group, p: &Proposal) -> PResult<String> {
-    if p.workshop != g.workshop
+    if p.requirements["target"]
+        .as_str()
+        .is_some_and(|id| id != p.device)
+        || p.workshop != g.workshop
         || p.members != roster(g)
         || p.key.is_empty()
         || p.key.len() > ant3_domain::limits::COMMAND_KEY_BYTES
@@ -197,6 +225,46 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
     Ok(response)
 }
 
+// Operators can also explicitly select a shared board task with /all.
+pub(super) fn per_device(text: &str) -> bool {
+    let text = text.trim();
+    if text.starts_with("/all ") {
+        return true;
+    }
+    // Only explicit per-device imperatives at the beginning of an operator
+    // request. Never infer a broadcast from quoted material or tool output.
+    let text = ["请让", "请", "我意思是", "让", "麻烦"]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text)
+        .trim_start();
+    [
+        "每台机器",
+        "每台设备",
+        "每一台设备",
+        "每台电脑",
+        "所有设备",
+        "所有机器",
+    ]
+    .iter()
+    .filter_map(|prefix| text.strip_prefix(prefix))
+    .any(|rest| {
+        [
+            "分别",
+            "各自",
+            "各执行",
+            "都执行",
+            "都启动",
+            "上的蚂蚁都",
+            "上都要启动",
+            "上各",
+            "上的蚂蚁分别",
+        ]
+        .iter()
+        .any(|x| rest.starts_with(x))
+    })
+}
+
 pub(super) async fn automatic(
     app: &App,
     g: &Group,
@@ -215,6 +283,24 @@ pub(super) async fn automatic(
     }
     if input.continue_task_id.is_some() || input.reply_to_instance_id.is_some() {
         return Err(fault(400, "invalid_execution_device"));
+    }
+    if !req.is_null() {
+        let map = req
+            .as_object()
+            .ok_or_else(|| fault(400, "invalid_workshop_requirements"))?;
+        for (key, value) in map {
+            let valid = match key.as_str() {
+                "arch" | "os" | "folder" | "data_device" => {
+                    value.as_str().is_some_and(|s| !s.trim().is_empty())
+                }
+                "xcode" | "shell" | "workspace_write" | "external" => value.is_boolean(),
+                "max_cost" => value.as_u64().is_some(),
+                _ => false,
+            };
+            if !valid {
+                return Err(fault(400, "invalid_workshop_requirements"));
+            }
+        }
     }
     if req.is_null() {
         let lower = input.task.instructions.to_lowercase();

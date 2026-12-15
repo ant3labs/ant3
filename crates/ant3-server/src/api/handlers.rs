@@ -66,7 +66,7 @@ pub(super) async fn snapshot(
     value["agent_executors"] = json!(executors.ids().collect::<Vec<_>>());
     value["agents"] = json!(executors.display());
     value["board"] = board_value(&app, &executors)?;
-    if let Some(group) = group { group.merge(&mut value["board"]); }
+    if let Some(group) = group { super::workshop::participation::annotate(&app.store,&group,&mut value["board"])?; group.merge(&mut value["board"]); }
     Ok(Json(value))
 }
 fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
@@ -135,7 +135,7 @@ pub(super) async fn board_list(
 ) -> PResult<Json<Value>> {
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
     let mut board = board_value(&app, &executors)?;
-    if let Some(group) = group { group.merge(&mut board); }
+    if let Some(group) = group { super::workshop::participation::annotate(&app.store,&group,&mut board)?; group.merge(&mut board); }
     if query.mobile_sync != Some(true) {
         return Ok(Json(board));
     }
@@ -152,7 +152,11 @@ pub(super) async fn board_list(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let conversation = app.store.channel_conversation_page(None, query.after)?;
+    let mut conversation = app.store.channel_conversation_page(None, query.after)?;
+    if let Some(tasks)=conversation["tasks"].as_array_mut(){
+        let children:std::collections::HashSet<_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["participation_root"].is_string() && t["parent_id"].is_string()).map(|t|&t["id"]).collect();
+        tasks.retain(|t|!children.contains(&t["id"]));
+    }
     let changed = query.board_version.as_deref() != Some(&version);
     let order = if query.task_delta == Some(true) && changed {
         history.delta(&mut board, &version, query.board_version.as_deref())
