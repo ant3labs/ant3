@@ -177,7 +177,7 @@ async fn repeated_reads_warn_then_recover_or_stop_with_replayable_receipts() {
                 name: "read",
                 store: store.clone(),
                 workspace: root.clone(),
-                cache: Default::default(), shell_cwd: None,
+                shell_cwd: None,
             }))
             .unwrap();
         registry

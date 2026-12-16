@@ -157,7 +157,7 @@ pub(crate) fn guidance(store: &Store, instance: &str, root: &Path) -> PResult<St
     let temporary = scratch(&task)?;
     let dir = resolved(root,&temporary)?;
     fs::create_dir_all(&dir).map_err(io)?;
-    let mut text = format!("\nThis device workspace is shared across tasks. Reuse relevant working files, group related outputs by project and preserve unrelated files. Use {temporary}/ for scratch only. Read before replacing files and supply expected_digest. Commands and ACP use working copies refreshed on launch. Use relative paths and regular files. Finish background sessions with write_stdin to merge changes. Only merged files are visible to other tasks. On edit_conflict inspect the live file and any saved conflict copy before retrying.");
+    let mut text = format!("\nThis device workspace is shared across tasks. Reuse relevant working files, group related outputs by project and preserve unrelated files. Use {temporary}/ for scratch only. Read before replacing files and supply expected_digest. Shell and ACP use the live workspace. Other tasks can see changes immediately. Prefer version-checked file tools for existing files. For known command outputs supply track_paths relative to ANT3_WORKSPACE for history. Avoid concurrent edits to the same file. Finish background sessions with write_stdin and verify outputs. On edit_conflict re-read before retrying.");
     let legacy = std::iter::once(root.join(format!("task-{task}")))
         .chain(owners.iter().filter(|s|valid_name(s)).map(|s|instance_path(root,s)))
         .find(|p|p.is_dir() && !p.is_symlink());

@@ -595,7 +595,7 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
         assert!(progress.contains("\"presentation\""));
         assert!(!progress.contains("execution.acp_result"));
     }
-    assert!(!root.join("acp-result.txt").exists());
+    assert_eq!(std::fs::read(root.join("acp-result.txt")).unwrap(),b"ready");
     std::fs::write(root.join("concurrent.txt"),"untouched").unwrap();
     std::fs::write(workspace.join("finish-fixture"), "").unwrap();
     for stream in [&mut desktop, &mut phone] {
@@ -618,8 +618,8 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     execution.await.unwrap();
     assert_eq!(std::fs::read(root.join("acp-result.txt")).unwrap(),b"ready");
     let changes=store.workspace_changes(Some(task_id),None,None).unwrap();
-    assert_eq!(changes["changes"].as_array().unwrap().len(),1);
-    assert_eq!(changes["changes"][0]["path"],"acp-result.txt");
+    assert_eq!(changes["changes"],json!([]));
+    assert_eq!(std::fs::read(root.join("concurrent.txt")).unwrap(),b"untouched");
     std::fs::remove_dir_all(root).unwrap();
 }
 

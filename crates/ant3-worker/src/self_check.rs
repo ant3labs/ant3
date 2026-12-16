@@ -80,7 +80,7 @@ pub async fn check_harness(
             name,
             store: store.clone(),
             workspace: scratch.0.clone(),
-            cache: Default::default(), shell_cwd: workspace.map(|_| cwd.clone()),
+            shell_cwd: workspace.map(|_| cwd.clone()),
         }))?;
     }
     registry.task(AgentProfile {

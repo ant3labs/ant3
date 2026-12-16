@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-17 [共享目录回归](../crates/ant3-worker/src/workspaces/changes.rs)首次在旧副本模式下等待 3 秒仍看不到后台命令已写入的标记。切到真实目录后，两个 Shell 任务在退出前互读成功，临时目录分别指向各自任务，路径追踪只记录声明且变化的文件。[ACP 流式测试](../crates/ant3-server/tests/chat.rs)在会话结束前读取 ACP 输出并向同一目录写回文件。
+
 2026-12-17 [任务并行回归](../crates/ant3-worker/src/workspaces/changes.rs)首次在命令运行时写另一个文件收到 `workspace_busy`。改为按文件合并后，两个任务的前台和后台 Shell 能同时启动，独立文件分别记账，同名写入保留两份，过期删除保留新版。[ACP 流式回归](../crates/ant3-server/tests/chat.rs)还验证了执行期间外部新增的文件不会记到 ACP 任务。
 
 2026-12-16 漏检后补测。配对会话和工作坊看板返回 200，蚁群名单读取返回 403。[配对网关回归](../crates/ant3-link/tests/multi_route.rs)复现了该 403，放行只读名单后通过，同时确认未认证读取返回 401、配对会话写入仍返回 403。`cargo test --locked -p ant3-link --test multi_route` 共 5 项通过。

@@ -157,6 +157,7 @@ impl AcpExecutors {
                 "required":["executor","prompt"],
                 "properties":{
                     "executor":{"type":"string","enum":executors},
+                    "track_paths":crate::workspaces::changes::tracking_schema(),
                     "prompt":{"type":"string","minLength":1,"maxLength":MAX_PROMPT},
                     "session_id":{"type":"string","description":"Handle returned earlier in this Run"}
                 }
@@ -247,7 +248,6 @@ fn valid_id(id: &str) -> bool {
 struct ActiveSession {
     executor: String,
     session: Session,
-    cache: crate::workspaces::changes::CommandCache,
 }
 
 struct AcpTool {
@@ -265,6 +265,8 @@ struct Prompt {
     executor: String,
     prompt: String,
     session_id: Option<String>,
+    #[serde(default)]
+    track_paths: Value,
 }
 
 #[async_trait::async_trait]
@@ -302,18 +304,15 @@ impl Tool for AcpTool {
         }
         let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
             .map_err(Error::new)?;
-        // The ACP process retains its cwd between prompts. Keep the working
-        // copy tied to that session even if another executor runs in between.
-        let cache = if let Some(handle) = &input.session_id {
-            sessions.get(handle).filter(|s|s.executor == input.executor)
-                .ok_or_else(||Error::new("acp_session_not_found"))?.cache.clone()
-        } else {
-            if sessions.len() == MAX_SESSIONS {
-                return Err(Error::new("acp_session_limit"));
+        if let Some(handle) = &input.session_id {
+            if !sessions.get(handle).is_some_and(|s|s.executor == input.executor) {
+                return Err(Error::new("acp_session_not_found"));
             }
-            Default::default()
-        };
-        let changes = cache.start(&self.store,&context.event_id,&self.workspace).await?;
+        } else if sessions.len() == MAX_SESSIONS {
+            return Err(Error::new("acp_session_limit"));
+        }
+        let changes=crate::workspaces::changes::CommandChange::start(
+            &self.store,&context.event_id,&self.workspace,&input.track_paths).await?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
             let active = sessions.remove(&handle).unwrap();
             (handle, active.session)
@@ -358,7 +357,7 @@ impl Tool for AcpTool {
                 .map(String::as_str);
             let setup = Session::open(
                 executor,
-                changes.as_ref().map_or(workspace.as_path(),|change|change.view()),
+                &workspace,
                 self.choice.as_ref(),
                 default_model,
                 changes.as_ref(),
@@ -385,14 +384,11 @@ impl Tool for AcpTool {
         let turn = session
             .turn(&input.prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
             .await;
-        if let Some(change) = changes && let Err(e) = change.finish().await {
-            let _ = timeline.failure(&e.code);
-            return Err(e);
-        }
+        if let Some(change)=changes {change.finish().await;}
         timeline.finish(&turn).map_err(Error::new)?;
         match turn {
             Ok(reply) => {
-                sessions.insert(handle.clone(), ActiveSession { executor: input.executor.clone(), session, cache });
+                sessions.insert(handle.clone(), ActiveSession { executor: input.executor.clone(), session });
                 Ok(ToolOutput {
                     content: json!({
                         "executor":input.executor,"session_id":handle,

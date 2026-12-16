@@ -285,12 +285,10 @@ impl Process {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let directory = directory.unwrap_or_else(|| root.clone());
         let mut command=crate::process::shell(command);
-        let view=changes.as_ref().map_or(root.as_path(),|change|change.view());
-        let cwd=directory.strip_prefix(root).map_or_else(|_|directory.clone(),|path|view.join(path));
         if let Some(change)=&changes {change.set_temp(&mut command);}
         let (mut child, group) = crate::process::spawn(command
-            .current_dir(cwd)
-            .env("ANT3_WORKSPACE", view)
+            .current_dir(&directory)
+            .env("ANT3_WORKSPACE", root)
             .env(
                 "PATH",
                 std::env::join_paths(crate::local::executable_directories())
@@ -363,7 +361,7 @@ impl Process {
     async fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
         let exit = self.child.try_wait().map_err(|_| Error::new("command_wait_failed"))?;
         if exit.is_some() && let Some(change)=self.changes.take() {
-            change.finish().await?;
+            change.finish().await;
         }
         let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
             "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
@@ -462,7 +460,6 @@ impl Process {
 type Sessions = Arc<Mutex<HashMap<String, Process>>>;
 
 struct Action {
-    cache: crate::workspaces::changes::CommandCache,
     store: Store,
     run: String,
     root: PathBuf,
@@ -494,7 +491,6 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
             run: run.into(),
             root: root.clone(),
             name,
-            cache: Default::default(),
             sessions: sessions.clone(),
             sources: sources.clone(),
             useful: useful.clone(),
@@ -829,8 +825,8 @@ impl Tool for Action {
                 "steps",
             ),
             "exec_command" => (
-                if cfg!(windows) { "Start Windows PowerShell in the instance workspace. Use $env:ANT3_WORKSPACE and write_stdin for background sessions." } else { "Start Bash in the instance workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering." },
-                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"}}),
+                if cfg!(windows) { "Start Windows PowerShell in the workspace. Use $env:ANT3_WORKSPACE and write_stdin for background sessions." } else { "Start Bash in the workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering." },
+                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"},"track_paths":crate::workspaces::changes::tracking_schema()}),
                 "command",
             ),
             "write_stdin" => (
@@ -979,7 +975,8 @@ impl Tool for Action {
                     }
                     let directory=crate::colony_memory::workdir(&self.store,&args)?;
                     let command=string("command")?;
-                    let changes=self.cache.start(&self.store,&self.run,&self.root).await?;
+                    let changes=crate::workspaces::changes::CommandChange::start(
+                        &self.store,&self.run,&self.root,&args["track_paths"]).await?;
                     let process=Process::launch(&self.root,directory,command,args["background"]==true,changes)?;
                     (uuid::Uuid::new_v4().to_string(),process)
                 } else {
@@ -1016,7 +1013,7 @@ impl Tool for Action {
                         receipt["session_id"] = json!(id);
                         sessions.insert(id, process);
                     } else if let Some(change)=process.changes.take() {
-                        change.finish().await?;
+                        change.finish().await;
                     }
                     receipt
                 }
@@ -1040,7 +1037,6 @@ mod tests {
             run: "test".into(),
             root: std::env::temp_dir(),
             name: "web_fetch",
-            cache: Default::default(),
             sessions: Default::default(),
             sources: Default::default(),
             useful: Default::default(),
@@ -1083,7 +1079,7 @@ mod tests {
     #[ignore = "requires a public search endpoint"]
     async fn search_service_returns_source_links() {
         let store = Store::memory().unwrap();
-        let action = Action{cache:Default::default(),store,run:"test".into(),root:std::env::temp_dir(),name:"web_search",sessions:Default::default(),sources:Default::default(),useful:Default::default()};
+        let action = Action{store,run:"test".into(),root:std::env::temp_dir(),name:"web_search",sessions:Default::default(),sources:Default::default(),useful:Default::default()};
         let receipt=action.web_request(&json!({"query":"rust programming language documentation"}),CancellationToken::new()).await.unwrap();
         eprintln!("search attempts: {}",receipt["attempts"]);
         assert!(receipt["results"].as_array().unwrap().iter().any(|row|row["url"].as_str().unwrap().contains("rust-lang.org")));

@@ -69,7 +69,6 @@ fn action(name: &'static str) -> Action {
         run: "test".into(),
         root: std::env::temp_dir(),
         name,
-        cache: Default::default(),
         sessions: Default::default(),
         sources: Default::default(),
         useful: Default::default(),

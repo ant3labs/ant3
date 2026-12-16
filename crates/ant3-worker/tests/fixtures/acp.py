@@ -96,6 +96,7 @@ for line in sys.stdin:
             response(message["id"], stopReason="end_turn")
             continue
         if "stream-live" in prompt:
+            assert os.getcwd() == os.environ["ANT3_WORKSPACE"]
             with open("acp-result.txt", "w") as result:
                 result.write("ready")
             update("agent_thought_chunk", content={"type": "text", "text": "先检查再回答"})
@@ -105,6 +106,8 @@ for line in sys.stdin:
             while not os.path.exists(os.path.join(os.environ["TMPDIR"], "finish-fixture")):
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
+            with open("concurrent.txt") as other:
+                assert other.read() == "untouched"
             update("tool_call_update", toolCallId="check", status="completed")
             update("agent_message_chunk", content={"type": "text", "text": "完成"})
             response(message["id"], stopReason="end_turn")

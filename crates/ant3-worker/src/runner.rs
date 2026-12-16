@@ -709,7 +709,7 @@ pub(super) async fn execute(
                         name,
                         store: store.clone(),
                         workspace: root.clone(),
-                        cache: Default::default(), shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
+                        shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
                     }),
                     queen && matches!(name, "read" | "write" | "edit"),
                 );
@@ -1098,7 +1098,7 @@ async fn model_can_choose_a_registered_subdirectory_per_call() {
     }
     let tool = |name| ClaimedTool {
         inner: Arc::new(super::local::LocalTool {
-            name, store: store.clone(), workspace: private.clone(), cache: Default::default(), shell_cwd: None,
+            name, store: store.clone(), workspace: private.clone(), shell_cwd: None,
         }),
         supports_workdir: true, store: store.clone(), run: "run".into(),
         allow_handoff: false, require_claim: false, mode: None, compose:false,
@@ -1192,7 +1192,7 @@ echo passed
         let inner: Arc<dyn Tool> = if name == "grep" {
             super::actions::tools(&store,"repair",private.clone()).into_iter().find(|t| t.spec().name == name).unwrap()
         } else {
-            Arc::new(super::local::LocalTool { name,store:store.clone(),workspace:private.clone(),cache: Default::default(), shell_cwd:None })
+            Arc::new(super::local::LocalTool { name,store:store.clone(),workspace:private.clone(),shell_cwd:None })
         };
         registry.tool(Arc::new(ClaimedTool { inner, supports_workdir:true, store:store.clone(),
             run:"repair".into(),allow_handoff:false,mode:None,require_claim:false,compose:false })).unwrap();
@@ -1451,7 +1451,7 @@ async fn running_command_uses_model_decision() {
         registry.model("decide", Arc::new(Decide(workspace.clone(), decision))).unwrap();
         registry.observer(Arc::new(RunObserver { store: store.clone(), run: run.into() }));
         registry.tool(Arc::new(super::local::LocalTool {
-            name:"bash", store:store.clone(), workspace:workspace.clone(), cache: Default::default(), shell_cwd:None,
+            name:"bash", store:store.clone(), workspace:workspace.clone(), shell_cwd:None,
         })).unwrap();
         registry.task(AgentProfile {name:"agent".into(),instructions:"Count".into(),tools:vec!["bash".into()],
             required_tool:None,skills:vec![]}).unwrap();
@@ -1658,7 +1658,7 @@ async fn live_peer_evidence_is_checkpointed_as_context_once() {
     }, "draft1").unwrap();
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let tool = ClaimedTool {
-        inner:Arc::new(super::local::LocalTool { name:"write",store:store.clone(),workspace:dir.clone(),cache: Default::default(), shell_cwd:None }),
+        inner:Arc::new(super::local::LocalTool { name:"write",store:store.clone(),workspace:dir.clone(),shell_cwd:None }),
         supports_workdir:false,store:store.clone(),run:run.into(),allow_handoff:false,
         require_claim:true,mode:None,compose:true,
     };
