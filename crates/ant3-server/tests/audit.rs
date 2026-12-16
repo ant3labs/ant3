@@ -788,7 +788,15 @@ fn independent_review_keeps_split_samples_and_refuses_unbound_claims() {
         let lead=work(&s,&task);
         s.claim_board_task(id(&lead),id(&task)).unwrap();
         s.offer_source("lab","Lab").unwrap();
+        s.transaction(|tx|{
+            tx.execute_batch("CREATE TABLE workshop_membership(id INTEGER PRIMARY KEY,body TEXT NOT NULL)")?;
+            tx.execute("INSERT INTO workshop_membership VALUES(1,?)",
+                [json!({"device":"home","secret":"never-export"}).to_string()])?;
+            Ok(())
+        }).unwrap();
         let plan=s.split_runtime_observations(id(&lead),&["os".into()],&["lab".into()]).unwrap();
+        assert_eq!(plan["local_source"],"home");
+        assert!(!plan.to_string().contains("never-export"));
         let local=ant3_platform::board::runtime_sample();
         s.finish(id(&lead),lead["instance_id"].as_str().unwrap(),"completed",
             json!({"observation_plan":plan,"runtime_sample":local,"output":"split"})).unwrap();
@@ -801,6 +809,7 @@ fn independent_review_keeps_split_samples_and_refuses_unbound_claims() {
         s.finish_remote_dispatch(&remote.lease,"completed",
             json!({"output":"independent report","source":origin,"runtime_sample":facts})).unwrap();
         s.reconcile_board().unwrap();
+        s.transaction(|tx|{ tx.execute("DELETE FROM workshop_membership",[])?; Ok(()) }).unwrap();
         let join=work(&s,&task);
         s.claim_board_task(id(&join),id(&task)).unwrap();
         finish(&s,&join,"combined answer");
@@ -812,6 +821,7 @@ fn independent_review_keeps_split_samples_and_refuses_unbound_claims() {
         assert_eq!(item["expected_source"],"lab");
         assert_eq!(item["source_label"],"Lab");
         assert_eq!(frozen["split_observations"][id(&lead)]["runtime_sample"],local);
+        assert_eq!(frozen["split_observations"][id(&lead)]["source"],"home");
         let verdict=json!({"status":"passed","reason":"matched"});
         let result=s.submit_board_audit(id(&reviewer),&verdict);
         if origin=="lab" {

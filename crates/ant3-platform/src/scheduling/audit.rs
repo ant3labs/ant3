@@ -192,7 +192,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result,
                 coalesce(i.agent_id,b.instance_id),src.worker_id,src.label,l.worker_id,l.generation,
                 json_extract(p.report,'$.runtime_sample'),json_extract(p.report,'$.observation_plan.task_ids'),
-                coalesce(pi.agent_id,p.instance_id)
+                coalesce(pi.agent_id,p.instance_id),json_extract(p.report,'$.observation_plan.local_source')
          FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id
          LEFT JOIN swarm_incarnations i ON i.instance_id=b.instance_id
          LEFT JOIN board_evidence_sources src ON src.task_id=b.id
@@ -251,7 +251,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
                     child["missing_observation"]=true.into();
                 } else {
                     split=Some(json!({"runtime_sample":sample,"task_ids":ids,
-                        "agent_id":row.get::<_,String>(16)?}));
+                        "agent_id":row.get::<_,String>(16)?,"source":row.get::<_,Option<String>>(17)?}));
                 }
             }
         }

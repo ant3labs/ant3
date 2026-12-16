@@ -841,7 +841,7 @@ pub(super) async fn execute(
             individual.push_str("\nReconcile the contributions against the original request. Check calculations, disagreements, assumptions and missing evidence. Read full results where needed, distinguish unresolved uncertainty and issue one integrated answer.");
         }
         if phase=="integrate" && let Some(t)=target.as_ref() && t["result"]["observation_plan"].is_object() {
-            individual.push_str(&format!("\nInitial observation on this runtime: {}. Aggregate each distinct source once using the recorded runtime samples in the handoff. Preserve original values and distinguish sampling from delivery. Report gaps without inventing results.",t["result"]["runtime_sample"]));
+            individual.push_str(&format!("\nInitial observation on the planning runtime (source {}): {}. Identify it by source ID or as the planning environment. Never infer device names or owners. Aggregate each distinct source once using the recorded runtime samples in the handoff. Preserve original values and distinguish sampling from delivery. Report gaps without inventing results.",t["result"]["observation_plan"]["local_source"],t["result"]["runtime_sample"]));
         }
         task_context.push_str(&super::harness::shared_brief(&mut view));
         individual.push_str(&format!(

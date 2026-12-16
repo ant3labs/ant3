@@ -1550,7 +1550,24 @@ impl Store {
                 }
                 children.push(child);
             }
-            let response=json!({"parent_id":parent,"task_ids":children,"state":"staged","effective":"after_source_run_succeeds"});
+            let mut response=json!({"parent_id":parent,"task_ids":children,"state":"staged","effective":"after_source_run_succeeds"});
+            // Freeze the local identity in the idempotent receipt. A later
+            // membership change must never relabel an old observation.
+            if !sources.is_empty() && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workshop_membership')",
+                [], |row| row.get::<_,bool>(0),
+            )? {
+                let device: Option<String> = tx.query_row(
+                    "SELECT json_extract(body,'$.device') FROM workshop_membership WHERE id=1",
+                    [], |row|row.get(0),
+                ).optional()?;
+                if let Some(device) = device {
+                    if sources.iter().any(|(_,id)|id==&device) {
+                        return Err(fault(409,"invalid_runtime_observations"));
+                    }
+                    response["local_source"]=json!(device);
+                }
+            }
             event(tx,"board.task_split",parent,response.clone())?;
             receipt(tx,run,key,&fingerprint,response)
         })
