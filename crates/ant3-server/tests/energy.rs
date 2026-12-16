@@ -151,3 +151,21 @@ fn invalid_budgets_are_rejected_and_default_applies() {
     assert_eq!(s.board_energy(id(&t)).unwrap()["budget"], ENERGY_DEFAULT);
     assert_eq!(t["energy"]["budget"], ENERGY_DEFAULT);
 }
+
+#[test]
+fn first_split_estimates_capacity_before_any_usage_is_settled() {
+    for budget in [1,100_000_000] {
+        let (s,t)=fixture(Some(budget));
+        let r=work(&s,&t);
+        s.claim_board_task(id(&r),id(&t)).unwrap();
+        let view=s.agent_board_view(id(&r),0,16,true).unwrap();
+        let estimate=&view["split_budget"];
+        assert!(estimate["mean_run_energy"].is_null());
+        let capacity=estimate["estimated_child_capacity"].as_u64().unwrap();
+        if budget==1 {
+            assert_eq!(capacity,0);
+        } else {
+            assert!(capacity>=3 && capacity<=view["max_split_children"].as_u64().unwrap());
+        }
+    }
+}

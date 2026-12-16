@@ -1152,8 +1152,14 @@ impl Store {
                 AND e.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)),
                 (SELECT count(*) FROM board_tasks WHERE root_id=?1 AND state IN ('running','pending','staged'))",
             [root], |r|Ok((r.get(0)?,r.get(1)?)))?;
-        let headroom = average.filter(|n| *n>0).map(|cost|
-            (available.max(0)/cost - pending - depth - 1).clamp(0,crate::limits::BOARD_SPLIT_CHILDREN as i64));
+        // The first planner has no settled sibling yet. Use the same fallback
+        // as energy settlement without pretending it is a measured average.
+        let cost = match average {
+            Some(n) if n > 0 => n,
+            _ => Settings::load(tx)?.energy.unknown_cost.max(1),
+        };
+        let headroom = (available.max(0)/cost - pending - depth - 1)
+            .clamp(0,crate::limits::BOARD_SPLIT_CHILDREN as i64);
         Ok(json!({"remaining_energy":available,"mean_run_energy":average,"estimated_child_capacity":headroom}))
     }
     /// Diagnostic profiles describe individual runs, including peers and old
