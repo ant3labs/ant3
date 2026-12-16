@@ -3248,3 +3248,38 @@ async fn split_tools_filter_ants_without_granting_rights() {
     }
     assert_eq!(s.board_task(child).unwrap()["route_state"],"self-selected");
 }
+
+#[test]
+fn local_takeover_restores_the_self_selected_brief_and_committed_progress() {
+    let (store,root)=fixture();
+    let lead=provision(&store,&root);
+    store.claim_board_task(id(&lead),id(&root)).unwrap();
+    let mut brief=input("independent estimate");
+    brief.instructions="estimate incremental operating costs".into();
+    brief.acceptance="state assumptions and units".into();
+    let split=store.split_board_task_with_portability(id(&lead),&SplitInput{tasks:vec![brief]},"estimate",&[0]).unwrap();
+    finish(&store,&lead,"completed");
+    let child=split["task_ids"][0].as_str().unwrap();
+    for _ in 0..64 {
+        store.self_select_sweep(true).unwrap();
+        store.reconcile_fleets().unwrap();
+        if store.board_task(child).unwrap()["state"]=="running" {break;}
+    }
+    let ttl=std::time::Duration::from_secs(30);
+    let first=store.claim_workshop_run("device-a",ttl,1).unwrap().unwrap();
+    store.begin_remote_dispatch(&first.lease).unwrap();
+    store.for_execution(first.lease.clone())
+        .update_board_progress(&first.lease.run_id,"already computed fixed costs","step").unwrap();
+    store.transaction(|tx|{
+        tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?",[&first.lease.run_id])?;
+        Ok(())
+    }).unwrap();
+    let next=store.claim_run_lease("local",ttl).unwrap().unwrap();
+    assert_eq!(next.lease.run_id,first.lease.run_id);
+    assert_eq!(first.payload["agent_id"],next.payload["agent_id"]);
+    let prompt=next.payload["input"].as_str().unwrap();
+    for expected in ["estimate incremental operating costs","state assumptions and units","already computed fixed costs"] {
+        assert!(prompt.contains(expected),"{prompt}");
+    }
+    assert!(store.finish_remote_dispatch(&first.lease,"completed",json!({"output":"late"})).is_err());
+}

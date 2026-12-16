@@ -810,11 +810,27 @@ pub(super) async fn execute(
             && capacity>0
             && let Some(task)=target.as_ref().filter(|t| t["previous_result"].is_null() && t["review_state"]!="changes_requested")
             && let Some(request)=task["instructions"].as_str()
-            && let Some(plan)=super::observations::plan(model.as_ref(), request, capacity, &cancel).await
             && !cancel.is_cancelled() && !store.run_should_stop(run)?
         {
             use super::observations::Plan;
+            let started=std::time::Instant::now();
+            let plan=super::observations::plan(model.as_ref(), request, capacity, &cancel).await;
+            if cancel.is_cancelled() || store.run_should_stop(run)? {
+                return Err(fault(409,"run_cancelled"));
+            }
+            let decision=match &plan {
+                Plan::Solo => "direct",
+                Plan::Fallback(reason) => *reason,
+                Plan::Contributions(_) => "contributions",
+                Plan::Observations(_) if sources.len()>capacity => "insufficient_capacity",
+                Plan::Observations(_) => "observations",
+            };
+            store.record("board.planning_decision",run,json!({"decision":decision,"elapsed_ms":started.elapsed().as_millis(),"capacity":capacity}))?;
             match plan {
+                Plan::Solo => {}
+                Plan::Fallback(_) => {
+                    individual.push_str("\nPlanning was inconclusive. Before starting work, evaluate whether independent contributions would materially improve this result. If so use platform.board.split, marking self-contained text-only work portable. Preserve constraints, avoid duplicate work and keep private data local. Otherwise proceed directly.");
+                }
                 Plan::Contributions(split) => {
                     let portable=(0..split.tasks.len()).collect::<Vec<_>>();
                     let receipt=store.split_board_task_with_portability(run,&split,"peer-analysis",&portable)?;
