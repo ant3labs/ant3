@@ -196,8 +196,7 @@ pub(super) async fn service(
             let (state, report) = match outcome {
                 Outcome::Observation { text, facts } => {
                     if member.is_none() || text.trim().is_empty() || text.len() > OUTPUT_BYTES
-                        || !facts.is_object() || facts.to_string().len() > 512
-                        || !facts["sampled_at"].is_string() {
+                        || !ant3_platform::board::valid_runtime_sample(&facts) {
                         return Err(fault(400, "invalid_worker_observation"));
                     }
                     ("completed", json!({"output":text,"runtime_sample":facts,"source":worker}))

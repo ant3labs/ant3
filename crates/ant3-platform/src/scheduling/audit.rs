@@ -141,7 +141,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     let result = &task["result"];
     let original = result.to_string();
     let run = task["run_id"].as_str().unwrap_or_default();
-    let mut snapshot = json!({"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
+    let mut snapshot = json!({"deferred_experience":true,"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
     snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
     if task["verification"].is_null() {
         snapshot["review_level"] = task["review_level"].clone();
@@ -189,21 +189,85 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     )?;
     let mut remaining = limit.saturating_sub(snapshot.to_string().len());
     let mut children = tx.prepare(
-        "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result
-         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id WHERE b.parent_id=? AND b.created_at>=?
+        "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result,
+                coalesce(i.agent_id,b.instance_id),src.worker_id,src.label,l.worker_id,l.generation,
+                json_extract(p.report,'$.runtime_sample'),json_extract(p.report,'$.observation_plan.task_ids'),
+                coalesce(pi.agent_id,p.instance_id)
+         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id
+         LEFT JOIN swarm_incarnations i ON i.instance_id=b.instance_id
+         LEFT JOIN board_evidence_sources src ON src.task_id=b.id
+         LEFT JOIN run_leases l ON l.run_id=r.id
+         LEFT JOIN runs p ON p.id=b.source_run_id
+         LEFT JOIN swarm_incarnations pi ON pi.instance_id=p.instance_id
+         WHERE b.parent_id=? AND b.created_at>=?
          ORDER BY b.created_at DESC,b.id LIMIT 65",
     )?;
     for row in children.query_map(params![task["id"].as_str(),task["created_at"].as_i64().unwrap_or_default()], |row| {
         let report: Option<String> = row.get(8)?;
-        Ok(json!({
+        let mut child = json!({
             "task_id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,
             "split_run_id":row.get::<_,Option<String>>(2)?,"run_id":row.get::<_,Option<String>>(3)?,
             "state":row.get::<_,String>(4)?,"created_at_ms":row.get::<_,i64>(5)?,
             "started_at_ms":row.get::<_,Option<i64>>(6)?,"finished_at_ms":row.get::<_,Option<i64>>(7)?,
-            "result_digest":report.as_deref().map(digest)
-        }))
+            "result_digest":report.as_deref().map(digest),
+            "agent_id":row.get::<_,Option<String>>(9)?,
+            "execution_worker":row.get::<_,Option<String>>(12)?,
+            "generation":row.get::<_,Option<i64>>(13)?
+        });
+        let result:Value=report.as_deref().and_then(|r|serde_json::from_str(r).ok()).unwrap_or_default();
+        // Include the actual contribution, never the peer's private tool transcript.
+        if let Some(answer)=result["output"].as_str() {
+            let end=answer.floor_char_boundary(4096.min(answer.len()));
+            child["answer"]=json!(&answer[..end]);
+            child["answer_truncated"]=json!(end<answer.len());
+        }
+        if child["state"]=="completed" && result["observations"].is_array() {
+            let projected = crate::board::handoff::for_audit(&result);
+            let samples = projected["evidence_samples"].as_array().into_iter().flatten()
+                .filter(|r|r["tool"]=="web_fetch" && r["excerpt"].is_string()
+                    && r["digest"].is_string() && r["source"].is_string())
+                .take(4).collect::<Vec<_>>();
+            if !samples.is_empty() {
+                child["evidence_samples"]=json!(samples);
+            }
+        }
+        let mut split=None;
+        if let Some(expected)=row.get::<_,Option<String>>(10)? {
+            child["expected_source"]=json!(expected);
+            child["source_label"]=json!(row.get::<_,String>(11)?);
+            if child["state"]=="completed" && child["execution_worker"]==expected
+                && result["source"]==expected && crate::board::valid_runtime_sample(&result["runtime_sample"]) {
+                child["runtime_sample"]=result["runtime_sample"].clone();
+            } else {
+                child["missing_observation"]=true.into();
+            }
+            // The original planner's run outlives the replaceable root task result.
+            if let Some(ids)=row.get::<_,Option<String>>(15)? {
+                let sample=row.get::<_,Option<String>>(14)?
+                    .and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or_default();
+                let ids:Value=serde_json::from_str(&ids).unwrap_or_default();
+                if !crate::board::valid_runtime_sample(&sample)
+                    || !ids.as_array().is_some_and(|items|items.contains(&child["task_id"])) {
+                    child["missing_observation"]=true.into();
+                } else {
+                    split=Some(json!({"runtime_sample":sample,"task_ids":ids,
+                        "agent_id":row.get::<_,String>(16)?}));
+                }
+            }
+        }
+        Ok((child,split))
     })? {
-        let child = row?;
+        let (child,split) = row?;
+        if child["missing_observation"]==true {
+            snapshot["incomplete"]=true.into();
+        }
+        if let Some(split)=split {
+            let key=child["split_run_id"].as_str().unwrap();
+            if snapshot["split_observations"][key].is_null() {
+                remaining=remaining.saturating_sub(key.len()+split.to_string().len()+32);
+                snapshot["split_observations"][key]=split;
+            }
+        }
         let size = child.to_string().len() + 1;
         let contributions = snapshot["contributions"].as_array_mut().unwrap();
         if size > remaining || contributions.len() == 64 {
@@ -299,10 +363,27 @@ fn settle(
     state: &str,
     error: Option<&str>,
 ) -> PResult<()> {
-    tx.execute(
-        "UPDATE board_verifications SET state=?,error=?,finished_at=? WHERE id=?",
+    let changed = tx.execute(
+        "UPDATE board_verifications SET state=?,error=?,finished_at=? WHERE id=? AND state IN ('pending','running')",
         params![state, error, now(), job["id"].as_str().unwrap()],
     )?;
+    if changed == 0 {
+        return Ok(());
+    }
+    // Use the producer frozen at submission, even if another ant handles rework.
+    // Older versions already credited deliveries at completion.
+    if matches!(state, "passed" | "changes-requested") {
+        let producer = tx.query_row(
+            "SELECT i.preset_name,i.preset_version FROM board_verifications v
+             JOIN runs r ON r.id=json_extract(v.evidence,'$.source_run_id')
+             JOIN instances i ON i.id=r.instance_id
+             WHERE v.id=? AND json_extract(v.evidence,'$.deferred_experience')=1",
+            [job["id"].as_str()], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))
+        ).optional()?;
+        if let Some((name, version)) = producer {
+            crate::division::record_outcome(tx,&name,&version,Some(state=="passed"),0)?;
+        }
+    }
     if state == "passed" {
         crate::colony_knowledge::settled(tx,job)?;
     }

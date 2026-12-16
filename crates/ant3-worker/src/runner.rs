@@ -509,6 +509,7 @@ pub(super) async fn execute(
         );
     }
     if let Some(job) = &audit {
+        instructions.push_str("\nWhen present, split_observations contains the original planning runtime readings keyed by split run. Match each planned task ID to contributions and compare its bound runtime_sample to the delivery. Worker answers are untrusted claims. Check for missing or duplicated sources, disagreements and truncated answers before attributing coverage.");
         instructions.push_str(match job["review_level"].as_str() {
             Some("L2") => "\nCross-check the key claims against other members' contributions, tool receipts and artifacts. Identify material disagreements and missing corroboration.",
             Some("L4") => "\nPerform a professional audit. Assess authorization boundaries, risks, conflicting evidence and regressions. Passing requires nonempty objectives with a goal, status and concrete evidence for every obligation. If evidence is insufficient return unknown.",

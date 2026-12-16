@@ -157,7 +157,12 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
         })
         .optional()?;
     let mut revision = 1;
-    let source = passage(&snapshot["report"], c.quote.trim()).unwrap_or_default();
+    let quote = c.quote.trim();
+    let source = passage(&snapshot["report"], quote).or_else(|| {
+        snapshot["contributions"].as_array()?.iter()
+            .filter(|child|child["state"]=="completed")
+            .find_map(|child|passage(child, quote))
+    }).unwrap_or_default();
     if source.is_empty() {
         c.quote.clear();
         if c.state == State::Known {

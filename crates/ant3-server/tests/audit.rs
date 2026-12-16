@@ -780,3 +780,106 @@ fn continuation_preserves_the_goal_and_renews_only_the_turn_budget() {
         }
     }
 }
+
+#[test]
+fn independent_review_keeps_split_samples_and_refuses_unbound_claims() {
+    for origin in ["lab","wrong"] {
+        let (s,task)=fixture(Some(policy()));
+        let lead=work(&s,&task);
+        s.claim_board_task(id(&lead),id(&task)).unwrap();
+        s.offer_source("lab","Lab").unwrap();
+        let plan=s.split_runtime_observations(id(&lead),&["os".into()],&["lab".into()]).unwrap();
+        let local=ant3_platform::board::runtime_sample();
+        s.finish(id(&lead),lead["instance_id"].as_str().unwrap(),"completed",
+            json!({"observation_plan":plan,"runtime_sample":local,"output":"split"})).unwrap();
+        s.reconcile_board().unwrap();
+        let child=plan["task_ids"][0].as_str().unwrap();
+        s.provision_board_task(child,"worker","1","inspect").unwrap();
+        let remote=s.claim_workshop_run("lab",std::time::Duration::from_secs(30),1).unwrap().unwrap();
+        s.begin_remote_dispatch(&remote.lease).unwrap();
+        let facts=ant3_platform::board::runtime_sample();
+        s.finish_remote_dispatch(&remote.lease,"completed",
+            json!({"output":"independent report","source":origin,"runtime_sample":facts})).unwrap();
+        s.reconcile_board().unwrap();
+        let join=work(&s,&task);
+        s.claim_board_task(id(&join),id(&task)).unwrap();
+        finish(&s,&join,"combined answer");
+        let reviewer=dispatch_audit(&s);
+        let page=s.board_audit_evidence(id(&reviewer),0,12000).unwrap();
+        let frozen:Value=serde_json::from_str(page["content"].as_str().unwrap()).unwrap();
+        let item=&frozen["contributions"][0];
+        assert_eq!(item["answer"],"independent report");
+        assert_eq!(item["expected_source"],"lab");
+        assert_eq!(item["source_label"],"Lab");
+        assert_eq!(frozen["split_observations"][id(&lead)]["runtime_sample"],local);
+        let verdict=json!({"status":"passed","reason":"matched"});
+        let result=s.submit_board_audit(id(&reviewer),&verdict);
+        if origin=="lab" {
+            assert_eq!(item["runtime_sample"],facts);
+            result.unwrap();
+        } else {
+            assert!(item["runtime_sample"].is_null());
+            assert_eq!(result.unwrap_err().1,"audit_evidence_incomplete");
+        }
+    }
+}
+
+#[test]
+fn only_settled_review_outcomes_train_the_producing_preset() {
+    for (status, wins, losses) in [("passed",1,0), ("unknown",0,0), ("failed",0,1)] {
+        let (s,task)=fixture(Some(policy()));
+        let producer=work(&s,&task);
+        s.claim_board_task(id(&producer),id(&task)).unwrap();
+        finish(&s,&producer,"answer");
+        let stats=||s.preset_experience().unwrap().into_iter().find(|p|p["preset_name"]=="worker").unwrap();
+        let pending=stats();
+        assert_eq!(pending["successes"],0);
+        let reviewer=dispatch_audit(&s);
+        read_all(&s,id(&reviewer));
+        s.submit_board_audit(id(&reviewer),&json!({"status":status,"reason":"reviewed"})).unwrap();
+        assert_eq!(stats()["successes"],0);
+        finish(&s,&reviewer,"done");
+        for _ in 0..2 {
+            s.reconcile_board().unwrap();
+            let settled=stats();
+            assert_eq!(settled["successes"],wins);
+            assert_eq!(settled["failures"],losses);
+            assert_eq!(settled["energy_spent"],pending["energy_spent"]);
+        }
+    }
+}
+
+#[test]
+fn verified_child_public_evidence_can_teach_a_later_task() {
+    let (s,task)=fixture(Some(policy()));
+    let lead=work(&s,&task);
+    s.claim_board_task(id(&lead),id(&task)).unwrap();
+    let plan=s.split_board_task(id(&lead),&ant3_platform::board::SplitInput{
+        tasks:vec![input("release research",None)]
+    },"research").unwrap();
+    finish(&s,&lead,"planned");
+    let child=s.board_task(plan["task_ids"][0].as_str().unwrap()).unwrap();
+    let researcher=work(&s,&child);
+    s.claim_board_task(id(&researcher),id(&child)).unwrap();
+    s.finish(id(&researcher),researcher["instance_id"].as_str().unwrap(),"completed",
+        json!({"output":"Orchid v1. Unverified guess: Orchid v2 shipped.","observations":[
+            {"call":{"name":"web_fetch"},"output":{"content":{"source":"https://example.org/releases",
+             "digest":"sha256:original","text":"Orchid v1 shipped."}}},
+            {"call":{"name":"bash"},"output":{"content":{"exit_code":0,"stdout":"not for harvest"}}}
+        ]})).unwrap();
+    s.reconcile_board().unwrap();
+    let join=work(&s,&task);
+    s.claim_board_task(id(&join),id(&task)).unwrap();
+    finish(&s,&join,"Orchid releases");
+    let reviewer=dispatch_audit(&s);
+    let page=s.board_audit_evidence(id(&reviewer),0,12000).unwrap();
+    assert!(!page["content"].as_str().unwrap().contains("not for harvest"));
+    s.submit_board_audit(id(&reviewer),&json!({"status":"passed","reason":"verified","memories":[
+        {"topic":"Orchid","aspect":"stable","text":"v1","quote":"Orchid v1 shipped.","state":"known"},
+        {"topic":"Orchid","aspect":"next","text":"v2","quote":"Orchid v2 shipped.","state":"known"}
+    ]})).unwrap();
+    finish(&s,&reviewer,"done");
+    let items=s.recall_knowledge("Orchid release").unwrap();
+    assert!(items.iter().any(|i|i["state"]=="known" && i["source"]=="https://example.org/releases"));
+    assert!(items.iter().any(|i|i["state"]=="review" && i["text"]=="v2"));
+}

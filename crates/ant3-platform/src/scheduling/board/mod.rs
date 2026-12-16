@@ -35,6 +35,16 @@ pub use ant3_domain::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_domain::traces::TraceInput;
+pub fn valid_runtime_sample(sample: &Value) -> bool {
+    sample.as_object().is_some_and(|o|o.len()==4)
+        && ["os","arch"].iter().all(|k|sample[*k].as_str().is_some_and(|v|
+            !v.is_empty() && v.len()<=64 && v.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_')))
+        && (sample["parallelism"].as_u64().is_some_and(|n|n>0)
+            || sample.get("parallelism").is_some_and(Value::is_null))
+        && sample["sampled_at"].as_str().is_some_and(|s|
+            s.len()<=40 && chrono::DateTime::parse_from_rfc3339(s).is_ok())
+}
+
 /// Public runtime facts sampled where a contribution actually executes.
 /// No shell, filesystem, network address or process environment access.
 pub fn runtime_sample() -> Value {
@@ -1569,7 +1579,8 @@ impl Store {
                         tx.execute("UPDATE board_tasks SET result=? WHERE id=?",params![report,claimed])?;
                         if state=="completed" {
                             let cost:Option<i64>=tx.query_row("SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",[&run],|r|r.get(0)).optional()?;
-                            crate::division::record_outcome(tx,&preset_name,&preset_version,Some(true),cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
+                            // Bill energy immediately. Audited deliveries earn credit only at settlement.
+                            let mut awaiting_review=false;
                             if t["collaboration"] == true {
                                 let root = t["root_id"].as_str().unwrap();
                                 crate::traces::deposit(tx, root, claimed, crate::domain::traces::RESULT_TRACE_KIND, crate::domain::traces::TRACE_COMPLETION_AMOUNT, "completion", Some(&run))?;
@@ -1616,10 +1627,12 @@ impl Store {
                                 if t["parent_id"].is_null() && t["collaboration"] == true {
                                     let fresh=task(tx,claimed)?;
                                     if fresh["completion_kind"] != "reply" {
-                                        crate::audit::maybe_start(tx, &fresh, reviewers)?;
+                                        awaiting_review=crate::audit::maybe_start(tx, &fresh, reviewers)?;
                                     }
                                 }
                             }
+                            crate::division::record_outcome(tx,&preset_name,&preset_version,
+                                (!awaiting_review).then_some(true),cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
                         } else {
                             let failed_state=if state=="cancelled"{"cancelled"}else if state=="interrupted"{"interrupted"}else{"failed"};
                             let session_failure = failed_state=="failed" && report.as_deref()
