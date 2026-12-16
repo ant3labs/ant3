@@ -1,7 +1,7 @@
 //! Opt-in preservation and task handoff for published artifacts. Each verified
 //! chunk is committed separately so a retry only requests missing pieces.
 use super::*;
-use ant3_platform::{board::AttachmentInput, workspaces::digest as checksum};
+use ant3_platform::{board::PreservedAttachment, workspaces::digest as checksum};
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 const CHUNK: usize = 1024 * 1024;
@@ -22,9 +22,22 @@ pub(super) async fn part(
     {
         return Err(fault(400, "invalid_artifact_offset"));
     }
-    let data=app.store.transaction(|tx|{
-        tx.query_row("SELECT substr(CAST(content AS BLOB),?,?) FROM workspace_artifacts WHERE id=? AND digest=?",
-            params![query.offset+1,CHUNK,id,query.digest],|row|row.get::<_,Vec<u8>>(0)).optional()?.ok_or_else(||ant3_platform::domain::fault(404,"workspace_artifact_not_found"))
+    let data = app.store.transaction(|tx| {
+        let row: i64 = tx
+            .query_row(
+                "SELECT rowid FROM workspace_artifacts WHERE id=? AND digest=?",
+                params![id, query.digest],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| ant3_platform::domain::fault(404, "workspace_artifact_not_found"))?;
+        let content = tx.blob_open("main", "workspace_artifacts", "content", row, true)?;
+        if query.offset >= content.len() {
+            return Err(ant3_platform::domain::fault(416, "invalid_artifact_offset"));
+        }
+        let mut bytes = vec![0; CHUNK.min(content.len() - query.offset)];
+        content.read_at_exact(&mut bytes, query.offset)?;
+        Ok(bytes)
     })?;
     Ok((
         [
@@ -43,7 +56,20 @@ fn cached(
     digest: &str,
     offset: usize,
 ) -> PResult<Option<Vec<u8>>> {
-    Ok(store.transaction(|tx|Ok(tx.query_row("SELECT body FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? AND offset=?",params![g.workshop,id,digest,offset],|r|r.get(0)).optional()?))?)
+    Ok(store.transaction(|tx| {
+        let key=params![g.workshop,id,digest,offset];
+        let row=tx.query_row("SELECT c.body,h.checksum FROM workshop_chunks c
+            LEFT JOIN workshop_chunk_hashes h USING(workshop,artifact,digest,offset)
+            WHERE c.workshop=? AND c.artifact=? AND c.digest=? AND c.offset=?",
+            key,|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
+        let Some((data,expected))=row else {return Ok(None)};
+        if let Some(expected)=expected && checksum(&data)!=expected {
+            tx.execute("DELETE FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? AND offset=?",key)?;
+            tx.execute("DELETE FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",params![g.workshop,id,digest])?;
+            return Ok(None);
+        }
+        Ok(Some(data))
+    })?)
 }
 
 fn manifest(g: &Group, id: &str) -> PResult<Value> {
@@ -58,12 +84,7 @@ fn manifest(g: &Group, id: &str) -> PResult<Value> {
     Ok(file.clone())
 }
 
-async fn transfer(
-    store: &Store,
-    g: &Group,
-    id: &str,
-    materialize: bool,
-) -> PResult<(Value, Vec<u8>, usize)> {
+async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)> {
     let metadata = manifest(g, id)?;
     let peer = g
         .owner(id)
@@ -76,11 +97,6 @@ async fn transfer(
         .filter(|n| *n <= ant3_domain::limits::WORKSPACE_ARTIFACT_BYTES as u64)
         .ok_or_else(|| fault(413, "file_too_large"))? as usize;
     let mut hash = Sha256::new();
-    let mut content = if materialize {
-        Vec::with_capacity(size)
-    } else {
-        vec![]
-    };
     let mut reused = 0;
     for offset in (0..size).step_by(CHUNK) {
         let data = if let Some(bytes) = cached(store, g, id, digest, offset)? {
@@ -116,14 +132,13 @@ async fn transfer(
             store.transaction(|tx|{
                 tx.execute("INSERT OR REPLACE INTO workshop_chunks(workshop,artifact,digest,offset,body) VALUES(?,?,?,?,?)",
                     params![g.workshop,id,digest,offset,bytes.as_ref()])?;
+                tx.execute("INSERT OR REPLACE INTO workshop_chunk_hashes(workshop,artifact,digest,offset,checksum) VALUES(?,?,?,?,?)",
+                    params![g.workshop,id,digest,offset,expected])?;
                 Ok(())
             })?;
             bytes.to_vec()
         };
         hash.update(&data);
-        if materialize {
-            content.extend_from_slice(&data);
-        }
     }
     let actual = hash
         .finalize()
@@ -148,7 +163,7 @@ async fn transfer(
         tx.execute("INSERT OR REPLACE INTO workshop_replicas(workshop,source,artifact,digest,bytes,verified_at) VALUES(?,?,?,?,?,?)",params![g.workshop,peer.member.id,id,digest,size,now()])?;
         Ok(())
     })?;
-    Ok((metadata, content, reused))
+    Ok((metadata, reused))
 }
 
 pub(in crate::api) async fn preserve(
@@ -156,7 +171,7 @@ pub(in crate::api) async fn preserve(
     Extension(g): Extension<Group>,
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
-    let (meta, _, reused) = transfer(&app.store, &g, &id, false).await?;
+    let (meta, reused) = transfer(&app.store, &g, &id).await?;
     Ok(Json(
         json!({"artifact":id,"bytes":meta["bytes"],"digest":meta["digest"],"reused_bytes":reused,"verified":true}),
     ))
@@ -171,20 +186,19 @@ pub(in crate::api) async fn handoff(
 ) -> PResult<Json<Value>> {
     let key = handlers::key(&headers)?;
     input.validate()?;
-    let (meta, content, _) = transfer(&app.store, &g, &id, true).await?;
-    let file = AttachmentInput {
-        name: meta["name"].as_str().unwrap_or("artifact").into(),
+    let (meta, _) = transfer(&app.store, &g, &id).await?;
+    let file = PreservedAttachment {
+        workshop: &g.workshop,
+        artifact: &id,
+        digest: meta["digest"]
+            .as_str()
+            .ok_or_else(|| fault(409, "missing_digest"))?,
+        name: meta["name"].as_str().unwrap_or("artifact"),
         media_type: meta["media_type"]
             .as_str()
-            .unwrap_or("application/octet-stream")
-            .into(),
-        content,
+            .unwrap_or("application/octet-stream"),
     };
-    Ok(Json(app.store.publish_board_task_with_attachments(
-        &input,
-        key,
-        &[file],
-    )?))
+    Ok(Json(app.store.publish_preserved_task(&input, key, file)?))
 }
 
 pub(super) fn offline(store: &Store, g: &Group, id: &str) -> Option<Response> {
@@ -194,21 +208,46 @@ pub(super) fn offline(store: &Store, g: &Group, id: &str) -> Option<Response> {
         return None;
     }
     let digest = meta["digest"].as_str()?;
-    let mut bytes = vec![];
+    // Verify the entire object before exposing any bytes. Retain only
+    // a hash per chunk and check each one again as the client consumes it.
+    let mut hash = Sha256::new();
+    let mut parts = Vec::new();
     for offset in (0..size).step_by(CHUNK) {
-        bytes.extend(cached(store, g, id, digest, offset).ok()??);
+        let data = cached(store, g, id, digest, offset).ok()??;
+        if data.len() != CHUNK.min(size - offset) {
+            return None;
+        }
+        hash.update(&data);
+        parts.push((offset, Sha256::digest(&data)));
     }
-    if bytes.len() != size || checksum(&bytes) != digest {
+    if format!(
+        "sha256:{}",
+        hash.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ) != digest
+    {
         return None;
     }
+    let (store, group, id, digest) = (store.clone(), g.clone(), id.to_owned(), digest.to_owned());
+    let stream = futures_util::stream::iter(parts.into_iter().map(move |(offset, expected)| {
+        let data = cached(&store, &group, &id, &digest, offset)
+            .ok()
+            .flatten()
+            .filter(|data| Sha256::digest(data) == expected)
+            .ok_or_else(|| std::io::Error::other("workspace_artifact_integrity"))?;
+        Ok::<_, std::io::Error>(Bytes::from(data))
+    }));
     Some(
         (
             [
-                (header::CONTENT_TYPE, "application/octet-stream"),
-                (header::CONTENT_DISPOSITION, "attachment"),
-                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                (header::CONTENT_DISPOSITION, "attachment".to_owned()),
+                (header::CONTENT_LENGTH, size.to_string()),
+                (header::CACHE_CONTROL, "no-store".to_owned()),
             ],
-            bytes,
+            Body::from_stream(stream),
         )
             .into_response(),
     )
@@ -244,7 +283,7 @@ pub(super) async fn preserve_next(store: &Store, g: &Group) -> PResult<()> {
         Ok(None)
     })?;
     if let Some(id) = candidate {
-        transfer(store, g, &id, false).await?;
+        transfer(store, g, &id).await?;
     }
     Ok(())
 }

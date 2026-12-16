@@ -23,7 +23,8 @@ use crate::{
     settings::Settings,
     store::{Store, event},
 };
-pub use attachments::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
+use attachments::PublicationFiles;
+pub use attachments::{AttachmentInput, AttachmentSource, PreservedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 pub use tools::tools;
@@ -748,17 +749,20 @@ impl Store {
         attachments: &[AttachmentInput],
         reply_to: Option<&str>,
     ) -> PResult<Value> {
-        self.publish_with_members(input,key,attachments,reply_to,None,None)
+        self.publish_with_members(input,key,PublicationFiles::Inline(attachments),reply_to,None,None)
     }
     pub fn publish_participation(&self,input:&PublishInput,key:&str,workshop:&str,device:&str,root:Option<&str>,members:&[String])->PResult<Value>{
-        self.publish_with_members(input,key,&[],None,Some((workshop,device,root,members)),None)
+        self.publish_with_members(input,key,PublicationFiles::Inline(&[]),None,Some((workshop,device,root,members)),None)
     }
     pub fn publish_successor(&self,input:&PublishInput,key:&str,workshop:&str,device:&str,agent:&str,evidence:&Value)->PResult<Value>{
         let attachment=AttachmentInput{name:"checkpoint.json".into(),media_type:"application/json".into(),content:serde_json::to_vec(evidence)?};
         let run=evidence["run_id"].as_str().ok_or_else(||fault(400,"invalid_checkpoint"))?;
-        self.publish_with_members(input,key,&[attachment],None,Some((workshop,device,None,&[device.to_owned()])),Some((agent,run)))
+        self.publish_with_members(input,key,PublicationFiles::Inline(&[attachment]),None,Some((workshop,device,None,&[device.to_owned()])),Some((agent,run)))
     }
-    fn publish_with_members(&self,input:&PublishInput,key:&str,attachments:&[AttachmentInput],reply_to:Option<&str>,participation:Option<(&str,&str,Option<&str>,&[String])>,lineage:Option<(&str,&str)>)->PResult<Value>{
+    pub fn publish_preserved_task(&self, input:&PublishInput, key:&str, file:PreservedAttachment<'_>)->PResult<Value>{
+        self.publish_with_members(input,key,PublicationFiles::Preserved(file),None,None,None)
+    }
+    fn publish_with_members(&self,input:&PublishInput,key:&str,attachments:PublicationFiles<'_>,reply_to:Option<&str>,participation:Option<(&str,&str,Option<&str>,&[String])>,lineage:Option<(&str,&str)>)->PResult<Value>{
         let mut publication = input.clone();
         let automatic = input.uses_automatic_title()
             && input.title.len() <= ant3_domain::limits::TASK_TITLE_BYTES;
@@ -768,7 +772,7 @@ impl Store {
         publication.validate()?;
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
-        let fingerprint = attachments::fingerprint(input, attachments)?;
+        let fingerprint = attachments.fingerprint(input)?;
         let fingerprint = match reply_to {
             Some(instance) => serde_json::to_string(&(instance, fingerprint))?,
             None => fingerprint,
@@ -786,7 +790,7 @@ impl Store {
                 tx.execute("INSERT INTO workshop_participation(workshop,root,task,device,members,input,expires) VALUES(?,?,?,?,?,?,?)",
                     params![workshop,root.unwrap_or(&id),id,device,serde_json::to_string(members)?,serde_json::to_string(input)?,now()+86_400_000])?;
             }
-            attachments::insert(tx, &id, attachments)?;
+            attachments.insert(tx, &id)?;
             let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             if let Some((name, version)) = route {
                 Self::provision_in_transaction(tx, &id, &name, &version, "operator_directed_follow_up")?;

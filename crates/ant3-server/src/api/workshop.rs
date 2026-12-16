@@ -159,6 +159,7 @@ pub(crate) fn start(
         CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
         CREATE TABLE IF NOT EXISTS workshop_replicas(workshop TEXT,source TEXT,artifact TEXT,digest TEXT,bytes INTEGER,verified_at INTEGER,PRIMARY KEY(workshop,artifact,digest));
         CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
+        CREATE TABLE IF NOT EXISTS workshop_chunk_hashes(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,checksum TEXT NOT NULL,PRIMARY KEY(workshop,artifact,digest,offset),FOREIGN KEY(workshop,artifact,digest,offset) REFERENCES workshop_chunks(workshop,artifact,digest,offset) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
         CREATE TABLE IF NOT EXISTS workshop_activity_cursor(workshop TEXT,peer TEXT,seq INTEGER,PRIMARY KEY(workshop,peer));
         CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));")?;
@@ -1548,7 +1549,16 @@ mod tests {
 
     #[tokio::test]
     async fn private_network_delta_and_continuation() -> ServerResult<()> {
-        let stores = [Store::memory()?, Store::memory()?];
+        use futures_util::StreamExt as _;
+        use std::io::Write as _;
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let dir=std::env::temp_dir().join(format!("ant3-relay-{}",Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        let fixture=Fixture(dir);
+        let stores = [Store::open(&fixture.0.join("first.db"))?,Store::open(&fixture.0.join("second.db"))?];
         let devices = [Uuid::new_v4().to_string(), Uuid::new_v4().to_string()];
         let workshop = Uuid::new_v4().to_string();
         let listeners = [
@@ -1769,8 +1779,19 @@ mod tests {
         let run = origin.claim()?.unwrap();
         let run_id = run["id"].as_str().unwrap();
         origin.claim_board_task(run_id, job_id)?;
-        let data = vec![0xff; 1024 * 1024 + 23];
-        let artifact = origin.publish_workspace_artifact(
+        let blocks = if std::env::var_os("ANT3_TEST_LARGE_ARTIFACT").is_some() {257} else {1};
+        let size=blocks*1024*1024+23;
+        let path=fixture.0.join("clip.bin");
+        let block=|n:usize| {
+            let mut data=vec![0xff;if n==blocks {23} else {1024*1024}];
+            data[..8].copy_from_slice(&(n as u64).to_le_bytes());
+            data
+        };
+        let mut out=std::fs::File::create_new(&path)?;
+        for n in 0..=blocks {out.write_all(&block(n))?;}
+        drop(out);
+        let reader=std::fs::File::open(path)?;
+        let artifact = origin.publish_workspace_reader(
             run_id,
             &ant3_platform::workspaces::PublishInput {
                 name: "clip.bin".into(),
@@ -1778,11 +1799,11 @@ mod tests {
                 value: None,
             },
             "clip",
-            |_, _| Ok(data.clone()),
+            |_, _| Ok((reader,size as u64)),
         )?;
         let id = artifact["id"].as_str().unwrap();
         peer.pull(&groups[1], &stores[1]).await?;
-        for reused in [0, 1024 * 1024, data.len()] {
+        for reused in [0, 1024 * 1024, size] {
             let request = Request::builder()
                 .method("POST")
                 .uri(format!("/api/v1/workshop/artifacts/{id}/preserve"))
@@ -1805,10 +1826,54 @@ mod tests {
             .await
             .unwrap();
         let cached = transfers::offline(&stores[1], &groups[1], id).unwrap();
-        assert_eq!(
-            axum::body::to_bytes(cached.into_body(), data.len()).await?,
-            data
-        );
+        let mut stream=cached.into_body().into_data_stream();
+        for n in 0..=blocks {
+            let got=stream.next().await.unwrap()?;
+            assert_eq!(got.len(),block(n).len());
+            assert!(got.as_ref()==block(n).as_slice());
+        }
+        assert!(stream.next().await.is_none());
+        let handoff=||Request::builder().method("POST")
+            .uri(format!("/api/v1/workshop/artifacts/{id}/handoff"))
+            .header("host","localhost").header("authorization","Bearer owner")
+            .header("content-type","application/json").header("idempotency-key","relay")
+            .body(Body::from(json!(&input).to_string())).unwrap();
+        let mut task_id=None;
+        for _ in 0..2 {
+            let response=routers[1].clone().oneshot(handoff()).await?;
+            assert!(response.status().is_success(),"{}",response.status());
+            let body:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),65536).await?)?;
+            let next=body["id"].as_str().unwrap().to_owned();
+            if let Some(old)=task_id.replace(next.clone()) {assert_eq!(old,next);}
+        }
+        let task_id=task_id.unwrap();
+        stores[1].transaction(|tx|{
+            let row=tx.query_row("SELECT rowid FROM board_task_attachments WHERE task_id=? AND position=0",[&task_id],|r|r.get::<_,i64>(0))?;
+            let blob=tx.blob_open("main","board_task_attachments","content",row,true)?;
+            assert_eq!(blob.len(),size);
+            for n in 0..=blocks {
+                let expected=block(n);
+                let mut got=vec![0;expected.len()];
+                blob.read_at_exact(&mut got,n*1024*1024)?;
+                assert!(got==expected);
+            }
+            Ok(())
+        })?;
+        stores[1].cancel_board_task(&task_id)?;
+        let pending=transfers::offline(&stores[1], &groups[1], id).unwrap();
+        stores[1].transaction(|tx| {
+            tx.execute("UPDATE workshop_chunks SET body=zeroblob(length(body)) WHERE offset=1048576", [])?;
+            Ok(())
+        })?;
+        assert!(axum::body::to_bytes(pending.into_body(),size).await.is_err());
+        assert!(transfers::offline(&stores[1], &groups[1], id).is_none());
+        let repair = Request::builder().method("POST")
+            .uri(format!("/api/v1/workshop/artifacts/{id}/preserve"))
+            .header("host","localhost").header("authorization","Bearer owner").body(Body::empty())?;
+        let response = routers[1].clone().oneshot(repair).await?;
+        let report: Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),10000).await?)?;
+        assert_eq!(report["reused_bytes"], size- (size-1024*1024).min(1024*1024),"{report}");
+        assert!(transfers::offline(&stores[1],&groups[1],id).is_some());
         let denied_search = peer
             .request(reqwest::Method::POST, "/knowledge")
             .json(&json!({"project":"private","query":"test"}))

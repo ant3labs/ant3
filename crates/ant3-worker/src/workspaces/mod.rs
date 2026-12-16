@@ -333,9 +333,14 @@ impl<'a> LocalWorkspace<'a> {
         key: &str,
     ) -> PResult<Value> {
         self.store
-            .publish_workspace_artifact(run, input, key, |instance, path| {
+            .publish_workspace_reader(run, input, key, |instance, path| {
                 let root = self.root(instance)?;
-                read_publication(&resolved(&root, path)?)
+                let file=fs::File::open(resolved(&root,path)?).map_err(|e| {
+                    if e.kind()==std::io::ErrorKind::NotFound {fault(404,"workspace_file_not_found")} else {io(e)}
+                })?;
+                let meta=file.metadata().map_err(io)?;
+                if !meta.is_file(){return Err(fault(400,"workspace_file_invalid"));}
+                Ok((file,meta.len()))
             })
     }
 }
@@ -356,7 +361,7 @@ fn create_snapshot(target: &Path, bytes: &[u8]) -> PResult<()> {
 
 /// Materialize a Run's task attachments on the execution device.
 pub fn prepare_board_attachments(store: &Store, run: &str) -> PResult<String> {
-    let Some((instance, items)) = store.board_attachments_for_run(run)? else {
+    let Some((instance, items)) = store.board_attachment_sources(run)? else {
         return Ok(String::new());
     };
     if items.is_empty() {
@@ -374,25 +379,46 @@ pub fn prepare_board_attachments(store: &Store, run: &str) -> PResult<String> {
     );
     for (position, item) in items.iter().enumerate() {
         let filename = format!("{}-{}", position + 1, item.name);
-        let folder = format!("task-inputs-{}", &digest(&item.content)[7..23]);
-        let mut relative = format!("{folder}/{filename}");
-        let path = resolved(&workspace, &relative)?;
-        fs::create_dir_all(workspace.join(&folder)).map_err(io)?;
-        if path.try_exists().map_err(io)? {
-            // Never replace an edited working copy with the uploaded original.
-            let unchanged = path.is_file() && path.metadata().map_err(io)?.len() == item.content.len() as u64
-                && fs::read(&path).map_err(io)? == item.content;
-            if !unchanged {
+        let temp = workspace.join(id("input"));
+        let mut file = fs::File::create_new(&temp).map_err(io)?;
+        let install = (|| -> PResult<String> {
+            let hash = item.copy_to(&mut file)?;
+            drop(file);
+            let folder = format!("task-inputs-{}", &hash[..16]);
+            let mut relative = format!("{folder}/{filename}");
+            let path = resolved(&workspace, &relative)?;
+            fs::create_dir_all(workspace.join(&folder)).map_err(io)?;
+            if path.try_exists().map_err(io)? {
+                // Never replace an edited working copy with the uploaded original.
+                if path.is_file() && path.metadata().map_err(io)?.len() == item.bytes as u64
+                    && same_content(&temp, &path).map_err(io)? {
+                    return Ok(relative);
+                }
                 let other = id("task-inputs");
                 fs::create_dir(workspace.join(&other)).map_err(io)?;
                 relative = format!("{other}/{filename}");
-                create_snapshot(&resolved(&workspace, &relative)?, &item.content)?;
             }
-        } else {
-            create_snapshot(&path, &item.content)?;
-        }
+            fs::hard_link(&temp,resolved(&workspace,&relative)?).map_err(io)?;
+            Ok(relative)
+        })();
+        let _ = fs::remove_file(&temp);
+        let relative = install?;
         let path = serde_json::to_string(&relative)?;
-        let _ = writeln!(prompt, "- {path} ({}, {} bytes)", item.media_type, item.content.len());
+        let _ = writeln!(prompt, "- {path} ({}, {} bytes)", item.media_type, item.bytes);
     }
     Ok(prompt)
+}
+
+
+fn same_content(first:&Path, second:&Path)->std::io::Result<bool> {
+    let mut a=fs::File::open(first)?;
+    let mut b=fs::File::open(second)?;
+    let mut left=vec![0;64*1024];
+    let mut right=vec![0;left.len()];
+    loop {
+        let n=a.read(&mut left)?;
+        if n==0 {return Ok(b.read(&mut right)?==0);}
+        b.read_exact(&mut right[..n])?;
+        if left[..n]!=right[..n] {return Ok(false);}
+    }
 }

@@ -176,6 +176,18 @@ impl Store {
         key: &str,
         read_file: impl FnOnce(&str, &str) -> PResult<Vec<u8>>,
     ) -> PResult<Value> {
+        self.publish_workspace_reader(run,input,key,|instance,path|{
+            let bytes=read_file(instance,path)?;
+            let len=bytes.len() as u64;
+            Ok((std::io::Cursor::new(bytes),len))
+        })
+    }
+
+    pub fn publish_workspace_reader<R:std::io::Read+std::io::Seek>(
+        &self,run:&str,input:&PublishInput,key:&str,
+        open:impl FnOnce(&str,&str)->PResult<(R,u64)>,
+    )->PResult<Value>{
+        use std::io::Read;
         if input.name.trim().is_empty()
             || input.name.len() > 200
             || input.path.is_some() == input.value.is_some()
@@ -190,8 +202,20 @@ impl Store {
         if let Some(old) = saved {
             return Ok(old);
         }
+        let mut large=None;
         let (kind, media, content) = if let Some(path) = &input.path {
-            let bytes = read_file(&instance, path)?;
+            let (mut file,len)=open(&instance,path)?;
+            if len>MAX_ARTIFACT_BYTES as u64 {return Err(fault(400,"workspace_artifact_too_large"));}
+            if len>MAX_BYTES as u64 {
+                let hash=copy_snapshot(&mut file,len,std::io::sink())?;
+                file.rewind().map_err(|_|fault(500,"workspace_io_error"))?;
+                large=Some((file,len,hash));
+                ("binary","application/octet-stream",rusqlite::types::Value::Null)
+            } else {
+            let mut bytes=Vec::with_capacity(len as usize);
+            file.take(len+1).read_to_end(&mut bytes).map_err(|_|fault(500,"workspace_io_error"))?;
+            if bytes.len() as u64!=len {return Err(fault(409,"workspace_artifact_changed"));}
+
             if bytes.len() > MAX_ARTIFACT_BYTES {
                 return Err(fault(400, "workspace_artifact_too_large"));
             }
@@ -201,6 +225,7 @@ impl Store {
                 ),
                 Ok(text) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(text.into_bytes())),
                 Err(error) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(error.into_bytes())),
+            }
             }
         } else {
             let text = serde_json::to_string_pretty(input.value.as_ref().unwrap())?;
@@ -216,13 +241,23 @@ impl Store {
         let bytes = match &content {
             rusqlite::types::Value::Text(text) => text.as_bytes(),
             rusqlite::types::Value::Blob(bytes) => bytes.as_slice(),
+            rusqlite::types::Value::Null => &[][..],
             _ => unreachable!(),
         };
-        let checksum = digest(bytes);
+        let checksum=large.as_ref().map_or_else(||digest(bytes),|(_,_,hash)|hash.clone());
         self.transaction(|tx|{
             let instance=scope(tx,run)?;if let Some(old)=prior(tx,run,key,&fingerprint)?{return Ok(old);}
             crate::board::workshop::check_publication(tx, run)?;
-            let id=new_id();tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,checksum,bytes.len(),now()])?;
+            let id=new_id();
+            if let Some((mut file,len,_))=large {
+                tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,zeroblob(?),?,?,?)",
+                    params![id,instance,run,kind,input.name,input.path,media,len,checksum,len,now()])?;
+                let mut blob=tx.blob_open("main","workspace_artifacts","content",tx.last_insert_rowid(),false)?;
+                if copy_snapshot(&mut file,len,&mut blob)?!=checksum {return Err(fault(409,"workspace_artifact_changed"));}
+                blob.close()?;
+            } else {
+            tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,checksum,bytes.len(),now()])?;
+            }
             let value=artifact_in(tx,&id,false)?;receipt(tx,run,key,&fingerprint,&value)?;event(tx,"workspace.artifact_published",&id,json!({"run_id":run,"instance_id":instance,"kind":kind,"name":input.name}))?;
             if let Some(root)=tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL",
                 [run],|r|r.get::<_,String>(0)).optional()? {
@@ -310,8 +345,35 @@ fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<(Value, Vec<u8>)> {
     Ok((serde_json::from_str(&meta)?, content))
 }
 
+fn copy_snapshot(reader:&mut impl std::io::Read,size:u64,mut writer:impl std::io::Write)->PResult<String>{
+    use std::io::Read;
+    let mut hash=Sha256::new();
+    let mut source=reader.take(size+1);
+    let mut buf=vec![0;1024*1024];
+    loop {
+        let n=source.read(&mut buf).map_err(|_|fault(500,"workspace_io_error"))?;
+        if n==0 {break;}
+        if source.limit()==0 {return Err(fault(409,"workspace_artifact_changed"));}
+        writer.write_all(&buf[..n]).map_err(|_|fault(500,"workspace_io_error"))?;
+        hash.update(&buf[..n]);
+    }
+    if source.limit()!=1 {return Err(fault(409,"workspace_artifact_changed"));}
+    Ok(format!("sha256:{}",hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()))
+}
+
 fn artifact_in(tx: &Transaction<'_>, id: &str, body: bool) -> PResult<Value> {
-    let (mut value, content) = artifact_data(tx, id)?;
+    let (meta,row):(String,i64)=tx.query_row(
+        &format!("SELECT {META},a.rowid FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),
+        [id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"workspace_artifact_not_found"))?;
+    let mut value:Value=serde_json::from_str(&meta)?;
+    if !body || value["kind"]=="binary" {
+        let mut blob=tx.blob_open("main","workspace_artifacts","content",row,true)?;
+        let size=blob.len() as u64;
+        value["integrity_verified"]=json!(value["digest"]==copy_snapshot(&mut blob,size,std::io::sink())?);
+        value["untrusted_content"]=json!(true);
+        return Ok(value);
+    }
+    let (_, content) = artifact_data(tx, id)?;
     value["integrity_verified"] = json!(value["digest"] == digest(&content));
     value["untrusted_content"] = json!(true);
     if body && value["kind"] != "binary" {

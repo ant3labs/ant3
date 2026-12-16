@@ -283,3 +283,7 @@
 
 - 在 21491a0 的实机短问中，运行已进入完整协作流程，仍直接请求本机 Shell 审批。工具可用性测试没有证明目标会被拆解。增加无工具的证据范围判断，模型只能从公开字段中选择。普通工作、单人模式和授权操作仍按已有规则执行。
 - [字段约束](../crates/ant3-worker/src/observations.rs)和[任务板回归](../crates/ant3-server/tests/board.rs)覆盖非法字段、同源去重、重试、参数冲突和携带原始采样的汇总输入。新增用例已通过，未对旧接口运行。
+
+### 2026-12-16 大产物接力与损坏修复
+
+- 运行 `ANT3_TEST_LARGE_ARTIFACT=1 cargo test --locked -p ant3-server --lib private_network_delta_and_continuation`。两个磁盘数据库通过回环网络传递 257 MiB 加 23 字节的文件，覆盖部分续传、全缓存重复接力、校验后损坏拒绝发布、单块修复和任务附件读回。通过。该用例不证明异地视频制作全流程。
