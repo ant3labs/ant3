@@ -900,14 +900,7 @@ pub(super) async fn execute(
             }
         }
         let mut items = store.recall_knowledge(&query).unwrap_or_default();
-        for mut remote in store.recall_workshop(&query).unwrap_or_default(){
-            for local in &mut items{
-                if local["topic"]==remote["topic"] && local["aspect"]==remote["aspect"] && local["text"]!=remote["text"] {
-                    local["state"]=json!("review"); remote["state"]=json!("review");
-                }
-            }
-            items.push(remote);
-        }
+        let _ = store.merge_workshop_recall(&query, &mut items);
         let count=|state:&str|items.iter().filter(|i|i["state"]==state).count();
         let _=store.record("knowledge.recall",run,json!({"hits":items.len(),"known":count("known"),"review":count("review"),"open":count("open"),"bytes":if items.is_empty(){0}else{json!(items).to_string().len()}}));
         if !items.is_empty() {

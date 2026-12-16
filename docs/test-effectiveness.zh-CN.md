@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-16 远端任务运行约 180 秒后被本机接管。[执行进度测试](../crates/ant3-server/src/remote_worker.rs)覆盖持续输出跨越旧时限、工具进度与空心跳停滞。[项目召回回归](../crates/ant3-server/src/api/workshop/knowledge.rs)首次发现预算外的矛盾版本未触发复核，加入大小写归一、裁剪前判断和授权撤销测试。
+
 2026-12-16 [本机接管测试](../crates/ant3-server/tests/board.rs)首次只收到任务 ID 和进度，修复后同时包含原目标和验收条件，迟到回执被拒。[独立规划测试](../crates/ant3-worker/src/observations.rs)区分主动独立执行、无效计划、超时和取消，并检查共享条件只加入一次。
 
 2026-12-16 报时复测中兵蚁首次驳回无依据的本机名称，自动修订后复审通过。[来源身份回归](../crates/ant3-server/tests/audit.rs)首次读取规划节点为空，修复后即使清除成员配置也能按拆分时的 ID 审计，且不复制成员密钥。

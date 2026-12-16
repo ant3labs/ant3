@@ -156,6 +156,7 @@ pub trait Model: Send + Sync {
 /// fragment: implementations must not do durable work here.
 #[derive(Default)]
 pub struct LiveOutput {
+    activity: AtomicU64,
     text: Mutex<String>,
     reasoning: Mutex<String>,
     internal: bool,
@@ -191,12 +192,23 @@ impl LiveOutput {
     pub fn max_output_tokens(&self) -> Option<u64> {
         self.max_output_tokens
     }
+    /// Monotonic generation activity. Never exposes model text or tool arguments.
+    pub fn activity(&self) -> u64 {
+        self.activity.load(Ordering::Relaxed)
+    }
+    pub fn record_fragment(&self, delta: &str) {
+        if !delta.is_empty() {
+            self.activity.fetch_add(delta.len() as u64, Ordering::Relaxed);
+        }
+    }
     pub fn text(&self, delta: &str) {
+        self.record_fragment(delta);
         if let Ok(mut out) = self.text.lock() {
             out.push_str(delta);
         }
     }
     pub fn reasoning(&self, delta: &str) {
+        self.record_fragment(delta);
         if let Ok(mut out) = self.reasoning.lock() {
             out.push_str(delta);
         }

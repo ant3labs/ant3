@@ -97,6 +97,7 @@ impl Decoder {
                                 &call["function"][key]
                             };
                             if let Some(part) = part.as_str() {
+                                live.record_fragment(part);
                                 let target = if key == "id" {
                                     &mut tool[key]
                                 } else {
@@ -118,6 +119,9 @@ impl Decoder {
                         .as_str()
                         .ok_or_else(|| Error::new("provider_protocol_error"))?,
                 ),
+                Some("response.function_call_arguments.delta" | "response.reasoning_summary_text.delta") => {
+                    live.record_fragment(v["delta"].as_str().unwrap_or_default());
+                }
                 Some("response.completed") => {
                     self.body = v["response"].clone();
                     self.done = true;
@@ -157,11 +161,12 @@ impl Decoder {
                                 json!(block["text"].as_str().unwrap_or_default().to_owned() + text);
                             live.text(text);
                         }
-                        Some("input_json_delta") => args.push_str(
-                            v["delta"]["partial_json"]
-                                .as_str()
-                                .ok_or_else(|| Error::new("provider_protocol_error"))?,
-                        ),
+                        Some("input_json_delta") => {
+                            let part = v["delta"]["partial_json"].as_str()
+                                .ok_or_else(|| Error::new("provider_protocol_error"))?;
+                            live.record_fragment(part);
+                            args.push_str(part);
+                        }
                         _ => return Err(Error::new("unsupported_provider_output")),
                     }
                 }
@@ -229,6 +234,18 @@ pub(super) async fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_ignores_keepalives_but_counts_private_tool_fragments() {
+        let live = LiveOutput::internal();
+        let mut decoder = Decoder::new(&Protocol::OpenaiResponses);
+        for frame in [r#"{"type":"response.in_progress"}"#,r#"{"type":"response.output_text.delta","delta":""}"#] {
+            decoder.event(frame, &live).unwrap();
+        }
+        assert_eq!(live.activity(),0);
+        decoder.event(r#"{"type":"response.function_call_arguments.delta","delta":"abc"}"#,&live).unwrap();
+        assert_eq!(live.activity(),3);
+        assert!(live.text_so_far().is_empty());
+    }
     #[test]
     fn frames_survive_fragmented_utf8_and_crlf() {
         let bytes = "event: message\r\ndata: {\"text\":\"蚂蚁\"}\r\n\r\n".as_bytes();

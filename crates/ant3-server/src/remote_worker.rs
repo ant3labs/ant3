@@ -3,7 +3,7 @@ use crate::{
     ServerResult,
     api::worker::{Assignment, OUTPUT_BYTES, Operation, Outcome},
 };
-use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
+use ant3::{CancellationToken, LiveOutput, ModelInput};
 use ant3_link::{Connector, Invitation, Routes};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
@@ -182,9 +182,45 @@ impl Transport<'_> {
     }
 }
 
+// The lease heartbeat proves connectivity only. Advance the inactivity
+// deadline on real generation or a completed board action, never on renewal.
+struct ExecutionProgress {
+    last_change: tokio::time::Instant,
+    observed: (u64, usize),
+}
+
+impl ExecutionProgress {
+    fn stalled(&mut self, now: tokio::time::Instant, output: &LiveOutput, actions: usize) -> bool {
+        let current = (output.activity(), actions);
+        if self.observed != current {
+            self.last_change = now;
+            self.observed = current;
+        }
+        now.duration_since(self.last_change) >= Duration::from_secs(180)
+    }
+}
+
+#[test]
+fn activity_keeps_long_assignments_alive_without_renewing_stalled_work() {
+    let start=tokio::time::Instant::now();
+    let mut progress=ExecutionProgress{last_change:start,observed:(0,0)};
+    let at=|seconds|start+Duration::from_secs(seconds);
+    let output=LiveOutput::internal();
+    for second in [100,200,300,400] {
+        output.text("progress");
+        assert!(!progress.stalled(at(second),&output,0));
+    }
+    assert!(!progress.stalled(at(500),&output,1));
+    for second in (503..680).step_by(3) {
+        output.text("");
+        assert!(!progress.stalled(at(second),&output,1));
+    }
+    assert!(progress.stalled(at(680),&output,1));
+}
+
 pub(crate) async fn execute(
     transport: &Transport<'_>,
-    model: &dyn Model,
+    model: &ant3_models::Provider,
     assignment: Assignment,
 ) -> ServerResult<()> {
     let Assignment {
@@ -212,6 +248,11 @@ pub(crate) async fn execute(
     let output = LiveOutput::internal();
     let sample = matches!(transport, Transport::Workshop(_))
         .then(ant3_platform::board::runtime_sample);
+    let actions = std::sync::atomic::AtomicUsize::new(0);
+    let mut progress = ExecutionProgress {
+        last_change: tokio::time::Instant::now(),
+        observed: (0,0),
+    };
     let result = async {
         let task = if let Some(sample) = &sample {
             format!("{task}\nExecution environment sample: {sample}")
@@ -243,7 +284,7 @@ pub(crate) async fn execute(
                 input.tools.clear();
             }
             let reply = model
-                .complete(input.clone(), &output, cancel.clone())
+                .complete_streamed(input.clone(), &output, cancel.clone())
                 .await?;
             if reply.calls.is_empty() {
                 return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(reply);
@@ -262,6 +303,7 @@ pub(crate) async fn execute(
                         call: call.clone(),
                     })
                     .await?;
+                actions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 observations.push(ant3::Observation {
                     call: call.clone(),
                     output: serde_json::from_value(value)?,
@@ -272,7 +314,6 @@ pub(crate) async fn execute(
         }
         Err("workshop round limit".into())
     };
-    let result = tokio::time::timeout(Duration::from_secs(180), result);
     tokio::pin!(result);
     let mut heartbeat = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(3),
@@ -282,7 +323,7 @@ pub(crate) async fn execute(
     let outcome = loop {
         tokio::select! {
             result = &mut result => break match result {
-                Ok(Ok(reply)) if reply.calls.is_empty() && !reply.text.trim().is_empty()
+                Ok(reply) if reply.calls.is_empty() && !reply.text.trim().is_empty()
                     && reply.text.len() <= OUTPUT_BYTES => match &sample {
                         Some(facts) => Outcome::Observation {text: reply.text, facts:facts.clone()},
                         None => Outcome::Answer { text: reply.text },
@@ -293,6 +334,12 @@ pub(crate) async fn execute(
                 let status = transport.call(&Operation::Renew { lease: lease.clone() }).await?;
                 if status["stop"] == true {
                     break Outcome::Cancelled;
+                }
+                if progress.stalled(tokio::time::Instant::now(), &output,
+                    actions.load(std::sync::atomic::Ordering::Relaxed)) {
+                    cancel.cancel();
+                    eprintln!("Remote execution stalled without output or board actions");
+                    break Outcome::Failed;
                 }
                 if status["draining"] == true {
                     break Outcome::Failed;

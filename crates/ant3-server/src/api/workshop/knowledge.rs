@@ -186,6 +186,9 @@ mod tests {
         };
         store.transaction(|tx|{
             tx.execute_batch("CREATE TEMP TABLE workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect))")?;
+            tx.execute_batch("CREATE TABLE workshop_membership(id INTEGER PRIMARY KEY,body TEXT)")?;
+            tx.execute("INSERT INTO workshop_membership VALUES(1,?)",
+                [json!({"workshop":"garden","peers":[{"id":"one","projects":["orchid"]},{"id":"two","projects":["orchid"]}]}).to_string()])?;
             let fact=|project:&str,text:&str|json!({"state":"known","topic":project,"aspect":"version","text":text});
             replace(tx,&g,&m,&[fact("orchid","one"),fact("private","secret")])?;
             m.id="two".into();
@@ -197,5 +200,21 @@ mod tests {
         assert!(facts.iter().all(|v| v["state"] == "review"));
         store.transaction(|tx| replace(tx, &g, &m, &[])).unwrap();
         assert_eq!(store.recall_workshop("orchid").unwrap().len(), 1);
+        store.transaction(|tx|replace(tx,&g,&m,&[
+            json!({"topic":"Orchid","aspect":"VERSION","text":"x".repeat(3940),"state":"known"})
+        ])).unwrap();
+        let conflicts=store.recall_workshop("orchid").unwrap();
+        assert!(!conflicts.is_empty());
+        assert!(conflicts.iter().all(|v|v["state"]=="review"));
+        store.transaction(|tx|{
+            tx.execute("UPDATE workshop_membership SET body=json_remove(body,'$.peers[1].projects')",[])?;
+            Ok(())
+        }).unwrap();
+        let remaining=store.recall_workshop("orchid").unwrap();
+        assert_eq!(remaining.len(),1);
+        assert_eq!(remaining[0]["device"],"one");
+        assert_eq!(remaining[0]["state"],"known");
+        store.transaction(|tx|{tx.execute("DELETE FROM workshop_membership",[])?;Ok(())}).unwrap();
+        assert!(store.recall_workshop("orchid").unwrap().is_empty());
     }
 }

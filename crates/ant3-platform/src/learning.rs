@@ -216,26 +216,58 @@ impl Store {
         })
     }
 
-    pub fn recall_workshop(&self,query:&str)->PResult<Vec<Value>>{
-        let db=self.lock()?;
-        if !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')",[],|r|r.get::<_,bool>(0))?{return Ok(vec![]);}
-        let mut q=db.prepare("SELECT topic,body FROM workshop_knowledge WHERE seen>? ORDER BY topic,aspect,peer")?;
-        let mut result=Vec::new();
-        let mut remaining=4096;
-        for item in q.query_map([now()-15000],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?{
-            let (topic,raw)=item?;
-            if topic=="*" || !matches_scope(query,&topic) || raw.len()>remaining {continue;}
-            let mut fact:Value=serde_json::from_str(&raw)?;
-            remaining-=raw.len();
-            for old in &mut result{
-                let old:&mut Value=old;
-                if old["topic"]==fact["topic"] && old["aspect"]==fact["aspect"] && old["text"]!=fact["text"]{
-                    old["state"]=json!("review");fact["state"]=json!("review");
-                }
-            }
-            result.push(fact);
+    pub fn recall_workshop(&self, query: &str) -> PResult<Vec<Value>> {
+        let mut items = Vec::new();
+        self.merge_workshop_recall(query, &mut items)?;
+        Ok(items)
+    }
+
+    /// Authorization may change while a previously received snapshot is live.
+    /// Never treat omission by the prompt budget as evidence of agreement.
+    pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
+        let db = self.lock()?;
+        let enabled = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')
+                AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
+            [], |r| r.get::<_,bool>(0),
+        )?;
+        if !enabled { return Ok(()); }
+        let mut q = db.prepare(
+            "SELECT k.topic,k.body FROM workshop_knowledge k
+             JOIN workshop_membership m ON m.id=1 AND json_extract(m.body,'$.workshop')=k.workshop
+             WHERE k.seen>? AND EXISTS(
+                 SELECT 1 FROM json_each(m.body,'$.peers') p, json_each(p.value,'$.projects') grant_item
+                 WHERE json_extract(p.value,'$.id')=k.peer
+                   AND grant_item.value=k.topic COLLATE NOCASE)
+             ORDER BY length(k.body),k.topic,k.aspect,k.peer"
+        )?;
+        let mut remaining = 4096usize;
+        let identity = |v:&Value| (
+            v["topic"].as_str().unwrap_or_default().to_lowercase(),
+            v["aspect"].as_str().unwrap_or_default().to_lowercase(),
+        );
+        let mut seen = std::collections::HashMap::new();
+        let mut conflicts = std::collections::HashSet::new();
+        for local in items.iter() {
+            seen.insert(identity(local), local["text"].clone());
         }
-        Ok(result)
+        for row in q.query_map([now()-15000], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+            let (topic,raw) = row?;
+            if topic=="*" || !matches_scope(query,&topic) {continue;}
+            let fact:Value = serde_json::from_str(&raw)?;
+            let key = identity(&fact);
+            if let Some(old) = seen.insert(key.clone(),fact["text"].clone()) && old!=fact["text"] {
+                conflicts.insert(key);
+            }
+            if let Some(left) = remaining.checked_sub(raw.len()+1) {
+                remaining=left;
+                items.push(fact);
+            }
+        }
+        for item in items {
+            if conflicts.contains(&identity(item)) { item["state"]=json!("review"); }
+        }
+        Ok(())
     }
 
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
