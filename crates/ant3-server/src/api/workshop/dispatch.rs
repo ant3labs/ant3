@@ -235,40 +235,7 @@ pub(super) fn per_device(text: &str) -> bool {
     {
         return true;
     }
-    // Only explicit per-device imperatives at the beginning of an operator
-    // request. Never infer a broadcast from quoted material or tool output.
-    let text = text.strip_prefix("这是接力任务，").unwrap_or(text);
-    let text = ["请让", "请", "我意思是", "让", "麻烦"]
-        .iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
-        .unwrap_or(text)
-        .trim_start();
-    [
-        "每台机器",
-        "每台设备",
-        "每一台设备",
-        "每台电脑",
-        "所有设备",
-        "所有机器",
-    ]
-    .iter()
-    .filter_map(|prefix| text.strip_prefix(prefix))
-    .any(|rest| {
-        [
-            "分别",
-            "各自",
-            "各执行",
-            "都执行",
-            "都需要告知",
-            "都启动",
-            "上的蚂蚁都",
-            "上都要启动",
-            "上各",
-            "上的蚂蚁分别",
-        ]
-        .iter()
-        .any(|x| rest.starts_with(x))
-    })
+    false
 }
 
 pub(super) async fn automatic(

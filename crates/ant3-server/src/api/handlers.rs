@@ -161,6 +161,12 @@ pub(super) async fn board_list(
             if let Some(current)=shared.get(&task["id"]) { *task=(*current).clone(); }
         }
     }
+    // A collected contribution already appears in the task result. Keep
+    // the underlying receipts available in the message log.
+    if let Some(messages)=conversation["messages"].as_array_mut(){
+        let complete:std::collections::HashSet<_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["participation_state"]=="completed").map(|t|&t["id"]).collect();
+        messages.retain(|m| !complete.contains(&m["participation_root"]));
+    }
     let changed = query.board_version.as_deref() != Some(&version);
     let order = if query.task_delta == Some(true) && changed {
         history.delta(&mut board, &version, query.board_version.as_deref())

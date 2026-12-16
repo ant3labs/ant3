@@ -75,12 +75,14 @@ fn spec(kind: u8) -> ToolSpec {
     }
 }
 pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
-    (0..9)
+    let capacity=store.distribution_capacity(run);
+    (0..if capacity>0{10}else{9})
         .map(|kind| {
             Arc::new(BoardTool {
                 store: store.clone(),
                 run: run.into(),
                 kind,
+                capacity,
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -89,6 +91,7 @@ struct BoardTool {
     store: Store,
     run: String,
     kind: u8,
+    capacity:usize,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,6 +156,14 @@ struct ResultPage {
 #[async_trait::async_trait]
 impl Tool for BoardTool {
     fn spec(&self) -> ToolSpec {
+        if self.kind==9 {
+            return ToolSpec {
+                name:"platform.board.distribute".into(),
+                description:format!("Publish independent contributions on this task for other workshop devices to claim. There are {} peers. Use scope each with one brief when evidence or participation is required from every device. Use divide for distinct independent contributions, one brief per peer. Do your own portion locally. Results join this task automatically. Do not duplicate side effects, pass secrets or poll.",self.capacity),
+                parameters:json!({"type":"object","additionalProperties":false,"properties":{"scope":{"type":"string","enum":["each","divide"]},"tasks":{"type":"array","minItems":1,"maxItems":self.capacity,"items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"instructions":{"type":"string"},"acceptance":{"type":"string"}},"required":["title","instructions","acceptance"]}},"command_key":{"type":"string"}},"required":["scope","tasks","command_key"]}),
+                mutates:true
+            };
+        }
         spec(self.kind)
     }
     fn parallel_safe(&self) -> bool {
@@ -245,6 +256,10 @@ impl Tool for BoardTool {
                 }
                 super::delivery::preflight(&self.store, &self.run, receipt)
             }
+            9 => {
+                let plan=serde_json::from_value(args).map_err(|_|Error::new("invalid_arguments"))?;
+                self.store.distribute_board_task(&self.run,&plan)
+            }
             8 => {
                 let mut args=args;
                 let key=args.as_object_mut().and_then(|o|o.remove("command_key")).ok_or_else(||Error::new("invalid_arguments"))?;
@@ -261,7 +276,7 @@ impl Tool for BoardTool {
         .map_err(|e| Error::new(e.1))?;
         Ok(ToolOutput {
             content,
-            changed: matches!(self.kind, 1 | 2 | 4 | 6 | 8),
+            changed: matches!(self.kind, 1 | 2 | 4 | 6 | 8 | 9),
         })
     }
 }

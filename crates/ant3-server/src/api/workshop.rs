@@ -620,7 +620,7 @@ async fn snapshot(
     Ok(Json(Snapshot {
         activity: participation::activity(&app.store, &group, &member, cursor.activity)?,
         checkpoints: checkpoints::pending(&app.store, &group, &member)?,
-        offers: participation::offers(&app.store, &group)?
+        offers: participation::offers(&app.store, &group, &member.id)?
             .into_iter()
             .filter(|o| o.participants.contains(&member.id))
             .collect(),
@@ -1271,7 +1271,9 @@ mod tests {
         };
         assert_eq!(all.intersect(restricted), restricted);
         assert_eq!(restricted.intersect(all), restricted);
-        assert!(dispatch::per_device("每台机器上的蚂蚁都检查自己的可用容量"));
+        assert!(!dispatch::per_device(
+            "每台机器上的蚂蚁都检查自己的可用容量"
+        ));
         assert!(dispatch::per_device("/all 检查本地环境"));
         assert!(!dispatch::per_device(
             "解释如何让每台设备分别检查自己的可用容量"
@@ -1563,11 +1565,11 @@ mod tests {
                 1
             );
         }
-        let root = participation::offers(&stores[0], &groups[0]).unwrap()[0]
+        let root = participation::offers(&stores[0], &groups[0], &devices[1]).unwrap()[0]
             .root
             .clone();
         assert!(
-            participation::offers(&stores[1], &groups[1])
+            participation::offers(&stores[1], &groups[1], &devices[0])
                 .unwrap()
                 .is_empty()
         );
@@ -1794,6 +1796,38 @@ mod tests {
             );
         }
         assert!(!timeline.to_string().contains("not shared"));
+        let plain: ant3_domain::board::PublishInput = serde_json::from_value(
+            json!({"title":"independent","instructions":"compare two proposals","acceptance":"summary"}),
+        )?;
+        let fresh = stores[1].publish_board_task(&plain, "dynamic-plan")?;
+        let fid = fresh["id"].as_str().unwrap();
+        stores[1].provision_board_task(fid, "timeline", "1", "plan")?;
+        let lead = stores[1].claim()?.unwrap();
+        let lead_id = lead["id"].as_str().unwrap();
+        stores[1].claim_board_task(lead_id, fid)?;
+        assert!(
+            ant3_platform::board::tools(stores[1].clone(), lead_id)
+                .iter()
+                .any(|tool| tool.spec().name == "platform.board.distribute")
+        );
+        let plan = ant3_platform::board::Distribution {
+            command_key: "one".into(),
+            scope: "divide".into(),
+            tasks: vec![plain],
+        };
+        for _ in 0..2 {
+            stores[1].distribute_board_task(lead_id, &plan)?;
+            groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
+        }
+        assert_eq!(
+            stores[0].board_snapshot()?["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["instructions"] == "compare two proposals")
+                .count(),
+            1
+        );
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))

@@ -16,8 +16,11 @@ pub(super) struct Offer {
 // Only recognize the complete legacy envelope. Never prepend it again.
 pub(super) const LEGACY: &str = "工作坊共同任务。你是当前设备自主认领的成员，只执行本机这一份。无需分派其他成员，禁止 SSH 或代替其他设备作答。直接返回本机证据和结果，不能执行时说明原因。\n";
 pub(super) fn legacy_body(text: &str) -> Option<&str> {
-    text.strip_prefix(LEGACY)
-        .filter(|body| !body.trim().is_empty())
+    let value = text.trim_start();
+    let rest = value.strip_prefix("/all ").unwrap_or(value);
+    rest.strip_prefix(LEGACY)
+        .map(|body| body.trim_start_matches(LEGACY))
+        .filter(|s| !s.trim().is_empty())
 }
 pub(super) fn publish(
     app: &App,
@@ -58,14 +61,19 @@ pub(super) fn publish(
     Ok((StatusCode::CREATED, Json(receipt)).into_response())
 }
 
-pub(super) fn offers(store: &Store, g: &Group) -> PResult<Vec<Offer>> {
+pub(super) fn offers(store: &Store, g: &Group, receiver: &str) -> PResult<Vec<Offer>> {
     Ok(store.transaction(|tx|{
         let mut stmt=tx.prepare("SELECT p.root,p.members,p.input,p.expires FROM workshop_participation p JOIN board_tasks t ON p.task=t.id WHERE p.workshop=? AND p.root=p.task AND p.expires>? AND t.state NOT IN ('cancelled','failed','interrupted')")?;
         let rows=stmt.query_map(params![g.workshop,now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?)))?;
         let mut result=vec![];
         for row in rows{
             let (root,members,input,expires)=row?;
-            result.push(Offer{root,author:g.device.clone(),participants:serde_json::from_str(&members)?,task:serde_json::from_str(&input)?,expires});
+            let mut payload:Value=serde_json::from_str(&input)?;
+            if let Some(briefs)=payload.get_mut("assignments"){
+                let Some(brief)=briefs.get_mut(receiver) else{continue;};
+                payload=brief.take();
+            }
+            result.push(Offer{root,author:g.device.clone(),participants:serde_json::from_str(&members)?,task:serde_json::from_value(payload)?,expires});
         }
         Ok(result)
     })?)

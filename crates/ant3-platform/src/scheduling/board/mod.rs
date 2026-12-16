@@ -1,5 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod assists;
+mod distribute;
+pub use distribute::Distribution;
 pub(crate) mod demand;
 mod attachments;
 mod conversation;
