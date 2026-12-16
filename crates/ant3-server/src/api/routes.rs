@@ -12,7 +12,7 @@ pub fn router(app: App) -> Router {
         .route("/api/chat/history", get(super::chat::history))
         .route(
             "/api/v1/presets/{name}/{version}/configuration",
-            axum::routing::put(preset_configuration),
+            axum::routing::put(preset_configuration).patch(patch_preset),
         )
         .route(ant3_link::WORKER_PATH, post(super::worker::service))
         .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))

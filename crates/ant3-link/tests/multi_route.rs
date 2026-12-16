@@ -134,6 +134,10 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
                     Json(serde_json::json!({"enabled":true,"peers":[]}))
                 }))
                 .route(
+                    "/api/v1/presets/worker-ant/1.0.0/configuration",
+                    axum::routing::patch(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
+                )
+                .route(
                     "/api/v1/colony/environment/folders/browse",
                     axum::routing::post(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
                 )
@@ -176,6 +180,11 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let entry = || access.access_entries().unwrap().pop().unwrap();
     assert_eq!(entry().device_type, None);
+    let configuration = format!("{initial}{PREFIX}/api/v1/presets/worker-ant/1.0.0/configuration");
+    let patch = serde_json::json!({"execution":{"tools":["read"]}});
+    let forwarded: serde_json::Value = client.patch(configuration).bearer_auth(&old.token)
+        .json(&patch).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(forwarded, patch);
     let browse = format!("{initial}{PREFIX}/api/v1/colony/environment/folders/browse");
     let folder = serde_json::json!({"path":"/项目 + 1"});
     let result: serde_json::Value = client.post(&browse).bearer_auth(&old.token)

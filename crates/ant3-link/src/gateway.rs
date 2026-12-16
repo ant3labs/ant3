@@ -124,7 +124,7 @@ impl Gateway {
             .route("/ant3-share/routes", get(route_catalog))
             .route("/ant3-share/route-proof", get(route_proof))
             .route("/ant3-share/pair", post(exchange))
-            .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).delete(forward))
+            .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).patch(forward).delete(forward))
             .route("/ant3-share/session", get(session).delete(disconnect))
             .layer(tower_http::compression::CompressionLayer::new().compress_when(compress_board))
             .layer(axum::middleware::from_fn(trace_mobile_read))
@@ -464,7 +464,7 @@ fn settings_route(method: &Method, path: &str) -> bool {
         | (&Method::PUT, ["", "api", "v1", "colony", "environment", "knowledge", id])
         | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "colony", "environment", "memory", "documents", id]) => segment(id),
         (&Method::DELETE, ["", "api", "v1", "presets", name, version])
-        | (&Method::PUT, ["", "api", "v1", "presets", name, version, "configuration"]) => segment(name) && segment(version),
+        | (&Method::PUT | &Method::PATCH, ["", "api", "v1", "presets", name, version, "configuration"]) => segment(name) && segment(version),
         _ => false,
     }
 }
@@ -539,7 +539,7 @@ async fn forward(
             content_type.clone(),
             reqwest::Body::wrap_stream(body.into_data_stream()),
         ))
-    } else if matches!(method, Method::POST | Method::PUT) {
+    } else if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
         match to_bytes(body, crate::limits::SHARED_JSON_BYTES).await {
             Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
             Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),

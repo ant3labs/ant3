@@ -422,7 +422,7 @@ fn records(
     incoming: Records,
 ) -> ant3_platform::domain::PResult<Records> {
     let mut stored = Records::new();
-    let mut stmt = tx.prepare("SELECT key,body FROM workshop_records WHERE workshop=?")?;
+    let mut stmt = tx.prepare("SELECT key,body FROM workshop_records WHERE workshop=? AND key NOT LIKE 'options/%'")?;
     for row in stmt.query_map([&group.workshop], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })? {
@@ -437,18 +437,10 @@ fn records(
         UNION ALL SELECT 'pref/'||id,json_object('name',name,'text',text,'scope',scope,'observed',observed_at,'expires',expires_at,'corrected',corrected) FROM learned_memory WHERE kind='user' AND text IS NOT NULL
         UNION ALL SELECT 'project/'||lower(scope)||'/'||id,json_object('name',name,'kind',kind,'scope',scope,'text',text,'observed',observed_at,'expires',expires_at,'corrected',corrected)
             FROM learned_memory WHERE kind IN ('procedure','failure') AND text IS NOT NULL AND scope!='*' AND instr(scope,'/')=0 AND instr(text,'/')=0
-        UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions')) FROM settings WHERE key LIKE 'preset-configuration:%'
-        UNION ALL SELECT 'options/'||substr(key,22),json_object('skills',json_extract(value,'$.skills'),'tools',json_extract(value,'$.tools'),'tool_groups',json_extract(value,'$.tool_groups')) FROM settings WHERE key LIKE 'preset-configuration:%'")?;
+        UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions')) FROM settings WHERE key LIKE 'preset-configuration:%'")?;
     for row in current.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (key, body) = row?;
-        let mut value = serde_json::from_str::<Value>(&body)?;
-        if key.starts_with("options/")
-            && value
-                .as_object()
-                .is_some_and(|o| o.values().all(Value::is_null))
-        {
-            value = Value::Null
-        }
+        let value = serde_json::from_str::<Value>(&body)?;
         local.insert(key, value);
     }
     for key in stored.keys() {
@@ -570,22 +562,6 @@ fn records(
                 if n == 0 {
                     continue;
                 }
-            }
-        } else if let Some(preset) = key.strip_prefix("options/") {
-            let Some((name, version)) = preset.split_once('@') else {
-                continue;
-            };
-            let Ok(cfg) =
-                serde_json::from_value::<ant3_platform::presets::Configuration>(if v.is_null() {
-                    json!({})
-                } else {
-                    v.clone()
-                })
-            else {
-                continue;
-            };
-            if !ant3_platform::presets::apply_workshop_options(tx, name, version, cfg)? {
-                continue;
             }
         } else if let Some(preset) = key.strip_prefix("preset-configuration:") {
             if !v.is_null() && v.as_str().is_none_or(|s| s.len() > 8192) {
@@ -1324,7 +1300,7 @@ mod tests {
         for (node, model) in [(&a, "private-a"), (&b, "private-b")] {
             node.0.transaction(|tx|{
                 tx.execute("INSERT INTO presets(name,version,body,created_at) VALUES('test','1','{}',0)",[])?;
-                tx.execute("INSERT INTO settings VALUES('preset-configuration:test@1',?,0)",[json!({"model":model,"instructions":(model=="private-a").then_some("test instruction")}).to_string()])?;
+                tx.execute("INSERT INTO settings VALUES('preset-configuration:test@1',?,0)",[json!({"model":model,"skills":[model],"tools":["read"],"instructions":(model=="private-a").then_some("test instruction")}).to_string()])?;
                 Ok(())
             }).unwrap();
         }
@@ -1334,7 +1310,12 @@ mod tests {
                 .unwrap()
                 .contains("private-a")
         );
-        exchange(&b, revised);
+        assert!(!revised.keys().any(|k| k.starts_with("options/")));
+        let mut legacy = revised;
+        legacy.insert("options/test@1".into(), Record {
+            author: "old".into(), generation: 99, value: json!({"tools":["bash"]}),
+        });
+        assert!(!exchange(&b, legacy).contains_key("options/test@1"));
         let value: String =
             b.0.transaction(|tx| {
                 Ok(tx.query_row(
@@ -1344,7 +1325,11 @@ mod tests {
                 )?)
             })
             .unwrap();
-        assert!(value.contains("private-b") && value.contains("test instruction"));
+        let value: Value = serde_json::from_str(&value).unwrap();
+        assert_eq!(value["model"], "private-b");
+        assert_eq!(value["skills"], json!(["private-b"]));
+        assert_eq!(value["tools"], json!(["read"]));
+        assert_eq!(value["instructions"], "test instruction");
     }
     #[test]
     fn preference_recall_and_scoped_lessons_survive_replication() {

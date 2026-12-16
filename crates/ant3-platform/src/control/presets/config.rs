@@ -3,7 +3,74 @@ use std::sync::Arc;
 
 pub use ant3_domain::presets::{AgentChoice, Configuration, ModelChoice};
 
+/// Settings clients may save the shared instructions, local runtime, or both.
+/// Absent sections are preserved, including changes arriving from a peer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetPatch {
+    pub instructions: Option<String>,
+    pub execution: Option<Configuration>,
+    pub permissions: Option<Value>,
+}
+
 impl Store {
+    pub fn patch_preset(&self, name: &str, version: &str, patch: PresetPatch) -> PResult<Configuration> {
+        use crate::settings::Settings;
+        self.transaction(|tx| {
+            let template: String = tx.query_row(
+                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+                params![name, version], |row| row.get(0)
+            ).optional()?.ok_or_else(|| fault(404, "preset_not_found"))?;
+            let mut current: Configuration = saved_configuration(tx, name, version)?
+                .map(serde_json::from_value).transpose()?.unwrap_or_default();
+            let execution_changed = patch.execution.is_some();
+            if let Some(instructions) = patch.instructions {
+                if instructions.trim().is_empty() || instructions.len() > 8192 {
+                    return Err(fault(400, "invalid_preset_instructions"));
+                }
+                let definition: Value = serde_json::from_str(&template)?;
+                current.instructions = (definition["instructions"] != instructions).then_some(instructions);
+            }
+            if let Some(mut execution) = patch.execution {
+                // Local plugin bindings and MCP credentials are never copied from another device.
+                if let Some(agent) = &mut execution.agent {
+                    agent.mcp_servers = current.agent.filter(|old| old.executor == agent.executor)
+                        .map(|old| old.mcp_servers).unwrap_or_default();
+                }
+                execution.instructions = current.instructions;
+                execution.plugins = current.plugins;
+                current = execution;
+            }
+            if let Some(rights) = patch.permissions {
+                let kind = AntKind::from_preset(name, version).ok_or_else(|| fault(400, "invalid_preset"))?;
+                if !rights.is_object() { return Err(fault(400, "invalid_settings")); }
+                let mut changes = json!({"ant_permissions": {}});
+                let key = match kind {
+                    AntKind::Queen => "queen",
+                    AntKind::Worker => "worker",
+                    AntKind::Soldier => "soldier",
+                };
+                changes["ant_permissions"][key] = rights;
+                let next = Settings::merged(&Settings::load(tx)?, &changes)?;
+                Settings::save(tx, &next)?;
+            }
+            if execution_changed {
+                return save_configuration(self, tx, name, version, &template, current);
+            }
+            // A missing local model must not block an edit to shared instructions.
+            let body = serde_json::to_string(&current)?;
+            if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
+                return Err(fault(400, "preset_configuration_too_large"));
+            }
+            tx.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![key(name, version), body, now()],
+            )?;
+            Ok(current)
+        })
+    }
+
     pub fn configured_preset_provider(
         &self,
         configuration: &Configuration,
@@ -223,25 +290,4 @@ pub(crate) fn instantiate_configured(
         definition["configuration"] = value;
     }
     instantiate(definition, parameters)
-}
-
-// Model services, executors, plugins and device permissions are never imported.
-// Defer settings for an unknown preset or a skill not installed on this device.
-pub fn apply_workshop_options(tx:&Transaction<'_>,name:&str,version:&str,options:Configuration)->PResult<bool>{
-    let Some(template)=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-        params![name,version],|r|r.get::<_,String>(0)).optional()? else{return Ok(false)};
-    let mut current:Configuration=saved_configuration(tx,name,version)?.map(serde_json::from_value).transpose()?.unwrap_or_default();
-    current.skills=options.skills;
-    current.tools=options.tools;
-    current.tool_groups=options.tool_groups;
-    let groups=Configuration::TOOL_GROUPS;
-    if current.tool_groups.as_ref().is_some_and(|v|v.iter().any(|s|!groups.iter().any(|(n,_)|*n==s))) ||
-        current.tools.as_ref().is_some_and(|v|v.iter().any(|s|!Configuration::WORKSPACE_TOOLS.contains(&s.as_str()))) {return Ok(false)}
-    let builtin=Configuration::skill_options(AntKind::from_preset(name,version));
-    let local=crate::board::management::names(tx)?;
-    if current.skills.as_ref().is_some_and(|v|v.iter().any(|s|!builtin.contains(&s.as_str())&&!local.contains(s))) {return Ok(false)}
-    let body=serde_json::to_string(&current)?;
-    if body.len()>crate::limits::PRESET_WORKER_CONFIG_BYTES || apply(tx,serde_json::from_str(&template)?,&current).is_err(){return Ok(false)}
-    tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![key(name,version),body,now()])?;
-    Ok(true)
 }

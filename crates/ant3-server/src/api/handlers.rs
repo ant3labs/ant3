@@ -524,6 +524,14 @@ pub(super) async fn cancel(
     }
     Ok(Json(result))
 }
+pub(super) async fn patch_preset(
+    State(app): State<App>,
+    Path((name, version)): Path<(String, String)>,
+    Json(input): Json<ant3_platform::presets::PresetPatch>,
+) -> PResult<Json<ant3_platform::presets::Configuration>> {
+    Ok(Json(app.store.patch_preset(&name, &version, input)?))
+}
+
 pub(super) async fn preset_configuration(
     State(app): State<App>,
     Path((name, version)): Path<(String, String)>,

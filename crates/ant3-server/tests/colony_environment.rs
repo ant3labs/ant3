@@ -440,3 +440,47 @@ async fn indexes_pages_replaces_recovers_and_removes_folder_memory() {
     stop.send(()).unwrap();
     daemon.wait().await.unwrap();
 }
+
+#[tokio::test]
+async fn preset_sections_are_independent_and_invalid_execution_rolls_back_permissions() {
+    let temp = TempDir(std::env::temp_dir().join(format!("ant3-preset-{}", uuid::Uuid::new_v4())));
+    let (daemon, stop) = start(&temp.0).await;
+    let token = fs::read_to_string(temp.0.join("token")).unwrap();
+    let client = Client::new();
+    let base = format!("http://127.0.0.1:{}/api/v1", daemon.port);
+    let patch = |body: Value| {
+        client
+            .patch(format!("{base}/presets/worker-ant/1.0.0/configuration"))
+            .bearer_auth(token.trim())
+            .json(&body)
+    };
+    let settings = || {
+        client
+            .get(format!("{base}/settings"))
+            .bearer_auth(token.trim())
+    };
+    data(patch(json!({"instructions":"shared role"}))).await;
+    let result = data(patch(
+        json!({"execution":{"tools":["read"]},"permissions":{"mode":"ask"}}),
+    ))
+    .await;
+    assert_eq!(result["instructions"], "shared role");
+    let result = data(patch(json!({"instructions":"new shared role"}))).await;
+    assert_eq!(result["tools"], json!(["read"]));
+    assert_eq!(
+        data(settings()).await["ant_permissions"]["worker"]["mode"],
+        "ask"
+    );
+    let invalid =
+        patch(json!({"execution":{"skills":["no-such-skill"]},"permissions":{"mode":"auto"}}));
+    assert_eq!(
+        invalid.send().await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        data(settings()).await["ant_permissions"]["worker"]["mode"],
+        "ask"
+    );
+    stop.send(()).unwrap();
+    daemon.wait().await.unwrap();
+}
