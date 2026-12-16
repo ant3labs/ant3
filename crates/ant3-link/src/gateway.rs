@@ -420,6 +420,7 @@ fn shared_route(path: &str) -> bool {
     matches!(
         path,
         "/api/v1/board"
+            | "/api/v1/swarm/pool"
             | "/api/v1/chat/messages"
             | "/api/chat/history"
             | "/api/chat/stream"

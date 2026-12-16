@@ -130,6 +130,9 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
                 .route("/api/v1/board", get(|uri: axum::http::Uri| async move {
                     Json("same workshop".repeat(if uri.query() == Some("large") { 8000 } else { 1 }))
                 }))
+                .route("/api/v1/swarm/pool", get(|| async {
+                    Json(serde_json::json!({"enabled":true,"peers":[]}))
+                }))
                 .route(
                     "/api/v1/colony/environment/folders/browse",
                     axum::routing::post(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
@@ -283,6 +286,13 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<String>().await.unwrap(), "same workshop");
+
+    let pool = format!("{endpoint}{PREFIX}/api/v1/swarm/pool");
+    let response = client.get(&pool).bearer_auth(&pair.token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<serde_json::Value>().await.unwrap()["peers"], serde_json::json!([]));
+    assert_eq!(client.get(&pool).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(client.post(&pool).bearer_auth(&pair.token).send().await.unwrap().status(), StatusCode::FORBIDDEN);
 
     for (query, encoding, compressed) in [
         ("?large", "gzip", true),

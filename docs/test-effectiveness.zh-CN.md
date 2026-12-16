@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-16 漏检后补测。配对会话和工作坊看板返回 200，蚁群名单读取返回 403。[配对网关回归](../crates/ant3-link/tests/multi_route.rs)复现了该 403，放行只读名单后通过，同时确认未认证读取返回 401、配对会话写入仍返回 403。`cargo test --locked -p ant3-link --test multi_route` 共 5 项通过。
+
 2026-12-16 重启后本机有 Oracle 的 48 条缓存记录，但同步未发送摘要，完整请求超时。带摘要的请求 6.12 秒收到响应。[镜像重启测试](../crates/ant3-server/src/api/workshop.rs)验证恢复摘要、保持离线及清除过期条目。
 
 2026-12-16 远端任务运行约 180 秒后被本机接管。[执行进度测试](../crates/ant3-server/src/remote_worker.rs)覆盖持续输出跨越旧时限、工具进度与空心跳停滞。[项目召回回归](../crates/ant3-server/src/api/workshop/knowledge.rs)首次发现预算外的矛盾版本未触发复核，加入大小写归一、裁剪前判断和授权撤销测试。
