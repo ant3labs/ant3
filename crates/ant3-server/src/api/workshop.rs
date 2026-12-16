@@ -51,6 +51,32 @@ struct Mirror {
     hashes: HashMap<String, String>,
     capabilities: Value,
 }
+impl Mirror {
+    fn replace(&mut self, version: i64, board: Value) {
+        self.hashes = board["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|task| Some((task["id"].as_str()?.to_owned(), digest(task))))
+            .collect();
+        self.board = board;
+        self.version = version;
+    }
+}
+
+#[test]
+fn restarted_mirror_advertises_cached_tasks_without_claiming_liveness() {
+    let task = json!({"id":"t","result":{"output":"verified"}});
+    let saved = json!({"tasks":[task],"completed_work":[]}).to_string();
+    let mut mirror = Mirror::default();
+    mirror.replace(9,serde_json::from_str(&saved).unwrap());
+    assert_eq!(mirror.hashes["t"],digest(&task));
+    assert_eq!(mirror.last_seen,0);
+    assert_eq!(mirror.version,9);
+    mirror.replace(10,json!({"tasks":[]}));
+    assert!(mirror.hashes.is_empty());
+}
+
 #[derive(Clone)]
 pub(crate) struct Group {
     workshop: String,
@@ -191,16 +217,10 @@ pub(crate) fn start(
                 )
                 .optional()?)
         })?;
-        let mirror = match saved {
-            Some((version, s)) => Mirror {
-                version,
-                board: serde_json::from_str(&s)?,
-                last_seen: 0,
-                hashes: HashMap::new(),
-                capabilities: Value::Null,
-            },
-            None => Mirror::default(),
-        };
+        let mut mirror = Mirror::default();
+        if let Some((version, body)) = saved {
+            mirror.replace(version, serde_json::from_str(&body)?);
+        }
         group.peers.push(Peer {
             member: Arc::new(member),
             client: client.clone(),
@@ -724,9 +744,11 @@ impl Peer {
             chat,
             tasks,
         };
+        // A cold or disconnected mirror may need several deltas before it catches up.
+        let timeout = if self.online() { 7 } else { 25 };
         let direct = async {
             self.request(reqwest::Method::POST, "/sync")
-                .timeout(Duration::from_secs(7))
+                .timeout(Duration::from_secs(timeout))
                 .json(&cursor)
                 .send()
                 .await?
@@ -822,14 +844,7 @@ impl Peer {
         }
         let mut mirror = self.mirror.write().unwrap();
         if let Some(board) = snapshot.board {
-            mirror.hashes = board["tasks"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| Some((t["id"].as_str()?.to_owned(), digest(t))))
-                .collect();
-            mirror.board = board;
-            mirror.version = snapshot.version
+            mirror.replace(snapshot.version, board);
         }
         mirror.capabilities = snapshot.capabilities;
         mirror.last_seen = now();
