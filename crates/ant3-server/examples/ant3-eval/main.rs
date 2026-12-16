@@ -48,7 +48,12 @@ impl Case {
             let entry = entry?;
             let file = entry.file_name();
             let name = file.to_string_lossy();
-            if !entry.file_type()?.is_file()
+            // The worker reserves this directory for task scratch space.
+            let kind = entry.file_type()?;
+            if name == ".tmp" && kind.is_dir() {
+                continue;
+            }
+            if !kind.is_file()
                 || (name != self.output && !self.inputs.contains_key(name.as_ref()))
             {
                 errors.push("unexpected_entry".into());

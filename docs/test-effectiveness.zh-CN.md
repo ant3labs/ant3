@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-17 [Linux 检查](https://github.com/ant3labs/ant3/actions/runs/49931232108)和本机均复现关闭协作后的离线回放失败。预期脚本完成 6 个任务，旧评测仍在实例子目录准备输入和验收输出，且覆盖已有文件时缺少原文摘要。[回放脚本](../crates/ant3-server/examples/ant3-eval/run.rs)改用工作区根目录并提供原文摘要，[验收](../crates/ant3-server/examples/ant3-eval/main.rs)排除内核保留的临时目录。本机重跑 4 项测试和 6 个离线用例全部通过。
+
 2026-12-17 桌面端 `paired_settings_save_to_the_selected_runtime_and_require_a_valid_session` 通过配对访问个人记忆时收到 403，本机接口测试未覆盖这个入口。[配对网关](../crates/ant3-link/src/gateway.rs)补齐两类记忆所需的路径和方法后，已配对读写与撤销后拒绝访问均通过。
 
 2026-12-17 [共享目录回归](../crates/ant3-worker/src/workspaces/changes.rs)首次在旧副本模式下等待 3 秒仍看不到后台命令已写入的标记。切到真实目录后，两个 Shell 任务在退出前互读成功，临时目录分别指向各自任务，路径追踪只记录声明且变化的文件。[ACP 流式测试](../crates/ant3-server/tests/chat.rs)在会话结束前读取 ACP 输出并向同一目录写回文件。

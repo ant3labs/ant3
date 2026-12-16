@@ -27,7 +27,11 @@ async fn fixture(case: &Case, models: &mut Models) -> Result<tokio::task::JoinHa
         .exact
         .clone()
         .unwrap_or_else(|| json!(case.json).to_string());
-    steps.push(("write", json!({"path":case.output,"content":content})));
+    let mut write = json!({"path":case.output,"content":content});
+    if let Some(original) = case.inputs.get(&case.output) {
+        write["expected_digest"] = json!(digest(original));
+    }
+    steps.push(("write", write));
     steps.push(("read", json!({"path":case.output})));
     let reply = move |Json(body): Json<Value>| async move {
         let n = body["messages"]
@@ -89,9 +93,8 @@ pub(super) async fn exercise(case: &Case, mut models: Models) -> Result<Trial> {
         &case.id,
     )?;
     let id = task["id"].as_str().unwrap();
-    let provision = store.provision_board_task(id, name, version, "evaluation")?;
-    let dir = scratch.0.join(provision["instance_id"].as_str().unwrap());
-    fs::create_dir_all(&dir)?;
+    store.provision_board_task(id, name, version, "evaluation")?;
+    let dir = store.workspace_root()?;
     for (file, body) in &case.inputs {
         fs::write(dir.join(file), body)?;
     }
