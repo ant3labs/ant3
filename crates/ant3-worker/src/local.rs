@@ -168,10 +168,12 @@ impl Tool for LocalTool {
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
         let cwd = directory.as_ref().or(self.shell_cwd.as_ref()).unwrap_or(&self.workspace);
         let changes=self.cache.start(&self.store,&context.event_id,&self.workspace).await?;
+        let view=changes.as_ref().map_or(self.workspace.as_path(),|change| change.view());
+        let execution_cwd=cwd.strip_prefix(&self.workspace).map_or_else(|_|cwd.clone(),|path|view.join(path));
         if let Some(change)=&changes { change.set_temp(&mut command); }
         let (mut child, _group) = crate::process::spawn(command
-            .current_dir(cwd)
-            .env("ANT3_WORKSPACE", &self.workspace)
+            .current_dir(execution_cwd)
+            .env("ANT3_WORKSPACE", view)
             .env("PATH", execution_path())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

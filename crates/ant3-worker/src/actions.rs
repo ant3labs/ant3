@@ -285,10 +285,12 @@ impl Process {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let directory = directory.unwrap_or_else(|| root.clone());
         let mut command=crate::process::shell(command);
+        let view=changes.as_ref().map_or(root.as_path(),|change|change.view());
+        let cwd=directory.strip_prefix(root).map_or_else(|_|directory.clone(),|path|view.join(path));
         if let Some(change)=&changes {change.set_temp(&mut command);}
         let (mut child, group) = crate::process::spawn(command
-            .current_dir(&directory)
-            .env("ANT3_WORKSPACE", root)
+            .current_dir(cwd)
+            .env("ANT3_WORKSPACE", view)
             .env(
                 "PATH",
                 std::env::join_paths(crate::local::executable_directories())
@@ -358,10 +360,10 @@ impl Process {
         })
     }
 
-    fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
+    async fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
         let exit = self.child.try_wait().map_err(|_| Error::new("command_wait_failed"))?;
-        if exit.is_some() && let Some(mut change)=self.changes.take() {
-            change.commit().map_err(|e|Error::new(e.1))?;
+        if exit.is_some() && let Some(change)=self.changes.take() {
+            change.finish().await?;
         }
         let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
             "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
@@ -961,12 +963,13 @@ impl Tool for Action {
                         return Err(invalid());
                     }
                     let content = if args["action"] == "list" {
-                        let entries = sessions.iter_mut().map(|(id, p)| p.status(id, false)).collect::<Result<Vec<_>>>()?;
+                        let mut entries = Vec::new();
+                        for (id,p) in sessions.iter_mut() {entries.push(p.status(id,false).await?);}
                         json!({"sessions":entries})
                     } else {
                         let id = string("session_id")?;
                         sessions.get_mut(id).ok_or_else(|| Error::new("command_session_closed"))?
-                            .status(id, args["action"] == "logs")?
+                            .status(id, args["action"] == "logs").await?
                     };
                     return Ok(ToolOutput { content, changed:false });
                 }
@@ -1439,10 +1442,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !b.messages.is_closed() { tokio::time::sleep(Duration::from_millis(10)).await; }
         }).await.unwrap();
-        let log = b.status("b", true).unwrap();
+        let log = b.status("b", true).await.unwrap();
         assert!(log["stdout"].as_str().unwrap().ends_with("DONE"));
         assert!(log["truncated_bytes"].as_u64().unwrap()>0);
-        assert!(b.status("b",false).unwrap()["pending_output"]==true);
+        assert!(b.status("b",false).await.unwrap()["pending_output"]==true);
     }
 
     #[tokio::test]

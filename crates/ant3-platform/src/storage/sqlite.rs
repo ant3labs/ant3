@@ -17,7 +17,6 @@ use std::{
 pub struct Store {
     database: ant3_storage::Database,
     execution_lease: Option<Arc<RunLease>>,
-    pub(crate) workspace_writes: Arc<Mutex<()>>,
     pub(crate) web_pages: Arc<Mutex<crate::board::PageCache>>,
     pub(crate) startup_models: Arc<std::collections::BTreeMap<String, Arc<ant3_models::Provider>>>,
     pub(super) model_services: Arc<Mutex<(u64, ant3_models::Models)>>,
@@ -47,7 +46,6 @@ impl Store {
         Ok(Self {
             database,
             execution_lease: None,
-            workspace_writes: Arc::default(),
             web_pages: Arc::default(),
             startup_models: Arc::default(),
             model_services: Arc::new(Mutex::new((0, models))),

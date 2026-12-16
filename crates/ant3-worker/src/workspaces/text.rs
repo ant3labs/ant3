@@ -531,9 +531,8 @@ pub(crate) fn run(
         .map_err(io)?;
     let mut commit = || -> Result<()> {
         file.write_all(text.as_bytes()).map_err(io)?;
-        // Serialize the final compare and rename across this worker's text tools.
-        static COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = COMMIT.lock().unwrap_or_else(|e| e.into_inner());
+        use ant3_platform::workspaces::{WriteGuard, WriteKey};
+        let _guard = WriteGuard::wait(WriteKey::TextCommit(path.clone()));
         if let Some(original) = &before
             && read().as_ref().ok() != Some(original)
         {

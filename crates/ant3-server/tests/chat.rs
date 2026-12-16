@@ -536,7 +536,7 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     let task_id = id(&task);
     let root = std::env::temp_dir().join(format!("ant3-acp-stream-{}", uuid::Uuid::new_v4()));
     store.set_workspace_root(&root).unwrap();
-    let workspace = &root;
+    let workspace = root.join(format!(".tmp/task-{task_id}"));
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ant3-worker/tests/fixtures/acp.py");
     let executors = AcpExecutors::parse(&serde_json::to_vec(&json!([{
         "id": "fixture", "command": "python3", "args": [fixture_path, "stream"]
@@ -595,6 +595,8 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
         assert!(progress.contains("\"presentation\""));
         assert!(!progress.contains("execution.acp_result"));
     }
+    assert!(!root.join("acp-result.txt").exists());
+    std::fs::write(root.join("concurrent.txt"),"untouched").unwrap();
     std::fs::write(workspace.join("finish-fixture"), "").unwrap();
     for stream in [&mut desktop, &mut phone] {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -614,6 +616,10 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     server.abort();
     shutdown.cancel();
     execution.await.unwrap();
+    assert_eq!(std::fs::read(root.join("acp-result.txt")).unwrap(),b"ready");
+    let changes=store.workspace_changes(Some(task_id),None,None).unwrap();
+    assert_eq!(changes["changes"].as_array().unwrap().len(),1);
+    assert_eq!(changes["changes"][0]["path"],"acp-result.txt");
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,6 +1,45 @@
 //! Workspace authorization, write receipts and immutable artifact records.
 mod history;
 mod specs;
+
+// Hold the registry mutex only while inserting/removing a key. No database
+// transaction or filesystem operation runs under this mutex.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum WriteKey {
+    Receipt(String, String),
+    File(std::path::PathBuf),
+    TextCommit(std::path::PathBuf),
+}
+pub struct WriteGuard(WriteKey);
+static ACTIVE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<WriteKey>>> =
+    std::sync::LazyLock::new(Default::default);
+static RELEASED: std::sync::Condvar = std::sync::Condvar::new();
+
+impl WriteGuard {
+    pub fn wait(key: WriteKey) -> Self {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e|e.into_inner());
+        while active.contains(&key) {
+            active = RELEASED.wait(active).unwrap_or_else(|e|e.into_inner());
+        }
+        active.insert(key.clone());
+        Self(key)
+    }
+
+    pub fn try_file(path: std::path::PathBuf) -> PResult<Self> {
+        let key = WriteKey::File(path);
+        if ACTIVE.lock().unwrap_or_else(|e|e.into_inner()).insert(key.clone()) {
+            Ok(Self(key))
+        } else {
+            Err(fault(409,"edit_conflict"))
+        }
+    }
+}
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        ACTIVE.lock().unwrap_or_else(|e|e.into_inner()).remove(&self.0);
+        RELEASED.notify_all();
+    }
+}
 use crate::{
     domain::*,
     store::{Store, event},
@@ -161,10 +200,8 @@ impl Store {
         &self, run: &str, path: &str, key: &str, fingerprint: &str, bytes: &[u8],
         write_file: impl FnOnce(&str) -> PResult<()>,
     ) -> PResult<Value> {
-        // Keep concurrent local writes and their retries ordered while allowing other
-        // database operations to proceed during the filesystem callback.
-        let _write = self.workspace_writes.lock()
-            .map_err(|_| fault(500, "workspace_write_lock_poisoned"))?;
+        // Only replays of this command must wait for its filesystem callback.
+        let _write = WriteGuard::wait(WriteKey::Receipt(run.into(),key.into()));
         let (instance, saved) = self.transaction(|tx| {
             Ok((scope(tx, run)?, prior(tx, run, key, fingerprint)?))
         })?;

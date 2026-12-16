@@ -96,11 +96,13 @@ for line in sys.stdin:
             response(message["id"], stopReason="end_turn")
             continue
         if "stream-live" in prompt:
+            with open("acp-result.txt", "w") as result:
+                result.write("ready")
             update("agent_thought_chunk", content={"type": "text", "text": "先检查再回答"})
             update("agent_message_chunk", content={"type": "text", "text": "正在"})
             update("tool_call", toolCallId="check", title="检查进度", status="in_progress")
             deadline = time.monotonic() + 10
-            while not os.path.exists("finish-fixture"):
+            while not os.path.exists(os.path.join(os.environ["TMPDIR"], "finish-fixture")):
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
             update("tool_call_update", toolCallId="check", status="completed")

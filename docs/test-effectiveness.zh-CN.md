@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-17 [任务并行回归](../crates/ant3-worker/src/workspaces/changes.rs)首次在命令运行时写另一个文件收到 `workspace_busy`。改为按文件合并后，两个任务的前台和后台 Shell 能同时启动，独立文件分别记账，同名写入保留两份，过期删除保留新版。[ACP 流式回归](../crates/ant3-server/tests/chat.rs)还验证了执行期间外部新增的文件不会记到 ACP 任务。
+
 2026-12-16 漏检后补测。配对会话和工作坊看板返回 200，蚁群名单读取返回 403。[配对网关回归](../crates/ant3-link/tests/multi_route.rs)复现了该 403，放行只读名单后通过，同时确认未认证读取返回 401、配对会话写入仍返回 403。`cargo test --locked -p ant3-link --test multi_route` 共 5 项通过。
 
 2026-12-16 重启后本机有 Oracle 的 48 条缓存记录，但同步未发送摘要，完整请求超时。带摘要的请求 6.12 秒收到响应。[镜像重启测试](../crates/ant3-server/src/api/workshop.rs)验证恢复摘要、保持离线及清除过期条目。

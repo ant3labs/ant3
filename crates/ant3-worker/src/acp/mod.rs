@@ -190,7 +190,6 @@ impl AcpExecutors {
                 .as_ref()
                 .is_none_or(|c| self.0.contains_key(&c.executor)))
         .then(|| AcpTool {
-            cache: Default::default(),
             executors: self.clone(),
             store,
             workspace,
@@ -245,13 +244,18 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-struct AcpTool {
+struct ActiveSession {
+    executor: String,
+    session: Session,
     cache: crate::workspaces::changes::CommandCache,
+}
+
+struct AcpTool {
     mode: Option<ApprovalMode>,
     executors: AcpExecutors,
     store: Store,
     workspace: PathBuf,
-    sessions: Mutex<HashMap<String, (String, Session)>>,
+    sessions: Mutex<HashMap<String, ActiveSession>>,
     choice: Option<AgentChoice>,
 }
 
@@ -298,20 +302,22 @@ impl Tool for AcpTool {
         }
         let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
             .map_err(Error::new)?;
-        let changes=self.cache.start(&self.store,&context.event_id,&self.workspace).await?;
-        let (handle, mut session) = if let Some(handle) = input.session_id {
-            if !sessions
-                .get(&handle)
-                .is_some_and(|(id, _)| id == &input.executor)
-            {
-                return Err(Error::new("acp_session_not_found"));
-            }
-            let (_, session) = sessions.remove(&handle).unwrap();
-            (handle, session)
+        // The ACP process retains its cwd between prompts. Keep the working
+        // copy tied to that session even if another executor runs in between.
+        let cache = if let Some(handle) = &input.session_id {
+            sessions.get(handle).filter(|s|s.executor == input.executor)
+                .ok_or_else(||Error::new("acp_session_not_found"))?.cache.clone()
         } else {
             if sessions.len() == MAX_SESSIONS {
                 return Err(Error::new("acp_session_limit"));
             }
+            Default::default()
+        };
+        let changes = cache.start(&self.store,&context.event_id,&self.workspace).await?;
+        let (handle, mut session) = if let Some(handle) = input.session_id {
+            let active = sessions.remove(&handle).unwrap();
+            (handle, active.session)
+        } else {
             std::fs::create_dir_all(&self.workspace)
                 .map_err(|_| Error::new("workspace_io_error"))?;
             let workspace = self
@@ -352,7 +358,7 @@ impl Tool for AcpTool {
                 .map(String::as_str);
             let setup = Session::open(
                 executor,
-                &workspace,
+                changes.as_ref().map_or(workspace.as_path(),|change|change.view()),
                 self.choice.as_ref(),
                 default_model,
                 changes.as_ref(),
@@ -379,11 +385,14 @@ impl Tool for AcpTool {
         let turn = session
             .turn(&input.prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
             .await;
-        if let Some(change)=changes { change.finish().await?; }
+        if let Some(change) = changes && let Err(e) = change.finish().await {
+            let _ = timeline.failure(&e.code);
+            return Err(e);
+        }
         timeline.finish(&turn).map_err(Error::new)?;
         match turn {
             Ok(reply) => {
-                sessions.insert(handle.clone(), (input.executor.clone(), session));
+                sessions.insert(handle.clone(), ActiveSession { executor: input.executor.clone(), session, cache });
                 Ok(ToolOutput {
                     content: json!({
                         "executor":input.executor,"session_id":handle,
