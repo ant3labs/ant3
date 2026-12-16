@@ -9,6 +9,8 @@ pub enum SwarmAction {
     Open {
         #[serde(default,skip_serializing_if="Option::is_none")]
         portable:Option<bool>,
+        #[serde(default,skip_serializing_if="Vec::is_empty")]
+        required_tools:Vec<String>,
         gap_key: String,
         title: String,
         instructions: String,
@@ -336,6 +338,7 @@ impl Store {
             SwarmAction::Release { gap_key } => assists::take(tx, root, start, run, gap_key, true)?,
             SwarmAction::Open {
                 portable,
+                required_tools,
                 gap_key,
                 title,
                 instructions,
@@ -354,6 +357,12 @@ impl Store {
                     energy_budget: None,
                 },
             )?;
+                let id=contribution["task_id"].as_str().or_else(||contribution["existing"]["task_id"].as_str()).ok_or_else(||fault(409,"missing_contribution"))?;
+                if contribution["created"]==true {
+                    require_tools(tx,id,required_tools,*portable==Some(true))?;
+                } else if task_tools(tx,id)? != *required_tools {
+                    return Err(fault(409,"board_requirements_conflict"));
+                }
                 if *portable==Some(true) && contribution["created"]==true{
                     tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)",[contribution["task_id"].as_str()])?;
                 }

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to answer this self-contained text-only leaf. Leave false for files, attachments, commands, tools, external agents, or follow-up questions."}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":super::REQUIRED_TOOLS},"uniqueItems":true,"description":"List only indispensable tools. These narrow eligibility, never grant permission. Omit for portable work."},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to answer this self-contained text-only leaf. Leave false for files, attachments, commands, tools, external agents, or follow-up questions."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "platform.board.read",
@@ -19,7 +19,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         2 => (
             "platform.board.split",
-            "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Mark self-contained text-only work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
+            "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Declare essential tools in required_tools. Mark self-contained text-only work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
             json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
         ),
         4 => (
@@ -57,7 +57,7 @@ fn spec(kind: u8) -> ToolSpec {
                     "evidence":{"type":"string","maxLength":1024}}}},
                 "gap_key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
-                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"reason":{"type":"string"},
+                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string"},
                 "command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}
             },"required":["action","command_key"]}),
         ),
@@ -106,6 +106,8 @@ struct SplitTask {
     #[serde(default)]
     portable: bool,
     evidence_source: Option<String>,
+    #[serde(default)]
+    required_tools: Vec<String>,
     #[serde(flatten)]
     publication: super::PublishInput,
 }
@@ -197,11 +199,14 @@ impl Tool for BoardTool {
                     .collect::<Vec<_>>();
                 let sources = input.tasks.iter().enumerate()
                     .filter_map(|(i,t)| Some((i,t.evidence_source.clone()?))).collect::<Vec<_>>();
+                let requirements = input.tasks.iter().enumerate()
+                    .filter(|(_,t)| !t.required_tools.is_empty())
+                    .map(|(i,t)| (i,t.required_tools.clone())).collect::<Vec<_>>();
                 self.store.split_with_sources(
                     &self.run,
                     &SplitInput { tasks: input.tasks.into_iter().map(|task| task.publication).collect() },
                     &input.command_key,
-                    &portable, &sources,
+                    &portable, &sources, &requirements,
                 )
             }
             4 => {

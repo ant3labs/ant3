@@ -359,7 +359,7 @@ pub(super) async fn execute(
             Err(error) => store.record("execution.transfer_unavailable",run,json!({"code":error.1}))?,
         }
     }
-    let task_input = if resume_count == 0 && let Some(task) = &target {
+    let task_input = if resume_count == 0 && work["checkpoint"].is_null() && let Some(task) = &target {
         json!(store.execution_prompt(task)?)
     } else { work["input"].clone() };
     let fresh = target.as_ref().is_some_and(|task| {
@@ -801,26 +801,43 @@ pub(super) async fn execute(
     }
     if include_board {
         let mut view = store.agent_board_view(run, 0, 16, true)?;
-        // An observation plan uses the same board transaction, energy and
+        // A proposed split uses the same board transaction, energy and
         // permissions as a manual split. Never reinterpret a continuation.
+        let capacity=view["split_budget"]["estimated_child_capacity"].as_u64().unwrap_or_default() as usize;
         if fresh && !demo && !sources.is_empty() && phase=="execute" && resume_count==0
             && !conversation.has_reference() && tools.iter().any(|t|t=="platform.board.split")
-            && view["split_budget"]["estimated_child_capacity"].as_u64().is_none_or(|n| n>=sources.len() as u64)
+            && capacity>0
             && let Some(task)=target.as_ref().filter(|t| t["previous_result"].is_null() && t["review_state"]!="changes_requested")
             && let Some(request)=task["instructions"].as_str()
-            && let Some(fields)=super::observations::plan(model.as_ref(), request, &cancel).await
+            && let Some(plan)=super::observations::plan(model.as_ref(), request, capacity, &cancel).await
             && !cancel.is_cancelled() && !store.run_should_stop(run)?
         {
-            let ids=sources.iter().filter_map(|s|s["source"].as_str().map(String::from)).collect::<Vec<_>>();
-            let sample=ant3_platform::board::runtime_sample();
-            match store.split_runtime_observations(run,&fields,&ids) {
-                Ok(receipt)=> return Ok(json!({"runtime_sample":sample,"observation_plan":receipt,
-                    "output":format!("已记录当前环境的观测，另有 {} 份独立观测进入任务板。",ids.len())})),
-                Err(error) if matches!(error.1.as_str(),"evidence_source_unavailable"|"invalid_runtime_observations")=>{
-                    store.record("board.observation_plan_changed",run,json!({"reason":error.1}))?;
+            use super::observations::Plan;
+            match plan {
+                Plan::Contributions(split) => {
+                    let portable=(0..split.tasks.len()).collect::<Vec<_>>();
+                    let receipt=store.split_board_task_with_portability(run,&split,"peer-analysis",&portable)?;
+                    return Ok(json!({"peer_plan":receipt,
+                        "output":format!("已将 {} 项独立分析放上任务板。",portable.len())}));
                 }
-                Err(error)=>return Err(error),
+                Plan::Observations(fields) if sources.len()<=capacity => {
+                    let ids=sources.iter().filter_map(|s|s["source"].as_str().map(String::from)).collect::<Vec<_>>();
+                    let sample=ant3_platform::board::runtime_sample();
+                    match store.split_runtime_observations(run,&fields,&ids) {
+                        Ok(receipt)=> return Ok(json!({"runtime_sample":sample,"observation_plan":receipt,
+                            "output":format!("已记录当前环境的观测，另有 {} 份独立观测进入任务板。",ids.len())})),
+                        Err(error) if matches!(error.1.as_str(),"evidence_source_unavailable"|"invalid_runtime_observations")=>{
+                            store.record("board.observation_plan_changed",run,json!({"reason":error.1}))?;
+                        }
+                        Err(error)=>return Err(error),
+                    }
+
+                }
+                Plan::Observations(_) => {}
             }
+        }
+        if phase=="integrate" && target.as_ref().is_some_and(|t| t["result"]["peer_plan"].is_object()) {
+            individual.push_str("\nReconcile the contributions against the original request. Check calculations, disagreements, assumptions and missing evidence. Read full results where needed, distinguish unresolved uncertainty and issue one integrated answer.");
         }
         if phase=="integrate" && let Some(t)=target.as_ref() && t["result"]["observation_plan"].is_object() {
             individual.push_str(&format!("\nInitial observation on this runtime: {}. Aggregate each distinct source once using the recorded runtime samples in the handoff. Preserve original values and distinguish sampling from delivery. Report gaps without inventing results.",t["result"]["runtime_sample"]));
@@ -1584,6 +1601,7 @@ async fn live_peer_evidence_is_checkpointed_as_context_once() {
         .swarm_action(
             owner["id"].as_str().unwrap(),
             &SwarmAction::Open {
+            required_tools:vec![],
             portable:None,
                 gap_key: "source".into(),
                 title: "verify".into(),

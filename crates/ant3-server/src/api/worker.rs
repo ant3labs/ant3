@@ -14,6 +14,7 @@ pub enum Operation {
         lease: RunLease,
         call: ant3::Call,
     },
+    Changes { lease: RunLease, after: i64 },
     Start {
         lease: RunLease,
     },
@@ -46,6 +47,8 @@ pub struct Assignment {
     pub task: String,
     pub instructions: String,
     #[serde(default)]
+    pub checkpoint: Option<Value>,
+    #[serde(default)]
     pub tools: Vec<ant3::ToolSpec>,
     #[serde(default)]
     pub agent_id: Option<String>,
@@ -72,6 +75,7 @@ pub(super) async fn service(
     let lease = match &mut operation {
         Operation::Claim | Operation::Offer => None,
         Operation::Board { lease, .. }
+        | Operation::Changes { lease, .. }
         | Operation::Start { lease }
         | Operation::Renew { lease }
         | Operation::Progress { lease, .. }
@@ -127,6 +131,7 @@ pub(super) async fn service(
             };
             json!(Assignment {
                 tools,
+                checkpoint: claim.payload["checkpoint"].as_object().map(|_| claim.payload["checkpoint"].clone()),
                 lease: claim.lease,
                 agent_id: claim.payload["agent_id"].as_str().map(str::to_owned),
                 task_id: claim.payload["task_id"].as_str().map(str::to_owned),
@@ -162,6 +167,10 @@ pub(super) async fn service(
                 .await
                 .map_err(|_| fault(409, "workshop_tool_failed"))?;
             json!(output)
+        }
+        Operation::Changes { lease, after } => {
+            if member.is_none() {return Err(fault(403,"workshop_required"));}
+            store.for_execution(lease.clone()).peer_changes(&lease.run_id,after)?.unwrap_or(Value::Null)
         }
         Operation::Start { lease } => {
             store.begin_remote_dispatch(&lease)?;
@@ -217,10 +226,13 @@ fn workshop_tools(
 ) -> Vec<std::sync::Arc<dyn ant3::Tool>> {
     ant3_platform::board::tools(store.for_execution(lease.clone()), &lease.run_id)
         .into_iter()
+        .chain(ant3_platform::notes::tools(store.for_execution(lease.clone()), &lease.run_id))
         .filter(|t| {
             matches!(
                 t.spec().name.as_str(),
-                "platform.board.read"
+                "platform.board.notes"
+                    | "platform.board.note"
+                    | "platform.board.read"
                     | "platform.board.result"
                     | "platform.board.traces"
                     | "platform.board.trace"

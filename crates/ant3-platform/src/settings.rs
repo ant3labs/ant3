@@ -138,6 +138,16 @@ impl TraceSettings {
 }
 
 impl Settings {
+    pub(crate) fn effective_permissions(&self, tx: &Transaction<'_>, kind: AntKind) -> PResult<ExecutionPermissions> {
+        let mut rights = self.ant_permissions.for_kind(kind);
+        let mut query = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
+        for row in query.query_map([], |r| r.get::<_, String>(0))? {
+            let ceiling: AntPermissions = serde_json::from_str(&row?)?;
+            rights = rights.intersect(ceiling.for_kind(kind));
+        }
+        Ok(rights)
+    }
+
     pub(crate) fn default_work_kind(&self) -> PResult<AntKind> {
         AntKind::ALL.into_iter().find(|kind| kind.preset().0 == self.default_work_ant)
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
@@ -293,15 +303,7 @@ impl Store {
     /// Execute under the intersection of member ceilings. Do not write these
     /// effective grants back to local configuration, even while a peer is offline.
     pub fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions> {
-        self.transaction(|tx| {
-            let mut rights = Settings::load(tx)?.ant_permissions.for_kind(kind);
-            let mut query = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
-            for row in query.query_map([], |r| r.get::<_, String>(0))? {
-                let ceiling: AntPermissions = serde_json::from_str(&row?)?;
-                rights = rights.intersect(ceiling.for_kind(kind));
-            }
-            Ok(rights)
-        })
+        self.transaction(|tx| Settings::load(tx)?.effective_permissions(tx,kind))
     }
 
     pub fn settings_config(&self) -> PResult<Settings> {

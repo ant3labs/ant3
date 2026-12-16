@@ -29,6 +29,10 @@ WHEN NEW.id=NEW.root_id AND NEW.state NOT IN ('pending','running','waiting')
 BEGIN
  UPDATE task_approval_context SET root_id=NULL WHERE root_id=NEW.id AND task_scope=1;
 END;
+CREATE TABLE IF NOT EXISTS board_required_tools(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ tools TEXT NOT NULL CHECK(json_valid(tools) AND json_type(tools)='array')
+);
 CREATE TABLE IF NOT EXISTS board_portable_tasks(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
 );

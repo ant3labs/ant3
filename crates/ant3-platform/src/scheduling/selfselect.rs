@@ -247,9 +247,15 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             |r| r.get(0),
         )?;
         let stim = crate::division::stimulus(strength, crowd);
+        let required = crate::board::task_tools(tx,task_id)?;
         for (agent, preset, version) in &idle {
             if !AntKind::takes_ordinary_work(preset, version) {
                 continue;
+            }
+            if !required.is_empty() {
+                let raw:String=tx.query_row("SELECT snapshot FROM instances WHERE id=?",[agent],|row|row.get(0))?;
+                if !crate::board::capable(tx,settings,AntKind::from_preset(preset,version),
+                    &serde_json::from_str(&raw)?,&required)? { continue; }
             }
             // Still idle? A previous claim in this sweep may have taken it.
             let state: String =
@@ -350,9 +356,7 @@ fn respond_to_checks(
             let config =
                 crate::presets::Configuration::from_snapshot(&serde_json::from_str(&raw)?)?;
             let kind = AntKind::from_preset(preset, version);
-            let permissions = kind
-                .map(|k| settings.ant_permissions.for_kind(k))
-                .unwrap_or_default();
+            let permissions = settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?;
             if config.agent_only || !config.allows_tool(kind, permissions, "web_fetch") {
                 continue;
             }

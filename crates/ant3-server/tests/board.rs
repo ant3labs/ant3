@@ -2249,6 +2249,7 @@ fn expired_remote_text_run_returns_to_local_worker() {
 
 fn opportunity(name: &str) -> ant3_platform::board::SwarmAction {
     ant3_platform::board::SwarmAction::Open {
+            required_tools:vec![],
             portable:None,
         gap_key: name.into(),
         title: name.into(),
@@ -3102,12 +3103,21 @@ fn workshop_agents_share_a_host_and_keep_identity_on_recovery() {
     assert_eq!(a.payload["root_id"],root["id"]);
     store.begin_remote_dispatch(&a.lease).unwrap();
     store.begin_remote_dispatch(&b.lease).unwrap();
+    let previous=store.for_execution(a.lease.clone());
+    previous.update_board_progress(&a.lease.run_id,"partial proof","step-1").unwrap();
+    previous.update_board_progress(&a.lease.run_id,"partial proof","step-1").unwrap();
+    store.for_execution(b.lease.clone()).update_board_progress(&b.lease.run_id,"unrelated","step-1").unwrap();
     store.transaction(|tx|{
         tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?",[&a.lease.run_id])?;
         Ok(())
     }).unwrap();
     let resumed=take("host-b");
     assert_eq!(resumed.lease.run_id,a.lease.run_id);
+    let receipts=&resumed.payload["checkpoint"]["committed"];
+    assert_eq!(receipts.as_array().unwrap().len(),1);
+    assert_eq!(receipts[0]["tool"],"progress");
+    assert_eq!(receipts[0]["arguments"]["message"],"partial proof");
+    assert!(previous.update_board_progress(&a.lease.run_id,"late","step-2").is_err());
     assert_eq!(resumed.payload["instance_id"],a.payload["instance_id"]);
     store.begin_remote_dispatch(&resumed.lease).unwrap();
     let deliver=|lease,text|store.finish_remote_dispatch(lease,"completed",json!({"output":text}));
@@ -3195,4 +3205,46 @@ fn independent_evidence_replays_without_duplicating_work_and_preserves_samples()
     assert_eq!(root["state"],"pending");
     let prompt=s.execution_prompt(&root).unwrap();
     assert!(prompt.contains("Lab") && prompt.contains(sample["sampled_at"].as_str().unwrap()),"{prompt}");
+}
+
+
+#[tokio::test]
+async fn split_tools_filter_ants_without_granting_rights() {
+    use ant3::{CancellationToken,Context};
+    let (s,root)=fixture();
+    let lead=provision(&s,&root);
+    s.claim_board_task(id(&lead),id(&root)).unwrap();
+    let ctx=Context {run_id:id(&lead).into(),source:"board".into(),event_id:"test".into(),
+        task:"test".into(),original_text:String::new(),metadata:json!({})};
+    let split=ant3_platform::board::tools(s.clone(),id(&lead)).into_iter()
+        .find(|t| t.spec().name=="platform.board.split").unwrap();
+    let request=|name:&str,portable:bool|json!({"tasks":[{"title":"build","instructions":"compile",
+        "acceptance":"build passes","required_tools":[name],"portable":portable}],"command_key":"build"});
+    for invalid in [request("missing",false),request("bash",true)] {
+        assert!(split.execute(&ctx,invalid,CancellationToken::new()).await.is_err());
+    }
+    let result=split.execute(&ctx,request("bash",false),CancellationToken::new()).await.unwrap().content;
+    assert!(split.execute(&ctx,request("read",false),CancellationToken::new()).await.is_err());
+    let child=result["task_ids"][0].as_str().unwrap();
+    finish(&s,&lead,"completed");
+    s.transaction(|tx|{
+        tx.execute("INSERT INTO settings(key,value,updated_at) VALUES('workshop-ceiling:test',?,0)",
+            [json!({"worker":{"shell":false}}).to_string()])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(s.provision_board_task(child,"reader","1","work").unwrap_err().1,"board_capability_mismatch");
+    for _ in 0..8 {
+        s.self_select_sweep(true).unwrap();
+        s.reconcile_fleets().unwrap();
+    }
+    assert_eq!(s.board_task(child).unwrap()["state"],"pending");
+    s.transaction(|tx|{
+        tx.execute("DELETE FROM settings WHERE key='workshop-ceiling:test'",[])?;
+        Ok(())
+    }).unwrap();
+    for _ in 0..64 {
+        s.self_select_sweep(true).unwrap();
+        if s.board_task(child).unwrap()["state"]=="running" {break;}
+    }
+    assert_eq!(s.board_task(child).unwrap()["route_state"],"self-selected");
 }

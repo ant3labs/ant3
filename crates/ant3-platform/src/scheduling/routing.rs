@@ -146,7 +146,7 @@ impl Router {
                 continue;
             }
             let queen = kind == Some(AntKind::Queen);
-            let execution = kind.map(|role| permissions.for_kind(role)).unwrap_or_default();
+            let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
             let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind, execution, name);
             let mut capabilities = Vec::new();
             let ordinary_tools = [
@@ -418,7 +418,11 @@ impl Router {
             }
             let router = self.clone();
             let store = store.clone();
-            let catalog = catalog.clone();
+            let mut catalog = catalog.clone();
+            if let Some(required) = task["required_tools"].as_array() {
+                catalog.retain(|entry| entry["capabilities"].as_array().is_some_and(|tools|
+                    required.iter().all(|name| tools.iter().any(|t| t["name"]==*name))));
+            }
             let cancel = cancel.clone();
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();

@@ -2037,6 +2037,12 @@ mod tests {
         );
         transport.worker(&deposit).await?;
         transport.worker(&deposit).await?;
+        let note = call("platform.board.note",json!({"key":"evidence","body":"checked",
+            "support":["garden"],"expected_revision":0,"command_key":"first"}));
+        transport.worker(&note).await?;
+        transport.worker(&note).await?;
+        let notes = transport.worker(&call("platform.board.notes",json!({}))).await?;
+        assert_eq!(notes["content"]["notes"][0]["revision"],1);
         let signals = transport.worker(&traces).await?;
         assert!(
             signals["content"]["traces"]

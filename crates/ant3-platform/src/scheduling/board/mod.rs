@@ -203,10 +203,42 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
     Ok(())
 }
 
+pub(super) const REQUIRED_TOOLS: &[&str] = &[
+    "read","write","edit","bash","web_fetch","web_search","browser","computer_use",
+    "visual_inspect","document_read","document_export","data_analysis","media_inspect","media_export","image_create",
+];
+
+pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>> {
+    let raw: Option<String> = tx.query_row("SELECT tools FROM board_required_tools WHERE task_id=?",
+        [id], |row| row.get(0)).optional()?;
+    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default())
+}
+
+pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<AntKind>,
+    snapshot: &Value, required: &[String]) -> PResult<bool> {
+    if required.is_empty() { return Ok(true); }
+    let config = crate::presets::Configuration::from_snapshot(snapshot)?;
+    let permissions = settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?;
+    Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind,permissions,tool)))
+}
+
+fn require_tools(tx: &Transaction<'_>, id: &str, required: &[String], portable: bool) -> PResult<()> {
+    if required.is_empty() {return Ok(());}
+    if portable || required.len() > REQUIRED_TOOLS.len()
+        || required.iter().any(|name| !REQUIRED_TOOLS.contains(&name.as_str())) {
+        return Err(fault(400,"invalid_required_tools"));
+    }
+    tx.execute("INSERT INTO board_required_tools(task_id,tools) VALUES(?,?)",
+        params![id,serde_json::to_string(required)?])?;
+    Ok(())
+}
+
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
+    let required = task_tools(tx,id)?;
+    if !required.is_empty() {value["required_tools"]=json!(required);}
     schedules::project(tx,id,&mut value)?;
     if value["parent_id"].is_null() {
         let (members,done,total):(usize,usize,usize)=tx.query_row(
@@ -650,6 +682,13 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
     let t=task(tx,task_id)?;
     if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
     if t["preset_name"]!=s["preset_name"]||t["preset_version"]!=s["preset_version"] {return Err(fault(403,"board_preset_mismatch"));}
+    if t["required_tools"].is_array() {
+        let raw:String=tx.query_row("SELECT snapshot FROM instances WHERE id=?",[s["instance_id"].as_str()],|r|r.get(0))?;
+        let kind=AntKind::from_preset(s["preset_name"].as_str().unwrap(),s["preset_version"].as_str().unwrap());
+        if !capable(tx,&Settings::load(tx)?,kind,&serde_json::from_str(&raw)?,&task_tools(tx,task_id)?)? {
+            return Err(fault(403,"board_capability_mismatch"));
+        }
+    }
     if t["state"]=="running"&&t["run_id"]==run&&t["route_state"]=="self-selected" {
         tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
         event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run,"self_selected":true}))?;
@@ -1348,6 +1387,10 @@ impl Store {
             serde_json::from_str(&template)?,
             &serde_json::Map::new(),
         )?;
+        if t["required_tools"].is_array() && !capable(tx,&Settings::load(tx)?,
+            AntKind::from_preset(name,version),&snapshot,&task_tools(tx,task_id)?)? {
+            return Err(fault(403,"board_capability_mismatch"));
+        }
         let fleet = new_id();
         let agent = new_id();
         let run = new_id();
@@ -1398,7 +1441,7 @@ impl Store {
         key: &str,
         portable: &[usize],
     ) -> PResult<Value> {
-        self.split_with_sources(run, input, key, portable, &[])
+        self.split_with_sources(run, input, key, portable, &[], &[])
     }
 
     /// Each contribution observes its own environment. The planner cannot
@@ -1421,12 +1464,12 @@ impl Store {
         }).collect();
         let portable=(0..sources.len()).collect::<Vec<_>>();
         let bound=sources.into_iter().enumerate().collect::<Vec<_>>();
-        self.split_with_sources(run,&SplitInput{tasks},"runtime-observations",&portable,&bound)
+        self.split_with_sources(run,&SplitInput{tasks},"runtime-observations",&portable,&bound,&[])
     }
 
     fn split_with_sources(
         &self, run: &str, input: &SplitInput, key: &str,
-        portable: &[usize], sources: &[(usize, String)],
+        portable: &[usize], sources: &[(usize, String)], requirements: &[(usize,Vec<String>)],
     ) -> PResult<Value> {
         key_valid(key)?;
         if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
@@ -1444,7 +1487,9 @@ impl Store {
                 return Err(fault(409, "split_requires_collaboration"));
             }
             let portable: std::collections::BTreeSet<_> = portable.iter().copied().collect();
-            let fingerprint = if !sources.is_empty() {
+            let fingerprint = if !requirements.is_empty() {
+                json!({"tasks":input.tasks,"portable":portable,"sources":sources,"requirements":requirements}).to_string()
+            } else if !sources.is_empty() {
                 json!({"tasks":input.tasks,"portable":portable,"sources":sources}).to_string()
             } else if portable.is_empty() {
                 serde_json::to_string(input)?
@@ -1475,6 +1520,9 @@ impl Store {
             for (index, input) in input.tasks.iter().enumerate() {
                 let child=new_id();
                 insert_task(tx,&child,s["root_id"].as_str().unwrap(),Some(parent),input,depth+1,Some(run))?;
+                if let Some((_,required))=requirements.iter().find(|(i,_)|*i==index) {
+                    require_tools(tx,&child,required,portable.contains(&index))?;
+                }
                 if portable.contains(&index) {
                     tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [&child])?;
                 }
