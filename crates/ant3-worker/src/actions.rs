@@ -272,18 +272,21 @@ struct Process {
     messages: mpsc::Receiver<(&'static str, String)>,
     last_activity: tokio::time::Instant,
     empty_polls: u32,
+    changes: Option<crate::workspaces::changes::CommandChange>,
 }
 
 impl Process {
     #[cfg(test)]
     fn start(root: &PathBuf, directory: Option<PathBuf>, command: &str) -> Result<Self> {
-        Self::launch(root, directory, command, false)
+        Self::launch(root, directory, command, false, None)
     }
 
-    fn launch(root: &PathBuf, directory: Option<PathBuf>, command: &str, background: bool) -> Result<Self> {
+    fn launch(root: &PathBuf, directory: Option<PathBuf>, command: &str, background: bool, changes: Option<crate::workspaces::changes::CommandChange>) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
         let directory = directory.unwrap_or_else(|| root.clone());
-        let (mut child, group) = crate::process::spawn(crate::process::shell(command)
+        let mut command=crate::process::shell(command);
+        if let Some(change)=&changes {change.set_temp(&mut command);}
+        let (mut child, group) = crate::process::spawn(command
             .current_dir(&directory)
             .env("ANT3_WORKSPACE", root)
             .env(
@@ -351,11 +354,15 @@ impl Process {
             messages,
             last_activity: tokio::time::Instant::now(),
             empty_polls: 0,
+            changes,
         })
     }
 
     fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
         let exit = self.child.try_wait().map_err(|_| Error::new("command_wait_failed"))?;
+        if exit.is_some() && let Some(mut change)=self.changes.take() {
+            change.commit().map_err(|e|Error::new(e.1))?;
+        }
         let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
             "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
             "success":exit.map(|s|s.success()),"pending_output":!self.messages.is_empty()});
@@ -453,6 +460,7 @@ impl Process {
 type Sessions = Arc<Mutex<HashMap<String, Process>>>;
 
 struct Action {
+    cache: crate::workspaces::changes::CommandCache,
     store: Store,
     run: String,
     root: PathBuf,
@@ -484,6 +492,7 @@ pub(super) fn tools(store: &Store, run: &str, root: PathBuf) -> Vec<Arc<dyn Tool
             run: run.into(),
             root: root.clone(),
             name,
+            cache: Default::default(),
             sessions: sessions.clone(),
             sources: sources.clone(),
             useful: useful.clone(),
@@ -654,6 +663,10 @@ fn search_page(
             continue;
         };
         let relative = entry.path().strip_prefix(&root).unwrap();
+        if relative == std::path::Path::new(".tmp") && entry.depth()>0 && entry.file_type().is_dir() {
+            entries.skip_current_dir();
+            continue;
+        }
         let exclude = !options.include_generated
             && entry.depth() > 0
             && entry.file_type().is_dir()
@@ -961,15 +974,11 @@ impl Tool for Action {
                     if sessions.len() >= 4 {
                         return Err(Error::new("command_session_limit"));
                     }
-                    (
-                        uuid::Uuid::new_v4().to_string(),
-                        Process::launch(
-                            &self.root,
-                            crate::colony_memory::workdir(&self.store, &args)?,
-                            string("command")?,
-                            args["background"] == true,
-                        )?,
-                    )
+                    let directory=crate::colony_memory::workdir(&self.store,&args)?;
+                    let command=string("command")?;
+                    let changes=self.cache.start(&self.store,&self.run,&self.root).await?;
+                    let process=Process::launch(&self.root,directory,command,args["background"]==true,changes)?;
+                    (uuid::Uuid::new_v4().to_string(),process)
                 } else {
                     let id = string("session_id")?.to_string();
                     let process = sessions
@@ -1003,6 +1012,8 @@ impl Tool for Action {
                     if receipt["running"] == true {
                         receipt["session_id"] = json!(id);
                         sessions.insert(id, process);
+                    } else if let Some(change)=process.changes.take() {
+                        change.finish().await?;
                     }
                     receipt
                 }
@@ -1026,6 +1037,7 @@ mod tests {
             run: "test".into(),
             root: std::env::temp_dir(),
             name: "web_fetch",
+            cache: Default::default(),
             sessions: Default::default(),
             sources: Default::default(),
             useful: Default::default(),
@@ -1068,7 +1080,7 @@ mod tests {
     #[ignore = "requires a public search endpoint"]
     async fn search_service_returns_source_links() {
         let store = Store::memory().unwrap();
-        let action = Action{store,run:"test".into(),root:std::env::temp_dir(),name:"web_search",sessions:Default::default(),sources:Default::default(),useful:Default::default()};
+        let action = Action{cache:Default::default(),store,run:"test".into(),root:std::env::temp_dir(),name:"web_search",sessions:Default::default(),sources:Default::default(),useful:Default::default()};
         let receipt=action.web_request(&json!({"query":"rust programming language documentation"}),CancellationToken::new()).await.unwrap();
         eprintln!("search attempts: {}",receipt["attempts"]);
         assert!(receipt["results"].as_array().unwrap().iter().any(|row|row["url"].as_str().unwrap().contains("rust-lang.org")));
@@ -1422,7 +1434,7 @@ mod tests {
     async fn background_logs_do_not_block_or_consume_other_sessions() {
         let root = std::env::temp_dir();
         let a = Process::start(&root, None, "sleep 60").unwrap();
-        let mut b = Process::launch(&root, None, "head -c 900000 /dev/zero; printf DONE", true).unwrap();
+        let mut b = Process::launch(&root, None, "head -c 900000 /dev/zero; printf DONE", true, None).unwrap();
         drop(a);
         tokio::time::timeout(Duration::from_secs(5), async {
             while !b.messages.is_closed() { tokio::time::sleep(Duration::from_millis(10)).await; }

@@ -13,6 +13,7 @@ pub(super) struct LocalTool {
     pub name: &'static str,
     pub store: Store,
     pub workspace: PathBuf,
+    pub cache: crate::workspaces::changes::CommandCache,
     pub shell_cwd: Option<PathBuf>,
 }
 
@@ -132,7 +133,7 @@ impl Tool for LocalTool {
     }
     async fn execute_with_progress(
         &self,
-        _: &Context,
+        context: &Context,
         args: Value,
         cancel: CancellationToken,
         progress: &ToolProgress,
@@ -143,7 +144,17 @@ impl Tool for LocalTool {
             let mut args = args;
             if let Some(fields) = args.as_object_mut() { fields.remove("workdir"); }
             let name = self.name;
-            return tokio::task::spawn_blocking(move || super::workspaces::text::run(&root, name, args, cancel))
+            let store=self.store.clone();
+            let run=context.event_id.split(":resume:").next().unwrap().to_string();
+            return tokio::task::spawn_blocking(move || {
+                let change=if name!="read" {
+                    crate::workspaces::changes::FileChange::start(&store,&run,&root,args["path"].as_str().unwrap_or_default(),args["expected_digest"].as_str()).map_err(|e|Error::new(e.1))?
+                }else{None};
+                if change.is_some() && name=="write" && args.get("expected_digest").is_none(){args["create_only"]=json!(true);}
+                let result=super::workspaces::text::run(&root,name,args,cancel)?;
+                if let Some(change)=change {change.finish(result.content["digest"].as_str().unwrap()).map_err(|e|Error::new(e.1))?;}
+                Ok(result)
+            })
                 .await.map_err(|_| Error::new("workspace_operation_failed"))?;
         }
         let limit = match args.get("max_output_bytes") {
@@ -156,6 +167,8 @@ impl Tool for LocalTool {
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
         let cwd = directory.as_ref().or(self.shell_cwd.as_ref()).unwrap_or(&self.workspace);
+        let changes=self.cache.start(&self.store,&context.event_id,&self.workspace).await?;
+        if let Some(change)=&changes { change.set_temp(&mut command); }
         let (mut child, _group) = crate::process::spawn(command
             .current_dir(cwd)
             .env("ANT3_WORKSPACE", &self.workspace)
@@ -170,6 +183,7 @@ impl Tool for LocalTool {
             _ = cancel.cancelled() => return Err(Error::new("cancelled")),
             result = async {tokio::try_join!(child.wait(),capture(stdout,progress,limit),capture(stderr,progress,limit))} => result.map_err(io)?,
         };
+        if let Some(change)=changes {change.finish().await?;}
         Ok(ToolOutput {
             content: json!({"workdir":cwd,"exit_code":status.code(),"success":status.success(),"stdout":stdout,"stderr":stderr}),
             changed: status.success(),
@@ -205,7 +219,7 @@ mod tests {
         let path = workspace.join("chat.zip");
         std::fs::write(&path, &original).unwrap();
         let store = Store::memory().unwrap();
-        let tool = |name| LocalTool { name, store:store.clone(), workspace:workspace.clone(), shell_cwd:None };
+        let tool = |name| LocalTool { name, store:store.clone(), workspace:workspace.clone(), cache: Default::default(), shell_cwd:None };
         let ctx = Context {
             run_id:"zip".into(), source:"test".into(), event_id:"test".into(),
             task:"test".into(), original_text:String::new(), metadata:Value::Null,
@@ -269,7 +283,7 @@ impl Scratch {
         let dir=tempfile::Builder::new().prefix("ant3-run-").tempdir().map_err(|_|Error::new("workspace_unavailable"))?;
         let tools=["read","write","edit","bash"].into_iter()
             .filter(|name|required.iter().any(|n| n==name))
-            .map(|name|LocalTool{name,store:store.clone(),workspace:dir.path().to_owned(),shell_cwd:None}).collect();
+            .map(|name|LocalTool{name,store:store.clone(),workspace:dir.path().to_owned(),cache: Default::default(), shell_cwd:None}).collect();
         Ok(Self{dir,tools,store:store.clone()})
     }
     pub fn specs(&self) -> Vec<ToolSpec> {

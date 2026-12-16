@@ -15,8 +15,8 @@ fn spec(index: usize) -> ToolSpec {
     let key = json!({"type":"string","minLength":1,"maxLength":160});
     let (description, properties, required) = match index {
         0 => (
-            "List files in the current task workspace. Use relative paths; an empty path lists the root.",
-            json!({"path":path}),
+            "List workspace files. Empty path lists the root. Pass next_offset as offset for more.",
+            json!({"path":path,"offset":{"type":"integer","minimum":0}}),
             vec!["path"],
         ),
         1 => (
@@ -25,8 +25,8 @@ fn spec(index: usize) -> ToolSpec {
             vec!["path"],
         ),
         2 => (
-            "Supply either content to write UTF-8 (up to 8 MiB), or artifact_id to copy a readable completed snapshot including binary files into a NEW task-local path (omit workdir). Use a stable command_key.",
-            json!({"path":path,"content":{"type":"string","maxLength":crate::limits::WORKSPACE_TEXT_BYTES},"artifact_id":{"type":"string"},"command_key":key}),
+            "Supply either content to write UTF-8 (up to 8 MiB), or artifact_id to copy a readable completed snapshot including binary files into a NEW workspace path (omit workdir). For replacing shared text supply expected_digest from read. Use a stable command_key.",
+            json!({"path":path,"expected_digest":{"type":"string"},"content":{"type":"string","maxLength":crate::limits::WORKSPACE_TEXT_BYTES},"artifact_id":{"type":"string"},"command_key":key}),
             vec!["path", "command_key"],
         ),
         3 => (

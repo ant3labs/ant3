@@ -169,3 +169,12 @@ CREATE TABLE IF NOT EXISTS colony_knowledge_history(
  id TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(id,revision)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS colony_recall USING fts5(topic,aspect,content,tokenize='unicode61');
+
+-- Device-local working files. Published artifacts keep their own immutable lifetime.
+CREATE TABLE IF NOT EXISTS workspace_versions(digest TEXT PRIMARY KEY, content BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS workspace_changes(
+    seq INTEGER PRIMARY KEY, path TEXT NOT NULL, task_id TEXT NOT NULL, run_id TEXT NOT NULL,
+    previous_digest TEXT REFERENCES workspace_versions(digest), digest TEXT, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workspace_changes_path ON workspace_changes(path,seq);
+CREATE INDEX IF NOT EXISTS workspace_changes_task ON workspace_changes(task_id,seq);

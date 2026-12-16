@@ -1039,9 +1039,10 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
         .provision_board_task(task, "writer", "1", "upload test")
         .unwrap();
     let run = provisioned["run_id"].as_str().unwrap();
-    let workspace = dir
-        .join("workspaces")
-        .join(provisioned["instance_id"].as_str().unwrap());
+    let work = store.claim().unwrap().unwrap();
+    assert_eq!(work["id"],run);
+    store.claim_board_task(run,task).unwrap();
+    let workspace = dir.join("workspaces");
     let prompt = ant3_worker::workspaces::prepare_board_attachments(&store, run).unwrap();
     assert_eq!(ant3_worker::workspaces::prepare_board_attachments(&store, run).unwrap(), prompt);
     let paths: Vec<String> = prompt
@@ -1052,6 +1053,8 @@ async fn paired_upload_preserves_binary_attachments_through_worker_staging() {
         })
         .collect();
     assert_eq!(paths.len(), files.len());
+    assert!(paths.iter().all(|p|p.starts_with(&format!(".tmp/task-{task}/"))));
+    assert!(!workspace.join(".ant3").exists());
     for (position, (name, media_type, bytes)) in files.iter().enumerate() {
         assert_eq!(created["attachments"][position]["name"], *name);
         assert_eq!(created["attachments"][position]["media_type"], *media_type);

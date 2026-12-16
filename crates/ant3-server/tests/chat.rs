@@ -536,7 +536,7 @@ async fn acp_activity_reaches_the_task_stream_before_the_agent_finishes() {
     let task_id = id(&task);
     let root = std::env::temp_dir().join(format!("ant3-acp-stream-{}", uuid::Uuid::new_v4()));
     store.set_workspace_root(&root).unwrap();
-    let workspace = root.join(format!("task-{task_id}"));
+    let workspace = &root;
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ant3-worker/tests/fixtures/acp.py");
     let executors = AcpExecutors::parse(&serde_json::to_vec(&json!([{
         "id": "fixture", "command": "python3", "args": [fixture_path, "stream"]

@@ -34,6 +34,13 @@ struct PathInput {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListInput {
+    path: String,
+    #[serde(default)]
+    offset: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HistoryInput {
     history_query: String,
     #[serde(default)]
@@ -44,6 +51,7 @@ struct HistoryInput {
 struct Write {
     path: String,
     content: Option<String>,
+    expected_digest: Option<String>,
     artifact_id: Option<String>,
     command_key: String,
 }
@@ -117,8 +125,8 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
     let workspace = LocalWorkspace { store, directory };
     match index {
         0 => {
-            let i: PathInput = decode(args)?;
-            workspace.run_workspace_files(run, &i.path)
+            let i: ListInput = decode(args)?;
+            store.workspace_instance_for_run(run).and_then(|id|workspace.workspace_page(&id,&i.path,i.offset))
         }
         1 => {
             let i: PathInput = decode(args)?;
@@ -127,10 +135,10 @@ fn execute(store: &Store, run: &str, index: usize, mut args: Value) -> Result<Va
         2 => {
             let i: Write = decode(args)?;
             match (i.content, i.artifact_id) {
-                (Some(content), None) => workspace.workspace_write(
-                    run, &WriteInput { path: i.path, content }, &i.command_key,
+                (Some(content), None) => workspace.write_version(
+                    run, &WriteInput { path: i.path, content }, &i.command_key, i.expected_digest.as_deref(),
                 ),
-                (None, Some(id)) if workspace.directory.is_none() =>
+                (None, Some(id)) if workspace.directory.is_none() && i.expected_digest.is_none() =>
                     workspace.import_artifact(run, &id, &i.path, &i.command_key),
                 _ => return Err(Error::new("invalid_arguments")),
             }

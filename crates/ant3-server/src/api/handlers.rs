@@ -746,8 +746,23 @@ pub(super) async fn message_action(
 #[derive(Deserialize, Default)]
 pub(super) struct WorkspaceQuery {
     #[serde(default)]
+    offset: usize,
+    #[serde(default)]
     path: String,
 }
+#[derive(Deserialize)]
+pub(super) struct ChangesQuery {
+    task_id: Option<String>,
+    path: Option<String>,
+    before: Option<i64>,
+}
+pub(super) async fn workspace_changes(State(app): State<App>, Query(q): Query<ChangesQuery>) -> PResult<Json<Value>> {
+    Ok(Json(app.store.workspace_changes(q.task_id.as_deref(),q.path.as_deref(),q.before)?))
+}
+pub(super) async fn workspace_previous(State(app): State<App>, Path(seq): Path<i64>) -> PResult<Response> {
+    download(move ||app.store.workspace_previous_bytes(seq)).await
+}
+
 pub(super) async fn workspace_catalog(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.workspace_catalog()?))
 }
@@ -757,7 +772,7 @@ pub(super) async fn workspace_files(
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
     let id = app.store.canonical_id(ResourceId::Instance, id)?;
-    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_files(&id, &q.path)?))
+    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.store).workspace_page(&id, &q.path, q.offset)?))
 }
 pub(super) async fn workspace_file(
     State(app): State<App>,

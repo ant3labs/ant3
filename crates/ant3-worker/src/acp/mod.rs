@@ -190,6 +190,7 @@ impl AcpExecutors {
                 .as_ref()
                 .is_none_or(|c| self.0.contains_key(&c.executor)))
         .then(|| AcpTool {
+            cache: Default::default(),
             executors: self.clone(),
             store,
             workspace,
@@ -245,6 +246,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 struct AcpTool {
+    cache: crate::workspaces::changes::CommandCache,
     mode: Option<ApprovalMode>,
     executors: AcpExecutors,
     store: Store,
@@ -296,6 +298,7 @@ impl Tool for AcpTool {
         }
         let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
             .map_err(Error::new)?;
+        let changes=self.cache.start(&self.store,&context.event_id,&self.workspace).await?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
             if !sessions
                 .get(&handle)
@@ -352,6 +355,7 @@ impl Tool for AcpTool {
                 &workspace,
                 self.choice.as_ref(),
                 default_model,
+                changes.as_ref(),
                 memory,
                 history,
             );
@@ -375,6 +379,7 @@ impl Tool for AcpTool {
         let turn = session
             .turn(&input.prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
             .await;
+        if let Some(change)=changes { change.finish().await?; }
         timeline.finish(&turn).map_err(Error::new)?;
         match turn {
             Ok(reply) => {

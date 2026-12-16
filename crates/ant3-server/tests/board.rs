@@ -88,7 +88,7 @@ fn continuation_does_not_replay_an_unapplied_broadcast() {
 }
 
 #[test]
-fn workspace_follows_task_across_instances_and_keeps_legacy_drafts() {
+fn device_workspace_shares_drafts_preserves_legacy_files_and_tracks_versions() {
     use ant3_worker::workspaces::LocalWorkspace;
     use ant3_platform::workspaces::WriteInput;
     for legacy in [false, true] {
@@ -98,12 +98,13 @@ fn workspace_follows_task_across_instances_and_keeps_legacy_drafts() {
         let local = LocalWorkspace::new(&s);
         let a = provision(&s, &root);
         s.claim_board_task(id(&a), id(&root)).unwrap();
-        let path = if legacy { dir.join(a["instance_id"].as_str().unwrap()) }
-            else { dir.join(format!("task-{}", id(&root))) };
-        if legacy { std::fs::create_dir_all(&path).unwrap(); }
+        let old = if legacy { a["instance_id"].as_str().unwrap().to_owned() }
+            else { format!("task-{}",id(&root)) };
+        std::fs::create_dir_all(dir.join(&old)).unwrap();
+        std::fs::write(dir.join(&old).join("draft.txt"),"old").unwrap();
         let draft = WriteInput {path:"draft.txt".into(), content:"unfinished".into()};
         local.workspace_write(id(&a), &draft, "draft").unwrap();
-        assert_eq!(std::fs::read_to_string(path.join("draft.txt")).unwrap(), "unfinished");
+        assert_eq!(std::fs::read_to_string(dir.join("draft.txt")).unwrap(), "unfinished");
         finish(&s, &a, "completed");
         let next = s.continue_board_task(id(&root), &input("finish"), "follow", &[], None).unwrap();
         let b = provision(&s, &next);
@@ -114,7 +115,29 @@ fn workspace_follows_task_across_instances_and_keeps_legacy_drafts() {
         let other = s.publish_board_task(&input("other"), "other").unwrap();
         let c = provision(&s, &other);
         s.claim_board_task(id(&c), id(&other)).unwrap();
-        assert!(local.run_workspace_read(id(&c), "draft.txt").is_err());
+        let version = local.run_workspace_read(id(&c),"draft.txt").unwrap();
+        assert_eq!(version["content"],"unfinished");
+        assert_eq!(local.run_workspace_read(id(&c),&format!("{old}/draft.txt")).unwrap()["content"],"old");
+        let revised=WriteInput{path:draft.path.clone(),content:"ready".into()};
+        assert_eq!(local.workspace_write(id(&c),&revised,"blind").unwrap_err().1,"edit_conflict");
+        let expected=version["digest"].as_str();
+        let saved=local.write_version(id(&c),&revised,"update",expected).unwrap();
+        assert_eq!(local.write_version(id(&c),&revised,"update",expected).unwrap(),saved);
+        assert_eq!(local.write_version(id(&c),&draft,"stale",expected).unwrap_err().1,"edit_conflict");
+        let changes=s.workspace_changes(None,Some("draft.txt"),None).unwrap();
+        let log=changes["changes"].as_array().unwrap();
+        assert_eq!(log.len(),2);
+        assert_eq!(log[0]["task_id"],id(&other));
+        assert_eq!(log[1]["task_id"],id(&root));
+        assert_eq!(s.workspace_previous_bytes(log[0]["seq"].as_i64().unwrap()).unwrap(),b"unfinished");
+        let private=format!(".tmp/task-{}/draft.txt",id(&root));
+        assert_eq!(local.run_workspace_read(id(&c),&private).unwrap_err().1,"private_workspace_path");
+        for n in 0..205 {std::fs::write(dir.join(format!("item-{n:03}")),"").unwrap();}
+        let first=local.run_workspace_files(id(&c),"").unwrap();
+        assert_eq!(first["next_offset"],200);
+        let last=local.workspace_page(c["instance_id"].as_str().unwrap(),"",200).unwrap();
+        assert_eq!(last["entries"].as_array().unwrap().len(),7);
+        assert!(last["next_offset"].is_null());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

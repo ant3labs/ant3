@@ -1,4 +1,5 @@
 //! Workspace authorization, write receipts and immutable artifact records.
+mod history;
 mod specs;
 use crate::{
     domain::*,
@@ -27,10 +28,23 @@ pub struct PublishInput {
     #[serde(default)]
     pub value: Option<Value>,
 }
+pub fn file_digest(mut file: std::fs::File) -> PResult<String> {
+    let mut sha = Sha256::new();
+    let mut buf = [0; 65536];
+    loop {
+        let n=std::io::Read::read(&mut file,&mut buf).map_err(|_|fault(500,"workspace_io_error"))?;
+        if n==0 {break;}
+        sha.update(&buf[..n]);
+    }
+    Ok(format_digest(&sha.finalize()))
+}
 pub fn digest(content: impl AsRef<[u8]>) -> String {
+    format_digest(&Sha256::digest(content.as_ref()))
+}
+fn format_digest(bytes:&[u8]) -> String {
     format!(
         "sha256:{}",
-        Sha256::digest(content.as_ref())
+        bytes
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
@@ -74,7 +88,7 @@ fn receipt(
 }
 impl Store {
     /// An invitation is not a claim. Never share the root's writable files
-    /// with unclaimed peers, auditors or workers assigned to a different child.
+    /// with unclaimed peers or auditors. Claimed tasks use the device workspace.
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
         self.transaction(|tx| {
             let task: Option<String> = tx.query_row(
@@ -113,10 +127,18 @@ impl Store {
         key: &str,
         write_file: impl FnOnce(&str) -> PResult<()>,
     ) -> PResult<Value> {
+        self.workspace_write_version(run,input,key,None,write_file)
+    }
+
+    pub fn workspace_write_version(&self,run:&str,input:&WriteInput,key:&str,expected:Option<&str>,
+        write_file:impl FnOnce(&str)->PResult<()>) -> PResult<Value> {
         if input.path.trim().is_empty() || input.content.len() > MAX_BYTES {
             return Err(fault(400, "invalid_workspace_write"));
         }
-        let fingerprint = format!("write:{}", serde_json::to_string(input)?);
+        let fingerprint = match expected {
+            Some(hash)=>format!("replace:{}",serde_json::to_string(&(input,hash))?),
+            None=>format!("write:{}", serde_json::to_string(input)?),
+        };
         self.save_workspace_file(run, &input.path, key, &fingerprint, input.content.as_bytes(), write_file)
     }
 

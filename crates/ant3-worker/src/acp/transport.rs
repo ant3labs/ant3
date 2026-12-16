@@ -149,6 +149,7 @@ impl Session {
         workspace: &Path,
         choice: Option<&ant3_platform::presets::AgentChoice>,
         default_model: Option<&str>,
+        changes: Option<&crate::workspaces::changes::CommandChange>,
         memory: Option<Memory>,
         history: Option<History>,
     ) -> ProtocolResult<Self> {
@@ -167,6 +168,7 @@ impl Session {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        if let Some(change)=changes {change.set_temp(&mut command);}
         let (mut child, group) = crate::process::spawn(&mut command).map_err(|_| "acp_spawn_failed")?;
         let mut session = Self {
             _group: group,

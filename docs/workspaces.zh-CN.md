@@ -1,8 +1,12 @@
-# 任务工作区与共享文件产物
+# 设备工作区与共享文件产物
 
-认领后，文件、命令、浏览器和 ACP 在同一设备使用 `workspaces/task-<task_id>/`。同任务的追问、重试和换人保留工作文件。已有任务优先使用本机最近一个可用的旧实例目录，不移动或合并其他目录。独立子任务各自有目录，未认领的实例仍按实例隔离。工作区是实时文件，发布后保存的快照不随工作文件变化。
+同一设备上已认领的任务和子任务默认在 `workspaces/` 根目录读写。Agent 按项目组织文件，可以直接使用其他任务的源文件、脚本与草稿。旧任务和旧实例目录保留原位，续接时会提示历史位置。未认领的实例仍使用自己的目录。跨设备不会自动复制工作区，交付快照仍独立保存。见[跨轮次工作区续接](workspace-continuation.zh-CN.md)。
 
-跨任务只复用已交付成果，不开放其他任务的草稿目录。见[跨轮次工作区续接](workspace-continuation.zh-CN.md)。
+附件和任务临时文件使用 `workspaces/.tmp/task-<id>/`。Shell 与 ACP 的 TMPDIR、TMP、TEMP 指向该目录。根目录列表和默认文件搜索跳过 `.tmp`。临时目录保留供重试使用，文件工具限制跨任务临时路径。Shell 和 ACP 仍按系统账户权限运行，目录约定没有提供系统级隔离。
+
+共享文本的创建默认拒绝覆盖。修改已有文件时先读取并传入 `expected_digest`，遇到 `edit_conflict` 须重新读取。写入、Shell 和 ACP 使用同一把设备写锁，`workspace_busy` 时先完成占用工作区的命令再重试。显式选择的外部项目保持原有行为。
+
+内核在 `ant3.db` 记录相对路径、任务、运行、时间和内容摘要。历史版本按摘要去重。Shell 和 ACP 在执行前为普通文件准备临时副本，在命令或会话轮次结束时比较变更，复用未变文件的副本。大目录首次准备会增加延迟和临时磁盘用量。仅记录前后差异，不保留命令中间状态。外部应用未参与写锁，同期变动可能计入当前任务。异常断电或进程崩溃可能中断记录。
 
 ## 文件交接流程
 
@@ -35,9 +39,9 @@
 
 | 工具 | 输入 | 作用 |
 |---|---|---|
-| `platform.workspace.list` | `path`，根目录为 `""` | 浏览当前工作目录 |
+| `platform.workspace.list` | `path`，根目录为 `""` | 按名称排序，每页 200 项，传入上页的 `next_offset` 作为 `offset` |
 | `platform.workspace.read` | `path` | 读取 UTF-8 文件 |
-| `platform.workspace.write` | `path`、`content`、`command_key` | 创建或替换文件，自动创建父目录 |
+| `platform.workspace.write` | `path`、`content`、`command_key` | 新建文件，替换共享文件需 `expected_digest` |
 | `platform.workspace.publish` | `name`、`command_key`，以及 `path` / `value` 二选一 | 发布文件或结构化 JSON 快照 |
 | `platform.workspace.artifacts` | 空对象或 `history_query`、`offset` | 默认查询本实例产物，提供检索词时分页查找已完成任务和交付物 |
 | `platform.workspace.read_artifact` | `artifact_id` | 读取不可变原文、摘要、来源 Run 与状态 |
@@ -58,12 +62,14 @@
 
 ## CLI、HTTP 与成果库
 
-用 `ant3 debug workspace INSTANCE_ID --path reports` 浏览相对目录，也可用 `ant3 debug workspace INSTANCE_ID --path reports/summary.md --file` 查看文本。Mac 成果库分页读取已完成的任务和公开交付的文件。实例私有目录与已发布快照使用各自的读取接口。
+用 `ant3 debug workspace INSTANCE_ID --path reports` 浏览相对目录，也可用 `ant3 debug workspace INSTANCE_ID --path reports/summary.md --file` 查看文本。Mac 成果库分页读取已完成的任务和公开交付的文件。实时工作区与已发布快照使用各自的读取接口。
 
 | HTTP | 内容 |
 |---|---|
 | `GET /api/v1/workspaces` | 工作区配置与实例目录 |
-| `GET /api/v1/agent-instances/{id}/workspace?path=` | 实例相对目录 |
+| `GET /api/v1/agent-instances/{id}/workspace?path=&offset=0` | 工作区相对目录 |
+| `GET /api/v1/workspaces/changes` | 按 `task_id`、`path` 筛选，传 `before=上页的 next_before` 继续 |
+| `GET /api/v1/workspaces/changes/{seq}/previous` | 取回修改或删除前的原始文件，另存后核对 |
 | `GET /api/v1/agent-instances/{id}/workspace/file?path=` | 文本文件预览 |
 | `GET /api/v1/workspace-artifacts` | 不可变文件 / JSON 产物 |
 | `GET /api/v1/workspace-artifacts/{id}` | 快照原文与来源 |
@@ -72,4 +78,4 @@
 
 平台身份来自当前 Run，工具参数不能伪造其他实例或来源 Run。HTTP 操作者使用既有本地认证，工作区文件操作暂未增加独立 CLI/MCP 写入口。
 
-数据库使用 `workspace_artifacts` 和 `workspace_commands` 保存快照与幂等回执；实例文件位于独立数据目录，不随 SQLite 备份自动打包。工作区提供 UTF-8 文件与 JSON 操作，不包含通用 shell、二进制文件编辑或代码执行环境。
+数据库使用 `workspace_artifacts` 和 `commands` 保存快照与幂等回执；实时文件位于设备工作区，不随 SQLite 备份自动打包。工作区提供 UTF-8 文件与 JSON 操作，不包含通用 shell、二进制文件编辑或代码执行环境。

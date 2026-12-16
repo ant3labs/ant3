@@ -250,6 +250,7 @@ crates/
 │   │   │   ├── plugins.rs
 │   │   │   └── sqlite.rs
 │   │   ├── workspaces/
+│   │   │   ├── history.rs
 │   │   │   ├── mod.rs
 │   │   │   └── specs.rs
 │   │   ├── colony_environment.rs
@@ -414,6 +415,7 @@ crates/
     │   │   ├── verification.md
     │   │   └── visual_design.md
     │   ├── workspaces/
+    │   │   ├── changes.rs
     │   │   ├── documents.rs
     │   │   ├── mod.rs
     │   │   ├── text.rs

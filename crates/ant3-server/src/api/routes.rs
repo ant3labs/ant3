@@ -45,6 +45,8 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/runs/{id}", get(run))
         .route("/api/v1/runs/{id}/cancel", post(cancel))
         .route("/api/v1/workspaces", get(workspace_catalog))
+        .route("/api/v1/workspaces/changes", get(workspace_changes))
+        .route("/api/v1/workspaces/changes/{seq}/previous", get(workspace_previous))
         .route(
             "/api/v1/agent-instances/{id}/workspace",
             get(workspace_files),
