@@ -12,6 +12,13 @@ pub(super) struct Offer {
     expires: i64,
 }
 
+// Some old clients copied the server-generated wrapper as user input.
+// Only recognize the complete legacy envelope. Never prepend it again.
+pub(super) const LEGACY: &str = "工作坊共同任务。你是当前设备自主认领的成员，只执行本机这一份。无需分派其他成员，禁止 SSH 或代替其他设备作答。直接返回本机证据和结果，不能执行时说明原因。\n";
+pub(super) fn legacy_body(text: &str) -> Option<&str> {
+    text.strip_prefix(LEGACY)
+        .filter(|body| !body.trim().is_empty())
+}
 pub(super) fn publish(
     app: &App,
     g: &Group,
@@ -39,14 +46,10 @@ pub(super) fn publish(
     }
     participants.sort();
     let mut task = input.task;
-    let text = task
-        .instructions
-        .trim()
-        .strip_prefix("/all ")
-        .unwrap_or(&task.instructions);
-    task.instructions = format!(
-        "工作坊共同任务。你是当前设备自主认领的成员，只执行本机这一份。无需分派其他成员，禁止 SSH 或代替其他设备作答。直接返回本机证据和结果，不能执行时说明原因。\n{text}"
-    );
+    if let Some(body) = legacy_body(&task.instructions) {
+        task.instructions = format!("/all {body}");
+        task.title = task.instructions.chars().take(50).collect();
+    }
     task.validate()?;
     let mut receipt =
         app.store
@@ -122,6 +125,9 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
             else {
                 continue;
             };
+            if let Some(text) = task["instructions"].as_str().and_then(legacy_body) {
+                task["instructions"] = json!(format!("/all {text}"));
+            }
             task["participation_root"] = json!(root);
             task["participation_expires"] = json!(expires);
             task["participants"] = serde_json::from_str(members)?;
@@ -358,4 +364,82 @@ pub(in crate::api) async fn approve(
         questions.retain(|q| q["id"] != question);
     }
     Ok(Json(task))
+}
+
+// Keep remote milestones on the origin's ordinary history/SSE sequence.
+// Never import raw tool arguments, files, model prompts or executable events.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Activity {
+    seq: i64,
+    at: i64,
+    root: String,
+    task_id: String,
+    run_id: String,
+    instance_id: String,
+    preset_name: String,
+    kind: String,
+    data: Value,
+}
+fn milestone(kind: &str) -> bool {
+    matches!(
+        kind,
+        "board.task_claimed"
+            | "board.task_settled"
+            | "board.progress_updated"
+            | "execution.tool_started"
+            | "execution.tool_completed"
+            | "execution.model_started"
+    )
+}
+pub(super) fn activity(
+    store: &Store,
+    g: &Group,
+    member: &Member,
+    after: i64,
+) -> PResult<Vec<Activity>> {
+    Ok(store.transaction(|tx|{
+        let mut q=tx.prepare("SELECT e.seq,e.at,p.root,p.task,m.run_id,m.instance_id,i.preset_name,e.kind,e.body
+           FROM workshop_participation p JOIN board_members m ON m.task_id=p.task
+           JOIN board_tasks t ON t.id=p.task JOIN instances i ON i.id=m.instance_id JOIN events e ON e.subject IN (p.task,m.run_id)
+           WHERE p.workshop=? AND p.root!=p.task AND e.seq>? AND EXISTS (SELECT 1 FROM json_each(p.members) WHERE value=?)
+             AND e.kind IN ('board.task_claimed','board.task_settled','board.progress_updated','execution.tool_started','execution.tool_completed','execution.model_started')
+             AND (e.subject=m.run_id OR json_extract(e.body,'$.run_id')=m.run_id OR (e.kind='board.task_settled' AND t.run_id=m.run_id))
+           ORDER BY e.seq LIMIT 64")?;
+        let rows=q.query_map(params![g.workshop,after,member.id],|r|Ok((Activity{seq:r.get(0)?,at:r.get(1)?,root:r.get(2)?,task_id:r.get(3)?,run_id:r.get(4)?,instance_id:r.get(5)?,preset_name:r.get(6)?,kind:r.get(7)?,data:Value::Null},r.get::<_,String>(8)?)))?;
+        let mut result=vec![];
+        for row in rows {
+            let(mut a,raw)=row?;
+            let body:Value=serde_json::from_str(&raw)?;
+            let d=&body["data"];
+            a.data=match a.kind.as_str(){
+                "execution.tool_started"=>json!({"name":d["name"],"id":d["id"]}),
+                "execution.tool_completed"=>json!({"name":d["call"]["name"],"id":d["call"]["id"],"exit_code":d["output"]["content"]["exit_code"]}),
+                "execution.model_started"=>json!({"round":d["round"]}),
+                _=>json!({"run_id":a.run_id,"state":body["state"],"message":body["message"],"title":body["title"]}),
+            };
+            result.push(a);
+        }
+        Ok(result)
+    })?)
+}
+
+pub(super) fn import_activity(
+    tx: &Transaction<'_>,
+    g: &Group,
+    peer: &str,
+    rows: &[Activity],
+) -> ant3_platform::domain::PResult<()> {
+    for a in rows {
+        if !milestone(&a.kind) || !a.data.is_object() {
+            continue;
+        }
+        let fresh=tx.execute("INSERT INTO workshop_activity_cursor(workshop,peer,seq) VALUES(?,?,?) ON CONFLICT(workshop,peer) DO UPDATE SET seq=excluded.seq WHERE excluded.seq>workshop_activity_cursor.seq",params![g.workshop,peer,a.seq])?;
+        if fresh == 0 {
+            continue;
+        }
+        let mut body = serde_json::to_value(a)?;
+        body["source_device"] = json!(peer);
+        tx.execute("INSERT INTO events(kind,subject,body,at) SELECT 'workshop.activity',p.root,?,? FROM workshop_participation p WHERE p.workshop=? AND p.root=? AND p.task=p.root AND EXISTS (SELECT 1 FROM json_each(p.members) WHERE value=?)",params![body.to_string(),a.at,g.workshop,a.root,peer])?;
+    }
+    Ok(())
 }

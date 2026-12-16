@@ -151,6 +151,7 @@ pub(crate) fn start(
         CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
         CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
         CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
+        CREATE TABLE IF NOT EXISTS workshop_activity_cursor(workshop TEXT,peer TEXT,seq INTEGER,PRIMARY KEY(workshop,peer));
         CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));")?;
         Ok(())
     })?;
@@ -537,12 +538,16 @@ fn records(
 
 #[derive(Deserialize, Serialize)]
 struct Cursor {
+    #[serde(default)]
+    activity: i64,
     tasks: HashMap<String, String>,
     version: i64,
     chat: i64,
 }
 #[derive(Deserialize, Serialize)]
 struct Snapshot {
+    #[serde(default)]
+    activity: Vec<participation::Activity>,
     #[serde(default)]
     offers: Vec<participation::Offer>,
     #[serde(default)]
@@ -613,6 +618,7 @@ async fn snapshot(
         .collect();
     let capabilities = capabilities(&app)?;
     Ok(Json(Snapshot {
+        activity: participation::activity(&app.store, &group, &member, cursor.activity)?,
         checkpoints: checkpoints::pending(&app.store, &group, &member)?,
         offers: participation::offers(&app.store, &group)?
             .into_iter()
@@ -649,7 +655,18 @@ impl Peer {
             }
         };
         let tasks = self.mirror.read().unwrap().hashes.clone();
+        let activity = store.transaction(|tx| {
+            Ok(tx
+                .query_row(
+                    "SELECT seq FROM workshop_activity_cursor WHERE workshop=? AND peer=?",
+                    params![group.workshop, id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(0))
+        })?;
         let cursor = Cursor {
+            activity,
             version,
             chat,
             tasks,
@@ -722,6 +739,7 @@ impl Peer {
             }
             snapshot.records.retain(|key,_|shares(key,&self.member));
             records(tx,group,snapshot.records)?;
+            participation::import_activity(tx, group, id, &snapshot.activity)?;
             for (seq,at,body) in snapshot.messages {
                 if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
                 let mut message:Value=serde_json::from_str(&body)?;
@@ -1511,9 +1529,12 @@ mod tests {
         );
         // A phone with a queued, pre-routing JSON payload must be able to
         // retry the same publication after upgrading to the auto-aware client.
-        for auto in [false, true] {
-            let mut body = json!({"title":"本机环境","instructions":"/all 检查本机操作系统","acceptance":"ok"});
-            if auto {
+        for auto in [None, Some(true), Some(false)] {
+            let mut body = json!({"title":"/all 检查本机操作系统","instructions":"/all 检查本机操作系统","acceptance":"ok"});
+            if auto == Some(false) {
+                body["instructions"] = json!(format!("{}检查本机操作系统", participation::LEGACY));
+                body["title"] = json!("工作坊共同任务");
+            } else if auto == Some(true) {
                 body["execution_device"] = json!("auto");
             }
             let request = Request::builder()
@@ -1537,7 +1558,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|t| t["title"] == "本机环境")
+                    .filter(|t| t["instructions"] == "/all 检查本机操作系统")
                     .count(),
                 1
             );
@@ -1560,6 +1581,7 @@ mod tests {
             .filter(|v| v["root_id"] == root && v["parent_id"].is_null())
             .collect::<Vec<_>>();
         assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["instructions"], "/all 检查本机操作系统");
         assert_eq!(roots[0]["responses"].as_array().unwrap().len(), 2);
         groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
         stores[0].transaction(|tx|{
@@ -1574,7 +1596,7 @@ mod tests {
         assert!(interim["result"].is_null());
         for db in &stores {
             db.transaction(|tx|{
-                tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','from local instance') WHERE title='本机环境'",[])?;
+                tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','from local instance') WHERE instructions='/all 检查本机操作系统'",[])?;
                 Ok(())
             })?;
         }
@@ -1704,6 +1726,74 @@ mod tests {
         assert_eq!(resumed.len(), 1);
         assert_eq!(resumed[0]["agent_id"], run["instance_id"]);
         assert_eq!(resumed[0]["attachments"][0]["name"], "checkpoint.json");
+        // Only timeline metadata goes to the origin. Local pagination and
+        // redelivery must work after a client reconnect.
+        let second = stores[1].board_snapshot()?["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["instructions"] == "/all 检查本机操作系统")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        stores[1].transaction(|tx| {
+            tx.execute(
+                "UPDATE board_tasks SET state='pending',result=NULL WHERE id=?",
+                [&second],
+            )?;
+            Ok(())
+        })?;
+        stores[1].publish(ant3_domain::Preset {
+            name: "timeline".into(),
+            version: "1".into(),
+            purpose: "test".into(),
+            objective: "test".into(),
+            instructions: "test".into(),
+            protocol: ant3_domain::Protocol::Demo,
+            plugin: None,
+        })?;
+        stores[1].provision_board_task(&second, "timeline", "1", "verify timeline")?;
+        let worker = stores[1].claim()?.unwrap();
+        let worker_id = worker["id"].as_str().unwrap();
+        stores[1].claim_board_task(worker_id, &second)?;
+        stores[1].record(
+            "execution.tool_started",
+            worker_id,
+            json!({"data":{"id":"item","name":"read","arguments":"not shared"}}),
+        )?;
+        stores[1].finish(
+            worker_id,
+            worker["instance_id"].as_str().unwrap(),
+            "completed",
+            json!({"output":"test"}),
+        )?;
+        stores[1].reconcile_board()?;
+        for _ in 0..2 {
+            groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
+        }
+        let timeline = stores[0].chat_activity(Some(&root), None, None, true)?;
+        let entries = timeline["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["task_id"] == second)
+            .collect::<Vec<_>>();
+        for kind in [
+            "board.task_claimed",
+            "execution.tool_started",
+            "board.task_settled",
+        ] {
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|e| e["kind"] == kind && e["run_id"] == worker_id)
+                    .count(),
+                1,
+                "{entries:?}"
+            );
+        }
+        assert!(!timeline.to_string().contains("not shared"));
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))

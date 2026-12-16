@@ -228,11 +228,16 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
 // Operators can also explicitly select a shared board task with /all.
 pub(super) fn per_device(text: &str) -> bool {
     let text = text.trim();
-    if text.starts_with("/all ") {
+    if text
+        .strip_prefix("/all")
+        .is_some_and(|tail| tail.starts_with(char::is_whitespace) && !tail.trim().is_empty())
+        || participation::legacy_body(text).is_some()
+    {
         return true;
     }
     // Only explicit per-device imperatives at the beginning of an operator
     // request. Never infer a broadcast from quoted material or tool output.
+    let text = text.strip_prefix("这是接力任务，").unwrap_or(text);
     let text = ["请让", "请", "我意思是", "让", "麻烦"]
         .iter()
         .find_map(|prefix| text.strip_prefix(prefix))
@@ -254,6 +259,7 @@ pub(super) fn per_device(text: &str) -> bool {
             "各自",
             "各执行",
             "都执行",
+            "都需要告知",
             "都启动",
             "上的蚂蚁都",
             "上都要启动",

@@ -203,7 +203,7 @@ impl Store {
                         OR json_extract(body,'$.tool_calls') IS NOT NULL
                         OR json_extract(body,'$.documents_read') IS NOT NULL
                 ))
-                AND e.kind IN ('board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
+                AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.audit_settled','board.routing_deferred',
                     'execution.started','execution.model_started','execution.model_completed',
@@ -215,7 +215,7 @@ impl Store {
                     'execution.command_started','execution.command_completed',
                     'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
                     'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
-                AND (NOT ?4 OR e.kind IN ('board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
+                AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
                     'board.peer_recruited','board.progress_updated','board.task_settled',
                     'board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress',
                     'execution.tool_completed','execution.model_started','execution.model_progress',
@@ -246,6 +246,11 @@ impl Store {
         })?.map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
             let body: Value = serde_json::from_str(&body)?;
+            if kind=="workshop.activity" {
+                return Ok(json!({"seq":seq,"kind":body["kind"],"subject":body["task_id"],"at":at,"root_id":root,
+                    "task_id":body["task_id"],"instance_id":body["instance_id"],"run_id":body["run_id"],
+                    "preset_name":body["preset_name"],"source_device":body["source_device"],"data":body["data"]}));
+            }
             let presentation = execution::project(&kind, &body, language);
             let mut data = match kind.as_str() {
                 "execution.text_delta" | "execution.text_snapshot" | "execution.text_end"
