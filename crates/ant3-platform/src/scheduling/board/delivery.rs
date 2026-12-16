@@ -109,7 +109,9 @@ pub(super) fn index(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
 /// Older results stay addressable without copying their reports into each run.
 pub(super) fn brief(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
     let mut stmt = tx.prepare(
-        "SELECT id,substr(title,1,100),substr(json_extract(result,'$.output'),1,401)
+        "SELECT id,substr(title,1,100),substr(json_extract(result,'$.output'),1,401),
+                (SELECT label FROM board_evidence_sources WHERE task_id=board_tasks.id),
+                json_extract(result,'$.runtime_sample'),json_extract(result,'$.source')
          FROM board_tasks WHERE parent_id=?1 AND state='completed'
          AND source_run_id=(SELECT source_run_id FROM board_tasks
              WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
@@ -122,10 +124,16 @@ pub(super) fn brief(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
     for row in stmt.query_map([task], |r| {
         let answer: Option<String> = r.get(2)?;
         let full = answer.as_ref().is_some_and(|s| s.chars().count() <= 400);
-        Ok(
-            json!({"task_id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
-            "complete_answer":full,"answer":answer.unwrap_or_default()}),
-        )
+        let mut item=json!({"task_id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
+            "complete_answer":full,"answer":answer.unwrap_or_default()});
+        if let Some(label)=r.get::<_,Option<String>>(3)? {
+            item["source_label"]=json!(label);
+            item["source"]=json!(r.get::<_,Option<String>>(5)?);
+            if let Some(facts)=r.get::<_,Option<String>>(4)? {
+                item["runtime_sample"]=serde_json::from_str(&facts).unwrap_or_default();
+            }
+        }
+        Ok(item)
     })? {
         let child = row?;
         let size = child.to_string().len() + 1;

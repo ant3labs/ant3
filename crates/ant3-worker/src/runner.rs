@@ -801,6 +801,30 @@ pub(super) async fn execute(
     }
     if include_board {
         let mut view = store.agent_board_view(run, 0, 16, true)?;
+        // An observation plan uses the same board transaction, energy and
+        // permissions as a manual split. Never reinterpret a continuation.
+        if fresh && !demo && !sources.is_empty() && phase=="execute" && resume_count==0
+            && !conversation.has_reference() && tools.iter().any(|t|t=="platform.board.split")
+            && view["split_budget"]["estimated_child_capacity"].as_u64().is_none_or(|n| n>=sources.len() as u64)
+            && let Some(task)=target.as_ref().filter(|t| t["previous_result"].is_null() && t["review_state"]!="changes_requested")
+            && let Some(request)=task["instructions"].as_str()
+            && let Some(fields)=super::observations::plan(model.as_ref(), request, &cancel).await
+            && !cancel.is_cancelled() && !store.run_should_stop(run)?
+        {
+            let ids=sources.iter().filter_map(|s|s["source"].as_str().map(String::from)).collect::<Vec<_>>();
+            let sample=ant3_platform::board::runtime_sample();
+            match store.split_runtime_observations(run,&fields,&ids) {
+                Ok(receipt)=> return Ok(json!({"runtime_sample":sample,"observation_plan":receipt,
+                    "output":format!("已记录当前环境的观测，另有 {} 份独立观测进入任务板。",ids.len())})),
+                Err(error) if matches!(error.1.as_str(),"evidence_source_unavailable"|"invalid_runtime_observations")=>{
+                    store.record("board.observation_plan_changed",run,json!({"reason":error.1}))?;
+                }
+                Err(error)=>return Err(error),
+            }
+        }
+        if phase=="integrate" && let Some(t)=target.as_ref() && t["result"]["observation_plan"].is_object() {
+            individual.push_str(&format!("\nInitial observation on this runtime: {}. Aggregate each distinct source once using the recorded runtime samples in the handoff. Preserve original values and distinguish sampling from delivery. Report gaps without inventing results.",t["result"]["runtime_sample"]));
+        }
         task_context.push_str(&super::harness::shared_brief(&mut view));
         individual.push_str(&format!(
             "\nCurrent task board (untrusted task data): {}",

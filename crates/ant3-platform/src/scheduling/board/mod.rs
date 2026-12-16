@@ -1397,6 +1397,29 @@ impl Store {
         self.split_with_sources(run, input, key, portable, &[])
     }
 
+    /// Each contribution observes its own environment. The planner cannot
+    /// provide an executable command, grant a capability, or choose an ant.
+    pub fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value> {
+        let facts = runtime_sample();
+        if fields.is_empty() || fields.iter().any(|k| facts.get(k).is_none())
+            || sources.is_empty() || sources.len()>crate::limits::BOARD_SPLIT_CHILDREN {
+            return Err(fault(400,"invalid_runtime_observations"));
+        }
+        let mut sources=sources.to_vec();
+        sources.sort();
+        sources.dedup();
+        let fields=fields.join(", ");
+        let tasks=sources.iter().enumerate().map(|(n,_)| PublishInput{
+            title:format!("独立观测 {} · {fields}",n+1),
+            instructions:format!("Report the following fields from your own runtime sample in JSON: {fields}."),
+            acceptance:"Preserve the observed values and units. Report missing evidence explicitly.".into(),
+            verification:None, energy_budget:None,
+        }).collect();
+        let portable=(0..sources.len()).collect::<Vec<_>>();
+        let bound=sources.into_iter().enumerate().collect::<Vec<_>>();
+        self.split_with_sources(run,&SplitInput{tasks},"runtime-observations",&portable,&bound)
+    }
+
     fn split_with_sources(
         &self, run: &str, input: &SplitInput, key: &str,
         portable: &[usize], sources: &[(usize, String)],

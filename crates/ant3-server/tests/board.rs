@@ -3169,3 +3169,30 @@ async fn source_observations_are_bound_to_their_origin_and_expire() {
     let missing=store.board_task(receipt["task_ids"][1].as_str().unwrap()).unwrap();
     assert_eq!(missing["state"],"failed","{missing}");
 }
+
+#[test]
+fn independent_evidence_replays_without_duplicating_work_and_preserves_samples() {
+    let (s,root)=fixture();
+    let lead=provision(&s,&root);
+    s.claim_board_task(id(&lead),id(&root)).unwrap();
+    s.offer_source("site","Lab").unwrap();
+    let sources=vec!["site".into(),"site".into()];
+    let split=|key:&str|s.split_runtime_observations(id(&lead),&[key.into()],&sources);
+    assert!(split("secret").is_err());
+    let receipt=split("arch").unwrap();
+    assert_eq!(split("arch").unwrap(),receipt);
+    assert!(split("os").is_err());
+    assert_eq!(receipt["task_ids"].as_array().unwrap().len(),1);
+    finish(&s,&lead,"completed");
+    let child=receipt["task_ids"][0].as_str().unwrap();
+    s.provision_board_task(child,"reader","1","local evidence").unwrap();
+    let job=s.claim_workshop_run("site",std::time::Duration::from_secs(30),1).unwrap().unwrap();
+    s.begin_remote_dispatch(&job.lease).unwrap();
+    let sample=ant3_platform::board::runtime_sample();
+    s.finish_remote_dispatch(&job.lease,"completed",json!({"output":"recorded","source":"site","runtime_sample":sample})).unwrap();
+    s.reconcile_board().unwrap();
+    let root=s.board_task(id(&root)).unwrap();
+    assert_eq!(root["state"],"pending");
+    let prompt=s.execution_prompt(&root).unwrap();
+    assert!(prompt.contains("Lab") && prompt.contains(sample["sampled_at"].as_str().unwrap()),"{prompt}");
+}

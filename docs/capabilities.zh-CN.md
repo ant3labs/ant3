@@ -427,6 +427,7 @@ crates/
     │   ├── lib.rs
     │   ├── limits.rs
     │   ├── local.rs
+    │   ├── observations.rs
     │   ├── plugins.rs
     │   ├── process.rs
     │   ├── recovery.rs

@@ -27,6 +27,7 @@ pub use interaction::file_runtime_available;
 mod plugins;
 mod recovery;
 mod runner;
+mod observations;
 mod scheduler;
 mod titles;
 mod self_check;
