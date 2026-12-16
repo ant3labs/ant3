@@ -994,6 +994,7 @@ impl Group {
         }
         participation::project(self, board);
         board["workshop_protocol"] = json!(2);
+        board["attachment_routing"] = json!(true);
         board["workshop_id"] = json!(self.workshop);
         board["device_id"] = json!(self.device);
         board["peers"] = json!(devices);
@@ -1015,6 +1016,9 @@ impl Group {
 }
 pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> Response {
     let Some(group) = req.extensions().get::<Group>().cloned() else {
+        if req.headers().contains_key("x-ant3-execution-device") {
+            return fault(404, "unknown_execution_device").into_response();
+        }
         return next.run(req).await;
     };
     let (parts, body) = req.into_parts();
@@ -1072,6 +1076,22 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                             .map(str::to_owned);
                     }
                     break;
+                }
+            }
+        }
+        // Keep the original multipart bytes intact. The routing header is consumed
+        // here, so older workshop peers receive an ordinary attachment upload.
+        if let Some(device) = parts.headers.get("x-ant3-execution-device") {
+            let Ok(device) = device.to_str() else {
+                return fault(400, "invalid_execution_device").into_response();
+            };
+            if id.is_some() || device.is_empty() {
+                return fault(400, "invalid_execution_device").into_response();
+            }
+            if device != group.device {
+                target = group.peers.iter().find(|p| p.member.id == device);
+                if target.is_none() {
+                    return fault(404, "unknown_execution_device").into_response();
                 }
             }
         }
@@ -2115,6 +2135,31 @@ mod tests {
         assert_eq!(owner.workspace_artifact_bytes(receipt["id"].as_str().unwrap())?,[0,255]);
         transport.worker(&worker::Operation::Finish{lease:lease.clone(),outcome:worker::Outcome::Answer{text:"done".into()}}).await?;
         assert!(transport.worker(&file).await.is_err());
+        let upload = |device: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/board/tasks/with-attachments")
+                .header("host", "localhost")
+                .header("authorization", "Bearer owner")
+                .header("content-type", "multipart/form-data; boundary=demo")
+                .header("idempotency-key", "targeted-upload")
+                .header("x-ant3-execution-device", device)
+                .body(Body::from(concat!(
+                    "--demo\r\nContent-Disposition: form-data; name=\"task\"\r\n\r\n",
+                    r#"{"title":"upload","instructions":"inspect","acceptance":"ok"}"#,
+                    "\r\n--demo\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"note.txt\"\r\n",
+                    "Content-Type: text/plain\r\n\r\nhello\r\n--demo--\r\n"
+                )))
+                .unwrap()
+        };
+        assert_eq!(routers[1].clone().oneshot(upload("missing")).await?.status(), 404);
+        let response = routers[1].clone().oneshot(upload(&devices[0])).await?;
+        assert_eq!(response.status(), 201);
+        let receipt: Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1000000).await?)?;
+        let uploaded = receipt["id"].as_str().unwrap();
+        assert_eq!(stores[0].board_task(uploaded)?["attachments"][0]["name"], "note.txt");
+        assert!(stores[1].board_task(uploaded).is_err());
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))
