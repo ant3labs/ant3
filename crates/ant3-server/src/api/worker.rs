@@ -9,6 +9,7 @@ pub(crate) const OUTPUT_BYTES: usize = 256 * 1024;
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Claim,
+    Offer,
     Board {
         lease: RunLease,
         call: ant3::Call,
@@ -34,6 +35,7 @@ pub enum Operation {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Outcome {
     Answer { text: String },
+    Observation { text: String, facts: Value },
     Failed,
     Cancelled,
 }
@@ -68,7 +70,7 @@ pub(super) async fn service(
         .ok_or_else(|| fault(403, "worker_pairing_required"))?;
     let store = &app.store;
     let lease = match &mut operation {
-        Operation::Claim => None,
+        Operation::Claim | Operation::Offer => None,
         Operation::Board { lease, .. }
         | Operation::Start { lease }
         | Operation::Renew { lease }
@@ -85,7 +87,11 @@ pub(super) async fn service(
         )?;
     }
     let result = match operation {
-        Operation::Claim => {
+        Operation::Claim | Operation::Offer => {
+            if matches!(operation, Operation::Offer) {
+                let peer = member.as_ref().ok_or_else(|| fault(403, "workshop_required"))?;
+                store.offer_source(worker, &peer.name)?;
+            }
             let _gate = if let Some(gate) = work_gate.as_deref() {
                 Some(
                     gate.try_read()
@@ -179,6 +185,14 @@ pub(super) async fn service(
         )?,
         Operation::Finish { lease, outcome } => {
             let (state, report) = match outcome {
+                Outcome::Observation { text, facts } => {
+                    if member.is_none() || text.trim().is_empty() || text.len() > OUTPUT_BYTES
+                        || !facts.is_object() || facts.to_string().len() > 512
+                        || !facts["sampled_at"].is_string() {
+                        return Err(fault(400, "invalid_worker_observation"));
+                    }
+                    ("completed", json!({"output":text,"runtime_sample":facts,"source":worker}))
+                }
                 Outcome::Answer { text }
                     if !text.trim().is_empty() && text.len() <= OUTPUT_BYTES =>
                 {

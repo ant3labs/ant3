@@ -34,6 +34,35 @@ pub use ant3_domain::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_domain::traces::TraceInput;
+/// Public runtime facts sampled where a contribution actually executes.
+/// No shell, filesystem, network address or process environment access.
+pub fn runtime_sample() -> Value {
+    let at = now();
+    json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "parallelism": std::thread::available_parallelism().ok().map(|n| n.get()),
+        "sampled_at":chrono::DateTime::from_timestamp_millis(at)
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis,true))})
+}
+
+impl Store {
+    pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
+        self.transaction(|tx| {
+            tx.execute("INSERT INTO workshop_sources(worker_id,label,available_until) VALUES(?,?,?)
+                ON CONFLICT(worker_id) DO UPDATE SET label=excluded.label,available_until=excluded.available_until",
+                params![worker,label,now()+15000])?;
+            Ok(())
+        })
+    }
+
+    pub fn evidence_sources(&self) -> PResult<Vec<Value>> {
+        self.transaction(|tx| {
+            let mut stmt = tx.prepare("SELECT worker_id,label FROM workshop_sources WHERE available_until>? ORDER BY worker_id")?;
+            Ok(stmt.query_map([now()], |row| Ok(json!({"source":row.get::<_,String>(0)?,
+                "label":row.get::<_,String>(1)?})))?.collect::<Result<Vec<_>,_>>()?)
+        })
+    }
+}
+
 pub(crate) fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
@@ -506,7 +535,7 @@ pub fn task_prompt(task: &Value) -> String {
     )
 }
 
-fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<&str>) -> PResult<()> {
+pub(crate) fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<&str>) -> PResult<()> {
     tx.execute(
         "UPDATE board_tasks SET state=?,error=?,finished_at=? WHERE id=?",
         params![state, error, now(), id],
@@ -1365,6 +1394,13 @@ impl Store {
         key: &str,
         portable: &[usize],
     ) -> PResult<Value> {
+        self.split_with_sources(run, input, key, portable, &[])
+    }
+
+    fn split_with_sources(
+        &self, run: &str, input: &SplitInput, key: &str,
+        portable: &[usize], sources: &[(usize, String)],
+    ) -> PResult<Value> {
         key_valid(key)?;
         if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
             return Err(fault(400, "invalid_board_split"));
@@ -1381,7 +1417,9 @@ impl Store {
                 return Err(fault(409, "split_requires_collaboration"));
             }
             let portable: std::collections::BTreeSet<_> = portable.iter().copied().collect();
-            let fingerprint = if portable.is_empty() {
+            let fingerprint = if !sources.is_empty() {
+                json!({"tasks":input.tasks,"portable":portable,"sources":sources}).to_string()
+            } else if portable.is_empty() {
                 serde_json::to_string(input)?
             } else {
                 json!({"tasks":input.tasks,"portable":portable}).to_string()
@@ -1401,12 +1439,23 @@ impl Store {
                           ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)",
                 params![parent,t["created_at"].as_i64()],|r|r.get(0))?;
             if existing {return Err(fault(409,"board_task_already_split"));}
+            if !sources.is_empty() {
+                let attached:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_task_attachments WHERE task_id=?)",
+                    [s["root_id"].as_str()], |r|r.get(0))?;
+                if attached {return Err(fault(409,"source_requires_unattached_root"));}
+            }
             let mut children=vec![];
             for (index, input) in input.tasks.iter().enumerate() {
                 let child=new_id();
                 insert_task(tx,&child,s["root_id"].as_str().unwrap(),Some(parent),input,depth+1,Some(run))?;
                 if portable.contains(&index) {
                     tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [&child])?;
+                }
+                if let Some((_,source))=sources.iter().find(|(i,_)|*i==index) {
+                    let added=tx.execute("INSERT INTO board_evidence_sources(task_id,worker_id,label)
+                        SELECT ?,worker_id,label FROM workshop_sources WHERE worker_id=? AND available_until>?",
+                        params![child,source,now()])?;
+                    if added==0 { return Err(fault(409,"evidence_source_unavailable")); }
                 }
                 children.push(child);
             }

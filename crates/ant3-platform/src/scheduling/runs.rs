@@ -232,6 +232,22 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
 }
 pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, replacement:Option<&str>) -> PResult<Option<(String, Value)>> {
     crate::lifecycle::reconcile(tx)?;
+    // A missing source must never silently turn into a local observation.
+    // Fail bounded waits explicitly so the parent cannot wait indefinitely.
+    let expired = tx.query_row(
+        "SELECT r.id,r.instance_id,m.task_id FROM runs r JOIN board_members m ON m.run_id=r.id
+         JOIN board_evidence_sources e ON e.task_id=m.task_id
+         LEFT JOIN run_leases l ON l.run_id=r.id
+         WHERE r.state='queued' AND r.cancel_requested=0 AND (r.created_at<=? OR l.generation>=3) LIMIT 1",
+         [at-180_000], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))
+    ).optional()?;
+    if let Some((run, agent, task))=expired {
+        if matches!(crate::board::task(tx,&task)?["state"].as_str(), Some("pending"|"running")) {
+            crate::board::settle(tx,&task,"failed",Some("evidence_source_unavailable"))?;
+        }
+        tx.execute("UPDATE runs SET state='running' WHERE id=?", [&run])?;
+        finish_run(tx,&run,&agent,"failed",json!({"error":{"code":"evidence_source_unavailable"}}))?;
+    }
     let row = tx.query_row(
         "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
                 coalesce(json_extract(r.report,'$.operator_paused'),0)
@@ -239,15 +255,18 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
          LEFT JOIN run_waits w ON w.run_id=r.id
          LEFT JOIN board_members m ON m.run_id=r.id
          LEFT JOIN board_tasks t ON t.id=m.task_id
+         LEFT JOIN board_evidence_sources src ON src.task_id=t.id
          LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
               AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
               AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL
               AND (NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
-                   OR (?3 IS NOT NULL AND EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.worker_id<>?3 AND l.generation<3 AND l.expires_at IS NULL)))
+                   OR (?3 IS NOT NULL AND EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND (l.worker_id<>?3 OR src.worker_id=?3) AND l.generation<3 AND l.expires_at IS NULL)))
               AND NOT EXISTS(SELECT 1 FROM board_task_attachments a WHERE a.task_id=t.root_id)
               AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
          WHERE (r.state='queued' OR (r.state='waiting' AND r.cancel_requested=0
                 AND coalesce(w.wake_at,json_extract(r.report,'$.question.expires_at'))<=?1))
+           AND (src.worker_id IS NULL OR (src.worker_id=?3 AND portable.task_id IS NOT NULL
+                AND r.created_at>?1-180000 AND NOT EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.generation>=3)))
            AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
              OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1) END
          ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",

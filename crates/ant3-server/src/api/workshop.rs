@@ -31,7 +31,7 @@ struct Config {
 #[derive(Deserialize)]
 pub(super) struct Member {
     id: String,
-    name: String,
+    pub(super) name: String,
     addr: SocketAddr,
     secret: String,
     #[serde(default)]
@@ -317,7 +317,7 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    if let Ok(value) = peer.worker(&worker::Operation::Claim).await
+                    if let Ok(value) = peer.worker(&worker::Operation::Offer).await
                         && !value.is_null()
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
@@ -1945,7 +1945,8 @@ mod tests {
         let child = split["task_ids"][0].as_str().unwrap();
         let ant = stores[1].provision_board_task(child, "timeline", "1", "independent")?;
         let transport = &groups[0].peers[0];
-        let claim = transport.worker(&worker::Operation::Claim).await?;
+        let claim = transport.worker(&worker::Operation::Offer).await?;
+        assert!(stores[1].evidence_sources()?.iter().any(|s|s["source"]==devices[0]));
         assert_eq!(claim["agent_id"], ant["instance_id"]);
         assert_eq!(claim["root_id"], fid);
         let assignment: worker::Assignment = serde_json::from_value(claim)?;

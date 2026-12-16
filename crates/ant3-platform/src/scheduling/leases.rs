@@ -27,7 +27,7 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, false, 1)
+        self.claim_execution(worker_id, duration, false, 1, false)
     }
 
     pub fn claim_remote_run(
@@ -35,7 +35,7 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, true, 1)
+        self.claim_execution(worker_id, duration, true, 1, false)
     }
 
     // The authenticated kernel offers execution capacity. Each lease remains
@@ -51,6 +51,7 @@ impl Store {
             duration,
             true,
             capacity.min(crate::limits::WORKERS),
+            true,
         )
     }
     fn claim_execution(
@@ -59,6 +60,7 @@ impl Store {
         duration: Duration,
         remote: bool,
         capacity: usize,
+        workshop: bool,
     ) -> PResult<Option<ClaimedRun>> {
         if !valid_name(worker_id) {
             return Err(fault(400, "invalid_run_worker"));
@@ -78,7 +80,7 @@ impl Store {
                 }
                 tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
             }
-            let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, (remote && capacity>1).then_some(worker_id))? else {
+            let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, workshop.then_some(worker_id))? else {
                 if remote {
                     tx.execute(
                         "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)

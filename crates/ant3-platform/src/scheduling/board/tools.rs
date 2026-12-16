@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"portable":{"type":"boolean","description":"Allow an attached execution device to answer this self-contained text-only leaf. Leave false for files, attachments, commands, tools, external agents, or follow-up questions."}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to answer this self-contained text-only leaf. Leave false for files, attachments, commands, tools, external agents, or follow-up questions."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "platform.board.read",
@@ -105,6 +105,7 @@ struct Split {
 struct SplitTask {
     #[serde(default)]
     portable: bool,
+    evidence_source: Option<String>,
     #[serde(flatten)]
     publication: super::PublishInput,
 }
@@ -192,13 +193,15 @@ impl Tool for BoardTool {
                 let input: Split =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
                 let portable = input.tasks.iter().enumerate()
-                    .filter_map(|(index, task)| task.portable.then_some(index))
+                    .filter_map(|(index, task)| (task.portable || task.evidence_source.is_some()).then_some(index))
                     .collect::<Vec<_>>();
-                self.store.split_board_task_with_portability(
+                let sources = input.tasks.iter().enumerate()
+                    .filter_map(|(i,t)| Some((i,t.evidence_source.clone()?))).collect::<Vec<_>>();
+                self.store.split_with_sources(
                     &self.run,
                     &SplitInput { tasks: input.tasks.into_iter().map(|task| task.publication).collect() },
                     &input.command_key,
-                    &portable,
+                    &portable, &sources,
                 )
             }
             4 => {

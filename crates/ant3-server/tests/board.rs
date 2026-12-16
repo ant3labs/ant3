@@ -3119,3 +3119,53 @@ fn workshop_agents_share_a_host_and_keep_identity_on_recovery() {
     assert_eq!(store.board_task(a.payload["task_id"].as_str().unwrap()).unwrap()["result"]["output"],"verified");
     assert_eq!(store.board_task(id(&root)).unwrap()["state"],"pending");
 }
+
+#[tokio::test]
+async fn source_observations_are_bound_to_their_origin_and_expire() {
+    use ant3::{CancellationToken, Context};
+    use std::time::Duration;
+    let (store,root)=fixture();
+    let lead=provision(&store,&root);
+    store.claim_board_task(id(&lead),id(&root)).unwrap();
+    let context=Context {
+        run_id:id(&lead).into(), source:"board".into(), event_id:"inspect".into(),
+        task:"inspect".into(), original_text:String::new(), metadata:json!({}),
+    };
+    let split=ant3_platform::board::tools(store.clone(),id(&lead)).into_iter()
+        .find(|t|t.spec().name=="platform.board.split").unwrap();
+    let request=json!({"command_key":"measure","tasks":[
+        {"title":"architecture","instructions":"Inspect architecture","acceptance":"identify","evidence_source":"lab"},
+        {"title":"capacity","instructions":"Inspect parallelism","acceptance":"measure","evidence_source":"other"}
+    ]});
+    let call=||split.execute(&context,request.clone(),CancellationToken::new());
+    store.offer_source("lab","Lab").unwrap();
+    assert!(call().await.is_err());
+    store.offer_source("other","Other").unwrap();
+    let receipt=call().await.unwrap().content;
+    store.transaction(|tx|{tx.execute("DELETE FROM workshop_sources",[])?; Ok(())}).unwrap();
+    assert_eq!(receipt,call().await.unwrap().content);
+    finish(&store,&lead,"completed");
+    for child in receipt["task_ids"].as_array().unwrap(){
+        store.provision_board_task(child.as_str().unwrap(),"reader","1","inspect").unwrap();
+    }
+    let ttl=Duration::from_secs(30);
+    assert!(store.claim().unwrap().is_none());
+    assert!(store.claim_remote_run("lab",ttl).unwrap().is_none());
+    assert!(store.claim_workshop_run("third",ttl,1).unwrap().is_none());
+    let lab=store.claim_workshop_run("lab",ttl,1).unwrap().unwrap();
+    assert_eq!(lab.payload["task_id"],receipt["task_ids"][0]);
+    store.begin_remote_dispatch(&lab.lease).unwrap();
+    store.transaction(|tx|{
+        tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?",[&lab.lease.run_id])?;
+        tx.execute("UPDATE runs SET created_at=0 WHERE state='queued'",[])?;
+        Ok(())
+    }).unwrap();
+    assert!(store.claim_workshop_run("other",ttl,1).unwrap().is_none());
+    let retry=store.claim_workshop_run("lab",ttl,1).unwrap().unwrap();
+    assert_eq!(lab.lease.run_id,retry.lease.run_id);
+    store.begin_remote_dispatch(&retry.lease).unwrap();
+    assert!(store.finish_remote_dispatch(&lab.lease,"completed",json!({"output":"late"})).is_err());
+    store.finish_remote_dispatch(&retry.lease,"completed",json!({"output":"arm64"})).unwrap();
+    let missing=store.board_task(receipt["task_ids"][1].as_str().unwrap()).unwrap();
+    assert_eq!(missing["state"],"failed","{missing}");
+}

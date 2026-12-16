@@ -32,6 +32,13 @@ END;
 CREATE TABLE IF NOT EXISTS board_portable_tasks(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS workshop_sources(
+ worker_id TEXT PRIMARY KEY,label TEXT NOT NULL,available_until INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_evidence_sources(
+ task_id TEXT PRIMARY KEY REFERENCES board_portable_tasks(task_id) ON DELETE CASCADE,
+ worker_id TEXT NOT NULL, label TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS remote_run_dispatches(
  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
  generation INTEGER NOT NULL
