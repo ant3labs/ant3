@@ -126,7 +126,7 @@ fn local_capabilities(store: &Store, model: bool) -> ant3_platform::domain::PRes
     })?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-        "model":model,
+        "model":model,"scratch_v1":ant3_worker::Scratch::enabled(store),
         "permissions":permissions,"effective":effective,"cost":cost,"free":ant3_platform::limits::WORKERS.saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )
@@ -338,14 +338,17 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    if let Ok(value) = peer.worker(&worker::Operation::Offer).await
+                    let workspace=ant3_worker::Scratch::enabled(&app.store) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
+                    let offer=if workspace {worker::Operation::OfferWorkspace} else {worker::Operation::Offer};
+                    if let Ok(value) = peer.worker(&offer).await
                         && !value.is_null()
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
                         let peer = peer.clone();
+                        let store=workspace.then(||app.store.clone());
                         running.spawn(async move {
                             let _permit = permit;
-                            let transport = remote_worker::Transport::Workshop(&peer);
+                            let transport = remote_worker::Transport::Workshop(&peer,store.as_ref());
                             if let Err(err) =
                                 remote_worker::execute(&transport, model.as_ref(), assignment).await
                             {
@@ -2083,6 +2086,35 @@ mod tests {
             stores[1].board_task(fid)?["colony_progress"]["completed"],
             1
         );
+        // Only a negotiated workspace offer can consume a tool-bearing leaf.
+        for store in &stores {
+            store.update_settings(json!({"ant_permissions":{"worker":{"mode":"full_access"}}}))?;
+        }
+        groups[1].peers[0].pull(&groups[1], &stores[1]).await?;
+        let owner=&stores[1];
+        let root=owner.publish_board_task(&input,"workspace-root")?;
+        let task=root["id"].as_str().unwrap();
+        owner.provision_board_task(task,"timeline","1","planning")?;
+        let lead=owner.claim()?.unwrap();
+        let run=lead["id"].as_str().unwrap();
+        owner.claim_board_task(run,task)?;
+        let split=owner.split_contributions(run,&ant3_domain::board::SplitInput{tasks:vec![input.clone()]},&[(0,vec!["write".into()])])?;
+        owner.finish(run,lead["instance_id"].as_str().unwrap(),"completed",json!({"output":"plan"}))?;
+        owner.reconcile_board()?;
+        owner.provision_board_task(split["task_ids"][0].as_str().unwrap(),"timeline","1","build")?;
+        assert!(transport.worker(&worker::Operation::Offer).await?.is_null());
+        let assignment:worker::Assignment=serde_json::from_value(transport.worker(&worker::Operation::OfferWorkspace).await?)?;
+        assert_eq!(assignment.required_tools,["write"]);
+        let lease=assignment.lease;
+        transport.worker(&worker::Operation::Start{lease:lease.clone()}).await?;
+        let upload=|digest:String|worker::Operation::PublishFile{lease:lease.clone(),name:"test.bin".into(),data:"AP8=".into(),digest};
+        assert!(transport.worker(&upload("bad".into())).await.is_err());
+        let file=upload(ant3_platform::workspaces::digest([0,255]));
+        let receipt=transport.worker(&file).await?;
+        assert_eq!(transport.worker(&file).await?,receipt);
+        assert_eq!(owner.workspace_artifact_bytes(receipt["id"].as_str().unwrap())?,[0,255]);
+        transport.worker(&worker::Operation::Finish{lease:lease.clone(),outcome:worker::Outcome::Answer{text:"done".into()}}).await?;
+        assert!(transport.worker(&file).await.is_err());
         let denied = peer
             .client
             .post(format!("http://{}/sync", addrs[0]))

@@ -246,3 +246,75 @@ mod tests {
         assert!(directories.contains(&PathBuf::from("/opt/homebrew/bin")));
     }
 }
+
+/// A fresh working directory, not an OS sandbox. Only trusted, full-access
+/// workshop members may run these tools. Never inherit the daemon project cwd.
+pub struct Scratch {
+    dir: tempfile::TempDir,
+    tools: Vec<LocalTool>,
+    store: Store,
+}
+
+impl Scratch {
+    pub const FILE_LIMIT: usize = 1024 * 1024;
+    pub fn enabled(store: &Store) -> bool {
+        store.workshop_permissions(AntKind::Worker).is_ok_and(|p|
+            p.mode==Some(permissions::ApprovalMode::FullAccess)
+                && p.allows("bash") && p.allows("write"))
+    }
+    pub fn new(store:&Store, required:&[String]) -> Result<Self> {
+        if !Self::enabled(store) || !ant3_platform::board::portable_tools(required) || required.is_empty() {
+            return Err(Error::new("workspace_denied"));
+        }
+        let dir=tempfile::Builder::new().prefix("ant3-run-").tempdir().map_err(|_|Error::new("workspace_unavailable"))?;
+        let tools=["read","write","edit","bash"].into_iter()
+            .filter(|name|required.iter().any(|n| n==name))
+            .map(|name|LocalTool{name,store:store.clone(),workspace:dir.path().to_owned(),shell_cwd:None}).collect();
+        Ok(Self{dir,tools,store:store.clone()})
+    }
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs=self.tools.iter().map(Tool::spec).collect::<Vec<_>>();
+        specs.push(ToolSpec{name:"publish_file".into(),description:"Publish a finished file from this temporary workspace to the shared task. Maximum 1 MiB per file. Return its artifact ID to the parent.".into(),mutates:true,parameters:json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})});
+        specs
+    }
+    pub fn artifact(&self,path:&str) -> Result<Vec<u8>> {
+        use std::io::Read;
+        let invalid=||Error::new("invalid_workspace_publication");
+        if !Self::enabled(&self.store) {return Err(invalid());}
+        let file=crate::workspaces::resolved(self.dir.path(),path).map_err(|_|invalid())?;
+        if !file.is_file() {return Err(invalid());}
+        let mut bytes=Vec::new();
+        std::fs::File::open(file).and_then(|f|f.take(Self::FILE_LIMIT as u64+1).read_to_end(&mut bytes)).map_err(|_|invalid())?;
+        if bytes.len()>Self::FILE_LIMIT {return Err(Error::new("workspace_artifact_too_large"));}
+        Ok(bytes)
+    }
+    pub async fn run(&self, run:&str, call:&Call, cancel:CancellationToken) -> Result<ToolOutput> {
+        let tool=self.tools.iter().find(|t|t.name==call.name).ok_or_else(||Error::new("tool_denied"))?;
+        if !Self::enabled(&self.store) || call.arguments.get("workdir").is_some() || cancel.is_cancelled() {
+            return Err(Error::new("workspace_denied"));
+        }
+        let ctx=Context{run_id:run.into(),source:"workshop".into(),event_id:call.id.clone(),task:String::new(),original_text:String::new(),metadata:Value::Null};
+        tool.execute(&ctx,call.arguments.clone(),cancel).await
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scratch_requires_live_rights_and_returns_actual_file_bytes() {
+    let store=Store::memory().unwrap();
+    let tools=vec!["bash".into(),"read".into()];
+    assert!(Scratch::new(&store,&tools).is_err());
+    store.update_settings(json!({"ant_permissions":{"worker":{"mode":"full_access"}}})).unwrap();
+    let work=Scratch::new(&store,&tools).unwrap();
+    let run=|name:&str,arguments|Call{id:"a".into(),name:name.into(),arguments};
+    let call=run("bash",json!({"command":"printf 'a,b\n1,2\n' > result.csv"}));
+    let cancel=CancellationToken::new();
+    assert_eq!(work.run("id",&call,cancel.clone()).await.unwrap().content["exit_code"],0);
+    assert_eq!(work.artifact("result.csv").unwrap(),b"a,b\n1,2\n");
+    assert!(work.artifact("../result.csv").is_err());
+    assert!(work.run("id",&run("read",json!({"path":"result.csv","workdir":"/"})),cancel.clone()).await.is_err());
+    assert!(work.run("id",&run("write",json!({})),cancel.clone()).await.is_err());
+    store.update_settings(json!({"ant_permissions":{"worker":{"mode":"ask"}}})).unwrap();
+    assert!(work.run("id",&call,cancel).await.is_err());
+    assert!(work.artifact("result.csv").is_err());
+}

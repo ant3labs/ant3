@@ -232,9 +232,14 @@ pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<An
     Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind,permissions,tool)))
 }
 
+pub fn portable_tools(required: &[String]) -> bool {
+    required.iter().all(|name| matches!(name.as_str(),"read"|"write"|"edit"|"bash"))
+        && required.iter().collect::<std::collections::BTreeSet<_>>().len()==required.len()
+}
+
 fn require_tools(tx: &Transaction<'_>, id: &str, required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {return Ok(());}
-    if portable || required.len() > REQUIRED_TOOLS.len()
+    if (portable && !portable_tools(required)) || required.len() > REQUIRED_TOOLS.len()
         || required.iter().any(|name| !REQUIRED_TOOLS.contains(&name.as_str())) {
         return Err(fault(400,"invalid_required_tools"));
     }
@@ -1483,6 +1488,11 @@ impl Store {
         self.split_with_sources(run,&SplitInput{tasks},"runtime-observations",&portable,&bound,&[])
     }
 
+    pub fn split_contributions(&self, run:&str, input:&SplitInput, requirements:&[(usize,Vec<String>)]) -> PResult<Value> {
+        let portable=(0..input.tasks.len()).collect::<Vec<_>>();
+        self.split_with_sources(run,input,"peer-analysis",&portable,&[],requirements)
+    }
+
     fn split_with_sources(
         &self, run: &str, input: &SplitInput, key: &str,
         portable: &[usize], sources: &[(usize, String)], requirements: &[(usize,Vec<String>)],
@@ -1491,7 +1501,7 @@ impl Store {
         if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
             return Err(fault(400, "invalid_board_split"));
         }
-        if portable.iter().any(|index| *index >= input.tasks.len()) {
+        if portable.iter().any(|index| *index >= input.tasks.len()) || requirements.iter().any(|(idx,_)| *idx>=input.tasks.len() || sources.iter().any(|(source,_)|source==idx)) {
             return Err(fault(400, "invalid_portable_task_index"));
         }
         for task in &input.tasks {

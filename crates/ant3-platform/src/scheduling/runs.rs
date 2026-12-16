@@ -228,7 +228,7 @@ pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 
 #[cfg(feature="test-support")]
 pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<Option<(String, Value)>> {
-    claim_for_worker(tx,at,remote,None)
+    claim_for_worker(tx,at,remote,None,false)
 }
 // Resume from the same atomic receipts as the board writes. Never copy
 // model reasoning, executable state, other participants' commands or tokens.
@@ -257,10 +257,14 @@ fn board_checkpoint(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
         receipts.push(serde_json::from_str::<Value>(&row)?);
     }
     receipts.reverse();
+    let mut files=tx.prepare("SELECT id,name,digest,bytes FROM workspace_artifacts WHERE run_id=? ORDER BY created_at DESC LIMIT 16")?;
+    for file in files.query_map([run],|r|Ok(json!({"tool":"publish","id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"digest":r.get::<_,String>(2)?,"bytes":r.get::<_,i64>(3)?})))? {
+        receipts.push(file?);
+    }
     Ok(Some(json!({"generation":generation,"committed":receipts,"truncated":truncated})))
 }
 
-pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, replacement:Option<&str>) -> PResult<Option<(String, Value)>> {
+pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, replacement:Option<&str>, workspace:bool) -> PResult<Option<(String, Value)>> {
     crate::lifecycle::reconcile(tx)?;
     // A missing source must never silently turn into a local observation.
     // Fail bounded waits explicitly so the parent cannot wait indefinitely.
@@ -286,7 +290,9 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
          LEFT JOIN board_members m ON m.run_id=r.id
          LEFT JOIN board_tasks t ON t.id=m.task_id
          LEFT JOIN board_evidence_sources src ON src.task_id=t.id
+         LEFT JOIN board_required_tools req ON req.task_id=t.id
          LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
+              AND (NOT ?2 OR req.task_id IS NULL OR ?4)
               AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
               AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL
               AND (NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
@@ -298,9 +304,9 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
            AND (src.worker_id IS NULL OR (src.worker_id=?3 AND portable.task_id IS NOT NULL
                 AND r.created_at>?1-180000 AND NOT EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.generation>=3)))
            AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
-             OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1) END
+             OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1 AND (req.task_id IS NULL OR worker_id LIKE 'workspace:%')) END
          ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
-        params![at, remote,replacement],
+        params![at, remote,replacement,workspace],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
             row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
     ).optional()?;

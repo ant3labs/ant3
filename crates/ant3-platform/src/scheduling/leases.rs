@@ -27,7 +27,7 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, false, 1, false)
+        self.claim_execution(worker_id, duration, false, 1, false, false)
     }
 
     pub fn claim_remote_run(
@@ -35,7 +35,7 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, true, 1, false)
+        self.claim_execution(worker_id, duration, true, 1, false, false)
     }
 
     // The authenticated kernel offers execution capacity. Each lease remains
@@ -52,7 +52,11 @@ impl Store {
             true,
             capacity.min(crate::limits::WORKERS),
             true,
+            false,
         )
+    }
+    pub fn claim_workspace_run(&self, worker: &str, duration:Duration) -> PResult<Option<ClaimedRun>> {
+        self.claim_execution(worker,duration,true,crate::limits::WORKERS,true,true)
     }
     fn claim_execution(
         &self,
@@ -61,6 +65,7 @@ impl Store {
         remote: bool,
         capacity: usize,
         workshop: bool,
+        workspace: bool,
     ) -> PResult<Option<ClaimedRun>> {
         if !valid_name(worker_id) {
             return Err(fault(400, "invalid_run_worker"));
@@ -80,12 +85,14 @@ impl Store {
                 }
                 tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
             }
-            let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, workshop.then_some(worker_id))? else {
+            let workspace_poll=format!("workspace:{worker_id}");
+            if remote {tx.execute("DELETE FROM remote_worker_polls WHERE worker_id IN (?,?)", params![worker_id,workspace_poll])?;}
+            let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, workshop.then_some(worker_id),workspace)? else {
                 if remote {
                     tx.execute(
                         "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)
                          ON CONFLICT(worker_id) DO UPDATE SET available_until=excluded.available_until",
-                        params![worker_id, at + 4_000],
+                        params![if workspace {&workspace_poll} else {worker_id}, at + 4_000],
                     )?;
                 }
                 return Ok(None);
@@ -100,6 +107,7 @@ impl Store {
                 // A wandering ant's ordinary local input only references the board.
                 // Hand the remote executor the actual task, never an internal pointer.
                 let item=crate::board::task(tx,&task)?;
+                payload["required_tools"]=item["required_tools"].clone();
                 if item["route_state"]=="self-selected"{
                     payload["input"]=json!(crate::board::task_prompt(&item));
                 }
@@ -214,7 +222,7 @@ impl Store {
                 return Err(fault(409, "run_dispatch_required"));
             }
             if state == "failed" && !dispatch_stopping(tx, &lease.run_id)? {
-                requeue(tx, &lease.run_id)?;
+                recover_remote(tx, &lease.run_id, &agent)?;
             } else {
                 let (state, report) = if state == "failed" {
                     ("cancelled", json!({"error":{"code":"cancelled"}}))
@@ -265,6 +273,15 @@ fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
         [run],
         |row| row.get(0),
     )?)
+}
+
+// Never replay a command whose side effects may have escaped the scratch directory.
+fn recover_remote(tx:&Transaction<'_>,run:&str,agent:&str)->PResult<()> {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE run_id=? AND scope='remote.shell')",[run],|r|r.get::<_,bool>(0))? {
+        finish_run(tx,run,agent,"interrupted",json!({"error":{"code":"interrupted_outcome_unknown"}}))
+    } else {
+        requeue(tx,run)
+    }
 }
 
 fn requeue(tx: &Transaction<'_>, run: &str) -> PResult<()> {
@@ -361,6 +378,8 @@ fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResul
                 "cancelled",
                 json!({"error":{"code":"cancelled"}}),
             )?;
+        } else if remote {
+            recover_remote(tx,&run,&agent)?;
         } else {
             requeue(tx, &run)?;
         }
@@ -373,4 +392,34 @@ fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResul
         )?;
     }
     Ok(())
+}
+
+impl Store {
+    // Reserve the side effect before the executor runs it. A lost response
+    // cannot grant a second permission for the same invocation.
+    pub fn remote_tool_permit(&self,lease:&RunLease,tool:&str,id:&str,digest:&str)->PResult<()> {
+        self.for_execution(lease.clone()).board_transaction(|tx|{
+            let run=&lease.run_id;
+            let denied=||fault(403,"remote_tool_denied");
+            if dispatch_stopping(tx,run)? || id.is_empty() || id.len()>256 || digest.len()!=71 {return Err(denied());}
+            let (task,raw):(String,String)=tx.query_row(
+                "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
+                 JOIN instances i ON i.id=r.instance_id JOIN board_portable_tasks p ON p.task_id=m.task_id
+                 WHERE m.run_id=? AND m.claimed_task_id=m.task_id",[run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(denied)?;
+            let required=crate::board::task_tools(tx,&task)?;
+            let snapshot:Value=serde_json::from_str(&raw)?;
+            let preset=crate::presets::runtime_preset(&snapshot)?;
+            let kind=AntKind::from_preset(&preset.name,&preset.version);
+            let settings=crate::settings::Settings::load(tx)?;
+            if required.is_empty() || !crate::board::portable_tools(&required)
+                || (tool!="publish_file" && !required.iter().any(|t|t==tool))
+                || !crate::board::capable(tx,&settings,kind,&snapshot,&required)?
+                || settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?.mode!=Some(permissions::ApprovalMode::FullAccess)
+            {return Err(denied());}
+            let key=crate::workspaces::digest(serde_json::to_vec(&(run,id))?);
+            if tool=="bash" && tx.execute("INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('remote.shell',?,?,'{}',?) ON CONFLICT(scope,key) DO NOTHING",
+                    params![key,digest,run])?==0 {return Err(fault(409,"shell_already_reserved"));}
+            event(tx,"execution.tool_started",run,json!({"worker_id":lease.worker_id,"generation":lease.generation,"data":{"call":{"id":key,"name":tool,"digest":digest}}}))
+        })
+    }
 }

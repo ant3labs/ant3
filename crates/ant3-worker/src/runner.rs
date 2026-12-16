@@ -821,7 +821,7 @@ pub(super) async fn execute(
             let decision=match &plan {
                 Plan::Solo => "direct",
                 Plan::Fallback(reason) => *reason,
-                Plan::Contributions(_) => "contributions",
+                Plan::Contributions(..) => "contributions",
                 Plan::Observations(_) if sources.len()>capacity => "insufficient_capacity",
                 Plan::Observations(_) => "observations",
             };
@@ -829,13 +829,12 @@ pub(super) async fn execute(
             match plan {
                 Plan::Solo => {}
                 Plan::Fallback(_) => {
-                    individual.push_str("\nPlanning was inconclusive. Before starting work, evaluate whether independent contributions would materially improve this result. If so use platform.board.split, marking self-contained text-only work portable. Preserve constraints, avoid duplicate work and keep private data local. Otherwise proceed directly.");
+                    individual.push_str("\nPlanning was inconclusive. Before starting work, evaluate whether independent contributions would materially improve this result. If so use platform.board.split, marking self-contained analysis and fresh scratch work portable. Preserve constraints, avoid duplicate work and keep private data local. Otherwise proceed directly.");
                 }
-                Plan::Contributions(split) => {
-                    let portable=(0..split.tasks.len()).collect::<Vec<_>>();
-                    let receipt=store.split_board_task_with_portability(run,&split,"peer-analysis",&portable)?;
+                Plan::Contributions(split,requirements) => {
+                    let receipt=store.split_contributions(run,&split,&requirements)?;
                     return Ok(json!({"peer_plan":receipt,
-                        "output":format!("已将 {} 项独立分析放上任务板。",portable.len())}));
+                        "output":format!("已将 {} 项独立工作放上任务板。",split.tasks.len())}));
                 }
                 Plan::Observations(fields) if sources.len()<=capacity => {
                     let ids=sources.iter().filter_map(|s|s["source"].as_str().map(String::from)).collect::<Vec<_>>();

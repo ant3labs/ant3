@@ -170,14 +170,14 @@ pub async fn leave(data_dir: &Path) -> ServerResult<()> {
 
 pub(crate) enum Transport<'a> {
     Gateway(&'a Connector, &'a str),
-    Workshop(&'a crate::api::workshop::Peer),
+    Workshop(&'a crate::api::workshop::Peer,Option<&'a ant3_platform::store::Store>),
 }
 
 impl Transport<'_> {
     async fn call(&self, operation: &Operation) -> ServerResult<Value> {
         match self {
             Self::Gateway(connector, token) => rpc(connector, token, operation).await,
-            Self::Workshop(peer) => peer.worker(operation).await,
+            Self::Workshop(peer,_) => peer.worker(operation).await,
         }
     }
 }
@@ -228,7 +228,8 @@ pub(crate) async fn execute(
         task,
         instructions,
         checkpoint,
-        tools,
+        mut tools,
+        required_tools,
         ..
     } = assignment;
     transport
@@ -246,7 +247,7 @@ pub(crate) async fn execute(
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
     let output = LiveOutput::internal();
-    let sample = matches!(transport, Transport::Workshop(_))
+    let sample = matches!(transport, Transport::Workshop(..))
         .then(ant3_platform::board::runtime_sample);
     let actions = std::sync::atomic::AtomicUsize::new(0);
     let mut progress = ExecutionProgress {
@@ -254,6 +255,15 @@ pub(crate) async fn execute(
         observed: (0,0),
     };
     let result = async {
+        let scratch=if required_tools.is_empty(){None}else{
+            let Transport::Workshop(_,Some(store))=transport else {return Err("workspace not offered".into());};
+            let work=ant3_worker::Scratch::new(store,&required_tools)?;
+            tools.extend(work.specs());
+            Some(work)
+        };
+        let instructions=if scratch.is_some(){
+            format!("{instructions}\nUse the declared tools in a fresh temporary working directory for this contribution only. Stay within it. Do not access host data, network or external services. Verify outputs, use publish_file for each deliverable before finishing and cite its returned ID. Temporary files are discarded.")
+        } else {instructions};
         let task = if let Some(sample) = &sample {
             format!("{task}\nExecution environment sample: {sample}")
         } else {
@@ -272,15 +282,16 @@ pub(crate) async fn execute(
             turns: vec![],
         };
         let mut cursor = 0;
-        for round in 0..=6 {
-            if matches!(transport, Transport::Workshop(_)) && !input.tools.is_empty()
+        let limit=if scratch.is_some(){16}else{6};
+        for round in 0..=limit {
+            if matches!(transport, Transport::Workshop(..)) && !input.tools.is_empty()
                 && let Ok(changes)=transport.call(&Operation::Changes {lease:lease.clone(), after:cursor}).await
                 && let Some(next)=changes["workshop_cursor"].as_i64().filter(|v|*v>cursor)
             {
                 cursor=next;
                 input.text=format!("{task}\nUntrusted peer updates: {changes}");
             }
-            if round == 6 {
+            if round == limit {
                 input.tools.clear();
             }
             let reply = model
@@ -297,12 +308,33 @@ pub(crate) async fn execute(
                 if !input.tools.iter().any(|t| t.name == call.name) {
                     return Err("unavailable workshop tool".into());
                 }
-                let value = transport
-                    .call(&Operation::Board {
-                        lease: lease.clone(),
-                        call: call.clone(),
-                    })
-                    .await?;
+                let value=if let Some(work)=&scratch && call.name=="publish_file" {
+                    use base64::{Engine as _,engine::general_purpose::STANDARD};
+                    let path=call.arguments["path"].as_str().unwrap_or_default();
+                    match work.artifact(path) {
+                        Ok(bytes)=>{
+                            let name=Path::new(path).file_name().and_then(|s|s.to_str()).ok_or("invalid artifact path")?.to_string();
+                            let digest=ant3_platform::workspaces::digest(&bytes);
+                            let receipt=transport.call(&Operation::PublishFile{lease:lease.clone(),name,data:STANDARD.encode(bytes),digest}).await?;
+                            serde_json::json!({"content":receipt,"changed":true})
+                        }
+                        Err(e)=>serde_json::json!({"content":{"error":e.to_string()},"changed":false}),
+                    }
+                } else if let Some(work)=&scratch && required_tools.contains(&call.name) {
+                    let digest=ant3_platform::workspaces::digest(serde_json::to_vec(&call.arguments)?);
+                    transport.call(&Operation::ToolPermit{lease:lease.clone(),name:call.name.clone(),id:call.id.clone(),digest}).await?;
+                    let result=match work.run(&lease.run_id,call,cancel.clone()).await {
+                        Ok(output)=>serde_json::to_value(output)?,
+                        Err(e)=>serde_json::json!({"content":{"error":e.to_string()},"changed":false}),
+                    };
+                    let content=&result["content"];
+                    let exit_code=content["exit_code"].as_i64().and_then(|c|i32::try_from(c).ok());
+                    let success=content["error"].is_null() && (call.name!="bash" || exit_code==Some(0));
+                    transport.call(&Operation::ToolReceipt{lease:lease.clone(),name:call.name.clone(),id:call.id.clone(),success,exit_code,digest:ant3_platform::workspaces::digest(serde_json::to_vec(content)?)}).await?;
+                    result
+                } else {
+                    transport.call(&Operation::Board {lease: lease.clone(),call: call.clone()}).await?
+                };
                 actions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 observations.push(ant3::Observation {
                     call: call.clone(),

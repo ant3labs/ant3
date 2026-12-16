@@ -3220,7 +3220,7 @@ async fn split_tools_filter_ants_without_granting_rights() {
         .find(|t| t.spec().name=="platform.board.split").unwrap();
     let request=|name:&str,portable:bool|json!({"tasks":[{"title":"build","instructions":"compile",
         "acceptance":"build passes","required_tools":[name],"portable":portable}],"command_key":"build"});
-    for invalid in [request("missing",false),request("bash",true)] {
+    for invalid in [request("missing",false),request("web_fetch",true)] {
         assert!(split.execute(&ctx,invalid,CancellationToken::new()).await.is_err());
     }
     let result=split.execute(&ctx,request("bash",false),CancellationToken::new()).await.unwrap().content;
@@ -3282,4 +3282,43 @@ fn local_takeover_restores_the_self_selected_brief_and_committed_progress() {
         assert!(prompt.contains(expected),"{prompt}");
     }
     assert!(store.finish_remote_dispatch(&first.lease,"completed",json!({"output":"late"})).is_err());
+}
+
+#[test]
+fn workspace_lease_never_replays_an_uncertain_shell_action() {
+    use std::time::Duration;
+    for expiry in [false,true] {
+        let (store,root)=fixture();
+        store.update_settings(json!({"ant_permissions":{"worker":{"mode":"full_access"}}})).unwrap();
+        let lead=provision(&store,&root);
+        store.claim_board_task(id(&lead),id(&root)).unwrap();
+        let split=store.split_contributions(id(&lead),&SplitInput{tasks:vec![input("work")]},&[(0,vec!["bash".into()])]).unwrap();
+        finish(&store,&lead,"completed");
+        let child=split["task_ids"][0].as_str().unwrap();
+        store.provision_board_task(child,"reader","1","portable").unwrap();
+        let ttl=Duration::from_secs(30);
+        assert!(store.claim_remote_run("legacy",ttl).unwrap().is_none());
+        assert!(store.claim_workshop_run("text",ttl,1).unwrap().is_none());
+        let claim=store.claim_workspace_run("compute",ttl).unwrap().unwrap();
+        assert_eq!(claim.payload["required_tools"],json!(["bash"]));
+        let lease=claim.lease;
+        let permit=|name|store.remote_tool_permit(&lease,name,"call-a",&ant3_platform::workspaces::digest(b"args"));
+        assert!(permit("bash").is_err());
+        store.begin_remote_dispatch(&lease).unwrap();
+        assert!(permit("read").is_err());
+        store.update_settings(json!({"ant_permissions":{"worker":{"mode":"ask"}}})).unwrap();
+        assert!(permit("bash").is_err());
+        store.update_settings(json!({"ant_permissions":{"worker":{"mode":"full_access"}}})).unwrap();
+        permit("bash").unwrap();
+        assert_eq!(permit("bash").unwrap_err().1,"shell_already_reserved");
+        if expiry {
+            store.transaction(|tx|{tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?",[&lease.run_id])?;Ok(())}).unwrap();
+            store.recover_expired_run_leases().unwrap();
+        } else {
+            store.finish_remote_dispatch(&lease,"failed",json!({})).unwrap();
+        }
+        assert!(permit("publish_file").is_err());
+        assert!(store.claim_run_lease("local",ttl).unwrap().is_none());
+        assert_eq!(store.transaction(|tx|Ok(tx.query_row("SELECT state FROM runs WHERE id=?",[&lease.run_id],|r|r.get::<_,String>(0))?)).unwrap(),"interrupted");
+    }
 }

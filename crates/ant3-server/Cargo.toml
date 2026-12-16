@@ -11,6 +11,7 @@ default = ["desktop"]
 desktop = ["ant3-worker/desktop"]
 
 [dependencies]
+base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 ant3-telemetry = { path = "../ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }

@@ -10,6 +10,10 @@ pub(crate) const OUTPUT_BYTES: usize = 256 * 1024;
 pub enum Operation {
     Claim,
     Offer,
+    OfferWorkspace,
+    ToolPermit {lease:RunLease, name:String, id:String, digest:String},
+    ToolReceipt {lease:RunLease,name:String,id:String,success:bool,exit_code:Option<i32>,digest:String},
+    PublishFile {lease:RunLease, name:String, data:String, digest:String},
     Board {
         lease: RunLease,
         call: ant3::Call,
@@ -51,6 +55,8 @@ pub struct Assignment {
     #[serde(default)]
     pub tools: Vec<ant3::ToolSpec>,
     #[serde(default)]
+    pub required_tools: Vec<String>,
+    #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,
@@ -73,7 +79,8 @@ pub(super) async fn service(
         .ok_or_else(|| fault(403, "worker_pairing_required"))?;
     let store = &app.store;
     let lease = match &mut operation {
-        Operation::Claim | Operation::Offer => None,
+        Operation::Claim | Operation::Offer | Operation::OfferWorkspace => None,
+        Operation::ToolPermit {lease,..} | Operation::ToolReceipt {lease,..} | Operation::PublishFile {lease,..} |
         Operation::Board { lease, .. }
         | Operation::Changes { lease, .. }
         | Operation::Start { lease }
@@ -91,8 +98,8 @@ pub(super) async fn service(
         )?;
     }
     let result = match operation {
-        Operation::Claim | Operation::Offer => {
-            if matches!(operation, Operation::Offer) {
+        Operation::Claim | Operation::Offer | Operation::OfferWorkspace => {
+            if matches!(operation, Operation::Offer | Operation::OfferWorkspace) {
                 let peer = member.as_ref().ok_or_else(|| fault(403, "workshop_required"))?;
                 store.offer_source(worker, &peer.name)?;
             }
@@ -107,7 +114,9 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if member.is_some() {
+            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_worker::Scratch::enabled(store) {
+                store.claim_workspace_run(worker,LEASE_DURATION)?
+            } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, ant3_platform::limits::WORKERS)?
             } else {
                 store.claim_remote_run(worker, LEASE_DURATION)?
@@ -130,6 +139,7 @@ pub(super) async fn service(
                 vec![]
             };
             json!(Assignment {
+                required_tools:serde_json::from_value(claim.payload["required_tools"].clone()).unwrap_or_default(),
                 tools,
                 checkpoint: claim.payload["checkpoint"].as_object().map(|_| claim.payload["checkpoint"].clone()),
                 lease: claim.lease,
@@ -142,6 +152,34 @@ pub(super) async fn service(
                     .to_owned(),
                 instructions,
             })
+        }
+        Operation::ToolPermit {lease,name,id,digest} => {
+            if member.is_none() {return Err(fault(403,"workshop_required"));}
+            store.remote_tool_permit(&lease,&name,&id,&digest)?;
+            json!({})
+        }
+        Operation::ToolReceipt {lease,name,id,success,exit_code,digest} => {
+            if member.is_none() {return Err(fault(403,"workshop_required"));}
+            record_tool(store,&lease,worker,&name,&id,json!({"success":success,"exit_code":exit_code,"digest":digest}))?;
+            json!({})
+        }
+        Operation::PublishFile {lease,name,data,digest} => {
+            use base64::{Engine as _,engine::general_purpose::STANDARD};
+            use ant3_platform::workspaces;
+            if member.is_none() {return Err(fault(403,"workshop_required"));}
+            if name.is_empty() || name.len()>200 || name.contains(['/','\\']) || name.chars().any(char::is_control) || matches!(name.as_str(),"."|".."){
+                return Err(fault(400,"invalid_workspace_publication"));
+            }
+            let bytes=STANDARD.decode(data).map_err(|_|fault(400,"invalid_artifact"))?;
+            if bytes.len()>ant3_worker::Scratch::FILE_LIMIT || workspaces::digest(&bytes)!=digest {
+                return Err(fault(400,"invalid_artifact"));
+            }
+            let id=workspaces::digest(serde_json::to_vec(&(&name,&digest))?);
+            store.remote_tool_permit(&lease,"publish_file",&id,&digest)?;
+            let input=workspaces::PublishInput{name:name.clone(),path:Some(name),value:None};
+            let receipt=store.for_execution(lease.clone()).publish_workspace_artifact(&lease.run_id,&input,&id,|_,_|Ok(bytes))?;
+            record_tool(store,&lease,worker,"publish_file",&id,json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}))?;
+            receipt
         }
         Operation::Board { lease, call } => {
             if member.is_none() {
@@ -215,6 +253,30 @@ pub(super) async fn service(
         }
     };
     Ok(Json(result))
+}
+
+// Return bounded evidence to the task timeline, never raw command arguments or stdout.
+fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,name:&str,id:&str,mut content:Value)->ant3_platform::domain::PResult<()> {
+    let run=&lease.run_id;
+    let key=ant3_platform::workspaces::digest(serde_json::to_vec(&(run,id))?);
+    if content["success"]!=true {content["error"]=json!("remote_tool_failed");}
+    let digest=content["digest"].as_str().unwrap_or_default();
+    if digest.len()!=71 || !digest.starts_with("sha256:") || !digest[7..].bytes().all(|b|b.is_ascii_hexdigit()) {
+        return Err(ant3_platform::domain::fault(400,"invalid_digest"));
+    }
+    store.for_execution(lease.clone()).transaction(|tx|{
+        let state:i64=tx.query_row("SELECT coalesce(max(kind='execution.tool_completed'),-1) FROM events
+            WHERE subject=? AND kind IN ('execution.tool_started','execution.tool_completed')
+            AND json_extract(body,'$.worker_id')=? AND json_extract(body,'$.data.call.name')=?
+            AND json_extract(body,'$.data.call.id')=?",rusqlite::params![run,worker,name,key],|r|r.get(0))?;
+        if state<0 {return Err(ant3_platform::domain::fault(409,"tool_not_started"));}
+        if state==0 {
+            let body=json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
+            tx.execute("INSERT INTO events(kind,subject,body,at) VALUES('execution.tool_completed',?,?,?)",
+                rusqlite::params![run,body.to_string(),ant3_domain::now()])?;
+        }
+        Ok(())
+    })
 }
 
 // Expose only root-scoped board operations under the live execution lease.

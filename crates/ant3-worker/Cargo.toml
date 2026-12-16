@@ -12,6 +12,7 @@ desktop = ["ant3-computer-use/native"]
 test-support = []
 
 [dependencies]
+tempfile = "3"
 obscura-dom = { path = "../../third_party/obscura/crates/obscura-dom" }
 ant3-computer-use = { path = "../ant3-computer-use" }
 obscura-browser = { path = "../../third_party/obscura/crates/obscura-browser", features = ["render"] }
