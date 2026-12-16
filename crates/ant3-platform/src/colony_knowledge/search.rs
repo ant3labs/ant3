@@ -60,7 +60,7 @@ pub(crate) fn tokens(s: &str) -> Vec<String> {
 pub(super) fn index(tx: &Transaction<'_>, row: i64, item: Option<&Item>) -> PResult<()> {
     tx.execute("DELETE FROM colony_recall WHERE rowid=?", [row])?;
     if let Some(i) = item {
-        let labels = format!("{} {}", i.topic, i.aliases.join(" "));
+        let labels = format!("{} {} {}", i.topic, i.title.as_deref().unwrap_or_default(), i.aliases.join(" "));
         tx.execute(
             "INSERT INTO colony_recall(rowid,topic,aspect,content) VALUES(?,?,?,?)",
             params![
@@ -121,7 +121,7 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
     let joined = q.split_whitespace().collect::<String>();
     for row in stmt.query_map([expr], |r| r.get::<_, String>(0))? {
         let item = decode(&row?)?;
-        let labels = std::iter::once(&item.topic).chain(item.aliases.iter());
+        let labels = std::iter::once(&item.topic).chain(item.title.iter()).chain(item.aliases.iter());
         let mut exact = false;
         let mut close = false;
         for label in labels {
@@ -158,6 +158,7 @@ fn jieba_terms_are_indexed_alongside_bigrams_and_reused_at_query_time() {
     let db = Store::memory().unwrap();
     let item = Item {
         id: "example".into(),
+        title: None,
         topic: "中国科学院".into(),
         aspect: "计算机科学".into(),
         text: "自然语言".into(),

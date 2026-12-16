@@ -165,6 +165,37 @@ async fn memory_documents_migrate_and_update_independently() {
             .status(),
         StatusCode::FORBIDDEN
     );
+    let entry = format!("{colony}/{id}");
+    let change = |body: Value| client.put(&entry).bearer_auth(token).json(&body);
+    let create = json!({"action":"create","title":"项目规范","text":"先验证再提交"});
+    assert_eq!(data(change(create.clone())).await, true);
+    assert_eq!(
+        change(create.clone()).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    data(change(
+        json!({"action":"correct","revision":1,"title":"提交规范","text":"先验证再提交"}),
+    ))
+    .await;
+    let found = data(
+        client
+            .get(&colony)
+            .query(&[("q", "提交规范")])
+            .bearer_auth(token),
+    )
+    .await;
+    assert_eq!(found[0]["title"], "提交规范");
+    assert_eq!(found[0]["revision"], 2);
+    assert_eq!(data(client.get(&personal).bearer_auth(token)).await, items);
+    data(change(json!({"action":"forget","revision":2}))).await;
+    assert_eq!(
+        change(create).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        data(client.get(&colony).bearer_auth(token)).await,
+        json!([])
+    );
     let endpoint = format!("{personal}/{id}");
     let write = |name, text, revision: Option<i64>| {
         client

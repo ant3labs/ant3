@@ -21,6 +21,8 @@ pub enum State {
 pub struct Item {
     pub id: String,
     pub topic: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub aliases: Vec<String>,
     pub aspect: String,
     pub text: String,
@@ -38,9 +40,21 @@ pub struct Item {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
-    Correct { revision: i64, text: String },
-    Review { revision: i64 },
-    Forget { revision: i64 },
+    Create {
+        title: String,
+        text: String,
+    },
+    Correct {
+        revision: i64,
+        title: Option<String>,
+        text: String,
+    },
+    Review {
+        revision: i64,
+    },
+    Forget {
+        revision: i64,
+    },
 }
 
 fn decode(raw: &str) -> PResult<Item> {
@@ -121,6 +135,7 @@ impl Store {
                 Item {
                     id,
                     topic,
+                    title: None,
                     aspect: aspect.to_owned(),
                     text: text.to_owned(),
                     aliases: vec![],
@@ -218,20 +233,59 @@ impl Store {
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {
-        self.transaction(|tx|{
+        let validate_title = |title: &str| {
+            if title.trim().is_empty() || title.len() > 512 || title.trim().contains(['\n', '\r']) {
+                return Err(fault(400, "invalid_knowledge_title"));
+            }
+            Ok(title.trim().to_owned())
+        };
+        if let Change::Correct { text, .. } | Change::Create { text, .. } = &change
+            && (text.trim().is_empty() || text.len() > 1024)
+        {
+            return Err(fault(400, "invalid_knowledge_text"));
+        }
+        self.transaction(|tx| {
+            if let Change::Create { title, text } = change {
+                let title = validate_title(&title)?;
+                // Handwritten entries use a separate ID space from harvested facts.
+                if uuid::Uuid::parse_str(id).is_err() {
+                    return Err(fault(400, "invalid_knowledge_id"));
+                }
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM colony_knowledge WHERE id=?)", [id], |r| r.get::<_, bool>(0))? {
+                    return Err(fault(409, "knowledge_changed"));
+                }
+                return save(tx, &Item {
+                    id: id.into(), title: Some(title.clone()), topic: title,
+                    aliases: vec![], aspect: String::new(), text: text.trim().into(),
+                    state: State::Known, source_task: String::new(), source_run: String::new(),
+                    source: String::new(), quote: String::new(), updated_at: now(),
+                    expires_at: None, revision: 1, corrected: true,
+                });
+            }
             let (row,raw):(i64,String)=tx.query_row("SELECT rowid,body FROM colony_knowledge WHERE id=? AND body IS NOT NULL",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"knowledge_not_found"))?;
             let mut i=decode(&raw)?;
-            let (Change::Correct{revision,..}|Change::Review{revision}|Change::Forget{revision})=&change;
-            if *revision!=i.revision{return Err(fault(409,"knowledge_changed"));}
             match change {
+                Change::Create { .. } => unreachable!(),
+                Change::Correct { revision, .. } | Change::Review { revision } | Change::Forget { revision }
+                    if revision != i.revision => return Err(fault(409, "knowledge_changed")),
                 Change::Forget{..}=>{
                     // A hash-only tombstone prevents late or repeated audits from resurrecting this key.
                     tx.execute("DELETE FROM colony_knowledge_history WHERE id=?",[id])?;
                     tx.execute("UPDATE colony_knowledge SET body=NULL,revision=revision+1,updated_at=? WHERE id=?",params![now(),id])?;
                     return search::index(tx,row,None);
                 }
-                Change::Correct{text,..}=>{
-                    if text.trim().is_empty() || text.len()>1024{return Err(fault(400,"invalid_knowledge_text"));}
+                Change::Correct { title, text, .. } => {
+                    if let Some(title) = title {
+                        let title = validate_title(&title)?;
+                        if i.source_task.is_empty() { i.topic = title.clone(); }
+                        i.title = Some(title);
+                        if text.trim() == i.text {
+                            // A rename alone does not confirm or invalidate task evidence.
+                            i.updated_at = now();
+                            i.revision += 1;
+                            return save(tx, &i);
+                        }
+                    }
                     i.text=text.trim().to_string();
                     i.state=State::Known;
                     i.corrected=true;

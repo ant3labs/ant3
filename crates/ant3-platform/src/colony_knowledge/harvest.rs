@@ -151,6 +151,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
         .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
     c.aliases.truncate(4);
     let id = identity(topic, aspect);
+    let mut prev_title = None;
     let old: Option<Option<String>> = tx
         .query_row("SELECT body FROM colony_knowledge WHERE id=?", [&id], |r| {
             r.get(0)
@@ -175,6 +176,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
         if prev.corrected || prev.source_run == run {
             return Ok(());
         }
+        prev_title = prev.title;
         for label in prev.aliases {
             if c.aliases.len() < 4 && !c.aliases.contains(&label) {
                 c.aliases.push(label);
@@ -198,6 +200,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
         &Item {
             id,
             topic: topic.to_owned(),
+            title: prev_title,
             aliases: c.aliases,
             aspect: aspect.to_owned(),
             text: c.text,
@@ -396,12 +399,14 @@ mod tests {
             &i.id,
             Change::Correct {
                 revision: 4,
+                title: Some("测试规范".into()),
                 text: "人工修订".into(),
             },
         )
         .unwrap();
         put("five", "别的结论", quote);
         assert_eq!(read().text, "人工修订");
+        assert_eq!(db.knowledge("测试规范", 0).unwrap()[0].id, i.id);
         assert!(db.knowledge("冲突", 0).unwrap().is_empty());
         db.change_knowledge(&i.id, Change::Forget { revision: 5 })
             .unwrap();
