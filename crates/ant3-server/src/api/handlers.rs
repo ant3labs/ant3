@@ -424,8 +424,9 @@ pub(super) async fn board_energy(
     let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.board_energy(&id)?))
 }
-pub(super) async fn swarm_pool(State(app): State<App>) -> PResult<Json<Value>> {
-    Ok(Json(app.store.swarm_pool()?))
+pub(super) async fn swarm_pool(group:Option<axum::Extension<super::workshop::Group>>,State(app): State<App>) -> PResult<Json<Value>> {
+    let pool=app.store.swarm_pool()?;
+    Ok(Json(if let Some(group)=group{group.pool(pool)}else{pool}))
 }
 pub(super) async fn preset_experience(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(json!({"experience":app.store.preset_experience()?})))

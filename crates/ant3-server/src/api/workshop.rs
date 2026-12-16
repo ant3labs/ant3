@@ -628,6 +628,7 @@ async fn snapshot(
     let board = if cursor.version != version || version == 0 {
         let mut board = app.store.board_snapshot()?;
         participation::annotate(&app.store, &group, &mut board)?;
+        board["swarm_pool"] = app.store.swarm_pool()?;
         board["artifacts"] = Value::Array(Library::Files.local(&app.store)?);
         board["completed_work"] = Value::Array(Library::Work.local(&app.store)?);
         if let Some(tasks) = board["tasks"].as_array_mut() {
@@ -875,6 +876,57 @@ fn number_members(agents: &mut [Value]) {
 }
 
 impl Group {
+    // Pool entries are ants. A runtime contributes a roster and a connectivity
+    // observation, never a participant of its own. Keep disconnected ants
+    // visible but unavailable, including after restoring a cached mirror.
+    pub(super) fn pool(&self, mut local: Value) -> Value {
+        let mut ants = std::collections::BTreeMap::new();
+        let mut missing = Vec::new();
+        let mut add = |pool: &Value, host: &str, online: bool| {
+            let Some(rows) = pool["peers"].as_array() else {
+                missing.push(host.to_owned());
+                return;
+            };
+            for row in rows {
+                let Some(agent) = row["agent_id"]
+                    .as_str()
+                    .or_else(|| row["instance_id"].as_str())
+                else {
+                    continue;
+                };
+                let mut item = row.clone();
+                item["agent_id"] = json!(agent);
+                item["runtime"] = json!(host);
+                item["online"] = json!(online);
+                item["available"] =
+                    json!(online && pool["enabled"] == true && row["state"] == "ready");
+                let rank = (online, row["state"] == "busy", host.to_owned());
+                let entry = ants
+                    .entry(agent.to_owned())
+                    .or_insert_with(|| (rank.clone(), item.clone()));
+                if entry.0 < rank {
+                    *entry = (rank, item);
+                }
+            }
+        };
+        add(&local, &self.device, true);
+        for p in &self.peers {
+            let online = p.online();
+            add(
+                &p.mirror.read().unwrap().board["swarm_pool"],
+                &p.member.id,
+                online,
+            );
+        }
+        let mut items = ants.into_values().map(|(_, v)| v).collect::<Vec<_>>();
+        number_members(&mut items);
+        local["workshop_id"] = json!(self.workshop);
+        local["available"] = json!(items.iter().filter(|a| a["available"] == true).count());
+        local["missing_rosters"] = json!(missing);
+        local["peers"] = Value::Array(items);
+        local
+    }
+
     pub(super) fn merge(&self, board: &mut Value) {
         let mut devices = vec![];
         let mut seen = std::collections::HashSet::new();
@@ -1312,6 +1364,35 @@ mod tests {
         assert_eq!(restricted.intersect(all), restricted);
     }
 
+    #[test]
+    fn pool_counts_ants_across_hosts_without_duplicate_identities() {
+        let (_, mut group) = node("host-a");
+        let pool = json!({"enabled":true,"peers":[{"instance_id":"first","state":"ready"},{"instance_id":"second","state":"ready"}]});
+        let remote = json!({"enabled":true,"peers":[{"instance_id":"first","state":"busy"},{"instance_id":"third","state":"ready"}]});
+        group.peers.push(Peer {
+            member: Arc::new(Member {
+                id: "host-b".into(),
+                name: "b".into(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                secret: String::new(),
+                projects: vec![],
+            }),
+            client: reqwest::Client::new(),
+            mirror: Arc::new(RwLock::new(Mirror {
+                last_seen: now(),
+                board: json!({"swarm_pool":remote}),
+                ..Default::default()
+            })),
+        });
+        let roster = group.pool(pool.clone());
+        assert_eq!(roster["peers"].as_array().unwrap().len(), 3);
+        assert_eq!(roster["available"], 2);
+        assert_eq!(roster["peers"][0]["state"], "busy");
+        group.peers[0].mirror.write().unwrap().last_seen = 0;
+        let roster = group.pool(pool);
+        assert_eq!(roster["available"], 2);
+        assert_eq!(roster["peers"][2]["online"], false);
+    }
     #[test]
     fn collision_resolution_is_route_independent() {
         let mut seen = HashMap::new();
