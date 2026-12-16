@@ -137,6 +137,13 @@ pub(super) struct KnowledgeQuery {
     offset: usize,
 }
 
+pub(super) async fn colony_memory_entries(
+    State(app): State<App>,
+    Query(input): Query<KnowledgeQuery>,
+) -> PResult<Json<Vec<ant3_platform::colony_knowledge::MemoryEntry>>> {
+    Ok(Json(app.store.colony_memory_entries(&input.q, input.offset)?))
+}
+
 pub(super) async fn knowledge(
     State(app): State<App>,
     Query(input): Query<KnowledgeQuery>,
@@ -149,6 +156,9 @@ pub(super) async fn change_knowledge(
     Path(id): Path<String>,
     Json(input): Json<ant3_platform::colony_knowledge::Change>,
 ) -> PResult<Json<bool>> {
+    if id.starts_with("shared-") {
+        return Err(fault(403, "memory_read_only"));
+    }
     app.store.change_knowledge(&id, input)?;
     Ok(Json(true))
 }

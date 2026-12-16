@@ -79,7 +79,7 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
     })
 }
 
-fn identity(topic: &str, aspect: &str) -> String {
+pub(super) fn identity(topic: &str, aspect: &str) -> String {
     Sha256::digest(format!(
         "{}\0{}",
         topic.to_lowercase(),

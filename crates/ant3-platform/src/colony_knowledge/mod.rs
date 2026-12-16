@@ -60,7 +60,128 @@ fn save(tx: &Transaction<'_>, item: &Item) -> PResult<()> {
     search::index(tx, row, Some(item))
 }
 
+#[derive(Serialize)]
+pub struct MemoryEntry {
+    #[serde(flatten)]
+    pub item: Item,
+    pub read_only: bool,
+}
+
 impl Store {
+    /// Published workshop facts are read-only projections, never local audit records.
+    /// Recheck permissions and reconcile conflicts before filtering or paging.
+    pub fn colony_memory_entries(&self, q: &str, offset: usize) -> PResult<Vec<MemoryEntry>> {
+        use std::collections::{BTreeMap, HashMap, HashSet};
+        let db = self.lock()?;
+        let mut shared = BTreeMap::new();
+        let mut seen = HashMap::new();
+        let mut conflicts = HashSet::new();
+        let query = q.trim().to_lowercase();
+        let mut lookup = db.prepare("SELECT body FROM colony_knowledge WHERE id=?")?;
+        for (topic, raw) in crate::learning::live_workshop_facts(&db)? {
+            let fact: Value = serde_json::from_str(&raw)?;
+            let (Some(aspect), Some(text)) = (fact["aspect"].as_str(), fact["text"].as_str())
+            else {
+                continue;
+            };
+            let key = harvest::identity(&topic, aspect);
+            let local: Option<Option<String>> =
+                lookup.query_row([&key], |r| r.get(0)).optional()?;
+            match local {
+                Some(None) => continue, // Forgotten locally.
+                Some(Some(body)) => {
+                    let local = decode(&body)?;
+                    if local.text == text {
+                        continue;
+                    }
+                    conflicts.insert(key.clone());
+                }
+                None => {}
+            }
+            if let Some(old) = seen.insert(key.clone(), text.to_owned())
+                && old != text
+            {
+                conflicts.insert(key.clone());
+            }
+            if !query.is_empty()
+                && ![topic.as_str(), aspect, text]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            use sha2::{Digest, Sha256};
+            let digest: String = Sha256::digest(format!("{key}:{text}"))
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let id = format!("shared-{digest}");
+            shared.entry(id.clone()).or_insert((
+                key,
+                Item {
+                    id,
+                    topic,
+                    aspect: aspect.to_owned(),
+                    text: text.to_owned(),
+                    aliases: vec![],
+                    state: State::Known,
+                    source_task: String::new(),
+                    source_run: String::new(),
+                    source: String::new(),
+                    quote: String::new(),
+                    updated_at: fact["as_of_ms"].as_i64().unwrap_or_default(),
+                    expires_at: None,
+                    revision: 0,
+                    corrected: false,
+                },
+            ));
+        }
+        // Only read the local window that can contribute to this page.
+        let start = if query.is_empty() {
+            offset.saturating_sub(shared.len())
+        } else {
+            0
+        };
+        let mut items = if query.is_empty() {
+            let mut stmt = db.prepare("SELECT body FROM colony_knowledge WHERE body IS NOT NULL ORDER BY updated_at DESC,id LIMIT ? OFFSET ?")?;
+            stmt.query_map(params![30 + shared.len(), start], |r| r.get::<_, String>(0))?
+                .map(|r| decode(&r?))
+                .collect::<PResult<Vec<_>>>()?
+        } else {
+            search::ranked(&db, q, false)?
+        };
+        for item in &mut items {
+            if conflicts.contains(&item.id) {
+                item.state = State::Review;
+            }
+        }
+        let mut entries: Vec<_> = items
+            .into_iter()
+            .map(|item| MemoryEntry {
+                item,
+                read_only: false,
+            })
+            .collect();
+        for (key, mut item) in shared.into_values() {
+            if conflicts.contains(&key) {
+                item.state = State::Review;
+            }
+            entries.push(MemoryEntry {
+                item,
+                read_only: true,
+            });
+        }
+        if query.is_empty() {
+            entries.sort_by(|a, b| {
+                b.item
+                    .updated_at
+                    .cmp(&a.item.updated_at)
+                    .then(a.item.id.cmp(&b.item.id))
+            });
+        }
+        Ok(entries.into_iter().skip(offset - start).take(30).collect())
+    }
+
     pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
         let db = self.lock()?;
         if !q.trim().is_empty() {

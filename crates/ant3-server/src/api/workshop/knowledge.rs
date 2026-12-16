@@ -195,9 +195,22 @@ mod tests {
             replace(tx,&g,&m,&[fact("orchid","two")])
         }).unwrap();
         assert!(store.recall_workshop("private orchidX").unwrap().is_empty());
+        let entries = store.colony_memory_entries("", 0).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.read_only && e.item.state == ant3_platform::colony_knowledge::State::Review));
+        assert!(serde_json::to_value(&entries).unwrap()[0].get("device").is_none());
+        assert_eq!(store.colony_memory_entries("ONE", 0).unwrap().len(), 1);
+        assert_eq!(store.colony_memory_entries("", 1).unwrap().len(), 1);
+        assert!(store.colony_memory_entries("secret", 0).unwrap().is_empty());
         let facts = store.recall_workshop("orchid").unwrap();
         assert_eq!(facts.len(), 2);
         assert!(facts.iter().all(|v| v["state"] == "review"));
+        store.transaction(|tx| replace(tx, &g, &m, &[
+            json!({"topic":"Orchid","aspect":"VERSION","text":"one","state":"known"})
+        ])).unwrap();
+        let copies = store.colony_memory_entries("", 0).unwrap();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].item.state, ant3_platform::colony_knowledge::State::Known);
         store.transaction(|tx| replace(tx, &g, &m, &[])).unwrap();
         assert_eq!(store.recall_workshop("orchid").unwrap().len(), 1);
         store.transaction(|tx|replace(tx,&g,&m,&[
@@ -210,11 +223,13 @@ mod tests {
             tx.execute("UPDATE workshop_membership SET body=json_remove(body,'$.peers[1].projects')",[])?;
             Ok(())
         }).unwrap();
+        assert_eq!(store.colony_memory_entries("", 0).unwrap().len(), 1);
         let remaining=store.recall_workshop("orchid").unwrap();
         assert_eq!(remaining.len(),1);
         assert_eq!(remaining[0]["device"],"one");
         assert_eq!(remaining[0]["state"],"known");
         store.transaction(|tx|{tx.execute("DELETE FROM workshop_membership",[])?;Ok(())}).unwrap();
         assert!(store.recall_workshop("orchid").unwrap().is_empty());
+        assert!(store.colony_memory_entries("", 0).unwrap().is_empty());
     }
 }

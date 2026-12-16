@@ -43,7 +43,9 @@ open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel se
 | 角色与授权 | ant_permissions.{queen,worker,soldier} 各自有 mode、workspace_write、shell、external。默认三个能力为 true，未设 mode 时根据能力解析，全部允许时为 auto。审批模式有 ask、accept_edits、auto、full_access。浏览器和电脑操作还要求三个能力均启用。 |
 | 模型与预设 | 服务 protocol、is_default、default_model、models。每个预设可覆盖 instructions、model、agent、agent_only、tools、skills、plugins。默认无覆盖，agent_only 为 false。工具还受角色、权限和执行阶段过滤。 |
 | 外部智能体 | acp_providers 每个执行器有 enabled、disabled_models、command、args、inherit_env、auth_method 等，acp_default_models 按执行器保存默认模型。禁用的执行器不进入可用列表。 |
-| 环境、个性化 | 工作区目录和个人记忆独立维护。共同知识按相关性带入，保存 known、review、open 和修订记录。可更正、复核、遗忘。没有另一个全局 BM25 或结巴开关。 |
+| 个人记忆 | 个人偏好和约定由本人管理，沿用受信工作坊的同步机制。接口为 `/api/v1/memory/personal`，无需指定设备。 |
+| 蚁群记忆 | 每个工作坊共用一份视图，接口为 `/api/v1/memory/colony`。可更正、复核或遗忘有写权限的记录。仅获读取授权的项目结论随共享状态展示，相同结论合并，冲突标为待复核。 |
+| 环境 | 工作区目录由各执行内核管理。 |
 | 设备与共享 | linked_environments.enabled、路由、配对授权 client、worker、worker_only、有效期和撤销；连接与执行授权分离。任务可移植性还受 portable 约束。 |
 | 开发者 → OpenObserve | otel_export.enabled、endpoints、ca_pem、ingest_key。Debug 未配置时默认开启并尝试读取 ~/.config/ant3/openobserve.json，Release 未配置时默认关闭。地址、证书、密钥独立保存。 |
 | 任务和执行 | 发布可指定 energy_budget、verification 的 preset_name、preset_version、max_auto_reworks。定时任务使用 due_at、interval_ms。批准请求可按本次或本任务授权。执行可暂停、恢复、取消。 |

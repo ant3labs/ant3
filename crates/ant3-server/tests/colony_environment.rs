@@ -142,7 +142,30 @@ async fn memory_documents_migrate_and_update_independently() {
     assert_eq!(items[0]["text"], "# 原有记忆\n保留正文");
 
     let id = uuid::Uuid::new_v4();
-    let endpoint = format!("{documents}/{id}");
+    let base = format!("http://127.0.0.1:{}/api/v1/memory", daemon.port);
+    let personal = format!("{base}/personal");
+    let colony = format!("{base}/colony");
+    assert_eq!(data(client.get(&personal).bearer_auth(token)).await, items);
+    assert_eq!(
+        data(client.get(&colony).bearer_auth(token)).await,
+        json!([])
+    );
+    assert_eq!(
+        client.get(&personal).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        client
+            .put(format!("{colony}/shared-example"))
+            .bearer_auth(token)
+            .json(&json!({"action":"forget","revision":0}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let endpoint = format!("{personal}/{id}");
     let write = |name, text, revision: Option<i64>| {
         client
             .put(&endpoint)
@@ -151,6 +174,10 @@ async fn memory_documents_migrate_and_update_independently() {
     };
     let created = data(write("项目约定", "第一份项目约定", None)).await;
     assert_eq!(created.as_array().unwrap().len(), 2);
+    assert_eq!(
+        data(client.get(&documents).bearer_auth(token)).await,
+        created
+    );
     let updated = data(write("复盘", "单独修改", Some(1))).await;
     assert!(
         updated

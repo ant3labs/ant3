@@ -453,11 +453,14 @@ fn settings_route(method: &Method, path: &str) -> bool {
         | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "settings", "model-services"])
         | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "colony", "environment", "folders"])
         | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", "browse"])
+        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "memory", "personal" | "colony"])
         | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "knowledge"])
         | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "memory", "documents"]) => true,
         (&Method::POST | &Method::DELETE, ["", "api", "v1", "settings", "model-services", id])
         | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
         | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", id, "scan"])
+        | (&Method::PUT, ["", "api", "v1", "memory", "colony", id])
+        | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "memory", "personal", id])
         | (&Method::PUT, ["", "api", "v1", "colony", "environment", "knowledge", id])
         | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "colony", "environment", "memory", "documents", id]) => segment(id),
         (&Method::DELETE, ["", "api", "v1", "presets", name, version])

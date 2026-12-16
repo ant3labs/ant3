@@ -226,21 +226,6 @@ impl Store {
     /// Never treat omission by the prompt budget as evidence of agreement.
     pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
         let db = self.lock()?;
-        let enabled = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')
-                AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
-            [], |r| r.get::<_,bool>(0),
-        )?;
-        if !enabled { return Ok(()); }
-        let mut q = db.prepare(
-            "SELECT k.topic,k.body FROM workshop_knowledge k
-             JOIN workshop_membership m ON m.id=1 AND json_extract(m.body,'$.workshop')=k.workshop
-             WHERE k.seen>? AND EXISTS(
-                 SELECT 1 FROM json_each(m.body,'$.peers') p, json_each(p.value,'$.projects') grant_item
-                 WHERE json_extract(p.value,'$.id')=k.peer
-                   AND grant_item.value=k.topic COLLATE NOCASE)
-             ORDER BY length(k.body),k.topic,k.aspect,k.peer"
-        )?;
         let mut remaining = 4096usize;
         let identity = |v:&Value| (
             v["topic"].as_str().unwrap_or_default().to_lowercase(),
@@ -251,9 +236,8 @@ impl Store {
         for local in items.iter() {
             seen.insert(identity(local), local["text"].clone());
         }
-        for row in q.query_map([now()-15000], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
-            let (topic,raw) = row?;
-            if topic=="*" || !matches_scope(query,&topic) {continue;}
+        for (topic, raw) in live_workshop_facts(&db)? {
+            if !matches_scope(query,&topic) {continue;}
             let fact:Value = serde_json::from_str(&raw)?;
             let key = identity(&fact);
             if let Some(old) = seen.insert(key.clone(),fact["text"].clone()) && old!=fact["text"] {
@@ -300,4 +284,25 @@ impl Store {
         }
         Ok(items)
     }
+}
+
+// Both task recall and the management view must re-check live project grants.
+pub(crate) fn live_workshop_facts(db: &rusqlite::Connection) -> PResult<Vec<(String, String)>> {
+    let enabled = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')
+            AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
+        [], |r| r.get::<_,bool>(0),
+    )?;
+    if !enabled { return Ok(Vec::new()); }
+    let mut q = db.prepare(
+        "SELECT k.topic,k.body FROM workshop_knowledge k
+         JOIN workshop_membership m ON m.id=1 AND json_extract(m.body,'$.workshop')=k.workshop
+         WHERE k.topic!='*' AND k.seen>? AND EXISTS(
+             SELECT 1 FROM json_each(m.body,'$.peers') p, json_each(p.value,'$.projects') grant_item
+             WHERE json_extract(p.value,'$.id')=k.peer
+               AND grant_item.value=k.topic COLLATE NOCASE)
+         ORDER BY length(k.body),k.topic,k.aspect,k.peer"
+    )?;
+    Ok(q.query_map([now() - 15_000], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
