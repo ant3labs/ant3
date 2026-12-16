@@ -42,8 +42,8 @@ pub(in crate::api) async fn publish(
             return Ok(serde_json::from_str::<Checkpoint>(&body)?)
         }
         let (agent,report)=tx.query_row(
-            "SELECT coalesce(l.agent,t.instance_id),json_object('title',t.title,'state',t.state,'output',json_extract(t.result,'$.output'),'progress',t.progress_message)
-             FROM board_tasks t JOIN runs r ON t.run_id=r.id LEFT JOIN workshop_lineage l ON l.task=t.id AND l.workshop=?
+            "SELECT coalesce(l.agent,a.agent_id,t.instance_id),json_object('title',t.title,'state',t.state,'output',json_extract(t.result,'$.output'),'progress',t.progress_message)
+             FROM board_tasks t JOIN runs r ON t.run_id=r.id LEFT JOIN swarm_incarnations a ON a.instance_id=t.instance_id LEFT JOIN workshop_lineage l ON l.task=t.id AND l.workshop=?
              WHERE t.id=? AND t.run_id=? AND t.state IN ('completed','failed','interrupted') AND r.state IN ('completed','failed','interrupted')",
             params![g.workshop,id,input.run_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))
         ).optional()?.ok_or_else(||ant3_platform::domain::fault(409,"checkpoint_not_terminal"))?;
@@ -118,6 +118,10 @@ pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<(
         })?
         .collect::<Result<HashMap<_, _>, _>>()?)
     })?;
+    let identities=store.transaction(|tx|{
+        let mut q=tx.prepare("SELECT instance_id,agent_id FROM swarm_incarnations WHERE epoch>1")?;
+        Ok(q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<HashMap<_,_>,_>>()?)
+    })?;
     let placements=store.transaction(|tx|{
         let mut q=tx.prepare("SELECT m.run_id,l.worker_id,l.generation,d.run_id IS NOT NULL FROM board_members m JOIN run_leases l ON l.run_id=m.run_id LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation WHERE l.dispatched=1")?;
         Ok(q.query_map([],|r|Ok((r.get::<_,String>(0)?,(r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?))))?.collect::<Result<HashMap<_,_>,_>>()?)
@@ -134,7 +138,8 @@ pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<(
                 item["agent_id"] = json!(agent);
                 item["checkpoint_run_id"] = json!(run);
             } else if item["instance_id"].is_string() {
-                item["agent_id"] = item["instance_id"].clone();
+                let instance = item["instance_id"].as_str().unwrap();
+                item["agent_id"] = json!(identities.get(instance).map(String::as_str).unwrap_or(instance));
             }
         }
     }

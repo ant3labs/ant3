@@ -104,6 +104,10 @@ impl Store {
                     payload["input"]=json!(crate::board::task_prompt(&item));
                 }
             }
+            payload["agent_id"] = json!(tx.query_row(
+                "SELECT agent_id FROM swarm_incarnations WHERE instance_id=?",
+                [payload["instance_id"].as_str()], |row|row.get::<_,String>(0)
+            ).optional()?.unwrap_or_else(|| payload["instance_id"].as_str().unwrap().to_owned()));
             let token = uuid::Uuid::new_v4().simple().to_string();
             let generation = tx.query_row(
                 "INSERT INTO run_leases(run_id,worker_id,generation,token,expires_at)
@@ -119,7 +123,7 @@ impl Store {
                 tx,
                 "run.claimed",
                 &run_id,
-                json!({"worker_id":worker_id,"generation":generation,"agent_id":payload["instance_id"],"task_id":payload["task_id"],"remote":remote}),
+                json!({"worker_id":worker_id,"generation":generation,"agent_id":payload["agent_id"],"task_id":payload["task_id"],"remote":remote}),
             )?;
             let lease = RunLease {
                 run_id,

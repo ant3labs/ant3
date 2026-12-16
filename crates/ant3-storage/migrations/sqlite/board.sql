@@ -32,6 +32,11 @@ END;
 CREATE TABLE IF NOT EXISTS board_portable_tasks(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS swarm_incarnations(
+ instance_id TEXT PRIMARY KEY REFERENCES instances(id),
+ agent_id TEXT NOT NULL, epoch INTEGER NOT NULL,
+ UNIQUE(agent_id,epoch)
+);
 CREATE TABLE IF NOT EXISTS workshop_sources(
  worker_id TEXT PRIMARY KEY,label TEXT NOT NULL,available_until INTEGER NOT NULL
 );

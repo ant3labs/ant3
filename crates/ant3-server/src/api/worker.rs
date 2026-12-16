@@ -128,7 +128,7 @@ pub(super) async fn service(
             json!(Assignment {
                 tools,
                 lease: claim.lease,
-                agent_id: claim.payload["instance_id"].as_str().map(str::to_owned),
+                agent_id: claim.payload["agent_id"].as_str().map(str::to_owned),
                 task_id: claim.payload["task_id"].as_str().map(str::to_owned),
                 root_id: claim.payload["root_id"].as_str().map(str::to_owned),
                 task: claim.payload["input"]

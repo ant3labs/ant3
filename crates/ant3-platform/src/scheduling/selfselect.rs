@@ -39,6 +39,31 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
         .collect())
 }
 
+// Keep the identity of each active ant on upgrade. A new execution instance
+// may inherit a retired ant of the same preset, never its context or grants.
+// The sweep holds the board write transaction throughout selection and insert.
+fn bind_agents(tx: &Transaction<'_>) -> PResult<()> {
+    let mut stmt = tx.prepare(
+        "SELECT i.id,i.preset_name,i.preset_version FROM instances i JOIN fleets f ON f.id=i.fleet_id
+         LEFT JOIN swarm_incarnations a ON a.instance_id=i.id
+         WHERE f.wandering=1 AND i.state IN ('ready','busy') AND a.instance_id IS NULL
+         ORDER BY i.created_at,i.rowid")?;
+    let new = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
+        .collect::<Result<Vec<_>,_>>()?;
+    for (id, name, version) in new {
+        let (agent, epoch) = tx.query_row(
+            "SELECT a.agent_id,a.epoch+1 FROM swarm_incarnations a JOIN instances i ON i.id=a.instance_id
+             WHERE i.state='terminated' AND i.preset_name=? AND i.preset_version=?
+             AND NOT EXISTS(SELECT 1 FROM swarm_incarnations n JOIN instances j ON j.id=n.instance_id
+                 WHERE n.agent_id=a.agent_id AND (n.epoch>a.epoch OR j.state<>'terminated'))
+             ORDER BY i.created_at DESC,a.agent_id LIMIT 1",
+             params![name,version], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))
+        ).optional()?.unwrap_or_else(|| (id.clone(),1));
+        tx.execute("INSERT INTO swarm_incarnations(instance_id,agent_id,epoch) VALUES(?,?,?)",params![id,agent,epoch])?;
+    }
+    Ok(())
+}
+
 /// Maintain the wandering pool toward reproduction targets. Returns the
 /// number of standing idle instances after maintenance.
 fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usize> {
@@ -170,6 +195,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         return Ok(());
     }
     maintain_pool(tx, &settings.self_select)?;
+    bind_agents(tx)?;
     // Open tasks: pending, unassigned, funded, cooled — same physics as routing.
     let mut stmt = tx.prepare(
         "SELECT id,root_id FROM board_tasks WHERE collaboration=1 AND state='pending' AND route_state='unassigned' AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0) ORDER BY created_at,rowid LIMIT 32",
@@ -427,7 +453,7 @@ impl Store {
     pub fn swarm_pool(&self) -> PResult<Value> {
         self.transaction(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT json_object('instance_id',i.id,'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state) FROM instances i WHERE i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at",
+                "SELECT json_object('instance_id',i.id,'agent_id',coalesce(a.agent_id,i.id),'epoch',coalesce(a.epoch,1),'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state) FROM instances i LEFT JOIN swarm_incarnations a ON a.instance_id=i.id WHERE i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at",
             )?;
             let peers = stmt
                 .query_map([], |r| r.get::<_, String>(0))?

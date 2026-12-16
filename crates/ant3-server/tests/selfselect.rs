@@ -20,6 +20,7 @@ fn id(v: &Value) -> &str { v["id"].as_str().unwrap() }
 fn idle_peers_self_select_open_work_without_a_classifier() {
     let s = Store::memory().unwrap();
     s.publish(preset("forager")).unwrap();
+    s.update_settings(json!({"self_select":{"enabled":true,"pool_max":4}})).unwrap();
     let t = s.publish_board_task(&input("gather"), "root").unwrap();
     // Sweeps maintain the pool and let peers respond; no provision_board_task.
     let mut claimed_run = None;
@@ -45,6 +46,18 @@ fn idle_peers_self_select_open_work_without_a_classifier() {
     s.finish(id(&run), run["instance_id"].as_str().unwrap(), "completed", json!({"output":"gathered","usage":{"input":100,"output":50}})).unwrap();
     s.reconcile_board().unwrap();
     assert_eq!(s.board_task(id(&t)).unwrap()["state"], "completed");
+    for _ in 0..3 {
+        s.self_select_sweep(true).unwrap();
+        s.reconcile_fleets().unwrap();
+    }
+    let roster=s.swarm_pool().unwrap();
+    let peers=roster["peers"].as_array().unwrap();
+    let successors=peers.iter().filter(|p|p["agent_id"]==run["instance_id"]).collect::<Vec<_>>();
+    assert_eq!(successors.len(),1,"{run} {roster}");
+    assert_ne!(successors[0]["instance_id"],run["instance_id"]);
+    assert_eq!(successors[0]["epoch"],2);
+    let identities=peers.iter().map(|p|p["agent_id"].as_str().unwrap()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(identities.len(),peers.len());
     // Energy was reserved and billed on the root, not by any classifier.
     let pool = s.board_energy(id(&t)).unwrap();
     assert_eq!(pool["spent"], 150);
