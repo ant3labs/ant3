@@ -219,7 +219,6 @@ crates/
 │   │   │   │   ├── coverage.rs
 │   │   │   │   ├── delivery.rs
 │   │   │   │   ├── demand.rs
-│   │   │   │   ├── distribute.rs
 │   │   │   │   ├── handoff.rs
 │   │   │   │   ├── management.rs
 │   │   │   │   ├── mod.rs

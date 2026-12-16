@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SwarmAction {
     Open {
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        portable:Option<bool>,
         gap_key: String,
         title: String,
         instructions: String,
@@ -333,11 +335,12 @@ impl Store {
             SwarmAction::Take { gap_key } => assists::take(tx, root, start, run, gap_key, false)?,
             SwarmAction::Release { gap_key } => assists::take(tx, root, start, run, gap_key, true)?,
             SwarmAction::Open {
+                portable,
                 gap_key,
                 title,
                 instructions,
                 acceptance,
-            } => open(
+            } => { let contribution=open(
                 tx,
                 root,
                 start,
@@ -350,7 +353,12 @@ impl Store {
                     verification: None,
                     energy_budget: None,
                 },
-            )?,
+            )?;
+                if *portable==Some(true) && contribution["created"]==true{
+                    tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)",[contribution["task_id"].as_str()])?;
+                }
+                contribution
+            }
             SwarmAction::Assess { areas } => {
                 if claimed != root {
                     return Err(fault(409, "coverage_goal_owner_required"));

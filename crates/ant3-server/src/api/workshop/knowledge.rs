@@ -105,3 +105,97 @@ pub(in crate::api) async fn search(
         json!({"project":input.project,"sources":sources,"untrusted_content":true}),
     ))
 }
+
+// Only recalled, published facts for mutually enabled projects enter the
+// short-lived cache. Never send a user's task or query during discovery.
+pub(super) fn authorized(store: &Store, member: &Member) -> PResult<Vec<Value>> {
+    let mut facts = vec![];
+    for project in &member.projects {
+        for item in store.recall_knowledge(project)? {
+            if item["state"] == "known"
+                && item["topic"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(project))
+            {
+                facts.push(json!({"topic":item["topic"],"aspect":item["aspect"],"text":item["text"],"as_of_ms":item["as_of_ms"],"state":"known"}));
+                if facts.len() >= 32 {
+                    return Ok(facts);
+                }
+            }
+        }
+    }
+    Ok(facts)
+}
+
+pub(super) fn replace(
+    tx: &Transaction<'_>,
+    g: &Group,
+    m: &Member,
+    items: &[Value],
+) -> ant3_platform::domain::PResult<()> {
+    tx.execute(
+        "DELETE FROM workshop_knowledge WHERE workshop=? AND peer=?",
+        params![g.workshop, m.id],
+    )?;
+    for item in items.iter().take(32) {
+        let Some(topic) = item["topic"].as_str() else {
+            continue;
+        };
+        if item["state"] != "known"
+            || !permitted(m, topic)
+            || item["text"].as_str().is_none_or(str::is_empty)
+            || !item["aspect"].is_string()
+            || item.to_string().len() > 4096
+        {
+            continue;
+        }
+        let body = json!({"topic":topic,"aspect":item["aspect"],"text":item["text"],"as_of_ms":item["as_of_ms"],"device":m.id,"state":"known"});
+        tx.execute(
+            "INSERT OR REPLACE INTO workshop_knowledge VALUES(?,?,?,?,?,?)",
+            params![
+                g.workshop,
+                m.id,
+                topic,
+                item["aspect"].as_str(),
+                body.to_string(),
+                now()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_recall_is_scoped_and_conflicting_facts_require_review() {
+        let store = Store::memory().unwrap();
+        let g = Group {
+            workshop: "garden".into(),
+            device: "host".into(),
+            peers: vec![],
+        };
+        let mut m = Member {
+            id: "one".into(),
+            name: "".into(),
+            addr: "127.0.0.1:10".parse().unwrap(),
+            secret: "".into(),
+            projects: vec!["orchid".into()],
+        };
+        store.transaction(|tx|{
+            tx.execute_batch("CREATE TEMP TABLE workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect))")?;
+            let fact=|project:&str,text:&str|json!({"state":"known","topic":project,"aspect":"version","text":text});
+            replace(tx,&g,&m,&[fact("orchid","one"),fact("private","secret")])?;
+            m.id="two".into();
+            replace(tx,&g,&m,&[fact("orchid","two")])
+        }).unwrap();
+        assert!(store.recall_workshop("private orchidX").unwrap().is_empty());
+        let facts = store.recall_workshop("orchid").unwrap();
+        assert_eq!(facts.len(), 2);
+        assert!(facts.iter().all(|v| v["state"] == "review"));
+        store.transaction(|tx| replace(tx, &g, &m, &[])).unwrap();
+        assert_eq!(store.recall_workshop("orchid").unwrap().len(), 1);
+    }
+}

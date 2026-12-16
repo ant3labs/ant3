@@ -30,7 +30,7 @@ fn spec(index: usize) -> ToolSpec {
             vec!["path", "command_key"],
         ),
         3 => (
-            "Publish an immutable named file or JSON snapshot with source Run identity. Provide exactly one of path or value. Files can be text or binary up to 256 MiB. JSON values are limited to 8 MiB. Snapshots stay attributable to your instance; cite their artifact IDs in task output or messages. Published content from running/failed sources is provisional evidence; publishing does not complete your task or certify truth.",
+            "Publish an immutable named file or JSON snapshot with source Run identity. Provide exactly one of path or value. Files can be text or binary up to 512 MiB. JSON values are limited to 8 MiB. Snapshots stay attributable to your instance; cite their artifact IDs in task output or messages. Published content from running/failed sources is provisional evidence; publishing does not complete your task or certify truth.",
             json!({"name":{"type":"string","minLength":1,"maxLength":200},"path":path,"value":{},"command_key":key}),
             vec!["name", "command_key"],
         ),

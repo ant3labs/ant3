@@ -1,7 +1,5 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod assists;
-mod distribute;
-pub use distribute::Distribution;
 pub(crate) mod demand;
 mod attachments;
 mod conversation;
@@ -180,6 +178,16 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let mut value: Value =
         serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
     schedules::project(tx,id,&mut value)?;
+    if value["parent_id"].is_null() {
+        let (members,done,total):(usize,usize,usize)=tx.query_row(
+            "SELECT (SELECT count(DISTINCT instance_id) FROM board_members WHERE root_id=?1 AND created_at>=?2),
+                    count(*) FILTER (WHERE state='completed'),count(*) FROM board_tasks
+             WHERE root_id=?1 AND parent_id IS NOT NULL AND created_at>=?2",
+            params![id,value["created_at"].as_i64()], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if total>0 {
+            value["colony_progress"]=json!({"ants":members,"completed":done,"total":total});
+        }
+    }
     if let Some(run) = value["run_id"].as_str() {
         let control: Option<String> = tx.query_row(
             "SELECT CASE

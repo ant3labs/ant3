@@ -165,10 +165,10 @@ pub(super) fn register(
             .into_iter()
             .filter(|name| {
                 if start == Start::Query {
-                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search" | "platform.colony_environment.search" | "platform.board.distribute" | "platform.board.progress");
+                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search" | "platform.colony_environment.search" | "platform.board.split" | "platform.board.progress");
                 }
                 if start == Start::Web {
-                    return matches!(name.as_str(), "web_fetch" | "web_search" | "information_sources" | "information_source_record" | "browser" | "platform.board.distribute" | "platform.board.progress" | "platform.board.delivery");
+                    return matches!(name.as_str(), "web_fetch" | "web_search" | "information_sources" | "information_source_record" | "browser" | "platform.board.split" | "platform.board.progress" | "platform.board.delivery");
                 }
                 // Fresh solo work has find/read and web search up front. Keep
                 // additional directory and feedback schemas available on demand.

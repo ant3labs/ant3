@@ -29,7 +29,7 @@ struct Config {
     peers: Vec<Member>,
 }
 #[derive(Deserialize)]
-struct Member {
+pub(super) struct Member {
     id: String,
     name: String,
     addr: SocketAddr,
@@ -67,8 +67,17 @@ fn shares(key: &str, member: &Member) -> bool {
         })
 }
 fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
-    let folders = app
-        .store
+    local_capabilities(
+        &app.store,
+        app.store
+            .configured_models(&app.models)
+            .1
+            .default_provider()
+            .is_some(),
+    )
+}
+fn local_capabilities(store: &Store, model: bool) -> ant3_platform::domain::PResult<Value> {
+    let folders = store
         .colony_folders()?
         .into_iter()
         .filter_map(|f| {
@@ -78,13 +87,11 @@ fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
                 .map(|s| digest(&json!(s.to_lowercase())))
         })
         .collect::<Vec<_>>();
-    let settings = app.store.settings_config()?;
+    let settings = store.settings_config()?;
     let permissions = settings.ant_permissions;
     let cost = settings.energy.unknown_cost.max(1);
-    let effective = app
-        .store
-        .workshop_permissions(ant3_domain::AntKind::Worker)?;
-    let busy = app.store.transaction(|tx| {
+    let effective = store.workshop_permissions(ant3_domain::AntKind::Worker)?;
+    let busy = store.transaction(|tx| {
         Ok(tx.query_row(
             "SELECT count(*) FROM runs WHERE state IN ('queued','running')",
             [],
@@ -93,7 +100,7 @@ fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
     })?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-        "model":app.store.configured_models(&app.models).1.default_provider().is_some(),
+        "model":model,
         "permissions":permissions,"effective":effective,"cost":cost,"free":ant3_platform::limits::WORKERS.saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )
@@ -146,9 +153,11 @@ pub(crate) fn start(
         .build()?;
     app.store.transaction(|tx| {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS workshop_commands(workshop TEXT,key TEXT,fingerprint TEXT,owner TEXT,body TEXT,created_at INTEGER,status INTEGER,PRIMARY KEY(workshop,key)); CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
+        CREATE TEMP TABLE IF NOT EXISTS workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect));
         CREATE TABLE IF NOT EXISTS workshop_records(workshop TEXT,key TEXT,body TEXT,PRIMARY KEY(workshop,key));
         CREATE TABLE IF NOT EXISTS workshop_successors(workshop TEXT,key TEXT,run TEXT,fingerprint TEXT,target TEXT,expires INTEGER,body TEXT,PRIMARY KEY(workshop,run),UNIQUE(workshop,key));
         CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
+        CREATE TABLE IF NOT EXISTS workshop_replicas(workshop TEXT,source TEXT,artifact TEXT,digest TEXT,bytes INTEGER,verified_at INTEGER,PRIMARY KEY(workshop,artifact,digest));
         CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
         CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
         CREATE TABLE IF NOT EXISTS workshop_activity_cursor(workshop TEXT,peer TEXT,seq INTEGER,PRIMARY KEY(workshop,peer));
@@ -274,16 +283,27 @@ pub(crate) fn start(
         });
     }
     tokio::spawn(dispatch::recover(app.clone(), group.clone(), stop.clone()));
+    tokio::spawn(transfers::maintain(
+        app.store.clone(),
+        group.clone(),
+        stop.clone(),
+    ));
     let workers = group.peers.clone();
     let group_for_settlement = group.clone();
     tokio::spawn(async move {
         let poll = async {
+            let mut running = tokio::task::JoinSet::new();
             loop {
+                while running.try_join_next().is_some() {}
+                let free = local_capabilities(&app.store, true)
+                    .ok()
+                    .and_then(|c| c["free"].as_u64())
+                    .unwrap_or(0) as usize;
                 if let Err(e) = participation::settle(&app.store, &group_for_settlement) {
                     eprintln!("Workshop settlement: {e}");
                 }
                 for peer in &workers {
-                    if !peer.online() {
+                    if !peer.online() || running.len() >= free {
                         continue;
                     }
                     let Some(model) = app
@@ -294,19 +314,23 @@ pub(crate) fn start(
                     else {
                         continue;
                     };
-                    let Ok(_permit) = gate.try_read() else {
+                    let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
                     if let Ok(value) = peer.worker(&worker::Operation::Claim).await
                         && !value.is_null()
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
-                        let transport = remote_worker::Transport::Workshop(peer);
-                        if let Err(err) =
-                            remote_worker::execute(&transport, model.as_ref(), assignment).await
-                        {
-                            eprintln!("Workshop execution: {err}");
-                        }
+                        let peer = peer.clone();
+                        running.spawn(async move {
+                            let _permit = permit;
+                            let transport = remote_worker::Transport::Workshop(&peer);
+                            if let Err(err) =
+                                remote_worker::execute(&transport, model.as_ref(), assignment).await
+                            {
+                                eprintln!("Workshop execution: {err}");
+                            }
+                        });
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -440,6 +464,22 @@ fn records(
     }
     for (key, rec) in incoming {
         let v = &rec.value;
+        if let Some(project) = key.strip_prefix("project/") {
+            let Some((scope, _)) = project.split_once('/') else {
+                continue;
+            };
+            if scope.is_empty()
+                || scope == "*"
+                || (!v.is_null()
+                    && (!matches!(v["kind"].as_str(), Some("procedure" | "failure"))
+                        || v["scope"]
+                            .as_str()
+                            .is_none_or(|s| s.to_lowercase() != scope)
+                        || v["text"].as_str().is_none_or(|s| s.contains('/'))))
+            {
+                continue;
+            }
+        }
         let rank = |r: &Record| {
             (
                 r.generation,
@@ -485,7 +525,12 @@ fn records(
                 continue;
             }
             if v.is_null() {
-                tx.execute("UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1 WHERE id=? AND kind IN ('user','procedure','failure')",[id])?;
+                if let std::collections::hash_map::Entry::Vacant(e) = stored.entry(key.clone()) {
+                    save(&key, &rec)?;
+                    e.insert(rec);
+                    continue;
+                }
+                tx.execute("UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1 WHERE id=? AND ((? AND kind='user') OR (NOT ? AND kind IN ('procedure','failure') AND lower(scope)=?))",params![id,kind=="user",kind=="user",key.split('/').nth(1)])?;
             } else {
                 if name.is_empty()
                     || text.len() > 8192
@@ -496,7 +541,7 @@ fn records(
                     continue;
                 }
                 let n=tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,observed_at,expires_at,corrected) VALUES(?,?,?,?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1 WHERE kind=excluded.kind",
+                    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1 WHERE kind=excluded.kind AND (kind='user' OR scope=excluded.scope)",
                     params![id,kind,v["scope"].as_str(),name,text,v["observed"].as_i64(),v["expires"].as_i64(),v["corrected"].as_i64().unwrap_or(0)])?;
                 if n == 0 {
                     continue;
@@ -546,6 +591,8 @@ struct Cursor {
 }
 #[derive(Deserialize, Serialize)]
 struct Snapshot {
+    #[serde(default)]
+    knowledge: Vec<Value>,
     #[serde(default)]
     activity: Vec<participation::Activity>,
     #[serde(default)]
@@ -614,10 +661,14 @@ async fn snapshot(
     })?;
     let records = records
         .into_iter()
-        .filter(|(k, _)| shares(k, &member))
+        .filter(|(k, r)| {
+            shares(k, &member) && (!k.starts_with("project/") || r.author == group.device)
+        })
         .collect();
+    let knowledge = knowledge::authorized(&app.store, &member)?;
     let capabilities = capabilities(&app)?;
     Ok(Json(Snapshot {
+        knowledge,
         activity: participation::activity(&app.store, &group, &member, cursor.activity)?,
         checkpoints: checkpoints::pending(&app.store, &group, &member)?,
         offers: participation::offers(&app.store, &group, &member.id)?
@@ -737,7 +788,8 @@ impl Peer {
             for (name,version,wins,losses,spent) in &snapshot.experience{
                 tx.execute("INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",params![id,name,version,wins,losses,spent.max(&0)])?;
             }
-            snapshot.records.retain(|key,_|shares(key,&self.member));
+            knowledge::replace(tx,group,&self.member,&snapshot.knowledge)?;
+            snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
             records(tx,group,snapshot.records)?;
             participation::import_activity(tx, group, id, &snapshot.activity)?;
             for (seq,at,body) in snapshot.messages {
@@ -964,29 +1016,12 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                     ant3_domain::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
                 })
                 .map(str::to_owned);
-            // Older clients omit the routing hint. Explicit top-level requests
-            // have the same meaning regardless of the publishing client.
-            let device = v.as_object_mut().and_then(|o| o.remove("execution_device"));
-            let collective = id.is_none()
-                && v["reply_to_instance_id"].is_null()
-                && v["instructions"].as_str().is_some_and(dispatch::per_device);
-            if let Some(device) = device.or_else(|| collective.then(|| json!("all"))) {
+            if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {
                 if id.is_some() {
                     return fault(400, "invalid_execution_device").into_response();
                 }
-                let targets = if device.is_array() {
-                    match serde_json::from_value::<Vec<String>>(device.clone()) {
-                        Ok(ids) => Some(ids),
-                        Err(_) => return fault(400, "invalid_execution_device").into_response(),
-                    }
-                } else {
-                    None
-                };
-                if device == "all" || targets.is_some() || (device == "auto" && collective) {
-                    return match participation::publish(&app, &group, &parts.headers, v, targets) {
-                        Ok(r) => r,
-                        Err(e) => e.into_response(),
-                    };
+                if device.is_array() || device == "all" {
+                    return fault(400, "invalid_execution_device").into_response();
                 }
                 if device == "auto" {
                     return match dispatch::automatic(&app, &group, &parts.headers, v).await {
@@ -1109,7 +1144,11 @@ fn validate(config: &Config) -> ServerResult<()> {
     }
     for (i, m) in config.peers.iter().enumerate() {
         Uuid::parse_str(&m.id)?;
-        if m.id == config.device
+        if m.projects.len() > 32
+            || m.projects.iter().any(|p| {
+                p.trim() != p || p.is_empty() || p.contains('/') || p == "*" || p.len() > 128
+            })
+            || m.id == config.device
             || !private(m.addr)
             || m.addr.port() == 0
             || (m.addr.ip() == config.bind.ip() && !cfg!(test))
@@ -1271,13 +1310,6 @@ mod tests {
         };
         assert_eq!(all.intersect(restricted), restricted);
         assert_eq!(restricted.intersect(all), restricted);
-        assert!(!dispatch::per_device(
-            "每台机器上的蚂蚁都检查自己的可用容量"
-        ));
-        assert!(dispatch::per_device("/all 检查本地环境"));
-        assert!(!dispatch::per_device(
-            "解释如何让每台设备分别检查自己的可用容量"
-        ));
     }
 
     #[test]
@@ -1529,29 +1561,36 @@ mod tests {
                 + stores[1].board_snapshot()?["roots_total"].as_u64().unwrap(),
             4
         );
-        // A phone with a queued, pre-routing JSON payload must be able to
-        // retry the same publication after upgrading to the auto-aware client.
-        for auto in [None, Some(true), Some(false)] {
-            let mut body = json!({"title":"/all 检查本机操作系统","instructions":"/all 检查本机操作系统","acceptance":"ok"});
-            if auto == Some(false) {
-                body["instructions"] = json!(format!("{}检查本机操作系统", participation::LEGACY));
-                body["title"] = json!("工作坊共同任务");
-            } else if auto == Some(true) {
-                body["execution_device"] = json!("auto");
-            }
-            let request = Request::builder()
-                .method("POST")
-                .uri("/api/v1/board/tasks")
-                .header("host", "localhost")
-                .header("content-type", "application/json")
-                .header("authorization", "Bearer owner")
-                .header("idempotency-key", "all-devices")
-                .body(Body::from(body.to_string()))?;
-            let response = routers[0].clone().oneshot(request).await?;
-            let ack: Value = serde_json::from_slice(
-                &axum::body::to_bytes(response.into_body(), 1000000).await?,
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/board/tasks")
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer owner")
+            .header("idempotency-key", "literal-command")
+            .body(Body::from(
+                json!({"title":"literal","instructions":"/all ordinary text","acceptance":"ok"})
+                    .to_string(),
+            ))?;
+        let res = routers[0].clone().oneshot(request).await?;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let literal: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1000000).await?)?;
+        assert_eq!(literal["instructions"], "/all ordinary text");
+        assert!(literal.get("participants").is_none());
+        // Existing participation records from older clients still synchronize.
+        let prior: ant3_domain::board::PublishInput = serde_json::from_value(
+            json!({"title":"检查本机操作系统","instructions":"检查本机操作系统","acceptance":"ok"}),
+        )?;
+        for _ in 0..2 {
+            stores[0].publish_participation(
+                &prior,
+                "legacy-participation",
+                &workshop,
+                &devices[0],
+                None,
+                &devices,
             )?;
-            assert_eq!(ack["participants"].as_array().unwrap().len(), 2, "{ack}");
             peer.pull(&groups[1], &stores[1]).await?;
         }
         for db in &stores {
@@ -1560,7 +1599,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|t| t["instructions"] == "/all 检查本机操作系统")
+                    .filter(|t| t["instructions"] == "检查本机操作系统")
                     .count(),
                 1
             );
@@ -1583,7 +1622,7 @@ mod tests {
             .filter(|v| v["root_id"] == root && v["parent_id"].is_null())
             .collect::<Vec<_>>();
         assert_eq!(roots.len(), 1);
-        assert_eq!(roots[0]["instructions"], "/all 检查本机操作系统");
+        assert_eq!(roots[0]["instructions"], "检查本机操作系统");
         assert_eq!(roots[0]["responses"].as_array().unwrap().len(), 2);
         groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
         stores[0].transaction(|tx|{
@@ -1598,7 +1637,7 @@ mod tests {
         assert!(interim["result"].is_null());
         for db in &stores {
             db.transaction(|tx|{
-                tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','from local instance') WHERE instructions='/all 检查本机操作系统'",[])?;
+                tx.execute("UPDATE board_tasks SET state='completed',result=json_object('output','from local instance') WHERE instructions='检查本机操作系统'",[])?;
                 Ok(())
             })?;
         }
@@ -1681,6 +1720,9 @@ mod tests {
                 assert!(transfers::offline(&stores[1], &groups[1], id).is_none());
             }
         }
+        transfers::preserve_next(&stores[1], &groups[1])
+            .await
+            .unwrap();
         let cached = transfers::offline(&stores[1], &groups[1], id).unwrap();
         assert_eq!(
             axum::body::to_bytes(cached.into_body(), data.len()).await?,
@@ -1734,7 +1776,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["instructions"] == "/all 检查本机操作系统")
+            .find(|t| t["instructions"] == "检查本机操作系统")
             .unwrap()["id"]
             .as_str()
             .unwrap()
@@ -1796,36 +1838,81 @@ mod tests {
             );
         }
         assert!(!timeline.to_string().contains("not shared"));
-        let plain: ant3_domain::board::PublishInput = serde_json::from_value(
-            json!({"title":"independent","instructions":"compare two proposals","acceptance":"summary"}),
-        )?;
-        let fresh = stores[1].publish_board_task(&plain, "dynamic-plan")?;
-        let fid = fresh["id"].as_str().unwrap();
+        // The agent already owns a board identity before any kernel offers
+        // transport. The other kernel can only use this run's scoped tools.
+        let leader = stores[1].publish_board_task(&input, "native-split")?;
+        let fid = leader["id"].as_str().unwrap();
         stores[1].provision_board_task(fid, "timeline", "1", "plan")?;
         let lead = stores[1].claim()?.unwrap();
-        let lead_id = lead["id"].as_str().unwrap();
-        stores[1].claim_board_task(lead_id, fid)?;
-        assert!(
-            ant3_platform::board::tools(stores[1].clone(), lead_id)
-                .iter()
-                .any(|tool| tool.spec().name == "platform.board.distribute")
-        );
-        let plan = ant3_platform::board::Distribution {
-            command_key: "one".into(),
-            scope: "divide".into(),
-            tasks: vec![plain],
+        let run = lead["id"].as_str().unwrap();
+        stores[1].claim_board_task(run, fid)?;
+        let split = stores[1].split_board_task_with_portability(
+            run,
+            &ant3_domain::board::SplitInput {
+                tasks: vec![input.clone()],
+            },
+            "native",
+            &[0],
+        )?;
+        stores[1].finish(
+            run,
+            lead["instance_id"].as_str().unwrap(),
+            "completed",
+            json!({"output":"plan"}),
+        )?;
+        stores[1].reconcile_board()?;
+        let child = split["task_ids"][0].as_str().unwrap();
+        let ant = stores[1].provision_board_task(child, "timeline", "1", "independent")?;
+        let transport = &groups[0].peers[0];
+        let claim = transport.worker(&worker::Operation::Claim).await?;
+        assert_eq!(claim["agent_id"], ant["instance_id"]);
+        assert_eq!(claim["root_id"], fid);
+        let assignment: worker::Assignment = serde_json::from_value(claim)?;
+        let lease = assignment.lease;
+        let call = |name: &str, args: Value| worker::Operation::Board {
+            lease: lease.clone(),
+            call: ant3::Call {
+                id: "test".into(),
+                name: name.into(),
+                arguments: args,
+            },
         };
-        for _ in 0..2 {
-            stores[1].distribute_board_task(lead_id, &plan)?;
-            groups[0].peers[0].pull(&groups[0], &stores[0]).await?;
-        }
-        assert_eq!(
-            stores[0].board_snapshot()?["tasks"]
+        let traces = call("platform.board.traces", json!({"min_strength":0}));
+        assert!(transport.worker(&traces).await.is_err());
+        transport
+            .worker(&worker::Operation::Start {
+                lease: lease.clone(),
+            })
+            .await?;
+        let deposit = call(
+            "platform.board.trace",
+            json!({"kind":"finding","key":"garden","note":"verified","command_key":"deposit"}),
+        );
+        transport.worker(&deposit).await?;
+        transport.worker(&deposit).await?;
+        let signals = transport.worker(&traces).await?;
+        assert!(
+            signals["content"]["traces"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|t| t["instructions"] == "compare two proposals")
-                .count(),
+                .any(|t| t["key"] == "garden" && t["deposits"] == 1),
+            "{signals}"
+        );
+        assert!(transport.worker(&call("bash", json!({}))).await.is_err());
+        transport
+            .worker(&worker::Operation::Finish {
+                lease: lease.clone(),
+                outcome: worker::Outcome::Answer {
+                    text: "contribution".into(),
+                },
+            })
+            .await?;
+        assert!(transport.worker(&traces).await.is_err());
+        stores[1].reconcile_board()?;
+        assert_eq!(stores[1].board_task(fid)?["state"], "pending");
+        assert_eq!(
+            stores[1].board_task(fid)?["colony_progress"]["completed"],
             1
         );
         let denied = peer

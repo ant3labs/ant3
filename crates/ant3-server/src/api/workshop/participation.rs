@@ -12,55 +12,7 @@ pub(super) struct Offer {
     expires: i64,
 }
 
-// Some old clients copied the server-generated wrapper as user input.
-// Only recognize the complete legacy envelope. Never prepend it again.
-pub(super) const LEGACY: &str = "工作坊共同任务。你是当前设备自主认领的成员，只执行本机这一份。无需分派其他成员，禁止 SSH 或代替其他设备作答。直接返回本机证据和结果，不能执行时说明原因。\n";
-pub(super) fn legacy_body(text: &str) -> Option<&str> {
-    let value = text.trim_start();
-    let rest = value.strip_prefix("/all ").unwrap_or(value);
-    rest.strip_prefix(LEGACY)
-        .map(|body| body.trim_start_matches(LEGACY))
-        .filter(|s| !s.trim().is_empty())
-}
-pub(super) fn publish(
-    app: &App,
-    g: &Group,
-    headers: &HeaderMap,
-    task: Value,
-    targets: Option<Vec<String>>,
-) -> PResult<Response> {
-    let key = handlers::key(headers)?;
-    let input: handlers::BoardPublication =
-        serde_json::from_value(task).map_err(|_| fault(400, "invalid_task_input"))?;
-    if input.continue_task_id.is_some()
-        || input.reply_to_instance_id.is_some()
-        || ant3_platform::board::Schedule::from_message(&input.task.instructions)?.is_some()
-    {
-        return Err(fault(400, "invalid_execution_device"));
-    }
-    let mut participants = std::iter::once(g.device.clone())
-        .chain(g.peers.iter().map(|p| p.member.id.clone()))
-        .collect::<Vec<_>>();
-    if let Some(targets) = targets {
-        if !targets.contains(&g.device) || targets.iter().any(|id| !participants.contains(id)) {
-            return Err(fault(400, "invalid_execution_device"));
-        }
-        participants.retain(|id| targets.contains(id));
-    }
-    participants.sort();
-    let mut task = input.task;
-    if let Some(body) = legacy_body(&task.instructions) {
-        task.instructions = format!("/all {body}");
-        task.title = task.instructions.chars().take(50).collect();
-    }
-    task.validate()?;
-    let mut receipt =
-        app.store
-            .publish_participation(&task, key, &g.workshop, &g.device, None, &participants)?;
-    receipt["participants"] = json!(participants);
-    Ok((StatusCode::CREATED, Json(receipt)).into_response())
-}
-
+// Compatibility only. New work uses native board members and execution leases.
 pub(super) fn offers(store: &Store, g: &Group, receiver: &str) -> PResult<Vec<Offer>> {
     Ok(store.transaction(|tx|{
         let mut stmt=tx.prepare("SELECT p.root,p.members,p.input,p.expires FROM workshop_participation p JOIN board_tasks t ON p.task=t.id WHERE p.workshop=? AND p.root=p.task AND p.expires>? AND t.state NOT IN ('cancelled','failed','interrupted')")?;
@@ -133,9 +85,6 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
             else {
                 continue;
             };
-            if let Some(text) = task["instructions"].as_str().and_then(legacy_body) {
-                task["instructions"] = json!(format!("/all {text}"));
-            }
             task["participation_root"] = json!(root);
             task["participation_expires"] = json!(expires);
             task["participants"] = serde_json::from_str(members)?;
@@ -200,13 +149,13 @@ pub(super) fn project(g: &Group, board: &mut Value) {
         });
         task["participation_state"] = json!(if complete == expected {
             "completed"
-        } else if failed {
-            "partial_failure"
         } else if task["participation_expires"]
             .as_i64()
-            .is_some_and(|t| t < now())
+            .is_some_and(|t| t <= now())
         {
             "expired"
+        } else if failed {
+            "partial_failure"
         } else {
             "waiting"
         });

@@ -2249,6 +2249,7 @@ fn expired_remote_text_run_returns_to_local_worker() {
 
 fn opportunity(name: &str) -> ant3_platform::board::SwarmAction {
     ant3_platform::board::SwarmAction::Open {
+            portable:None,
         gap_key: name.into(),
         title: name.into(),
         instructions: format!("Check {name}"),
@@ -3079,4 +3080,42 @@ fn direct_continuation_restores_original_member_and_workspace_identity(){
     s.claim_board_task(id(&next),id(&t)).unwrap();
     finish(&s,&next,"completed");
     assert_eq!(s.board_task(id(&t)).unwrap()["state"],"completed");
+}
+
+#[test]
+fn workshop_agents_share_a_host_and_keep_identity_on_recovery() {
+    use std::time::Duration;
+    let (store,root)=fixture();
+    let lead=provision(&store,&root);
+    store.claim_board_task(id(&lead),id(&root)).unwrap();
+    let split=store.split_board_task_with_portability(id(&lead),&SplitInput{tasks:vec![input("a"),input("b")]},"parallel",&[0,1]).unwrap();
+    finish(&store,&lead,"completed");
+    for child in split["task_ids"].as_array().unwrap(){
+        store.provision_board_task(child.as_str().unwrap(),"reader","1","independent").unwrap();
+    }
+    let duration=Duration::from_secs(30);
+    let take=|host|store.claim_workshop_run(host,duration,2).unwrap().unwrap();
+    let a=take("host-a");
+    let b=take("host-a");
+    assert_ne!(a.payload["instance_id"],b.payload["instance_id"]);
+    assert_ne!(a.payload["task_id"],b.payload["task_id"]);
+    assert_eq!(a.payload["root_id"],root["id"]);
+    store.begin_remote_dispatch(&a.lease).unwrap();
+    store.begin_remote_dispatch(&b.lease).unwrap();
+    store.transaction(|tx|{
+        tx.execute("UPDATE run_leases SET expires_at=0 WHERE run_id=?",[&a.lease.run_id])?;
+        Ok(())
+    }).unwrap();
+    let resumed=take("host-b");
+    assert_eq!(resumed.lease.run_id,a.lease.run_id);
+    assert_eq!(resumed.payload["instance_id"],a.payload["instance_id"]);
+    store.begin_remote_dispatch(&resumed.lease).unwrap();
+    let deliver=|lease,text|store.finish_remote_dispatch(lease,"completed",json!({"output":text}));
+    assert_eq!(deliver(&a.lease,"stale").unwrap_err().1,"run_lease_lost");
+    deliver(&resumed.lease,"verified").unwrap();
+    deliver(&resumed.lease,"verified").unwrap();
+    deliver(&b.lease,"independent").unwrap();
+    store.reconcile_board().unwrap();
+    assert_eq!(store.board_task(a.payload["task_id"].as_str().unwrap()).unwrap()["result"]["output"],"verified");
+    assert_eq!(store.board_task(id(&root)).unwrap()["state"],"pending");
 }

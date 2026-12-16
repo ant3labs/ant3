@@ -61,9 +61,9 @@ pub const MESSAGES_PER_CORRELATION: i64 = 4_096;
 
 // Attachments and files
 pub const TASK_ATTACHMENT_COUNT: usize = 32;
-pub const TASK_ATTACHMENT_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+pub const TASK_ATTACHMENT_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 pub const WORKSPACE_TEXT_BYTES: usize = 8 * 1024 * 1024;
-pub const WORKSPACE_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
+pub const WORKSPACE_ARTIFACT_BYTES: usize = 512 * 1024 * 1024;
 pub const ATTACHMENT_NAME_BYTES: usize = 255;
 pub const ATTACHMENT_MEDIA_TYPE_BYTES: usize = 127;
 pub const COLONY_DIRECTORY_ROOTS: usize = 512;

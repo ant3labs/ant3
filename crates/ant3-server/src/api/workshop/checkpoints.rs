@@ -118,8 +118,18 @@ pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<(
         })?
         .collect::<Result<HashMap<_, _>, _>>()?)
     })?;
+    let placements=store.transaction(|tx|{
+        let mut q=tx.prepare("SELECT m.run_id,l.worker_id,l.generation,d.run_id IS NOT NULL FROM board_members m JOIN run_leases l ON l.run_id=m.run_id LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation WHERE l.dispatched=1")?;
+        Ok(q.query_map([],|r|Ok((r.get::<_,String>(0)?,(r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?))))?.collect::<Result<HashMap<_,_>,_>>()?)
+    })?;
     for (field, key) in [("tasks", "id"), ("agents", "task_id")] {
         for item in board[field].as_array_mut().into_iter().flatten() {
+            if let Some((worker, generation, remote)) =
+                item["run_id"].as_str().and_then(|run| placements.get(run))
+            {
+                item["execution_device"] = json!(if *remote { worker } else { &g.device });
+                item["execution_generation"] = json!(generation);
+            }
             if let Some((agent, run)) = item[key].as_str().and_then(|id| links.get(id)) {
                 item["agent_id"] = json!(agent);
                 item["checkpoint_run_id"] = json!(run);

@@ -216,6 +216,28 @@ impl Store {
         })
     }
 
+    pub fn recall_workshop(&self,query:&str)->PResult<Vec<Value>>{
+        let db=self.lock()?;
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')",[],|r|r.get::<_,bool>(0))?{return Ok(vec![]);}
+        let mut q=db.prepare("SELECT topic,body FROM workshop_knowledge WHERE seen>? ORDER BY topic,aspect,peer")?;
+        let mut result=Vec::new();
+        let mut remaining=4096;
+        for item in q.query_map([now()-15000],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?{
+            let (topic,raw)=item?;
+            if topic=="*" || !matches_scope(query,&topic) || raw.len()>remaining {continue;}
+            let mut fact:Value=serde_json::from_str(&raw)?;
+            remaining-=raw.len();
+            for old in &mut result{
+                let old:&mut Value=old;
+                if old["topic"]==fact["topic"] && old["aspect"]==fact["aspect"] && old["text"]!=fact["text"]{
+                    old["state"]=json!("review");fact["state"]=json!("review");
+                }
+            }
+            result.push(fact);
+        }
+        Ok(result)
+    }
+
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
         let db = self.lock()?;
         let mut stmt = db.prepare(

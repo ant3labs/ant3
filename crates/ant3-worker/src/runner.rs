@@ -687,7 +687,6 @@ pub(super) async fn execute(
                 let enabled = match name.as_str() {
                     "platform.board.claim" => false,
                     "platform.board.delivery" => root,
-                    "platform.board.distribute" => root && !solo && !queen && phase != "integrate" && phase != "swarm",
                     "platform.board.split" => !solo && phase != "integrate" && phase != "swarm",
                     "platform.board.swarm" => !solo && !queen && target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true || t["workshop"]["mode"]=="swarm"),
                     "platform.board.progress" => true,
@@ -832,7 +831,15 @@ pub(super) async fn execute(
                 ));
             }
         }
-        let items = store.recall_knowledge(&query).unwrap_or_default();
+        let mut items = store.recall_knowledge(&query).unwrap_or_default();
+        for mut remote in store.recall_workshop(&query).unwrap_or_default(){
+            for local in &mut items{
+                if local["topic"]==remote["topic"] && local["aspect"]==remote["aspect"] && local["text"]!=remote["text"] {
+                    local["state"]=json!("review"); remote["state"]=json!("review");
+                }
+            }
+            items.push(remote);
+        }
         let count=|state:&str|items.iter().filter(|i|i["state"]==state).count();
         let _=store.record("knowledge.recall",run,json!({"hits":items.len(),"known":count("known"),"review":count("review"),"open":count("open"),"bytes":if items.is_empty(){0}else{json!(items).to_string().len()}}));
         if !items.is_empty() {
@@ -1543,6 +1550,7 @@ async fn live_peer_evidence_is_checkpointed_as_context_once() {
         .swarm_action(
             owner["id"].as_str().unwrap(),
             &SwarmAction::Open {
+            portable:None,
                 gap_key: "source".into(),
                 title: "verify".into(),
                 instructions: "Check original".into(),

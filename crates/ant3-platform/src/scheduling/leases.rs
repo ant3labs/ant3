@@ -1,5 +1,5 @@
 //! Expiring execution ownership for the Run queue.
-use super::runs::{claim_run, finish_run};
+use super::runs::finish_run;
 use crate::{
     domain::*,
     store::{Store, event},
@@ -27,7 +27,7 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, false)
+        self.claim_execution(worker_id, duration, false, 1)
     }
 
     pub fn claim_remote_run(
@@ -35,14 +35,30 @@ impl Store {
         worker_id: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker_id, duration, true)
+        self.claim_execution(worker_id, duration, true, 1)
     }
 
+    // The authenticated kernel offers execution capacity. Each lease remains
+    // bound to the ant and run already selected by this board.
+    pub fn claim_workshop_run(
+        &self,
+        worker_id: &str,
+        duration: Duration,
+        capacity: usize,
+    ) -> PResult<Option<ClaimedRun>> {
+        self.claim_execution(
+            worker_id,
+            duration,
+            true,
+            capacity.min(crate::limits::WORKERS),
+        )
+    }
     fn claim_execution(
         &self,
         worker_id: &str,
         duration: Duration,
         remote: bool,
+        capacity: usize,
     ) -> PResult<Option<ClaimedRun>> {
         if !valid_name(worker_id) {
             return Err(fault(400, "invalid_run_worker"));
@@ -53,16 +69,16 @@ impl Store {
             recover_leases(tx, at, false)?;
             if remote {
                 let busy: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM run_leases l JOIN runs r ON r.id=l.run_id
-                     WHERE l.worker_id=? AND l.expires_at>? AND r.state='running')",
-                    params![worker_id, at], |row| row.get(0),
+                    "SELECT count(*)>=? FROM run_leases l JOIN runs r ON r.id=l.run_id
+                     WHERE l.worker_id=? AND l.expires_at>? AND r.state='running'",
+                    params![capacity,worker_id, at], |row| row.get(0),
                 )?;
                 if busy {
                     return Ok(None);
                 }
                 tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
             }
-            let Some((run_id, payload)) = claim_run(tx, at, remote)? else {
+            let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, (remote && capacity>1).then_some(worker_id))? else {
                 if remote {
                     tx.execute(
                         "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)
@@ -74,6 +90,17 @@ impl Store {
             };
             if remote {
                 tx.execute("DELETE FROM remote_worker_polls WHERE worker_id=?", [worker_id])?;
+            }
+            if remote {
+                let (root,task):(String,String)=tx.query_row("SELECT root_id,task_id FROM board_members WHERE run_id=?",[&run_id],|r| Ok((r.get(0)?,r.get(1)?)))?;
+                payload["root_id"]=json!(root);
+                payload["task_id"]=json!(task);
+                // A wandering ant's ordinary local input only references the board.
+                // Hand the remote executor the actual task, never an internal pointer.
+                let item=crate::board::task(tx,&task)?;
+                if item["route_state"]=="self-selected"{
+                    payload["input"]=json!(crate::board::task_prompt(&item));
+                }
             }
             let token = uuid::Uuid::new_v4().simple().to_string();
             let generation = tx.query_row(
@@ -90,7 +117,7 @@ impl Store {
                 tx,
                 "run.claimed",
                 &run_id,
-                json!({"worker_id":worker_id,"generation":generation}),
+                json!({"worker_id":worker_id,"generation":generation,"agent_id":payload["instance_id"],"task_id":payload["task_id"],"remote":remote}),
             )?;
             let lease = RunLease {
                 run_id,
@@ -120,7 +147,7 @@ impl Store {
             dispatch(tx, lease)?;
             crate::board::claim_task(tx, &lease.run_id, &task)?;
             tx.execute(
-                "INSERT INTO remote_run_dispatches(run_id,generation) VALUES(?,?)",
+                "INSERT INTO remote_run_dispatches(run_id,generation) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET generation=excluded.generation",
                 params![lease.run_id, lease.generation],
             )?;
             Ok(())

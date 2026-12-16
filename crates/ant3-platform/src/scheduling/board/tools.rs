@@ -19,7 +19,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         2 => (
             "platform.board.split",
-            "Split your claimed task into independent subtasks with title, instructions and acceptance. Mark self-contained text-only leaf tasks portable so the scheduler can send them to an available execution device. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
+            "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Mark self-contained text-only work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
             json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
         ),
         4 => (
@@ -47,7 +47,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         8 => (
             "platform.board.swarm",
-            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. To invite a peer for an independent read-only open area, use recruit with just gap_key and command_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
+            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. To invite a peer for an independent read-only open area, use recruit with just gap_key and command_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Set portable for self-contained text checks that need only the shared board. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "action":{"type":"string","enum":["open","assess","converge","offer","recruit","take","release","challenge"]},
                 "areas":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
@@ -57,7 +57,7 @@ fn spec(kind: u8) -> ToolSpec {
                     "evidence":{"type":"string","maxLength":1024}}}},
                 "gap_key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
-                "acceptance":task["properties"]["acceptance"],"reason":{"type":"string"},
+                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"reason":{"type":"string"},
                 "command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}
             },"required":["action","command_key"]}),
         ),
@@ -75,14 +75,12 @@ fn spec(kind: u8) -> ToolSpec {
     }
 }
 pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
-    let capacity=store.distribution_capacity(run);
-    (0..if capacity>0{10}else{9})
+    (0..9)
         .map(|kind| {
             Arc::new(BoardTool {
                 store: store.clone(),
                 run: run.into(),
                 kind,
-                capacity,
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -91,7 +89,6 @@ struct BoardTool {
     store: Store,
     run: String,
     kind: u8,
-    capacity:usize,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -156,14 +153,6 @@ struct ResultPage {
 #[async_trait::async_trait]
 impl Tool for BoardTool {
     fn spec(&self) -> ToolSpec {
-        if self.kind==9 {
-            return ToolSpec {
-                name:"platform.board.distribute".into(),
-                description:format!("Publish independent contributions on this task for other workshop devices to claim. There are {} peers. Use scope each with one brief when evidence or participation is required from every device. Use divide for distinct independent contributions, one brief per peer. Do your own portion locally. Results join this task automatically. Do not duplicate side effects, pass secrets or poll.",self.capacity),
-                parameters:json!({"type":"object","additionalProperties":false,"properties":{"scope":{"type":"string","enum":["each","divide"]},"tasks":{"type":"array","minItems":1,"maxItems":self.capacity,"items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"instructions":{"type":"string"},"acceptance":{"type":"string"}},"required":["title","instructions","acceptance"]}},"command_key":{"type":"string"}},"required":["scope","tasks","command_key"]}),
-                mutates:true
-            };
-        }
         spec(self.kind)
     }
     fn parallel_safe(&self) -> bool {
@@ -255,10 +244,6 @@ impl Tool for BoardTool {
                     receipt["summary"] = json!(summary);
                 }
                 super::delivery::preflight(&self.store, &self.run, receipt)
-            }
-            9 => {
-                let plan=serde_json::from_value(args).map_err(|_|Error::new("invalid_arguments"))?;
-                self.store.distribute_board_task(&self.run,&plan)
             }
             8 => {
                 let mut args=args;

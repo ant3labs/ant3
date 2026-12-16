@@ -225,19 +225,6 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
     Ok(response)
 }
 
-// Operators can also explicitly select a shared board task with /all.
-pub(super) fn per_device(text: &str) -> bool {
-    let text = text.trim();
-    if text
-        .strip_prefix("/all")
-        .is_some_and(|tail| tail.starts_with(char::is_whitespace) && !tail.trim().is_empty())
-        || participation::legacy_body(text).is_some()
-    {
-        return true;
-    }
-    false
-}
-
 pub(super) async fn automatic(
     app: &App,
     g: &Group,

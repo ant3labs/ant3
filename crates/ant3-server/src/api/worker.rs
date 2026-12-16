@@ -9,6 +9,10 @@ pub(crate) const OUTPUT_BYTES: usize = 256 * 1024;
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Claim,
+    Board {
+        lease: RunLease,
+        call: ant3::Call,
+    },
     Start {
         lease: RunLease,
     },
@@ -39,12 +43,21 @@ pub struct Assignment {
     pub lease: RunLease,
     pub task: String,
     pub instructions: String,
+    #[serde(default)]
+    pub tools: Vec<ant3::ToolSpec>,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub root_id: Option<String>,
 }
 
 pub(super) async fn service(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
     work_gate: Option<axum::Extension<ant3_worker::WorkGate>>,
+    member: Option<axum::Extension<std::sync::Arc<super::workshop::Member>>>,
     headers: HeaderMap,
     Json(mut operation): Json<Operation>,
 ) -> PResult<Json<Value>> {
@@ -56,7 +69,8 @@ pub(super) async fn service(
     let store = &app.store;
     let lease = match &mut operation {
         Operation::Claim => None,
-        Operation::Start { lease }
+        Operation::Board { lease, .. }
+        | Operation::Start { lease }
         | Operation::Renew { lease }
         | Operation::Progress { lease, .. }
         | Operation::Finish { lease, .. } => Some(lease),
@@ -83,7 +97,12 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let Some(claim) = store.claim_remote_run(worker, LEASE_DURATION)? else {
+            let claim = if member.is_some() {
+                store.claim_workshop_run(worker, LEASE_DURATION, ant3_platform::limits::WORKERS)?
+            } else {
+                store.claim_remote_run(worker, LEASE_DURATION)?
+            };
+            let Some(claim) = claim else {
                 return Ok(Json(Value::Null));
             };
             let snapshot = &claim.payload["snapshot"];
@@ -92,14 +111,51 @@ pub(super) async fn service(
                 "{}\nPurpose: {}\nObjective: {}",
                 preset.instructions, preset.purpose, preset.objective
             );
+            let tools = if member.is_some() {
+                workshop_tools(store, &claim.lease)
+                    .into_iter()
+                    .map(|t| t.spec())
+                    .collect()
+            } else {
+                vec![]
+            };
             json!(Assignment {
+                tools,
                 lease: claim.lease,
+                agent_id: claim.payload["instance_id"].as_str().map(str::to_owned),
+                task_id: claim.payload["task_id"].as_str().map(str::to_owned),
+                root_id: claim.payload["root_id"].as_str().map(str::to_owned),
                 task: claim.payload["input"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
                 instructions,
             })
+        }
+        Operation::Board { lease, call } => {
+            if member.is_none() {
+                return Err(fault(403, "workshop_required"));
+            }
+            let tool = workshop_tools(store, &lease)
+                .into_iter()
+                .find(|t| t.spec().name == call.name)
+                .ok_or_else(|| fault(403, "workshop_tool_denied"))?;
+            if store.run_should_stop(&lease.run_id)? {
+                return Err(fault(409, "run_stopping"));
+            }
+            let ctx = ant3::Context {
+                run_id: lease.run_id.clone(),
+                source: "workshop".into(),
+                event_id: call.id,
+                task: String::new(),
+                original_text: String::new(),
+                metadata: Value::Null,
+            };
+            let output = tool
+                .execute(&ctx, call.arguments, ant3::CancellationToken::new())
+                .await
+                .map_err(|_| fault(409, "workshop_tool_failed"))?;
+            json!(output)
         }
         Operation::Start { lease } => {
             store.begin_remote_dispatch(&lease)?;
@@ -137,4 +193,25 @@ pub(super) async fn service(
         }
     };
     Ok(Json(result))
+}
+
+// Expose only root-scoped board operations under the live execution lease.
+// This transport never conveys ambient file, shell or approval authority.
+fn workshop_tools(
+    store: &ant3_platform::store::Store,
+    lease: &RunLease,
+) -> Vec<std::sync::Arc<dyn ant3::Tool>> {
+    ant3_platform::board::tools(store.for_execution(lease.clone()), &lease.run_id)
+        .into_iter()
+        .filter(|t| {
+            matches!(
+                t.spec().name.as_str(),
+                "platform.board.read"
+                    | "platform.board.result"
+                    | "platform.board.traces"
+                    | "platform.board.trace"
+                    | "platform.board.progress"
+            )
+        })
+        .collect()
 }

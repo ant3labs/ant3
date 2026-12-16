@@ -226,7 +226,11 @@ impl Store {
 }
 pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 
+#[cfg(feature="test-support")]
 pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<Option<(String, Value)>> {
+    claim_for_worker(tx,at,remote,None)
+}
+pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, replacement:Option<&str>) -> PResult<Option<(String, Value)>> {
     crate::lifecycle::reconcile(tx)?;
     let row = tx.query_row(
         "SELECT r.id,r.instance_id,r.input,i.snapshot,coalesce(w.resume_count,0),r.state,json_extract(r.report,'$.question.id'),
@@ -238,7 +242,8 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
          LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
               AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
               AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL
-              AND NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
+              AND (NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
+                   OR (?3 IS NOT NULL AND EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.worker_id<>?3 AND l.generation<3 AND l.expires_at IS NULL)))
               AND NOT EXISTS(SELECT 1 FROM board_task_attachments a WHERE a.task_id=t.root_id)
               AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
          WHERE (r.state='queued' OR (r.state='waiting' AND r.cancel_requested=0
@@ -246,7 +251,7 @@ pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<
            AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
              OR NOT EXISTS(SELECT 1 FROM remote_worker_polls WHERE available_until>?1) END
          ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
-        params![at, remote],
+        params![at, remote,replacement],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
             row.get::<_,String>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,bool>(7)?)),
     ).optional()?;
