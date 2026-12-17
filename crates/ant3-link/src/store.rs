@@ -218,19 +218,27 @@ impl AccessStore {
         let now = now();
         let client = db
             .query_row(
-                "SELECT id,permissions FROM paired_clients WHERE secret_hash=?1 AND expires_at>?2",
+                "SELECT id,permissions,device_type FROM paired_clients WHERE secret_hash=?1 AND expires_at>?2",
                 params![hash, now],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<String>>(2)?)),
             ).optional()?;
-        if record_activity && client.is_some() {
+        let Some((id, permissions, previous)) = client else { return Ok(None) };
+        if record_activity {
+            let reported = known_device_type(device_type);
+            let upgrade = match (previous.as_deref(), reported) {
+                (None, kind) => kind,
+                (Some("macos"), Some("macbook" | "mac_mini" | "mac_studio" | "imac" | "mac_pro")) |
+                (Some("linux" | "windows"), Some("laptop" | "server" | "desktop" | "tablet" | "all_in_one")) => reported,
+                _ => None,
+            };
             db.execute(
-                "UPDATE paired_clients SET last_seen = ?2, device_type = COALESCE(device_type, ?3)
+                "UPDATE paired_clients SET last_seen = ?2, device_type = CASE WHEN device_type IS ?4 THEN COALESCE(?3, device_type) ELSE device_type END
                  WHERE secret_hash = ?1 AND (last_seen IS NULL OR last_seen < ?2 - 60
-                     OR (device_type IS NULL AND ?3 IS NOT NULL))",
-                params![hash, now, known_device_type(device_type)],
+                     OR ?3 IS NOT NULL)",
+                params![hash, now, upgrade, previous],
             )?;
         }
-        Ok(client)
+        Ok(Some((id, permissions)))
     }
 
     pub(crate) fn disconnect(&self, token: &str) -> Result<()> {
@@ -356,7 +364,9 @@ fn digest(secret: &str) -> String {
 }
 
 fn known_device_type(value: Option<&str>) -> Option<&str> {
-    value.filter(|kind| matches!(*kind, "ios" | "ipados" | "android" | "macos" | "linux" | "windows"))
+    value.filter(|kind| matches!(*kind, "ios" | "ipados" | "android" | "macos" | "linux" | "windows"
+        | "macbook" | "mac_mini" | "mac_studio" | "imac" | "mac_pro"
+        | "laptop" | "server" | "desktop" | "tablet" | "all_in_one"))
 }
 
 fn clean_label(label: &str) -> String {

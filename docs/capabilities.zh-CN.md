@@ -171,6 +171,7 @@ crates/
 ├── ant3-link/
 │   ├── src/
 │   │   ├── client.rs
+│   │   ├── device.rs
 │   │   ├── discovery.rs
 │   │   ├── gateway.rs
 │   │   ├── lib.rs

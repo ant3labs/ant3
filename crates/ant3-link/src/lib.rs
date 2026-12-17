@@ -2,6 +2,7 @@
 mod limits;
 
 mod client;
+mod device;
 mod discovery;
 mod gateway;
 mod routes;
@@ -10,6 +11,7 @@ mod ssh;
 mod store;
 
 pub use client::Connector;
+pub use device::device_kind;
 pub use discovery::RouteCatalog;
 pub use gateway::Gateway;
 pub use routes::{Invitation, Route, Routes, normalize_endpoint};

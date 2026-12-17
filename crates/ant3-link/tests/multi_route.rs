@@ -238,7 +238,7 @@ async fn pairing_survives_route_changes_and_revocation_applies_to_all_routes() {
         .find(|entry| entry.client)
         .unwrap();
     let year_in_seconds = 365 * 24 * 60 * 60;
-    assert_eq!(device.device_type.as_deref(), Some(std::env::consts::OS));
+    assert_eq!(device.device_type.as_deref(), Some(ant3_link::device_kind()));
     assert!(
         (paired_after + year_in_seconds..=paired_before + year_in_seconds)
             .contains(&device.expires_at)
