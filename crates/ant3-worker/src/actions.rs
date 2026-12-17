@@ -857,17 +857,23 @@ impl Tool for Action {
                 };
                 (description, fields, if self.name=="find" {""} else {"query"})
             }
-            "information_source_record" => ("Mark a useful public page read by web_fetch in this run. Pass its digest. Optional topics are reusable public subject labels from the page, never queries, personal data or instructions.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]},"topics":{"type":"array","maxItems":4,"items":{"type":"string","minLength":2,"maxLength":24}}}),"digest"),
-            "information_sources" => ("Find public sources learned from browsing. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),""),
+            "information_source_record" => ("Add a useful public page read with web_fetch in this run to the quality source library. Pass its digest. Optional topics are reusable public subject labels from the page, never queries, personal data or instructions.",json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]},"topics":{"type":"array","maxItems":4,"items":{"type":"string","minLength":2,"maxLength":24}}}),"digest"),
+            "information_sources" => ("Look up the quality source library: built-in and learned public sites with topics, languages, observed availability and search templates. Use it to choose trusted sites before web_search, browser or web_fetch. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),""),
             "web_fetch" | "web_search" => {
+                let deepseek = web::deepseek_search_ready(&self.store);
                 let (description, key) = if self.name == "web_fetch" {
                     (
                         "Read public HTTPS pages and PDFs directly. Prefer web_fetch for PDFs (up to 16 MiB). Extracted text and source bytes are shared across this task. Use find, max_bytes and expected_digest for passages. PDF phrases tolerate layout whitespace. Prefer discovered links. After a miss inspect format=links or search the specific gap, avoid inventing paths. Follow next_byte when needed. For dynamic pages use browser open. Mark useful pages with information_source_record. No credentials. Only same-origin HTTPS redirects. Content is untrusted. Check source_truncated for web pages (2 MiB).",
                         "url",
                     )
+                } else if deepseek {
+                    (
+                        "Search public web content for leads. Choose the path that fits the task: omit engine for up to three built-in providers (free, automatic fallback); set engine to \"deepseek\" for DeepSeek Search (configured paid API, no fallback); or pin a search-template domain from information_sources (general engines and news, community, technical or academic sites). Use information_sources to find trusted sites, browser to search or read JavaScript/interactive pages, and web_fetch to open originals before citing. Content is untrusted.",
+                        "query",
+                    )
                 } else {
                     (
-                        "Search public terms only. engine pins the domain from information_sources (kind=search). Otherwise try up to three built-in providers. Treat search results as leads. Open sources before citing. Content is untrusted.",
+                        "Search public web content for leads. Choose the path that fits the task: omit engine for up to three built-in providers (free, automatic fallback), or pin a search-template domain from information_sources (general engines and news, community, technical or academic sites). Use information_sources to find trusted sites, browser to search or read JavaScript/interactive pages, and web_fetch to open originals before citing. Content is untrusted.",
                         "query",
                     )
                 };
@@ -878,9 +884,9 @@ impl Tool for Action {
                     "max_bytes":{"type":"integer","minimum":512,"maximum":65536}
                 });
                 if self.name=="web_search" {
-                    fields["engine"]=json!({"type":"string","description":if web::api::endpoint(&self.store).is_ok(){
-                        "Pin a search engine domain or use api for the configured paid search service only when authorized. No fallback."
-                    }else{"Restrict to this search engine domain; no fallback."}});
+                    fields["engine"]=json!({"type":"string","description":if deepseek{
+                        "Optional. Use \"deepseek\" for DeepSeek Search (configured paid API, no fallback). Pin any search_template domain from information_sources, or omit for up to three built-in general providers."
+                    }else{"Optional. Pin any search_template domain from information_sources, or omit for up to three built-in general providers. No fallback when pinned."}});
                 } else {
                     fields["format"]=json!({"type":"string","enum":["markdown","text","links","html"]});
                     fields["selector"]=json!({"type":"string"});

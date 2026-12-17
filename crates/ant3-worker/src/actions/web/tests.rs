@@ -547,3 +547,162 @@ fn a_single_matching_row_does_not_mask_unrelated_results_or_wrong_site() {
     assert_eq!(search::relevance("site:example.com Orchid Tower", &rows[..1]),0);
     assert_eq!(search::relevance("site:site.org Orchid Tower", &rows[..1]),1);
 }
+
+fn deepseek_store() -> Store {
+    let store = Store::memory().unwrap();
+    store
+        .save_model_service(ant3_platform::store::ModelServiceInput {
+            id: None,
+            protocol: Protocol::OpenaiResponses,
+            name: "DeepSeek 官方".into(),
+            base_url: "https://api.deepseek.com".into(),
+            models: vec!["deepseek-flash".into()],
+            default_model: Some("deepseek-flash".into()),
+            api_key: Some("deepseek-test-key".into()),
+        })
+        .unwrap();
+    store
+}
+
+#[test]
+fn deepseek_engine_name_and_legacy_alias_select_search_api() {
+    let store = deepseek_store();
+    for engine in ["deepseek", "DeepSeek", "deepseek search", "deepseek-search", "api"] {
+        let targets = search::endpoints(
+            &store,
+            &json!({"query":"今日新闻","engine":engine}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(targets.len(), 1, "{engine}");
+        assert_eq!(targets[0].host, "api.deepseek.com", "{engine}");
+        assert_eq!(
+            targets[0].url.as_str(),
+            "https://api.deepseek.com/v1/tools/search"
+        );
+    }
+    let error = search::endpoints(
+        &Store::memory().unwrap(),
+        &json!({"query":"x","engine":"deepseek"}),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "search_api_not_configured");
+}
+
+#[tokio::test]
+async fn deepseek_engine_uses_single_api_path_without_builtin_fallback() {
+    let tool = action("web_search");
+    tool.store
+        .save_model_service(ant3_platform::store::ModelServiceInput {
+            id: None,
+            protocol: Protocol::OpenaiResponses,
+            name: "DeepSeek 官方".into(),
+            base_url: "https://api.deepseek.com".into(),
+            models: vec!["deepseek-flash".into()],
+            default_model: Some("deepseek-flash".into()),
+            api_key: Some("deepseek-test-key".into()),
+        })
+        .unwrap();
+    let result = tool
+        .request_with(
+            &json!({"query":"今日新闻","engine":"deepseek"}),
+            CancellationToken::new(),
+            async |url, api_query| {
+                assert_eq!(url.as_str(), "https://api.deepseek.com/v1/tools/search");
+                assert_eq!(api_query, Some("今日新闻"));
+                let mut doc = page(
+                    url,
+                    r#"{"results":[{"title":"今日新闻","url":"https://example.org/news","snippet":"摘要"}]}"#,
+                );
+                doc.media = "application/json".into();
+                doc.api_query_digest = Some("digest".into());
+                Ok(doc)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["engine"], "api.deepseek.com");
+    assert_eq!(result["results"][0]["url"], "https://example.org/news");
+    assert_eq!(result["results"][0]["snippet"], "摘要");
+}
+
+#[test]
+fn web_search_engine_uses_quality_source_library_search_templates() {
+    let store = Store::memory().unwrap();
+    for (engine, host, key) in [
+        ("github.com", "github.com", "q"),
+        ("www.zhihu.com", "zhihu.com", "q"),
+        ("news.google.com", "news.google.com", "q"),
+        ("so.toutiao.com", "so.toutiao.com", "keyword"),
+    ] {
+        let targets = search::endpoints(
+            &store,
+            &json!({"query":"quartz & ore","engine":engine}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(targets.len(), 1, "{engine}");
+        assert_eq!(targets[0].host, host, "{engine}");
+        assert!(targets[0].url.domain().is_some_and(|domain| {
+            domain == host || domain.ends_with(&format!(".{host}"))
+        }));
+        assert!(targets[0].url.query_pairs().any(|(name, value)| {
+            name == key && value == "quartz & ore"
+        }), "{engine}: {}", targets[0].url);
+        assert!(!targets[0].url.as_str().contains("{query}"));
+    }
+    let auto = search::endpoints(&store, &json!({"query":"quartz"}), None).unwrap();
+    assert!(auto.len() <= 3);
+    assert!(auto.iter().all(|target| {
+        !matches!(target.host.as_str(), "github.com" | "zhihu.com" | "news.google.com")
+    }));
+    assert_eq!(
+        search::endpoints(
+            &store,
+            &json!({"query":"x","engine":"example.org"}),
+            None,
+        )
+        .unwrap_err()
+        .code,
+        "unknown_search_engine"
+    );
+}
+
+#[test]
+fn web_search_spec_exposes_search_paths_and_provider_choice() {
+    let tool = action("web_search");
+    let spec = tool.spec();
+    let description = spec.description.as_str();
+    assert!(description.contains("built-in providers"));
+    assert!(description.contains("information_sources"));
+    assert!(description.contains("browser"));
+    assert!(description.contains("web_fetch"));
+    assert!(!description.contains("only when authorized"));
+    assert!(!description.contains("deepseek"));
+    let engine = spec.parameters["properties"]["engine"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(engine.contains("search_template"));
+    assert!(!engine.contains("only when authorized"));
+    assert!(!engine.contains("deepseek"));
+    tool.store
+        .save_model_service(ant3_platform::store::ModelServiceInput {
+            id: None,
+            protocol: Protocol::OpenaiResponses,
+            name: "DeepSeek 官方".into(),
+            base_url: "https://api.deepseek.com".into(),
+            models: vec!["deepseek-flash".into()],
+            default_model: Some("deepseek-flash".into()),
+            api_key: Some("deepseek-test-key".into()),
+        })
+        .unwrap();
+    let configured = tool.spec();
+    assert!(configured.description.contains("engine to \"deepseek\""));
+    assert!(
+        configured.parameters["properties"]["engine"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("\"deepseek\"")
+    );
+}

@@ -25,6 +25,18 @@ fn configured() -> Option<String> {
     std::env::var("ANT3_SEARCH_URL").ok()
 }
 
+/// Whether this call asks for DeepSeek Search. The legacy `api` token is
+/// accepted by `api::is_engine`.
+pub(super) fn deepseek_engine(args: &Value) -> bool {
+    args.get("engine")
+        .and_then(Value::as_str)
+        .is_some_and(api::is_engine)
+}
+
+pub(crate) fn deepseek_search_ready(store: &Store) -> bool {
+    api::endpoint(store).is_ok()
+}
+
 pub(crate) fn approval(store: &Store, args: &Value) -> Result<Vec<String>> {
     let targets = search::endpoints(store, args, configured())?;
     Ok(targets
@@ -191,7 +203,7 @@ impl Research {
         }
         if self.stale >= 2 || self.diminishing() {
             page["guidance"] = json!(
-                "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change source or query. Disclose unresolved gaps."
+                "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change path: use another query or search-template site from information_sources, DeepSeek Search (engine \"deepseek\") when configured, or browser for JavaScript/interactive search pages. Disclose unresolved gaps."
             );
         }
     }
@@ -269,7 +281,7 @@ impl Action {
         } else {
             args
         };
-        let token: Option<Arc<str>> = if self.name == "web_search" && args["engine"] == "api" {
+        let token: Option<Arc<str>> = if self.name == "web_search" && deepseek_engine(args) {
             let endpoint = api::endpoint(&self.store)?;
             Some(api::token(&self.store, &endpoint)?.into())
         } else {
@@ -328,7 +340,7 @@ impl Action {
                 return Err(Error::new("search_targets_changed"));
             }
         }
-        let commercial = searching && args["engine"] == "api";
+        let commercial = searching && deepseek_engine(args);
         let normalized = args
             .get("expected_digest")
             .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_digest")))

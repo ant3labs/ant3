@@ -1,6 +1,6 @@
 # 浏览器与电脑操作
 
-内置模型使用 [Worker 交互工具](../crates/ant3-worker/src/interaction/)，按任务目标自行选择方法。公开文本优先使用已有的 `web_fetch`，需要 JavaScript、交互或渲染验证时使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
+内置模型使用 [Worker 交互工具](../crates/ant3-worker/src/interaction/)，按任务目标自行选择方法。搜索时模型可在 `web_search` 内置搜索源、DeepSeek Search（`web_search` 传 `engine="deepseek"`）和 `browser` 之间自行选择。公开文本优先使用已有的 `web_fetch`，需要 JavaScript、交互或渲染验证时使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
 
 两项工具沿用命令工具白名单和外部执行权限，受任务认领与审批约束。改变审批档位会保留已有工具限制。“自动”允许读取已有浏览器页面（snapshot、extract、screenshot）以及查询桌面权限和工具说明（permissions、describe）。打开新页面、操作控件或读取本机窗口仍需审批。“完全访问”对已启用工具免除应用内审批，系统授权仍独立生效。公开搜索和网页读取使用 web_search 和 web_fetch，在“自动”和“完全访问”下无需审批。
 
@@ -12,15 +12,21 @@
 
 需要站内搜索模板或更多入口时，用 `information_sources` 按主题、语言或域名查询。可传 kind、query、offset、limit，explore 为 true 时先看没试过或长期没访问的站点。目录初始包含 17 个站点，覆盖通用搜索、新闻、社区、技术和学术。目录不保存具体查询、页面路径或正文。常规任务历史和工具回执仍受原有记录策略约束。
 
-对公开搜索使用 `web_search`。可指定 `engine` 为目录中的通用搜索域名，例如 cn.bing.com。未指定时最多依次尝试三个候选，每个最多 6 秒，连接超时 4 秒。可能向多个服务发送同一公开查询。超时、验证页和异常响应会降低近期优先级。指定引擎或设置 `ANT3_SEARCH_URL` 后只使用选定入口。检索结果是线索，使用 results 中的原始链接查证。
+搜索有三条路径，由模型按任务自行选择，工具说明、系统提示和研究技能都会列出各自特点：
+
+- **`web_search` 内置路径**：走目录中的通用搜索源。未指定 `engine` 时最多依次尝试三个候选，每个最多 6 秒，连接超时 4 秒；可能向多个服务发送同一公开查询，超时、验证页和异常响应会降低近期优先级。可把 `engine` 指定为 `information_sources` 里带 `search_template` 的任意站点域名（通用搜索、新闻、社区、技术、学术），直接进行站内检索。设置 `ANT3_SEARCH_URL` 后只使用该入口。
+- **DeepSeek Search**：`web_search` 传 `engine="deepseek"`；旧的 `engine="api"` 继续作为兼容别名。它使用已配置的搜索 API，无自动回退，详见下节。
+- **`browser`**：前两条路径被阻断、结果较弱，或页面需要 JavaScript/交互时，用浏览器打开搜索引擎或 `search_template` 对应的搜索 URL，读取渲染后的结果。
+
+三条路径都先借助 `information_sources` 的优质内容来源库挑选站点、主题与搜索模板；检索结果只是线索，用 `web_fetch` 打开 results 中的原始链接查证。站内搜索若解析不到结果或返回 `needs_render`，改用 `browser`。
 
 用 `web_fetch` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回 expected_digest 和 byte_offset。动态内容缺失时按权限调用 browser。仅在读到有用原文时，将此次读取的 digest 和可选 kind、topics 交给 `information_source_record`，同一运行对同一站点只计一次。每次最多提供 4 个公开主题短标签，只接受页面中出现的标签。新发现的站点最多保留 6 个去重标签，内置分类和标签保持不变。可访问性、曾经有用和事实可信度分别判断。
 
 宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。不自动导入系统 PAC。
 
-### 商业搜索扩展
+### DeepSeek Search（原 API 引擎）
 
-宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，获准使用商业服务时显式传 `engine="api"`。普通搜索失败不会自动触发商业调用。未设置搜索 API 入口 `ANT3_SEARCH_API_URL` 时，如已保存指向 `https://api.deepseek.com` 且带密钥的模型服务，[适配器](../crates/ant3-worker/src/actions/web/api.rs)会调用 DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先，否则使用该模型服务密钥，且模型服务密钥只发送给 DeepSeek 官方端点。DeepSeek 请求使用 POST JSON `{"query":"…","count":12,"need_content":false}` 和 Bearer 认证，解析 `results`，每项取 title、url 以及 snippet、summary、description、content 中首个非空文本作为摘要。其他供应商继续兼容 `{"query":"…"}` 及 results、data.results、webPages.value、web.results 数组。商业搜索通常按成功请求计费，仅在用户授权时使用；未验证 DeepSeek 之外供应商的生产接口。
+宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，模型可按任务需要传 `engine="deepseek"` 使用该搜索入口；旧的 `engine="api"` 仍被接受。普通 `web_search` 失败不会自动回退到 DeepSeek Search，是否使用由模型依据工具说明、技能指引和任务需要自行决定。未设置搜索 API 入口 `ANT3_SEARCH_API_URL` 时，如已保存指向 `https://api.deepseek.com` 且带密钥的模型服务，[适配器](../crates/ant3-worker/src/actions/web/api.rs)会调用 DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先，否则使用该模型服务密钥，且模型服务密钥只发送给 DeepSeek 官方端点。DeepSeek 请求使用 POST JSON `{"query":"…","count":12,"need_content":false}` 和 Bearer 认证，解析 `results`，每项取 title、url 以及 snippet、summary、description、content 中首个非空文本作为摘要。其他供应商继续兼容 `{"query":"…"}` 及 results、data.results、webPages.value、web.results 数组。该路径通常按成功请求计费；未验证 DeepSeek 之外供应商的生产接口。
 
 ## browser
 

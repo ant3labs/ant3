@@ -4,6 +4,15 @@ use reqwest::{Client, RequestBuilder, Url};
 
 const DEEPSEEK_SEARCH_URL: &str = "https://api.deepseek.com/v1/tools/search";
 
+/// Engine tokens that select DeepSeek Search. "deepseek" is canonical; "api"
+/// stays accepted for prompts, saved tasks and clients written before the rename.
+pub(super) fn is_engine(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "deepseek" | "deepseek-search" | "deepseek search" | "api"
+    )
+}
+
 fn is_deepseek(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("api.deepseek.com")

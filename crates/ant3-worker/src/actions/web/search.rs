@@ -4,6 +4,7 @@ use obscura_dom::parse_html;
 use reqwest::Url;
 use std::collections::HashSet;
 
+#[derive(Debug)]
 pub(super) struct Endpoint {
     pub host: String,
     pub url: Url,
@@ -22,7 +23,7 @@ pub(super) fn endpoints(
         .get("engine")
         .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_engine")))
         .transpose()?;
-    if pinned == Some("api") {
+    if pinned.is_some_and(api::is_engine) {
         let url = api::endpoint(store)?;
         return Ok(vec![Endpoint {
             host: url.domain().unwrap().to_owned(),
@@ -35,17 +36,44 @@ pub(super) fn endpoints(
             .domain()
             .ok_or_else(|| Error::new("invalid_search_endpoint"))?
             .to_owned();
-        if pinned.is_some_and(|p| p != host) {
+        if pinned.is_some_and(|p| !same_host(p, &host)) {
             return Err(Error::new("search_endpoint_pinned"));
         }
         return Ok(vec![Endpoint { host, url }]);
+    }
+    let encoded = Url::parse_with_params("https://example.org/", [("q", query)]).unwrap();
+    let encoded = &encoded.query().unwrap()[2..];
+    if let Some(pinned) = pinned {
+        let list = store
+            .information_sources(&json!({"query":host_key(pinned),"limit":50}))
+            .map_err(core_error)?;
+        let Some(entry) = list["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| {
+                entry["domain"]
+                    .as_str()
+                    .is_some_and(|domain| same_host(domain, pinned))
+            })
+        else {
+            return Err(Error::new("unknown_search_engine").explain(
+                "Choose a domain from information_sources, omit engine for general web search, or use engine \"deepseek\" for DeepSeek Search.",
+                Value::Null,
+            ));
+        };
+        let Some(endpoint) = template_endpoint(entry, encoded) else {
+            return Err(Error::new("unknown_search_engine").explain(
+                "That information source has no usable search_template. Open its site directly or use browser instead.",
+                Value::Null,
+            ));
+        };
+        return Ok(vec![endpoint]);
     }
     let list = store
         .information_sources(&json!({"kind":"search","limit":50}))
         .map_err(core_error)?;
     let mut out = vec![];
-    let encoded = Url::parse_with_params("https://example.org/", [("q", query)]).unwrap();
-    let encoded = &encoded.query().unwrap()[2..];
     for entry in list["sources"].as_array().into_iter().flatten() {
         let Some(host) = entry["domain"].as_str() else {
             continue;
@@ -63,24 +91,13 @@ pub(super) fn endpoints(
                     | "so.com"
                     | "search.yahoo.com"
             )
-            || pinned.is_some_and(|p| p != host)
         {
             continue;
         }
-        let Some(template) = entry["search_template"].as_str() else {
+        let Some(endpoint) = template_endpoint(entry, encoded) else {
             continue;
         };
-        let url = source_url(&template.replace("{query}", encoded), None)?;
-        if !url
-            .domain()
-            .is_some_and(|d| d == host || d.ends_with(&format!(".{host}")))
-        {
-            continue;
-        }
-        out.push(Endpoint {
-            host: host.to_owned(),
-            url,
-        });
+        out.push(endpoint);
         if out.len() == 3 {
             break;
         }
@@ -89,6 +106,30 @@ pub(super) fn endpoints(
         return Err(Error::new("unknown_search_engine"));
     }
     Ok(out)
+}
+
+fn host_key(value: &str) -> String {
+    let host = value.trim().trim_end_matches('.').to_ascii_lowercase();
+    host.strip_prefix("www.").unwrap_or(&host).to_owned()
+}
+
+fn same_host(a: &str, b: &str) -> bool {
+    host_key(a) == host_key(b)
+}
+
+fn template_endpoint(entry: &Value, encoded: &str) -> Option<Endpoint> {
+    let host = entry["domain"].as_str()?;
+    let template = entry["search_template"].as_str()?;
+    let url = source_url(&template.replace("{query}", encoded), None).ok()?;
+    let key = host_key(host);
+    let allowed = url.domain().is_some_and(|domain| {
+        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        domain == key || domain.ends_with(&format!(".{key}"))
+    });
+    allowed.then(|| Endpoint {
+        host: host.to_owned(),
+        url,
+    })
 }
 
 fn link(base: &Url, href: &str) -> Option<Url> {

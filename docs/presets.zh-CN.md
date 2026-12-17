@@ -84,7 +84,7 @@ HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/a
 
 | 使用场景 | 工具选择与边界 |
 | --- | --- |
-| 查找资料 | 发现来源用 `web_search`，有明确地址用 `web_fetch`，需要脚本、登录或交互时再用 `browser`。先检查失败原因，避免反复请求同一失效地址。来源登记与网络访问独立。 |
+| 查找资料 | 先用 `information_sources` 的优质来源库挑站点与搜索模板，再自行选择搜索路径：`web_search` 内置源、`web_search` 的 `engine="deepseek"`（DeepSeek Search）或站点搜索模板；需要脚本、登录或交互时用 `browser` 搜索或打开页面，有明确地址用 `web_fetch`。先检查失败原因，避免反复请求同一失效地址。来源登记与网络访问独立。 |
 | 浏览器与桌面 | 同一次运行的标签共享会话。用 `session` 查 Cookie 是否存在，再用 `verify` 核验账号相关页面状态。上传须匹配来源和文件控件，下载创建新文件。桌面操作单独授权。 |
 | 文件与终端 | 已登记目录先查 `platform.colony_environment.search` 的索引，实际目录用 `find`，正文用 `grep`。检查索引完整性、跳过项和分页。短命令用 `bash`，长命令用 `exec_command` 的 `background`。同一次运行用 `write_stdin` 的 list、status、logs 查询，按会话 ID 继续或取消。后台只保留有限日志。 |
 | 图片与成果验证 | `visual_inspect` 读取、裁剪、缩放、OCR 和像素对比。用 `render_preview` 离线渲染自包含的 SVG、HTML 或 PDF 页。动画需对比不同时间的画面，静态截图不能证明动作正确。 |
