@@ -20,7 +20,7 @@
 
 ### 商业搜索扩展
 
-宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，获准使用商业服务时显式传 `engine="api"`。普通搜索失败不会自动触发商业调用。当前[适配器](../crates/ant3-worker/src/actions/web/api.rs)使用 POST JSON `{"query":"…"}` 和 Bearer 认证，解析 results、data.results、webPages.value 或 web.results 数组。每项需要 title 或 name、url，可选 snippet、description 或 content。新供应商的协议差异在适配器中处理。未验证任何具体商业供应商的生产接口。
+宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，获准使用商业服务时显式传 `engine="api"`。普通搜索失败不会自动触发商业调用。未设置搜索 API 入口 `ANT3_SEARCH_API_URL` 时，如已保存指向 `https://api.deepseek.com` 且带密钥的模型服务，[适配器](../crates/ant3-worker/src/actions/web/api.rs)会调用 DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先，否则使用该模型服务密钥，且模型服务密钥只发送给 DeepSeek 官方端点。DeepSeek 请求使用 POST JSON `{"query":"…","count":12,"need_content":false}` 和 Bearer 认证，解析 `results`，每项取 title、url 以及 snippet、summary、description、content 中首个非空文本作为摘要。其他供应商继续兼容 `{"query":"…"}` 及 results、data.results、webPages.value、web.results 数组。商业搜索通常按成功请求计费，仅在用户授权时使用；未验证 DeepSeek 之外供应商的生产接口。
 
 ## browser
 

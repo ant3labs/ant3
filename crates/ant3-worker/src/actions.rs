@@ -120,10 +120,14 @@ fn decode_page(mut bytes: Vec<u8>, media: &str, truncated: bool) -> Result<Strin
 
 #[cfg(test)]
 async fn fetch_text(url: reqwest::Url) -> Result<WebSource> {
-    fetch_document(url,None).await
+    fetch_document(url,None,None).await
 }
 
-async fn fetch_document(url: reqwest::Url,api_query: Option<&str>) -> Result<WebSource> {
+async fn fetch_document(
+    url: reqwest::Url,
+    api_query: Option<&str>,
+    api_token: Option<&str>,
+) -> Result<WebSource> {
     let invalid = || Error::new("public_https_url_required");
     let host = url.domain().ok_or_else(invalid)?;
     let addresses = tokio::net::lookup_host((host, 443))
@@ -145,8 +149,8 @@ async fn fetch_document(url: reqwest::Url,api_query: Option<&str>) -> Result<Web
         .build()
         .map_err(request_error)?;
     let request=if let Some(query)=api_query{
-        let token=std::env::var("ANT3_SEARCH_API_KEY").map_err(|_|Error::new("missing_search_api_key"))?;
-        web::api::request(&client,url.clone(),query,&token)?
+        let token=api_token.ok_or_else(||Error::new("missing_search_api_key"))?;
+        web::api::request(&client,url.clone(),query,token)?
     }else{client.get(url.clone())};
     let mut response = request
         .send()
@@ -874,7 +878,7 @@ impl Tool for Action {
                     "max_bytes":{"type":"integer","minimum":512,"maximum":65536}
                 });
                 if self.name=="web_search" {
-                    fields["engine"]=json!({"type":"string","description":if web::api::endpoint().is_ok(){
+                    fields["engine"]=json!({"type":"string","description":if web::api::endpoint(&self.store).is_ok(){
                         "Pin a search engine domain or use api for the configured paid search service only when authorized. No fallback."
                     }else{"Restrict to this search engine domain; no fallback."}});
                 } else {

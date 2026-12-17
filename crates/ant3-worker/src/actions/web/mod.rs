@@ -269,7 +269,18 @@ impl Action {
         } else {
             args
         };
-        let mut result = self.request_with(args, cancel, fetch_document).await;
+        let token: Option<Arc<str>> = if self.name == "web_search" && args["engine"] == "api" {
+            let endpoint = api::endpoint(&self.store)?;
+            Some(api::token(&self.store, &endpoint)?.into())
+        } else {
+            None
+        };
+        let mut result = self
+            .request_with(args, cancel, async move |url, api_query| {
+                let token = token.clone();
+                fetch_document(url, api_query, token.as_deref()).await
+            })
+            .await;
         if self.name == "web_fetch" {
             let mut research = self.useful.lock().await;
             match &mut result {
@@ -431,7 +442,7 @@ impl Action {
         let mut last = Error::new("web_request_failed");
         for target in targets.drain(..) {
             let host = target.host;
-            let deadline = Duration::from_secs(if searching { 6 } else { 20 });
+            let deadline = Duration::from_secs(if searching && !commercial { 6 } else { 20 });
             let started = std::time::Instant::now();
             let result=tokio::select!{
                 biased;

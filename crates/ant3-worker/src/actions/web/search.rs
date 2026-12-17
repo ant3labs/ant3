@@ -23,7 +23,7 @@ pub(super) fn endpoints(
         .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_engine")))
         .transpose()?;
     if pinned == Some("api") {
-        let url = api::endpoint()?;
+        let url = api::endpoint(store)?;
         return Ok(vec![Endpoint {
             host: url.domain().unwrap().to_owned(),
             url,

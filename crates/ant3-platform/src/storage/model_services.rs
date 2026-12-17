@@ -60,7 +60,51 @@ fn inherited_key(
     Ok(key.unwrap_or_default())
 }
 
+fn deepseek_official_url(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some("api.deepseek.com")
+            && url.port_or_known_default() == Some(443)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
 impl Store {
+    // Search API credentials stay inside the kernel process and are never
+    // returned by model service listings. Prefer a managed DeepSeek model
+    // service, then an environment-backed startup provider.
+    pub fn deepseek_search_api_key(&self) -> PResult<Option<String>> {
+        let managed = self.transaction(|tx| {
+            let mut query = tx.prepare(
+                "SELECT base_url, api_key FROM model_services
+                 WHERE api_key != '' ORDER BY is_default DESC, rowid DESC",
+            )?;
+            let rows = query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (base, key) = row?;
+                if deepseek_official_url(&base) && !key.trim().is_empty() {
+                    return Ok(Some(key));
+                }
+            }
+            Ok(None)
+        })?;
+        if managed.is_some() {
+            return Ok(managed);
+        }
+        for provider in self.startup_models.values() {
+            let key = provider.key_for_storage();
+            if deepseek_official_url(&provider.base) && !key.trim().is_empty() {
+                return Ok(Some(key.to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     // Startup providers remain in memory until explicitly imported. A key rotation
     // preserves references, but a different endpoint or model gets a new identity.
     pub fn set_startup_models(&mut self, models: &ant3_models::Models) {

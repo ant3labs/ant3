@@ -347,6 +347,73 @@ fn local_candidates_rank_relevant_origins_and_demote_recent_failures() {
 }
 
 #[test]
+fn deepseek_search_follows_provider_schema_and_keeps_results_bounded() {
+    let url = reqwest::Url::parse("https://api.deepseek.com/v1/tools/search").unwrap();
+    let request = api::request(&reqwest::Client::new(), url.clone(), "DeepSeek V4 发布", "example_key")
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(request.method(), reqwest::Method::POST);
+    assert_eq!(request.headers()["authorization"], "Bearer example_key");
+    assert_eq!(request.headers()["content-type"], "application/json");
+    let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(body, json!({"query":"DeepSeek V4 发布","count":12,"need_content":false}));
+
+    let mut doc = page(
+        url,
+        r#"{"results":[{"rerank_score":2.4,"title":"DeepSeek V4 发布","url":"https://example.com/deepseek-v4","snippet":"DeepSeek V4 已上线","summary":"较长摘要","content":"","site_name":"Example News","site_icon":null,"date":"2026-06-01T00:00:00+00:00","authority":3},{"rerank_score":1.0,"title":"No snippet","url":"https://example.org/b","snippet":"  ","summary":"Fallback summary","content":"Body","site_name":null,"site_icon":null,"date":null,"authority":-1},{"title":"bad","url":"file:///x"}]}"#,
+    );
+    doc.media = "application/json".into();
+    doc.api_query_digest = Some("abc".into());
+    let result = view(&doc, &json!({"byte_offset":0}), true).unwrap();
+    let rows = result["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["snippet"], "DeepSeek V4 已上线");
+    assert_eq!(rows[1]["snippet"], "Fallback summary");
+    assert!(!result.to_string().contains("authority"));
+}
+
+#[test]
+fn deepseek_model_service_supplies_search_endpoint_and_key_without_exposing_it() {
+    let store = Store::memory().unwrap();
+    assert_eq!(
+        api::resolve_endpoint(&store, None).unwrap_err().code,
+        "search_api_not_configured"
+    );
+    store
+        .save_model_service(ant3_platform::store::ModelServiceInput {
+            id: None,
+            protocol: Protocol::OpenaiResponses,
+            name: "DeepSeek 官方".into(),
+            base_url: "https://api.deepseek.com".into(),
+            models: vec!["deepseek-flash".into()],
+            default_model: Some("deepseek-flash".into()),
+            api_key: Some("deepseek-test-key".into()),
+        })
+        .unwrap();
+    let url = api::resolve_endpoint(&store, None).unwrap();
+    assert_eq!(url.as_str(), "https://api.deepseek.com/v1/tools/search");
+    assert_eq!(
+        api::resolve_token(&store, &url, None).unwrap(),
+        "deepseek-test-key"
+    );
+    assert_eq!(
+        api::resolve_token(&store, &url, Some("env-key".into())).unwrap(),
+        "env-key"
+    );
+    let custom = reqwest::Url::parse("https://engine.org/v1/search").unwrap();
+    assert_eq!(
+        api::resolve_token(&store, &custom, None).unwrap_err().code,
+        "missing_search_api_key"
+    );
+    assert!(
+        !serde_json::to_string(&store.model_services().unwrap())
+            .unwrap()
+            .contains("deepseek-test-key")
+    );
+}
+
+#[test]
 fn commercial_adapter_keeps_credentials_and_raw_fields_out_of_results() {
     let url = reqwest::Url::parse("https://engine.org/v1/search").unwrap();
     let request = api::request(&reqwest::Client::new(), url, "topic", "example_key")
