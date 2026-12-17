@@ -314,6 +314,14 @@ pub(super) async fn board_show(
     }
     Ok(Json(app.store.board_task(&id)?).into_response())
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachedInteraction {
+    task_id: String,
+    queued: bool,
+    input: ant3_platform::scheduling::interaction::TaskInput,
+}
+
 pub(super) async fn board_create_with_attachments(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
@@ -331,11 +339,13 @@ pub(super) async fn board_create_with_attachments(
         }
     };
     let mut input = None;
+    let mut interaction = None;
     let mut attachments = Vec::new();
     let mut remaining = MAX_ATTACHMENT_BYTES;
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         match field.name() {
-            Some("task") if input.is_none() && field.file_name().is_none() => {
+            Some(kind @ ("task" | "interaction")) if input.is_none() && interaction.is_none() && field.file_name().is_none() => {
+                let live = kind == "interaction";
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
                     if data.len() + chunk.len() > ant3_domain::limits::TASK_MULTIPART_JSON_BYTES {
@@ -343,8 +353,13 @@ pub(super) async fn board_create_with_attachments(
                     }
                     data.extend_from_slice(&chunk);
                 }
-                input = Some(serde_json::from_slice::<BoardPublication>(&data)
-                    .map_err(|_| fault(400, "invalid_task_input"))?);
+                if live {
+                    interaction = Some(serde_json::from_slice::<AttachedInteraction>(&data)
+                        .map_err(|_| fault(400, "invalid_task_input"))?);
+                } else {
+                    input = Some(serde_json::from_slice::<BoardPublication>(&data)
+                        .map_err(|_| fault(400, "invalid_task_input"))?);
+                }
             }
             Some("attachment") => {
                 if attachments.len() == MAX_ATTACHMENTS {
@@ -364,6 +379,17 @@ pub(super) async fn board_create_with_attachments(
             }
             _ => return Err(fault(400, "invalid_task_attachment")),
         }
+    }
+    if let Some(mut message) = interaction {
+        let task = tokio::task::spawn_blocking(move || -> PResult<_> {
+            let id = app.store.canonical_id(ResourceId::Task, message.task_id)?;
+            if let Some(run) = message.input.run_id.take() {
+                message.input.run_id = Some(app.store.canonical_id(ResourceId::Run, run)?);
+            }
+            app.store.submit_task_input(&id, &message.input, &key, message.queued, &attachments)?;
+            Ok(app.store.board_task(&id)?)
+        }).await.map_err(|_| fault(500, "task_input_failed"))??;
+        return Ok((StatusCode::OK, Json(task)));
     }
     require_worker(shutdown)?;
     let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;

@@ -1,7 +1,7 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod assists;
 pub(crate) mod demand;
-mod attachments;
+pub(crate) mod attachments;
 mod conversation;
 pub(crate) use conversation::{delivered_to, prior_outlines, user_turn};
 pub(crate) mod coverage;

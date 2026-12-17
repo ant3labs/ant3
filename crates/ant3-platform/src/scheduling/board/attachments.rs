@@ -20,8 +20,8 @@ pub(super) struct Metadata {
     bytes: usize,
 }
 
-pub(super) fn fingerprint(
-    input: &PublishInput,
+pub(crate) fn fingerprint(
+    input: &impl Serialize,
     attachments: &[AttachmentInput],
 ) -> PResult<String> {
     if attachments.is_empty() {
@@ -49,7 +49,7 @@ pub(super) fn fingerprint(
     Ok(serde_json::to_string(&(input, digests))?)
 }
 
-pub(super) fn insert(
+pub(crate) fn insert(
     tx: &Transaction<'_>,
     task: &str,
     attachments: &[AttachmentInput],

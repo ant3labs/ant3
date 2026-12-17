@@ -71,7 +71,7 @@ async fn localize(mut request: Request, next: Next) -> Response {
     if let Some(ApiError(status, code)) = response.extensions_mut().remove::<ApiError>() {
         let source = match code.as_str() {
             "loopback_host_required" => "代理需要将上游 Host 设置为 127.0.0.1。",
-            "task_not_running" => "当前没有可接收插话的运行，请稍后再试。",
+            "task_not_running" => "任务暂时无法接收引导，请稍后再试。",
             "recipient_not_running" => "这只蚂蚁已结束运行，请重新选择。",
             "invalid_reply_target" => "无法向这只蚂蚁追问，请重新选择。",
             "invalid_task_input" => "消息不能为空，最长为 64 KB。",

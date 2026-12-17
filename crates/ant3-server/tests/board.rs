@@ -3345,3 +3345,78 @@ fn workspace_lease_never_replays_an_uncertain_shell_action() {
         assert_eq!(store.transaction(|tx|Ok(tx.query_row("SELECT state FROM runs WHERE id=?",[&lease.run_id],|r|r.get::<_,String>(0))?)).unwrap(),"interrupted");
     }
 }
+
+#[tokio::test]
+async fn live_files_follow_their_message_once_and_rollback_on_rejection() {
+    use ant3::session::SessionStore;
+    use ant3_platform::{board::AttachmentInput, scheduling::interaction::TaskInput};
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    let root = id(&task);
+    let agent = run["instance_id"].as_str().unwrap();
+    store.claim_board_task(id(&run), root).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    let file = |byte| AttachmentInput {
+        name: "sample.txt".into(), media_type: "text/plain".into(), content: vec![byte],
+    };
+    let mut message = TaskInput { text: "guide".into(), run_id: Some(id(&run).into()), question_id: None };
+    for _ in 0..2 {
+        store.submit_task_input(root, &message, "guide", false, &[file(1)]).unwrap();
+    }
+    assert_eq!(store.submit_task_input(root, &message, "guide", false, &[file(2)]).unwrap_err().1, "idempotency_conflict");
+    assert_eq!(store.post_task_input(root, &message, "guide").unwrap_err().1, "idempotency_conflict");
+    message.text = "later".into();
+    for _ in 0..2 {
+        store.submit_task_input(root, &message, "queue", true, &[file(2)]).unwrap();
+    }
+    let (first, files) = store.operator_input_with_files(id(&run)).unwrap();
+    assert_eq!(first.messages, ["User update for this task:\nguide"]);
+    assert_eq!(files, [(0, 0..1)]);
+    let session = store.load(agent).await.unwrap();
+    assert!(store.checkpoint_operator_input(id(&run), agent, session.revision, &session, first.cursor, true).unwrap());
+    let (next, files) = store.operator_input_with_files(id(&run)).unwrap();
+    assert_eq!(next.messages, ["User update for this task:\nlater"]);
+    assert_eq!(files, [(0, 1..2)]);
+    assert_eq!(store.board_attachment(root, 1).unwrap(), [2]);
+    message.run_id = None;
+    message.question_id = Some("expired".into());
+    assert_eq!(store.submit_task_input(root, &message, "answer", false, &[file(3)]).unwrap_err().1, "question_closed");
+    assert!(store.board_attachment(root, 2).is_err());
+}
+
+#[tokio::test]
+async fn attached_guidance_reaches_current_run_through_multipart() {
+    use ant3_server::api::{App, router};
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let (store, task) = fixture();
+    let run = provision(&store, &task);
+    store.claim_board_task(id(&run), id(&task)).unwrap();
+    store.enable_operator_input(id(&run)).unwrap();
+    let app = router(App {
+        store: store.clone(), token: "a".repeat(64),
+        models: Default::default(), cancellations: Default::default(),
+    });
+    let metadata = json!({"task_id":id(&task),"queued":false,
+        "input":{"text":"see file","run_id":id(&run),"question_id":null}});
+    let body = format!(concat!(
+        "--demo\r\nContent-Disposition: form-data; name=\"interaction\"\r\n\r\n{}",
+        "\r\n--demo\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"note.txt\"\r\n",
+        "Content-Type: text/plain\r\n\r\nhello\r\n--demo--\r\n"
+    ), metadata);
+    let request = Request::post("/api/v1/board/tasks/with-attachments")
+        .header("host","localhost")
+        .header("authorization",format!("Bearer {}", "a".repeat(64)))
+        .header("content-type","multipart/form-data; boundary=demo")
+        .header("idempotency-key","live-attachment")
+        .body(Body::from(body)).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let receipt: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 100000).await.unwrap()).unwrap();
+    assert_eq!(receipt["id"], task["id"]);
+    assert_eq!(store.board_attachment(id(&task),0).unwrap(), b"hello");
+    assert_eq!(store.operator_input(id(&run)).unwrap().messages, ["User update for this task:\nsee file"]);
+    let activity = store.chat_activity(Some(id(&task)),None,None,false).unwrap();
+    let message = activity["events"].as_array().unwrap().iter().find(|e| e["kind"]=="task.input_received").unwrap();
+    assert_eq!(message["data"]["attachment_count"], 1);
+}

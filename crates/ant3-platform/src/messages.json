@@ -450,7 +450,7 @@
     "ru": "Укажите 127.0.0.1 в заголовке Host при пересылке запроса прокси-сервером.",
     "sv": "Ange 127.0.0.1 som proxyns uppströmsvärde för Host."
   },
-  "当前没有可接收插话的运行，请稍后再试。": {
+  "任务暂时无法接收引导，请稍后再试。": {
     "en": "No active ant can receive a message right now. Try again shortly.",
     "es": "Ninguna hormiga puede recibir mensajes ahora. Inténtalo en unos instantes.",
     "pt-BR": "Nenhuma formiga pode receber mensagens agora. Tente novamente em instantes.",

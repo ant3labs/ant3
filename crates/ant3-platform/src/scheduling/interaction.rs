@@ -1,4 +1,5 @@
 use crate::{
+    board::{AttachmentInput, attachments, receipt, replay},
     domain::*,
     language::Language,
     store::{Store, event},
@@ -8,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskInput {
     pub text: String,
@@ -23,26 +24,11 @@ pub struct RunControl {
     pub pause: bool,
 }
 
+type InputFiles = Vec<(usize, std::ops::Range<usize>)>;
+
 impl Store {
     pub fn queue_followup(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
-        crate::board::key_valid(key)?;
-        let text = input.text.trim();
-        if text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || input.question_id.is_some() {
-            return Err(fault(400,"invalid_task_input"));
-        }
-        self.transaction(|tx| {
-            let task_view = crate::board::task(tx,task)?;
-            let root = task_view["root_id"].as_str().unwrap();
-            if let Some((previous,target)) = tx.query_row("SELECT text,run_id FROM run_followups WHERE root_id=? AND command_key=?",params![root,key],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()? {
-                if previous != text || input.run_id.as_ref().is_some_and(|run|run!=&target) {return Err(fault(409,"idempotency_conflict"));}
-                return Ok(task_view);
-            }
-            let run = input.run_id.as_deref().or_else(||task_view["run_id"].as_str()).ok_or_else(||fault(409,"task_not_running"))?;
-            let inserted = tx.execute("INSERT INTO run_followups(root_id,run_id,command_key,text) SELECT m.root_id,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id WHERE m.root_id=?1 AND r.id=?2 AND r.state IN ('running','waiting') AND r.cancel_requested=0 AND c.closed=0",params![root,run,key,text])?;
-            if inserted!=1 {return Err(fault(409,"recipient_not_running"));}
-            event(tx,"task.input_received",root,json!({"run_id":run,"text":text,"mode":"follow_up"}))?;
-            crate::board::task(tx,task)
-        })
+        self.submit_task_input(task, input, key, true, &[])
     }
 
     pub fn request_approval(&self, run: &str, prompt: &str) -> PResult<String> {
@@ -180,21 +166,72 @@ impl Store {
     }
 
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
+        self.submit_task_input(task, input, key, false, &[])
+    }
+
+    pub fn submit_task_input(
+        &self, task: &str, input: &TaskInput, key: &str, queued: bool, files: &[AttachmentInput],
+    ) -> PResult<Value> {
+        crate::board::key_valid(key)?;
         let text = input.text.trim();
-        if (input.run_id.is_some() && input.question_id.is_some()) || text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES || key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+        if ((queued || input.run_id.is_some()) && input.question_id.is_some())
+            || text.is_empty() || text.len() > crate::limits::TASK_REPLY_BYTES {
             return Err(fault(400, "invalid_task_input"));
         }
+        let fingerprint = if files.is_empty() { String::new() } else {
+            attachments::fingerprint(&(queued, input), files)?
+        };
         self.transaction(|tx| {
             let root: String = tx.query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
                 .optional()?.ok_or_else(|| fault(404, "board_task_not_found"))?;
-            if let Some((seq, previous, question, run)) = tx.query_row(
+            let scope = format!("input-files:{root}");
+            let replayed = replay(tx, &scope, key, &fingerprint)?.is_some();
+            if queued {
+                if let Some((previous, target)) = tx.query_row(
+                    "SELECT text,run_id FROM run_followups WHERE root_id=? AND command_key=?",
+                    params![root,key], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))
+                ).optional()? {
+                    if previous != text || input.run_id.as_ref().is_some_and(|run|run!=&target)
+                        || (!files.is_empty() && !replayed) {
+                        return Err(fault(409,"idempotency_conflict"));
+                    }
+                    return crate::board::task(tx, task);
+                }
+            } else if let Some((seq, previous, question, run)) = tx.query_row(
                 "SELECT seq,text,question_id,run_id FROM task_inputs WHERE root_id=? AND command_key=?",
                 params![root,key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)),
             ).optional()? {
-                if previous != text || question != input.question_id || (question.is_none() && run != input.run_id) {
+                if previous != text || question != input.question_id || (question.is_none() && run != input.run_id)
+                    || (!files.is_empty() && !replayed) {
                     return Err(fault(409,"idempotency_conflict"));
                 }
                 return Ok(json!({"seq":seq,"task_id":root,"status":"received"}));
+            }
+            let mut body = json!({"text":text});
+            if !files.is_empty() {
+                // The receipt binds the exact file range to this message, including
+                // the handoff from a queued follow-up to a checkpointed input.
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM task_inputs WHERE root_id=?1 AND command_key=?2
+                    UNION ALL SELECT 1 FROM run_followups WHERE root_id=?1 AND command_key=?2)",
+                    params![root,key], |r| r.get::<_,bool>(0))? {
+                    return Err(fault(409,"idempotency_conflict"));
+                }
+                let start: usize = tx.query_row("SELECT count(*) FROM board_task_attachments WHERE task_id=?",
+                    [&root], |r| r.get(0))?;
+                attachments::insert(tx, &root, files)?;
+                body["attachment_start"] = json!(start);
+                body["attachment_count"] = json!(files.len());
+                receipt(tx, &scope, key, &fingerprint, json!([start, start + files.len()]))?;
+            }
+            if queued {
+                let task_view = crate::board::task(tx, task)?;
+                let run = input.run_id.as_deref().or_else(||task_view["run_id"].as_str()).ok_or_else(||fault(409,"task_not_running"))?;
+                let inserted = tx.execute("INSERT INTO run_followups(root_id,run_id,command_key,text) SELECT m.root_id,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id WHERE m.root_id=?1 AND r.id=?2 AND r.state IN ('running','waiting') AND r.cancel_requested=0 AND c.closed=0",params![root,run,key,text])?;
+                if inserted!=1 {return Err(fault(409,"recipient_not_running"));}
+                body["mode"] = json!("follow_up");
+                body["run_id"] = json!(run);
+                event(tx,"task.input_received",&root,body)?;
+                return Ok(task_view);
             }
             let run = if let Some(question_id) = &input.question_id {
                 let run: String = tx.query_row(
@@ -226,7 +263,10 @@ impl Store {
                 params![root,run,input.question_id,key,text,now()],
             )?;
             let seq = tx.last_insert_rowid();
-            event(tx,"task.input_received",&root,json!({"seq":seq,"text":text,"question_id":input.question_id,"run_id":run}))?;
+            body["seq"] = json!(seq);
+            body["question_id"] = json!(input.question_id);
+            body["run_id"] = json!(run);
+            event(tx,"task.input_received",&root,body)?;
             Ok(json!({"seq":seq,"task_id":root,"status":"received"}))
         })
     }
@@ -257,6 +297,10 @@ impl Store {
     }
 
     pub fn operator_input(&self, run: &str) -> PResult<ant3::session::OperatorInput> {
+        Ok(self.operator_input_with_files(run)?.0)
+    }
+
+    pub fn operator_input_with_files(&self, run: &str) -> PResult<(ant3::session::OperatorInput, InputFiles)> {
         self.transaction(|tx| {
             let cursor: i64 = tx
                 .query_row(
@@ -267,7 +311,8 @@ impl Store {
                 .optional()?
                 .unwrap_or(0);
             let mut stmt = tx.prepare(
-                "SELECT i.seq,i.text,i.question_id FROM task_inputs i
+                "SELECT i.seq,i.text,i.question_id,c.response FROM task_inputs i
+                 LEFT JOIN commands c ON c.scope='board:input-files:' || i.root_id AND c.key=i.command_key
                  WHERE i.root_id=(SELECT root_id FROM board_members WHERE run_id=?)
                    AND (i.run_id IS NULL OR i.run_id=?) AND i.seq>? ORDER BY i.seq",
             )?;
@@ -277,13 +322,21 @@ impl Store {
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             let latest = rows.last().map_or(cursor, |row| row.0);
+            let mut files = Vec::new();
+            for (index, (_, _, _, range)) in rows.iter().enumerate() {
+                if let Some(range) = range {
+                    let [start, end]: [usize; 2] = serde_json::from_str(range)?;
+                    files.push((index, start..end));
+                }
+            }
             let messages = rows
                 .into_iter()
-                .map(|(_, text, question)| {
+                .map(|(_, text, question, _)| {
                     if question.is_some() {
                         format!("User answer to your question:\n{text}")
                     } else {
@@ -291,10 +344,7 @@ impl Store {
                     }
                 })
                 .collect();
-            Ok(ant3::session::OperatorInput {
-                cursor: latest,
-                messages,
-            })
+            Ok((ant3::session::OperatorInput { cursor: latest, messages }, files))
         })
     }
 
@@ -323,8 +373,13 @@ impl Store {
             ant3_storage::Database::save_session(tx, agent, revision, session)
                 .map_err(|error| fault(409, &error.code))?;
             let mut closed = closed;
-            if closed && let Some((seq,root,text)) = tx.query_row("SELECT seq,root_id,text FROM run_followups WHERE run_id=? AND delivered=0 ORDER BY seq LIMIT 1",[run],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional()? {
-                tx.execute("INSERT INTO task_inputs(root_id,run_id,command_key,text,created_at) VALUES(?,?,?,?,?)",params![root,run,new_id(),text,now()])?;
+            if closed && let Some((seq,root,text,key)) = tx.query_row(
+                "SELECT f.seq,f.root_id,f.text,c.key FROM run_followups f
+                 LEFT JOIN commands c ON c.scope='board:input-files:' || f.root_id AND c.key=f.command_key
+                 WHERE f.run_id=? AND f.delivered=0 ORDER BY f.seq LIMIT 1",
+                [run], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?))
+            ).optional()? {
+                tx.execute("INSERT INTO task_inputs(root_id,run_id,command_key,text,created_at) VALUES(?,?,?,?,?)",params![root,run,key.unwrap_or_else(new_id),text,now()])?;
                 tx.execute("UPDATE run_followups SET delivered=1 WHERE seq=?",[seq])?;
                 closed=false;
             }

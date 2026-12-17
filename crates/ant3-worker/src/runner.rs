@@ -1618,7 +1618,20 @@ impl SessionStore for InteractiveStore<'_> {
         Ok(update)
     }
     async fn operator_input(&self) -> Result<ant3::session::OperatorInput> {
-        self.store.operator_input(self.run).map_err(|e| Error::new(e.1))
+        let (mut input, files) = self.store.operator_input_with_files(self.run).map_err(|e| Error::new(e.1))?;
+        if files.is_empty() {
+            return Ok(input);
+        }
+        let store = self.store.clone();
+        let run = self.run.to_owned();
+        tokio::task::spawn_blocking(move || {
+            for (index, range) in files {
+                let paths = crate::workspaces::prepare_input_files(&store, &run, Some(range))
+                    .map_err(|e| Error::new(e.1))?;
+                input.messages[index].push_str(&paths);
+            }
+            Ok(input)
+        }).await.map_err(|_| Error::new("task_attachment_workspace_error"))?
     }
     async fn save_with_input(&self, id: &str, revision: u64, session: &ant3::session::Session, cursor: i64, closed: bool) -> Result<bool> {
         retry_checkpoint(|| std::future::ready(
@@ -1785,4 +1798,41 @@ fn web_research_guidance_lists_only_available_search_paths() {
     assert!(!plain.contains("deepseek"));
     assert!(!plain.contains("browser"));
     assert!(plain.contains("search-template engine from information_sources"));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn live_answer_materializes_the_file_for_the_waiting_worker() {
+    use ant3_platform::{board::{AttachmentInput, PublishInput}, scheduling::interaction::TaskInput};
+    let store = Store::memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    store.set_workspace_root(dir.path()).unwrap();
+    store.seed_builtin_presets(&Protocol::Demo).unwrap();
+    let task = store.publish_board_task(&PublishInput {
+        title: "weather".into(), instructions: "Check weather".into(),
+        acceptance: "Report weather".into(), verification: None, energy_budget: None,
+    }, "test").unwrap();
+    let id = task["id"].as_str().unwrap();
+    let (name, version) = AntKind::Worker.preset();
+    store.provision_board_task(id, name, version, "test").unwrap();
+    let first = store.claim().unwrap().unwrap();
+    let run = first["id"].as_str().unwrap();
+    let agent = first["instance_id"].as_str().unwrap();
+    store.claim_board_task(run, id).unwrap();
+    store.enable_operator_input(run).unwrap();
+    store.finish(run, agent, "completed", json!({"question":{"prompt":"Which city?","choices":[]}})).unwrap();
+    let question = store.board_task(id).unwrap()["questions"][0]["id"].as_str().unwrap().to_string();
+    store.submit_task_input(id, &TaskInput {
+        text: "see file".into(), run_id: None, question_id: Some(question)
+    }, "answer", false, &[AttachmentInput {
+        name: "city.txt".into(), media_type: "text/plain".into(), content: b"Shanghai".to_vec(),
+    }]).unwrap();
+    assert_eq!(store.claim().unwrap().unwrap()["id"], run);
+    let worker = InteractiveStore { store: &store, run, research: false, can_coordinate: false };
+    let input = worker.operator_input().await.unwrap();
+    let message = &input.messages[0];
+    assert!(message.starts_with("User answer to your question:\nsee file"));
+    let path = message.split('"').nth(1).unwrap();
+    let workspace = crate::workspaces::workspace_path(&store, dir.path(), agent).unwrap();
+    assert_eq!(std::fs::read(workspace.join(path)).unwrap(), b"Shanghai");
 }

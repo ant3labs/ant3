@@ -1039,11 +1039,12 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         *copy.headers_mut() = parts.headers.clone();
         if let Ok(mut fields) = axum::extract::Multipart::from_request(copy, &()).await {
             while let Ok(Some(field)) = fields.next_field().await {
-                if field.name() == Some("task") {
+                if matches!(field.name(), Some("task" | "interaction")) {
+                    let live = field.name() == Some("interaction");
                     if let Ok(data) = field.bytes().await
                         && let Ok(v) = serde_json::from_slice::<Value>(&data)
                     {
-                        id = v["continue_task_id"]
+                        id = v[if live { "task_id" } else { "continue_task_id" }]
                             .as_str()
                             .or_else(|| {
                                 ant3_domain::board::task_reference(v["instructions"].as_str()?)
