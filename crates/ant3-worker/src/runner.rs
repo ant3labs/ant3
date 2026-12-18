@@ -146,27 +146,25 @@ impl Tool for ClaimedTool {
             args["content"] = Value::String(text);
         }
         let mut export=None;
-        if args.get("workdir").is_none() && self.require_claim
+        if args.get("workdir").is_none()
             && (self.supports_workdir || name=="browser")
             && ["path","output","compare"].iter().any(|k|args[*k].is_string())
             && let Ok(root)=self.store.workspace_root() {
             let instance=self.store.workspace_instance_for_run(&self.run).map_err(|e|Error::new(e.1))?;
-            if self.store.workspace_owner(&instance).map_err(|e|Error::new(e.1))?.is_some() {
-                for key in ["path","compare","output"] {
-                    if let Some(path)=args[key].as_str() {
-                        super::workspaces::check_scope(&self.store,&instance,path).map_err(|e|Error::new(e.1))?;
-                    }
+            for key in ["path","compare","output"] {
+                if let Some(path)=args[key].as_str() {
+                    super::workspaces::check_scope(&self.store,&instance,path).map_err(|e|Error::new(e.1))?;
                 }
-                let target=match name.as_str(){
-                    "document_export"|"media_export"|"image_create"=>args["output"].as_str(),
-                    "browser" if args["action"]=="download"=>args["path"].as_str(),
-                    _=>None,
-                };
-                if let Some(path)=target {
-                    let file=super::workspaces::resolved(&root,path).map_err(|e|Error::new(e.1))?;
-                    export=super::workspaces::changes::FileChange::start(&self.store,&self.run,&root,path,None)
-                        .map_err(|e|Error::new(e.1))?.map(|change|(change,file));
-                }
+            }
+            let target=match name.as_str(){
+                "document_export"|"media_export"|"image_create"=>args["output"].as_str(),
+                "browser" if args["action"]=="download"=>args["path"].as_str(),
+                _=>None,
+            };
+            if let Some(path)=target {
+                let file=super::workspaces::resolved(&root,path).map_err(|e|Error::new(e.1))?;
+                export=super::workspaces::changes::FileChange::start(&self.store,&self.run,&root,path,None)
+                    .map_err(|e|Error::new(e.1))?.map(|change|(change,file));
             }
         }
         let mut output = self.inner.execute_with_progress(context, args, cancel, progress).await?;
@@ -443,7 +441,7 @@ pub(super) async fn execute(
     };
     let query = start == Start::Query;
     let workspace = store.workspace_root().ok()
-        .map(|root| super::workspaces::workspace_path(store, &root, agent)).transpose()?;
+        .map(|root| super::workspaces::workspace_path(&root, agent)).transpose()?;
     let attachments = if board.is_some() && audit.is_none() {
         let store = store.clone();
         let run = run.to_owned();
@@ -1833,6 +1831,6 @@ async fn live_answer_materializes_the_file_for_the_waiting_worker() {
     let message = &input.messages[0];
     assert!(message.starts_with("User answer to your question:\nsee file"));
     let path = message.split('"').nth(1).unwrap();
-    let workspace = crate::workspaces::workspace_path(&store, dir.path(), agent).unwrap();
+    let workspace = crate::workspaces::workspace_path(dir.path(), agent).unwrap();
     assert_eq!(std::fs::read(workspace.join(path)).unwrap(), b"Shanghai");
 }

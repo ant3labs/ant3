@@ -126,8 +126,7 @@ fn receipt(
     Ok(())
 }
 impl Store {
-    /// An invitation is not a claim. Never share the root's writable files
-    /// with unclaimed peers or auditors. Claimed tasks use the device workspace.
+    /// Resolve the task that owns this instance's private scratch files.
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
         self.transaction(|tx| {
             let task: Option<String> = tx.query_row(

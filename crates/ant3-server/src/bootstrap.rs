@@ -293,7 +293,7 @@ pub async fn start_with_desktop_preferences(
         ant3_link::AccessStore::open(&data_dir)?;
     }
     // Migrate only while holding the data directory lock, before starting workers.
-    let workspace = crate::workspace_root::prepare(&data_dir)?;
+    let workspace = crate::workspace_root::prepare(&store, &data_dir)?;
     store.set_workspace_root(&workspace)?;
     if let Some(path) = std::env::var_os("ANT3_SHELL_CWD") {
         let path = PathBuf::from(path);

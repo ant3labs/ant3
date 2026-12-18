@@ -36,10 +36,15 @@ pub(crate) fn data_dir(explicit: Option<&Path>, use_desktop: bool) -> ClientResu
         return Err("Cannot resolve the Ant³ data directory. Pass --data-dir.".into());
     };
     let user = home.join(".ant3");
-    if cfg!(target_os = "macos") && use_desktop {
+    if cfg!(target_os = "macos") {
         let desktop = home.join("Library/Application Support/Ant3");
         if desktop.join("token").is_file() {
-            return Ok(desktop);
+            if use_desktop {
+                return Ok(desktop);
+            }
+            if desktop.join("workspaces").read_link().ok().as_ref() == Some(&user) {
+                return Err("~/.ant3 is the desktop workspace. Pass a separate --data-dir for the standalone daemon.".into());
+            }
         }
     }
     Ok(user)
@@ -361,6 +366,8 @@ resource!(OperationArgs, OperationAction {
     Show { id: String },
 });
 resource!(SettingsArgs, SettingsAction {
+    /// Show the local workspace or set an existing directory for the next daemon start.
+    Workspace { path: Option<PathBuf> },
     /// Read the daemon scheduling and collaboration settings.
     Show,
     /// Read available models, Presets, tools, and registered ACP agents.
@@ -522,6 +529,12 @@ pub async fn operations(args: OperationArgs, data_dir: &Path, mode: Mode) -> Cli
 }
 pub async fn settings(args: SettingsArgs, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let command = match args.action {
+        SettingsAction::Workspace { path } => {
+            let root = ant3_server::workspace_setting(data_dir, path.as_deref())?;
+            return mode.detail("Local workspace", serde_json::json!({
+                "workspace_root": root, "restart_required": path.is_some()
+            }));
+        }
         SettingsAction::Show => Command::SettingsShow,
         SettingsAction::Catalog => Command::SettingsCatalog,
         SettingsAction::Update { file } => Command::SettingsUpdate {

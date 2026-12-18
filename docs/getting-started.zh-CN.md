@@ -21,7 +21,7 @@ cargo run --locked -p ant3-cli -- up
 
 **原生 App** 仍在开发中。macOS App 启动并管理本机 daemon，macOS 和 iOS App 也可配对现有工作坊。在 Mac 上也可以用 `./ant3 install` 安装 CLI 到 `~/.local/bin`。[跨设备访问](remote-access.zh-CN.md)
 
-独立 daemon 默认监听 `127.0.0.1:7333`。数据目录优先使用 `--data-dir`、`ANT3_DATA_DIR` 或当前目录已有的 `.ant3`，否则使用 `~/.ant3`。macOS 查询和管理命令也会发现 App 默认的运行目录。用 `--port` 指定自定义端口。同一数据目录只能由一个 daemon 打开。停止服务后备份整个数据目录，包含 `ant3.db`、实例工作区文件和配对数据。
+独立 daemon 默认监听 `127.0.0.1:7333`。数据目录优先使用 `--data-dir`、`ANT3_DATA_DIR` 或当前目录已有的 `.ant3`，否则使用 `~/.ant3`。macOS 查询和管理命令也会发现 App 默认的运行目录。用 `--port` 指定自定义端口。同一数据目录只能由一个 daemon 打开。macOS App 使用 `~/.ant3` 作为共享工作区时，独立 daemon 请指定其他 `--data-dir`。停止服务后备份包含 `ant3.db` 和配对数据的数据目录，同时备份[共享工作区](workspaces.zh-CN.md)。
 
 ```sh
 ant3 doctor

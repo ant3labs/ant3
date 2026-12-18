@@ -79,8 +79,8 @@ fn rid(run: &Value) -> &str {
 fn binary_publication_keeps_exact_bytes_in_an_immutable_snapshot() {
     let f = fixture();
     let run = &f.runs[0];
-    let folder = f.root.join(run["instance_id"].as_str().unwrap());
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = &f.root;
+    std::fs::create_dir_all(folder).unwrap();
     let original = [137, 80, 78, 71, 0, 255];
     let path = folder.join("image.png");
     std::fs::write(&path, original).unwrap();
@@ -99,7 +99,7 @@ fn binary_publication_keeps_exact_bytes_in_an_immutable_snapshot() {
     assert!(local.import_artifact(rid(reader), id, "copy.png", "copy").is_err());
     f.store.finish(rid(run), run["instance_id"].as_str().unwrap(), "completed", json!({})).unwrap();
     local.import_artifact(rid(reader), id, "copy.png", "copy").unwrap();
-    let copy = f.root.join(reader["instance_id"].as_str().unwrap()).join("copy.png");
+    let copy = f.root.join("copy.png");
     assert_eq!(std::fs::read(copy).unwrap(), original);
 }
 #[test]
@@ -129,14 +129,16 @@ fn one_agent_writes_and_another_reads_an_immutable_file_snapshot() {
             .unwrap()["content"],
         write.content
     );
-    assert!(LocalWorkspace::new(&f.store).run_workspace_read(b, &write.path).is_err());
-    LocalWorkspace::new(&f.store).workspace_write(
+    let shared = LocalWorkspace::new(&f.store).run_workspace_read(b, &write.path).unwrap();
+    assert_eq!(shared["content"], write.content);
+    assert!(!f.root.join(f.runs[0]["instance_id"].as_str().unwrap()).exists());
+    LocalWorkspace::new(&f.store).write_version(
             a,
             &WriteInput {
                 path: write.path.clone(),
                 content: "revised live file".into(),
             },
-            "edit",
+            "edit", shared["digest"].as_str(),
         )
         .unwrap();
     assert_eq!(

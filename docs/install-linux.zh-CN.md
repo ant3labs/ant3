@@ -12,7 +12,7 @@ chmod +x ./ant3
 
 从 [Releases](https://github.com/ant3labs/ant3/releases/latest) 下载与架构匹配的 Linux 包，对照 SHA256SUMS 验证后解压。基础运行需要 Bash 和 glibc，Python 仅在特定工具需要时安装。内置 Harness 的自检通过后，二进制会安装到 `~/.local/bin/ant3`。
 
-数据和配对信息保存在 `~/.ant3`，每个工蚁的实例文件保存在 `~/.ant3/workspaces/<instance_id>/`。
+数据和配对信息保存在 `~/.ant3`，所有工蚁默认共享 `~/.ant3/workspaces/`。
 
 从源码安装时，在仓库根目录用 Rust 1.99+ 执行 `cargo build --locked --release -p ant3-cli`，再用 `target/release/ant3 install` 安装。
 
@@ -53,4 +53,4 @@ systemctl --user enable --now ant3.service
 
 需要开机启动并在退出 SSH 后保持运行时，执行 `sudo loginctl enable-linger "$USER"`。重装时先停服务并备份整个数据目录，再安装新版并用原数据目录启动，以保留模型配置、任务和配对信息。
 
-内置 Bash 默认从工蚁的实例工作区启动。要从服务用户的家目录启动，在 systemd 的 `[Service]` 段加入 `Environment=ANT3_SHELL_CWD=%h`，然后重新加载并重启服务。Bash 中的 `$ANT3_WORKSPACE` 指向实例工作区，附件和文件工具也使用这个工作区。
+内置 Bash 默认从设备共享工作区启动。要从服务用户的家目录启动，在 systemd 的 `[Service]` 段加入 `Environment=ANT3_SHELL_CWD=%h`，然后重新加载并重启服务。Bash 中的 `$ANT3_WORKSPACE` 指向设备共享工作区，附件和文件工具也使用这个工作区。

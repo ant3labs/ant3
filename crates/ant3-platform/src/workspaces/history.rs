@@ -14,8 +14,8 @@ impl Store {
         }
         self.transaction(|tx| {
             let task: String = tx.query_row(
-                "SELECT b.claimed_task_id FROM board_members b JOIN runs r ON r.instance_id=b.instance_id
-                 WHERE r.id=? AND b.claimed_task_id IS NOT NULL", [run], |r| r.get(0))?;
+                "SELECT coalesce(b.claimed_task_id, b.task_id, '') FROM runs r LEFT JOIN board_members b ON r.instance_id=b.instance_id
+                 WHERE r.id=?", [run], |r| r.get(0))?;
             if let Some(bytes) = before {
                 tx.execute("INSERT OR IGNORE INTO workspace_versions VALUES(?,?)", params![previous, bytes])?;
             }
@@ -33,7 +33,7 @@ impl Store {
     ) -> PResult<Value> {
         self.transaction(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT json_object('seq',seq,'path',path,'task_id',task_id,'run_id',run_id,
+                "SELECT json_object('seq',seq,'path',path,'task_id',nullif(task_id,''),'run_id',run_id,
                 'previous_digest',previous_digest,'digest',digest,'created_at',created_at)
                 FROM workspace_changes WHERE (?1 IS NULL OR task_id=?1) AND (?2 IS NULL OR path=?2)
                 AND seq < ?3 ORDER BY seq DESC LIMIT 201",

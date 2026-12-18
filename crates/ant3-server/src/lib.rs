@@ -3,6 +3,7 @@ mod bootstrap;
 pub mod desktop_acp;
 pub mod remote_worker;
 mod workspace_root;
+pub use workspace_root::workspace_setting;
 pub use bootstrap::{
     Daemon, Options, Startup, start, start_with_desktop_preferences, up, up_with_sharing,
     up_with_sharing_report, up_with_sharing_until,

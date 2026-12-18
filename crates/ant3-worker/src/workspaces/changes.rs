@@ -1,5 +1,5 @@
 //! Coordinate writes to the default device workspace. Registered projects
-//! and private, unclaimed instances have their own working directories.
+//! have their own working directories.
 use super::*;
 use ant3::Error;
 use ant3_platform::workspaces::{WriteGuard, file_digest};
@@ -102,11 +102,7 @@ impl CommandChange {
         }
         let run = delivery.split(":resume:").next().unwrap();
         let instance = store.workspace_instance_for_run(run).map_err(error)?;
-        let (task, _) = store
-            .workspace_owner(&instance)
-            .map_err(error)?
-            .ok_or_else(|| Error::new("board_claim_required"))?;
-        let temporary = resolved(root, &scratch(&task).map_err(error)?).map_err(error)?;
+        let temporary = resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
         fs::create_dir_all(&temporary).map_err(io).map_err(error)?;
         let mut change = Self {
             temporary,
