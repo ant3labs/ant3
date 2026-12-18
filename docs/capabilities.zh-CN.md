@@ -306,7 +306,8 @@ crates/
 │   │   ├── bootstrap.rs
 │   │   ├── desktop_acp.rs
 │   │   ├── lib.rs
-│   │   └── remote_worker.rs
+│   │   ├── remote_worker.rs
+│   │   └── workspace_root.rs
 │   ├── tests/
 │   │   ├── fixtures/
 │   │   │   └── process-plugin.py

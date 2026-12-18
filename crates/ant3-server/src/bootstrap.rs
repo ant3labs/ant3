@@ -292,7 +292,9 @@ pub async fn start_with_desktop_preferences(
     if data_dir.join("sharing.sqlite").try_exists()? {
         ant3_link::AccessStore::open(&data_dir)?;
     }
-    store.set_workspace_root(&data_dir.join("workspaces"))?;
+    // Migrate only while holding the data directory lock, before starting workers.
+    let workspace = crate::workspace_root::prepare(&data_dir)?;
+    store.set_workspace_root(&workspace)?;
     if let Some(path) = std::env::var_os("ANT3_SHELL_CWD") {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
