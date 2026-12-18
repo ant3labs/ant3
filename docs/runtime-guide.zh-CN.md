@@ -445,7 +445,9 @@ Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 
 
 [prompt.rs](../crates/ant3-core/src/prompt.rs) 定义 `PromptSection`。引擎按 `(order, name)` 排序，将各段 `render` 的结果追加到任务指令里。
 
-[interaction.md](../crates/ant3-core/src/interaction.md) 是 `InteractionPrinciples` 引入的通用指导：跟随用户当前目标、按证据选择工具、错误后调整方法、保留已完成结果、区分成功和不确定性。宿主需显式注册这段提示词，它不是自动生效的全局规则。
+[原生 Worker](../crates/ant3-worker/src/runner.rs) 显式注册 `InteractionPrinciples`，将 [interaction.md](../crates/ant3-core/src/interaction.md) 编入共享提示词。它指导 Agent 处理追问和附件更换、根据工具回执恢复执行，并区分本地修改与已发布文件的交付证据。其他宿主可以替换或省略这段指导。
+
+启用协作时，成员沿[信息素痕迹](traces.zh-CN.md)寻找线索，在[任务板](task-board.zh-CN.md)上留下可复核的证据，根据同伴进展调整分工。例如，多名成员引用同一份测量记录只能算一次观测。出现反证时，成员重新核对受影响的结论。目标负责人按用户的验收条件整合结果并说明缺口。具体分工协议、工具可用性和能量预算仍由运行时提供。
 
 提示词主要影响模型行为，不能替代工具端校验或执行权限检查。
 
