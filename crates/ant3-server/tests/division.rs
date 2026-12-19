@@ -60,6 +60,29 @@ fn experience(s: &Store, name: &str) -> Value {
 }
 
 #[test]
+fn model_failure_settles_task_even_before_claim() {
+    for claimed in [true, false] {
+        for code in ["provider_http_503", "provider_http_401", "provider_network_error",
+            "invalid_tool_json", "invalid_model_configuration"] {
+            let (s, task) = fixture();
+            let run = provision(&s, &task);
+            if claimed {
+                s.claim_board_task(id(&run), id(&task)).unwrap();
+            }
+            s.finish(id(&run), run["instance_id"].as_str().unwrap(), "failed",
+                json!({"error":{"code":code}})).unwrap();
+            for _ in 0..2 {
+                s.reconcile_board().unwrap();
+                let final_task = s.board_task(id(&task)).unwrap();
+                assert_eq!(final_task["state"], "failed", "{claimed} {code}");
+                assert_eq!(final_task["error"], code);
+            }
+            assert_eq!(s.list("runs").unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
 fn provider_outages_do_not_retire_a_capable_preset_or_erase_billed_energy() {
     let (s, t) = fixture();
     for (index, code) in [

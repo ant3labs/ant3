@@ -1606,6 +1606,14 @@ impl Store {
             let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             for (run,agent,target,claimed,state,report,preset_name,preset_version) in rows {
+                // Model requests own their retry budget. A new Run would reset it
+                // and could replay tools that have already changed the workspace.
+                let failure = report.as_deref().filter(|_| state == "failed")
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                let code = failure.as_ref().and_then(|r| r["error"]["code"].as_str());
+                let model_failure = code.filter(|c| c.starts_with("provider_")
+                    || matches!(*c, "empty_response" | "malformed_tool_json" | "invalid_tool_json"
+                        | "invalid_provider" | "invalid_model_configuration" | "unsupported_provider_output"));
                 if let Some(claimed)=&claimed {
                     let t=task(tx,claimed)?;
                     if t["state"]=="running"&&t["run_id"]==run {
@@ -1668,14 +1676,12 @@ impl Store {
                                 (!awaiting_review).then_some(true),cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
                         } else {
                             let failed_state=if state=="cancelled"{"cancelled"}else if state=="interrupted"{"interrupted"}else{"failed"};
-                            let session_failure = failed_state=="failed" && report.as_deref()
-                                .and_then(|r|serde_json::from_str::<Value>(r).ok())
-                                .is_some_and(|r|r["error"]["code"]=="session_storage");
-                            let error=if state=="interrupted"{"interrupted_outcome_unknown"}else if session_failure {"session_storage"} else {"board_run_failed"};
+                            let session_failure = code == Some("session_storage");
+                            let error=if state=="interrupted"{"interrupted_outcome_unknown"}else if session_failure {"session_storage"} else {model_failure.unwrap_or("board_run_failed")};
                             let root=t["root_id"].as_str().unwrap();
                             // Negative feedback: a definite failure penalizes the
                             // path. Outcome-unknown Runs are not definite failures.
-                            let provider_unavailable=report.as_deref().and_then(|r|serde_json::from_str::<Value>(r).ok()).as_ref().is_some_and(crate::division::provider_unavailable);
+                            let provider_unavailable=failure.as_ref().is_some_and(crate::division::provider_unavailable);
                             if failed_state=="failed" && !session_failure {
                                 let cost:Option<i64>=tx.query_row("SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",[&run],|r|r.get(0)).optional()?;
                                 crate::division::record_outcome(tx,&preset_name,&preset_version,if provider_unavailable {None} else {Some(false)},cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
@@ -1688,7 +1694,7 @@ impl Store {
                             // the swarm reroutes instead of blocking the root.
                             // Interrupted (outcome-unknown) Runs never auto-retry:
                             // the external effect is unproven and needs recovery.
-                            if failed_state=="failed" && !session_failure && t["collaboration"] == true
+                            if failed_state=="failed" && !session_failure && model_failure.is_none() && t["collaboration"] == true
                                 && !(claimed!=root && t["workshop"]["mode"]=="swarm" && t["workshop"]["can_recruit"]==false) {
                                 let attempts:usize=tx.query_row(
                                     "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL,retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
@@ -1713,6 +1719,8 @@ impl Store {
                 if latest_invitation&&target_task["state"]=="pending"&&target_task["route_state"]=="provisioned" {
                     if claimed.is_some() {
                         tx.execute("UPDATE board_tasks SET route_state='unassigned' WHERE id=?",[&target])?;
+                    } else if let Some(error) = model_failure {
+                        settle(tx, &target, "failed", Some(error))?;
                     } else {
                         // The invited peer never claimed: requeue under the same
                         // bounded retry budget before settling the task failed.

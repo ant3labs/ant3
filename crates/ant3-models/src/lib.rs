@@ -64,6 +64,8 @@ impl Provider {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(MODEL_CONNECT_SECONDS))
+            .read_timeout(Duration::from_secs(120))
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
         Ok(Self {

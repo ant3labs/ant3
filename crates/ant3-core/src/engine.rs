@@ -12,6 +12,75 @@ use std::{
 const ASK_TOOL: &str = "platform.run.ask_user";
 const WAIT_TOOL: &str = "platform.run.wait";
 
+const MODEL_RETRY_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
+
+fn transient_model_error(code: &str) -> bool {
+    matches!(code, "provider_timeout" | "provider_network_error" | "provider_stream_error"
+        | "provider_http_408" | "provider_http_429")
+        || code.strip_prefix("provider_http_").and_then(|s| s.parse::<u16>().ok())
+            .is_some_and(|status| (500..600).contains(&status))
+}
+
+async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result<()>>>(
+    cancel: &CancellationToken,
+    mut request: impl FnMut() -> F,
+    notify: impl Fn(Value) -> N,
+) -> Result<T> {
+    let mut delays = MODEL_RETRY_SECONDS.into_iter().enumerate();
+    loop {
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled"));
+        }
+        let error = match request().await {
+            Err(error) if transient_model_error(&error.code) => error,
+            result => return result,
+        };
+        let Some((index, seconds)) = delays.next() else { return Err(error) };
+        let progress = json!({"retry":index+1, "max_retries":MODEL_RETRY_SECONDS.len(),
+            "delay_seconds":seconds, "error_code":error.code});
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+            _ = async {
+                let _ = tokio::time::timeout(Duration::from_secs(1), notify(progress)).await;
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+            } => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn model_retry_deadlines_and_terminal_errors() {
+    for (code, recover_at, expected) in [
+        ("provider_http_503", None, vec![0, 1, 3, 7, 15, 31]),
+        ("provider_network_error", Some(3), vec![0, 1, 3]),
+        ("provider_http_429", Some(2), vec![0, 1]),
+        ("provider_http_401", None, vec![0]),
+        ("provider_http_400", None, vec![0]),
+    ] {
+        let start = tokio::time::Instant::now();
+        let mut calls = Vec::new();
+        let result = retry_model(&CancellationToken::new(), || {
+            calls.push(start.elapsed().as_secs());
+            std::future::ready(if Some(calls.len()) == recover_at { Ok(()) } else { Err(Error::new(code)) })
+        }, |_| async { Ok(()) }).await;
+        assert_eq!(calls, expected);
+        assert_eq!(result.err().map(|e| e.code), recover_at.is_none().then(|| code.into()));
+    }
+    let cancel = CancellationToken::new();
+    let mut calls = 0;
+    let result = retry_model(&cancel, || {
+        calls += 1;
+        std::future::ready(Err::<(), _>(Error::new("provider_timeout")))
+    }, |_| {
+        cancel.cancel();
+        std::future::ready(Ok(()))
+    }).await;
+    assert_eq!(result.unwrap_err().code, "cancelled");
+    assert_eq!(calls, 1);
+}
+
 // Compare complete model rounds, ignoring provider-generated call IDs.
 #[derive(Default)]
 struct Repetitions(VecDeque<u64>);
@@ -605,7 +674,14 @@ impl Ant {
                 live.reset();
                 live_unreported = true;
                 let model_cancel = cancel.child_token();
-                let response = tokio::time::timeout(remaining, model.complete(input, &live, model_cancel.clone()));
+                let response = tokio::time::timeout(remaining, retry_model(&model_cancel, || {
+                    live.reset();
+                    model.complete(input.clone(), &live, model_cancel.clone())
+                }, |mut data| {
+                    data["round"] = json!(round + 1);
+                    data["elapsed_ms"] = json!(model_started.elapsed().as_millis() as u64);
+                    self.emit(&ctx, &sequence, "model_progress", data)
+                }));
                 tokio::pin!(response);
                 let mut interval = tokio::time::interval_at(
                     tokio::time::Instant::now() + Duration::from_secs(2), Duration::from_secs(30)

@@ -1,5 +1,7 @@
 # 测试效果记录
 
+2026-12-19 [任务结算回归](../crates/ant3-server/tests/division.rs) `model_failure_settles_task_even_before_claim` 在修复前复现 HTTP 503 后任务回到 pending。修复后领取前、领取后均进入 failed，重复结算不再创建运行。[模型退避测试](../crates/ant3-core/src/engine.rs) 用虚拟时钟验证连续 503 时请求发生在第 0、1、3、7、15、31 秒，另测成功、取消和永久错误。
+
 2026-12-19 本机两次 Bash 调用在输出停滞后仍等待数小时。[会话回归](../crates/ant3-worker/src/runner.rs) `stalled_bash_returns_partial_output_and_agent_continues` 给命令 1 秒预算，修复前 6 秒后仍无回执。加入[静默与总时限](../crates/ant3-worker/src/local.rs)后，原测试 1.06 秒通过，验证保留双流输出、回收子进程和同会话继续调用工具。
 
 2026-12-17 [Linux 检查](https://github.com/ant3labs/ant3/actions/runs/49931232108)和本机均复现关闭协作后的离线回放失败。预期脚本完成 6 个任务，旧评测仍在实例子目录准备输入和验收输出，且覆盖已有文件时缺少原文摘要。[回放脚本](../crates/ant3-server/examples/ant3-eval/run.rs)改用工作区根目录并提供原文摘要，[验收](../crates/ant3-server/examples/ant3-eval/main.rs)排除内核保留的临时目录。本机重跑 4 项测试和 6 个离线用例全部通过。
