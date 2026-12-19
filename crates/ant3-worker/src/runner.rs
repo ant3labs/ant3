@@ -1413,6 +1413,65 @@ async fn ordinary_soldier_has_general_tools_and_review_skill_without_audit_autho
     }
 }
 
+#[cfg(all(unix, feature = "test-support"))]
+#[tokio::test]
+async fn stalled_bash_returns_partial_output_and_agent_continues() {
+    struct Recover;
+    #[async_trait::async_trait]
+    impl Model for Recover {
+        async fn complete(&self, input: ModelInput, _: &LiveOutput, _: CancellationToken) -> Result<ModelReply> {
+            let mut reply = ModelReply {
+                text: String::new(), calls: vec![], usage: None, continuation: Value::Null, reasoning: None,
+            };
+            match input.turns.last() {
+                Some(Turn::Tools(items)) => {
+                    let item = items.last().unwrap();
+                    let result = &item.output.content;
+                    if item.call.id == "hung" {
+                        assert_eq!(result["error"], "command_timeout");
+                        assert_eq!(result["outcome_unknown"], true);
+                        assert_eq!(result["success"], false);
+                        assert_eq!(result["stdout"]["text"], "scanning");
+                        assert_eq!(result["stderr"]["text"], "partial");
+                        reply.calls.push(Call { id:"check".into(), name:"bash".into(),
+                            arguments:json!({"command":"printf recovered"}) });
+                    } else {
+                        assert_eq!(result["stdout"]["text"], "recovered");
+                        reply.text = "done".into();
+                    }
+                }
+                _ => reply.calls.push(Call { id:"hung".into(), name:"bash".into(),
+                    arguments:json!({"command":"printf scanning; printf partial >&2; sleep 30 & echo $! > pid; wait","timeout_seconds":1}) }),
+            }
+            Ok(reply)
+        }
+    }
+    let workspace = tempfile::tempdir().unwrap();
+    let store = Store::memory().unwrap();
+    let mut registry = Registry::default();
+    registry.source(Arc::new(InputSource)).unwrap();
+    registry.model("recover", Arc::new(Recover)).unwrap();
+    registry.tool(Arc::new(super::local::LocalTool {
+        name:"bash", store:store.clone(), workspace:workspace.path().into(), shell_cwd:None,
+    })).unwrap();
+    registry.task(AgentProfile {name:"agent".into(),instructions:"Scan".into(),tools:vec!["bash".into()],
+        required_tool:None,skills:vec![]}).unwrap();
+    let ant = Ant::new(registry, Limits::default()).with_compact_tool_history();
+    let run = ant.run_session(&store, "recover", InboundEvent {
+        source:"platform".into(),id:"recover".into(),payload:json!({"text":"Scan"}),
+    }, "recover", CancellationToken::new());
+    let report = tokio::time::timeout(Duration::from_secs(6), run).await
+        .expect("stalled bash blocked the agent").unwrap();
+    assert_eq!(report.output.as_deref(), Some("done"), "{:?}", report.error);
+    assert_eq!(report.observations.len(), 2);
+    let pid: i32 = std::fs::read_to_string(workspace.path().join("pid")).unwrap().trim().parse().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("command descendant survived timeout");
+}
+
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn running_command_uses_model_decision() {
