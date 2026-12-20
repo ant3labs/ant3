@@ -3,6 +3,7 @@ use crate::{domain::*, store::Store};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +15,10 @@ pub struct ModelServiceInput {
     pub models: Vec<String>,
     pub default_model: Option<String>,
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub reasoning: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    pub options: BTreeMap<String, ant3_models::ModelOptions>,
 }
 
 impl ModelServiceInput {
@@ -30,16 +35,31 @@ impl ModelServiceInput {
 pub(super) fn load(tx: &Transaction<'_>) -> PResult<ant3_models::Models> {
     let mut models = ant3_models::Models::default();
     let mut query = tx.prepare(
-        "SELECT protocol, default_model, base_url, api_key, is_default
+        "SELECT protocol, default_model, base_url, api_key, reasoning, options, is_default
          FROM model_services ORDER BY is_default, rowid",
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let protocol = serde_json::from_value(json!(row.get::<_, String>(0)?))?;
-        let provider = ant3_models::Provider::new(protocol, row.get(1)?, row.get(2)?, row.get(3)?)?;
+        let model: String = row.get(1)?;
+        let reasoning: BTreeMap<String, BTreeMap<String, String>> =
+            serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or_default();
+        let options_map: BTreeMap<String, ant3_models::ModelOptions> =
+            serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default();
+        let mut options = options_map.get(&model).cloned().unwrap_or_default();
+        if options.reasoning.is_empty() {
+            options.reasoning = reasoning.get(&model).cloned().unwrap_or_default();
+        }
+        let provider = ant3_models::Provider::new_with_options(
+            protocol,
+            model.clone(),
+            row.get(2)?,
+            row.get(3)?,
+            options,
+        )?;
         let protocol = provider.protocol.clone();
         models.set_provider(provider)?;
-        if row.get::<_, bool>(4)? {
+        if row.get::<_, bool>(6)? {
             models.preferred = Some(models.get(&protocol)?);
         }
     }
@@ -142,6 +162,8 @@ impl Store {
                 models: vec![provider.model.clone()],
                 default_model: Some(provider.model.clone()),
                 api_key: Some(provider.key_for_storage().to_owned()),
+                reasoning: BTreeMap::new(),
+                options: BTreeMap::new(),
             },
             Some(id),
         )
@@ -182,6 +204,8 @@ impl Store {
             models,
             default_model,
             api_key,
+            reasoning: BTreeMap::new(),
+            options: BTreeMap::new(),
         })
     }
 
@@ -203,6 +227,29 @@ impl Store {
         {
             return Err(fault(400, "invalid_model_service"));
         }
+        if input.reasoning.keys().any(|model| !models.contains(model))
+            || input.reasoning.values().any(|levels| {
+                levels.iter().any(|(level, value)| {
+                    !matches!(level.as_str(), "low" | "medium" | "high")
+                        || value.trim().is_empty()
+                        || value.len() > 64
+                })
+            })
+        {
+            return Err(fault(400, "invalid_model_reasoning"));
+        }
+        if input.options.keys().any(|model| !models.contains(model))
+            || input.options.values().any(|options| {
+                options.context_window_tokens == Some(0)
+                    || options.max_output_tokens == Some(0)
+                    || options
+                        .input_types
+                        .iter()
+                        .any(|kind| !matches!(kind.as_str(), "text" | "image"))
+            })
+        {
+            return Err(fault(400, "invalid_model_options"));
+        }
         let selected = input.selected_model()?.map(str::to_owned);
         let mut cache = self.model_services.lock().unwrap();
         let current = self.transaction(|tx| {
@@ -220,22 +267,32 @@ impl Store {
                 Some(key) => key,
                 None => inherited_key(tx, input.id.as_deref(), protocol.as_str().unwrap_or_default(), base)?,
             };
-            ant3_models::Provider::new(input.protocol, default_model.into(), base.into(), key.clone())?;
+            let mut options = input.options.get(default_model).cloned().unwrap_or_default();
+            if options.reasoning.is_empty() { options.reasoning = input.reasoning.get(default_model).cloned().unwrap_or_default(); }
+            ant3_models::Provider::new_with_reasoning(
+                input.protocol,
+                default_model.into(),
+                base.into(),
+                key.clone(),
+                Some(options.reasoning.clone()),
+            )?;
+            let reasoning_json = json!(input.reasoning).to_string();
+            let options_json = json!(input.options).to_string();
             if let Some(id) = input.id {
                 let count = tx.execute(
-                    "UPDATE model_services SET protocol=?, name=?, base_url=?, models=?, api_key=?, default_model=? WHERE id=?",
-                    params![protocol.as_str(),name,base,json!(models).to_string(),key,default_model,id],
+                    "UPDATE model_services SET protocol=?, name=?, base_url=?, models=?, api_key=?, default_model=?, reasoning=?, options=? WHERE id=?",
+                    params![protocol.as_str(),name,base,json!(models).to_string(),key,default_model,reasoning_json,options_json,id],
                 )?;
                 if count == 0 {
                     return Err(fault(404, "model_service_missing"));
                 }
             } else {
                 tx.execute(
-                    "INSERT INTO model_services(id,protocol,name,base_url,models,api_key,default_model,is_default)
-                     VALUES(?,?,?,?,?,?,?, ? AND NOT EXISTS(SELECT 1 FROM model_services WHERE is_default=1))
+                    "INSERT INTO model_services(id,protocol,name,base_url,models,api_key,default_model,reasoning,options,is_default)
+                     VALUES(?,?,?,?,?,?,?,?,?, ? AND NOT EXISTS(SELECT 1 FROM model_services WHERE is_default=1))
                      ON CONFLICT(id) DO NOTHING",
                     params![startup_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                            protocol.as_str(),name,base,json!(models).to_string(),key,default_model,
+                            protocol.as_str(),name,base,json!(models).to_string(),key,default_model,reasoning_json,options_json,
                             startup_id.is_none() || self.startup_default_id() == startup_id],
                 )?;
             }
@@ -289,6 +346,16 @@ impl Store {
             .or_else(|| input.models.first().map(String::as_str))
             .unwrap_or("discovery")
             .to_owned();
+        let reasoning = input.reasoning.get(&model).cloned();
+        let options =
+            input
+                .options
+                .get(&model)
+                .cloned()
+                .unwrap_or_else(|| ant3_models::ModelOptions {
+                    reasoning: reasoning.clone().unwrap_or_default(),
+                    ..Default::default()
+                });
         let key = match input.api_key {
             Some(key) => key,
             None => self.transaction(|tx| {
@@ -300,26 +367,29 @@ impl Store {
                 )
             })?,
         };
-        Ok(ant3_models::Provider::new(
+        Ok(ant3_models::Provider::new_with_options(
             input.protocol,
             model,
             base.into(),
             key,
+            options,
         )?)
     }
 
     pub fn model_services(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
-            let mut query = tx.prepare("SELECT id,protocol,name,base_url,models,api_key != '',is_default,default_model FROM model_services ORDER BY rowid")?;
+            let mut query = tx.prepare("SELECT id,protocol,name,base_url,models,api_key != '',is_default,default_model,reasoning,options FROM model_services ORDER BY rowid")?;
             let rows = query.query_map([], |row| Ok((
                 row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,String>(2)?,
                 row.get::<_,String>(3)?, row.get::<_,String>(4)?, row.get::<_,bool>(5)?, row.get::<_,bool>(6)?,
-                row.get::<_,String>(7)?,
+                row.get::<_,String>(7)?, row.get::<_,String>(8)?, row.get::<_,String>(9)?,
             )))?;
             rows.map(|row| {
-                let (id, protocol, name, base_url, models, has_key, is_default, default_model) = row?;
+                let (id, protocol, name, base_url, models, has_key, is_default, default_model, reasoning, options) = row?;
                 let models: Vec<String> = serde_json::from_str(&models)?;
-                Ok(json!({"id":id,"protocol":protocol,"name":name,"base_url":base_url,"models":models,"has_key":has_key,"is_default":is_default,"default_model":default_model}))
+                let reasoning: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(&reasoning).unwrap_or_default();
+                let options: BTreeMap<String, ant3_models::ModelOptions> = serde_json::from_str(&options).unwrap_or_default();
+                Ok(json!({"id":id,"protocol":protocol,"name":name,"base_url":base_url,"models":models,"has_key":has_key,"is_default":is_default,"default_model":default_model,"reasoning":reasoning,"options":options}))
             }).collect()
         })
     }

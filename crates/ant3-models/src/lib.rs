@@ -7,12 +7,24 @@ use ant3::{
 use ant3_domain::{PResult, Protocol, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 const DEFAULT_REASONING_EFFORT: &str = "high";
 const MODEL_OUTPUT_RESERVE_TOKENS: usize = 32_768;
 const MODEL_REASONING_BUDGET_TOKENS: usize = 24_576;
 const MAX_MODEL_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ModelOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<usize>,
+    #[serde(default)]
+    pub input_types: Vec<String>,
+    #[serde(default)]
+    pub reasoning: BTreeMap<String, String>,
+}
 
 fn configured_reasoning_effort(protocol: &Protocol) -> String {
     if *protocol != Protocol::OpenaiResponses {
@@ -24,6 +36,18 @@ fn configured_reasoning_effort(protocol: &Protocol) -> String {
         "low" | "medium" | "high" => value,
         _ => DEFAULT_REASONING_EFFORT.into(),
     }
+}
+
+fn mapped_reasoning_effort(
+    protocol: &Protocol,
+    mapping: Option<&BTreeMap<String, String>>,
+) -> String {
+    let level = configured_reasoning_effort(protocol);
+    mapping
+        .and_then(|values| values.get(&level))
+        .filter(|value| !value.trim().is_empty())
+        .cloned()
+        .unwrap_or(level)
 }
 
 fn append_reasoning(target: &mut Option<String>, text: &str) {
@@ -71,6 +95,7 @@ pub struct Provider {
     key: String,
     codex_config: bool,
     reasoning_effort: String,
+    options: ModelOptions,
     client: reqwest::Client,
     cache_key_rejected: std::sync::atomic::AtomicBool,
 }
@@ -90,6 +115,28 @@ impl Provider {
         Self::new(protocol, model, base, key)
     }
     pub fn new(protocol: Protocol, model: String, base: String, key: String) -> PResult<Self> {
+        Self::new_with_reasoning(protocol, model, base, key, None)
+    }
+    pub fn new_with_reasoning(
+        protocol: Protocol,
+        model: String,
+        base: String,
+        key: String,
+        reasoning: Option<BTreeMap<String, String>>,
+    ) -> PResult<Self> {
+        let options = ModelOptions {
+            reasoning: reasoning.unwrap_or_default(),
+            ..Default::default()
+        };
+        Self::new_with_options(protocol, model, base, key, options)
+    }
+    pub fn new_with_options(
+        protocol: Protocol,
+        model: String,
+        base: String,
+        key: String,
+        options: ModelOptions,
+    ) -> PResult<Self> {
         let url = reqwest::Url::parse(&base).map_err(|_| fault(400, "invalid_model_base_url"))?;
         if model.trim().is_empty()
             || model.len() > ant3_domain::limits::MODEL_SERVICE_MODEL_BYTES
@@ -108,7 +155,7 @@ impl Provider {
             .retry(reqwest::retry::never())
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
-        let reasoning_effort = configured_reasoning_effort(&protocol);
+        let reasoning_effort = mapped_reasoning_effort(&protocol, Some(&options.reasoning));
         Ok(Self {
             protocol,
             model,
@@ -116,6 +163,7 @@ impl Provider {
             key,
             codex_config: false,
             reasoning_effort,
+            options,
             client,
             cache_key_rejected: Default::default(),
         })
@@ -257,7 +305,7 @@ impl Provider {
                     }
                 }
                 let mut body = json!({"model":self.model,"messages":history,"stream":false,
-                    "max_completion_tokens":limit.unwrap_or(MODEL_OUTPUT_RESERVE_TOKENS as u64),
+                    "max_completion_tokens":limit.unwrap_or(self.context_budget().output_reserve_tokens as u64),
                     "reasoning_effort":self.reasoning_effort});
                 if !input.tools.is_empty() {
                     body["tools"]=json!(input.tools.iter().map(|tool|json!({"type":"function","function":{"name":wire_tool_name(&tool.name),"description":tool.description,"parameters":tool.parameters}})).collect::<Vec<_>>());
@@ -283,7 +331,7 @@ impl Provider {
                 let mut body = json!({"model":self.model,"instructions":input.system,"input":history,
                     "stream":false,"store":false,"include":["reasoning.encrypted_content"],
                     "reasoning":{"effort":self.reasoning_effort},
-                    "max_output_tokens":limit.unwrap_or(MODEL_OUTPUT_RESERVE_TOKENS as u64)});
+                    "max_output_tokens":limit.unwrap_or(self.context_budget().output_reserve_tokens as u64)});
                 if !input.tools.is_empty() {
                     body["tools"]=json!(input.tools.iter().map(|tool|json!({"type":"function","name":wire_tool_name(&tool.name),"description":tool.description,"parameters":tool.parameters,"strict":false})).collect::<Vec<_>>());
                 }
@@ -548,7 +596,12 @@ fn usage(value: &Value, input: &str, output: &str, cached: Option<u64>) -> Optio
 impl Model for Provider {
     fn context_budget(&self) -> ant3::context::ContextBudget {
         let mut budget = ant3::context::ContextBudget::default();
-        if self.protocol == Protocol::OpenaiResponses {
+        if let Some(window) = self.options.context_window_tokens {
+            budget.window_tokens = window;
+        }
+        if let Some(max_output) = self.options.max_output_tokens {
+            budget.output_reserve_tokens = max_output;
+        } else if self.protocol == Protocol::OpenaiResponses {
             budget.output_reserve_tokens = MODEL_OUTPUT_RESERVE_TOKENS;
         }
         budget
@@ -557,6 +610,7 @@ impl Model for Provider {
     fn metadata(&self) -> Value {
         json!({"protocol":self.protocol,"model":self.model,"base_url":self.base,
             "stream":false,"reasoning_effort":self.reasoning_effort,
+            "input_types":&self.options.input_types,
             "output_reserve_tokens":self.context_budget().output_reserve_tokens})
     }
     async fn complete(

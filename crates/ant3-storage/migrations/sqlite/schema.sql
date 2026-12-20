@@ -138,7 +138,9 @@ CREATE TABLE IF NOT EXISTS model_services (
     models TEXT NOT NULL CHECK (json_valid(models) AND json_array_length(models) > 0),
     api_key TEXT NOT NULL,
     is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
-    default_model TEXT
+    default_model TEXT,
+    reasoning TEXT NOT NULL DEFAULT '{}',
+    options TEXT NOT NULL DEFAULT '{}'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS model_services_one_default
 ON model_services(is_default) WHERE is_default = 1;

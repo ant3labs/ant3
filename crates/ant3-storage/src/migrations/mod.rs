@@ -124,6 +124,28 @@ pub(super) fn upgrade(tx: &Transaction<'_>, version: i64) -> PResult<()> {
             CHECK(review_level IN ('L1','L2','L3','L4'));
             UPDATE board_tasks SET review_level='L1' WHERE collaboration=0;")?;
     }
+    if version < 46 {
+        let has_reasoning: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_services') WHERE name='reasoning')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_reasoning {
+            tx.execute_batch(
+                "ALTER TABLE model_services ADD COLUMN reasoning TEXT NOT NULL DEFAULT '{}';",
+            )?;
+        }
+        let has_options: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_services') WHERE name='options')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_options {
+            tx.execute_batch(
+                "ALTER TABLE model_services ADD COLUMN options TEXT NOT NULL DEFAULT '{}';",
+            )?;
+        }
+    }
     Ok(())
 }
 
