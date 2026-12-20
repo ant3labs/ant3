@@ -26,4 +26,4 @@
 
 本机接口使用平台凭证。配对客户端通过工作坊共享网关读取受设备授权的会话与活动。[配对与路径](remote-access.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
-原生测试覆盖 SSE 认证、游标恢复、ACP 工具活动在执行结束前可见，以及三类模型协议的流式 fixture。真实供应商兼容性继续验收。[群聊集成测试](../crates/ant3-server/tests/chat.rs)
+SSE 认证、游标恢复、ACP 工具活动在执行结束前可见以及三类模型协议的流式输出以本机真实请求为验收依据。真实供应商兼容性继续验收。[HTTP 路由](../crates/ant3-server/src/api/routes.rs)

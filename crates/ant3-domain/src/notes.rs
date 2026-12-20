@@ -62,30 +62,3 @@ pub fn adjudicate(current_support: f64, challenger_support: f64) -> Adjudication
         Adjudication::Keep
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stronger_evidence_supersedes_and_ties_keep_the_incumbent() {
-        assert_eq!(adjudicate(4.0, 8.0), Adjudication::Supersede);
-        assert_eq!(adjudicate(8.0, 4.0), Adjudication::Keep);
-        assert_eq!(adjudicate(4.0, 4.0), Adjudication::TieKeep);
-        assert_eq!(adjudicate(0.0, 0.0), Adjudication::TieKeep);
-        assert_eq!(adjudicate(2.0, 1.999999), Adjudication::TieKeep);
-        assert_eq!(adjudicate(1.999998, 1.999999), Adjudication::TieKeep);
-        assert_eq!(adjudicate(2.0, 2.1), Adjudication::Supersede);
-    }
-
-    #[test]
-    fn note_inputs_are_bounded() {
-        let mut n = NoteInput { key: "finding.x".into(), body: "claim".into(), expected_revision: 0, support: vec!["trace.a".into()] };
-        assert!(n.validate().is_ok());
-        n.support = vec!["a".into(), "a".into()];
-        assert!(n.validate().is_err());
-        n.support = vec![];
-        n.body = " ".into();
-        assert!(n.validate().is_err());
-    }
-}

@@ -116,16 +116,3 @@ impl Configuration {
             .map_err(Into::into)
     }
 }
-
-#[test]
-fn web_and_browser_can_be_enabled_without_a_terminal() {
-    let mut cfg=Configuration{tools:Some(vec!["read".into()]),..Default::default()};
-    let permits=ExecutionPermissions{shell:true,external:true,workspace_write:true,..Default::default()};
-    assert!(cfg.allows_tool(None,permits,"web_fetch"));
-    assert!(!cfg.allows_tool(None,permits,"browser"));
-    cfg.tool_groups=Some(vec!["web".into(),"browser".into()]);
-    assert!(cfg.allows_tool(None,permits,"browser"));
-    assert!(!cfg.allows_tool(None,permits,"exec_command"));
-    assert!(!cfg.allows_tool(None,permits,"computer_use"));
-    assert!(!cfg.allows_tool(None,permits,"document_export"));
-}

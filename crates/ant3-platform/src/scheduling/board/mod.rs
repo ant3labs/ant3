@@ -1288,8 +1288,7 @@ impl Store {
         })? else { return Ok(false) };
         let config = crate::presets::Configuration::from_snapshot(&snapshot)?;
         let preset = crate::presets::runtime_preset(&snapshot)?;
-        if config.agent_only || (!(cfg!(feature="test-support") && preset.protocol == Protocol::Demo)
-            && self.configured_preset_provider(&config, models, &preset).is_err()) {
+        if config.agent_only || self.configured_preset_provider(&config, models, &preset).is_err() {
             return Ok(false);
         }
         self.board_transaction(|tx| {

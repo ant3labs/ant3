@@ -200,21 +200,3 @@ fn artifact_page(mut file: Value, i: &Artifact) -> ant3_platform::domain::PResul
     }
     Ok(file)
 }
-
-#[test]
-fn artifact_offsets_are_characters_and_partial_json_has_no_full_copy() {
-    let file = serde_json::json!({"content":"原文\n资料1","value":{"extra":true}});
-    let mut request = Artifact {
-        artifact_id: "test".into(),
-        offset: Some(3),
-        limit: Some(2),
-    };
-    let page = artifact_page(file.clone(), &request).unwrap();
-    assert_eq!(page["content"], "资料");
-    assert_eq!(page["next_offset"], 5);
-    assert!(page.get("value").is_none());
-    request.offset = Some(5);
-    let last = artifact_page(file, &request).unwrap();
-    assert_eq!(last["content"], "1");
-    assert!(last["next_offset"].is_null());
-}

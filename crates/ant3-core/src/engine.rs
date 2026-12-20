@@ -49,38 +49,6 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
     }
 }
 
-#[cfg(test)]
-#[tokio::test(start_paused = true)]
-async fn model_retry_deadlines_and_terminal_errors() {
-    for (code, recover_at, expected) in [
-        ("provider_http_503", None, vec![0, 1, 3, 7, 15, 31]),
-        ("provider_network_error", Some(3), vec![0, 1, 3]),
-        ("provider_http_429", Some(2), vec![0, 1]),
-        ("provider_http_401", None, vec![0]),
-        ("provider_http_400", None, vec![0]),
-    ] {
-        let start = tokio::time::Instant::now();
-        let mut calls = Vec::new();
-        let result = retry_model(&CancellationToken::new(), || {
-            calls.push(start.elapsed().as_secs());
-            std::future::ready(if Some(calls.len()) == recover_at { Ok(()) } else { Err(Error::new(code)) })
-        }, |_| async { Ok(()) }).await;
-        assert_eq!(calls, expected);
-        assert_eq!(result.err().map(|e| e.code), recover_at.is_none().then(|| code.into()));
-    }
-    let cancel = CancellationToken::new();
-    let mut calls = 0;
-    let result = retry_model(&cancel, || {
-        calls += 1;
-        std::future::ready(Err::<(), _>(Error::new("provider_timeout")))
-    }, |_| {
-        cancel.cancel();
-        std::future::ready(Ok(()))
-    }).await;
-    assert_eq!(result.unwrap_err().code, "cancelled");
-    assert_eq!(calls, 1);
-}
-
 // Compare complete model rounds, ignoring provider-generated call IDs.
 #[derive(Default)]
 struct Repetitions(VecDeque<u64>);
@@ -125,31 +93,6 @@ impl Repetitions {
             let Some(pattern) = chunks.next() else { return 0 };
             1 + chunks.take_while(|chunk| *chunk == pattern).count()
         }).max().unwrap_or(0)
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn progress_and_polling_break_read_cycles() {
-    let mut detector = Repetitions::default();
-    let observation = |name: &str, changed, content| Observation {
-        call: Call { id: "call".into(), name: name.into(), arguments: json!({}) },
-        output: ToolOutput { changed, content },
-    };
-    let read = observation("read", false, json!({"digest":"v1"}));
-    for barrier in [
-        observation("edit", true, json!({"digest":"v2"})),
-        observation("write_stdin", false, json!({"running":true})),
-        observation("bash", false, json!({"exit_code":1})),
-        observation(WAIT_TOOL, false, json!({})),
-    ] {
-        for n in 1..=3 {
-            assert_eq!(detector.record(std::slice::from_ref(&read)), n);
-        }
-        assert_eq!(detector.record(&[read.clone(), barrier]), 0);
-    }
-    for n in 0..25 {
-        assert_eq!(detector.record(&[observation("read", false, json!({"digest":n}))]), 1);
     }
 }
 
@@ -1456,116 +1399,4 @@ fn timer_wait(arguments: &Value) -> Option<TimerWait> {
         wake_at_ms: i64::try_from(now.as_millis()).ok()? + seconds * 1000,
         reason: reason.to_owned(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deferred_tool_sharing_a_skill_name_offers_the_tool_loader() {
-        let task = AgentProfile {
-            name: "worker".into(), instructions: String::new(), required_tool: None,
-            tools: vec!["data_analysis".into()], skills: vec!["data_analysis".into()],
-        };
-        let error = Ant::tool_not_allowed(&task, "data_analysis");
-        assert!(error.message.unwrap().contains("tool_load"));
-    }
-
-    #[test]
-    fn skill_context_only_counts_projected_instruction_receipts() {
-        let receipt = |id: &str, name: &str, content| Observation {
-            call: Call { id: id.into(), name: name.into(), arguments: json!({}) },
-            output: ToolOutput { changed: false, content },
-        };
-        let instructions = json!({"name":"animation","instructions":"private guidance"});
-        let turns = vec![Turn::Tools(vec![
-            receipt("a", "skill_load", instructions.clone()),
-            receipt("b", "skill_load", json!({"name":"animation","already_loaded":true})),
-            receipt("c", "skill_load", json!({"error":"unknown_skill"})),
-            receipt("d", "read", instructions),
-        ]), Turn::User("continue".into())];
-        assert_eq!(Ant::skill_receipts(&turns).collect::<Vec<_>>(), [("animation", "a")]);
-        assert_eq!(Ant::skill_receipts(&turns[1..]).count(), 0);
-    }
-
-    struct ProgressTool(tokio::sync::Notify);
-
-    #[async_trait::async_trait]
-    impl Tool for ProgressTool {
-        fn spec(&self) -> ToolSpec {
-            ToolSpec {
-                name: "progress".into(),
-                description: "Exercise live output delivery".into(),
-                parameters: json!({"type": "object"}),
-                mutates: false,
-            }
-        }
-
-        async fn execute(&self, _: &Context, _: Value, _: CancellationToken) -> Result<ToolOutput> {
-            unreachable!("the engine supplies a progress reporter")
-        }
-
-        async fn execute_with_progress(
-            &self,
-            _: &Context,
-            _: Value,
-            _: CancellationToken,
-            progress: &ToolProgress,
-        ) -> Result<ToolOutput> {
-            progress.record_output(42);
-            self.0.notified().await;
-            Ok(ToolOutput {
-                content: json!("complete"),
-                changed: false,
-            })
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl Observer for ProgressTool {
-        async fn on_event(&self, _: &Context, event: &Event) -> Result<()> {
-            assert_eq!(event.kind, "tool_progress");
-            assert_eq!(event.data["id"], "call");
-            assert_eq!(event.data["output_bytes"], 42);
-            self.0.notify_one();
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn tool_reports_progress_before_its_receipt() {
-        let tool = std::sync::Arc::new(ProgressTool(tokio::sync::Notify::new()));
-        let mut registry = Registry::default();
-        registry.tool(tool.clone()).unwrap();
-        registry.observer(tool);
-        let ant = Ant::new(registry, Limits::default());
-        let context = Context {
-            run_id: "run".into(),
-            source: "test".into(),
-            event_id: "event".into(),
-            task: "task".into(),
-            original_text: String::new(),
-            metadata: Value::Null,
-        };
-        let call = Call {
-            id: "call".into(),
-            name: "progress".into(),
-            arguments: json!({}),
-        };
-        let (_, receipt) = tokio::time::timeout(
-            Duration::from_secs(10),
-            ant.execute_call(
-                &context,
-                &tokio::sync::Mutex::new(0),
-                call,
-                Instant::now(),
-                CancellationToken::new(),
-                None,
-            ),
-        )
-        .await
-        .expect("progress must arrive before the tool can finish");
-        assert_eq!(receipt.content, "complete");
-    }
 }

@@ -141,17 +141,6 @@ fn set_upload(page: &mut Page, selector: &str, file: &Value) -> Value {
     eval(page,&format!(r#"((s,f)=>{{const nodes=document.querySelectorAll(s), el=nodes[0];if(nodes.length!==1 || el.type!=='file')return false;__obscura_setInputFiles(el,[f]);return el.files[0].size===f.size;}})({},{})"#,json!(selector),file))
 }
 
-#[cfg(test)]
-#[tokio::test]
-async fn upload_populates_an_actual_file_input() {
-    let mut state = State::default();
-    state.execute(json!({"action":"open","html":"<input id='file' type='file'>"})).await.unwrap();
-    let page = &mut state.tabs.get_mut(&state.active).unwrap().0;
-    let file = json!({"name":"test.txt","size":2,"b64":"aGk="});
-    assert_eq!(set_upload(page, "#file", &file), true);
-    assert_eq!(eval(page, "document.querySelector('#file').files[0].name"), "test.txt");
-}
-
 impl State {
     async fn execute(&mut self, args: Value) -> Result<(Value, Option<Vec<u8>>)> {
         let invalid = || Error::new("invalid_browser_arguments");

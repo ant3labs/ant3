@@ -32,13 +32,3 @@ axum = { version = "0.8", features = ["multipart"] }
 fs2 = "0.4"
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
-
-[dev-dependencies]
-ant3-worker = { path = "../ant3-worker", features = ["test-support"] }
-ant3-platform = { path = "../ant3-platform", features = ["test-support"] }
-tower = { version = "0.5", features = ["util"] }
-async-trait = "0.1"
-
-[[example]]
-name = "ant3-eval"
-test = true

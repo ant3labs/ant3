@@ -4,8 +4,6 @@ mod browser;
 mod files;
 #[cfg(all(target_os = "macos", feature = "desktop"))]
 mod desktop;
-#[cfg(test)]
-mod tests;
 
 pub fn file_runtime_available() -> bool {
     files::runtime().is_some()

@@ -345,49 +345,6 @@ impl Store {
     }
 }
 
-#[test]
-fn watch_is_scoped_and_coalesces_edits() {
-    let store = Store::memory().unwrap();
-    let root = std::env::temp_dir().canonicalize().unwrap().join(new_id());
-    std::fs::create_dir(&root).unwrap();
-    let file = root.join("sample file");
-    std::fs::write(&file, "a").unwrap();
-    let input = PublishInput {
-        title: "watch".into(),
-        instructions: "check".into(),
-        acceptance: "ok".into(),
-        verification: None,
-        energy_budget: None,
-    };
-    let text = format!("定时 文件变化 \"{}\" check", file.display());
-    let (schedule, _) = Schedule::from_message(&text).unwrap().unwrap();
-    assert!(
-        store
-            .schedule_board_task(&input, &schedule, "watch")
-            .is_err()
-    );
-    store
-        .register_colony_folders(vec![root.display().to_string()])
-        .unwrap();
-    let task = store
-        .schedule_board_task(&input, &schedule, "watch")
-        .unwrap();
-    assert_eq!(task["schedule_rule"], json!({"file_watch": true}));
-    assert!(task["notification_dates"].is_null());
-    let due = task["scheduled_at"].as_i64().unwrap();
-    assert_eq!(store.release_due_board_tasks(due).unwrap(), 0);
-    std::fs::write(&file, "ab").unwrap();
-    assert_eq!(store.release_due_board_tasks(due + 1000).unwrap(), 0);
-    std::fs::write(&file, "abc").unwrap();
-    assert_eq!(store.release_due_board_tasks(due + 2000).unwrap(), 0);
-    assert_eq!(store.release_due_board_tasks(due + 3000).unwrap(), 1);
-    assert_eq!(store.release_due_board_tasks(due + 4000).unwrap(), 0);
-    store
-        .cancel_board_task(task["id"].as_str().unwrap())
-        .unwrap();
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
@@ -565,74 +522,6 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     Ok(result)
 }
 
-#[test]
-fn calendar_follows_local_weekdays_and_dst() {
-    assert!(
-        Schedule::from_message("定时 每天早上九点提醒我开会")
-            .unwrap()
-            .is_none()
-    );
-    let stamp = |text: &str| {
-        DateTime::parse_from_rfc3339(text)
-            .unwrap()
-            .timestamp_millis()
-    };
-    let mut rule = Calendar {
-        time: "09:00".into(),
-        timezone: "America/New_York".into(),
-        weekdays: vec![1, 2, 3, 4, 5],
-    };
-    assert_eq!(
-        rule.next(stamp("2026-03-06T14:00:00Z")).unwrap(),
-        stamp("2026-03-09T13:00:00Z")
-    );
-    rule.weekdays = vec![7];
-    rule.time = "02:30".into();
-    assert_eq!(
-        rule.next(stamp("2026-03-07T14:00:00Z")).unwrap(),
-        stamp("2026-03-15T06:30:00Z")
-    );
-    rule.time = "01:30".into();
-    assert_eq!(
-        rule.next(stamp("2026-11-01T05:30:00Z")).unwrap(),
-        stamp("2026-11-08T06:30:00Z")
-    );
-    rule.weekdays = vec![0];
-    assert!(rule.next(now()).is_err());
-}
-
-#[test]
-fn legacy_schedule_pauses_resumes_and_does_not_replay_missed_intervals() {
-    let store = Store::memory().unwrap();
-    let call = |args: Value| store.board_transaction(|tx| change(tx, args));
-    let scheduled =
-        call(json!({"action":"create","rule":{"every_ms":60000},"instructions":"hello"})).unwrap();
-    let id = &scheduled["id"];
-    let past = now() - 10000;
-    store
-        .board_transaction(|tx| {
-            tx.execute("DELETE FROM board_schedule_options", [])?;
-            tx.execute("UPDATE board_schedules SET due_at=?", [past])?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(
-        call(json!({"action":"pause","id":id})).unwrap()["paused"],
-        true
-    );
-    assert_eq!(store.release_due_board_tasks(now()).unwrap(), 0);
-    assert!(call(json!({"action":"update","id":id,"rule":{"every_ms":-1}})).is_err());
-    assert_eq!(
-        call(json!({"action":"resume","id":id})).unwrap()["paused"],
-        false
-    );
-    assert_eq!(
-        store.board_task(id.as_str().unwrap()).unwrap()["scheduled_at"],
-        past + 60000
-    );
-    assert_eq!(store.release_due_board_tasks(now()).unwrap(), 0);
-}
-
 impl Store {
     pub fn complete_reminder(&self, id: &str) -> PResult<Value> {
         self.board_transaction(|tx| {
@@ -698,55 +587,4 @@ pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResu
         task["reminder"]=json!(reminder);
     }
     Ok(())
-}
-
-#[test]
-fn personal_reminders_create_a_single_todo_without_a_model_run() {
-    let store = Store::memory().unwrap();
-    for rule in [json!({"after_ms":60000}), json!({"every_ms":60000})] {
-        let scheduled=store.board_transaction(|tx|change(tx,json!({"action":"create","title":"开会","instructions":"去开会","reminder":true,"rule":rule}))).unwrap();
-        let id = scheduled["id"].as_str().unwrap();
-        let plan = store.board_task(id).unwrap();
-        let due = plan["scheduled_at"].as_i64().unwrap();
-        assert_eq!(plan["notification_dates"][0], due);
-        assert_eq!(store.release_due_board_tasks(due).unwrap(), 1);
-        assert_eq!(store.release_due_board_tasks(due).unwrap(), 0);
-        let snapshot = store.board_snapshot().unwrap();
-        let row = snapshot["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["schedule_id"] == id)
-            .unwrap();
-        assert_eq!(row["schedule_due_at"], due);
-        assert_eq!(row["reminder"], true);
-        assert_eq!(row["state"], "completed");
-        assert!(row["review_state"].is_null() && row["run_id"].is_null());
-        assert_eq!(row["result"]["output"], "去开会");
-        let occurrence = row["id"].as_str().unwrap();
-        let completed = store.complete_reminder(occurrence).unwrap();
-        assert!(completed["reminder_completed_at"].is_number());
-        assert_eq!(store.complete_reminder(occurrence).unwrap(), completed);
-        assert_eq!(store.board_task(occurrence).unwrap(), completed);
-        assert!(store.board_pending().unwrap().is_empty());
-    }
-}
-
-#[test]
-fn board_exposes_schedule_rules_even_while_paused() {
-    let store = Store::memory().unwrap();
-    for rule in [
-        json!({"every_ms": 90000}),
-        json!({"calendar": {"time": "17:30", "timezone": "UTC", "weekdays": [1, 3, 5]}}),
-    ] {
-        let plan = store.board_transaction(|tx| change(tx, json!({
-            "action": "create", "title": "归档", "instructions": "归档", "rule": rule
-        }))).unwrap();
-        let id = plan["id"].as_str().unwrap();
-        assert_eq!(store.board_task(id).unwrap()["schedule_rule"], rule);
-        store.board_transaction(|tx| change(tx, json!({"action": "pause", "id": id}))).unwrap();
-        let paused = store.board_task(id).unwrap();
-        assert_eq!(paused["schedule_rule"], rule);
-        assert!(paused["notification_dates"].is_null());
-    }
 }

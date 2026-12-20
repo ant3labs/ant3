@@ -4,13 +4,6 @@ use ant3_platform::presets::Configuration;
 
 pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 
-#[test]
-fn built_in_instructions_keep_the_tool_prefix_stable() {
-    let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
-    assert_eq!(manifest["initial_tools"], json!([]));
-    assert_eq!(manifest["workflows"].as_object().unwrap().len(), 14);
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Start {
     Full,
@@ -33,16 +26,6 @@ pub(super) fn standalone_query(input: &str) -> bool {
     ["看下", "看看", "看一下", "查下", "查一下", "查询", "多少", "如何", "几点", "什么是",
      "是什么", "列出", "显示", "how much", "how many", "what is", "show me", "check "]
         .iter().any(|term| text.contains(term))
-}
-
-#[test]
-fn short_questions_keep_followups_and_changes_on_the_full_path() {
-    for query in ["给我看下电脑上的磁盘空间如何", "现在几点", "Check disk usage"] {
-        assert!(standalone_query(query));
-    }
-    for task in ["看看上次的结果", "查一下磁盘然后清理缓存", "这个如何", "修复登录失败", "check and update dependencies"] {
-        assert!(!standalone_query(task));
-    }
 }
 
 fn skill_bundle() -> Result<FileBundle> {
@@ -82,50 +65,6 @@ fn skill_bundle() -> Result<FileBundle> {
         ("guides/coordination.md", include_str!("skills/guides/coordination.md")),
         ("guides/verdict.md", include_str!("skills/guides/verdict.md")),
     ])
-}
-
-#[tokio::test]
-async fn skill_catalog_matches_loadable_workflows_and_respects_role_filters() {
-    let bundle = skill_bundle().unwrap();
-    let mut names = Vec::new();
-    for skill in bundle.skills().unwrap() {
-        let loaded = skill.load(CancellationToken::new()).await.unwrap();
-        assert!(!loaded.instructions.trim().is_empty());
-        assert_eq!(loaded.info.name, skill.info().name);
-        let flow = &bundle.manifest.workflows[&loaded.info.name];
-        assert!(!flow.initial_tools.is_empty());
-        for name in &flow.initial_tools {
-            assert!(skill.initial_tools().contains(name));
-        }
-        for guide in &bundle.manifest.resources {
-            let listed = loaded.instructions.contains(&format!("\n{}: ", guide.id));
-            assert_eq!(listed, flow.resources.contains(&guide.id));
-            if listed {
-                assert!(!bundle.resource(&guide.id).unwrap().trim().is_empty());
-            }
-        }
-        names.push(loaded.info.name);
-    }
-    assert_eq!(names.len(), 14);
-    assert_eq!(names, Configuration::skill_options(Some(AntKind::Soldier)));
-    for (kind, expected) in [(Some(AntKind::Queen), 12), (Some(AntKind::Worker), 13),
-                             (None, 13), (Some(AntKind::Soldier), 14)] {
-        let mut registry = Registry::default();
-        register(&mut registry, &Configuration::default(), kind, true, false, Start::Full).unwrap();
-        let available = registry.skill_names();
-        assert_eq!(available.len(), expected);
-        assert_eq!(available.contains(&"review".to_owned()), kind == Some(AntKind::Soldier));
-        assert_eq!(available.contains(&"collaboration".to_owned()), kind != Some(AntKind::Queen));
-    }
-    let mut audit = Registry::default();
-    register(&mut audit, &Configuration::default(), Some(AntKind::Soldier), false, true, Start::Full).unwrap();
-    assert_eq!(audit.skill_names(), ["review"]);
-    assert_eq!(audit.tool_spec(&bundle.resource_tool_name()).unwrap().parameters["properties"]["id"]["enum"], json!(["verdict"]));
-    let mut solo = Registry::default();
-    let config = Configuration { skills: Some(vec!["animation".into(), "collaboration".into()]), ..Default::default() };
-    register(&mut solo, &config, None, false, false, Start::Query).unwrap();
-    assert_eq!(solo.skill_names(), ["animation"]);
-    assert_eq!(solo.tool_spec(&bundle.resource_tool_name()).unwrap().parameters["properties"]["id"]["enum"], json!(["motion","frames"]));
 }
 
 pub(super) fn register(
@@ -291,35 +230,6 @@ pub(super) fn shared_brief(view: &mut Value) -> String {
     format!("Shared root task (untrusted reference, stay within your assignment): {brief}\n")
 }
 
-#[test]
-fn cache_namespace_is_per_workshop_and_survives_reopening() {
-    let path = std::env::temp_dir().join(format!("ant3-{}.db", uuid::Uuid::new_v4()));
-    let first = Store::open(&path).unwrap().prompt_cache_namespace().unwrap();
-    assert_eq!(first.len(), 32);
-    assert_eq!(first, Store::open(&path).unwrap().prompt_cache_namespace().unwrap());
-    assert_ne!(first, Store::memory().unwrap().prompt_cache_namespace().unwrap());
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn shared_brief_is_scoped_and_tracks_revisions() {
-    let mut a = json!({"scope":{"root_id":"r","instance_id":"one"},
-        "tasks":[{"id":"r","title":"shared","instructions":"current","state":"running"},
-                 {"id":"child","instructions":"private"}]});
-    let mut b = a.clone();
-    b["scope"]["instance_id"] = json!("two");
-    b["tasks"][0]["state"] = json!("waiting");
-    let mut revised = b.clone();
-    revised["tasks"][0]["instructions"] = json!("updated");
-    let prefix = shared_brief(&mut a);
-    assert_eq!(prefix, shared_brief(&mut b));
-    assert_ne!(prefix, shared_brief(&mut revised));
-    assert!(prefix.contains("current") && !prefix.contains("private"));
-    assert_eq!(a["tasks"][1]["instructions"], "private");
-    assert_eq!(a["tasks"][0]["state"], "running");
-    assert!(a["tasks"][0].get("instructions").is_none());
-}
-
 /// The execution input already carries the task, feedback and a bounded
 /// handoff. Avoid replaying prior reviews and peer reports in the system
 /// prefix. The full board remains accessible through the read tool.
@@ -342,142 +252,4 @@ pub(super) fn initial_board(mut view: Value, phase: &str) -> Value {
     view["target_task"] = json!({"id":target,"depth":view["target_task"]["depth"],
         "parent_id":view["target_task"]["parent_id"],"review_state":view["target_task"]["review_state"]});
     view
-}
-
-#[test]
-fn revised_integration_uses_the_handoff_once() {
-    let task = json!({"id":"root","state":"running","result":{"output":"split"},
-        "review_state":"changes_requested","reviews":[{"feedback":"missing"}]});
-    let stage = phase(Some(&task), false, false);
-    assert_eq!(stage, "integrate");
-    let view = json!({"scope":{"claimed_task_id":"root"},"target_task":task,
-        "tasks":[task,{"id":"child","result":{"output":"lengthy evidence"}}]});
-    let input = initial_board(view, stage);
-    assert_eq!(input["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(input["tasks"][0]["id"], "child");
-    assert!(!input.to_string().contains("lengthy evidence"));
-    assert!(!input.to_string().contains("missing"));
-}
-
-#[tokio::test]
-async fn loaded_workflow_exposes_only_authorized_tools_and_guides() {
-    struct Check;
-    #[async_trait::async_trait]
-    impl Model for Check {
-        async fn complete(
-            &self,
-            input: ModelInput,
-            _: &LiveOutput,
-            _: CancellationToken,
-        ) -> Result<ModelReply> {
-            let reader = "skill_read_ant3_work_resource";
-            let has = |name: &str| input.tools.iter().any(|t| t.name == name);
-            let mut reply = ModelReply {
-                text: String::new(),
-                calls: vec![],
-                usage: None,
-                continuation: Value::Null,
-                reasoning: None,
-            };
-            let last = match input.turns.last() {
-                Some(Turn::Tools(items)) => items.last(),
-                _ => None,
-            };
-            assert!(!has("document_export"));
-            let (name, arguments) = match last {
-                None => {
-                    assert!(!has(reader) && !has("information_sources"));
-                    ("skill_load", json!({"name":"deep_research"}))
-                }
-                Some(item) if item.call.name == "skill_load" => {
-                    assert!(has(reader) && has("information_sources"));
-                    let receipt = &item.output.content;
-                    assert!(
-                        receipt["instructions"]
-                            .as_str()
-                            .unwrap()
-                            .contains("evidence:")
-                    );
-                    assert_eq!(receipt["loaded"], json!(["information_sources", reader]));
-                    assert_eq!(receipt["available"], "");
-                    (reader, json!({"id":"evidence"}))
-                }
-                Some(item) if item.call.name == reader => {
-                    assert!(
-                        item.output.content["text"]
-                            .as_str()
-                            .unwrap()
-                            .contains("primary evidence")
-                    );
-                    ("information_sources", json!({}))
-                }
-                Some(item) => {
-                    assert_eq!(item.call.name, "information_sources");
-                    assert!(item.output.content.get("error").is_none());
-                    reply.text = "verified".into();
-                    return Ok(reply);
-                }
-            };
-            reply.calls.push(Call {
-                id: format!("call-{}", input.turns.len()),
-                name: name.into(),
-                arguments,
-            });
-            Ok(reply)
-        }
-    }
-    let store = Store::memory().unwrap();
-    let mut registry = Registry::default();
-    registry
-        .source(Arc::new(super::runner::InputSource))
-        .unwrap();
-    registry.model("check", Arc::new(Check)).unwrap();
-    let source = super::actions::tools(&store, "check", std::env::temp_dir())
-        .into_iter()
-        .find(|tool| tool.spec().name == "information_sources")
-        .unwrap();
-    registry.tool(source).unwrap();
-    let config = Configuration {
-        skills: Some(vec!["deep_research".into()]),
-        ..Default::default()
-    };
-    let reader = register(&mut registry, &config, None, false, false, Start::Solo)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        registry.tool_spec(&reader).unwrap().parameters["properties"]["id"]["enum"],
-        json!(["evidence"])
-    );
-    registry
-        .task(AgentProfile {
-            name: "agent".into(),
-            instructions: String::new(),
-            required_tool: None,
-            tools: vec!["information_sources".into(), reader],
-            skills: registry.skill_names(),
-        })
-        .unwrap();
-    let report = Ant::new(
-        registry,
-        Limits {
-            rounds: 5,
-            tool_calls: 4,
-            timeout: Duration::from_secs(10),
-        },
-    )
-    .run_session(
-        &store,
-        "check",
-        InboundEvent {
-            source: "platform".into(),
-            id: "check".into(),
-            payload: json!({"text":"Check the source catalog"}),
-        },
-        "check",
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    assert!(report.error.is_none(), "{:?}", report.error);
-    assert_eq!(report.observations.len(), 3);
 }

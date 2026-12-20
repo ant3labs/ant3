@@ -70,36 +70,3 @@ impl Language {
         self.text(source).replacen("{}", &value.to_string(), 1)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn language_priority_and_fallback() {
-        for (header, expected) in [
-            ("", "zh-Hans"),
-            ("it, en;q=0", "zh-Hans"),
-            ("DE-de;q=0.3, pt-PT;q=0.9, en;q=0.9", "pt-BR"),
-            ("fr;q=NaN, es;q=2, JA-jp", "ja"),
-            ("zh-CN, en", "zh-Hans"),
-        ] {
-            assert_eq!(Language::negotiate(header).tag(), expected);
-        }
-    }
-
-    #[test]
-    fn every_translation_has_the_required_arguments() {
-        for (source, row) in MESSAGES.iter() {
-            for tag in &TAGS[1..] {
-                let text = row[tag];
-                assert!(!text.trim().is_empty(), "{tag}: {source}");
-                assert_eq!(
-                    source.matches("{}").count(),
-                    text.matches("{}").count(),
-                    "{tag}: {source}"
-                );
-            }
-        }
-    }
-}

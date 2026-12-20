@@ -10,9 +10,11 @@ Before committing changes to `docs/implementation-status.json` or adding, removi
 
 Before pushing Rust changes, run the workspace build check and the same strict Clippy check used by CI, `cargo clippy --locked --workspace --all-targets -- -D warnings`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full CI commands.
 
-# Test Effectiveness
+# No Test Code
 
-Update [the test effectiveness log](docs/test-effectiveness.zh-CN.md) when a test or CI check catches a real issue, misses a confirmed regression, or fails for an unrelated reason. Record the test or command, the expected behavior, the observed result, and a link to the evidence. Track the follow-up and update the same entry when the test or check is improved and rerun. For regression fixes, record whether the test failed before the fix and passed afterward when both results are available.
+This repository forbids test code in every form. Never create or keep `#[cfg(test)]` modules or statements, `#[cfg(feature = "test-support")]` code, `#[test]` or `#[tokio::test]` functions, integration `tests/` directories, `tests.rs` files, test fixtures or mocks, test-only Cargo features or `[dev-dependencies]`, `cargo test` steps in CI, or test scripts under `scripts/` and `.github/scripts/`. Do not add, restore, or migrate test code even when a fix looks easier to prove with a test, and do not replace removed tests with a custom harness that replays tasks.
+
+Validate changes by building and running the real product: `cargo check --locked --workspace --all-targets`, strict Clippy, the offline `quickstart` example, and a daemon on a separate `--data-dir` and `--port` handling the affected requests. Report the observed responses, artifacts, and health endpoints as the evidence instead of a test result.
 
 # Data Storage and Directories
 

@@ -26,7 +26,7 @@ fn roster(group: &Group) -> String {
 }
 
 fn eligible(c: &Value, requirements: &Value) -> bool {
-    if !cfg!(test) && c["model"] != true {
+    if c["model"] != true {
         return false;
     }
     if let Some(os) = requirements["os"].as_str()

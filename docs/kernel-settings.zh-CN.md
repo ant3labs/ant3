@@ -90,7 +90,7 @@ open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel se
 | 选型 | ANT3_ROUTER_PROTOCOL、ANT3_ROUTER_MODEL、ANT3_ROUTER_BASE_URL、ANT3_ROUTER_API_KEY、ANT3_ROUTER_MIN_CONFIDENCE。未指定独立服务时使用默认模型。bailian-decision 可回退到 DASHSCOPE_API_KEY，最低置信度默认 0。 |
 | 检索与命令 | ANT3_SEARCH_URL、ANT3_SEARCH_API_URL、ANT3_SEARCH_API_KEY、ANT3_WEB_PROXY、ANT3_SHELL_CWD。未设置 `ANT3_SEARCH_API_URL` 时，已保存的 DeepSeek 官方模型服务密钥供显式 `engine="deepseek"`（旧 `engine="api"` 仍兼容）调用 `/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先。ANT3_WORKSPACE 是命令运行时提供的工作目录。外部执行器环境按继承名单传递。 |
 | 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。主执行使用提供方上下文管理、compact_tool_history_v1 和 lean_web_history。compact_web_history_v1/v2/v3、stable_web_history 保留历史会话解释能力。 |
-| 编译特性 | ant3-computer-use/native、ant3-plugins/mcp 提供平台能力。ant3-platform/test-support、ant3-worker/test-support 用于测试。debug_assertions 区分开发者页面和遥测配置。 |
+| 编译特性 | ant3-computer-use/native、ant3-plugins/mcp 提供平台能力。debug_assertions 区分开发者页面和遥测配置。 |
 | 固定边界 | 实例、工作线程、分解深度、单次工作坊容量和重试上限见[内核常量](../crates/ant3-domain/src/limits.rs)。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
 
 ## 升级与检查

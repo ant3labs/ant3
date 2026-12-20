@@ -464,9 +464,7 @@ pub(super) async fn publish(
 ) -> PResult<Json<Value>> {
     let (_, models) = app.store.configured_models(&app.models);
     Ok(Json(app.store.publish_checked(preset, |protocol| {
-        if *protocol != Protocol::Demo || !ant3_worker::test_model_enabled() {
-            models.get(protocol)?;
-        }
+        models.get(protocol)?;
         Ok(())
     })?))
 }

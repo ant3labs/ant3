@@ -8,85 +8,12 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 impl Store {
-    /// Low-level fixture for storage, provider and recovery tests.
-    #[cfg(feature = "test-support")]
-    pub fn enqueue(&self, agent: &str, input: &RunInput, key: &str) -> PResult<Value> {
-        if input.text.trim().is_empty()
-            || input.text.len() > crate::limits::RUN_INPUT_BYTES
-            || key.is_empty()
-            || key.len() > crate::limits::COMMAND_KEY_BYTES
-        {
-            return Err(fault(400, "invalid_run_or_idempotency_key"));
-        }
-        self.transaction(|tx| {
-            let fingerprint = serde_json::to_string(input)?;
-            let command = format!("run:{agent}:{key}");
-            if let Some((old, response)) = tx
-                .query_row(
-                    "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
-                    [&command],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                )
-                .optional()?
-            {
-                if old != fingerprint {
-                    return Err(fault(409, "idempotency_conflict"));
-                }
-                return Ok(serde_json::from_str(&response)?);
-            }
-            let state: String = tx
-                .query_row("SELECT state FROM instances WHERE id=?", [agent], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .ok_or_else(|| fault(404, "instance_not_found"))?;
-            let expired: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM instances WHERE id=? AND expires_at<=?)",
-                params![agent, now()],
-                |r| r.get(0),
-            )?;
-            if state != "ready" || expired {
-                return Err(fault(409, "instance_not_ready"));
-            }
-            let run = new_id();
-            tx.execute(
-                "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
-                params![run, agent, input.text, now()],
-            )?;
-            tx.execute("UPDATE instances SET state='busy' WHERE id=?", [agent])?;
-            event(tx, "run.queued", &run, json!({"instance_id":agent}))?;
-            let response = json!({"id":run,"instance_id":agent,"state":"queued"});
-            tx.execute(
-                "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
-                params![command, fingerprint, response.to_string()],
-            )?;
-            Ok(response)
-        })
-    }
-    #[cfg(feature = "test-support")]
-    pub fn claim(&self) -> PResult<Option<Value>> {
-        self.board_transaction(|tx| Ok(claim_run(tx, now(), false)?.map(|(_, payload)| payload)))
-    }
     pub fn run_delivery_id(run: &str, resume_count: u32) -> String {
         if resume_count == 0 {
             run.to_owned()
         } else {
             format!("{run}:resume:{resume_count}")
         }
-    }
-    #[cfg(feature = "test-support")]
-    pub fn finish(&self, run: &str, agent: &str, state: &str, report: Value) -> PResult<()> {
-        self.transaction(|tx| {
-            if tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_leases WHERE run_id=? AND expires_at IS NOT NULL)",
-                [run],
-                |row| row.get::<_, bool>(0),
-            )? {
-                return Err(fault(409, "run_lease_required"));
-            }
-            finish_run(tx, run, agent, state, report)?;
-            crate::lifecycle::reconcile(tx)
-        })
     }
     pub fn cancel(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx| {
@@ -226,10 +153,6 @@ impl Store {
 }
 pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 
-#[cfg(feature="test-support")]
-pub(super) fn claim_run(tx: &Transaction<'_>, at: i64, remote: bool) -> PResult<Option<(String, Value)>> {
-    claim_for_worker(tx,at,remote,None,false)
-}
 // Resume from the same atomic receipts as the board writes. Never copy
 // model reasoning, executable state, other participants' commands or tokens.
 fn board_checkpoint(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {

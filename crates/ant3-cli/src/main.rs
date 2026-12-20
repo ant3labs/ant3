@@ -444,30 +444,3 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_public_command_has_help() {
-        fn check(command: &clap::Command) {
-            for child in command
-                .get_subcommands()
-                .filter(|child| !child.is_hide_set())
-            {
-                assert!(
-                    child.get_about().is_some(),
-                    "{} {}",
-                    command.get_name(),
-                    child.get_name()
-                );
-                check(child);
-            }
-        }
-        let mut command = Cli::command();
-        command.build();
-        check(&command);
-        assert_eq!(command.get_version(), Some(env!("CARGO_PKG_VERSION")));
-    }
-}

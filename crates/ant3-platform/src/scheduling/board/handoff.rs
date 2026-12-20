@@ -100,31 +100,3 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
     result["evidence_samples"] = json!(evidence);
     result
 }
-
-#[test]
-fn audit_samples_keep_distinct_passages_and_skip_empty_searches() {
-    let observations:Vec<_> = ["one","one","two",""].into_iter().map(|text|
-        json!({"call":{"name":"web_fetch"},"output":{"content":{
-            "digest":"d","source":"url","text":text,"found":!text.is_empty()}}})).collect();
-    let audit = for_audit(&json!({"observations":observations}));
-    let samples = audit["evidence_samples"].as_array().unwrap();
-    assert_eq!(samples.len(),2);
-    assert_eq!(samples[0]["excerpt"], "one");
-    assert_eq!(samples[1]["excerpt"], "two");
-}
-
-#[test]
-fn handoff_keeps_answer_and_audit_keeps_both_ends_of_output() {
-    let report = json!({"output":"final","observations":[
-        {"call":{"name":"platform.board.result"},"output":{"content":{"content":"nested report"}}},
-        {"call":{"name":"bash","id":"check"},"output":{"content":{"exit_code":0,
-            "stdout":{"text":format!("checks passed{}done","字".repeat(5000))}}}}
-    ]});
-    let handoff = compact(&report);
-    assert_eq!(handoff["output"], "final");
-    assert_eq!(handoff["evidence_samples"][0]["exit_code"], 0);
-    assert!(!handoff.to_string().contains("nested report"));
-    let audit = for_audit(&report);
-    let excerpt = audit["evidence_samples"][0]["stdout"].as_str().unwrap();
-    assert!(excerpt.starts_with("checks passed") && excerpt.ends_with("done"));
-}

@@ -92,6 +92,6 @@ HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/a
 | 媒体与图片生成 | `media_inspect` 查媒体参数、音量和转录，`media_export` 负责抽帧、剪辑、转码。`image_create` 可绘制 PNG 素材、裁剪和局部覆盖。提示词模式要求执行设备显式设置 `ANT3_LOCAL_IMAGE_PORT`，仅连接回环地址上的 `/sdapi/v1/txt2img`。 |
 | 调度 | 用户直接发送 `定时 5分钟后 汇总进度`、`定时 每2小时 汇总进度` 或 `定时 文件变化 "/已登记目录/记录.csv" 汇总数据`。监视已存在的普通文件，按大小和修改时间识别变化，稳定一秒后触发。同一计划不并发，取消父计划后停止。 |
 
-执行设备可用 `sh scripts/install-tool-runtime.sh` 安装独立 Python 环境，依赖 uv。默认路径为 `~/.local/share/ant3/tool-runtime`，可用 `ANT3_TOOL_RUNTIME` 指定绝对路径。媒体处理需要 FFmpeg 和 ffprobe，设置 `ANT3_INSTALL_SPEECH=1` 可选装 Whisper 权重。用该环境的 Python 执行 `scripts/test-tool-runtime.py` 检验读写、转换和分析。专用工具的参数定义通过 `tool_load` 按需加载。
+执行设备可用 `sh scripts/install-tool-runtime.sh` 安装独立 Python 环境，依赖 uv。默认路径为 `~/.local/share/ant3/tool-runtime`，可用 `ANT3_TOOL_RUNTIME` 指定绝对路径。媒体处理需要 FFmpeg 和 ffprobe，设置 `ANT3_INSTALL_SPEECH=1` 可选装 Whisper 权重。读写、转换和分析能力按实际任务结果验收。专用工具的参数定义通过 `tool_load` 按需加载。
 
 在本机执行 `python3 scripts/tool-usage.py /path/to/ant3.db --hours 24` 可按工具统计调用、错误类别、同轮同参数和耗时分位数。脚本只读，报告不含参数、结果正文和任务标识。SQLite 视图 `tool_executions` 将开始与回执配对。旧记录的 `estimated=1` 表示耗时用事件时间估算，可能包括等待。新回执使用 `metrics.elapsed_ms`。未完成、取消、后台运行和返回错误应分开分析。同参轮询可能是正常等待，工具返回也不等于任务验收通过。

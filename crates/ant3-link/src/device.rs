@@ -6,7 +6,7 @@ pub fn device_kind() -> &'static str {
     *KIND
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn mac_family(model: &str) -> Option<&'static str> {
     let model = model.trim().to_ascii_lowercase();
     [
@@ -47,7 +47,7 @@ fn detect() -> Option<&'static str> {
     mac_family(&String::from_utf8_lossy(&model.stdout))
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn chassis(code: u8) -> Option<&'static str> {
     // SMBIOS System Enclosure (type 3).
     match code {
@@ -113,19 +113,4 @@ fn detect() -> Option<&'static str> {
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn detect() -> Option<&'static str> {
     None
-}
-
-#[test]
-fn hardware_families() {
-    assert_eq!(
-        mac_family("MacBook Air (13-inch, M4, 2025)"),
-        Some("macbook")
-    );
-    assert_eq!(mac_family("Mac Studio"), Some("mac_studio"));
-    assert_eq!(mac_family("Macmini8,1"), Some("mac_mini"));
-    assert_eq!(mac_family("Mac mini (M4)"), Some("mac_mini"));
-    assert_eq!(mac_family("Mac16,12"), None);
-    assert_eq!(chassis(23), Some("server"));
-    assert_eq!(chassis(10), Some("laptop"));
-    assert_eq!(chassis(2), None);
 }

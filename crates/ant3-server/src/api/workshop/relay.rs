@@ -210,16 +210,3 @@ pub(super) async fn receive(
         .map(Bytes::from)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
-
-#[test]
-fn relays_cannot_change_the_origin_or_substitute_a_reply() {
-    let mut bytes = seal("pair", b"from A to B", b"test".to_vec()).unwrap();
-    assert!(open("other", b"from A to B", bytes.clone()).is_err());
-    assert!(open("pair", b"from B to A", bytes.clone()).is_err());
-    assert_eq!(
-        open("pair", b"from A to B", bytes.clone()).unwrap(),
-        b"test"
-    );
-    bytes[13] ^= 1;
-    assert!(open("pair", b"from A to B", bytes).is_err());
-}

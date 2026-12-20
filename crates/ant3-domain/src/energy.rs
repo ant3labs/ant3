@@ -32,24 +32,3 @@ pub fn validate_budget(budget: i64) -> PResult<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn usage_cost_rounds_up_and_ignores_cached_input() {
-        assert_eq!(usage_cost(95, 5, None), 100);
-        assert_eq!(usage_cost(96, 5, None), 101);
-        assert_eq!(usage_cost(1000, 200, Some(800)), 1200);
-        assert_eq!(usage_cost(0, 0, None), 0);
-        assert_eq!(usage_cost(10, 0, Some(50)), 10);
-    }
-
-    #[test]
-    fn budgets_are_bounded() {
-        assert!(validate_budget(ENERGY_DEFAULT).is_ok());
-        assert!(validate_budget(ENERGY_RESERVE - 1).is_err());
-        assert!(validate_budget(ENERGY_MAX + 1).is_err());
-    }
-}

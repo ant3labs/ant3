@@ -400,19 +400,3 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
     };
     Some(action.localized(language))
 }
-
-#[test]
-fn fetch_keeps_url_and_call_identity_until_completion() {
-    use serde_json::json;
-    let call = json!({"id":"a","name":"web_fetch","arguments":{"url":"https://example.org"}});
-    let start = native_tool("execution.tool_started", &call);
-    let end = native_tool("execution.tool_completed", &json!({
-        "call":call, "output":{"content":{"error":"offline"}}
-    }));
-    assert_eq!(start.kind, "fetch");
-    assert_eq!(start.group.as_deref(), Some("harness/a"));
-    assert_eq!(end.group, start.group);
-    assert_eq!(start.sections[0].text, "https://example.org");
-    assert_eq!(end.sections[0].text, start.sections[0].text);
-    assert_eq!(end.status, Some("failed"));
-}

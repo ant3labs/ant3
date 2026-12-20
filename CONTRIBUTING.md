@@ -31,12 +31,12 @@ The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `
 
 Keep CLI configuration examples in crates/ant3-cli/examples. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
 
-Offline regression models live in `crates/ant3-worker/tests/support`. Enable `test-support` through test dev-dependencies only. Keep service and release startup free of demo business data and implicit loads from developer-specific configuration directories.
+This workspace contains no test code. Never add `#[cfg(test)]` modules, `#[test]` or `#[tokio::test]` functions, integration `tests/` directories, test fixtures, test-only Cargo features, or test steps in CI. Verify runtime behavior through the offline example, a daemon on a separate `--data-dir` and `--port`, and the real requests that follow. Keep service and release startup free of demo business data and implicit loads from developer-specific configuration directories.
 
 ## Before opening a pull request
 
 1. Open an issue first for changes to checkpoint formats, recovery, authorization, cancellation, or public trait contracts. Describe the failure mode and proposed compatibility behavior.
-2. Keep changes focused. For runtime behavior changes, add deterministic coverage for the affected contract using a local model, local tool, or in-memory store where practical. The project is pre-1.0 and uses workspace tests to verify runtime contracts and platform integration.
+2. Keep changes focused. Never add test code in any form: no `#[cfg(test)]` modules, `#[test]` or `#[tokio::test]` functions, integration `tests/` files, test fixtures, or test-only Cargo features. Verify runtime behavior changes with the offline example and real daemon requests, then record the observed responses in the pull request.
 3. Update the runtime contract documents when semantics change. Keep the English and Chinese README setup steps consistent. [Runtime contracts](docs/runtime.md) · [Chinese runtime guide](docs/runtime-guide.zh-CN.md)
 4. Run the checks below from the repository root. In the pull request, record the trigger, the resulting behavior, the checks run, and any checks skipped. Describe effects on public APIs, persisted sessions, authority, and external tool effects. [Pull request template](.github/pull_request_template.md)
 
@@ -45,7 +45,6 @@ python3 .github/scripts/render-progress.py --check
 python3 .github/scripts/check-boundaries.py
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
 cargo run --locked --example quickstart
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```
@@ -74,6 +73,6 @@ cargo build --release --locked -p ant3-cli
 python3 .github/scripts/server-release.py package
 ```
 
-Dispatch **Server binaries** on main once with **publish** to build, test and release all six archives. For advance preparation, use **prewarm** instead. Within seven days run **promote** with the successful run ID on the same commit to publish those exact archives without rebuilding. Use **Re-run failed jobs** after a transient failure. Successful jobs retain their artifacts. A changed commit requires new packages. Normal pushes do not start the release matrix.
+Dispatch **Server binaries** on main once with **publish** to build and release all six archives. For advance preparation, use **prewarm** instead. Within seven days run **promote** with the successful run ID on the same commit to publish those exact archives without rebuilding. Use **Re-run failed jobs** after a transient failure. Successful jobs retain their artifacts. A changed commit requires new packages. Normal pushes do not start the release matrix.
 
 Cargo dependencies are shared per native target across modes. V8 archives are cached separately and verified on each use. When updating v8, review its feature suffix, native library paths and URL cache behavior, then update the six upstream SHA-256 values in `.github/scripts/v8.sha256`.

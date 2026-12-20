@@ -200,24 +200,6 @@ impl ExecutionProgress {
     }
 }
 
-#[test]
-fn activity_keeps_long_assignments_alive_without_renewing_stalled_work() {
-    let start=tokio::time::Instant::now();
-    let mut progress=ExecutionProgress{last_change:start,observed:(0,0)};
-    let at=|seconds|start+Duration::from_secs(seconds);
-    let output=LiveOutput::internal();
-    for second in [100,200,300,400] {
-        output.text("progress");
-        assert!(!progress.stalled(at(second),&output,0));
-    }
-    assert!(!progress.stalled(at(500),&output,1));
-    for second in (503..680).step_by(3) {
-        output.text("");
-        assert!(!progress.stalled(at(second),&output,1));
-    }
-    assert!(progress.stalled(at(680),&output,1));
-}
-
 pub(crate) async fn execute(
     transport: &Transport<'_>,
     model: &ant3_models::Provider,

@@ -6,9 +6,6 @@ rust-version = "1.99"
 license = "MIT"
 description = "Local Ant³ control plane and inspection console"
 
-[features]
-test-support = []
-
 [dependencies]
 ant3-storage = { path = "../ant3-storage" }
 ant3-domain = { path = "../ant3-domain" }

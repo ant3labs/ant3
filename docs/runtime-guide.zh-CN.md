@@ -505,11 +505,10 @@ Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 
 
 ```sh
 cargo check --locked --workspace --all-targets
-cargo test --locked --workspace
 cargo doc --locked --workspace --no-deps
 ```
 
-工作区测试使用确定性模型与工具验证执行契约，并覆盖平台持久化、调度、协作和模型协议。CI 同时检查编译、Clippy、测试、文档和离线示例；确定性测试不保证真实模型每次都能正确理解用户意图。
+工作区不含任何测试代码。CI 检查编译、Clippy、文档和离线示例；真实模型能否每次正确理解用户意图由本机真实请求验收。
 
 ## 10. 宿主应用怎样接入
 

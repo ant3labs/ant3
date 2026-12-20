@@ -225,12 +225,8 @@ version = "0.1.1"
 dependencies = [
  "ant3-domain",
  "ant3-link",
- "ant3-models",
- "ant3-platform",
  "ant3-server",
  "ant3-storage",
- "ant3-worker",
- "axum",
  "chrono",
  "clap",
  "flate2",
@@ -242,9 +238,7 @@ dependencies = [
  "sha2 0.11.1",
  "tar",
  "tokio",
- "tower",
  "unicode-width",
- "uuid",
  "zip",
 ]
 
@@ -356,7 +350,6 @@ dependencies = [
  "ant3-telemetry",
  "ant3-worker",
  "anyhow",
- "async-trait",
  "axum",
  "base64 0.23.1",
  "fs2",
@@ -368,7 +361,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tokio",
- "tower",
  "uuid",
 ]
 

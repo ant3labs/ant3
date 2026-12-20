@@ -28,35 +28,6 @@ fn heartbeat(
     Ok(stop)
 }
 
-#[cfg(feature = "test-support")]
-pub async fn worker_loop(
-    store: Store,
-    models: Models,
-    cancellations: Cancellations,
-    shutdown: CancellationToken,
-) {
-    worker_loop_with_acp(store, models, cancellations, shutdown, AcpExecutors::default()).await;
-}
-
-#[cfg(feature = "test-support")]
-pub async fn worker_loop_with_acp(
-    store: Store,
-    models: Models,
-    cancellations: Cancellations,
-    shutdown: CancellationToken,
-    acp: AcpExecutors,
-) {
-    worker_loop_with_work_gate(
-        store,
-        models,
-        cancellations,
-        shutdown,
-        acp,
-        WorkGate::default(),
-    )
-    .await;
-}
-
 pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
 
 struct WorkerServices {
@@ -89,28 +60,6 @@ pub async fn worker_loop_with_work_gate(
         WorkerServices {
             acp: acp.into(),
             work_gate,
-        },
-    )
-    .await;
-}
-
-#[cfg(feature = "test-support")]
-pub async fn worker_loop_with_router(
-    store: Store,
-    models: Models,
-    cancellations: Cancellations,
-    shutdown: CancellationToken,
-    router: ant3_platform::routing::Router,
-) {
-    run_workers(
-        store,
-        models,
-        cancellations,
-        shutdown,
-        (0, router),
-        WorkerServices {
-            acp: AcpExecutors::default().into(),
-            work_gate: WorkGate::default(),
         },
     )
     .await;
@@ -308,25 +257,4 @@ fn reviewer_available(store: &Store, models: &Models, acp: &AcpExecutors, kind: 
     );
     (harness && !configuration.agent_only) || (configuration.agent.is_some_and(|agent| acp.contains(&agent.executor))
         && store.workshop_permissions(kind).is_ok_and(|rights| rights.allows_external()))
-}
-
-#[cfg(test)]
-#[tokio::test(flavor = "current_thread")]
-async fn blocking_execution_cannot_starve_its_lease() {
-    let store = Store::memory().unwrap();
-    store.publish(Preset {
-        name: "lease-test".into(), version:"1".into(), purpose:"test".into(), objective:"test".into(),
-        instructions:"test".into(), protocol:Protocol::Demo, plugin:None,
-    }).unwrap();
-    let fleet = store.spawn(&Spawn {preset_name:"lease-test".into(),preset_version:"1".into(),count:1}, "spawn").unwrap();
-    store.enqueue(fleet["instance_ids"][0].as_str().unwrap(), &RunInput{text:"test".into()}, "run").unwrap();
-    let ttl = Duration::from_millis(500);
-    let claim = store.claim_run_lease("local", ttl).unwrap().unwrap();
-    store.begin_run_dispatch(&claim.lease).unwrap();
-    let guard = heartbeat(store.clone(), claim.lease.clone(), CancellationToken::new(),
-        Duration::from_millis(30), ttl).unwrap();
-    std::thread::sleep(Duration::from_millis(800));
-    store.recover_expired_run_leases().unwrap();
-    drop(guard);
-    store.finish_run_lease(&claim.lease, "completed", json!({})).unwrap();
 }

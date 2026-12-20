@@ -32,7 +32,7 @@ Ant³ 是本地优先的对等 Agent 平台。Agent 在共享任务板上认领�
 | **预算即能量** | 派发预留能量，结算按真实 usage，验收回充；饥饿根停止供给并淘汰待认领工作。 |
 | **独立验证** | 全新验证实例按验收标准审计冻结结果；通过自动归档（验证器署名），退回附意见返工，证据不足交回人类。 |
 
-评估框架在相同任务和能量预算下对照单 Agent 与群体。[痕迹场](docs/traces.zh-CN.md) · [能量](docs/energy.zh-CN.md) · [个体自选](docs/selfselect.zh-CN.md) · [评估](docs/evaluation.zh-CN.md)
+任务板按真实运行计量次数、能量和结果复用，单 Agent 与群体共用同一账本。[痕迹场](docs/traces.zh-CN.md) · [能量](docs/energy.zh-CN.md) · [个体自选](docs/selfselect.zh-CN.md)
 
 ## 快速开始
 

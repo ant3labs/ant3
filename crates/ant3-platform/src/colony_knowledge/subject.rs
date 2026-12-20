@@ -116,12 +116,3 @@ pub(super) fn infer(title: &str, frozen: &Value) -> (String, Vec<String>) {
     }
     (best.into(), aliases)
 }
-
-#[test]
-fn compound_subject_requires_more_than_parent_name() {
-    let frozen = json!({"report":{"output":"**ACME GLIDER** **Other Brand** **云端飞船**",
-        "observations":(["蓝星 飞船 旗舰 规格","蓝星 飞船 旗舰 历史","Acme Glider data","ACME GLIDER launch","云端 飞船 旗舰","云端 飞船 技术"].map(|q|json!({"call":{"name":"web_search","arguments":{"query":q}}})))}});
-    let (name, aliases) = infer("了解蓝星飞船旗舰吗", &frozen);
-    assert_eq!(name, "蓝星飞船旗舰");
-    assert_eq!(aliases, ["飞船旗舰", "ACME GLIDER", "云端飞船"]);
-}

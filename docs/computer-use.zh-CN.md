@@ -47,4 +47,4 @@
 
 [CUA 适配](../crates/ant3-computer-use/)和 [Obscura](../third_party/obscura/LICENSE) 来自 RRadar 修订 `79f4a69`。CUA SDK 固定为 `2b7bd1b`。只引入 Obscura 的 browser、dom、js、net、render 和两个渲染依赖补丁，render 通过相对路径引用补丁以便外部工作区使用。未引入原项目的业务流程、账号或持久化数据。
 
-运行 `cargo test --locked -p ant3-worker --features test-support --lib interaction::` 验证离线交互。加上 `-- --include-ignored` 同时检查公开 HTTPS 页面。原生输入、跨应用授权和真实视觉模型判断需另行验收。
+离线交互在本机真实页面上验收：读取、点击后回读状态。原生输入、跨应用授权和真实视觉模型判断需另行验收。

@@ -21,14 +21,13 @@ domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 s
 
 CLI 的本机 HTTP 客户端供命令与对外 MCP 共用。CLI 通过 `ant3-server` 启动 daemon。
 
-`python3 .github/scripts/check-boundaries.py` 检查常规依赖图、上述底层包的传递依赖约束和二进制归属，CI 同步执行。集成测试在 server crate，CLI 子进程测试在 cli crate，插件独立调用与 MCP 会话测试在 plugins crate。
+`python3 .github/scripts/check-boundaries.py` 检查常规依赖图、上述底层包的传递依赖约束和二进制归属，CI 同步执行。工作区不含任何测试代码，运行时行为由本机 daemon 的真实请求验收。
 
 ## 命令与导入迁移
 
 ```sh
 cargo run --locked -p ant3-cli -- up
 cargo run --locked --example quickstart
-cargo test --locked --workspace
 ```
 
 CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入口实现为准。[HTTP 路由](../crates/ant3-server/src/api/routes.rs) · [MCP stdio](../crates/ant3-cli/src/mcp.rs)
@@ -50,6 +49,6 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 
-Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `acp/`。离线回归模型在 `tests/support`，由测试依赖启用 `test-support`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。
+Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `acp/`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。
 
-对外 HTTP `GET /api/v1/diagnostics/capabilities` 提供开发能力索引，供 `ant3 debug capabilities` 按需查询。Run 的生产执行入口使用租约领取、续租和结算，测试可通过 `test-support` 注入执行器与路由。
+对外 HTTP `GET /api/v1/diagnostics/capabilities` 提供开发能力索引，供 `ant3 debug capabilities` 按需查询。Run 的生产执行入口使用租约领取、续租和结算。

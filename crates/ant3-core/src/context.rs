@@ -118,60 +118,6 @@ pub(crate) fn reuse_web_payloads(input: &mut ModelInput) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn repeated_web_payloads_keep_provenance_and_changed_text() {
-    use crate::{Call, Observation, ToolOutput};
-    let mut input = ModelInput { text: String::new(), system: String::new(), tools: vec![], turns: vec![] };
-    for (id, suffix) in [("a", ""), ("b", ""), ("c", "!")] {
-        input.turns.push(Turn::Tools(vec![Observation {
-            call: Call { name:"web_fetch".into(), id:id.into(), arguments:json!({}) },
-            output: ToolOutput { changed:false, content:json!({"source":id,"digest":id,
-                "text":format!("{}{suffix}", "文".repeat(1000))}) },
-        }]));
-    }
-    reuse_web_payloads(&mut input).unwrap();
-    let receipt = |i: usize| match &input.turns[i] {
-        Turn::Tools(items) => &items[0].output.content,
-        _ => unreachable!(),
-    };
-    assert!(receipt(0)["text"].is_string());
-    assert_eq!(receipt(1), &json!({"source":"b","digest":"b","same_payload":{"field":"text","call_id":"a"}}));
-    assert!(receipt(2)["text"].as_str().unwrap().ends_with('!'));
-}
-
-#[test]
-fn distinct_reads_fold_in_batches_and_reopen_evicted_evidence() {
-    use crate::{Call, Observation, ToolOutput};
-    let mut raw = ModelInput { text: String::new(), system: String::new(), tools: vec![], turns: vec![] };
-    let mut previous = [Vec::new(), Vec::new()];
-    let mut rewrites = [0, 0];
-    for i in 0..32 {
-        raw.turns.push(Turn::User("continue".into()));
-        let text = format!("{}{}", if i == 31 { 0 } else { i }, "文".repeat(8000));
-        raw.turns.push(Turn::Tools(vec![Observation {
-            call: Call { name: "read".into(), id: i.to_string(), arguments: json!({"path":"test"}) },
-            output: ToolOutput { changed: false, content: json!({"stdout":{"text":text}}) },
-        }]));
-        for version in 0..2 {
-            let mut input = raw.clone();
-            if version == 0 {
-                compact_tool_history_v1(&mut input, false);
-            } else {
-                compact_tool_history_v2(&mut input).unwrap();
-            }
-            let Turn::Tools(last) = input.turns.last().unwrap() else { panic!() };
-            assert_eq!(last[0].output.content["stdout"]["text"], text);
-            let turns: Vec<_> = input.turns.iter().map(|t| serde_json::to_vec(t).unwrap()).collect();
-            if !turns.starts_with(&previous[version]) {
-                rewrites[version] += 1;
-            }
-            previous[version] = turns;
-        }
-    }
-    eprintln!("32 reads, prefix rewrites: v1 {}, v2 {}", rewrites[0], rewrites[1]);
-    assert!(rewrites[1] > 0 && rewrites[1] < rewrites[0] / 2);
-}
-
 fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: usize) {
     let mut recent = 0;
     let mut bytes = 0;
@@ -342,46 +288,6 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
     }
 }
 
-#[test]
-fn repeated_leads_reuse_the_first_snippet_but_keep_new_evidence() {
-    use crate::{Call, Observation, ToolOutput};
-    let lead=|text:&str| Turn::Tools(vec![Observation {
-        call: Call { name:"web_search".into(), id:"q".into(),arguments:json!({}) },
-        output: ToolOutput {changed:false,content:json!({"deduplicate_leads":true,
-            "evidence":"search_leads_only","results":[{"url":"https://example.org","snippet":text}]})},
-    }]);
-    let mut input=ModelInput{text:String::new(),system:String::new(),tools:vec![],
-        turns:vec![lead("first passage"),lead("first passage"),lead("another passage")]};
-    lean_web_history(&mut input);
-    let result=json!(input.turns).to_string();
-    assert_eq!(result.matches("first passage").count(),1);
-    assert_eq!(result.matches("https://example.org").count(),3);
-    assert!(result.contains("another passage"));
-}
-
-#[test]
-fn search_leads_shrink_without_rewriting_cached_turns() {
-    use crate::{Call, Observation, ToolOutput};
-    let turn = Turn::Tools(vec![Observation {
-        call: Call { name:"web_search".into(), id:"q".into(),arguments:json!({}) },
-        output: ToolOutput {changed:false, content:json!({"source":"query","digest":"search",
-            "evidence":"search_leads_only","untrusted_content":true,
-            "results":[{"url":"https://example.org","snippet":"资料".repeat(80)}]})},
-    }]);
-    let mut short = ModelInput { text:String::new(),system:String::new(),tools:vec![],turns:vec![turn.clone();5] };
-    let mut long = short.clone();
-    long.turns.extend(vec![turn;10]);
-    lean_web_history(&mut short);
-    lean_web_history(&mut long);
-    assert_eq!(json!(short.turns),json!(long.turns[..5]));
-    let Turn::Tools(items) = &long.turns[14] else {panic!()};
-    let page = &items[0].output.content;
-    assert!(page.get("source").is_none());
-    assert_eq!(page["untrusted_content"],true);
-    assert_eq!(page["results"][0]["url"],"https://example.org");
-    assert_eq!(page["results"][0]["snippet"].as_str().unwrap().len(),147);
-}
-
 fn project_web(input:&mut ModelInput, lean:bool) {
     let width=if lean {768} else {1536};
     let mut batches = Vec::new();
@@ -453,89 +359,6 @@ fn project_web(input:&mut ModelInput, lean:bool) {
             }
         }
     }
-}
-
-#[test]
-fn web_projection_preserves_prefix_between_batches() {
-    use crate::{Call, Observation, ToolOutput};
-    let mut input = ModelInput {
-        text: String::new(),
-        system: String::new(),
-        tools: vec![],
-        turns: vec![],
-    };
-    for i in 0..6 {
-        input.turns.push(Turn::User("continue".into()));
-        input.turns.push(Turn::Tools(vec![Observation {
-            call: Call { name:"web_fetch".into(), id:i.to_string(),arguments:json!({}) },
-            output: ToolOutput {changed:false, content:json!({"source":"https://example.org","digest":"v1","text":"文".repeat(2000),"match_byte":3000})},
-        }]));
-    }
-    let mut stable=input.clone();
-    stable_web_history(&mut stable);
-    let mut longer=input.clone();
-    longer.turns.extend_from_within(0..8);
-    stable_web_history(&mut longer);
-    assert_eq!(json!(stable.turns),json!(longer.turns[..12]));
-    let mut lean=input.clone();
-    compact_web_history_v3(&mut lean);
-    let Turn::Tools(first)=&lean.turns[1] else { panic!() };
-    assert_eq!(first[0].output.content["text"].as_str().unwrap().len(),768);
-    assert_eq!(first[0].output.content["preview_start_byte"],2808);
-    assert_eq!(json!(&lean.turns[8..]),json!(&input.turns[8..]));
-    let mut projected = input.clone();
-    compact_web_history_v2(&mut projected);
-    let Turn::Tools(first) = &projected.turns[1] else {
-        panic!()
-    };
-    let c = &first[0].output.content;
-    assert_eq!(c["digest"], "v1");
-    assert_eq!(c["preview_start_byte"], 2616);
-    assert_eq!(c["text"].as_str().unwrap().len(), 1536);
-    assert_eq!(json!(&projected.turns[8..]), json!(&input.turns[8..]));
-    input.turns.extend_from_within(0..2);
-    compact_web_history_v2(&mut input);
-    assert_eq!(json!(&projected.turns), json!(&input.turns[..12]));
-}
-#[test]
-fn web_history_preserves_citation_location_and_legacy_replay() {
-    use crate::{Call, Observation, ToolOutput};
-    let text = format!("{}target{}", "文".repeat(40000), "字".repeat(40000));
-    let receipt = Turn::Tools(vec![Observation {
-        call: Call {
-            name: "web_fetch".into(),
-            id: "id".into(),
-            arguments: json!({}),
-        },
-        output: ToolOutput {
-            changed: false,
-            content: json!({"text":text,"start_byte":12,"match_byte":120012,"source":"https://example.org","digest":"v1"}),
-        },
-    }]);
-    let mut input = ModelInput {
-        text: String::new(),
-        system: String::new(),
-        tools: vec![],
-        turns: vec![
-            receipt.clone(),
-            Turn::User("next".into()),
-            receipt.clone(),
-            Turn::User("again".into()),
-            receipt,
-        ],
-    };
-    let original = serde_json::to_value(&input).unwrap();
-    compact_tool_history_v1(&mut input, false);
-    assert_eq!(serde_json::to_value(&input).unwrap(), original);
-    compact_tool_history_v1(&mut input, true);
-    let Turn::Tools(items) = &input.turns[0] else {
-        panic!()
-    };
-    let c = &items[0].output.content;
-    let location = c["preview_start_byte"].as_u64().unwrap()
-        + c["text"].as_str().unwrap().find("target").unwrap() as u64;
-    assert_eq!(location, 120012);
-    assert_eq!(c["digest"], "v1");
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

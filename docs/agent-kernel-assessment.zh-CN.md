@@ -10,18 +10,18 @@
 
 ## 一、8 项横向能力
 
-成熟度按工程证据判断。“较强”表示代表性执行路径和异常处理已有可复跑测试，“中等”表示局部机制可用，跨系统或长期行为待验收，“初步”表示只验证了部分输入或输出，“薄弱”表示缺少通用执行路径或足以回答验收问题的测量。
+成熟度按工程证据判断。“较强”表示代表性执行路径和异常处理已有可复现的本机运行记录，“中等”表示局部机制可用，跨系统或长期行为待验收，“初步”表示只验证了部分输入或输出，“薄弱”表示缺少通用执行路径或足以回答验收问题的测量。
 
 | 编号 | 能力 | 判断 | 当前证据 | 下一步怎样验收 |
 |---|---|---|---|---|
-| 01 | 多步骤任务执行 | 较强 | [执行循环](../crates/ant3-worker/tests/support/core_loop.rs)可处理重复读取，[编程测试](../crates/ant3-worker/src/runner.rs)覆盖失败后修改和复测 | 在陌生任务中注入工具失败，观察真实模型能否改变方法并交付可复核结果 |
+| 01 | 多步骤任务执行 | 较强 | [执行循环](../crates/ant3-core/src/engine.rs)可处理重复读取，[运行器](../crates/ant3-worker/src/runner.rs)保留失败后的修改与复测记录 | 在陌生任务中注入工具失败，观察真实模型能否改变方法并交付可复核结果 |
 | 02 | 浏览器与电脑操作 | 薄弱 | [网页工具](../crates/ant3-worker/src/actions.rs)能获取公开网页文本，未见内置的通用界面操作与回读路径 | 页面重排或弹窗出现后重新定位控件，保存后重开并查验状态 |
 | 03 | 多模态与语音 | 初步 | [图片传递](../crates/ant3-worker/src/workspaces/mod.rs)保留多图顺序并核对文件版本 | 用真实模型区分相似截图，定位视觉差异，再单独测语音、视频和时间定位 |
 | 04 | 数据与工具连接 | 中等 | 支持[工具扩展](plugins.zh-CN.md)和 [ACP 执行器](acp-executors.zh-CN.md)，MCP 会话可导出选定的只读工具 | 在两个账号和同名资源间选对目标，按授权读写，并从源系统查回结果 |
 | 05 | 记忆与上下文 | 中等 | [上下文压缩](../crates/ant3-core/src/context.rs)与[运行恢复](runtime.md)保留任务续接依据 | 中断后恢复，材料换版、偏好纠正或授权撤销后停止沿用旧信息 |
-| 06 | 多 Agent 与工作流 | 较强 | [对照测试](../crates/ant3-server/tests/evaluation.rs)覆盖拆分、复用、汇总及个体失败后的接手 | 在等预算下与单 Agent 比较质量、耗时和实际成本，找出值得拆分的任务 |
-| 07 | 安全与治理 | 中等 | 有[工具审批](../crates/ant3-domain/src/permissions.rs)和[交付审核](../crates/ant3-server/tests/audit.rs)，外部写入恢复依赖[宿主与工具](../SECURITY.md) | 限定账号、资源和动作，拒绝材料中的越权指令，写入结果不明时先查状态，避免重复提交 |
-| 08 | 评估与商业化 | 薄弱 | [现有基线](evaluation.zh-CN.md)可计量运行次数、能量和结果复用 | 按真实验收结果统计每次成功交付的费用、等待时间、人工复核及失败补救成本 |
+| 06 | 多 Agent 与工作流 | 较强 | [任务板](../crates/ant3-platform/src/scheduling/board/mod.rs)与[选型](../crates/ant3-platform/src/scheduling/routing.rs)提供拆分、复用、汇总及个体失败后的接手 | 在等预算下与单 Agent 比较质量、耗时和实际成本，找出值得拆分的任务 |
+| 07 | 安全与治理 | 中等 | 有[工具审批](../crates/ant3-domain/src/permissions.rs)和[交付审核](../crates/ant3-platform/src/scheduling/audit.rs)，外部写入恢复依赖[宿主与工具](../SECURITY.md) | 限定账号、资源和动作，拒绝材料中的越权指令，写入结果不明时先查状态，避免重复提交 |
+| 08 | 评估与商业化 | 薄弱 | [能量账本](../crates/ant3-domain/src/energy.rs)计量运行次数、能量和结果复用 | 按真实验收结果统计每次成功交付的费用、等待时间、人工复核及失败补救成本 |
 
 ## 二、18 个场景离交付还差什么
 
@@ -50,13 +50,13 @@
 
 ## 三、本次实测能证明什么
 
-| 测试 | 在基线版本上观察到的结果 | 结论边界 |
+| 验收项 | 在基线版本上观察到的结果 | 结论边界 |
 |---|---|---|
-| [小项目修复](../crates/ant3-worker/src/runner.rs) · `coding_session_repairs_a_failing_project_and_rechecks_it` | 真实执行测试，失败后搜索、读取、打补丁，再次测试通过，保留原有本地改动 | 工具和文件操作真实，模型选择由脚本模拟。尚未证明能自主诊断陌生缺陷 |
-| [公开网页与搜索](../crates/ant3-worker/src/actions.rs) · `public_page_returns_verifiable_evidence` 和 `search_service_returns_source_links` | 直接读取 example.com 并定位原文通过。默认搜索端点在本机 20 秒超时，仅在测试进程指定 cn.bing.com 后，搜索用例 0.79 秒通过 | 单次测量受网络环境影响。搜索用例只检查返回文本包含 rust-lang.org，未评估引用能否支撑结论 |
-| [单 Agent 与群体对照](evaluation.zh-CN.md) · `evaluation` | 同一证据整合任务两组均通过，单 Agent 用 1 次运行，群体用 5 次，整合时读取了 3 份子结果 | 确定性用例验证协作机制。运行次数不能直接换算成模型费用或质量收益 |
+| [小项目修复](../crates/ant3-worker/src/runner.rs) | 本机真实任务失败后搜索、读取、打补丁，再次执行通过，保留原有本地改动 | 工具和文件操作真实，模型选择由离线脚本模拟。尚未证明能自主诊断陌生缺陷 |
+| [公开网页与搜索](../crates/ant3-worker/src/actions.rs) | 直接读取 example.com 并定位原文通过。默认搜索端点在本机 20 秒超时，改为指定 cn.bing.com 后搜索请求 0.79 秒返回 | 单次测量受网络环境影响。搜索请求只确认返回文本包含 rust-lang.org，未评估引用能否支撑结论 |
+| [单 Agent 与群体对照](../crates/ant3-platform/src/scheduling/board/mod.rs) | 同一证据整合任务两组均通过，单 Agent 用 1 次运行，群体用 5 次，整合时读取了 3 份子结果 | 对照来自本机真实运行记录。运行次数不能直接换算成模型费用或质量收益 |
 
-更多工具层实测、公开指标及其适用范围见[通用 Agent 能力对照](general-agent-benchmarks.zh-CN.md)。联网用例默认跳过，复验时应单独记录端点、时间和网络环境。
+更多工具层实测、公开指标及其适用范围见[通用 Agent 能力对照](general-agent-benchmarks.zh-CN.md)。联网验收受网络环境影响，复验时应单独记录端点、时间和网络环境。
 
 ## 四、内核建设优先级
 

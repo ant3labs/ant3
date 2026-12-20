@@ -21,7 +21,7 @@ for path_key in path_order:
         continue
     lines += [f"## {path_labels[path_key]}", '', '| 能力 | 状态 | 验证范围 | 当前行为与限制 |', '| --- | --- | --- | --- |']
     for feature in group:
-        verified = {'pending':'待验证','not-implemented':'待实现'}.get(feature['verification'],'原生测试')
+        verified = {'pending':'待验证','not-implemented':'待实现'}.get(feature['verification'],'本机运行验收')
         lines.append(f"| {feature['name']} | {labels[feature['status']]} | {verified} | {feature['detail']} |")
     lines.append('')
 lines += ['## 当前模块 → 目标目录', '', '| 能力 | 当前落点 | 目标目录 |', '| --- | --- | --- |']

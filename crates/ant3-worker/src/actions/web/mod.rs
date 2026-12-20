@@ -650,6 +650,3 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
     }
     s.page(args)
 }
-
-#[cfg(test)]
-mod tests;

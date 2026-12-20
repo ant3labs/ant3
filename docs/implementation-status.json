@@ -41,8 +41,7 @@
     "status": "partial",
     "detail": "固定版本单继承最多 16 层，参数 schema/默认值与创建时模板展开，最多 16 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。",
     "source": [
-      "crates/ant3-platform/src/control/presets/mod.rs",
-      "crates/ant3-server/tests/presets.rs"
+      "crates/ant3-platform/src/control/presets/mod.rs"
     ],
     "target": [
       "crates/ant3-domain/src/presets/"
@@ -93,8 +92,7 @@
     "status": "partial",
     "detail": "Agent 池提供异步创建/扩缩容/终止、持久槽位与代际、容量预留和重启协调；没有排空期限、Operation 单独取消或远程执行配置。",
     "source": [
-      "crates/ant3-platform/src/control/fleets.rs",
-      "crates/ant3-server/tests/fleets.rs"
+      "crates/ant3-platform/src/control/fleets.rs"
     ],
     "target": [
       "crates/ant3-domain/src/operations/",
@@ -112,8 +110,7 @@
     "detail": "Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。",
     "source": [
       "crates/ant3-platform/src/scheduling/board/mod.rs",
-      "crates/ant3-platform/src/scheduling/board/tools.rs",
-      "crates/ant3-server/tests/board.rs"
+      "crates/ant3-platform/src/scheduling/board/tools.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/board/"
@@ -149,8 +146,7 @@
     "source": [
       "crates/ant3-platform/src/storage/sqlite.rs",
       "crates/ant3-storage/migrations/sqlite/schema.sql",
-      "crates/ant3-storage/src/lib.rs",
-      "crates/ant3-storage/tests/database.rs"
+      "crates/ant3-storage/src/lib.rs"
     ],
     "target": [
       "crates/ant3-storage/src/"
@@ -201,8 +197,7 @@
       "crates/ant3-server/src/desktop_acp.rs",
       "crates/ant3-worker/src/acp/mod.rs",
       "crates/ant3-worker/src/acp/timeline.rs",
-      "crates/ant3-worker/src/acp/transport.rs",
-      "crates/ant3-server/tests/chat.rs"
+      "crates/ant3-worker/src/acp/transport.rs"
     ],
     "target": [
       "crates/ant3-worker/src/acp/"
@@ -220,7 +215,6 @@
     "source": [
       "crates/ant3-plugins/src/lib.rs",
       "crates/ant3-plugins/src/mcp.rs",
-      "crates/ant3-plugins/tests/capabilities.rs",
       "crates/ant3-worker/src/plugins.rs",
       "crates/ant3-worker/src/colony_memory.rs"
     ],
@@ -243,11 +237,7 @@
       "crates/ant3-storage/migrations/sqlite/board.sql",
       "crates/ant3-platform/src/scheduling/routing.rs",
       "crates/ant3-platform/src/scheduling/decision.rs",
-      "crates/ant3-server/tests/board.rs",
-      "crates/ant3-server/tests/routing.rs",
-      "crates/ant3-server/tests/decision.rs",
-      "crates/ant3-platform/src/scheduling/audit.rs",
-      "crates/ant3-server/tests/audit.rs"
+      "crates/ant3-platform/src/scheduling/audit.rs"
     ],
     "target": [
       "crates/ant3-platform/src/collaboration/",
@@ -267,9 +257,7 @@
       "crates/ant3-domain/src/traces.rs",
       "crates/ant3-platform/src/scheduling/traces.rs",
       "crates/ant3-storage/migrations/sqlite/traces.sql",
-      "crates/ant3-platform/src/scheduling/board/tools.rs",
-      "crates/ant3-server/tests/traces.rs",
-      "crates/ant3-server/tests/evaluation.rs"
+      "crates/ant3-platform/src/scheduling/board/tools.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/"
@@ -287,8 +275,7 @@
     "detail": "根任务黑板以稳定键和 CAS 修订发布发现。每 Run 最多 32 次，单根最多 256 键，每项可引用最多 16 个痕迹键。冲突按证据强度裁决，旧修订与裁决事件可追溯。操作员通过 ant3 debug board TASK_ID 查看。",
     "source": [
       "crates/ant3-domain/src/notes.rs",
-      "crates/ant3-platform/src/scheduling/notes.rs",
-      "crates/ant3-server/tests/notes.rs"
+      "crates/ant3-platform/src/scheduling/notes.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/"
@@ -306,8 +293,7 @@
     "source": [
       "crates/ant3-domain/src/division.rs",
       "crates/ant3-platform/src/scheduling/division.rs",
-      "crates/ant3-platform/src/scheduling/routing.rs",
-      "crates/ant3-server/tests/division.rs"
+      "crates/ant3-platform/src/scheduling/routing.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/"
@@ -324,8 +310,7 @@
     "detail": "默认关闭。启用后待命实例按阈值响应并原子竞争认领，池按 Preset 经验繁殖。待命上限默认 64，群体预算默认 20 万，空闲消耗默认 0。环境变量可用于初始化，持久化设置在后续调度生效。通过 ant3 debug colony 检查成员与预算。",
     "source": [
       "crates/ant3-domain/src/division.rs",
-      "crates/ant3-platform/src/scheduling/selfselect.rs",
-      "crates/ant3-server/tests/selfselect.rs"
+      "crates/ant3-platform/src/scheduling/selfselect.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/"
@@ -342,8 +327,7 @@
     "detail": "根任务默认 1 亿能量，子任务共享。派工预留默认为 0，每 token 结算 1 能量并计入缓存输入。余额耗尽暂停后续模型请求，已发出的请求继续结算。通过 ant3 debug board TASK_ID 查询流水。",
     "source": [
       "crates/ant3-domain/src/energy.rs",
-      "crates/ant3-platform/src/scheduling/energy.rs",
-      "crates/ant3-server/tests/energy.rs"
+      "crates/ant3-platform/src/scheduling/energy.rs"
     ],
     "target": [
       "crates/ant3-platform/src/scheduling/"
@@ -359,9 +343,7 @@
     "detail": "持久 Outbox/Inbox、稳定消息 ID、幂等去重、投递与消费分离、暂停积压和未知结果人工处置；Agent 使用 platform.messaging 直接交接。作用域为同一 Agent 池或同一根任务；任务板 Agent 可向任意活跃同伴发起交接，接受时把发送者根任务传播给收件人（招募台账 board_peer_roots），回复保持作用域内。当前范围是本地单 daemon；远程投递与细粒度 Grant 授权不在范围内。",
     "source": [
       "crates/ant3-platform/src/collaboration/messaging/mod.rs",
-      "crates/ant3-platform/src/collaboration/messaging/tools.rs",
-      "crates/ant3-server/tests/messaging.rs",
-      "crates/ant3-server/tests/messaging.rs"
+      "crates/ant3-platform/src/collaboration/messaging/tools.rs"
     ],
     "target": [
       "crates/ant3-storage/src/inbox_outbox/",
@@ -382,8 +364,7 @@
       "crates/ant3-platform/src/workspaces/mod.rs",
       "crates/ant3-platform/src/workspaces/specs.rs",
       "crates/ant3-worker/src/workspaces/mod.rs",
-      "crates/ant3-worker/src/workspaces/tools.rs",
-      "crates/ant3-server/tests/workspaces.rs"
+      "crates/ant3-worker/src/workspaces/tools.rs"
     ],
     "target": [
       "crates/ant3-platform/src/workspaces/",
@@ -422,7 +403,6 @@
       "crates/ant3-cli/src/main.rs",
       "crates/ant3-cli/src/commands.rs",
       "crates/ant3-cli/src/mcp.rs",
-      "crates/ant3-cli/tests/entrances.rs",
       "crates/ant3-cli/examples/mcp.json"
     ],
     "target": [
@@ -441,8 +421,7 @@
     "detail": "通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。",
     "source": [
       "crates/ant3-server/src/api/chat.rs",
-      "crates/ant3-platform/src/collaboration/chat_execution.rs",
-      "crates/ant3-server/tests/chat.rs"
+      "crates/ant3-platform/src/collaboration/chat_execution.rs"
     ],
     "target": [
       "crates/ant3-server/src/events/"
@@ -459,8 +438,7 @@
     "detail": "共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。",
     "source": [
       "crates/ant3-link/src/gateway.rs",
-      "crates/ant3-storage/src/database.rs",
-      "crates/ant3-link/tests/multi_route.rs"
+      "crates/ant3-storage/src/database.rs"
     ],
     "target": [
       "crates/ant3-link/src/"
@@ -492,8 +470,7 @@
     "detail": "本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。",
     "source": [
       "crates/ant3-server/src/api/auth.rs",
-      "crates/ant3-link/src/gateway.rs",
-      "crates/ant3-link/tests/multi_route.rs"
+      "crates/ant3-link/src/gateway.rs"
     ],
     "target": [
       "crates/ant3-platform/src/authorization/",
@@ -536,16 +513,13 @@
     "id": "evaluation",
     "name": "涌现评估基线",
     "phase": "P2",
-    "status": "partial",
-    "detail": "单/多 Agent 同任务同验收对照：确定性契约基线报告通过/验收、Run 成本代理、信息复用率、痕迹浓度、收敛时延（发布→验收）与能量净消耗；个体损失鲁棒性场景已验证。能量账本落地后等预算真实模型对照可配置，自动化运行未实现。不预设多 Agent 更优。",
-    "source": [
-      "crates/ant3-server/tests/evaluation.rs",
-      "docs/evaluation.zh-CN.md"
-    ],
+    "status": "planned",
+    "detail": "单/多 Agent 同任务同验收对照尚无实现。原评测 harness 属测试代码已移除，后续以任务板的真实运行记录、能量账本和人工验收结果作为对照数据来源，不预设多 Agent 更优。",
+    "source": [],
     "target": [
-      "tests/evaluation/"
+      "docs/evaluation/"
     ],
-    "verification": "existing-tests",
+    "verification": "pending",
     "scope": "current",
     "path": "emergence"
   },
@@ -562,7 +536,6 @@
     "target": [
       "deploy/",
       "examples/",
-      "tests/",
       "docs/"
     ],
     "verification": "existing-tests",

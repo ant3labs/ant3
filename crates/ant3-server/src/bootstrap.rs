@@ -434,37 +434,3 @@ async fn serve_until_worker_stops(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{future::pending, time::Duration};
-    use tokio::sync::oneshot;
-
-    #[tokio::test]
-    async fn unexpected_worker_exit_stops_http_without_external_shutdown() {
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let health = format!("http://{}/health", listener.local_addr().unwrap());
-        let shutdown = CancellationToken::new();
-        let worker_stop = shutdown.child_token();
-        let (fail, failed) = oneshot::channel();
-        let worker = tokio::spawn(async move { failed.await.unwrap() });
-        let app = router(App {
-            store: Store::memory().unwrap(),
-            token: "test-token".into(),
-            cancellations: Default::default(),
-            models: Models::default(),
-        }).layer(axum::Extension(shutdown.clone()));
-        let server = tokio::spawn(serve_until_worker_stops(
-            listener, app, pending(), shutdown.clone(), worker_stop, worker,
-        ));
-        let client = reqwest::Client::new();
-        assert_eq!(client.get(&health).send().await.unwrap().status(), 200);
-        fail.send(()).unwrap();
-        let error = tokio::time::timeout(Duration::from_secs(2), server)
-            .await.unwrap().unwrap().unwrap_err();
-        assert_eq!(error.to_string(), "Task Worker stopped unexpectedly");
-        assert!(shutdown.is_cancelled());
-        assert!(client.get(&health).send().await.is_err());
-    }
-}

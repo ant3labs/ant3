@@ -407,7 +407,3 @@ impl Tool for AcpTool {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/support/acp.rs"]
-mod tests;

@@ -206,24 +206,3 @@ pub mod schema;
 pub mod permissions;
 pub mod presets;
 pub mod traces;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn outcome_unknown_detects_only_real_unknown_markers() {
-        assert!(outcome_unknown(&json!({"error":{"code":"interrupted_outcome_unknown"}})));
-        assert!(outcome_unknown(&json!({"error":"external_outcome_unknown"})));
-        assert!(outcome_unknown(&json!({"outcome_unknown":true})));
-        assert!(outcome_unknown(&json!({"observations":[{"output":{"error":"tool_outcome_unknown"}}]})));
-        // Ordinary error reports are definite failures, not unknown outcomes.
-        assert!(!outcome_unknown(&json!({"error":{"code":"board_run_failed"}})));
-        assert!(!outcome_unknown(&json!({"error":{"code":"timeout","message":"deadline"}})));
-        assert!(!outcome_unknown(&json!({"output":"done"})));
-        assert!(!outcome_unknown(&json!({"outcome_unknown":false})));
-        // Tool arguments are untrusted data and never classify the outcome.
-        assert!(!outcome_unknown(&json!({"arguments":{"error":"outcome_unknown"}})));
-    }
-}

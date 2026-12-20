@@ -15,7 +15,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 
 ## 协作机制
 
-- [信息素痕迹场](traces.zh-CN.md) · [个体自选](selfselect.zh-CN.md) · [根任务能量](energy.zh-CN.md) · [涌现评估](evaluation.zh-CN.md)
+- [信息素痕迹场](traces.zh-CN.md) · [个体自选](selfselect.zh-CN.md) · [根任务能量](energy.zh-CN.md)
 - [Preset 组合](presets.zh-CN.md) · [点对点消息](messaging.zh-CN.md) · [实例工作区与文件交付](workspaces.zh-CN.md)
 - [CLI 请求和 MCP 配置示例](../crates/ant3-cli/examples/) · [内部工具扩展](plugins.zh-CN.md)
 
@@ -27,7 +27,6 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | [通用 Agent 场景目录](agent-scenarios-and-capabilities.zh-CN.md) · [内核能力差距评估](agent-kernel-assessment.zh-CN.md) | 18 个场景的交付要求、8 项能力的证据与下一轮评测计划 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
 | [模型适配三方替换评估](models-third-party-assessment.zh-CN.md) | rig、genai 等候选库的核实结论与保留决定 |
-| [测试效果记录](test-effectiveness.zh-CN.md) | 测试与 CI 的有效拦截、漏检、误报和改进结果 |
 | [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
 | [Managed Agents 架构](managed-agents.zh-CN.md) | 协作机制、领域边界及目标设计 |
 | [蚂蚁身份与任务中的召回](ant-identity.zh-CN.md) | 蚁种、实例、Run、任务频道点名与跨轮次续接 |

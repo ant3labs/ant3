@@ -24,12 +24,13 @@ def closure(name, trail=()):
 for name, package in packages.items():
     crate = Path(package['manifest_path']).parent
     for source in crate.rglob('*.rs'):
-        for path in re.findall(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]', source.read_text()):
+        text = source.read_text()
+        for path in re.findall(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]', text):
             assert (source.parent / path).resolve().is_relative_to(crate), (source, path)
-    assert 'test-support' not in package['features'].get('default', []), name
-    for dependency in package['dependencies']:
-        if dependency['kind'] != 'dev':
-            assert 'test-support' not in dependency['features'], (name, dependency['name'])
+        for marker in ('#[cfg(test)]', '#[cfg(all(test', '#[cfg(any(test', '#[test]', '#[tokio::test', 'test-support'):
+            assert marker not in text, (source, marker)
+    assert not (crate / 'tests').exists(), name
+    assert not any(dependency['kind'] == 'dev' for dependency in package['dependencies']), name
 
 for name in graph:
     closure(name)

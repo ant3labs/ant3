@@ -6,51 +6,51 @@
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 对等 Agent 共享任务板 | 已实现 | 原生测试 | 发布任务无需绑定实例。控制面最多并行执行 8 项选型，Agent 原子认领、上报进度并可拆分。子任务全部完成后原任务可重新认领以整合。根任务由人类验收，可启用新实例审计冻结结果并有界返工。已知失败按预算重试，结果未知交回操作者。支持任务附件、同根消息和不可变文件快照。 |
-| 信息素痕迹场 | 已实现 | 原生测试 | 完成、验收、复用和招募增强根任务痕迹，明确失败降权。默认半衰期 30 分钟、浓度上限 100、感知阈值 1.0。Agent 自建痕迹每 Run 最多 512 次、每根 8,192 条。连续返工冷却从 60 秒起步、最高 900 秒，链长上限 8。 |
-| 根任务黑板与冲突裁决 | 已实现 | 原生测试 | 根任务黑板以稳定键和 CAS 修订发布发现。每 Run 最多 32 次，单根最多 256 键，每项可引用最多 16 个痕迹键。冲突按证据强度裁决，旧修订与裁决事件可追溯。操作员通过 ant3 debug board TASK_ID 查看。 |
-| 响应阈值分工与拥挤规避 | 已实现 | 原生测试 | Preset 经验自适应响应阈值（成功×1/1.25、确定失败×1.25，夹[0.05,0.95]基线0.5；结果未知与取消不计经验），并按能量效率缩放（每成功均耗能/预留单位，夹0.25–4）：便宜专家响应更弱刺激，昂贵 Preset 需更强收益证据，经验统计随能力目录进入选型证据，操作员可查 /api/v1/presets/experience。任务供给刺激=浓度/(1+同根活跃工作者数)，拥挤分支降权、跨分支分散；可选种子化概率探索（splitmix64）按刺激+1 抽样防锁死。选型接收最强 8 条痕迹的稀释刺激与拥挤数。阈值是证据不是权威，能力匹配优先。 |
-| 个体自选认领（选型下沉） | 已实现 | 原生测试 | 默认关闭。启用后待命实例按阈值响应并原子竞争认领，池按 Preset 经验繁殖。待命上限默认 64，群体预算默认 20 万，空闲消耗默认 0。环境变量可用于初始化，持久化设置在后续调度生效。通过 ant3 debug colony 检查成员与预算。 |
-| 预算即能量 | 已实现 | 原生测试 | 根任务默认 1 亿能量，子任务共享。派工预留默认为 0，每 token 结算 1 能量并计入缓存输入。余额耗尽暂停后续模型请求，已发出的请求继续结算。通过 ant3 debug board TASK_ID 查询流水。 |
-| 可靠协作消息 | 已实现 | 原生测试 | 持久 Outbox/Inbox、稳定消息 ID、幂等去重、投递与消费分离、暂停积压和未知结果人工处置；Agent 使用 platform.messaging 直接交接。作用域为同一 Agent 池或同一根任务；任务板 Agent 可向任意活跃同伴发起交接，接受时把发送者根任务传播给收件人（招募台账 board_peer_roots），回复保持作用域内。当前范围是本地单 daemon；远程投递与细粒度 Grant 授权不在范围内。 |
-| 实例工作区与文件/JSON交接 | 已实现 | 原生测试 | 每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 256 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。 |
-| 涌现评估基线 | 部分实现 | 原生测试 | 单/多 Agent 同任务同验收对照：确定性契约基线报告通过/验收、Run 成本代理、信息复用率、痕迹浓度、收敛时延（发布→验收）与能量净消耗；个体损失鲁棒性场景已验证。能量账本落地后等预算真实模型对照可配置，自动化运行未实现。不预设多 Agent 更优。 |
+| 对等 Agent 共享任务板 | 已实现 | 本机运行验收 | 发布任务无需绑定实例。控制面最多并行执行 8 项选型，Agent 原子认领、上报进度并可拆分。子任务全部完成后原任务可重新认领以整合。根任务由人类验收，可启用新实例审计冻结结果并有界返工。已知失败按预算重试，结果未知交回操作者。支持任务附件、同根消息和不可变文件快照。 |
+| 信息素痕迹场 | 已实现 | 本机运行验收 | 完成、验收、复用和招募增强根任务痕迹，明确失败降权。默认半衰期 30 分钟、浓度上限 100、感知阈值 1.0。Agent 自建痕迹每 Run 最多 512 次、每根 8,192 条。连续返工冷却从 60 秒起步、最高 900 秒，链长上限 8。 |
+| 根任务黑板与冲突裁决 | 已实现 | 本机运行验收 | 根任务黑板以稳定键和 CAS 修订发布发现。每 Run 最多 32 次，单根最多 256 键，每项可引用最多 16 个痕迹键。冲突按证据强度裁决，旧修订与裁决事件可追溯。操作员通过 ant3 debug board TASK_ID 查看。 |
+| 响应阈值分工与拥挤规避 | 已实现 | 本机运行验收 | Preset 经验自适应响应阈值（成功×1/1.25、确定失败×1.25，夹[0.05,0.95]基线0.5；结果未知与取消不计经验），并按能量效率缩放（每成功均耗能/预留单位，夹0.25–4）：便宜专家响应更弱刺激，昂贵 Preset 需更强收益证据，经验统计随能力目录进入选型证据，操作员可查 /api/v1/presets/experience。任务供给刺激=浓度/(1+同根活跃工作者数)，拥挤分支降权、跨分支分散；可选种子化概率探索（splitmix64）按刺激+1 抽样防锁死。选型接收最强 8 条痕迹的稀释刺激与拥挤数。阈值是证据不是权威，能力匹配优先。 |
+| 个体自选认领（选型下沉） | 已实现 | 本机运行验收 | 默认关闭。启用后待命实例按阈值响应并原子竞争认领，池按 Preset 经验繁殖。待命上限默认 64，群体预算默认 20 万，空闲消耗默认 0。环境变量可用于初始化，持久化设置在后续调度生效。通过 ant3 debug colony 检查成员与预算。 |
+| 预算即能量 | 已实现 | 本机运行验收 | 根任务默认 1 亿能量，子任务共享。派工预留默认为 0，每 token 结算 1 能量并计入缓存输入。余额耗尽暂停后续模型请求，已发出的请求继续结算。通过 ant3 debug board TASK_ID 查询流水。 |
+| 可靠协作消息 | 已实现 | 本机运行验收 | 持久 Outbox/Inbox、稳定消息 ID、幂等去重、投递与消费分离、暂停积压和未知结果人工处置；Agent 使用 platform.messaging 直接交接。作用域为同一 Agent 池或同一根任务；任务板 Agent 可向任意活跃同伴发起交接，接受时把发送者根任务传播给收件人（招募台账 board_peer_roots），回复保持作用域内。当前范围是本地单 daemon；远程投递与细粒度 Grant 授权不在范围内。 |
+| 实例工作区与文件/JSON交接 | 已实现 | 本机运行验收 | 每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 256 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。 |
+| 涌现评估基线 | 规划中 | 待验证 | 单/多 Agent 同任务同验收对照尚无实现。原评测 harness 属测试代码已移除，后续以任务板的真实运行记录、能量账本和人工验收结果作为对照数据来源，不预设多 Agent 更优。 |
 
 ## 运行底座
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| Ant 执行循环 | 已实现 | 原生测试 | 模型→工具→模型循环、独立会话、观察与持久回执；运行内核可脱离平台使用。 |
-| 不可变 Preset 发布 | 已实现 | 原生测试 | 用途、目标、指令、模型协议与插件按版本锁定；保存原始发布定义、单继承来源和能力摘要。 |
-| Preset 继承与参数化 | 部分实现 | 原生测试 | 固定版本单继承最多 16 层，参数 schema/默认值与创建时模板展开，最多 16 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。 |
-| 有限批量实例化 | 已实现 | 原生测试 | HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留，幂等重试复用原回执。 |
-| 实例生命周期与 TTL | 部分实现 | 原生测试 | 支持暂停、恢复、终止、排空和 TTL，Agent 池支持 finite/maintain 扩缩容。没有空闲策略、stop/start、配置升级或单实例 Operation。 |
-| Agent 池与异步 Operation | 部分实现 | 原生测试 | Agent 池提供异步创建/扩缩容/终止、持久槽位与代际、容量预留和重启协调；没有排空期限、Operation 单独取消或远程执行配置。 |
-| 受限子任务拆分 | 已实现 | 原生测试 | Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。 |
-| 持久队列与取消 | 已实现 | 原生测试 | 持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。 |
-| SQLite 与恢复 | 部分实现 | 原生测试 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
-| 三类模型协议 | 部分实现 | 原生测试 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。 |
-| 内置工具与提示词包 | 已实现 | 原生测试 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
-| ACP 外部执行器 | 已实现 | 原生测试 | ACP v1 stdio 支持直接执行和按配置在 Run 内委派。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。 |
+| Ant 执行循环 | 已实现 | 本机运行验收 | 模型→工具→模型循环、独立会话、观察与持久回执；运行内核可脱离平台使用。 |
+| 不可变 Preset 发布 | 已实现 | 本机运行验收 | 用途、目标、指令、模型协议与插件按版本锁定；保存原始发布定义、单继承来源和能力摘要。 |
+| Preset 继承与参数化 | 部分实现 | 本机运行验收 | 固定版本单继承最多 16 层，参数 schema/默认值与创建时模板展开，最多 16 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。 |
+| 有限批量实例化 | 已实现 | 本机运行验收 | HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留，幂等重试复用原回执。 |
+| 实例生命周期与 TTL | 部分实现 | 本机运行验收 | 支持暂停、恢复、终止、排空和 TTL，Agent 池支持 finite/maintain 扩缩容。没有空闲策略、stop/start、配置升级或单实例 Operation。 |
+| Agent 池与异步 Operation | 部分实现 | 本机运行验收 | Agent 池提供异步创建/扩缩容/终止、持久槽位与代际、容量预留和重启协调；没有排空期限、Operation 单独取消或远程执行配置。 |
+| 受限子任务拆分 | 已实现 | 本机运行验收 | Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。 |
+| 持久队列与取消 | 已实现 | 本机运行验收 | 持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。 |
+| SQLite 与恢复 | 部分实现 | 本机运行验收 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
+| 三类模型协议 | 部分实现 | 本机运行验收 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。 |
+| 内置工具与提示词包 | 已实现 | 本机运行验收 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
+| ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 支持直接执行和按配置在 Run 内委派。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。 |
 
 ## 支撑能力
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 内部工具扩展 | 已实现 | 原生测试 | 独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。 |
-| 命令行运行诊断 | 已实现 | 原生测试 | ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
-| API / CLI / MCP 入口 | 部分实现 | 原生测试 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。 |
-| 实时事件与查询 | 部分实现 | 原生测试 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
-| 工作坊配对与备用路径 | 已实现 | 原生测试 | 共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。 |
-| 发行、生态与验收套件 | 部分实现 | 原生测试 | 包含项目文档、GitHub Actions、源码和 Linux 二进制安装入口。macOS 和 iOS App 正在开发中，容器交付和插件分发生态仍待扩展。 |
-| 运行时机制参数 | 已实现 | 原生测试 | 痕迹半衰期、上限与感知阈值，探索排序，自选池容量与待命消耗，能量默认值与回充等参数持久化；保存后从下一次调度、沉积或结算生效。 |
+| 内部工具扩展 | 已实现 | 本机运行验收 | 独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。 |
+| 命令行运行诊断 | 已实现 | 本机运行验收 | ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
+| API / CLI / MCP 入口 | 部分实现 | 本机运行验收 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。 |
+| 实时事件与查询 | 部分实现 | 本机运行验收 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
+| 工作坊配对与备用路径 | 已实现 | 本机运行验收 | 共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。 |
+| 发行、生态与验收套件 | 部分实现 | 本机运行验收 | 包含项目文档、GitHub Actions、源码和 Linux 二进制安装入口。macOS 和 iOS App 正在开发中，容器交付和插件分发生态仍待扩展。 |
+| 运行时机制参数 | 已实现 | 本机运行验收 | 痕迹半衰期、上限与感知阈值，探索排序，自选池容量与待命消耗，能量默认值与回充等参数持久化；保存后从下一次调度、沉积或结算生效。 |
 
 ## 治理与规模化
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
 | 预算预留与账本 | 规划中 | 待实现 | 能量账本已落地（见预算即能量条目）：预留/结算/回充/淘汰。尚未提供：跨根团队费用硬上限、供应商限价对账、进行中请求的结算边界。 |
-| 身份、授权与审批 | 部分实现 | 原生测试 | 本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。 |
+| 身份、授权与审批 | 部分实现 | 本机运行验收 | 本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。 |
 | 监督 Worker 与所有权 fencing | 规划中 | 待实现 | 使用嵌入式本地 Worker；没有独立进程、所有权 fencing 或跨进程租约。 |
 | 远程控制面与 PostgreSQL | 规划中 | 待实现 | 没有多机器 Worker、网络分区对账、分布式背压或滚动升级兼容契约。 |
 | 宿主工具执行隔离 | 规划中 | 待实现 | 本机工具与 ACP 执行器按宿主用户权限执行。按平台接入操作系统级沙箱为后续工作。 |
@@ -61,35 +61,35 @@
 | --- | --- | --- |
 | Ant 执行循环 | `crates/ant3-core/src/engine.rs`<br>`crates/ant3-core/src/session.rs` | `crates/ant3-core/src/` |
 | 不可变 Preset 发布 | `crates/ant3-domain/src/lib.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
-| Preset 继承与参数化 | `crates/ant3-platform/src/control/presets/mod.rs`<br>`crates/ant3-server/tests/presets.rs` | `crates/ant3-domain/src/presets/` |
+| Preset 继承与参数化 | `crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
 | 有限批量实例化 | `crates/ant3-platform/src/control/fleets.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/` |
 | 实例生命周期与 TTL | `crates/ant3-platform/src/control/lifecycle.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-domain/src/agents/` |
-| Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs`<br>`crates/ant3-server/tests/fleets.rs` | `crates/ant3-domain/src/operations/`<br>`crates/ant3-platform/src/control/` |
-| 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-server/tests/board.rs` | `crates/ant3-platform/src/scheduling/board/` |
+| Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs` | `crates/ant3-domain/src/operations/`<br>`crates/ant3-platform/src/control/` |
+| 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/board/` |
 | 持久队列与取消 | `crates/ant3-platform/src/scheduling/leases.rs`<br>`crates/ant3-server/src/api/worker.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
-| SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs`<br>`crates/ant3-storage/tests/database.rs` | `crates/ant3-storage/src/` |
+| SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs` | `crates/ant3-storage/src/` |
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
-| ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`crates/ant3-worker/src/acp/mod.rs`<br>`crates/ant3-worker/src/acp/timeline.rs`<br>`crates/ant3-worker/src/acp/transport.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-worker/src/acp/` |
-| 内部工具扩展 | `crates/ant3-plugins/src/lib.rs`<br>`crates/ant3-plugins/src/mcp.rs`<br>`crates/ant3-plugins/tests/capabilities.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugins/src/` |
-| 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-server/tests/board.rs`<br>`crates/ant3-server/tests/routing.rs`<br>`crates/ant3-server/tests/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs`<br>`crates/ant3-server/tests/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
-| 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-server/tests/traces.rs`<br>`crates/ant3-server/tests/evaluation.rs` | `crates/ant3-platform/src/scheduling/` |
-| 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs`<br>`crates/ant3-server/tests/notes.rs` | `crates/ant3-platform/src/scheduling/` |
-| 响应阈值分工与拥挤规避 | `crates/ant3-domain/src/division.rs`<br>`crates/ant3-platform/src/scheduling/division.rs`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-server/tests/division.rs` | `crates/ant3-platform/src/scheduling/` |
-| 个体自选认领（选型下沉） | `crates/ant3-domain/src/division.rs`<br>`crates/ant3-platform/src/scheduling/selfselect.rs`<br>`crates/ant3-server/tests/selfselect.rs` | `crates/ant3-platform/src/scheduling/` |
-| 预算即能量 | `crates/ant3-domain/src/energy.rs`<br>`crates/ant3-platform/src/scheduling/energy.rs`<br>`crates/ant3-server/tests/energy.rs` | `crates/ant3-platform/src/scheduling/` |
-| 可靠协作消息 | `crates/ant3-platform/src/collaboration/messaging/mod.rs`<br>`crates/ant3-platform/src/collaboration/messaging/tools.rs`<br>`crates/ant3-server/tests/messaging.rs`<br>`crates/ant3-server/tests/messaging.rs` | `crates/ant3-storage/src/inbox_outbox/`<br>`crates/ant3-domain/src/collaboration/` |
-| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs`<br>`crates/ant3-server/tests/workspaces.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
+| ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`crates/ant3-worker/src/acp/mod.rs`<br>`crates/ant3-worker/src/acp/timeline.rs`<br>`crates/ant3-worker/src/acp/transport.rs` | `crates/ant3-worker/src/acp/` |
+| 内部工具扩展 | `crates/ant3-plugins/src/lib.rs`<br>`crates/ant3-plugins/src/mcp.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugins/src/` |
+| 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
+| 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/` |
+| 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
+| 响应阈值分工与拥挤规避 | `crates/ant3-domain/src/division.rs`<br>`crates/ant3-platform/src/scheduling/division.rs`<br>`crates/ant3-platform/src/scheduling/routing.rs` | `crates/ant3-platform/src/scheduling/` |
+| 个体自选认领（选型下沉） | `crates/ant3-domain/src/division.rs`<br>`crates/ant3-platform/src/scheduling/selfselect.rs` | `crates/ant3-platform/src/scheduling/` |
+| 预算即能量 | `crates/ant3-domain/src/energy.rs`<br>`crates/ant3-platform/src/scheduling/energy.rs` | `crates/ant3-platform/src/scheduling/` |
+| 可靠协作消息 | `crates/ant3-platform/src/collaboration/messaging/mod.rs`<br>`crates/ant3-platform/src/collaboration/messaging/tools.rs` | `crates/ant3-storage/src/inbox_outbox/`<br>`crates/ant3-domain/src/collaboration/` |
+| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
-| API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/tests/entrances.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
-| 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs`<br>`crates/ant3-server/tests/chat.rs` | `crates/ant3-server/src/events/` |
-| 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-link/src/` |
+| API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
+| 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs` | `crates/ant3-server/src/events/` |
+| 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs` | `crates/ant3-link/src/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
-| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-link/src/gateway.rs`<br>`crates/ant3-link/tests/multi_route.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
+| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-link/src/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
 | 监督 Worker 与所有权 fencing | 尚无实现模块 | `crates/ant3-worker/src/` |
 | 远程控制面与 PostgreSQL | 尚无实现模块 | `crates/ant3-storage/src/`<br>`crates/ant3-worker/src/backends/` |
-| 涌现评估基线 | `crates/ant3-server/tests/evaluation.rs`<br>`docs/evaluation.zh-CN.md` | `tests/evaluation/` |
-| 发行、生态与验收套件 | `.github/workflows/check.yml`<br>`docs/getting-started.zh-CN.md` | `deploy/`<br>`examples/`<br>`tests/`<br>`docs/` |
+| 涌现评估基线 | 尚无实现模块 | `docs/evaluation/` |
+| 发行、生态与验收套件 | `.github/workflows/check.yml`<br>`docs/getting-started.zh-CN.md` | `deploy/`<br>`examples/`<br>`docs/` |
 | 运行时机制参数 | `crates/ant3-platform/src/settings.rs` | `crates/ant3-platform/src/settings.rs` |
 | 宿主工具执行隔离 | `crates/ant3-worker/src/local.rs` | `crates/ant3-worker/src/` |
 
@@ -119,9 +119,6 @@ crates/
 │   │   ├── output.rs
 │   │   ├── sharing.rs
 │   │   └── task_output.rs
-│   ├── tests/
-│   │   ├── entrances.rs
-│   │   └── startup.rs
 │   ├── Cargo.toml
 │   └── build.rs
 ├── ant3-computer-use/
@@ -180,8 +177,6 @@ crates/
 │   │   ├── sharing.rs
 │   │   ├── ssh.rs
 │   │   └── store.rs
-│   ├── tests/
-│   │   └── multi_route.rs
 │   └── Cargo.toml
 ├── ant3-models/
 │   ├── src/
@@ -262,9 +257,6 @@ crates/
 │   │   ├── messages.json
 │   │   ├── settings.rs
 │   │   └── sources.rs
-│   ├── tests/
-│   │   └── support/
-│   │       └── routing.rs
 │   └── Cargo.toml
 ├── ant3-plugins/
 │   ├── examples/
@@ -274,16 +266,8 @@ crates/
 │   ├── src/
 │   │   ├── lib.rs
 │   │   └── mcp.rs
-│   ├── tests/
-│   │   └── capabilities.rs
 │   └── Cargo.toml
 ├── ant3-server/
-│   ├── examples/
-│   │   └── ant3-eval/
-│   │       ├── cases.json
-│   │       ├── main.rs
-│   │       ├── report.rs
-│   │       └── run.rs
 │   ├── src/
 │   │   ├── api/
 │   │   │   ├── workshop/
@@ -308,30 +292,6 @@ crates/
 │   │   ├── lib.rs
 │   │   ├── remote_worker.rs
 │   │   └── workspace_root.rs
-│   ├── tests/
-│   │   ├── fixtures/
-│   │   │   └── process-plugin.py
-│   │   ├── audit.rs
-│   │   ├── board.rs
-│   │   ├── builtin_plugins.rs
-│   │   ├── chat.rs
-│   │   ├── colony_environment.rs
-│   │   ├── decision.rs
-│   │   ├── division.rs
-│   │   ├── energy.rs
-│   │   ├── evaluation.rs
-│   │   ├── fleets.rs
-│   │   ├── live_harness.rs
-│   │   ├── live_trace.py
-│   │   ├── messaging.rs
-│   │   ├── notes.rs
-│   │   ├── platform.rs
-│   │   ├── presets.rs
-│   │   ├── routing.rs
-│   │   ├── selfselect.rs
-│   │   ├── settings.rs
-│   │   ├── traces.rs
-│   │   └── workspaces.rs
 │   └── Cargo.toml
 ├── ant3-storage/
 │   ├── migrations/
@@ -350,8 +310,6 @@ crates/
 │   │   ├── database.rs
 │   │   ├── error.rs
 │   │   └── lib.rs
-│   ├── tests/
-│   │   └── database.rs
 │   └── Cargo.toml
 ├── ant3-telemetry/
 │   ├── src/
@@ -369,8 +327,7 @@ crates/
     │   │       ├── api.rs
     │   │       ├── extract.rs
     │   │       ├── mod.rs
-    │   │       ├── search.rs
-    │   │       └── tests.rs
+    │   │       └── search.rs
     │   ├── interaction/
     │   │   ├── action.js
     │   │   ├── browser.rs
@@ -378,8 +335,7 @@ crates/
     │   │   ├── files.py
     │   │   ├── files.rs
     │   │   ├── mod.rs
-    │   │   ├── snapshot.js
-    │   │   └── tests.rs
+    │   │   └── snapshot.js
     │   ├── skills/
     │   │   ├── guides/
     │   │   │   ├── acceptance.md
@@ -439,13 +395,6 @@ crates/
     │   ├── scheduler.rs
     │   ├── self_check.rs
     │   └── titles.rs
-    ├── tests/
-    │   ├── fixtures/
-    │   │   └── acp.py
-    │   └── support/
-    │       ├── acp.rs
-    │       ├── core_loop.rs
-    │       └── model.rs
     └── Cargo.toml
 ```
 

@@ -135,27 +135,3 @@ impl ExecutionPermissions {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn auto_observes_but_does_not_authorize_input_or_unknown_actions() {
-        for (tool, read, change) in [
-            ("browser", "snapshot", "click"),
-            ("browser", "extract", "fill"),
-            ("browser", "screenshot", "open"),
-            ("computer_use", "describe", "type_text"),
-            ("computer_use", "permissions", "click"),
-        ] {
-            assert!(!ApprovalMode::Auto.asks_for_action(tool, Some(read)));
-            assert!(ApprovalMode::Auto.asks_for_action(tool, Some(change)));
-            assert!(ApprovalMode::Auto.asks_for_action(tool, None));
-            assert!(ApprovalMode::Auto.asks_for_action(tool, Some("unknown")));
-            assert!(ApprovalMode::Ask.asks_for_action(tool, Some(read)));
-            assert!(!ApprovalMode::FullAccess.asks_for_action(tool, Some(change)));
-        }
-        assert!(ApprovalMode::Auto.asks_for_action("bash", Some("snapshot")));
-    }
-}

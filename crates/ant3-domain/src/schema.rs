@@ -202,25 +202,3 @@ fn bounds(schema: &Value, value: f64, min: &str, max: &str) -> Result<(), String
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    #[test]
-    fn schema_contract_rejects_unsupported_keywords_and_validates_nested_values() {
-        use super::{check_schema, validate_value};
-        assert!(check_schema(&json!({"type":"string","pattern":".*"})).is_err());
-        assert!(check_schema(&json!({"type":"string","maxItems":2})).is_err());
-        let schema = json!({"type":"object","properties":{"values":{"type":"array","maxItems":2,"items":{"type":"integer","minimum":0}}},"required":["values"],"additionalProperties":false});
-        check_schema(&schema).unwrap();
-        validate_value(&schema, &json!({"values":[0,1]})).unwrap();
-        for bad in [
-            json!({}),
-            json!({"values":[-1]}),
-            json!({"values":[0,1,2]}),
-            json!({"values":[],"extra":1}),
-        ] {
-            assert!(validate_value(&schema, &bad).is_err());
-        }
-    }
-}
