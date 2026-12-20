@@ -1,15 +1,20 @@
 use super::*;
 use std::collections::BTreeMap;
 
+const MAX_STREAM_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
 struct Frames {
     bytes: Vec<u8>,
     data: Vec<String>,
+    data_bytes: usize,
 }
 impl Frames {
     fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>> {
         self.bytes.extend_from_slice(chunk);
+        if self.bytes.len() > MAX_STREAM_FRAME_BYTES {
+            return Err(Error::new("provider_response_too_large"));
+        }
         let mut frames = Vec::new();
         while let Some(end) = self.bytes.iter().position(|&b| b == b'\n') {
             let line = self.bytes.drain(..=end).collect::<Vec<_>>();
@@ -18,12 +23,21 @@ impl Frames {
                 .trim_end_matches(['\r', '\n']);
             if line.is_empty() {
                 if !self.data.is_empty() {
-                    frames.push(self.data.join("\n"));
+                    let frame = self.data.join("\n");
+                    if frame.len() > MAX_STREAM_FRAME_BYTES {
+                        return Err(Error::new("provider_response_too_large"));
+                    }
+                    frames.push(frame);
                     self.data.clear();
+                    self.data_bytes = 0;
                 }
             } else if let Some(data) = line.strip_prefix("data:") {
-                self.data
-                    .push(data.strip_prefix(' ').unwrap_or(data).to_owned());
+                let data = data.strip_prefix(' ').unwrap_or(data);
+                self.data_bytes = self.data_bytes.saturating_add(data.len() + 1);
+                if self.data_bytes > MAX_STREAM_FRAME_BYTES {
+                    return Err(Error::new("provider_response_too_large"));
+                }
+                self.data.push(data.to_owned());
             }
         }
         Ok(frames)
@@ -78,6 +92,15 @@ impl Decoder {
                         self.body["choices"][0]["message"]["content"] = json!(out);
                         live.text(text);
                     }
+                    if let Some(reasoning) = choice["delta"]["reasoning_content"].as_str() {
+                        let current = self.body["choices"][0]["message"]["reasoning_content"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        self.body["choices"][0]["message"]["reasoning_content"] =
+                            json!(current + reasoning);
+                        live.reasoning(reasoning);
+                    }
                     if choice["delta"]["refusal"].as_str().is_some() {
                         return Err(Error::new("provider_refusal"));
                     }
@@ -119,8 +142,11 @@ impl Decoder {
                         .as_str()
                         .ok_or_else(|| Error::new("provider_protocol_error"))?,
                 ),
-                Some("response.function_call_arguments.delta" | "response.reasoning_summary_text.delta") => {
+                Some("response.function_call_arguments.delta") => {
                     live.record_fragment(v["delta"].as_str().unwrap_or_default());
+                }
+                Some("response.reasoning_summary_text.delta") => {
+                    live.reasoning(v["delta"].as_str().unwrap_or_default());
                 }
                 Some("response.completed") => {
                     self.body = v["response"].clone();
@@ -140,6 +166,8 @@ impl Decoder {
                     let block = v["content_block"].clone();
                     if block["type"] == "text" {
                         live.text(block["text"].as_str().unwrap_or_default());
+                    } else if block["type"] == "thinking" {
+                        live.reasoning(block["thinking"].as_str().unwrap_or_default());
                     }
                     self.blocks.insert(index, (block, String::new()));
                 }
@@ -162,11 +190,22 @@ impl Decoder {
                             live.text(text);
                         }
                         Some("input_json_delta") => {
-                            let part = v["delta"]["partial_json"].as_str()
+                            let part = v["delta"]["partial_json"]
+                                .as_str()
                                 .ok_or_else(|| Error::new("provider_protocol_error"))?;
                             live.record_fragment(part);
                             args.push_str(part);
                         }
+                        Some("thinking_delta") => {
+                            let part = v["delta"]["thinking"]
+                                .as_str()
+                                .ok_or_else(|| Error::new("provider_protocol_error"))?;
+                            block["thinking"] = json!(
+                                block["thinking"].as_str().unwrap_or_default().to_owned() + part
+                            );
+                            live.reasoning(part);
+                        }
+                        Some("signature_delta") | Some("citations_delta") => {}
                         _ => return Err(Error::new("unsupported_provider_output")),
                     }
                 }

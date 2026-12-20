@@ -15,10 +15,17 @@ const WAIT_TOOL: &str = "platform.run.wait";
 const MODEL_RETRY_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 
 fn transient_model_error(code: &str) -> bool {
-    matches!(code, "provider_timeout" | "provider_network_error" | "provider_stream_error"
-        | "provider_http_408" | "provider_http_429")
-        || code.strip_prefix("provider_http_").and_then(|s| s.parse::<u16>().ok())
-            .is_some_and(|status| (500..600).contains(&status))
+    matches!(
+        code,
+        "provider_timeout"
+            | "provider_network_error"
+            | "provider_stream_error"
+            | "provider_http_408"
+            | "provider_http_429"
+    ) || code
+        .strip_prefix("provider_http_")
+        .and_then(|s| s.parse::<u16>().ok())
+        .is_some_and(|status| (500..600).contains(&status))
 }
 
 async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result<()>>>(
@@ -35,7 +42,9 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
             Err(error) if transient_model_error(&error.code) => error,
             result => return result,
         };
-        let Some((index, seconds)) = delays.next() else { return Err(error) };
+        let Some((index, seconds)) = delays.next() else {
+            return Err(error);
+        };
         let progress = json!({"retry":index+1, "max_retries":MODEL_RETRY_SECONDS.len(),
             "delay_seconds":seconds, "error_code":error.code});
         tokio::select! {
@@ -54,15 +63,19 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
 struct Repetitions(VecDeque<u64>);
 
 fn projection_fingerprints(input: &ModelInput) -> Result<Vec<u64>> {
-    use std::hash::{DefaultHasher,Hash,Hasher};
+    use std::hash::{DefaultHasher, Hash, Hasher};
     fn fingerprint(value: &impl serde::Serialize) -> Result<u64> {
-        let mut hash=DefaultHasher::new();
-        serde_json::to_vec(value).map_err(|_|Error::new("protocol"))?.hash(&mut hash);
+        let mut hash = DefaultHasher::new();
+        serde_json::to_vec(value)
+            .map_err(|_| Error::new("protocol"))?
+            .hash(&mut hash);
         Ok(hash.finish())
     }
-    let mut prefix=Vec::with_capacity(input.turns.len()+1);
-    prefix.push(fingerprint(&(&input.text,&input.system,&input.tools))?);
-    for turn in &input.turns { prefix.push(fingerprint(turn)?); }
+    let mut prefix = Vec::with_capacity(input.turns.len() + 1);
+    prefix.push(fingerprint(&(&input.text, &input.system, &input.tools))?);
+    for turn in &input.turns {
+        prefix.push(fingerprint(turn)?);
+    }
     Ok(prefix)
 }
 
@@ -74,10 +87,25 @@ impl Repetitions {
             let output = &item.output.content;
             let name = item.call.name.as_str();
             let deterministic = matches!(name, "read" | "grep" | "find")
-                || matches!(output["error"].as_str(), Some("edit_no_match" | "edit_ambiguous"
-                    | "edit_overlap" | "patch_context_mismatch" | "edit_conflict" | "invalid_arguments"));
-            if !deterministic || item.output.changed || output["running"] == true
-                || matches!(name, "exec_command" | "write_stdin" | "bash" | WAIT_TOOL | ASK_TOOL) {
+                || matches!(
+                    output["error"].as_str(),
+                    Some(
+                        "edit_no_match"
+                            | "edit_ambiguous"
+                            | "edit_overlap"
+                            | "patch_context_mismatch"
+                            | "edit_conflict"
+                            | "invalid_arguments"
+                    )
+                );
+            if !deterministic
+                || item.output.changed
+                || output["running"] == true
+                || matches!(
+                    name,
+                    "exec_command" | "write_stdin" | "bash" | WAIT_TOOL | ASK_TOOL
+                )
+            {
                 self.0.clear();
                 return 0;
             }
@@ -88,11 +116,16 @@ impl Repetitions {
         }
         self.0.push_back(signature.finish());
         let history = self.0.make_contiguous();
-        (1..=4).map(|period| {
-            let mut chunks = history.rchunks_exact(period);
-            let Some(pattern) = chunks.next() else { return 0 };
-            1 + chunks.take_while(|chunk| *chunk == pattern).count()
-        }).max().unwrap_or(0)
+        (1..=4)
+            .map(|period| {
+                let mut chunks = history.rchunks_exact(period);
+                let Some(pattern) = chunks.next() else {
+                    return 0;
+                };
+                1 + chunks.take_while(|chunk| *chunk == pattern).count()
+            })
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -110,7 +143,9 @@ pub struct Ant {
 }
 impl Ant {
     fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
-        let message = if !task.tools.iter().any(|tool| tool == name) && task.skills.iter().any(|skill| skill == name) {
+        let message = if !task.tools.iter().any(|tool| tool == name)
+            && task.skills.iter().any(|skill| skill == name)
+        {
             format!(
                 "这是技能名，不是工具名。请先调用 skill_load({})，收到成功回执后再调用其提供的工具。",
                 json!({"name":name})
@@ -253,7 +288,9 @@ impl Ant {
             .get(model)
             .ok_or_else(|| Error::new("unknown_model"))?;
         let budget = self.compact_context.then(|| {
-            self.context_budget.clone().unwrap_or_else(|| model.context_budget())
+            self.context_budget
+                .clone()
+                .unwrap_or_else(|| model.context_budget())
         });
         if let Some(budget) = &budget {
             budget.validate()?;
@@ -709,6 +746,18 @@ impl Ant {
                 completed["cache_projection"]=cache;
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
+                    let generation = format!("reasoning-{}", session.requests.len() - 1);
+                    self.emit(&ctx, &sequence, "execution.text_delta", json!({
+                        "generation":generation,
+                        "stream":"thought",
+                        "offset":0,
+                        "text":reasoning,
+                    })).await?;
+                    self.emit(&ctx, &sequence, "execution.text_end", json!({
+                        "generation":generation,
+                        "stream":"thought",
+                        "text":reasoning,
+                    })).await?;
                 }
                 self.emit(&ctx,&sequence,"model_completed",completed).await?;
                 if reply.calls.is_empty() {
@@ -1132,11 +1181,15 @@ impl Ant {
         let output = match result {
             Ok(output) => output,
             Err(error) => {
-                let mut content = json!({"error":error.code,"message":error.message,"details":error.details});
+                let mut content =
+                    json!({"error":error.code,"message":error.message,"details":error.details});
                 if mutating_dispatch && error.code == "cancelled" {
                     content["outcome_unknown"] = json!(true);
                 }
-                ToolOutput { content, changed: false }
+                ToolOutput {
+                    content,
+                    changed: false,
+                }
             }
         };
         (call, output)
@@ -1168,9 +1221,17 @@ impl Ant {
             let Turn::Tools(items) = turn else { continue };
             for item in items {
                 let content = &item.output.content;
-                if item.call.name != "skill_load" || !content["instructions"].is_string() { continue }
-                let Some(name) = content["name"].as_str() else { continue };
-                let revision = self.registry.skills.get(name).and_then(|skill| skill.cache_revision());
+                if item.call.name != "skill_load" || !content["instructions"].is_string() {
+                    continue;
+                }
+                let Some(name) = content["name"].as_str() else {
+                    continue;
+                };
+                let revision = self
+                    .registry
+                    .skills
+                    .get(name)
+                    .and_then(|skill| skill.cache_revision());
                 if revision.is_none() || revision == content["revision"].as_str() {
                     names.insert(name.to_owned());
                 }
@@ -1180,16 +1241,20 @@ impl Ant {
     }
 
     fn skill_receipts(turns: &[Turn]) -> impl Iterator<Item = (&str, &str)> {
-        turns.iter().filter_map(|turn| match turn {
-            Turn::Tools(items) => Some(items),
-            _ => None,
-        }).flatten().filter_map(|item| {
-            let content = &item.output.content;
-            if item.call.name != "skill_load" || !content.get("instructions")?.is_string() {
-                return None;
-            }
-            Some((content.get("name")?.as_str()?, item.call.id.as_str()))
-        })
+        turns
+            .iter()
+            .filter_map(|turn| match turn {
+                Turn::Tools(items) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|item| {
+                let content = &item.output.content;
+                if item.call.name != "skill_load" || !content.get("instructions")?.is_string() {
+                    return None;
+                }
+                Some((content.get("name")?.as_str()?, item.call.id.as_str()))
+            })
     }
 
     fn call_metadata(
@@ -1251,7 +1316,9 @@ impl Ant {
                 None => format!("ant3:{purpose}:{}", first.run_id),
             };
             let hash = Sha256::digest(key);
-            hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            hash.iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
         });
         Ok(
             json!({"purpose":purpose,"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
@@ -1321,7 +1388,9 @@ async fn stop_command_on_update<F: Future<Output = Result<()>>>(
                 Err(_) => continue,
             },
         };
-        if input.cursor <= seen || input.messages.is_empty() { continue; }
+        if input.cursor <= seen || input.messages.is_empty() {
+            continue;
+        }
         seen = input.cursor;
         let status = json!({"id":call.id,"cursor":seen,"elapsed_secs":started.elapsed().as_secs(),
             "quiet_secs":quiet,"output_bytes":bytes});
@@ -1337,7 +1406,10 @@ async fn stop_command_on_update<F: Future<Output = Result<()>>>(
         let live = LiveOutput::internal().with_max_output_tokens(256);
         let decision = CancellationToken::new();
         let _guard = decision.clone().drop_guard();
-        let reply = tokio::time::timeout(Duration::from_secs(15), model.complete(request, &live, decision));
+        let reply = tokio::time::timeout(
+            Duration::from_secs(15),
+            model.complete(request, &live, decision),
+        );
         tokio::pin!(reply);
         loop {
             tokio::select! {
@@ -1389,7 +1461,11 @@ fn timer_wait(arguments: &Value) -> Option<TimerWait> {
     }
     let seconds = arguments.get("seconds")?.as_i64()?;
     let reason = arguments.get("reason")?.as_str()?.trim();
-    if !(crate::limits::RUN_WAIT_MIN_SECONDS..=crate::limits::RUN_WAIT_MAX_SECONDS).contains(&seconds) || reason.is_empty() || reason.chars().count() > crate::limits::RUN_WAIT_REASON_CHARS {
+    if !(crate::limits::RUN_WAIT_MIN_SECONDS..=crate::limits::RUN_WAIT_MAX_SECONDS)
+        .contains(&seconds)
+        || reason.is_empty()
+        || reason.chars().count() > crate::limits::RUN_WAIT_REASON_CHARS
+    {
         return None;
     }
     let now = std::time::SystemTime::now()
