@@ -246,6 +246,10 @@ impl Store {
                         .input_types
                         .iter()
                         .any(|kind| !matches!(kind.as_str(), "text" | "image"))
+                    || options
+                        .reasoning_effort
+                        .as_deref()
+                        .is_some_and(|level| !ant3_models::valid_reasoning_effort(level))
             })
         {
             return Err(fault(400, "invalid_model_options"));
@@ -269,12 +273,12 @@ impl Store {
             };
             let mut options = input.options.get(default_model).cloned().unwrap_or_default();
             if options.reasoning.is_empty() { options.reasoning = input.reasoning.get(default_model).cloned().unwrap_or_default(); }
-            ant3_models::Provider::new_with_reasoning(
+            ant3_models::Provider::new_with_options(
                 input.protocol,
                 default_model.into(),
                 base.into(),
                 key.clone(),
-                Some(options.reasoning.clone()),
+                options,
             )?;
             let reasoning_json = json!(input.reasoning).to_string();
             let options_json = json!(input.options).to_string();

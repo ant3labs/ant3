@@ -24,6 +24,12 @@ pub struct ModelOptions {
     pub input_types: Vec<String>,
     #[serde(default)]
     pub reasoning: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+}
+
+pub fn valid_reasoning_effort(level: &str) -> bool {
+    matches!(level, "low" | "medium" | "high")
 }
 
 fn configured_reasoning_effort(protocol: &Protocol) -> String {
@@ -41,8 +47,13 @@ fn configured_reasoning_effort(protocol: &Protocol) -> String {
 fn mapped_reasoning_effort(
     protocol: &Protocol,
     mapping: Option<&BTreeMap<String, String>>,
+    selected: Option<&str>,
 ) -> String {
-    let level = configured_reasoning_effort(protocol);
+    let level = selected
+        .map(str::trim)
+        .filter(|level| valid_reasoning_effort(level))
+        .map(str::to_owned)
+        .unwrap_or_else(|| configured_reasoning_effort(protocol));
     mapping
         .and_then(|values| values.get(&level))
         .filter(|value| !value.trim().is_empty())
@@ -155,7 +166,11 @@ impl Provider {
             .retry(reqwest::retry::never())
             .build()
             .map_err(|_| fault(500, "http_client_error"))?;
-        let reasoning_effort = mapped_reasoning_effort(&protocol, Some(&options.reasoning));
+        let reasoning_effort = mapped_reasoning_effort(
+            &protocol,
+            Some(&options.reasoning),
+            options.reasoning_effort.as_deref(),
+        );
         Ok(Self {
             protocol,
             model,

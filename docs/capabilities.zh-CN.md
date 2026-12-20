@@ -179,7 +179,6 @@ crates/
 │   │   └── store.rs
 │   └── Cargo.toml
 ├── ant3-models/
-│   ├── examples/
 │   ├── src/
 │   │   ├── lib.rs
 │   │   └── streaming.rs
