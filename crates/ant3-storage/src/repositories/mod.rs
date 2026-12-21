@@ -15,6 +15,7 @@ pub mod routing;
 pub mod runs;
 pub mod lifecycle;
 pub mod web_pages;
+pub mod board_titles;
 pub mod leases;
 mod board;
 mod cli;

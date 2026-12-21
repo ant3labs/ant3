@@ -85,6 +85,19 @@ impl Store {
     ) -> PResult<Vec<ant3_storage::repositories::models::ModelServiceRecord>> {
         self.database.model_service_records()
     }
+    pub(crate) fn storage_next_board_title(
+        &self,
+    ) -> PResult<Option<ant3_storage::repositories::board_titles::BoardTitleRecord>> {
+        self.database.next_board_title()
+    }
+    pub(crate) fn storage_finish_board_title(
+        &self,
+        task: &str,
+        initial_title: &str,
+        title: &str,
+    ) -> PResult<()> {
+        self.database.finish_board_title(task, initial_title, title)
+    }
     pub fn model_service_for_protocol(
         &self,
         protocol: &str,
