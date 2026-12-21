@@ -139,6 +139,20 @@ pub fn set_running_tx(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
     Ok(())
 }
 
+pub fn mark_running_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE runs SET state='running' WHERE id=?", [run])?;
+    Ok(())
+}
+
+pub fn resume_wait_tx(tx: &Transaction<'_>, run: &str, resume_count: u32) -> PResult<()> {
+    tx.execute(
+        "UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",
+        params![resume_count, run],
+    )?;
+    tx.execute("DELETE FROM run_pauses WHERE run_id=?", [run])?;
+    Ok(())
+}
+
 pub fn self_selected_task_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
     Ok(tx
         .query_row(

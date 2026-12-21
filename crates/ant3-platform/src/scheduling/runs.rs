@@ -144,7 +144,7 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
         if matches!(crate::board::task(tx,&task)?["state"].as_str(), Some("pending"|"running")) {
             crate::board::settle(tx,&task,"failed",Some("evidence_source_unavailable"))?;
         }
-        tx.execute("UPDATE runs SET state='running' WHERE id=?", [&run])?;
+        ant3_storage::repositories::runs::mark_running_tx(tx, &run)?;
         finish_run(tx,&run,&agent,"failed",json!({"error":{"code":"evidence_source_unavailable"}}))?;
     }
     let row = ant3_storage::repositories::runs::claim_candidate_tx(
@@ -164,8 +164,7 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
             event(tx, "run.question_expired", &run, json!({"id": question}))?;
         }
         resume_count += 1;
-        tx.execute("UPDATE run_waits SET resume_count=?,wake_at=NULL WHERE run_id=?",params![resume_count,run])?;
-        tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
+        ant3_storage::repositories::runs::resume_wait_tx(tx, &run, resume_count)?;
         event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
     }
     ant3_storage::repositories::runs::set_running_tx(tx, &run, at)?;
@@ -328,8 +327,7 @@ fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<V
 }
 
 pub(crate) fn cancel_parked_run(tx: &Transaction<'_>, run: &str, agent: &str) -> PResult<()> {
-    let previous: Option<String> =
-        tx.query_row("SELECT report FROM runs WHERE id=?", [run], |r| r.get(0))?;
+    let previous = ant3_storage::repositories::runs::report_tx(tx, run)?;
     let mut report: Value = previous
         .as_deref()
         .map(serde_json::from_str)
