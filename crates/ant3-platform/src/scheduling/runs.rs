@@ -17,12 +17,13 @@ impl Store {
     }
     pub fn cancel(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx| {
-            let (state,agent):(String,String)=tx.query_row("SELECT state,instance_id FROM runs WHERE id=?",[run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"run_not_found"))?;
+            let (state, agent) = ant3_storage::repositories::runs::run_state_instance_tx(tx, run)?
+                .ok_or_else(|| fault(404, "run_not_found"))?;
             let cancelled = matches!(state.as_str(), "queued" | "waiting");
             if cancelled {
                 cancel_parked_run(tx, run, &agent)?;
             } else if state == "running" {
-                tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?",[run])?;
+            ant3_storage::repositories::runs::set_run_cancelled_tx(tx, run)?;
             }
             event(tx,"run.cancel_requested",run,json!({"previous_state":state}))?;
             crate::lifecycle::reconcile(tx)?;
@@ -30,11 +31,7 @@ impl Store {
         })
     }
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
-        Ok(self
-            .lock()?
-            .query_row("SELECT cancel_requested FROM runs WHERE id=?", [run], |r| {
-                r.get(0)
-            })?)
+        self.transaction(|tx| ant3_storage::repositories::runs::cancel_requested_tx(tx, run))
     }
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
@@ -144,10 +141,8 @@ impl Store {
         })
     }
     pub fn run(&self, id: &str) -> PResult<Value> {
-        let body: String = self.lock()?.query_row(
-            "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs WHERE id=?",
-            [id], |r| r.get(0),
-        ).optional()?.ok_or_else(|| fault(404, "run_not_found"))?;
+        let body = self.transaction(|tx| ant3_storage::repositories::runs::run_json_tx(tx, id))?
+            .ok_or_else(|| fault(404, "run_not_found"))?;
         Ok(serde_json::from_str(&body)?)
     }
 }
