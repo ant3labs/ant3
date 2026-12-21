@@ -2,6 +2,7 @@
 
 pub mod types;
 pub mod workshop;
+mod board;
 mod cli;
 mod collections;
 mod events;

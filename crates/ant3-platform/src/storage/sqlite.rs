@@ -269,6 +269,25 @@ impl Store {
     pub fn has_active_runs(&self) -> PResult<bool> {
         self.database.has_active_runs()
     }
+    pub fn pending_root_tasks(
+        &self,
+        self_select: bool,
+        at: i64,
+        preset_name: &str,
+        preset_version: &str,
+    ) -> PResult<Vec<String>> {
+        self.database
+            .pending_root_tasks(self_select, at, preset_name, preset_version)
+    }
+    pub fn preset_available(&self, name: &str, version: &str) -> PResult<bool> {
+        self.database.preset_available(name, version)
+    }
+    pub fn active_board_members(&self, root: &str) -> PResult<usize> {
+        self.database.active_board_members(root)
+    }
+    pub fn board_routing_status_from_storage(&self) -> PResult<Vec<Value>> {
+        self.database.board_routing_status()
+    }
     pub fn memory() -> PResult<Self> {
         Self::open(Path::new(":memory:"))
     }

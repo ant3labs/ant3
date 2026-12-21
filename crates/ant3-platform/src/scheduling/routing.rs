@@ -279,20 +279,8 @@ impl Router {
     pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
         let settings = store.settings_config()?;
         let role = settings.default_work_kind()?;
-        let tasks = store.transaction(|tx| {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM board_tasks WHERE parent_id IS NULL AND state='pending'
-                 AND (collaboration=0 OR NOT ?) AND route_state='unassigned' AND result IS NULL
-                 AND energy_budget+energy_refunded-energy_spent-energy_reserved>0
-                 AND (routing_retry_at IS NULL OR routing_retry_at<=?)
-                 AND EXISTS (SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)
-                 ORDER BY created_at,rowid LIMIT 8",
-            )?;
-            let (name, version) = role.preset();
-            let ids = stmt.query_map(params![settings.self_select.enabled, now(), name, version], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(ids)
-        })?;
+        let (name, version) = role.preset();
+        let tasks = store.pending_root_tasks(settings.self_select.enabled, now(), name, version)?;
         if tasks.is_empty() {
             return Ok(());
         }
@@ -337,13 +325,8 @@ impl Router {
             return Ok(());
         }
         let role = settings.default_work_kind()?;
-        let default_available = store.transaction(|tx| {
-            let (name, version) = role.preset();
-            Ok(tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)",
-                params![name, version], |row| row.get::<_, bool>(0),
-            )?)
-        })?;
+        let (name, version) = role.preset();
+        let default_available = store.preset_available(name, version)?;
         let catalog = self.catalog(store, models)?;
         let mut decisions = tokio::task::JoinSet::new();
         for mut task in pending {
@@ -375,13 +358,7 @@ impl Router {
                 // are untrusted data and never grant authority. Each trail carries
                 // its crowding-diluted stimulus (workers already on this root).
                 let root_id = task["root_id"].as_str().unwrap();
-                let crowd: usize = store.transaction(|tx| {
-                    Ok(tx.query_row(
-                        "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
-                        [root_id],
-                        |r| r.get(0),
-                    )?)
-                })?;
+                let crowd = store.active_board_members(root_id)?;
                 let trails = store.board_traces(root_id)?["traces"]
                     .as_array()
                     .unwrap()
@@ -546,9 +523,6 @@ impl Store {
         })
     }
     pub fn board_routing_status(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT json_object('task_id',id,'attempts',routing_attempts,'retry_at',routing_retry_at,'state',routing_state,'error',routing_error,'model',json(routing_model)) FROM board_tasks WHERE routing_order IS NOT NULL ORDER BY routing_order DESC LIMIT 200")?;
-            stmt.query_map([],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str(&r?)?)).collect()
-        })
+        self.board_routing_status_from_storage()
     }
 }
