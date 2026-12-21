@@ -59,7 +59,7 @@
 
 | 能力 | 当前落点 | 目标目录 |
 | --- | --- | --- |
-| Ant 执行循环 | `crates/ant3-core/src/engine.rs`<br>`crates/ant3-core/src/session.rs` | `crates/ant3-core/src/` |
+| Ant 执行循环 | `plugins/harnesses/ant3-harness/src/engine.rs`<br>`plugins/harnesses/ant3-harness/src/session.rs` | `plugins/harnesses/ant3-harness/src/` |
 | 不可变 Preset 发布 | `crates/ant3-domain/src/lib.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
 | Preset 继承与参数化 | `crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
 | 有限批量实例化 | `crates/ant3-platform/src/control/fleets.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/` |
@@ -70,7 +70,7 @@
 | SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs` | `crates/ant3-storage/src/` |
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
-| ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`crates/ant3-worker/src/acp/mod.rs`<br>`crates/ant3-worker/src/acp/timeline.rs`<br>`crates/ant3-worker/src/acp/transport.rs` | `crates/ant3-worker/src/acp/` |
+| ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
 | 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
 | 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -130,25 +130,6 @@ crates/
 │   │   └── native.rs
 │   ├── Cargo.toml
 │   └── build.rs
-├── ant3-core/
-│   ├── examples/
-│   │   └── quickstart.rs
-│   ├── src/
-│   │   ├── context.rs
-│   │   ├── driver.rs
-│   │   ├── engine.rs
-│   │   ├── interaction.md
-│   │   ├── lib.rs
-│   │   ├── limits.rs
-│   │   ├── policy.rs
-│   │   ├── prompt.rs
-│   │   ├── registry.rs
-│   │   ├── session.rs
-│   │   ├── skills.rs
-│   │   ├── trace.rs
-│   │   ├── transport.rs
-│   │   └── work.rs
-│   └── Cargo.toml
 ├── ant3-domain/
 │   ├── src/
 │   │   ├── board.rs
@@ -368,10 +349,6 @@ crates/
 │   └── Cargo.toml
 └── ant3-worker/
     ├── src/
-    │   ├── acp/
-    │   │   ├── mod.rs
-    │   │   ├── timeline.rs
-    │   │   └── transport.rs
     │   ├── actions/
     │   │   └── web/
     │   │       ├── api.rs
@@ -448,9 +425,35 @@ crates/
     └── Cargo.toml
 plugins/
 ├── harnesses/
-│   ├── ant3-harness/
+│   ├── ant3-acp/
 │   │   ├── src/
-│   │   │   └── lib.rs
+│   │   │   ├── workspace/
+│   │   │   │   └── changes.rs
+│   │   │   ├── colony_memory.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── process.rs
+│   │   │   ├── timeline.rs
+│   │   │   ├── transport.rs
+│   │   │   └── workspace.rs
+│   │   └── Cargo.toml
+│   ├── ant3-harness/
+│   │   ├── examples/
+│   │   │   └── quickstart.rs
+│   │   ├── src/
+│   │   │   ├── context.rs
+│   │   │   ├── driver.rs
+│   │   │   ├── engine.rs
+│   │   │   ├── interaction.md
+│   │   │   ├── lib.rs
+│   │   │   ├── limits.rs
+│   │   │   ├── policy.rs
+│   │   │   ├── prompt.rs
+│   │   │   ├── registry.rs
+│   │   │   ├── session.rs
+│   │   │   ├── skills.rs
+│   │   │   ├── trace.rs
+│   │   │   ├── transport.rs
+│   │   │   └── work.rs
 │   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── integrations/

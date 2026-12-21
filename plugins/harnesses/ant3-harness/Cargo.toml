@@ -1,13 +1,27 @@
 [package]
 name = "ant3-harness"
-version = "0.1.0"
+version = "0.2.7"
 edition = "2024"
 rust-version = "1.99"
+description = "Native Ant³ Harness execution plugin"
 license = "MIT"
-description = "Pluggable HarnessBackend contract and native Ant³ Harness adapter"
+readme = "../../../README.md"
+repository = "https://github.com/ant3labs/ant3"
+homepage = "https://github.com/ant3labs/ant3#quick-start"
+keywords = ["agent", "harness", "multi-agent", "llm", "runtime"]
+categories = ["asynchronous"]
 
 [dependencies]
-ant3 = { path = "../../../crates/ant3-core" }
+serde_yaml_ng = "0.10"
+sha2 = "0.11"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+tokio = { version = "1", features = ["time", "macros", "rt", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1", features = ["v4"] }
+
+[[example]]
+name = "quickstart"
+path = "examples/quickstart.rs"

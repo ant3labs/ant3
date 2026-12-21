@@ -47,7 +47,7 @@ On Windows, run `.\ant3.exe install` in PowerShell, then `ant3 up` in a new term
 
 Configure a model or register an ACP executor before publishing tasks. Use `ant3 board` to manage tasks and `ant3 debug` for runtime diagnostics (add `--json` for scripts). [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 
-Run `cargo run --locked --example quickstart` to try the standalone `ant3` runtime without a daemon or model credentials. [Offline example](crates/ant3-core/examples/quickstart.rs) · [Runtime contracts](docs/runtime.md)
+Run `cargo run --locked --example quickstart` to try the standalone `ant3` runtime without a daemon or model credentials. [Offline example](plugins/harnesses/ant3-harness/examples/quickstart.rs) · [Runtime contracts](docs/runtime.md)
 
 ## Architecture
 

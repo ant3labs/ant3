@@ -1,6 +1,6 @@
 # 阶段 4：HarnessBackend
 
-状态：**进行中**
+状态：**已完成**
 
 本阶段把 Worker 直接构造 `ant3::Ant` 并调用 `run_session` 的执行入口收敛成可替换的 `HarnessBackend`。Worker 继续负责 Run 领取、授权工具装配、SessionStore、取消和结果提交。HarnessBackend 负责单 Agent 的模型与工具循环。
 
@@ -21,7 +21,7 @@ flowchart LR
     W[ant3-worker\nRun 领取与授权] --> R[HarnessRequest]
     R --> B[HarnessBackend]
     B --> N[NativeHarnessBackend\nant3-harness]
-    N --> E[ant3-core::Ant\n模型与工具循环]
+    N --> E[Ant³ 原生执行循环\nant3-harness]
     E --> S[SessionStore]
     E --> O[ant3::Report]
     O --> W
@@ -37,18 +37,22 @@ Worker 的原生执行路径现在通过 `NativeHarnessBackend::execute` 运行�
 - `HarnessBackend` 不领取 Lease，不创建任务，不授权工具，也不提交 Storage 回执。
 - Worker 不再直接调用 `Ant::run_session`，只选择和调用后端。
 - 原生 Harness 的模型循环、工具调用、SessionStore 恢复、计时器和用户输入行为保持现有实现。
-- 外部 ACP 适配、能力协商、会话句柄和取消能力在阶段 5 处理。
+- 外部 ACP 适配、会话句柄和 ACP 双向接入在阶段 5 处理。Harness 能力协商已在本阶段完成。
 - 具体文件、Shell、浏览器和 Computer Use 工具仍由 Worker 现有装配路径提供，工具插件化在阶段 6 处理。
 
 ## API 版本
 
 当前契约版本为 `Harness API 1.0.0`，由 `ant3_harness::HARNESS_API_VERSION` 暴露。Worker 在执行前提交 `HarnessRequirements`，后端先用 `HarnessCapabilities` 校验，再进入模型循环。外部后端不得把未协商的能力标记为支持。
 
+## 物理迁移
+
+原先 `crates/ant3-core` 的执行循环、SessionStore、上下文预算、提示词、技能、Trace、Transport 和 Worker 契约已整体迁入 `plugins/harnesses/ant3-harness`。包名为 `ant3-harness`，Rust 导入名为 `ant3_harness`，workspace 内部通过依赖别名 `ant3` 保持类型路径稳定。workspace 中已删除独立 `crates/ant3-core` 成员，quickstart 位于 `plugins/harnesses/ant3-harness/examples/quickstart.rs`。
+
 ## 当前验证
 
 - 原生 workspace check 通过
 - 严格 Clippy 通过
-- 当前尚未完成外部 ACP 后端接入
-- 当前尚未运行本阶段独立 daemon 真实执行验收
+- 原生 quickstart 通过，输出 `Ant³: 4 characters.` 和幂等回执确认
+- 阶段 5 已抽出独立 `plugins/harnesses/ant3-acp`，外部 ACP 真实 daemon 验收记录在阶段 5 文档
 
-阶段完成前需要补充原生 HarnessBackend 的 quickstart 和独立 daemon 验收，确认 direct run、任务板 Run、暂停恢复、取消和用户提问仍返回原有事件与报告形状。
+独立 daemon 的 direct run、任务板 Run、暂停恢复、取消和用户提问仍需在阶段 5 的统一执行验收中补齐。

@@ -10,7 +10,7 @@ description = "Local Ant³ control plane and inspection console"
 ant3-storage = { path = "../ant3-storage" }
 ant3-domain = { path = "../ant3-domain" }
 ant3-models = { path = "../ant3-models" }
-ant3 = { path = "../ant3-core" }
+ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "blob"] }

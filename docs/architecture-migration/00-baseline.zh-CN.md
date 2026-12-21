@@ -25,7 +25,7 @@
 
 | 事实 | 当前落点 | 对迁移的影响 |
 | --- | --- | --- |
-| 当前 `crates/ant3-core` 是单 Agent 执行循环 | `engine.rs`、`session.rs`、`context.rs`、`registry.rs` | 目标上迁为 `ant3-harness`，不要误称为蚁群 Core |
+| 当前 `plugins/harnesses/ant3-harness` 是单 Agent 执行循环 | `engine.rs`、`session.rs`、`context.rs`、`registry.rs` | 目标上迁为 `ant3-harness`，不要误称为蚁群 Core |
 | `ant3-domain` 被多层直接引用 | CLI、Server、Platform、Models、Worker 和 App | 不能第一步删除，需要先按所有者迁移 |
 | ACP 执行分支前要求任务板上下文 | `crates/ant3-worker/src/runner.rs` | 阶段 1 必须切出无任务板的直接执行入口 |
 | 现有工具由 Worker 和内部 Capability Registry 共同装配 | Worker 的本机工具、Platform 工具和 Capability Registry | 阶段 2 将 Registry 收敛到 `ant3-plugin-api` 与 `ant3-plugin-host`，再逐族搬迁 |
@@ -95,7 +95,7 @@ macOS App 和 iOS App 在内核稳定前不跟随中间态模块。阶段 13 只
 - 新建 `ant3-plugin-api`。
 - 新建 `ant3-plugin-host`。
 - 删除或移动 `ant3-domain`。
-- 物理移动 `crates/ant3-core`。
+- 物理移动 `plugins/harnesses/ant3-harness`。
 - 修改 macOS App 或 iOS App。
 - 全量搬迁 SQL。
 - 改写 ACP 协议。

@@ -1,0 +1,24 @@
+[package]
+name = "ant3-acp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "ACP Harness adapter plugin for external agent executors"
+
+[dependencies]
+ant3 = { package = "ant3-harness", path = "../ant3-harness" }
+ant3-platform = { path = "../../../crates/ant3-platform" }
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
+ant3-plugin-host = { path = "../../../crates/ant3-plugin-host" }
+ant3-mcp = { path = "../../integrations/ant3-mcp", features = ["mcp"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "io-util", "process"] }
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+base64 = "0.23"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }

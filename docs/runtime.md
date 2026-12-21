@@ -1,6 +1,6 @@
 # Ant³ runtime contracts
 
-Detailed behavior and integration boundaries for the Rust runtime. Start with the [README](../README.md), [offline example](../crates/ant3-core/examples/quickstart.rs), or [中文导读](runtime-guide.zh-CN.md).
+Detailed behavior and integration boundaries for the Rust runtime. Start with the [README](../README.md), [offline example](../plugins/harnesses/ant3-harness/examples/quickstart.rs), or [中文导读](runtime-guide.zh-CN.md).
 
 ## Composition
 

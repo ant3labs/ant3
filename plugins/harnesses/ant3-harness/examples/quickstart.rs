@@ -1,7 +1,7 @@
 //! Offline model → tool → model execution and duplicate-delivery handling.
 //! Run with `cargo run --locked --example quickstart`.
 use async_trait::async_trait;
-use ant3::{
+use ant3_harness::{
     AgentProfile, Call, CancellationToken, Context, Error, Ant, InboundEvent, Limits,
     LiveOutput, Model, ModelInput, ModelReply, Registry, Request, Result, Source, Tool, ToolOutput,
     ToolSpec, Turn, session::MemorySessionStore,

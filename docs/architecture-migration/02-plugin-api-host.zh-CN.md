@@ -99,7 +99,7 @@ flowchart LR
 
 ## Worker 接入
 
-Worker 当前把目录搜索和导入历史查询封装为 `platform.context` 静态插件。每次 Run 创建 Host，执行注册和启动，再通过 Run ID 申请授权视图。Harness 适配器从授权视图取出能力并转换为 `ant3-core::Tool`。旧的 `ant3-plugins` 兼容门面已删除。
+Worker 当前把目录搜索和导入历史查询封装为 `platform.context` 静态插件。每次 Run 创建 Host，执行注册和启动，再通过 Run ID 申请授权视图。Harness 适配器从授权视图取出能力并转换为 `ant3-harness::Tool`。旧的 `ant3-plugins` 兼容门面已删除。
 
 任务板和 direct run 都沿用同一装配机制。当前阶段只迁移两类上下文能力，文件、Shell、浏览器、Computer Use、Board、模型和 Core 工具保留原路径，后续阶段按工具族逐步迁移。
 

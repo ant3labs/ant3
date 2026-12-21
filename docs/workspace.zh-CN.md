@@ -4,7 +4,7 @@
 
 | Crate | 职责 | 项目内直接依赖 |
 | --- | --- | --- |
-| `ant3`（目录 `ant3-core`） | 单 Agent 执行内核 | 无 |
+| `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | 无 |
 | `ant3-domain` | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
 | `ant3-models` | 三类模型协议、配置加载与 Provider | core、domain |
 | `ant3-plugin-api` | 插件清单、能力契约和调用输出 | 无 |

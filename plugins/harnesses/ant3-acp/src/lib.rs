@@ -1,9 +1,21 @@
-//! Run-scoped system plugin for operator-registered ACP executors.
+//! ACP Harness adapter for operator-registered external agents.
+
+mod limits {
+    pub const ACP_SESSIONS_PER_RUN: usize = 16;
+    pub const ACP_PROMPT_BYTES: usize = 1024 * 1024;
+    pub const ACP_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3_600);
+    pub const ACP_FRAME_BYTES: u64 = 8 * 1024 * 1024;
+    pub const ACP_OUTPUT_BYTES: usize = 256 * 1024;
+}
+/// Run-scoped system plugin for operator-registered ACP executors.
 mod timeline;
 mod transport;
-pub(super) use transport::approve;
+mod workspace;
+mod colony_memory;
+mod process;
+pub use transport::approve;
 
-use crate::Mutex;
+use tokio::sync::Mutex;
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
 use ant3_platform::{domain::permissions::ApprovalMode, presets::AgentChoice, store::Store};
 use serde::Deserialize;
@@ -16,14 +28,14 @@ use std::{
 };
 use transport::Session;
 
-use crate::limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
-pub(super) use crate::limits::ACP_PROMPT_BYTES as MAX_PROMPT;
-use crate::limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
+use limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
+pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
+use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
 
-pub(super) struct SelectedRequest {
+pub struct SelectedRequest {
     pub choice: AgentChoice,
     pub mode: Option<ApprovalMode>,
     pub prompt: String,
@@ -132,7 +144,7 @@ impl AcpExecutors {
         &self.1
     }
 
-    pub(super) fn capability(&self) -> Option<ToolSpec> {
+    pub fn capability(&self) -> Option<ToolSpec> {
         (!self.0.is_empty()).then(|| self.tool_spec(None))
     }
 
@@ -157,7 +169,7 @@ impl AcpExecutors {
                 "required":["executor","prompt"],
                 "properties":{
                     "executor":{"type":"string","enum":executors},
-                    "track_paths":crate::workspaces::changes::tracking_schema(),
+                    "track_paths":crate::workspace::changes::tracking_schema(),
                     "prompt":{"type":"string","minLength":1,"maxLength":MAX_PROMPT},
                     "session_id":{"type":"string","description":"Handle returned earlier in this Run"}
                 }
@@ -166,7 +178,7 @@ impl AcpExecutors {
         }
     }
 
-    pub(super) fn tool(
+    pub fn tool(
         &self,
         store: Store,
         workspace: PathBuf,
@@ -207,7 +219,7 @@ impl AcpExecutors {
         self.0.contains_key(executor)
     }
 
-    pub(super) async fn run_selected(
+    pub async fn run_selected(
         &self,
         store: Store,
         workspace: PathBuf,
@@ -311,7 +323,7 @@ impl Tool for AcpTool {
         } else if sessions.len() == MAX_SESSIONS {
             return Err(Error::new("acp_session_limit"));
         }
-        let changes=crate::workspaces::changes::CommandChange::start(
+        let changes=crate::workspace::changes::CommandChange::start(
             &self.store,&context.event_id,&self.workspace,&input.track_paths).await?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
             let active = sessions.remove(&handle).unwrap();

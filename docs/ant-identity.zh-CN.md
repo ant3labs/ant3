@@ -27,7 +27,7 @@ Mac 的「补充当前任务」按根任务投递，同根的可交互 Run 各�
 
 任务板的一轮执行结束后，可将成员置为可唤醒状态，释放 Worker，并保留实例 ID、Preset 版本、任务成员关系及可用的会话和工作区。召回时在新 Run 中加载这些状态，原 Run 的结果、工具回执和验收记录继续关联原 Run。调度器在启动前检查当前权限、任务范围、容量和预算，同一实例的执行继续串行，重复提交同一条召回消息只产生一个 Run。[工作区续接设计](workspace-continuation.zh-CN.md)
 
-内置 Harness 可加载已保存的会话。当前外部 ACP 适配器通过 `session/new` 建立会话。召回 ACP 蚂蚁时，原有实例身份和可用工作区可以沿用，原对话的续接取决于执行器是否支持恢复及平台是否接入该能力。[ACP 会话创建](../crates/ant3-worker/src/acp/transport.rs#L215)
+内置 Harness 可加载已保存的会话。当前外部 ACP 适配器通过 `session/new` 建立会话。召回 ACP 蚂蚁时，原有实例身份和可用工作区可以沿用，原对话的续接取决于执行器是否支持恢复及平台是否接入该能力。[ACP 会话创建](../plugins/harnesses/ant3-acp/src/transport.rs#L215)
 
 实例休眠的保留期限、配额和历史 `terminated` 实例能否迁入可唤醒状态，留待实现时确定。
 

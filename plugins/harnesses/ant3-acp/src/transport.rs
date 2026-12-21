@@ -39,7 +39,7 @@ impl Drop for PendingApproval<'_> {
     }
 }
 
-pub(crate) async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_platform::domain::permissions::ApprovalMode>) -> bool {
+pub async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_platform::domain::permissions::ApprovalMode>) -> bool {
     let mode = mode.unwrap_or(ant3_platform::domain::permissions::ApprovalMode::Ask);
     let Ok(id) = store.request_approval_in_mode(run, prompt, mode) else { return false };
     let pending = PendingApproval { store, run, id };
@@ -149,7 +149,7 @@ impl Session {
         workspace: &Path,
         choice: Option<&ant3_platform::presets::AgentChoice>,
         default_model: Option<&str>,
-        changes: Option<&crate::workspaces::changes::CommandChange>,
+        changes: Option<&crate::workspace::changes::CommandChange>,
         memory: Option<Memory>,
         history: Option<History>,
     ) -> ProtocolResult<Self> {

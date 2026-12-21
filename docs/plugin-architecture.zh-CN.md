@@ -17,7 +17,7 @@
 
 **读图索引**　[宿主](#host) · [装配与依赖](#composition) · [执行路径](#execution) · [Harness 与 ACP](#acp) · [Core](#core) · [工具与插件](#catalog) · [设备和存储](#storage) · [独立部署](#profiles)
 
-**名称对照**　现有 [crates/ant3-core](../crates/ant3-core/) 中的单 Agent 循环对应目标包 `plugins/harnesses/ant3-harness`。目标包 `plugins/orchestrators/ant3-core` 专指蚁群编排。插件契约和 Host 位于 [crates/ant3-plugin-api](../crates/ant3-plugin-api/) 与 [crates/ant3-plugin-host](../crates/ant3-plugin-host/)，MCP 适配器位于 `plugins/integrations/ant3-mcp`。
+**名称对照**　单 Agent 循环位于 [plugins/harnesses/ant3-harness](../plugins/harnesses/ant3-harness/)。目标包 `plugins/orchestrators/ant3-core` 专指蚁群编排。插件契约和 Host 位于 [crates/ant3-plugin-api](../crates/ant3-plugin-api/) 与 [crates/ant3-plugin-host](../crates/ant3-plugin-host/)，MCP 适配器位于 `plugins/integrations/ant3-mcp`。
 
 <a id="host"></a>
 ## 1. 宿主边界

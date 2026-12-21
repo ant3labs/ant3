@@ -27,7 +27,7 @@ cargo run --locked -p ant3-cli -- debug
 
 ## Workspace boundaries
 
-The `ant3` library lives in `crates/ant3-core`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](.github/scripts/check-boundaries.py)
+The `ant3` library lives in `plugins/harnesses/ant3-harness`. The `ant3` command is built by `ant3-cli`. Domain contracts, model providers, plugin protocol and SDK, plugin hosting, worker execution, device linking, and HTTP clients have their own crates. `ant3-platform` owns application services and business transactions. `ant3-storage` owns SQLite and session persistence. `ant3-server` owns HTTP and the MCP server adapter. Check the workspace dependency rules before adding a cross-crate dependency. [Workspace manifest](Cargo.toml) · [Dependency checks](.github/scripts/check-boundaries.py)
 
 Keep CLI configuration examples in crates/ant3-cli/examples. Use Ant³ in user-facing text and `ant3` as the technical identifier. [Brand usage](docs/brand/README.md)
 

@@ -1,6 +1,6 @@
 use super::recovery::core_error;
 use super::*;
-use ant3_harness::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
+use ant3::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 pub(super) struct InputSource;
@@ -127,7 +127,7 @@ impl Tool for ClaimedTool {
             };
             let approved = tokio::select! {
                 _ = cancel.cancelled() => false,
-                allowed = super::acp::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
+                allowed = ant3_acp::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
             };
             if !approved || cancel.is_cancelled() {
                 return Err(Error::new("approval_denied"));
@@ -616,7 +616,7 @@ pub(super) async fn execute(
             let task = task_input.as_str().unwrap_or_default();
             let mut prompt = format!("{instructions}\n\n{task}");
             prompt.push_str(
-                &conversation.prompt(super::acp::MAX_PROMPT.saturating_sub(prompt.len())),
+                &conversation.prompt(ant3_acp::MAX_PROMPT.saturating_sub(prompt.len())),
             );
             prompt
         };
@@ -625,7 +625,7 @@ pub(super) async fn execute(
                 store.clone(),
                 workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?,
                 run,
-                super::acp::SelectedRequest {
+                ant3_acp::SelectedRequest {
                     choice,
                     mode: permissions.mode,
                     prompt,

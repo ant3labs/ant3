@@ -6,11 +6,11 @@
     "status": "implemented",
     "detail": "模型→工具→模型循环、独立会话、观察与持久回执；运行内核可脱离平台使用。",
     "source": [
-      "crates/ant3-core/src/engine.rs",
-      "crates/ant3-core/src/session.rs"
+      "plugins/harnesses/ant3-harness/src/engine.rs",
+      "plugins/harnesses/ant3-harness/src/session.rs"
     ],
     "target": [
-      "crates/ant3-core/src/"
+      "plugins/harnesses/ant3-harness/src/"
     ],
     "verification": "existing-tests",
     "scope": "current",
@@ -195,12 +195,12 @@
     "detail": "ACP v1 stdio 支持直接执行和按配置在 Run 内委派。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。",
     "source": [
       "crates/ant3-server/src/desktop_acp.rs",
-      "crates/ant3-worker/src/acp/mod.rs",
-      "crates/ant3-worker/src/acp/timeline.rs",
-      "crates/ant3-worker/src/acp/transport.rs"
+      "plugins/harnesses/ant3-acp/src/lib.rs",
+      "plugins/harnesses/ant3-acp/src/timeline.rs",
+      "plugins/harnesses/ant3-acp/src/transport.rs"
     ],
     "target": [
-      "crates/ant3-worker/src/acp/"
+      "plugins/harnesses/ant3-acp/src/"
     ],
     "verification": "existing-tests",
     "scope": "current",
