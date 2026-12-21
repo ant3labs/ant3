@@ -210,10 +210,9 @@ impl Store {
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {
                 return Ok(value);
             }
-            let used: usize = tx.query_row(
-                "SELECT count(*) FROM commands WHERE scope='board:' || ?",
-                [&command_scope],
-                |r| r.get(0),
+            let used = ant3_storage::repositories::commands::command_count_for_scope_tx(
+                tx,
+                &format!("board:{command_scope}"),
             )?;
             if used >= TRACE_DEPOSITS_PER_RUN {
                 return Err(fault(409, "board_trace_quota"));

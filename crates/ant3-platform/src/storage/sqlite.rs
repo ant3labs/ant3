@@ -136,6 +136,18 @@ impl Store {
     ) -> PResult<bool> {
         self.database.record_site(host, outcome, kind, topics)
     }
+    pub fn command_count_for_scope(&self, scope: &str) -> PResult<usize> {
+        self.database.command_count_for_scope(scope)
+    }
+    pub fn operation_fleet_active(&self, fleet: &str) -> PResult<bool> {
+        self.database.operation_fleet_active(fleet)
+    }
+    pub fn operation_fleet_active_count(&self, fleet: &str) -> PResult<usize> {
+        self.database.operation_fleet_active_count(fleet)
+    }
+    pub fn run_has_operation(&self, run: &str, scope: &str) -> PResult<bool> {
+        self.database.run_has_operation(run, scope)
+    }
     pub fn reserve_workshop_command(
         &self,
         workshop: &str,
