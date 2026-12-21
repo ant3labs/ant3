@@ -114,22 +114,13 @@ pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 // Resume from the same atomic receipts as the board writes. Never copy
 // model reasoning, executable state, other participants' commands or tokens.
 fn board_checkpoint(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
-    let Some(generation) = tx.query_row(
-        "SELECT generation FROM remote_run_dispatches WHERE run_id=?", [run],
-        |row| row.get::<_, i64>(0),
-    ).optional()? else { return Ok(None); };
-    let mut stmt = tx.prepare(
-        "SELECT json_object('tool',substr(scope,7,instr(substr(scope,7),':')-1),
-            'command_key',key,'arguments',json(fingerprint),
-            'status',json_extract(response,'$.status'),'revision',json_extract(response,'$.revision'))
-         FROM commands WHERE scope IN ('board:progress:'||?1,'board:trace:'||?1,'board:note:'||?1)
-         AND key!='remote-started' ORDER BY rowid DESC LIMIT 33",
-    )?;
+    let Some(generation) = ant3_storage::repositories::runs::dispatch_generation_tx(tx, run)? else {
+        return Ok(None);
+    };
     let mut receipts = vec![];
     let mut remaining: usize = 24 * 1024;
     let mut truncated = false;
-    for row in stmt.query_map([run], |row| row.get::<_, String>(0))? {
-        let row = row?;
+    for row in ant3_storage::repositories::runs::checkpoint_receipts_tx(tx, run)? {
         if row.len() > remaining || receipts.len() == 32 {
             truncated = true;
             break;
@@ -138,9 +129,8 @@ fn board_checkpoint(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
         receipts.push(serde_json::from_str::<Value>(&row)?);
     }
     receipts.reverse();
-    let mut files=tx.prepare("SELECT id,name,digest,bytes FROM workspace_artifacts WHERE run_id=? ORDER BY created_at DESC LIMIT 16")?;
-    for file in files.query_map([run],|r|Ok(json!({"tool":"publish","id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"digest":r.get::<_,String>(2)?,"bytes":r.get::<_,i64>(3)?})))? {
-        receipts.push(file?);
+    for (id, name, digest, bytes) in ant3_storage::repositories::runs::published_artifacts_for_run_tx(tx, run)? {
+        receipts.push(json!({"tool":"publish","id":id,"name":name,"digest":digest,"bytes":bytes}));
     }
     Ok(Some(json!({"generation":generation,"committed":receipts,"truncated":truncated})))
 }
