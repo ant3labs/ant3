@@ -30,19 +30,8 @@ impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
         database.upgrade()?;
-        let models = database.transaction(|tx| {
-            // Each publisher reports its own cumulative counters. Never export this view.
-            tx.execute_batch("CREATE TEMP TABLE workshop_experience(
-                device TEXT, preset_name TEXT, preset_version TEXT, successes INTEGER,
-                failures INTEGER, energy_spent INTEGER, PRIMARY KEY(device,preset_name,preset_version));
-                CREATE TEMP VIEW swarm_experience AS
-                SELECT preset_name,preset_version,sum(successes) successes,sum(failures) failures,
-                  sum(energy_spent) energy_spent FROM (
-                    SELECT preset_name,preset_version,successes,failures,energy_spent FROM preset_experience
-                    UNION ALL SELECT preset_name,preset_version,successes,failures,energy_spent FROM workshop_experience
-                ) GROUP BY preset_name,preset_version;")?;
-            super::model_services::load(tx)
-        })?;
+        database.prepare_model_experience_views()?;
+        let models = super::model_services::load(database.model_service_records()?)?;
         Ok(Self {
             database,
             execution_lease: None,
@@ -87,6 +76,43 @@ impl Store {
     }
     pub fn desktop_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
         self.database.desktop_provider_connections()
+    }
+    pub fn model_service_records(
+        &self,
+    ) -> PResult<Vec<ant3_storage::repositories::models::ModelServiceRecord>> {
+        self.database.model_service_records()
+    }
+    pub fn model_service_for_protocol(
+        &self,
+        protocol: &str,
+    ) -> PResult<Option<ant3_storage::repositories::models::ModelServiceRecord>> {
+        self.database.model_service_for_protocol(protocol)
+    }
+    pub fn model_service_key(
+        &self,
+        id: Option<&str>,
+        protocol: &str,
+        base_url: &str,
+    ) -> PResult<String> {
+        self.database.model_service_key(id, protocol, base_url)
+    }
+    pub fn model_service_default_model(&self, id: &str) -> PResult<Option<String>> {
+        self.database.model_service_default_model(id)
+    }
+    pub fn save_model_service_record(
+        &self,
+        record: &ant3_storage::repositories::models::ModelServiceWrite<'_>,
+    ) -> PResult<()> {
+        self.database.save_model_service(record)
+    }
+    pub fn model_service_exists(&self, id: &str) -> PResult<bool> {
+        self.database.model_service_exists(id)
+    }
+    pub fn delete_model_service(&self, id: &str) -> PResult<()> {
+        self.database.delete_model_service(id)
+    }
+    pub fn set_default_model_service(&self, id: &str) -> PResult<()> {
+        self.database.set_default_model_service(id)
     }
     pub fn reserve_workshop_command(
         &self,

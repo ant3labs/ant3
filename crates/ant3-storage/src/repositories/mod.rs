@@ -3,6 +3,7 @@
 pub mod types;
 pub mod workshop;
 pub mod telemetry_export;
+pub mod models;
 mod board;
 mod cli;
 mod collections;
