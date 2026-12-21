@@ -55,6 +55,23 @@ flowchart LR
 - `ant3-worker` 继续负责把 `Store`、工作区路径、Preset 选择和审批模式传入插件，并通过同一个 `HarnessRequest` 调用原生与 ACP 后端。
 - `ant3-acp` 复制了 ACP 所需的工作区跟踪和上下文 MCP 装配代码，后续阶段再把这些通用宿主能力归并到独立 Host API，避免插件内部保留重复实现。
 
+## 真实 daemon 验收记录
+
+本轮使用现有 macOS Ant³ 数据目录启动新构建的 daemon，监听 `127.0.0.1:7345`。没有创建新的产品数据目录。ACP smoke executor 使用独立的进程配置和一个最小 ACP v1 stdio 适配器，未调用外部模型或第三方服务。
+
+| 检查项 | 结果 | 证据 |
+| --- | --- | --- |
+| daemon 健康 | 通过 | `GET /health` 返回 `200` 和 `{"status":"ok","product":"Ant³","stage":"kernel-preview"}` |
+| direct Run 进入 ACP 后端 | 通过 | Run `a34f14a2f1174f2ea15723de1942fa3a` 状态 `completed`，报告含 `harness_backend=ant3-acp`、`executor=fake` 和 `stop_reason=end_turn` |
+| ACP 文本返回 | 通过 | 同一 Run 报告含 `output=ACP OK: ...`，`output_truncated=false` |
+| ACP 失败结算 | 代码路径通过，真实失败请求未单独注入 | `AcpHarnessBackend::execute` 的错误直接返回 Worker，Run 由统一 Lease 结算逻辑标记失败 |
+| ACP 取消 | 通过 | Board Run `b3d7a3a117cb4d8dad1786a8acea882f` 被取消后，任务结果为 `error.code=cancelled`，状态为 `cancelled` |
+| Board ACP 执行 | 未完成 | 现有数据库中已有大量 `worker-ant` 实例，任务路由选中了历史 `worker-ant` 快照，执行档案为 `harness_backend=ant3-harness`，没有把该次任务强行改派给 ACP |
+| ACP 权限审批 | 未完成 | smoke executor 没有发起 `session/request_permission`，本轮未伪造审批结果 |
+| ACP 时间线 | 部分通过 | ACP 文本结果和 `stop_reason` 已回到统一报告，独立的事件游标核对还需下一轮完成 |
+
+验收过程中创建的 `stage5-acp-smoke` Preset/Fleet 属于现有数据库中的运行态记录。由于数据库中存在一个会在 daemon 恢复时重新出现的同名活动 Fleet，停止 daemon 后保留了这些记录，没有直接修改 SQLite 删除它们。正式验收应使用隔离数据目录并在获得该目录授权后运行，避免污染用户的既有数据库。
+
 ## 下一步
 
 1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
