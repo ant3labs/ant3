@@ -224,26 +224,33 @@ pub(super) fn project(g: &Group, board: &mut Value) {
 // Commit the outbox event and completion marker atomically. Unsent replies are
 // discovered again after a restart. Each peer's chat cursor handles redelivery.
 pub(super) fn settle(store: &Store, g: &Group) -> ServerResult<()> {
-    store.transaction(|tx|{
-        let mut stmt=tx.prepare("SELECT p.root,t.id,t.instance_id,t.run_id,t.state,json_extract(t.result,'$.output'),t.title FROM workshop_participation p JOIN board_tasks t ON t.id=p.task WHERE p.workshop=? AND p.sent=0 AND t.state IN ('completed','cancelled','failed','interrupted')")?;
-        let rows=stmt.query_map([&g.workshop],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?)))?.collect::<Result<Vec<_>,_>>()?;
-        drop(stmt);
-        for (root,id,instance,run,state,output,title) in rows{
-            let text=output.filter(|s|!s.trim().is_empty()).unwrap_or_else(||format!("任务状态 · {state}"));
-            let text=text.chars().take(12000).collect::<String>();
-            let model:Option<String>=tx.query_row("SELECT json_extract(body,'$.data.model') FROM events WHERE kind='execution.model_started' AND subject=? ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?.flatten();
-            let agent:Option<String>=tx.query_row("SELECT agent FROM workshop_lineage WHERE workshop=? AND task=?",params![g.workshop,id],|r|r.get(0)).optional()?;
-            let body=json!({"agent_id":agent.or(instance.clone()),"model":model,"text":text,"quote":title,"source_device":g.device,"instance_id":instance,"run_id":run,"task_id":id,"participation_root":root,"state":state});
-            tx.execute("INSERT INTO events(kind,subject,body,at) VALUES('chat.message',?,?,?)",params![format!("participant:{root}:{}",g.device),body.to_string(),now()])?;
-            tx.execute("UPDATE workshop_participation SET sent=1 WHERE workshop=? AND root=?",params![g.workshop,root])?;
-        }
-        Ok(())
-    })?;
+    for row in store.workshop_settlement_rows(&g.workshop)? {
+        let text = row
+            .output
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| format!("任务状态 · {}", row.state));
+        let text = text.chars().take(12000).collect::<String>();
+        let model = row
+            .run
+            .as_deref()
+            .map(|run| store.workshop_model_started(run))
+            .transpose()?
+            .flatten();
+        let agent = store.workshop_lineage_agent(&g.workshop, &row.task)?;
+        let body = json!({"agent_id":agent.or(row.instance.clone()),"model":model,"text":text,"quote":row.title,"source_device":g.device,"instance_id":row.instance,"run_id":row.run,"task_id":row.task,"participation_root":row.root,"state":row.state});
+        store.record_workshop_settlement(
+            &g.workshop,
+            &row.root,
+            &format!("participant:{}:{}", row.root, g.device),
+            &body.to_string(),
+            now(),
+        )?;
+    }
     Ok(())
 }
 
 pub(in crate::api) fn root_view(store: &Store, g: &Group, id: &str) -> PResult<Option<Value>> {
-    if !store.transaction(|tx|Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_participation WHERE workshop=? AND task=? AND root=task)",params![g.workshop,id],|r|r.get::<_,bool>(0))?))? {return Ok(None);}
+    if !store.workshop_root_participation_exists(&g.workshop, id)? {return Ok(None);}
     let mut board = json!({"tasks":[store.board_task(id)?]});
     annotate(store, g, &mut board)?;
     if board["tasks"][0]["participation_root"] != id {
@@ -338,18 +345,10 @@ pub(super) fn activity(
     member: &Member,
     after: i64,
 ) -> PResult<Vec<Activity>> {
-    Ok(store.transaction(|tx|{
-        let mut q=tx.prepare("SELECT e.seq,e.at,p.root,p.task,m.run_id,m.instance_id,i.preset_name,e.kind,e.body
-           FROM workshop_participation p JOIN board_members m ON m.task_id=p.task
-           JOIN board_tasks t ON t.id=p.task JOIN instances i ON i.id=m.instance_id JOIN events e ON e.subject IN (p.task,m.run_id)
-           WHERE p.workshop=? AND p.root!=p.task AND e.seq>? AND EXISTS (SELECT 1 FROM json_each(p.members) WHERE value=?)
-             AND e.kind IN ('board.task_claimed','board.task_settled','board.progress_updated','execution.tool_started','execution.tool_completed','execution.model_started')
-             AND (e.subject=m.run_id OR json_extract(e.body,'$.run_id')=m.run_id OR (e.kind='board.task_settled' AND t.run_id=m.run_id))
-           ORDER BY e.seq LIMIT 64")?;
-        let rows=q.query_map(params![g.workshop,after,member.id],|r|Ok((Activity{seq:r.get(0)?,at:r.get(1)?,root:r.get(2)?,task_id:r.get(3)?,run_id:r.get(4)?,instance_id:r.get(5)?,preset_name:r.get(6)?,kind:r.get(7)?,data:Value::Null},r.get::<_,String>(8)?)))?;
-        let mut result=vec![];
-        for row in rows {
-            let(mut a,raw)=row?;
+    let mut result = Vec::new();
+    for row in store.workshop_activity_rows(&g.workshop, after, &member.id)? {
+            let mut a=Activity{seq:row.seq,at:row.at,root:row.root,task_id:row.task,run_id:row.run,instance_id:row.instance,preset_name:row.preset,kind:row.kind,data:Value::Null};
+            let raw = row.body;
             let body:Value=serde_json::from_str(&raw)?;
             let d=&body["data"];
             a.data=match a.kind.as_str(){
@@ -359,13 +358,12 @@ pub(super) fn activity(
                 _=>json!({"run_id":a.run_id,"state":body["state"],"message":body["message"],"title":body["title"]}),
             };
             result.push(a);
-        }
-        Ok(result)
-    })?)
+    }
+    Ok(result)
 }
 
 pub(super) fn import_activity(
-    tx: &Transaction<'_>,
+    store: &Store,
     g: &Group,
     peer: &str,
     rows: &[Activity],
@@ -374,13 +372,12 @@ pub(super) fn import_activity(
         if !milestone(&a.kind) || !a.data.is_object() {
             continue;
         }
-        let fresh=tx.execute("INSERT INTO workshop_activity_cursor(workshop,peer,seq) VALUES(?,?,?) ON CONFLICT(workshop,peer) DO UPDATE SET seq=excluded.seq WHERE excluded.seq>workshop_activity_cursor.seq",params![g.workshop,peer,a.seq])?;
-        if fresh == 0 {
-            continue;
-        }
         let mut body = serde_json::to_value(a)?;
         body["source_device"] = json!(peer);
-        tx.execute("INSERT INTO events(kind,subject,body,at) SELECT 'workshop.activity',p.root,?,? FROM workshop_participation p WHERE p.workshop=? AND p.root=? AND p.task=p.root AND EXISTS (SELECT 1 FROM json_each(p.members) WHERE value=?)",params![body.to_string(),a.at,g.workshop,a.root,peer])?;
+        let fresh = store.import_workshop_activity(&g.workshop, peer, &a.root, a.seq, a.at, &body.to_string())?;
+        if !fresh {
+            continue;
+        }
     }
     Ok(())
 }

@@ -281,6 +281,59 @@ impl Store {
     ) -> PResult<()> {
         self.database.replace_workshop_knowledge(workshop, peer, rows)
     }
+    pub fn workshop_settlement_rows(
+        &self,
+        workshop: &str,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopSettlementRow>> {
+        self.database.workshop_settlement_rows(workshop)
+    }
+    pub fn workshop_model_started(&self, run: &str) -> PResult<Option<String>> {
+        self.database.workshop_model_started(run)
+    }
+    pub fn workshop_lineage_agent(
+        &self,
+        workshop: &str,
+        task: &str,
+    ) -> PResult<Option<String>> {
+        self.database.workshop_lineage_agent(workshop, task)
+    }
+    pub fn mark_workshop_participation_sent(&self, workshop: &str, root: &str) -> PResult<()> {
+        self.database.mark_workshop_participation_sent(workshop, root)
+    }
+    pub fn record_workshop_settlement(
+        &self,
+        workshop: &str,
+        root: &str,
+        subject: &str,
+        body: &str,
+        at: i64,
+    ) -> PResult<()> {
+        self.database
+            .record_workshop_settlement(workshop, root, subject, body, at)
+    }
+    pub fn workshop_root_participation_exists(&self, workshop: &str, task: &str) -> PResult<bool> {
+        self.database.workshop_root_participation_exists(workshop, task)
+    }
+    pub fn workshop_activity_rows(
+        &self,
+        workshop: &str,
+        after: i64,
+        peer: &str,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopActivityRow>> {
+        self.database.workshop_activity_rows(workshop, after, peer)
+    }
+    pub fn import_workshop_activity(
+        &self,
+        workshop: &str,
+        peer: &str,
+        root: &str,
+        seq: i64,
+        at: i64,
+        body: &str,
+    ) -> PResult<bool> {
+        self.database
+            .import_workshop_activity(workshop, peer, root, seq, at, body)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,

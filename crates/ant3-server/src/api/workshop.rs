@@ -695,6 +695,7 @@ impl Peer {
             .map(serde_json::to_string)
             .transpose()?;
         knowledge::replace(store,group,&self.member,&snapshot.knowledge)?;
+        participation::import_activity(store, group, id, &snapshot.activity)?;
         store.transaction(|tx|{
             if let Some(value)=snapshot.capabilities.get("permissions"){
                 let rights:ant3_domain::permissions::AntPermissions=serde_json::from_value(value.clone())?;
@@ -707,7 +708,6 @@ impl Peer {
             }
             snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
             records(tx,group,snapshot.records)?;
-            participation::import_activity(tx, group, id, &snapshot.activity)?;
             for (seq,at,body) in snapshot.messages {
                 if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
                 let mut message:Value=serde_json::from_str(&body)?;
