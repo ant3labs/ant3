@@ -5,7 +5,6 @@ use crate::{Route, RouteCatalog};
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream};
 use reqwest::{Client, StatusCode, redirect::Policy};
-use rusqlite::OptionalExtension as _;
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -399,15 +398,8 @@ async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<R
     let database = discovery.database.clone();
     let environment_id = discovery.environment_id.clone();
     let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
-        let db = ant3_storage::database::connect(&database)?;
-        Ok(db
-            .query_row(
-                "SELECT route_catalog FROM linked_environments WHERE id=?1",
-                [environment_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten())
+        let db = ant3_storage::Database::open(&database)?;
+        Ok(db.linked_route_catalog(&environment_id)?)
     })
     .await
     .ok()?
@@ -423,11 +415,8 @@ async fn write_catalog(discovery: &Discovery, catalog: &RouteCatalog) {
     let database = discovery.database.clone();
     let environment_id = discovery.environment_id.clone();
     let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let db = ant3_storage::database::connect(&database)?;
-        db.execute(
-            "UPDATE linked_environments SET route_catalog=?1 WHERE id=?2",
-            rusqlite::params![json, environment_id],
-        )?;
+        let db = ant3_storage::Database::open(&database)?;
+        db.save_linked_route_catalog(&environment_id, &json)?;
         Ok(())
     })
     .await;

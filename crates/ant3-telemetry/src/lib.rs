@@ -40,39 +40,22 @@ pub struct Settings {
     pub key: String,
 }
 
-pub fn initialize(connection: &Connection) -> Result<()> {
+pub fn initialize(database: &ant3_storage::Database) -> Result<()> {
     if DEBUG
-        && !connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM otel_export WHERE id=1)",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
+        && database.telemetry_settings(DEBUG as i64)?.is_none()
     {
-        let defaults = Settings::read(connection)?;
+        let defaults = Settings::read(database)?;
         if !defaults.key.is_empty() {
-            defaults.save(connection)?;
+            defaults.save(database)?;
         }
     }
     Ok(())
 }
 
 impl Settings {
-    pub fn read(connection: &Connection) -> Result<Self> {
-        let config = connection
-            .query_row(
-                "SELECT enabled,endpoints,ca_pem,ingest_key FROM otel_export WHERE id=?",
-                [DEBUG],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((enabled, endpoints, pem, key)) = config else {
+    pub fn read(database: &ant3_storage::Database) -> Result<Self> {
+        let config = database.telemetry_settings(DEBUG as i64)?;
+        let Some(config) = config else {
             let mut settings = Self {
                 enabled: DEBUG,
                 ..Default::default()
@@ -89,10 +72,10 @@ impl Settings {
             return Ok(settings);
         };
         Ok(Self {
-            enabled,
-            endpoints: serde_json::from_str(&endpoints)?,
-            pem,
-            key,
+            enabled: config.enabled,
+            endpoints: serde_json::from_str(&config.endpoints)?,
+            pem: config.ca_pem,
+            key: config.ingest_key,
         })
     }
 
@@ -125,9 +108,8 @@ impl Settings {
         Ok(urls)
     }
 
-    pub fn save(mut self, connection: &Connection) -> Result<()> {
-        let tx = connection.unchecked_transaction()?;
-        let old = Self::read(&tx)?;
+    pub fn save(mut self, database: &ant3_storage::Database) -> Result<()> {
+        let old = Self::read(database)?;
         if self.key.is_empty() {
             ensure!(
                 old.key.is_empty() || (self.endpoints == old.endpoints && self.pem == old.pem),
@@ -139,19 +121,20 @@ impl Settings {
         if self.enabled || !self.pem.is_empty() {
             Certificate::from_pem(self.pem.as_bytes()).context("CA 证书需要使用 PEM 格式。")?;
         }
-        tx.execute("INSERT INTO otel_export(id,enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq)
-            VALUES(?6,?1,?2,?3,?4,?5,COALESCE((SELECT max(seq) FROM events),0))
-            ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,endpoints=excluded.endpoints,
-            ca_pem=excluded.ca_pem,ingest_key=excluded.ingest_key,enabled_at=max(enabled_at+1,excluded.enabled_at),last_seq=excluded.last_seq",
-            (self.enabled,serde_json::to_string(&self.endpoints)?,self.pem,self.key,ant3_domain::now(),DEBUG))?;
-        tx.commit()?;
+        database.save_telemetry_settings(
+            DEBUG as i64,
+            self.enabled,
+            &serde_json::to_string(&self.endpoints)?,
+            &self.pem,
+            &self.key,
+            ant3_domain::now(),
+        )?;
         Ok(())
     }
 }
 
 impl Exporter {
-    fn load(database: PathBuf, connection: &Connection, enabled_at: i64) -> Result<Self> {
-        let settings = Settings::read(connection)?;
+    fn load(database: PathBuf, settings: Settings, enabled_at: i64) -> Result<Self> {
         ensure!(settings.enabled);
         let urls = settings.urls()?;
         let client = Client::builder()
@@ -200,10 +183,8 @@ impl Exporter {
         let path = self.database.clone();
         let enabled_at = self.enabled_at;
         tokio::task::spawn_blocking(move || -> Result<()> {
-            connect(&path)?.execute(
-                "UPDATE otel_export SET last_seq=?1 WHERE id=?3 AND enabled_at=?2 AND last_seq<?1",
-                (seq, enabled_at, DEBUG),
-            )?;
+            let database = ant3_storage::Database::open(&path)?;
+            database.advance_telemetry_cursor(DEBUG as i64, enabled_at, seq)?;
             Ok(())
         })
         .await?
@@ -245,24 +226,17 @@ pub async fn export(database: PathBuf) {
 }
 
 async fn run(database: PathBuf) -> Result<()> {
-    let connection = connect(&database)?;
+    let storage = ant3_storage::Database::open(&database)?;
     // Storage initializes the shared schema before telemetry reads it. The
     // telemetry crate keeps only exporter behavior and never creates tables.
-    let _storage = ant3_storage::Database::open(&database)?;
-    initialize(&connection)?;
+    initialize(&storage)?;
     loop {
-        let version = connection
-            .query_row(
-                "SELECT enabled_at FROM otel_export WHERE id=? AND enabled=1",
-                [DEBUG],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?;
+        let version = storage.telemetry_enabled_at(DEBUG as i64, DEBUG)?;
         let Some(version) = version else {
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         };
-        let exporter = Exporter::load(database.clone(), &connection, version)?;
+        let exporter = Exporter::load(database.clone(), Settings::read(&storage)?, version)?;
         eprintln!("OpenTelemetry: exporter enabled for new runs");
         let drain = exporter.drain();
         tokio::pin!(drain);
@@ -271,11 +245,7 @@ async fn run(database: PathBuf) -> Result<()> {
                 result=&mut drain => return result,
                 _=tokio::time::sleep(Duration::from_secs(2))=>{}
             }
-            let active = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM otel_export WHERE id=? AND enabled=1 AND enabled_at=?)",
-                (DEBUG,version),
-                |row| row.get::<_, bool>(0),
-            )?;
+            let active = storage.telemetry_active(DEBUG as i64, version)?;
             if !active {
                 break;
             }

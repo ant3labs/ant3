@@ -25,3 +25,7 @@ CREATE TABLE IF NOT EXISTS route_identity(
     id INTEGER PRIMARY KEY CHECK(id=1),
     seed BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS linked_environments(
+    id TEXT PRIMARY KEY,
+    route_catalog TEXT
+);
