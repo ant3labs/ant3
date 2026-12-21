@@ -49,13 +49,7 @@ impl Daemon {
         else {
             return Ok(None);
         };
-        let active = self.store.transaction(|tx| {
-            Ok(tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE state IN ('queued', 'running'))",
-                [],
-                |row| row.get::<_, bool>(0),
-            )?)
-        })?;
+        let active = self.store.has_active_runs()?;
         Ok((!active).then_some(guard))
     }
 

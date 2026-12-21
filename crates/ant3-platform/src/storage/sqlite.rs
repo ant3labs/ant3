@@ -263,6 +263,12 @@ impl Store {
             )
         })
     }
+    pub fn clear_remote_worker_connection(&self, token: &str) -> PResult<()> {
+        self.database.clear_remote_worker_connection(token)
+    }
+    pub fn has_active_runs(&self) -> PResult<bool> {
+        self.database.has_active_runs()
+    }
     pub fn memory() -> PResult<Self> {
         Self::open(Path::new(":memory:"))
     }

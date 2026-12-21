@@ -134,11 +134,8 @@ pub async fn leave(data_dir: &Path) -> ServerResult<()> {
         .connector()?
         .worker_session(&connection.token, true)
         .await?;
-    let db = ant3_storage::database::connect(&ant3_storage::database::path(data_dir))?;
-    db.execute(
-        "DELETE FROM remote_worker_connection WHERE id=1 AND json_extract(body,'$.token')=?",
-        [&connection.token],
-    )?;
+    let db = ant3_storage::Database::open(&ant3_storage::database::path(data_dir))?;
+    db.clear_remote_worker_connection(&connection.token)?;
     Ok(())
 }
 

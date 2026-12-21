@@ -2,6 +2,25 @@ use crate::{Database, PResult, fault};
 use rusqlite::OptionalExtension as _;
 
 impl Database {
+    pub fn clear_remote_worker_connection(&self, token: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "DELETE FROM remote_worker_connection WHERE id=1 AND json_extract(body,'$.token')=?",
+                [token],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn has_active_runs(&self) -> PResult<bool> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE state IN ('queued','running'))",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn save_remote_worker_connection(&self, body: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(
