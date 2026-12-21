@@ -1,6 +1,6 @@
 use super::recovery::core_error;
 use super::*;
-use ant3_harness::{HarnessBackend, HarnessRequest, NativeHarnessBackend};
+use ant3_harness::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 pub(super) struct InputSource;
@@ -852,6 +852,7 @@ pub(super) async fn execute(
     store.record("execution.profile", run, json!({
         "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
         "harness_backend":NativeHarnessBackend.id(),
+        "harness_capabilities":NativeHarnessBackend.capabilities(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
         "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
@@ -1029,6 +1030,14 @@ pub(super) async fn execute(
             user_input: interactive,
             provider_managed_context: true,
             compact_tool_history: true,
+            requirements: HarnessRequirements {
+                session_resume: true,
+                cancellation: true,
+                timer_wait: interactive,
+                user_input: interactive,
+                model_selection: true,
+                tool_execution: true,
+            },
         })
         .await
         .map_err(core_error)?;
