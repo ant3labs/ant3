@@ -210,3 +210,48 @@ pub fn set_waiting_report_tx(tx: &Transaction<'_>, run: &str, report: &Value) ->
     )?;
     Ok(())
 }
+
+pub fn clear_expired_leases_tx(tx: &Transaction<'_>) -> PResult<()> {
+    tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
+    Ok(())
+}
+
+pub fn finish_context_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+) -> PResult<Option<(bool, bool, Option<String>)>> {
+    run_finish_context_tx(tx, run, agent)
+}
+
+pub fn set_waiting_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    report: &Value,
+    wake_at: Option<i64>,
+) -> PResult<()> {
+    ensure_wait_tx(tx, run, wake_at)?;
+    reopen_input_cursor_tx(tx, run)?;
+    set_waiting_report_tx(tx, run, report)
+}
+
+pub fn settle_cleanup_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    state: &str,
+    report: &Value,
+    at: i64,
+) -> PResult<()> {
+    tx.execute("DELETE FROM run_waits WHERE run_id=?", [run])?;
+    tx.execute("DELETE FROM run_pauses WHERE run_id=?", [run])?;
+    set_run_finished_tx(tx, run, state, report, at)?;
+    tx.execute(
+        "UPDATE instances SET state='ready',snapshot=coalesce(
+            (SELECT snapshot FROM fleets WHERE id=instances.fleet_id AND wandering=1),snapshot)
+         WHERE id=? AND state='busy'",
+        [agent],
+    )?;
+    tx.execute("DELETE FROM board_probes WHERE offered_by=?", [run])?;
+    Ok(())
+}

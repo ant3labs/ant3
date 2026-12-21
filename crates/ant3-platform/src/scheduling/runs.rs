@@ -39,7 +39,7 @@ impl Store {
             // Exclusive process lock must be held by the daemon before this method.
             super::leases::recover_unstarted_leases(tx)?;
             crate::presets::refresh_wandering_models(tx)?;
-            tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
+            ant3_storage::repositories::runs::clear_expired_leases_tx(tx)?;
             let rows = ant3_storage::repositories::runs::running_runs_tx(tx)?;
             for (run, agent, resume_count) in rows {
                 let existing = ant3_storage::repositories::runs::session_body_tx(tx, &agent)?;
@@ -243,32 +243,14 @@ pub(super) fn finish_run(
     mut state: &str,
     report: Value,
 ) -> PResult<()> {
-    let (cancelled, resumed, previous) = tx
-        .query_row(
-            "SELECT r.cancel_requested,coalesce(w.resume_count,0)>0,r.report FROM runs r
-         LEFT JOIN run_waits w ON w.run_id=r.id
-         WHERE r.id=? AND r.instance_id=? AND r.state='running'",
-            params![run, agent],
-            |r| {
-                Ok((
-                    r.get::<_, bool>(0)?,
-                    r.get::<_, bool>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .optional()?
+    let (cancelled, resumed, previous) = ant3_storage::repositories::runs::finish_context_tx(tx, run, agent)?
         .ok_or_else(|| fault(409, "run_not_owned"))?;
     let mut report = if resumed {
         merge_resumed_report(previous.as_deref(), report)?
     } else {
         report
     };
-    let pause_requested: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
-        [run],
-        |row| row.get(0),
-    )?;
+    let pause_requested = ant3_storage::repositories::runs::paused_tx(tx, run)?;
     // The shell has returned a cancellation receipt. Keep the original
     // outcome_unknown in session history for the model, but distinguish a
     // controlled stop from a lost dispatch when settling the task.
@@ -298,42 +280,19 @@ pub(super) fn finish_run(
             fields.remove("question");
         }
         report["operator_paused"] = json!(true);
-        tx.execute(
-            "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL)
-             ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
-            [run],
-        )?;
-        tx.execute(
-            "UPDATE run_input_cursors SET closed=0 WHERE run_id=?",
-            [run],
-        )?;
-        tx.execute(
-            "UPDATE runs SET state='waiting',report=? WHERE id=?",
-            params![report.to_string(), run],
-        )?;
+        ant3_storage::repositories::runs::set_waiting_tx(tx, run, &report, None)?;
         event(tx, "run.paused", run, json!({"instance_id":agent}))?;
         return Ok(());
     }
     if state == "completed" && !report["question"].is_null() && !outcome_unknown(&report) {
         let question: ant3::UserQuestion = serde_json::from_value(report["question"].clone())?;
         if !cancelled {
-            let count: u32 = tx.query_row(
-                "SELECT coalesce((SELECT resume_count FROM run_waits WHERE run_id=?),0)",
-                [run],
-                |row| row.get(0),
-            )?;
+            let count = ant3_storage::repositories::runs::resume_count_tx(tx, run)?;
             let id = format!("{run}:{count}");
             report["question"] = serde_json::to_value(question)?;
             report["question"]["id"] = json!(id);
             report["question"]["expires_at"] = json!(now() + QUESTION_TIMEOUT_MS);
-            tx.execute(
-                "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL) ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
-                [run],
-            )?;
-            tx.execute(
-                "UPDATE runs SET state='waiting',report=? WHERE id=?",
-                params![report.to_string(), run],
-            )?;
+            ant3_storage::repositories::runs::set_waiting_tx(tx, run, &report, None)?;
             event(tx, "run.question", run, report["question"].clone())?;
             return Ok(());
         }
@@ -349,14 +308,7 @@ pub(super) fn finish_run(
     } else if state == "completed" && !report["wait"].is_null() {
         let wait: ant3::TimerWait = serde_json::from_value(report["wait"].clone())?;
         if !cancelled {
-            tx.execute(
-                "INSERT INTO run_waits(run_id,wake_at) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at",
-                params![run,wait.wake_at_ms],
-            )?;
-            tx.execute(
-                "UPDATE runs SET state='waiting',report=? WHERE id=?",
-                params![report.to_string(), run],
-            )?;
+            ant3_storage::repositories::runs::set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
             event(
                 tx,
                 "run.waiting",
@@ -429,7 +381,7 @@ pub(crate) fn cancel_parked_run(tx: &Transaction<'_>, run: &str, agent: &str) ->
         fields.remove("question");
     }
     report["error"] = json!({"code":"cancelled"});
-    tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [run])?;
+    ant3_storage::repositories::runs::set_run_cancelled_tx(tx, run)?;
     settle_run(tx, run, agent, "cancelled", &report)
 }
 
@@ -440,19 +392,7 @@ fn settle_run(
     state: &str,
     report: &Value,
 ) -> PResult<()> {
-    tx.execute("DELETE FROM run_waits WHERE run_id=?", [run])?;
-    tx.execute("DELETE FROM run_pauses WHERE run_id=?", [run])?;
-    tx.execute(
-        "UPDATE runs SET state=?,report=?,finished_at=? WHERE id=?",
-        params![state, report.to_string(), now(), run],
-    )?;
-    tx.execute(
-        "UPDATE instances SET state='ready',
-         snapshot=coalesce((SELECT snapshot FROM fleets WHERE id=instances.fleet_id AND wandering=1),snapshot)
-         WHERE id=? AND state='busy'",
-        [agent],
-    )?;
-    tx.execute("DELETE FROM board_probes WHERE offered_by=?", [run])?;
+    ant3_storage::repositories::runs::settle_cleanup_tx(tx, run, agent, state, report, now())?;
     let settled = json!({"instance_id":agent,"state":state});
     #[cfg(debug_assertions)]
     let settled = {
