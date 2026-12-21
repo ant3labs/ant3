@@ -305,13 +305,20 @@ crates/
 │   │       ├── telemetry.sql
 │   │       ├── tool_executions.sql
 │   │       ├── traces.sql
+│   │       ├── upgrade-20.sql
+│   │       ├── upgrade-22.sql
+│   │       ├── upgrade-30.sql
+│   │       ├── upgrade-31.sql
+│   │       ├── upgrade-32.sql
+│   │       ├── upgrade-33.sql
+│   │       ├── upgrade-34.sql
+│   │       ├── upgrade-38.sql
+│   │       ├── upgrade-40.sql
+│   │       ├── upgrade-43.sql
+│   │       ├── upgrade-45.sql
+│   │       ├── upgrade-46.sql
 │   │       └── workshop.sql
 │   ├── src/
-│   │   ├── migrations/
-│   │   │   ├── mod.rs
-│   │   │   ├── schema32.rs
-│   │   │   ├── schema33.rs
-│   │   │   └── schema43.rs
 │   │   ├── repositories/
 │   │   │   ├── board.rs
 │   │   │   ├── board_titles.rs

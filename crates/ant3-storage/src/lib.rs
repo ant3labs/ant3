@@ -12,9 +12,23 @@ use std::{
 pub mod database;
 pub mod error;
 pub mod repositories;
-mod migrations;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 46;
+
+const MIGRATIONS: &[(i64, &str)] = &[
+    (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
+    (22, include_str!("../migrations/sqlite/upgrade-22.sql")),
+    (30, include_str!("../migrations/sqlite/upgrade-30.sql")),
+    (31, include_str!("../migrations/sqlite/upgrade-31.sql")),
+    (32, include_str!("../migrations/sqlite/upgrade-32.sql")),
+    (33, include_str!("../migrations/sqlite/upgrade-33.sql")),
+    (34, include_str!("../migrations/sqlite/upgrade-34.sql")),
+    (38, include_str!("../migrations/sqlite/upgrade-38.sql")),
+    (40, include_str!("../migrations/sqlite/upgrade-40.sql")),
+    (43, include_str!("../migrations/sqlite/upgrade-43.sql")),
+    (45, include_str!("../migrations/sqlite/upgrade-45.sql")),
+    (46, include_str!("../migrations/sqlite/upgrade-46.sql")),
+];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
@@ -22,6 +36,11 @@ impl Database {
         let connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let has_existing_schema: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table')",
+            [],
+            |row| row.get(0),
+        )?;
         if version > SCHEMA_VERSION {
             return Err(fault(500, "database_version_unsupported"));
         }
@@ -35,6 +54,9 @@ impl Database {
         connection.execute_batch(include_str!("../migrations/sqlite/remote_worker.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/telemetry.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/desktop.sql"))?;
+        if version == 0 && !has_existing_schema {
+            connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         Ok(Self(
             Arc::new(Mutex::new(connection)),
             Arc::new(Mutex::new(None)),
@@ -45,8 +67,12 @@ impl Database {
     /// version atomically.
     pub fn upgrade(&self) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            migrations::upgrade(tx, version)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            for (target, script) in MIGRATIONS {
+                if version < *target {
+                    tx.execute_batch(script)?;
+                }
+            }
             tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())

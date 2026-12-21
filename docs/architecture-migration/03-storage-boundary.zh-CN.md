@@ -64,6 +64,7 @@ flowchart TB
 - Link 的 host identity 和 route identity 使用 Storage API，Link 不再现场 `CREATE TABLE` 或 `ALTER TABLE`。
 - Server 不再在 Workshop 请求路径创建持久表，Remote Worker 状态通过 Storage API 保存和读取。
 - Telemetry 不再执行 `otel.sql` 或创建导出索引，Exporter 只负责导出循环。
+- 版本升级脚本已统一放在 `crates/ant3-storage/migrations/sqlite/upgrade-XX.sql`，Rust 代码只负责按 `user_version` 顺序调度 SQL，不再保留 `src/migrations/*.rs` 迁移实现。
 
 ## 当前迁移进度
 
