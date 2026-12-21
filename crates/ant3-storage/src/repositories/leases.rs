@@ -45,3 +45,147 @@ pub fn requeue_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     tx.execute("UPDATE runs SET state='queued' WHERE id=?", [run])?;
     Ok(())
 }
+
+pub fn worker_busy_tx(tx: &Transaction<'_>, worker: &str, capacity: usize, at: i64) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT count(*)>=? FROM run_leases l JOIN runs r ON r.id=l.run_id
+         WHERE l.worker_id=? AND l.expires_at>? AND r.state='running'",
+        params![capacity, worker, at],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn clear_polls_before_tx(tx: &Transaction<'_>, at: i64) -> PResult<()> {
+    tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
+    Ok(())
+}
+
+pub fn clear_worker_polls_tx(tx: &Transaction<'_>, worker: &str, workspace: &str) -> PResult<()> {
+    tx.execute(
+        "DELETE FROM remote_worker_polls WHERE worker_id IN (?,?)",
+        params![worker, workspace],
+    )?;
+    Ok(())
+}
+
+pub fn save_poll_tx(tx: &Transaction<'_>, worker: &str, until: i64) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)
+         ON CONFLICT(worker_id) DO UPDATE SET available_until=excluded.available_until",
+        params![worker, until],
+    )?;
+    Ok(())
+}
+
+pub fn clear_poll_tx(tx: &Transaction<'_>, worker: &str) -> PResult<()> {
+    tx.execute("DELETE FROM remote_worker_polls WHERE worker_id=?", [worker])?;
+    Ok(())
+}
+
+pub fn board_member_for_run_tx(tx: &Transaction<'_>, run: &str) -> PResult<(String, String)> {
+    Ok(tx.query_row(
+        "SELECT root_id,task_id FROM board_members WHERE run_id=?",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+
+pub fn agent_id_for_instance_tx(tx: &Transaction<'_>, instance: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT agent_id FROM swarm_incarnations WHERE instance_id=?",
+            [instance],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn create_or_refresh_lease_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    worker: &str,
+    token: &str,
+    expires: i64,
+) -> PResult<i64> {
+    Ok(tx.query_row(
+        "INSERT INTO run_leases(run_id,worker_id,generation,token,expires_at)
+         VALUES(?,?,1,?,?) ON CONFLICT(run_id) DO UPDATE SET worker_id=excluded.worker_id,
+            generation=run_leases.generation+1,token=excluded.token,
+            expires_at=excluded.expires_at,dispatched=0 RETURNING generation",
+        params![run, worker, token, expires],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn portable_task_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT m.task_id FROM board_members m JOIN board_portable_tasks p
+             ON p.task_id=m.task_id WHERE m.run_id=?",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn record_remote_dispatch_tx(tx: &Transaction<'_>, run: &str, generation: i64) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO remote_run_dispatches(run_id,generation) VALUES(?,?)
+         ON CONFLICT(run_id) DO UPDATE SET generation=excluded.generation",
+        params![run, generation],
+    )?;
+    Ok(())
+}
+
+pub fn renew_tx(tx: &Transaction<'_>, run: &str, expires: i64) -> PResult<()> {
+    tx.execute("UPDATE run_leases SET expires_at=? WHERE run_id=?", params![expires, run])?;
+    Ok(())
+}
+
+pub fn remote_settle_fingerprint_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    worker: &str,
+    generation: i64,
+    token: &str,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT c.fingerprint FROM commands c JOIN run_leases l ON l.run_id=c.run_id
+             WHERE c.scope='remote.settle' AND c.key=? AND l.worker_id=?
+               AND l.generation=? AND l.token=?",
+            params![key, worker, generation, token],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn save_remote_settle_tx(tx: &Transaction<'_>, key: &str, fingerprint: &str, run: &str) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO commands(scope,key,fingerprint,response,run_id)
+         VALUES('remote.settle',?,?,'{}',?)",
+        params![key, fingerprint, run],
+    )?;
+    Ok(())
+}
+
+pub fn has_remote_shell_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM commands WHERE run_id=? AND scope='remote.shell')",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn reserve_remote_shell_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    digest: &str,
+    run: &str,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT INTO commands(scope,key,fingerprint,response,run_id)
+         VALUES('remote.shell',?,?,'{}',?) ON CONFLICT(scope,key) DO NOTHING",
+        params![key, digest, run],
+    )? == 1)
+}

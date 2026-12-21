@@ -75,33 +75,29 @@ impl Store {
             let expires_at = deadline(at, duration)?;
             recover_leases(tx, at, false)?;
             if remote {
-                let busy: bool = tx.query_row(
-                    "SELECT count(*)>=? FROM run_leases l JOIN runs r ON r.id=l.run_id
-                     WHERE l.worker_id=? AND l.expires_at>? AND r.state='running'",
-                    params![capacity,worker_id, at], |row| row.get(0),
-                )?;
+                let busy = ant3_storage::repositories::leases::worker_busy_tx(tx, worker_id, capacity, at)?;
                 if busy {
                     return Ok(None);
                 }
-                tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
+                ant3_storage::repositories::leases::clear_polls_before_tx(tx, at)?;
             }
             let workspace_poll=format!("workspace:{worker_id}");
-            if remote {tx.execute("DELETE FROM remote_worker_polls WHERE worker_id IN (?,?)", params![worker_id,workspace_poll])?;}
+            if remote {
+                ant3_storage::repositories::leases::clear_worker_polls_tx(tx, worker_id, &workspace_poll)?;
+            }
             let Some((run_id, mut payload)) = super::runs::claim_for_worker(tx, at, remote, workshop.then_some(worker_id),workspace)? else {
                 if remote {
-                    tx.execute(
-                        "INSERT INTO remote_worker_polls(worker_id,available_until) VALUES(?,?)
-                         ON CONFLICT(worker_id) DO UPDATE SET available_until=excluded.available_until",
-                        params![if workspace {&workspace_poll} else {worker_id}, at + 4_000],
+                    ant3_storage::repositories::leases::save_poll_tx(
+                        tx, if workspace { &workspace_poll } else { worker_id }, at + 4_000,
                     )?;
                 }
                 return Ok(None);
             };
             if remote {
-                tx.execute("DELETE FROM remote_worker_polls WHERE worker_id=?", [worker_id])?;
+                ant3_storage::repositories::leases::clear_poll_tx(tx, worker_id)?;
             }
             if remote {
-                let (root,task):(String,String)=tx.query_row("SELECT root_id,task_id FROM board_members WHERE run_id=?",[&run_id],|r| Ok((r.get(0)?,r.get(1)?)))?;
+                let (root, task) = ant3_storage::repositories::leases::board_member_for_run_tx(tx, &run_id)?;
                 payload["root_id"]=json!(root);
                 payload["task_id"]=json!(task);
                 // A wandering ant's ordinary local input only references the board.
@@ -112,20 +108,12 @@ impl Store {
                     payload["input"]=json!(crate::board::task_prompt(&item));
                 }
             }
-            payload["agent_id"] = json!(tx.query_row(
-                "SELECT agent_id FROM swarm_incarnations WHERE instance_id=?",
-                [payload["instance_id"].as_str()], |row|row.get::<_,String>(0)
-            ).optional()?.unwrap_or_else(|| payload["instance_id"].as_str().unwrap().to_owned()));
+            payload["agent_id"] = json!(ant3_storage::repositories::leases::agent_id_for_instance_tx(
+                tx, payload["instance_id"].as_str().unwrap_or_default(),
+            )?.unwrap_or_else(|| payload["instance_id"].as_str().unwrap_or_default().to_owned()));
             let token = uuid::Uuid::new_v4().simple().to_string();
-            let generation = tx.query_row(
-                "INSERT INTO run_leases(run_id,worker_id,generation,token,expires_at)
-                 VALUES(?,?,1,?,?)
-                 ON CONFLICT(run_id) DO UPDATE SET worker_id=excluded.worker_id,
-                   generation=run_leases.generation+1, token=excluded.token,
-                   expires_at=excluded.expires_at, dispatched=0
-                 RETURNING generation",
-                params![run_id, worker_id, token, expires_at],
-                |row| row.get(0),
+            let generation = ant3_storage::repositories::leases::create_or_refresh_lease_tx(
+                tx, &run_id, worker_id, &token, expires_at,
             )?;
             event(
                 tx,
@@ -153,17 +141,11 @@ impl Store {
             if dispatched {
                 return Ok(());
             }
-            let task: String = tx.query_row(
-                "SELECT m.task_id FROM board_members m JOIN board_portable_tasks p ON p.task_id=m.task_id
-                 WHERE m.run_id=?",
-                [&lease.run_id], |row| row.get(0),
-            ).optional()?.ok_or_else(|| fault(403, "run_not_portable"))?;
+            let task = ant3_storage::repositories::leases::portable_task_tx(tx, &lease.run_id)?
+                .ok_or_else(|| fault(403, "run_not_portable"))?;
             dispatch(tx, lease)?;
             crate::board::claim_task(tx, &lease.run_id, &task)?;
-            tx.execute(
-                "INSERT INTO remote_run_dispatches(run_id,generation) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET generation=excluded.generation",
-                params![lease.run_id, lease.generation],
-            )?;
+            ant3_storage::repositories::leases::record_remote_dispatch_tx(tx, &lease.run_id, lease.generation)?;
             Ok(())
         })
     }
@@ -172,10 +154,7 @@ impl Store {
         self.board_transaction(|tx| {
             let at = now();
             lease_owner(tx, lease, at)?;
-            tx.execute(
-                "UPDATE run_leases SET expires_at=? WHERE run_id=?",
-                params![deadline(at, duration)?, lease.run_id],
-            )?;
+            ant3_storage::repositories::leases::renew_tx(tx, &lease.run_id, deadline(at, duration)?)?;
             Ok(())
         })
     }
@@ -207,13 +186,9 @@ impl Store {
         self.board_transaction(|tx| {
             let key = format!("{}:{}", lease.run_id, lease.generation);
             let fingerprint = json!({"state":state,"report":report}).to_string();
-            let saved = tx.query_row(
-                "SELECT c.fingerprint FROM commands c JOIN run_leases l ON l.run_id=c.run_id
-                 WHERE c.scope='remote.settle' AND c.key=? AND l.worker_id=?
-                   AND l.generation=? AND l.token=?",
-                params![key, lease.worker_id, lease.generation, lease.token],
-                |row| row.get::<_, String>(0),
-            ).optional()?;
+            let saved = ant3_storage::repositories::leases::remote_settle_fingerprint_tx(
+                tx, &key, &lease.worker_id, lease.generation, &lease.token,
+            )?;
             if let Some(saved) = saved {
                 return if saved == fingerprint { Ok(()) } else { Err(fault(409, "idempotency_conflict")) };
             }
@@ -232,9 +207,8 @@ impl Store {
                 finish_run(tx, &lease.run_id, &agent, state, report)?;
             }
             release(tx, &lease.run_id)?;
-            tx.execute(
-                "INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('remote.settle',?,?,'{}',?)",
-                params![key, fingerprint, lease.run_id],
+            ant3_storage::repositories::leases::save_remote_settle_tx(
+                tx, &key, &fingerprint, &lease.run_id,
             )?;
             crate::lifecycle::reconcile(tx)
         })
@@ -268,7 +242,7 @@ fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
 
 // Never replay a command whose side effects may have escaped the scratch directory.
 fn recover_remote(tx:&Transaction<'_>,run:&str,agent:&str)->PResult<()> {
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE run_id=? AND scope='remote.shell')",[run],|r|r.get::<_,bool>(0))? {
+    if ant3_storage::repositories::leases::has_remote_shell_tx(tx, run)? {
         finish_run(tx,run,agent,"interrupted",json!({"error":{"code":"interrupted_outcome_unknown"}}))
     } else {
         requeue(tx,run)
@@ -377,10 +351,12 @@ impl Store {
             let run=&lease.run_id;
             let denied=||fault(403,"remote_tool_denied");
             if dispatch_stopping(tx,run)? || id.is_empty() || id.len()>256 || digest.len()!=71 {return Err(denied());}
-            let (task,raw):(String,String)=tx.query_row(
+            let (task, raw): (String, String) = tx.query_row(
                 "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
                  JOIN instances i ON i.id=r.instance_id JOIN board_portable_tasks p ON p.task_id=m.task_id
-                 WHERE m.run_id=? AND m.claimed_task_id=m.task_id",[run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(denied)?;
+                 WHERE m.run_id=? AND m.claimed_task_id=m.task_id", [run],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional()?.ok_or_else(denied)?;
             let required=crate::board::task_tools(tx,&task)?;
             let snapshot:Value=serde_json::from_str(&raw)?;
             let preset=crate::presets::runtime_preset(&snapshot)?;
@@ -392,8 +368,9 @@ impl Store {
                 || settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?.mode!=Some(permissions::ApprovalMode::FullAccess)
             {return Err(denied());}
             let key=crate::workspaces::digest(serde_json::to_vec(&(run,id))?);
-            if tool=="bash" && tx.execute("INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('remote.shell',?,?,'{}',?) ON CONFLICT(scope,key) DO NOTHING",
-                    params![key,digest,run])?==0 {return Err(fault(409,"shell_already_reserved"));}
+            if tool=="bash" && !ant3_storage::repositories::leases::reserve_remote_shell_tx(tx, &key, digest, run)? {
+                return Err(fault(409,"shell_already_reserved"));
+            }
             event(tx,"execution.tool_started",run,json!({"worker_id":lease.worker_id,"generation":lease.generation,"data":{"call":{"id":key,"name":tool,"digest":digest}}}))
         })
     }
