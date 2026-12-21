@@ -12,7 +12,6 @@ pub(super) mod transfers;
 use crate::{ServerResult, remote_worker};
 use ant3_domain::now;
 use axum::{Extension, body::Body, extract::ConnectInfo};
-use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::{
     net::{IpAddr, SocketAddr},
@@ -694,32 +693,30 @@ impl Peer {
         participation::import_activity(store, group, id, &snapshot.activity)?;
         snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
         records(store, group, snapshot.records)?;
-        store.transaction(|tx|{
-            if let Some(value)=snapshot.capabilities.get("permissions"){
-                let rights:ant3_domain::permissions::AntPermissions=serde_json::from_value(value.clone())?;
-                tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE settings.value!=excluded.value",
-                    params![format!("workshop-ceiling:{id}"),serde_json::to_string(&rights)?,now()])?;
-            }
-            tx.execute("DELETE FROM workshop_experience WHERE device=?",[id])?;
-            for (name,version,wins,losses,spent) in &snapshot.experience{
-                tx.execute("INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",params![id,name,version,wins,losses,spent.max(&0)])?;
-            }
-            for (seq,at,body) in snapshot.messages {
-                if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
-                let mut message:Value=serde_json::from_str(&body)?;
-                let reply=if let Some(reply)=message["reply_to"].as_i64(){
-                    tx.query_row("SELECT local_seq FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?",params![group.workshop,id,reply],|r|r.get::<_,i64>(0)).optional()?
-                }else{None};
-                message["reply_to"]=json!(reply);
-                message["source_device"]=json!(id);
-                tx.execute("INSERT INTO events(kind,subject,body,at) VALUES('chat.message',?,?,?)",params![format!("workshop:{id}:{seq}"),message.to_string(),at])?;
-                tx.execute("INSERT INTO workshop_chat VALUES(?,?,?,?)",params![group.workshop,id,seq,tx.last_insert_rowid()])?;
-            }
-            if let Some(body)=body{
-                tx.execute("INSERT INTO workshop_mirrors VALUES(?,?,?,?) ON CONFLICT(workshop,peer) DO UPDATE SET version=excluded.version,body=excluded.body",params![group.workshop,id,snapshot.version,body])?;
-            }
-            Ok(())
-        })?;
+        if let Some(value) = snapshot.capabilities.get("permissions") {
+            let rights: ant3_domain::permissions::AntPermissions =
+                serde_json::from_value(value.clone())?;
+            store.save_workshop_permission_ceiling(
+                id,
+                &serde_json::to_string(&rights)?,
+                now(),
+            )?;
+        }
+        store.replace_workshop_experience(id, &snapshot.experience)?;
+        for (seq, at, message_body) in snapshot.messages {
+            let message: Value = serde_json::from_str(&message_body)?;
+            store.import_workshop_chat_message(
+                &group.workshop,
+                id,
+                seq,
+                at,
+                &message_body,
+                message["reply_to"].as_i64(),
+            )?;
+        }
+        if let Some(body) = body {
+            store.save_workshop_mirror(&group.workshop, id, snapshot.version, &body)?;
+        }
         for cp in snapshot.checkpoints {
             if let Err(e) = checkpoints::claim(store, group, &self.member, cp) {
                 eprintln!("Workshop resume: {e}");

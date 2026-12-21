@@ -114,6 +114,96 @@ pub struct WorkshopActivityRow {
 }
 
 impl Database {
+    pub fn save_workshop_permission_ceiling(&self, peer: &str, body: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,
+                    updated_at=excluded.updated_at WHERE settings.value!=excluded.value",
+                params![format!("workshop-ceiling:{peer}"), body, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn replace_workshop_experience(
+        &self,
+        device: &str,
+        rows: &[(String, String, u32, u32, i64)],
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("DELETE FROM workshop_experience WHERE device=?", [device])?;
+            for (name, version, wins, losses, spent) in rows {
+                tx.execute(
+                    "INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",
+                    params![device, name, version, wins, losses, (*spent).max(0)],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn import_workshop_chat_message(
+        &self,
+        workshop: &str,
+        peer: &str,
+        seq: i64,
+        at: i64,
+        body: &str,
+        reply_seq: Option<i64>,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",
+                params![workshop, peer, seq],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(false);
+            }
+            let local_reply = reply_seq
+                .map(|reply| {
+                    tx.query_row(
+                        "SELECT local_seq FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?",
+                        params![workshop, peer, reply],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()
+                })
+                .transpose()?
+                .flatten();
+            let mut message: serde_json::Value = serde_json::from_str(body)?;
+            message["reply_to"] = serde_json::json!(local_reply);
+            message["source_device"] = serde_json::json!(peer);
+            tx.execute(
+                "INSERT INTO events(kind,subject,body,at) VALUES('chat.message',?,?,?)",
+                params![format!("workshop:{peer}:{seq}"), message.to_string(), at],
+            )?;
+            tx.execute(
+                "INSERT INTO workshop_chat VALUES(?,?,?,?)",
+                params![workshop, peer, seq, tx.last_insert_rowid()],
+            )?;
+            Ok(true)
+        })
+    }
+
+    pub fn save_workshop_mirror(
+        &self,
+        workshop: &str,
+        peer: &str,
+        version: i64,
+        body: &str,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO workshop_mirrors VALUES(?,?,?,?)
+                 ON CONFLICT(workshop,peer) DO UPDATE SET version=excluded.version,
+                    body=excluded.body",
+                params![workshop, peer, version, body],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn workshop_records(&self, workshop: &str) -> PResult<Vec<(String, String)>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(

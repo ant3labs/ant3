@@ -339,6 +339,42 @@ impl Store {
         self.database
             .save_preset_configuration(key, instructions, preset, at)
     }
+    pub fn save_workshop_permission_ceiling(
+        &self,
+        peer: &str,
+        body: &str,
+        at: i64,
+    ) -> PResult<()> {
+        self.database.save_workshop_permission_ceiling(peer, body, at)
+    }
+    pub fn replace_workshop_experience(
+        &self,
+        device: &str,
+        rows: &[(String, String, u32, u32, i64)],
+    ) -> PResult<()> {
+        self.database.replace_workshop_experience(device, rows)
+    }
+    pub fn import_workshop_chat_message(
+        &self,
+        workshop: &str,
+        peer: &str,
+        seq: i64,
+        at: i64,
+        body: &str,
+        reply_seq: Option<i64>,
+    ) -> PResult<bool> {
+        self.database
+            .import_workshop_chat_message(workshop, peer, seq, at, body, reply_seq)
+    }
+    pub fn save_workshop_mirror(
+        &self,
+        workshop: &str,
+        peer: &str,
+        version: i64,
+        body: &str,
+    ) -> PResult<()> {
+        self.database.save_workshop_mirror(workshop, peer, version, body)
+    }
     pub fn workshop_model_started(&self, run: &str) -> PResult<Option<String>> {
         self.database.workshop_model_started(run)
     }
