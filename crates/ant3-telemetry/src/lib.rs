@@ -9,12 +9,11 @@ use opentelemetry_sdk::{
     trace::{SpanData, SpanEvents, SpanExporter},
 };
 use reqwest::{Certificate, Client, Url, redirect::Policy};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -22,12 +21,6 @@ struct Exporter {
     exporters: Vec<opentelemetry_otlp::SpanExporter>,
     enabled_at: i64,
     database: PathBuf,
-}
-
-fn connect(database: &Path) -> Result<Connection> {
-    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    connection.busy_timeout(Duration::from_secs(2))?;
-    Ok(connection)
 }
 
 const DEBUG: bool = cfg!(debug_assertions);
@@ -195,8 +188,11 @@ impl Exporter {
         loop {
             let path = self.database.clone();
             let enabled_at = self.enabled_at;
-            let next =
-                tokio::task::spawn_blocking(move || next_run(connect(&path)?, enabled_at)).await?;
+            let next = tokio::task::spawn_blocking(move || {
+                let database = ant3_storage::Database::open(&path)?;
+                next_run(&database, enabled_at)
+            })
+            .await?;
             match next {
                 Ok(Some((seq, spans))) => {
                     if self.send_run(seq, spans).await.is_ok() {
@@ -317,24 +313,8 @@ fn openai_cost(model: &str, usage: &Value) -> Option<(f64, f64)> {
     ))
 }
 
-fn conversation_id(connection: &Connection, root: &str) -> Result<String> {
-    let mut current = root.to_owned();
-    let mut seen = std::collections::HashSet::new();
-    let mut reference = connection.prepare(
-        "SELECT json_extract(snapshot,'$.referenced_task.task_id')
-         FROM board_conversation_context WHERE task_id=?",
-    )?;
-    while seen.insert(current.clone()) {
-        let Some(previous) = reference
-            .query_row([&current], |row| row.get::<_, Option<String>>(0))
-            .optional()?
-            .flatten()
-        else {
-            break;
-        };
-        current = previous;
-    }
-    Ok(current)
+fn conversation_id(database: &ant3_storage::Database, root: &str) -> Result<String> {
+    Ok(database.telemetry_conversation_id(root)?)
 }
 
 struct Span {
@@ -401,49 +381,31 @@ impl Span {
 // The worker settles before the board decides whether to start a review.
 // Emit the parent from the board's terminal event, in the same cursor as runs.
 fn next_outcome(
-    db: &Connection,
+    database: &ant3_storage::Database,
     enabled_at: i64,
     before: i64,
 ) -> Result<Option<(i64, Vec<SpanData>)>> {
-    let mut query = db.prepare(
-        "SELECT e.seq,t.id,t.created_at,e.at,substr(t.instructions,1,4097),t.state,
-                v.state,r.review_decision,substr(json_extract(r.report,'$.output'),1,4097),
-                json_extract(v.verdict,'$.objectives'),e.kind,json_extract(e.body,'$.decision')
-         FROM events e JOIN board_tasks t ON t.id=e.subject AND t.parent_id IS NULL
-         JOIN runs r ON r.id=CASE WHEN e.kind='board.task_reviewed' THEN json_extract(e.body,'$.run_id') ELSE t.run_id END
-         LEFT JOIN board_verifications v ON v.id=json_extract(e.body,'$.id') AND v.task_id=t.id
-         WHERE e.seq>(SELECT last_seq FROM otel_export WHERE id=?3 AND enabled=1 AND enabled_at=?1)
-           AND e.seq<?2 AND r.created_at>=?1 AND (e.kind='board.task_reviewed' OR t.state IN ('completed','failed','interrupted','cancelled'))
-           AND EXISTS (SELECT 1 FROM events d WHERE d.subject=r.id AND d.kind='run.settled'
-                       AND d.seq<e.seq AND coalesce(json_extract(d.body,'$.debug_build'),0)=?3)
-           AND ((e.kind='board.task_reviewed' AND json_extract(e.body,'$.author_kind')='operator')
-             OR (e.kind='board.audit_settled' AND v.auto_rework=0)
-             OR (e.kind='board.task_settled' AND NOT EXISTS (
-                 SELECT 1 FROM events a WHERE a.subject=t.id AND a.kind='board.audit_requested'
-                 AND json_extract(a.body,'$.source_run_id')=r.id)))
-         ORDER BY e.seq LIMIT 1")?;
-    let mut rows = query.query((enabled_at, before, DEBUG))?;
-    let Some(row) = rows.next()? else {
+    let Some(row) = database.telemetry_next_outcome(enabled_at, before, DEBUG)? else {
         return Ok(None);
     };
-    let root: String = row.get(1)?;
-    let seq: i64 = row.get(0)?;
-    if row.get::<_, String>(10)? == "board.task_reviewed" {
-        let at = row.get(3)?;
+    let root = row.root.clone();
+    let seq = row.seq;
+    if row.kind == "board.task_reviewed" {
+        let at = row.at;
         let mut span = Span {
             name: "operator.review".into(),
             kind: "DEFAULT",
             start: at,
             input: json!({"task_id":root}),
-            attributes: vec![KeyValue::new("session.id", conversation_id(db, &root)?)],
+            attributes: vec![KeyValue::new("session.id", conversation_id(database, &root)?)],
         }
-        .finish(at, json!({"decision":row.get::<_,String>(11)?}), false);
+        .finish(at, json!({"decision":row.decision}), false);
         span.span_context = context(&root, span_id(&format!("review:{root}:{seq}")));
         span.parent_span_id = span_id(&format!("task:{root}"));
         return Ok(Some((seq, vec![span])));
     }
     let objectives: Value = serde_json::from_str(
-        &row.get::<_, Option<String>>(9)?
+        &row.objectives
             .unwrap_or_else(|| "[]".into()),
     )?;
     let objectives: Vec<_> = objectives
@@ -452,26 +414,26 @@ fn next_outcome(
         .flatten()
         .map(|goal| json!({"goal":text(&goal["goal"]),"status":goal["status"]}))
         .collect();
-    let execution: String = row.get(5)?;
-    let verification: Option<String> = row.get(6)?;
-    let review: Option<String> = row.get(7)?;
+    let execution = row.execution_state;
+    let verification = row.verification_state;
+    let review = row.review_decision;
     let failed = execution != "completed"
         || matches!(
             verification.as_deref(),
             Some("changes-requested" | "failed")
         );
     let mut span = Span {
-        name: "ant3.task".into(), kind:"DEFAULT", start: row.get(2)?,
-        input: json!({"task_id":root,"request":text(&json!(row.get::<_,String>(4)?))}),
-        attributes:vec![KeyValue::new("session.id", conversation_id(db,&root)?),
+        name: "ant3.task".into(), kind:"DEFAULT", start: row.created_at,
+        input: json!({"task_id":root,"request":text(&json!(row.instructions))}),
+        attributes:vec![KeyValue::new("session.id", conversation_id(database,&root)?),
             KeyValue::new("ant3.root_id",root.clone()),
             KeyValue::new("ant3.task.state",execution.clone()),
             KeyValue::new("ant3.verification",verification.clone().unwrap_or_else(||"none".into())),
             KeyValue::new("ant3.review",review.clone().unwrap_or_else(||"pending".into()))],
-    }.finish(row.get(3)?, json!({"state":execution,"verification":verification,"review":review.as_deref().unwrap_or("pending"),
-        "objectives":objectives,"output":text(&json!(row.get::<_,Option<String>>(8)?))}),failed);
+    }.finish(row.at, json!({"state":execution,"verification":verification,"review":review.as_deref().unwrap_or("pending"),
+        "objectives":objectives,"output":text(&json!(row.output))}),failed);
     span.span_context = context(&root, span_id(&format!("task:{root}")));
-    Ok(Some((row.get(0)?, vec![span])))
+    Ok(Some((row.seq, vec![span])))
 }
 
 #[derive(Default)]
@@ -544,42 +506,37 @@ impl ToolStats {
     }
 }
 
-fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, Vec<SpanData>)>> {
-    let tx = connection.transaction()?;
-    let next=tx.query_row(
-        "SELECT e.seq,r.id,r.state,coalesce(r.started_at,r.created_at),r.finished_at,i.preset_name,
-            coalesce(m.root_id,t.root_id,r.id),coalesce(m.claimed_task_id,m.task_id,v.task_id),
-            substr(json_extract(r.report,'$.output'),1,4097),json_extract(r.report,'$.error.code'),substr(t.instructions,1,4097)
-         FROM events e JOIN runs r ON e.subject=r.id JOIN instances i ON i.id=r.instance_id
-         LEFT JOIN board_members m ON m.run_id=r.id LEFT JOIN board_verifications v ON v.run_id=r.id
-         LEFT JOIN board_tasks t ON t.id=coalesce(m.claimed_task_id,m.task_id,v.task_id)
-         WHERE e.seq>(SELECT last_seq FROM otel_export WHERE id=?2 AND enabled=1 AND enabled_at=?1)
-            AND e.kind='run.settled' AND coalesce(json_extract(e.body,'$.debug_build'),0)=?2 AND r.created_at>=?1 AND r.finished_at IS NOT NULL
-         ORDER BY e.seq LIMIT 1",(enabled_at,DEBUG),|row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,
-            row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,i64>(4)?,row.get::<_,String>(5)?,
-            row.get::<_,String>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?))
-    ).optional()?;
+fn next_run(
+    database: &ant3_storage::Database,
+    enabled_at: i64,
+) -> Result<Option<(i64, Vec<SpanData>)>> {
+    let next = database.telemetry_next_run(enabled_at, DEBUG)?;
     if let Some(outcome) = next_outcome(
-        &tx,
+        database,
         enabled_at,
-        next.as_ref().map_or(i64::MAX, |item| item.0),
+        next.as_ref().map_or(i64::MAX, |item| item.seq),
     )? {
         return Ok(Some(outcome));
     }
-    let Some((seq, run, state, start, end, preset, root, task, output, error, instructions)) = next
-    else {
+    let Some(next) = next else {
         return Ok(None);
     };
-    let verdict: Option<String> = tx
-        .query_row(
-            "SELECT json_extract(verdict,'$.status') FROM board_verifications WHERE run_id=?",
-            [&run],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
+    let ant3_storage::repositories::telemetry_export::TelemetryRun {
+        seq,
+        run,
+        state,
+        started_at: start,
+        finished_at: end,
+        preset,
+        root,
+        task,
+        output,
+        error,
+        instructions,
+    } = next;
+    let verdict = database.telemetry_run_verdict(&run)?;
 
-    let mut session_id = conversation_id(&tx, &root)?;
+    let mut session_id = conversation_id(database, &root)?;
     let run_id = span_id(&run);
     let mut agent = Span {
         name: preset.clone(),
@@ -602,15 +559,9 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
     let mut tools = ToolStats::default();
     let mut model_name = String::new();
     let mut spans = Vec::new();
-    let mut events=tx.prepare(
-        "SELECT kind,at,body FROM events WHERE subject=? AND kind IN ('execution.profile','execution.started',
-        'execution.text_delta','execution.plan_updated','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_completed','execution.skill_loaded',
-        'run.input_applied','run.transferred','run.paused','run.resumed','run.waiting','run.question','run.question_expired',
-        'knowledge.recall','knowledge.write','research.demand','run.approval_decided','run.approval_closed') ORDER BY seq")?;
-    let mut rows = events.query([&run])?;
-    while let Some(row) = rows.next()? {
-        let kind: String = row.get(0)?;
-        let at: i64 = row.get(1)?;
+    for row in database.telemetry_run_events(&run)? {
+        let kind = row.kind;
+        let at = row.at;
         if kind == "execution.text_delta" {
             if let Some(span) = pending.get_mut("model")
                 && !span
@@ -625,7 +576,7 @@ fn next_run(mut connection: Connection, enabled_at: i64) -> Result<Option<(i64, 
             }
             continue;
         }
-        let body: Value = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
+        let body: Value = serde_json::from_str(&row.body)?;
         let data = &body["data"];
         match kind.as_str() {
             "knowledge.recall" | "knowledge.write" | "research.demand" => {
