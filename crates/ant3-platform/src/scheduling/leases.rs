@@ -4,7 +4,7 @@ use crate::{
     domain::*,
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -287,29 +287,9 @@ pub(super) fn recover_unstarted_leases(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResult<()> {
-    let rows = {
-        let mut statement = tx.prepare(
-            "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched,d.run_id IS NOT NULL,
-                     EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
-             FROM run_leases l JOIN runs r ON r.id=l.run_id
-             LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation
-             WHERE l.expires_at<=? AND r.state='running'
-               AND (NOT ? OR l.dispatched=0 OR d.run_id IS NOT NULL)
-             ORDER BY l.expires_at,l.run_id",
-        )?;
-        statement
-            .query_map(params![at, unstarted_only], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                    row.get::<_, bool>(3)?,
-                    row.get::<_, bool>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let rows = ant3_storage::repositories::leases::expired_lease_rows_tx(
+        tx, at, unstarted_only,
+    )?;
     for (run, agent, cancelled, dispatched, remote, paused) in rows {
         if dispatched && !remote {
             finish_run(
@@ -351,12 +331,8 @@ impl Store {
             let run=&lease.run_id;
             let denied=||fault(403,"remote_tool_denied");
             if dispatch_stopping(tx,run)? || id.is_empty() || id.len()>256 || digest.len()!=71 {return Err(denied());}
-            let (task, raw): (String, String) = tx.query_row(
-                "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
-                 JOIN instances i ON i.id=r.instance_id JOIN board_portable_tasks p ON p.task_id=m.task_id
-                 WHERE m.run_id=? AND m.claimed_task_id=m.task_id", [run],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ).optional()?.ok_or_else(denied)?;
+            let (task, raw) = ant3_storage::repositories::leases::portable_snapshot_tx(tx, run)?
+                .ok_or_else(denied)?;
             let required=crate::board::task_tools(tx,&task)?;
             let snapshot:Value=serde_json::from_str(&raw)?;
             let preset=crate::presets::runtime_preset(&snapshot)?;

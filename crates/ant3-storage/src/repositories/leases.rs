@@ -189,3 +189,30 @@ pub fn reserve_remote_shell_tx(
         params![key, digest, run],
     )? == 1)
 }
+
+pub fn expired_lease_rows_tx(
+    tx: &Transaction<'_>, at: i64, unstarted_only: bool,
+) -> PResult<Vec<(String, String, bool, bool, bool, bool)>> {
+    let mut statement = tx.prepare(
+        "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched,d.run_id IS NOT NULL,
+                EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
+         FROM run_leases l JOIN runs r ON r.id=l.run_id
+         LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation
+         WHERE l.expires_at<=? AND r.state='running'
+           AND (NOT ? OR l.dispatched=0 OR d.run_id IS NOT NULL)
+         ORDER BY l.expires_at,l.run_id",
+    )?;
+    Ok(statement.query_map(params![at, unstarted_only], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+    })?.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn portable_snapshot_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String)>> {
+    Ok(tx.query_row(
+        "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
+         JOIN instances i ON i.id=r.instance_id JOIN board_portable_tasks p ON p.task_id=m.task_id
+         WHERE m.run_id=? AND m.claimed_task_id=m.task_id",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?)
+}
