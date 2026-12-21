@@ -114,6 +114,28 @@ impl Store {
     pub fn set_default_model_service(&self, id: &str) -> PResult<()> {
         self.database.set_default_model_service(id)
     }
+    pub fn storage_information_sources(
+        &self,
+        kind: &str,
+        query: &str,
+        limit: u64,
+        offset: u64,
+        explore: bool,
+    ) -> PResult<(Vec<Value>, bool)> {
+        self.database.information_sources(kind, query, limit, offset, explore)
+    }
+    pub fn storage_source_candidates(&self, task: &str, words: &str) -> PResult<Vec<Value>> {
+        self.database.source_candidates(task, words)
+    }
+    pub fn record_site_in_storage(
+        &self,
+        host: &str,
+        outcome: &str,
+        kind: Option<&str>,
+        topics: &[&str],
+    ) -> PResult<bool> {
+        self.database.record_site(host, outcome, kind, topics)
+    }
     pub fn reserve_workshop_command(
         &self,
         workshop: &str,
