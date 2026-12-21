@@ -7,6 +7,7 @@
 
 use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
+use sha2::{Digest as _, Sha256};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandOwner {
@@ -67,7 +68,127 @@ pub struct WorkshopParticipationRecord {
     pub expires: i64,
 }
 
+pub struct WorkshopChunkKey<'a> {
+    pub workshop: &'a str,
+    pub artifact: &'a str,
+    pub digest: &'a str,
+    pub offset: usize,
+}
+
 impl Database {
+    pub fn workspace_artifact_chunk(
+        &self,
+        artifact: &str,
+        digest: &str,
+        offset: usize,
+        chunk_size: usize,
+    ) -> PResult<Vec<u8>> {
+        let connection = self.lock()?;
+        let row: i64 = connection
+            .query_row(
+                "SELECT rowid FROM workspace_artifacts WHERE id=? AND digest=?",
+                params![artifact, digest],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| crate::fault(404, "workspace_artifact_not_found"))?;
+        let content = connection.blob_open("main", "workspace_artifacts", "content", row, true)?;
+        if offset >= content.len() {
+            return Err(crate::fault(416, "invalid_artifact_offset"));
+        }
+        let mut bytes = vec![0; chunk_size.min(content.len() - offset)];
+        content.read_at_exact(&mut bytes, offset)?;
+        Ok(bytes)
+    }
+
+    pub fn cached_workshop_chunk(&self, key: &WorkshopChunkKey<'_>) -> PResult<Option<Vec<u8>>> {
+        self.immediate_transaction(|tx| {
+            let row = tx
+                .query_row(
+                    "SELECT c.body,h.checksum FROM workshop_chunks c
+                     LEFT JOIN workshop_chunk_hashes h USING(workshop,artifact,digest,offset)
+                     WHERE c.workshop=? AND c.artifact=? AND c.digest=? AND c.offset=?",
+                    params![key.workshop, key.artifact, key.digest, key.offset],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?;
+            let Some((data, expected)) = row else { return Ok(None) };
+            if let Some(expected) = expected
+                && format!(
+                    "sha256:{}",
+                    Sha256::digest(&data)
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                ) != expected
+            {
+                tx.execute(
+                    "DELETE FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? AND offset=?",
+                    params![key.workshop, key.artifact, key.digest, key.offset],
+                )?;
+                tx.execute(
+                    "DELETE FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
+                    params![key.workshop, key.artifact, key.digest],
+                )?;
+                return Ok(None);
+            }
+            Ok(Some(data))
+        })
+    }
+
+    pub fn save_workshop_chunk(
+        &self,
+        key: &WorkshopChunkKey<'_>,
+        body: &[u8],
+        checksum: &str,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO workshop_chunks(workshop,artifact,digest,offset,body)
+                 VALUES(?,?,?,?,?)",
+                params![key.workshop, key.artifact, key.digest, key.offset, body],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO workshop_chunk_hashes(workshop,artifact,digest,offset,checksum)
+                 VALUES(?,?,?,?,?)",
+                params![key.workshop, key.artifact, key.digest, key.offset, checksum],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn discard_workshop_artifact(&self, key: &WorkshopChunkKey<'_>) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "DELETE FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
+                params![key.workshop, key.artifact, key.digest],
+            )?;
+            tx.execute(
+                "DELETE FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=?",
+                params![key.workshop, key.artifact, key.digest],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn save_workshop_replica(
+        &self,
+        workshop: &str,
+        source: &str,
+        artifact: &str,
+        digest: &str,
+        bytes: usize,
+        verified_at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO workshop_replicas(workshop,source,artifact,digest,bytes,verified_at)
+                 VALUES(?,?,?,?,?,?)",
+                params![workshop, source, artifact, digest, bytes, verified_at],
+            )?;
+            Ok(())
+        })
+    }
     pub fn workshop_offers(
         &self,
         workshop: &str,

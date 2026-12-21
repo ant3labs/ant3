@@ -22,23 +22,9 @@ pub(super) async fn part(
     {
         return Err(fault(400, "invalid_artifact_offset"));
     }
-    let data = app.store.transaction(|tx| {
-        let row: i64 = tx
-            .query_row(
-                "SELECT rowid FROM workspace_artifacts WHERE id=? AND digest=?",
-                params![id, query.digest],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| ant3_platform::domain::fault(404, "workspace_artifact_not_found"))?;
-        let content = tx.blob_open("main", "workspace_artifacts", "content", row, true)?;
-        if query.offset >= content.len() {
-            return Err(ant3_platform::domain::fault(416, "invalid_artifact_offset"));
-        }
-        let mut bytes = vec![0; CHUNK.min(content.len() - query.offset)];
-        content.read_at_exact(&mut bytes, query.offset)?;
-        Ok(bytes)
-    })?;
+    let data = app
+        .store
+        .workspace_artifact_chunk(&id, &query.digest, query.offset, CHUNK)?;
     Ok((
         [
             (header::CACHE_CONTROL, "no-store".to_owned()),
@@ -56,19 +42,11 @@ fn cached(
     digest: &str,
     offset: usize,
 ) -> PResult<Option<Vec<u8>>> {
-    Ok(store.transaction(|tx| {
-        let key=params![g.workshop,id,digest,offset];
-        let row=tx.query_row("SELECT c.body,h.checksum FROM workshop_chunks c
-            LEFT JOIN workshop_chunk_hashes h USING(workshop,artifact,digest,offset)
-            WHERE c.workshop=? AND c.artifact=? AND c.digest=? AND c.offset=?",
-            key,|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
-        let Some((data,expected))=row else {return Ok(None)};
-        if let Some(expected)=expected && checksum(&data)!=expected {
-            tx.execute("DELETE FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? AND offset=?",key)?;
-            tx.execute("DELETE FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",params![g.workshop,id,digest])?;
-            return Ok(None);
-        }
-        Ok(Some(data))
+    Ok(store.cached_workshop_chunk(&ant3_storage::repositories::workshop::WorkshopChunkKey {
+        workshop: &g.workshop,
+        artifact: id,
+        digest,
+        offset,
     })?)
 }
 
@@ -129,13 +107,16 @@ async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)>
             if checksum(&bytes) != expected {
                 return Err(fault(409, "invalid_chunk_digest"));
             }
-            store.transaction(|tx|{
-                tx.execute("INSERT OR REPLACE INTO workshop_chunks(workshop,artifact,digest,offset,body) VALUES(?,?,?,?,?)",
-                    params![g.workshop,id,digest,offset,bytes.as_ref()])?;
-                tx.execute("INSERT OR REPLACE INTO workshop_chunk_hashes(workshop,artifact,digest,offset,checksum) VALUES(?,?,?,?,?)",
-                    params![g.workshop,id,digest,offset,expected])?;
-                Ok(())
-            })?;
+            store.save_workshop_chunk(
+                &ant3_storage::repositories::workshop::WorkshopChunkKey {
+                    workshop: &g.workshop,
+                    artifact: id,
+                    digest,
+                    offset,
+                },
+                bytes.as_ref(),
+                &expected,
+            )?;
             bytes.to_vec()
         };
         hash.update(&data);
@@ -146,23 +127,15 @@ async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)>
         .map(|v| format!("{v:02x}"))
         .collect::<String>();
     if format!("sha256:{actual}") != digest {
-        store.transaction(|tx| {
-            tx.execute(
-                "DELETE FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
-                params![g.workshop, id, digest],
-            )?;
-            tx.execute(
-                "DELETE FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=?",
-                params![g.workshop, id, digest],
-            )?;
-            Ok(())
+        store.discard_workshop_artifact(&ant3_storage::repositories::workshop::WorkshopChunkKey {
+            workshop: &g.workshop,
+            artifact: id,
+            digest,
+            offset: 0,
         })?;
         return Err(fault(409, "workspace_artifact_integrity"));
     }
-    store.transaction(|tx|{
-        tx.execute("INSERT OR REPLACE INTO workshop_replicas(workshop,source,artifact,digest,bytes,verified_at) VALUES(?,?,?,?,?,?)",params![g.workshop,peer.member.id,id,digest,size,now()])?;
-        Ok(())
-    })?;
+    store.save_workshop_replica(&g.workshop, &peer.member.id, id, digest, size, now())?;
     Ok((metadata, reused))
 }
 

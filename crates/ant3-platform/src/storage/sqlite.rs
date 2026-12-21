@@ -204,6 +204,48 @@ impl Store {
     ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopParticipationRecord>> {
         self.database.workshop_participation_records(workshop)
     }
+    pub fn workspace_artifact_chunk(
+        &self,
+        artifact: &str,
+        digest: &str,
+        offset: usize,
+        chunk_size: usize,
+    ) -> PResult<Vec<u8>> {
+        self.database
+            .workspace_artifact_chunk(artifact, digest, offset, chunk_size)
+    }
+    pub fn cached_workshop_chunk(
+        &self,
+        key: &ant3_storage::repositories::workshop::WorkshopChunkKey<'_>,
+    ) -> PResult<Option<Vec<u8>>> {
+        self.database.cached_workshop_chunk(key)
+    }
+    pub fn save_workshop_chunk(
+        &self,
+        key: &ant3_storage::repositories::workshop::WorkshopChunkKey<'_>,
+        body: &[u8],
+        checksum: &str,
+    ) -> PResult<()> {
+        self.database.save_workshop_chunk(key, body, checksum)
+    }
+    pub fn discard_workshop_artifact(
+        &self,
+        key: &ant3_storage::repositories::workshop::WorkshopChunkKey<'_>,
+    ) -> PResult<()> {
+        self.database.discard_workshop_artifact(key)
+    }
+    pub fn save_workshop_replica(
+        &self,
+        workshop: &str,
+        source: &str,
+        artifact: &str,
+        digest: &str,
+        bytes: usize,
+        verified_at: i64,
+    ) -> PResult<()> {
+        self.database
+            .save_workshop_replica(workshop, source, artifact, digest, bytes, verified_at)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,
