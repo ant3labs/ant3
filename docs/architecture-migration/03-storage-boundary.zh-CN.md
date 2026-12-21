@@ -97,6 +97,7 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | `2433c7f` | Board Title Jobs 查询、更新和标题事件迁入 `repositories/board_titles.rs` |
 | `99c7784` | Board Web Page scope 和 recovery 查询迁入 `repositories/web_pages.rs` |
 | `8ab323a` 及其后续提交 | Run、Lease、Lifecycle、Routing、Preset、Settings、Source、Trace 等 Repository 收口 |
+| `7569e96` | 修复严格 Clippy 告警并重新生成 `docs/capabilities.zh-CN.md` |
 
 ### 暂停时的实测状态
 
@@ -114,10 +115,13 @@ Platform 仍未完成的主要域包括 Board 主编排、Attachments、Schedule
 ## 本次暂停的提交与验证
 
 - 当前分支：`architecture/serial-migration`
-- 最新提交：`2433c7f refactor: move board title persistence into storage`
+- 最新提交：`7569e96 chore: satisfy strict clippy and refresh capability index`
 - 远端已推送：`origin/architecture/serial-migration`
 - 原生工作区检查：`/opt/homebrew/bin/cargo check --locked --workspace --all-targets` 通过
-- 本批次未运行 Clippy、quickstart 或独立 daemon 验收。恢复阶段完成全部 SQL 收口后再按阶段验收口径执行。
+- 严格 Clippy：`cargo clippy --locked --workspace --all-targets -- -D warnings` 通过
+- 边界检查：`python3 .github/scripts/check-boundaries.py` 通过
+- 能力索引检查：`python3 .github/scripts/render-progress.py --check` 通过
+- 本次未运行 quickstart 或独立 daemon 验收。恢复阶段完成全部 SQL 收口后再按阶段验收口径执行。
 
 恢复迁移时，优先处理 Board Attachments 的 typed Storage API，再按剩余域拆分 Repository。不得把 Platform 的业务编排整体搬进 Storage，也不得把实现重新集中到 `repositories/mod.rs`。
 
