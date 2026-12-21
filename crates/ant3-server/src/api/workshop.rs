@@ -12,7 +12,7 @@ pub(super) mod transfers;
 use crate::{ServerResult, remote_worker};
 use ant3_domain::now;
 use axum::{Extension, body::Body, extract::ConnectInfo};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::{
     net::{IpAddr, SocketAddr},
@@ -347,29 +347,19 @@ struct Record {
 
 type Records = HashMap<String, Record>;
 fn records(
-    tx: &Transaction<'_>,
+    store: &Store,
     group: &Group,
     incoming: Records,
 ) -> ant3_platform::domain::PResult<Records> {
     let mut stored = Records::new();
-    let mut stmt = tx.prepare("SELECT key,body FROM workshop_records WHERE workshop=? AND key NOT LIKE 'options/%'")?;
-    for row in stmt.query_map([&group.workshop], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })? {
-        let (key, body) = row?;
+    for (key, body) in store.workshop_records(&group.workshop)? {
         stored.insert(key, serde_json::from_str(&body)?);
     }
     let mut local = HashMap::new();
-    for (key, value) in ant3_platform::settings::Settings::workshop_sections(tx)? {
+    for (key, value) in store.workshop_sections()? {
         local.insert(format!("policy/{key}"), value);
     }
-    let mut current=tx.prepare("SELECT 'doc/'||id,json_object('name',name,'text',text) FROM colony_memory_documents
-        UNION ALL SELECT 'pref/'||id,json_object('name',name,'text',text,'scope',scope,'observed',observed_at,'expires',expires_at,'corrected',corrected) FROM learned_memory WHERE kind='user' AND text IS NOT NULL
-        UNION ALL SELECT 'project/'||lower(scope)||'/'||id,json_object('name',name,'kind',kind,'scope',scope,'text',text,'observed',observed_at,'expires',expires_at,'corrected',corrected)
-            FROM learned_memory WHERE kind IN ('procedure','failure') AND text IS NOT NULL AND scope!='*' AND instr(scope,'/')=0 AND instr(text,'/')=0
-        UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions')) FROM settings WHERE key LIKE 'preset-configuration:%'")?;
-    for row in current.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (key, body) = row?;
+    for (key, body) in store.workshop_current_records()? {
         let value = serde_json::from_str::<Value>(&body)?;
         local.insert(key, value);
     }
@@ -379,8 +369,7 @@ fn records(
         }
     }
     let save = |key: &str, record: &Record| -> ant3_platform::domain::PResult<()> {
-        tx.execute("INSERT INTO workshop_records VALUES(?,?,?) ON CONFLICT(workshop,key) DO UPDATE SET body=excluded.body",params![group.workshop,key,serde_json::to_string(record)?])?;
-        Ok(())
+        store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
     };
     let defaults = ant3_platform::settings::Settings::default().to_json();
     for (key, value) in local {
@@ -440,7 +429,7 @@ fn records(
         let name = v["name"].as_str().unwrap_or_default();
         let text = v["text"].as_str().unwrap_or_default();
         if let Some(section) = key.strip_prefix("policy/") {
-            if !ant3_platform::settings::Settings::apply_workshop_section(tx, section, v)? {
+            if !store.apply_workshop_section(section, v)? {
                 continue;
             }
         } else if let Some(id) = key.strip_prefix("doc/") {
@@ -448,13 +437,13 @@ fn records(
                 continue;
             }
             if v.is_null() {
-                tx.execute("DELETE FROM colony_memory_documents WHERE id=?", [id])?;
+                store.delete_colony_memory_document(id)?;
             } else if !name.is_empty() && name.len() <= 160 && text.len() <= 8192 {
-                let fits:bool=tx.query_row("SELECT count(*)<32 AND coalesce(sum(length(cast(text as blob))+length(cast(name as blob))),0)+?<=32768 AND count(*) FILTER(WHERE name=? COLLATE NOCASE)=0 FROM colony_memory_documents WHERE id<>?",params![text.len()+name.len(),name,id],|r|r.get(0))?;
+                let fits = store.colony_memory_document_fits(id, name, text.len() + name.len())?;
                 if !fits {
                     continue;
                 }
-                tx.execute("INSERT INTO colony_memory_documents(id,name,text) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,text=excluded.text,revision=revision+1",params![id,name,text])?;
+                store.upsert_colony_memory_document(id, name, text)?;
             } else {
                 continue;
             }
@@ -476,7 +465,7 @@ fn records(
                     e.insert(rec);
                     continue;
                 }
-                tx.execute("UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1 WHERE id=? AND ((? AND kind='user') OR (NOT ? AND kind IN ('procedure','failure') AND lower(scope)=?))",params![id,kind=="user",kind=="user",key.split('/').nth(1)])?;
+                store.clear_learned_memory(id, kind == "user", key.split('/').nth(1).unwrap_or_default())?;
             } else {
                 if name.is_empty()
                     || text.len() > 8192
@@ -486,10 +475,17 @@ fn records(
                 {
                     continue;
                 }
-                let n=tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,observed_at,expires_at,corrected) VALUES(?,?,?,?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1 WHERE kind=excluded.kind AND (kind='user' OR scope=excluded.scope)",
-                    params![id,kind,v["scope"].as_str(),name,text,v["observed"].as_i64(),v["expires"].as_i64(),v["corrected"].as_i64().unwrap_or(0)])?;
-                if n == 0 {
+                let changed = store.upsert_learned_memory(
+                    id,
+                    kind,
+                    v["scope"].as_str().unwrap_or_default(),
+                    name,
+                    text,
+                    v["observed"].as_i64().unwrap_or_default(),
+                    v["expires"].as_i64(),
+                    v["corrected"].as_i64().unwrap_or(0),
+                )?;
+                if !changed {
                     continue;
                 }
             }
@@ -497,9 +493,13 @@ fn records(
             if !v.is_null() && v.as_str().is_none_or(|s| s.len() > 8192) {
                 continue;
             }
-            let n=tx.execute("INSERT INTO settings(key,value,updated_at) SELECT ?1,json_object('instructions',?2,'agent_only',json('false')),?3 WHERE EXISTS(SELECT 1 FROM presets WHERE name||'@'||version=?4 AND retired=0)
-                ON CONFLICT(key) DO UPDATE SET value=json_set(settings.value,'$.instructions',?2),updated_at=?3",params![key,v.as_str(),now(),preset])?;
-            if n == 0 {
+            let changed = store.save_preset_configuration(
+                &key,
+                v.as_str().unwrap_or_default(),
+                preset,
+                now(),
+            )?;
+            if !changed {
                 continue;
             }
         } else {
@@ -548,18 +548,14 @@ async fn snapshot(
     Extension(member): Extension<Arc<Member>>,
     Json(cursor): Json<Cursor>,
 ) -> PResult<Json<Snapshot>> {
-    let (version, records, messages) = app.store.transaction(|tx| {
-        let records = records(tx, &group, Records::new())?;
-        Ok((
-            app.store.workshop_snapshot_version()?,
-            records,
-            app.store
-                .workshop_messages_after(cursor.chat)?
-                .into_iter()
-                .map(|message| (message.seq, message.at, message.body))
-                .collect::<Vec<_>>(),
-        ))
-    })?;
+    let records = records(&app.store, &group, Records::new())?;
+    let version = app.store.workshop_snapshot_version()?;
+    let messages = app
+        .store
+        .workshop_messages_after(cursor.chat)?
+        .into_iter()
+        .map(|message| (message.seq, message.at, message.body))
+        .collect::<Vec<_>>();
     let board = if cursor.version != version || version == 0 {
         let mut board = app.store.board_snapshot()?;
         participation::annotate(&app.store, &group, &mut board)?;
@@ -696,6 +692,8 @@ impl Peer {
             .transpose()?;
         knowledge::replace(store,group,&self.member,&snapshot.knowledge)?;
         participation::import_activity(store, group, id, &snapshot.activity)?;
+        snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
+        records(store, group, snapshot.records)?;
         store.transaction(|tx|{
             if let Some(value)=snapshot.capabilities.get("permissions"){
                 let rights:ant3_domain::permissions::AntPermissions=serde_json::from_value(value.clone())?;
@@ -706,8 +704,6 @@ impl Peer {
             for (name,version,wins,losses,spent) in &snapshot.experience{
                 tx.execute("INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",params![id,name,version,wins,losses,spent.max(&0)])?;
             }
-            snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
-            records(tx,group,snapshot.records)?;
             for (seq,at,body) in snapshot.messages {
                 if tx.query_row("SELECT EXISTS(SELECT 1 FROM workshop_chat WHERE workshop=? AND peer=? AND seq=?)",params![group.workshop,id,seq],|r|r.get::<_,bool>(0))? {continue}
                 let mut message:Value=serde_json::from_str(&body)?;

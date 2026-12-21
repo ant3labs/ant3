@@ -17,6 +17,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 impl Store {
+    pub fn workshop_sections(&self) -> PResult<Vec<(&'static str, Value)>> {
+        self.transaction(|tx| Settings::workshop_sections(tx))
+    }
+
+    pub fn apply_workshop_section(&self, key: &str, value: &Value) -> PResult<bool> {
+        self.transaction(|tx| Settings::apply_workshop_section(tx, key, value))
+    }
+
     /// Stable per workshop database. Never derive routing hints from user text or paths.
     pub fn prompt_cache_namespace(&self) -> PResult<String> {
         use rusqlite::OptionalExtension;

@@ -287,6 +287,58 @@ impl Store {
     ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopSettlementRow>> {
         self.database.workshop_settlement_rows(workshop)
     }
+    pub fn workshop_records(&self, workshop: &str) -> PResult<Vec<(String, String)>> {
+        self.database.workshop_records(workshop)
+    }
+    pub fn workshop_current_records(&self) -> PResult<Vec<(String, String)>> {
+        self.database.workshop_current_records()
+    }
+    pub fn save_workshop_record(&self, workshop: &str, key: &str, body: &str) -> PResult<()> {
+        self.database.save_workshop_record(workshop, key, body)
+    }
+    pub fn delete_colony_memory_document(&self, id: &str) -> PResult<()> {
+        self.database.delete_colony_memory_document(id)
+    }
+    pub fn colony_memory_document_fits(
+        &self,
+        id: &str,
+        name: &str,
+        additional_bytes: usize,
+    ) -> PResult<bool> {
+        self.database
+            .colony_memory_document_fits(id, name, additional_bytes)
+    }
+    pub fn upsert_colony_memory_document(&self, id: &str, name: &str, text: &str) -> PResult<()> {
+        self.database.upsert_colony_memory_document(id, name, text)
+    }
+    pub fn clear_learned_memory(&self, id: &str, user_kind: bool, scope: &str) -> PResult<()> {
+        self.database.clear_learned_memory(id, user_kind, scope)
+    }
+    pub fn upsert_learned_memory(
+        &self,
+        id: &str,
+        kind: &str,
+        scope: &str,
+        name: &str,
+        text: &str,
+        observed: i64,
+        expires: Option<i64>,
+        corrected: i64,
+    ) -> PResult<bool> {
+        self.database.upsert_learned_memory(
+            id, kind, scope, name, text, observed, expires, corrected,
+        )
+    }
+    pub fn save_preset_configuration(
+        &self,
+        key: &str,
+        instructions: &str,
+        preset: &str,
+        at: i64,
+    ) -> PResult<bool> {
+        self.database
+            .save_preset_configuration(key, instructions, preset, at)
+    }
     pub fn workshop_model_started(&self, run: &str) -> PResult<Option<String>> {
         self.database.workshop_model_started(run)
     }
