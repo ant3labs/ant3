@@ -7,7 +7,9 @@
 | `ant3`（目录 `ant3-core`） | 单 Agent 执行内核 | 无 |
 | `ant3-domain` | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
 | `ant3-models` | 三类模型协议、配置加载与 Provider | core、domain |
-| `ant3-plugins` | 内部能力注册、调用与可选 MCP 适配 | 无 |
+| `ant3-plugin-api` | 插件清单、能力契约和调用输出 | 无 |
+| `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
+| `ant3-mcp` | MCP 协议入口适配 | `ant3-plugin-host` |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | core、domain |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | core、domain、storage、models |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | core、platform、models、plugins |
@@ -17,7 +19,7 @@
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
 
-`ant3-plugins` 由 Worker 使用，具备独立的调用入口。Worker 装配 Run 权限及资源，Harness 与 ACP 会话通过各自适配层调用。[内部工具扩展](plugins.zh-CN.md)
+Worker 使用 Plugin API 和 Plugin Host 装配能力。Worker 装配 Run 权限及资源，Harness 与 ACP 会话通过各自适配层调用。MCP 只作为入口适配器暴露已经授权的只读能力。[内部工具扩展](plugins.zh-CN.md)
 
 CLI 的本机 HTTP 客户端供命令与对外 MCP 共用。CLI 通过 `ant3-server` 启动 daemon。
 

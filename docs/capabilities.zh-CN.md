@@ -37,9 +37,9 @@
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 内部工具扩展 | 已实现 | 本机运行验收 | 独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。 |
+| 内部工具扩展 | 已实现 | 本机运行验收 | Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，MCP 作为 integrations 插件只导出已授权的只读能力。 |
 | 命令行运行诊断 | 已实现 | 本机运行验收 | ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
-| API / CLI / MCP 入口 | 部分实现 | 本机运行验收 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。 |
+| API / CLI / MCP 入口 | 部分实现 | 本机运行验收 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。ant3-mcp 使用官方 rmcp SDK 支持 MCP 2026-07-28 的 Streamable HTTP、stdio、server/discover、按请求 _meta 和工具 resultType，当前只提供按 Run 授权的只读 Tools。MCP resources、Prompts、Tasks、OAuth 业务能力和 CLI --wait 仍待扩展。 |
 | 实时事件与查询 | 部分实现 | 本机运行验收 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
 | 工作坊配对与备用路径 | 已实现 | 本机运行验收 | 共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。 |
 | 发行、生态与验收套件 | 部分实现 | 本机运行验收 | 包含项目文档、GitHub Actions、源码和 Linux 二进制安装入口。macOS 和 iOS App 正在开发中，容器交付和插件分发生态仍待扩展。 |
@@ -71,7 +71,7 @@
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`crates/ant3-worker/src/acp/mod.rs`<br>`crates/ant3-worker/src/acp/timeline.rs`<br>`crates/ant3-worker/src/acp/transport.rs` | `crates/ant3-worker/src/acp/` |
-| 内部工具扩展 | `crates/ant3-plugins/src/lib.rs`<br>`crates/ant3-plugins/src/mcp.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugins/src/` |
+| 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
 | 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/` |
 | 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -95,7 +95,7 @@
 
 ## 当前源码目录
 
-以下从实际文件生成，列出 workspace 各 crate与客户端/插件示例，不包含构建产物。架构设计中的目标树表达职责拆分，不要求预先创建空包。
+以下从实际文件生成，列出 workspace 各 crate 与顶层插件目录，不包含构建产物。架构设计中的目标树表达职责拆分，尚未迁移的分类只保留边界说明。
 
 ```text
 crates/
@@ -259,14 +259,13 @@ crates/
 │   │   ├── settings.rs
 │   │   └── sources.rs
 │   └── Cargo.toml
-├── ant3-plugins/
-│   ├── examples/
-│   │   └── workspace-preset/
-│   │       ├── README.md
-│   │       └── preset.json
+├── ant3-plugin-api/
 │   ├── src/
-│   │   ├── lib.rs
-│   │   └── mcp.rs
+│   │   └── lib.rs
+│   └── Cargo.toml
+├── ant3-plugin-host/
+│   ├── src/
+│   │   └── lib.rs
 │   └── Cargo.toml
 ├── ant3-server/
 │   ├── src/
@@ -397,6 +396,31 @@ crates/
     │   ├── self_check.rs
     │   └── titles.rs
     └── Cargo.toml
+plugins/
+├── harnesses/
+│   └── README.zh-CN.md
+├── integrations/
+│   ├── ant3-mcp/
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   └── mcp.rs
+│   │   └── Cargo.toml
+│   └── README.zh-CN.md
+├── knowledge/
+│   └── README.zh-CN.md
+├── memory/
+│   └── README.zh-CN.md
+├── models/
+│   └── README.zh-CN.md
+├── observers/
+│   └── README.zh-CN.md
+├── orchestrators/
+│   └── README.zh-CN.md
+├── tools/
+│   └── README.zh-CN.md
+├── transports/
+│   └── README.zh-CN.md
+└── README.zh-CN.md
 ```
 
 维护方式：修改能力 JSON 或源码目录后运行 `python3 .github/scripts/render-progress.py`；CI 使用 `--check` 检查文档同步与来源路径。

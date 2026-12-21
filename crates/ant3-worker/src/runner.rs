@@ -1,5 +1,7 @@
 use super::recovery::core_error;
 use super::*;
+use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
+use ant3_plugin_host::{PluginGrant, PluginHost};
 pub(super) struct InputSource;
 
 const WORK_GUIDANCE: &str = "
@@ -460,6 +462,33 @@ pub(super) async fn execute(
     } else {
         None
     };
+    let mut plugin_host = PluginHost::default();
+    let context_capabilities = [
+        memory.as_ref().map(|value| value.capability()),
+        imported_history.as_ref().map(|value| value.capability()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    let authorized_context = if context_capabilities.is_empty() {
+        None
+    } else {
+        let plugin = StaticPlugin::new(
+            PluginManifest::new("platform.context", "1.0.0", PluginKind::Tool),
+            context_capabilities,
+        );
+        plugin_host
+            .register(Arc::new(plugin))
+            .map_err(|error| fault(500, &error))?;
+        plugin_host
+            .start_all()
+            .map_err(|error| fault(500, &error))?;
+        Some(
+            plugin_host
+                .authorize(&PluginGrant::for_run(run).plugin("platform.context"))
+                .map_err(|error| fault(403, &error))?,
+        )
+    };
     let direct = board.is_none() && audit.is_none();
     let solo = direct || target
         .as_ref()
@@ -677,15 +706,12 @@ pub(super) async fn execute(
         };
         let scope_tool = |inner, allow_handoff| guarded(inner, allow_handoff, board.is_some());
         let work_tool = |inner| scope_tool(inner, false);
-        if let Some(memory) = &memory {
-            let tool = work_tool(super::plugins::tool(memory.capability()));
-            tools.push(tool.spec().name);
-            registry.tool(tool).map_err(core_error)?;
-        }
-        if let Some(history) = imported_history {
-            let tool = work_tool(super::plugins::tool(history.capability()));
-            tools.push(tool.spec().name);
-            registry.tool(tool).map_err(core_error)?;
+        if let Some(context) = &authorized_context {
+            for capability in context.iter() {
+                let tool = work_tool(super::plugins::tool(capability.clone()));
+                tools.push(tool.spec().name);
+                registry.tool(tool).map_err(core_error)?;
+            }
         }
         if let Some(root) = workspace {
             {

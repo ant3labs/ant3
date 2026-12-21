@@ -17,7 +17,9 @@ ant3-computer-use = { path = "../ant3-computer-use" }
 obscura-browser = { path = "../../third_party/obscura/crates/obscura-browser", features = ["render"] }
 ant3-platform = { path = "../ant3-platform" }
 ant3-models = { path = "../ant3-models" }
-ant3-plugins = { path = "../ant3-plugins", features = ["mcp"] }
+ant3-plugin-api = { path = "../ant3-plugin-api" }
+ant3-plugin-host = { path = "../ant3-plugin-host" }
+ant3-mcp = { path = "../../plugins/integrations/ant3-mcp", features = ["mcp"] }
 ant3 = { path = "../ant3-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

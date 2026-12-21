@@ -1,5 +1,6 @@
 use ant3_platform::{colony_environment::Search, imported_history::Lookup, store::Store};
-use ant3_plugins::{Capability, Output, Registry, Result, Spec};
+use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Result, Spec, StaticPlugin};
+use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -190,13 +191,22 @@ impl History {
     }
 }
 
-pub(super) fn mcp_tools(memory: Option<Memory>, history: Option<History>) -> Result<Registry> {
-    let mut registry = Registry::default();
+pub(super) fn mcp_tools(
+    memory: Option<Memory>,
+    history: Option<History>,
+) -> Result<AuthorizedRegistry> {
+    let mut capabilities = Vec::new();
     if let Some(memory) = memory {
-        registry.register(memory.capability().named(MEMORY_MCP_NAME))?;
+        capabilities.push(memory.capability().named(MEMORY_MCP_NAME));
     }
     if let Some(history) = history {
-        registry.register(history.capability().named(HISTORY_NAME))?;
+        capabilities.push(history.capability().named(HISTORY_NAME));
     }
-    Ok(registry)
+    let mut host = PluginHost::default();
+    host.register(std::sync::Arc::new(StaticPlugin::new(
+        PluginManifest::new("platform.context", "1.0.0", PluginKind::Tool),
+        capabilities,
+    )))?;
+    host.start_all()?;
+    host.authorize(&PluginGrant::for_run("acp-mcp").plugin("platform.context"))
 }

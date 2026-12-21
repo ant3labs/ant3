@@ -1,7 +1,7 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
 use crate::colony_memory::{HISTORY_NAME, History, Memory, STDIO_FLAG, mcp_tools};
-use ant3_plugins::mcp::Bridge;
+use ant3_mcp::mcp::Bridge;
 use ant3::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};

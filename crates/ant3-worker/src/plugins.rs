@@ -1,5 +1,5 @@
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
-use ant3_plugins::Capability;
+use ant3_plugin_api::Capability;
 use serde_json::Value;
 use std::sync::Arc;
 

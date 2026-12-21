@@ -211,17 +211,20 @@
     "name": "内部工具扩展",
     "phase": "P2",
     "status": "implemented",
-    "detail": "独立注册、执行和取消。目录搜索与导入历史由 Harness 直接调用，或通过只读 MCP 会话交给 ACP。",
+    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，MCP 作为 integrations 插件只导出已授权的只读能力。",
     "source": [
-      "crates/ant3-plugins/src/lib.rs",
-      "crates/ant3-plugins/src/mcp.rs",
+      "crates/ant3-plugin-api/src/lib.rs",
+      "crates/ant3-plugin-host/src/lib.rs",
+      "plugins/integrations/ant3-mcp/src/mcp.rs",
       "crates/ant3-worker/src/plugins.rs",
       "crates/ant3-worker/src/colony_memory.rs"
     ],
     "target": [
-      "crates/ant3-plugins/src/"
+      "crates/ant3-plugin-api/",
+      "crates/ant3-plugin-host/",
+      "plugins/integrations/ant3-mcp/"
     ],
-    "verification": "native-tests",
+    "verification": "native-run",
     "scope": "current",
     "path": "support"
   },
@@ -396,7 +399,7 @@
     "name": "API / CLI / MCP 入口",
     "phase": "P2",
     "status": "partial",
-    "detail": "原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。MCP 默认开放查询工具。没有 MCP resources、Streamable HTTP、细粒度授权、并发取消或 CLI --wait。",
+    "detail": "原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。ant3-mcp 使用官方 rmcp SDK 支持 MCP 2026-07-28 的 Streamable HTTP、stdio、server/discover、按请求 _meta 和工具 resultType，当前只提供按 Run 授权的只读 Tools。MCP resources、Prompts、Tasks、OAuth 业务能力和 CLI --wait 仍待扩展。",
     "source": [
       "crates/ant3-server/src/api/mod.rs",
       "crates/ant3-cli/src/client.rs",

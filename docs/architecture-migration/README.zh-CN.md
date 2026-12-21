@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | 0 | [基线与验收口径](00-baseline.zh-CN.md) | 固定架构基线、范围、验收命令和回滚规则 | **已完成** |
 | 1 | [直接执行闭环](01-direct-execution.zh-CN.md) | 无任务板时绑定实例 Profile 完成一次执行 | **已完成** |
-| 2 | Plugin API 与 Plugin Host | 建立插件契约、注册、授权、调用和生命周期 | 待开始 |
+| 2 | [Plugin API 与 Plugin Host](02-plugin-api-host.zh-CN.md) | 建立插件契约、注册、授权、调用和生命周期 | **已完成** |
 | 3 | Storage 数据库边界 | SQL、DDL、迁移和 CLI/Link 状态统一归 Storage | 待开始 |
 | 4 | HarnessBackend | 将单 Agent 执行循环收敛为可替换 Harness 后端 | 待开始 |
 | 5 | ACP 统一接入 | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | 待开始 |
@@ -50,8 +50,9 @@ flowchart LR
     S12 --> S13["13 macOS / iOS 接入"]
     classDef current fill:#fff1e7,stroke:#a8431b,stroke-width:2px;
     classDef future fill:#eef4f8,stroke:#366489;
-    class S0 current;
-    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S12,S13 future;
+    class S2 current;
+    class S0,S1 future;
+    class S3,S4,S5,S6,S7,S8,S9,S10,S11,S12,S13 future;
 ```
 
 ## 阶段完成的共同门槛

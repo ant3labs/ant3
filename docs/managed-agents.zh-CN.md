@@ -315,7 +315,9 @@ Workspace 的包及其依赖以根清单和[能力与源码索引](capabilities.
 | [ant3-domain](../crates/ant3-domain/) · [ant3-platform](../crates/ant3-platform/) | 领域契约、控制面、业务事务、任务板、痕迹与能量 |
 | [ant3-storage](../crates/ant3-storage/) | SQLite、schema、事务与会话存储 |
 | [ant3-worker](../crates/ant3-worker/) · [ant3-models](../crates/ant3-models/) | 运行调度、恢复、模型协议、内置工具和 ACP |
-| [ant3-plugins](../crates/ant3-plugins/) | 内部工具注册、调用与 MCP 适配 |
+| [ant3-plugin-api](../crates/ant3-plugin-api/) | 插件清单、能力契约和调用输出 |
+| [ant3-plugin-host](../crates/ant3-plugin-host/) | 插件注册、授权、生命周期和调用 |
+| [ant3-mcp](../plugins/integrations/ant3-mcp/) | 会话级 MCP 协议适配 |
 | [ant3-server](../crates/ant3-server/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
 
 逐项能力的当前源码、后续落点与验证范围见[能力与源码索引](capabilities.zh-CN.md)。列表由能力 JSON 和源码目录生成。
