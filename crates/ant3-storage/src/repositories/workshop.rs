@@ -75,7 +75,95 @@ pub struct WorkshopChunkKey<'a> {
     pub offset: usize,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkshopMessage {
+    pub seq: i64,
+    pub at: i64,
+    pub body: String,
+}
+
 impl Database {
+    pub fn workshop_snapshot_version(&self) -> PResult<i64> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT coalesce(max(seq),0) FROM events",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn workshop_messages_after(&self, after: i64) -> PResult<Vec<WorkshopMessage>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT seq,at,body FROM events e
+             WHERE seq>? AND kind='chat.message'
+               AND NOT EXISTS(SELECT 1 FROM workshop_chat WHERE local_seq=e.seq)
+             ORDER BY seq LIMIT 64",
+        )?;
+        Ok(statement
+            .query_map([after], |row| {
+                Ok(WorkshopMessage {
+                    seq: row.get(0)?,
+                    at: row.get(1)?,
+                    body: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn workshop_public_presets(&self) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT body FROM presets WHERE retired=0
+             AND name NOT IN ('default-ant','queen-ant','soldier-ant','worker-ant')",
+        )?;
+        Ok(statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn workshop_experience(&self) -> PResult<Vec<(String, String, u32, u32, i64)>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT preset_name,preset_version,successes,failures,energy_spent
+             FROM preset_experience",
+        )?;
+        Ok(statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn workshop_chat_cursor(&self, workshop: &str, peer: &str) -> PResult<i64> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT coalesce(max(seq),0) FROM workshop_chat WHERE workshop=? AND peer=?",
+            params![workshop, peer],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn workshop_activity_cursor(&self, workshop: &str, peer: &str) -> PResult<i64> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT seq FROM workshop_activity_cursor WHERE workshop=? AND peer=?",
+                params![workshop, peer],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    pub fn missing_preset_definition(&self, name: &str, version: &str) -> PResult<bool> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
+            params![name, version],
+            |row| row.get(0),
+        )?)
+    }
     pub fn save_workshop_membership(&self, body: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(

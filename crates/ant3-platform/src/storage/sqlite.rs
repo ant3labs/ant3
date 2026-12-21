@@ -249,6 +249,30 @@ impl Store {
     pub fn next_workshop_artifact(&self, workshop: &str, device: &str) -> PResult<Option<String>> {
         self.database.next_workshop_artifact(workshop, device)
     }
+    pub fn workshop_snapshot_version(&self) -> PResult<i64> {
+        self.database.workshop_snapshot_version()
+    }
+    pub fn workshop_messages_after(
+        &self,
+        after: i64,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopMessage>> {
+        self.database.workshop_messages_after(after)
+    }
+    pub fn workshop_public_presets(&self) -> PResult<Vec<String>> {
+        self.database.workshop_public_presets()
+    }
+    pub fn workshop_experience(&self) -> PResult<Vec<(String, String, u32, u32, i64)>> {
+        self.database.workshop_experience()
+    }
+    pub fn workshop_chat_cursor(&self, workshop: &str, peer: &str) -> PResult<i64> {
+        self.database.workshop_chat_cursor(workshop, peer)
+    }
+    pub fn workshop_activity_cursor(&self, workshop: &str, peer: &str) -> PResult<i64> {
+        self.database.workshop_activity_cursor(workshop, peer)
+    }
+    pub fn missing_preset_definition(&self, name: &str, version: &str) -> PResult<bool> {
+        self.database.missing_preset_definition(name, version)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,

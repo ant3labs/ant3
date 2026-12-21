@@ -548,12 +548,17 @@ async fn snapshot(
     Extension(member): Extension<Arc<Member>>,
     Json(cursor): Json<Cursor>,
 ) -> PResult<Json<Snapshot>> {
-    let (version,records,messages)=app.store.transaction(|tx|{
-        let records=records(tx,&group,Records::new())?;
-        let version=tx.query_row("SELECT coalesce(max(seq),0) FROM events",[],|r|r.get::<_,i64>(0))?;
-        let mut stmt=tx.prepare("SELECT seq,at,body FROM events e WHERE seq>? AND kind='chat.message' AND NOT EXISTS(SELECT 1 FROM workshop_chat WHERE local_seq=e.seq) ORDER BY seq LIMIT 64")?;
-        let messages=stmt.query_map([cursor.chat],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<Result<Vec<_>,_>>()?;
-        Ok((version,records,messages))
+    let (version, records, messages) = app.store.transaction(|tx| {
+        let records = records(tx, &group, Records::new())?;
+        Ok((
+            app.store.workshop_snapshot_version()?,
+            records,
+            app.store
+                .workshop_messages_after(cursor.chat)?
+                .into_iter()
+                .map(|message| (message.seq, message.at, message.body))
+                .collect::<Vec<_>>(),
+        ))
     })?;
     let board = if cursor.version != version || version == 0 {
         let mut board = app.store.board_snapshot()?;
@@ -574,22 +579,18 @@ async fn snapshot(
     } else {
         None
     };
-    let presets=app.store.transaction(|tx|{
-        let mut q=tx.prepare("SELECT body FROM presets WHERE retired=0 AND name NOT IN ('default-ant','queen-ant','soldier-ant','worker-ant')")?;
-        let mut items=vec![];
-        for row in q.query_map([],|r|r.get::<_,String>(0))?{
-            let mut value:Value=serde_json::from_str(&row?)?;
+    let presets = {
+        let mut items = vec![];
+        for row in app.store.workshop_public_presets()? {
+            let mut value:Value=serde_json::from_str(&row)?;
             if let Some(o)=value.as_object_mut(){
                 o.retain(|k,v|!v.is_null() && matches!(k.as_str(),"name"|"version"|"purpose"|"objective"|"instructions"|"protocol"|"parameters_schema"|"parameter_defaults"|"plugins"|"plugin"));
                 items.push(value);
             }
         }
-        Ok(items)
-    })?;
-    let experience=app.store.transaction(|tx|{
-        let mut q=tx.prepare("SELECT preset_name,preset_version,successes,failures,energy_spent FROM preset_experience")?;
-        Ok(q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?.collect::<Result<Vec<_>,_>>()?)
-    })?;
+        items
+    };
+    let experience = app.store.workshop_experience()?;
     let records = records
         .into_iter()
         .filter(|(k, r)| {
@@ -621,13 +622,7 @@ async fn snapshot(
 impl Peer {
     async fn pull(&self, group: &Group, store: &Store) -> ServerResult<()> {
         let id = &self.member.id;
-        let chat = store.transaction(|tx| {
-            Ok(tx.query_row(
-                "SELECT coalesce(max(seq),0) FROM workshop_chat WHERE workshop=? AND peer=?",
-                params![group.workshop, id],
-                |r| r.get(0),
-            )?)
-        })?;
+        let chat = store.workshop_chat_cursor(&group.workshop, id)?;
         let version = {
             let m = self.mirror.read().unwrap();
             if m.board.get("completed_work").is_some() {
@@ -637,16 +632,7 @@ impl Peer {
             }
         };
         let tasks = self.mirror.read().unwrap().hashes.clone();
-        let activity = store.transaction(|tx| {
-            Ok(tx
-                .query_row(
-                    "SELECT seq FROM workshop_activity_cursor WHERE workshop=? AND peer=?",
-                    params![group.workshop, id],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .unwrap_or(0))
-        })?;
+        let activity = store.workshop_activity_cursor(&group.workshop, id)?;
         let cursor = Cursor {
             activity,
             version,
@@ -677,13 +663,10 @@ impl Peer {
             return Err("Workshop identity mismatch".into());
         }
         for definition in snapshot.presets {
-            let missing = store.transaction(|tx| {
-                Ok(tx.query_row(
-                    "SELECT NOT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
-                    params![definition["name"].as_str(), definition["version"].as_str()],
-                    |r| r.get::<_, bool>(0),
-                )?)
-            })?;
+            let missing = store.missing_preset_definition(
+                definition["name"].as_str().unwrap_or_default(),
+                definition["version"].as_str().unwrap_or_default(),
+            )?;
             if missing {
                 let _ = store.publish_definition(definition);
             }
