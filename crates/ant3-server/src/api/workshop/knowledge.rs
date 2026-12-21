@@ -128,15 +128,12 @@ pub(super) fn authorized(store: &Store, member: &Member) -> PResult<Vec<Value>> 
 }
 
 pub(super) fn replace(
-    tx: &Transaction<'_>,
+    store: &Store,
     g: &Group,
     m: &Member,
     items: &[Value],
 ) -> ant3_platform::domain::PResult<()> {
-    tx.execute(
-        "DELETE FROM workshop_knowledge WHERE workshop=? AND peer=?",
-        params![g.workshop, m.id],
-    )?;
+    let mut owned = Vec::new();
     for item in items.iter().take(32) {
         let Some(topic) = item["topic"].as_str() else {
             continue;
@@ -150,17 +147,21 @@ pub(super) fn replace(
             continue;
         }
         let body = json!({"topic":topic,"aspect":item["aspect"],"text":item["text"],"as_of_ms":item["as_of_ms"],"device":m.id,"state":"known"});
-        tx.execute(
-            "INSERT OR REPLACE INTO workshop_knowledge VALUES(?,?,?,?,?,?)",
-            params![
-                g.workshop,
-                m.id,
-                topic,
-                item["aspect"].as_str(),
-                body.to_string(),
-                now()
-            ],
-        )?;
+        owned.push((
+            topic.to_owned(),
+            item["aspect"].as_str().unwrap_or_default().to_owned(),
+            body.to_string(),
+        ));
     }
+    let rows = owned
+        .iter()
+        .map(|(topic, aspect, body)| ant3_storage::repositories::workshop::WorkshopKnowledgeRow {
+            topic,
+            aspect,
+            body,
+            seen: now(),
+        })
+        .collect::<Vec<_>>();
+    store.replace_workshop_knowledge(&g.workshop, &m.id, &rows)?;
     Ok(())
 }

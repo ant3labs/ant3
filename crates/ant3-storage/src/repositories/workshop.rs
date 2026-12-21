@@ -82,7 +82,36 @@ pub struct WorkshopMessage {
     pub body: String,
 }
 
+pub struct WorkshopKnowledgeRow<'a> {
+    pub topic: &'a str,
+    pub aspect: &'a str,
+    pub body: &'a str,
+    pub seen: i64,
+}
+
 impl Database {
+    pub fn replace_workshop_knowledge(
+        &self,
+        workshop: &str,
+        peer: &str,
+        rows: &[WorkshopKnowledgeRow<'_>],
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "DELETE FROM workshop_knowledge WHERE workshop=? AND peer=?",
+                params![workshop, peer],
+            )?;
+            for row in rows {
+                tx.execute(
+                    "INSERT OR REPLACE INTO workshop_knowledge
+                     VALUES(?,?,?,?,?,?)",
+                    params![workshop, peer, row.topic, row.aspect, row.body, row.seen],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn workshop_snapshot_version(&self) -> PResult<i64> {
         let connection = self.lock()?;
         Ok(connection.query_row(

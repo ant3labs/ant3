@@ -694,6 +694,7 @@ impl Peer {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
+        knowledge::replace(store,group,&self.member,&snapshot.knowledge)?;
         store.transaction(|tx|{
             if let Some(value)=snapshot.capabilities.get("permissions"){
                 let rights:ant3_domain::permissions::AntPermissions=serde_json::from_value(value.clone())?;
@@ -704,7 +705,6 @@ impl Peer {
             for (name,version,wins,losses,spent) in &snapshot.experience{
                 tx.execute("INSERT INTO workshop_experience VALUES(?,?,?,?,?,?)",params![id,name,version,wins,losses,spent.max(&0)])?;
             }
-            knowledge::replace(tx,group,&self.member,&snapshot.knowledge)?;
             snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
             records(tx,group,snapshot.records)?;
             participation::import_activity(tx, group, id, &snapshot.activity)?;

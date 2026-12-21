@@ -273,6 +273,14 @@ impl Store {
     pub fn missing_preset_definition(&self, name: &str, version: &str) -> PResult<bool> {
         self.database.missing_preset_definition(name, version)
     }
+    pub fn replace_workshop_knowledge(
+        &self,
+        workshop: &str,
+        peer: &str,
+        rows: &[ant3_storage::repositories::workshop::WorkshopKnowledgeRow<'_>],
+    ) -> PResult<()> {
+        self.database.replace_workshop_knowledge(workshop, peer, rows)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,
