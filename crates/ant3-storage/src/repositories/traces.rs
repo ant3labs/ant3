@@ -4,6 +4,8 @@ use crate::{PResult, fault};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
+pub type TraceView = (String, f64, i64, i64, i64);
+
 pub fn current(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
     let row: Option<String> = tx
         .query_row(
@@ -33,7 +35,7 @@ pub fn view(
     tx: &Transaction<'_>,
     root: &str,
     key: &str,
-) -> PResult<Option<(String, f64, i64, i64, i64)>> {
+) -> PResult<Option<TraceView>> {
     Ok(tx
         .query_row(
             "SELECT kind,strength,deposits,created_at,updated_at

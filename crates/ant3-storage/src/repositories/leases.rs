@@ -3,6 +3,8 @@
 use crate::PResult;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 
+pub type ExpiredLeaseRow = (String, String, bool, bool, bool, bool);
+
 pub fn dispatch_stopping_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses WHERE run_id=runs.id)
@@ -192,7 +194,7 @@ pub fn reserve_remote_shell_tx(
 
 pub fn expired_lease_rows_tx(
     tx: &Transaction<'_>, at: i64, unstarted_only: bool,
-) -> PResult<Vec<(String, String, bool, bool, bool, bool)>> {
+) -> PResult<Vec<ExpiredLeaseRow>> {
     let mut statement = tx.prepare(
         "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched,d.run_id IS NOT NULL,
                 EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)

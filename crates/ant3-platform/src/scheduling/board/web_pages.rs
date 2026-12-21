@@ -28,9 +28,9 @@ impl Store {
     fn page_scope(&self, run: &str) -> PResult<(String, i64)> {
         self.board_transaction(|tx| {
             let scope = active_scope(tx, run)?;
-            Ok(ant3_storage::repositories::web_pages::task_scope_tx(
+            ant3_storage::repositories::web_pages::task_scope_tx(
                 tx, scope["root_id"].as_str().unwrap_or_default(),
-            )?)
+            )
         })
     }
 

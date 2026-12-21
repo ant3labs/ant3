@@ -4,6 +4,18 @@ use crate::PResult;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::Value;
 
+pub type ClaimCandidate = (
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    u32,
+    String,
+    Option<String>,
+    bool,
+);
+
 pub fn run_state_instance_tx(
     tx: &Transaction<'_>,
     run: &str,
@@ -322,9 +334,7 @@ pub fn claim_candidate_tx(
     remote: bool,
     replacement: Option<&str>,
     workspace: bool,
-) -> PResult<Option<(
-    String, String, Option<String>, String, String, u32, String, Option<String>, bool,
-)>> {
+) -> PResult<Option<ClaimCandidate>> {
     Ok(tx.query_row(
         "SELECT r.id,r.instance_id,m.task_id,r.input,i.snapshot,coalesce(w.resume_count,0),
                 r.state,json_extract(r.report,'$.question.id'),

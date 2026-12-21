@@ -91,6 +91,6 @@ impl Store {
         self.transaction(|tx| ant3_storage::repositories::lifecycle::exists_tx(tx, agent))
     }
     pub fn active_sessions(&self) -> PResult<Vec<String>> {
-        self.transaction(|tx| ant3_storage::repositories::lifecycle::active_sessions_tx(tx))
+        self.transaction(ant3_storage::repositories::lifecycle::active_sessions_tx)
     }
 }

@@ -9,6 +9,8 @@ use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 use sha2::{Digest as _, Sha256};
 
+pub type WorkshopExperience = (String, String, u32, u32, i64);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandOwner {
     pub fingerprint: String,
@@ -299,6 +301,7 @@ impl Database {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_learned_memory(
         &self,
         id: &str,
@@ -560,7 +563,7 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn workshop_experience(&self) -> PResult<Vec<(String, String, u32, u32, i64)>> {
+    pub fn workshop_experience(&self) -> PResult<Vec<WorkshopExperience>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
             "SELECT preset_name,preset_version,successes,failures,energy_spent

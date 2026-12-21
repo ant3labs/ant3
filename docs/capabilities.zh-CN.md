@@ -313,7 +313,32 @@ crates/
 │   │   │   ├── schema33.rs
 │   │   │   └── schema43.rs
 │   │   ├── repositories/
-│   │   │   └── mod.rs
+│   │   │   ├── board.rs
+│   │   │   ├── board_titles.rs
+│   │   │   ├── cli.rs
+│   │   │   ├── collections.rs
+│   │   │   ├── commands.rs
+│   │   │   ├── direct.rs
+│   │   │   ├── energy.rs
+│   │   │   ├── events.rs
+│   │   │   ├── leases.rs
+│   │   │   ├── lifecycle.rs
+│   │   │   ├── link.rs
+│   │   │   ├── mod.rs
+│   │   │   ├── models.rs
+│   │   │   ├── notes.rs
+│   │   │   ├── presets.rs
+│   │   │   ├── remote_worker.rs
+│   │   │   ├── routing.rs
+│   │   │   ├── runs.rs
+│   │   │   ├── settings.rs
+│   │   │   ├── sources.rs
+│   │   │   ├── telemetry.rs
+│   │   │   ├── telemetry_export.rs
+│   │   │   ├── traces.rs
+│   │   │   ├── types.rs
+│   │   │   ├── web_pages.rs
+│   │   │   └── workshop.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
 │   │   └── lib.rs

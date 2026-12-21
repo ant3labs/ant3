@@ -337,7 +337,9 @@ impl Store {
     pub fn workshop_public_presets(&self) -> PResult<Vec<String>> {
         self.database.workshop_public_presets()
     }
-    pub fn workshop_experience(&self) -> PResult<Vec<(String, String, u32, u32, i64)>> {
+    pub fn workshop_experience(
+        &self,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopExperience>> {
         self.database.workshop_experience()
     }
     pub fn workshop_chat_cursor(&self, workshop: &str, peer: &str) -> PResult<i64> {
@@ -390,6 +392,7 @@ impl Store {
     pub fn clear_learned_memory(&self, id: &str, user_kind: bool, scope: &str) -> PResult<()> {
         self.database.clear_learned_memory(id, user_kind, scope)
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_learned_memory(
         &self,
         id: &str,

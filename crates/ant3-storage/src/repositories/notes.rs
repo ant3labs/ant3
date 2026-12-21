@@ -19,6 +19,7 @@ pub fn active_note_tx(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Op
     Ok(body.map(|value| serde_json::from_str(&value)).transpose()?)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn insert_note_tx(
     tx: &Transaction<'_>,
     root: &str,

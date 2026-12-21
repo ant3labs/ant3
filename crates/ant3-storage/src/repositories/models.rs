@@ -31,10 +31,12 @@ pub struct ModelServiceWrite<'a> {
     pub is_default: bool,
 }
 
+pub type ProviderFields = (String, String, String, String, String);
+
 pub fn provider_fields_tx(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
-) -> PResult<Option<(String, String, String, String, String)>> {
+) -> PResult<Option<ProviderFields>> {
     Ok(tx
         .query_row(
             "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",

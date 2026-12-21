@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 impl Store {
     pub fn workshop_sections(&self) -> PResult<Vec<(&'static str, Value)>> {
-        self.transaction(|tx| Settings::workshop_sections(tx))
+        self.transaction(Settings::workshop_sections)
     }
 
     pub fn apply_workshop_section(&self, key: &str, value: &Value) -> PResult<bool> {
