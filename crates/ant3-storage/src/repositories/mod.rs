@@ -13,6 +13,7 @@ pub mod direct;
 pub mod notes;
 pub mod routing;
 pub mod runs;
+pub mod lifecycle;
 mod board;
 mod cli;
 mod collections;

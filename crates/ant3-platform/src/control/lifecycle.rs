@@ -3,28 +3,17 @@ use crate::{
     domain::*,
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub(crate) fn drain(tx: &Transaction<'_>, agent: &str, expired: bool) -> PResult<Value> {
-    let state: String = tx
-        .query_row("SELECT state FROM instances WHERE id=?", [agent], |r| {
-            r.get(0)
-        })
-        .optional()?
+    let state = ant3_storage::repositories::lifecycle::instance_state_tx(tx, agent)?
         .ok_or_else(|| fault(404, "instance_not_found"))?;
     if state == "terminated" {
         return Ok(json!({"id":agent,"state":state}));
     }
     if expired {
-        let mut statement = tx.prepare("SELECT id,state FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting') AND cancel_requested=0")?;
-        let runs = statement
-            .query_map([agent], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(statement);
-        for (run, state) in runs {
+        for (run, state) in ant3_storage::repositories::lifecycle::active_instance_runs_tx(tx, agent)? {
             event(
                 tx,
                 "run.cancel_requested",
@@ -32,22 +21,15 @@ pub(crate) fn drain(tx: &Transaction<'_>, agent: &str, expired: bool) -> PResult
                 json!({"reason":"ttl_expired","instance_id":agent}),
             )?;
             if state == "running" {
-                tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [&run])?;
+                ant3_storage::repositories::runs::set_run_cancelled_tx(tx, &run)?;
             } else {
                 crate::scheduling::runs::cancel_parked_run(tx, &run, agent)?;
             }
         }
     }
-    let active: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",
-        [agent],
-        |r| r.get(0),
-    )?;
+    let active = ant3_storage::repositories::lifecycle::instance_has_active_runs_tx(tx, agent)?;
     let next = if active { "draining" } else { "terminated" };
-    tx.execute(
-        "UPDATE instances SET state=? WHERE id=?",
-        params![next, agent],
-    )?;
+    ant3_storage::repositories::lifecycle::set_instance_state_tx(tx, agent, next)?;
     if state != next {
         event(
             tx,
@@ -60,20 +42,11 @@ pub(crate) fn drain(tx: &Transaction<'_>, agent: &str, expired: bool) -> PResult
 }
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    let mut statement =
-        tx.prepare("SELECT id FROM instances WHERE state!='terminated' AND expires_at<=?")?;
-    let agents = statement
-        .query_map([now()], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
+    let agents = ant3_storage::repositories::lifecycle::expiring_instances_tx(tx, now())?;
     for agent in agents {
         drain(tx, &agent, true)?;
     }
-    let mut statement = tx.prepare("SELECT id FROM instances WHERE state='draining' AND NOT EXISTS(SELECT 1 FROM runs WHERE instance_id=instances.id AND state IN ('queued','running','waiting'))")?;
-    let drained = statement
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
+    let drained = ant3_storage::repositories::lifecycle::draining_instances_tx(tx)?;
     for agent in drained {
         drain(tx, &agent, false)?;
     }
@@ -93,11 +66,7 @@ impl Store {
             if action == "drain" {
                 return crate::lifecycle::drain(tx, agent, false);
             }
-            let state: String = tx
-                .query_row("SELECT state FROM instances WHERE id=?", [agent], |r| {
-                    r.get(0)
-                })
-                .optional()?
+            let state = ant3_storage::repositories::lifecycle::instance_state_tx(tx, agent)?
                 .ok_or_else(|| fault(404, "instance_not_found"))?;
             let next = match (state.as_str(), action) {
                 ("ready" | "suspended", "terminate") => "terminated",
@@ -108,10 +77,7 @@ impl Store {
                 ("ready", "resume") => "ready",
                 _ => return Err(fault(409, "invalid_transition_or_instance_busy")),
             };
-            tx.execute(
-                "UPDATE instances SET state=? WHERE id=?",
-                params![next, agent],
-            )?;
+            ant3_storage::repositories::lifecycle::set_instance_state_tx(tx, agent, next)?;
             event(
                 tx,
                 "instance.transitioned",
@@ -122,18 +88,9 @@ impl Store {
         })
     }
     pub fn instance_exists(&self, agent: &str) -> PResult<bool> {
-        Ok(self.lock()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM instances WHERE id=?)",
-            [agent],
-            |r| r.get(0),
-        )?)
+        self.transaction(|tx| ant3_storage::repositories::lifecycle::exists_tx(tx, agent))
     }
     pub fn active_sessions(&self) -> PResult<Vec<String>> {
-        let connection = self.lock()?;
-        let mut stmt =
-            connection.prepare("SELECT id FROM instances WHERE state IN ('busy','draining')")?;
-        Ok(stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+        self.transaction(|tx| ant3_storage::repositories::lifecycle::active_sessions_tx(tx))
     }
 }
