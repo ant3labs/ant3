@@ -3,7 +3,7 @@ mod harvest;
 mod search;
 mod subject;
 use crate::{domain::*, store::Store};
-pub(crate) use harvest::{repair_subjects, schema, settled, valid};
+pub(crate) use harvest::{schema, settled, valid};
 use rusqlite::{OptionalExtension, Transaction, params};
 pub(crate) use search::tokens;
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,5 @@
 use crate::{PairRequest, PairResponse, Routes};
-use ant3_storage::database;
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -43,37 +41,10 @@ pub struct AccessStore {
 }
 
 impl AccessStore {
-    fn import_legacy_sharing(db: &Connection, legacy: &Path) -> Result<()> {
-        database::import_legacy_tables(
-            db,
-            legacy,
-            &["identity", "pairing_links", "paired_clients", "route_identity"],
-            &[],
-        )
-    }
-
-    pub fn migrate_legacy_sharing(data_dir: &Path, legacy: &Path) -> Result<()> {
-        let file = database::path(data_dir);
-        Self::import_legacy_sharing(&database::open(data_dir)?, legacy)?;
-        let _storage = ant3_storage::Database::open(&file)?;
-        database::archive_legacy_database(legacy, data_dir)
-    }
-
     pub fn open(data_dir: &Path) -> Result<Self> {
-        let file = database::path(data_dir);
-        let db = database::open(data_dir)?;
-        let legacy = data_dir.join("sharing.sqlite");
-        Self::import_legacy_sharing(&db, &legacy)?;
-        drop(db);
-        let _storage = ant3_storage::Database::open(&file)?;
-        let db = database::open(data_dir)?;
-        db.execute(
-            "UPDATE pairing_links SET url = NULL WHERE expires_at <= ?1 AND url IS NOT NULL",
-            [now()],
-        )?;
+        let file = ant3_storage::database::path(data_dir);
         let storage = ant3_storage::Database::open(&file)?;
         let host_id = storage.host_identity()?;
-        database::archive_legacy_database(&legacy, data_dir)?;
         Ok(Self { file, host_id })
     }
 
@@ -91,68 +62,6 @@ impl AccessStore {
         let seed = storage.route_identity_seed(&seed)?;
         ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed)
             .map_err(|_| anyhow::anyhow!("invalid stored route identity"))
-    }
-
-    pub fn import_desktop(&self, desktop_db: &Path) -> Result<()> {
-        let db = self.connect()?;
-        let imported: bool = db.query_row("SELECT imported_desktop FROM identity", [], |row| {
-            row.get(0)
-        })?;
-        if imported || !desktop_db.is_file() {
-            return Ok(());
-        }
-        database::attach_legacy(&db, desktop_db)?;
-        let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
-        let imported: bool = tx.query_row("SELECT imported_desktop FROM identity", [], |row| {
-            row.get(0)
-        })?;
-        if !imported {
-            for (table, required, optional) in [
-                (
-                    "pairing_links",
-                    "id, secret_hash, expires_at",
-                    [("label", "NULL"), ("permissions", "0")],
-                ),
-                (
-                    "paired_clients",
-                    "id, name, secret_hash, expires_at",
-                    [("last_seen", "NULL"), ("permissions", "0")],
-                ),
-            ] {
-                let mut columns = tx.prepare("SELECT name FROM pragma_table_info(?1, 'legacy')")?;
-                let columns = columns
-                    .query_map([table], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                if columns.is_empty() {
-                    continue;
-                }
-                let [(first, first_default), (second, second_default)] = optional;
-                let value = |column, default| {
-                    if columns.iter().any(|name| name == column) {
-                        column
-                    } else {
-                        default
-                    }
-                };
-                let first_value = value(first, first_default);
-                let second_value = value(second, second_default);
-                tx.execute(
-                    &format!(
-                        "INSERT OR IGNORE INTO main.{table} ({required}, {first}, {second})
-                              SELECT {required}, {first_value}, {second_value}
-                              FROM legacy.{table} WHERE expires_at > ?1"
-                    ),
-                    [now()],
-                )?;
-            }
-            tx.execute("UPDATE identity SET imported_desktop = 1 WHERE id = 1", [])?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn connect(&self) -> Result<Connection> {
-        database::connect(&self.file)
     }
 
     pub(crate) fn redeem(&self, request: PairRequest) -> Result<Option<PairResponse>> {
@@ -297,7 +206,7 @@ fn redeem(storage: &ant3_storage::Database, input: PairRequest) -> Result<Option
     let token = secret();
     let name = clean_label(&input.name);
     let client_id = Uuid::new_v4().to_string();
-    let Some((permissions, _label)) = storage.redeem_pairing(ant3_storage::state::PairingRedemption {
+    let Some((permissions, _label)) = storage.redeem_pairing(ant3_storage::repositories::PairingRedemption {
         code_hash: &digest(&input.code),
         now,
         worker_only: input.worker_only,

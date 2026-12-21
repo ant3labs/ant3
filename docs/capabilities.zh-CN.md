@@ -241,7 +241,6 @@ crates/
 │   │   │   └── tuning.rs
 │   │   ├── storage/
 │   │   │   ├── ids.rs
-│   │   │   ├── migrations.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── model_services.rs
 │   │   │   ├── plugins.rs
@@ -298,6 +297,7 @@ crates/
 │   │   └── sqlite/
 │   │       ├── board.sql
 │   │       ├── cli.sql
+│   │       ├── desktop.sql
 │   │       ├── link.sql
 │   │       ├── remote_worker.sql
 │   │       ├── schema.sql
@@ -312,10 +312,11 @@ crates/
 │   │   │   ├── schema32.rs
 │   │   │   ├── schema33.rs
 │   │   │   └── schema43.rs
+│   │   ├── repositories/
+│   │   │   └── mod.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
-│   │   ├── lib.rs
-│   │   └── state.rs
+│   │   └── lib.rs
 │   └── Cargo.toml
 ├── ant3-telemetry/
 │   ├── src/

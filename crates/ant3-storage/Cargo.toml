@@ -7,7 +7,6 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
-url = "2"
 uuid = { version = "1", features = ["v4"] }
 ant3 = { path = "../ant3-core" }
 ant3-domain = { path = "../ant3-domain" }

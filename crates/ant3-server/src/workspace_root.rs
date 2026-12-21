@@ -1,17 +1,8 @@
 use ant3_platform::store::Store;
-use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
 pub(super) fn prepare(store: &Store, data_dir: &Path) -> crate::ServerResult<PathBuf> {
-    let setting: Option<String> = store.transaction(|tx| {
-        Ok(tx
-            .query_row(
-                "SELECT json_extract(value,'$') FROM settings WHERE key='workspace_root'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?)
-    })?;
+    let setting = store.setting_json("workspace_root")?;
     let home = std::env::home_dir();
     if let Some(setting) = setting {
         return configured(data_dir, home.as_deref(), &setting);
@@ -21,14 +12,7 @@ pub(super) fn prepare(store: &Store, data_dir: &Path) -> crate::ServerResult<Pat
         && data_dir == home.join("Library/Application Support/Ant3")
     {
         let root = prepare_macos(store, data_dir, &home)?;
-        store.transaction(|tx| {
-            tx.execute(
-                "INSERT OR IGNORE INTO settings(key,value,updated_at)
-                        VALUES('workspace_root',json_quote('~/.ant3'),unixepoch()*1000)",
-                [],
-            )?;
-            Ok(())
-        })?;
+        store.set_setting_json("workspace_root", "~/.ant3")?;
         return Ok(root);
     }
     Ok(data_dir.join("workspaces"))
@@ -36,26 +20,15 @@ pub(super) fn prepare(store: &Store, data_dir: &Path) -> crate::ServerResult<Pat
 
 /// Read or update this device's workspace without starting another daemon.
 pub fn workspace_setting(data: &Path, path: Option<&Path>) -> crate::ServerResult<PathBuf> {
-    use rusqlite::{Connection, OpenFlags};
-    let db = Connection::open_with_flags(
-        ant3_storage::database::path(data),
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    )?;
+    let db = ant3_storage::Database::open(&ant3_storage::database::path(data))?;
     let home = std::env::home_dir();
     if let Some(path) = path {
         let value = path.to_str().ok_or("invalid workspace path")?;
         let root = configured(data, home.as_deref(), value)?;
-        db.execute("INSERT INTO settings(key,value,updated_at) VALUES('workspace_root',json_quote(?),unixepoch()*1000)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",[value])?;
+        db.set_setting_json("workspace_root", value)?;
         return Ok(root);
     }
-    let setting: Option<String> = db
-        .query_row(
-            "SELECT json_extract(value,'$') FROM settings WHERE key='workspace_root'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let setting = db.setting_json("workspace_root")?;
     match setting {
         Some(value) => configured(data, home.as_deref(), &value),
         None => Ok(data.join("workspaces")),
@@ -113,15 +86,7 @@ fn prepare_macos(store: &Store, data: &Path, home: &Path) -> crate::ServerResult
         .create(&root)?;
     let source = if old.is_symlink() { &nested } else { &old };
     if source.try_exists()? {
-        let owners = store.transaction(|tx| {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM instances UNION SELECT 'agent_' || id FROM instances
-                UNION SELECT 'task-' || id FROM board_tasks",
-            )?;
-            Ok(stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<Result<HashSet<_>, _>>()?)
-        })?;
+        let owners = store.owned_workspace_ids()?;
         let mut folders = Vec::new();
         let mut moves = Vec::new();
         for item in fs::read_dir(source)? {

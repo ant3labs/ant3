@@ -11,7 +11,7 @@ use std::{
 
 pub mod database;
 pub mod error;
-pub mod state;
+pub mod repositories;
 mod migrations;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 46;
@@ -34,90 +34,19 @@ impl Database {
         connection.execute_batch(include_str!("../migrations/sqlite/workshop.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/remote_worker.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/telemetry.sql"))?;
-        // These columns were historically added by Link on first use. Keep
-        // compatibility for existing ant3.db files while making the upgrade
-        // decision part of Storage's schema boundary.
-        for (table, column, ddl) in [
-            ("pairing_links", "url", "ALTER TABLE pairing_links ADD COLUMN url TEXT"),
-            ("paired_clients", "device_type", "ALTER TABLE paired_clients ADD COLUMN device_type TEXT"),
-        ] {
-            let present: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
-                rusqlite::params![table, column],
-                |row| row.get(0),
-            )?;
-            if !present {
-                connection.execute_batch(ddl)?;
-            }
-        }
-        if (21..24).contains(&version) {
-            let has: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preset_experience') WHERE name='energy_spent')",
-                [],
-                |r| r.get(0),
-            )?;
-            if !has {
-                connection.execute_batch(
-                    "ALTER TABLE preset_experience ADD COLUMN energy_spent INTEGER NOT NULL DEFAULT 0;",
-                )?;
-            }
-        }
-        if (16..22).contains(&version) {
-            let has: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_tasks') WHERE name='verification')",
-                [],
-                |r| r.get(0),
-            )?;
-            if !has {
-                connection
-                    .execute_batch("ALTER TABLE board_tasks ADD COLUMN verification TEXT;")?;
-            }
-        }
-        if version < 35 {
-            let has_collaboration: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('board_tasks') WHERE name='collaboration')",
-                [],
-                |row| row.get(0),
-            )?;
-            if !has_collaboration {
-                connection.execute_batch(
-                    "ALTER TABLE board_tasks ADD COLUMN collaboration INTEGER NOT NULL DEFAULT 1;",
-                )?;
-            }
-        }
-        if version < 4 {
-            connection.execute_batch("BEGIN IMMEDIATE;
-                INSERT OR IGNORE INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at)
-                SELECT fleet_id,preset_name,preset_version,snapshot,'finite',count(*),CASE WHEN sum(state!='terminated')=0 THEN 'completed' ELSE 'active' END,1,min(created_at) FROM instances GROUP BY fleet_id;
-                INSERT OR IGNORE INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id)
-                SELECT fleet_id,row_number() OVER (PARTITION BY fleet_id ORDER BY created_at,id)-1,1,1,1,id FROM instances;
-                COMMIT;")?;
-        }
+        connection.execute_batch(include_str!("../migrations/sqlite/desktop.sql"))?;
         Ok(Self(
             Arc::new(Mutex::new(connection)),
             Arc::new(Mutex::new(None)),
             version,
         ))
     }
-    /// Upgrade the runtime schema and apply product data migrations atomically.
     /// Apply Storage-owned structural migrations and finalize the schema
-    /// version. Product data repairs are deliberately separate while the
-    /// remaining Platform repairs are being moved into Storage repositories.
+    /// version atomically.
     pub fn upgrade(&self) -> PResult<()> {
-        self.upgrade_with_data_migrations(|_, _| Ok(()))
-    }
-
-    /// Transitional compatibility entry point for legacy Platform data
-    /// repairs. New callers must use [`Database::upgrade`] and add repairs to
-    /// `ant3-storage` migrations instead of injecting SQL from another crate.
-    pub fn upgrade_with_data_migrations(
-        &self,
-        apply_data_migrations: impl FnOnce(&Transaction<'_>, i64) -> PResult<()>,
-    ) -> PResult<()> {
         self.immediate_transaction(|tx| {
             let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
             migrations::upgrade(tx, version)?;
-            apply_data_migrations(tx, version)?;
             tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())

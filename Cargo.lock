@@ -231,7 +231,6 @@ dependencies = [
  "clap",
  "flate2",
  "reqwest 0.13.5",
- "rusqlite",
  "semver",
  "serde",
  "serde_json",
@@ -396,7 +395,6 @@ dependencies = [
  "async-trait",
  "rusqlite",
  "serde_json",
- "url",
  "uuid",
 ]
 

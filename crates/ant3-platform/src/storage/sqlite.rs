@@ -7,7 +7,7 @@ use ant3::{
     session::{Session, SessionStore},
 };
 use rusqlite::{Connection, Transaction, params};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -29,7 +29,7 @@ pub use super::model_services::ModelServiceInput;
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        database.upgrade_with_data_migrations(super::migrations::apply)?;
+        database.upgrade()?;
         let models = database.transaction(|tx| {
             // Each publisher reports its own cumulative counters. Never export this view.
             tx.execute_batch("CREATE TEMP TABLE workshop_experience(
@@ -76,6 +76,18 @@ impl Store {
     pub fn workspace_root(&self) -> PResult<PathBuf> {
         self.database.workspace_root()
     }
+    pub fn setting_json(&self, key: &str) -> PResult<Option<String>> {
+        self.database.setting_json(key)
+    }
+    pub fn set_setting_json(&self, key: &str, value: &str) -> PResult<()> {
+        self.database.set_setting_json(key, value)
+    }
+    pub fn owned_workspace_ids(&self) -> PResult<std::collections::HashSet<String>> {
+        self.database.owned_workspace_ids()
+    }
+    pub fn desktop_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
+        self.database.desktop_provider_connections()
+    }
     pub fn memory() -> PResult<Self> {
         Self::open(Path::new(":memory:"))
     }
@@ -115,71 +127,13 @@ impl Store {
     }
 
     pub fn list(&self, table: &str) -> PResult<Vec<Value>> {
-        let connection = self.lock()?;
-        let sql = match table {
-            "presets" => {
-                "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets WHERE retired=0 ORDER BY CASE WHEN (name='queen-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT ?"
-            }
-            "plugins" => {
-                "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT ?"
-            }
-            "instances" => {
-                "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',slot,'generation',generation) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT ?"
-            }
-            "runs" => {
-                "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT ?"
-            }
-            _ => return Err(fault(404, "collection_not_found")),
-        };
-        let limit = if table == "runs" {
-            crate::limits::SNAPSHOT_RUNS
-        } else {
-            crate::limits::SNAPSHOT_COLLECTION
-        };
-        let mut stmt = connection.prepare(sql)?;
-        let rows = stmt
-            .query_map([limit], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(|body| Ok(serde_json::from_str(&body)?))
-            .collect()
+        self.database.list_collection(table)
     }
     pub fn events(&self, after: i64) -> PResult<Vec<Value>> {
-        let connection = self.lock()?;
-        let mut stmt = connection.prepare(
-            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 AND seq>? ORDER BY seq LIMIT 200",
-        )?;
-        let rows = stmt
-            .query_map([after], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter().map(|(seq,kind,subject,body,at)|Ok(json!({"seq":seq,"kind":kind,"subject":subject,"data":serde_json::from_str::<Value>(&body)?,"at":at}))).collect()
+        self.database.events_after(after)
     }
     pub fn latest_events(&self, limit: i64) -> PResult<Vec<Value>> {
-        let connection = self.lock()?;
-        let mut stmt = connection.prepare(
-            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 ORDER BY seq DESC LIMIT ?",
-        )?;
-        let mut rows = stmt
-            .query_map([limit], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.reverse();
-        rows.into_iter().map(|(seq,kind,subject,body,at)|Ok(json!({"seq":seq,"kind":kind,"subject":subject,"data":serde_json::from_str::<Value>(&body)?,"at":at}))).collect()
+        self.database.latest_events(limit)
     }
     pub fn record(&self, kind: &str, subject: &str, body: Value) -> PResult<()> {
         // Acquire the writer before reading the worker lease. A deferred

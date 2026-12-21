@@ -1,5 +1,5 @@
-use anyhow::{Context as _, Result, ensure};
-use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior};
+use anyhow::{Context as _, Result};
+use rusqlite::Connection;
 use std::{
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
@@ -38,22 +38,7 @@ fn prepare(data_dir: &Path, owns_daemon_lock: bool) -> Result<PathBuf> {
         retire_obsolete_lock(data_dir);
         return Ok(file);
     }
-    let legacy = data_dir.join("platform.sqlite");
-    if legacy.try_exists()? {
-        // Leaving WAL mode checkpoints committed pages and requires other connections to be closed.
-        let old = connect(&legacy)?;
-        let journal: String = old.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
-        ensure!(journal == "delete", "could not checkpoint platform.sqlite");
-        old.close().map_err(|(_, error)| error)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&legacy, fs::Permissions::from_mode(0o600))?;
-        }
-        fs::rename(legacy, &file)?;
-    } else {
-        private_file(&file)?;
-    }
+    private_file(&file)?;
     retire_obsolete_lock(data_dir);
     Ok(file)
 }
@@ -83,96 +68,4 @@ pub fn connect(file: &Path) -> Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)
-}
-
-pub fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
-    let mut uri = url::Url::from_file_path(file.canonicalize()?)
-        .map_err(|_| anyhow::anyhow!("invalid legacy database path"))?;
-    uri.set_query(Some("mode=ro"));
-    db.execute("ATTACH DATABASE ?1 AS legacy", [uri.as_str()])?;
-    Ok(())
-}
-
-pub fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
-    if !file.try_exists()? {
-        return Ok(());
-    }
-    let old = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    old.busy_timeout(Duration::from_secs(5))?;
-    let mode: String = old.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
-    ensure!(mode == "delete", "could not checkpoint {}", file.display());
-    old.close().map_err(|(_, error)| error)?;
-    let backups = data_dir.join("Backups");
-    let destination = if backups.is_dir() { &backups } else { data_dir };
-    let name = file
-        .file_name()
-        .context("missing legacy database filename")?;
-    let archive = destination.join(format!(
-        "{}.{}.bak",
-        name.to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    match fs::rename(file, archive) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Copy the named tables from an older component before initializing its schema.
-/// Append new records only for tables whose entries are never removed individually.
-pub fn import_legacy_tables(
-    db: &Connection,
-    file: &Path,
-    tables: &[&str],
-    append: &[&str],
-) -> Result<()> {
-    if !file.try_exists()? {
-        return Ok(());
-    }
-    attach_legacy(db, file)?;
-    let result = (|| -> Result<()> {
-        let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-        for table in tables {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?1)",
-                [table],
-                |row| row.get(0),
-            )?;
-            if exists && !append.contains(table) {
-                continue;
-            }
-            let create: Option<String> = tx
-                .query_row(
-                    "SELECT sql FROM legacy.sqlite_schema WHERE type='table' AND name=?1",
-                    [table],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(create) = create {
-                ensure!(
-                    table
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
-                    "invalid legacy table name"
-                );
-                if !exists {
-                    tx.execute(&create, [])?;
-                }
-                tx.execute(
-                    &format!(
-                        "INSERT INTO main.{table} SELECT * FROM legacy.{table} WHERE true
-                         ON CONFLICT DO NOTHING"
-                    ),
-                    [],
-                )?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    })();
-    let detach = db.execute("DETACH DATABASE legacy", []);
-    result?;
-    detach?;
-    Ok(())
 }

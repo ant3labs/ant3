@@ -1,11 +1,9 @@
 use ant3_worker::{AcpExecutors, AcpSource};
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
 };
 
 pub const PROVIDERS: &str = "acp_providers";
@@ -180,11 +178,9 @@ pub fn executor_config(providers: &[Provider]) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn source(database: &Path) -> crate::ServerResult<AcpSource> {
-    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_millis(150))?;
+    let db = ant3_storage::Database::open(database)?;
     let cache = Mutex::new(CachedExecutors {
         db,
-        version: None,
         saved: None,
         executors: AcpExecutors::default(),
     });
@@ -198,37 +194,14 @@ pub(crate) fn source(database: &Path) -> crate::ServerResult<AcpSource> {
 }
 
 struct CachedExecutors {
-    db: Connection,
-    version: Option<i64>,
+    db: ant3_storage::Database,
     saved: Option<String>,
     executors: AcpExecutors,
 }
 
 impl CachedExecutors {
-    fn refresh(&mut self) -> rusqlite::Result<()> {
-        let version = self
-            .db
-            .query_row("PRAGMA data_version", [], |row| row.get(0))?;
-        if self.version == Some(version) {
-            return Ok(());
-        }
-        let exists = self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='desktop_preferences')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?;
-        let saved = if exists {
-            self.db
-                .query_row(
-                    "SELECT value FROM desktop_preferences WHERE key = ?",
-                    [PROVIDERS],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-        } else {
-            None
-        };
-        self.version = Some(version);
+    fn refresh(&mut self) -> anyhow::Result<()> {
+        let saved = self.db.desktop_preference(PROVIDERS)?;
         if self.saved != saved {
             self.saved = saved;
             match self.saved.as_deref().map(parse).transpose() {

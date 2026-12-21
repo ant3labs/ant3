@@ -27,29 +27,6 @@ pub(crate) fn provider_unavailable(report: &Value) -> bool {
     }
 }
 
-pub(crate) fn repair_provider_failures(tx: &Transaction<'_>) -> PResult<()> {
-    let mut stmt = tx.prepare(
-        "SELECT i.preset_name,i.preset_version,r.report FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=1 AND a.claimed_task_id IS NOT NULL AND r.state='failed'",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    for (name, version, report) in rows {
-        let report: Value = serde_json::from_str(report.as_deref().unwrap_or("null"))?;
-        if provider_unavailable(&report) {
-            tx.execute("UPDATE preset_experience SET failures=max(0,failures-1) WHERE preset_name=? AND preset_version=?", params![name, version])?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn record_outcome(
     tx: &Transaction<'_>,
     preset_name: &str,

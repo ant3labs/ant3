@@ -7,6 +7,7 @@
 
 use crate::{Database, PResult, fault};
 use rusqlite::{OptionalExtension as _, params};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
 pub struct CliServerStatus {
@@ -40,6 +41,140 @@ pub struct PairingRedemption<'a> {
 }
 
 impl Database {
+    pub fn setting_json(&self, key: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT json_extract(value,'$') FROM settings WHERE key=?",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_setting_json(&self, key: &str, value: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,json_quote(?),unixepoch()*1000)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn desktop_preference(&self, key: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row("SELECT value FROM desktop_preferences WHERE key=?", [key], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn desktop_provider_connections(
+        &self,
+    ) -> PResult<std::collections::BTreeMap<String, bool>> {
+        let Some(saved) = self.desktop_preference("acp_provider_checks")? else {
+            return Ok(Default::default());
+        };
+        let value: Value = serde_json::from_str(&saved).unwrap_or_default();
+        Ok(value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, value)| {
+                let status = match value["status"].as_str()? {
+                    "Connected" => true,
+                    "Unavailable" | "LoginRequired" => false,
+                    _ => return None,
+                };
+                Some((id.clone(), status))
+            })
+            .collect())
+    }
+
+    pub fn owned_workspace_ids(&self) -> PResult<std::collections::HashSet<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT id FROM instances UNION SELECT 'agent_' || id FROM instances
+             UNION SELECT 'task-' || id FROM board_tasks",
+        )?;
+        Ok(statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn list_collection(&self, table: &str) -> PResult<Vec<Value>> {
+        let connection = self.lock()?;
+        let sql = match table {
+            "presets" => "SELECT json_object('name',name,'version',version,'definition',json(body),'configuration',json((SELECT value FROM settings WHERE key='preset-configuration:' || name || '@' || version)),'created_at',created_at) FROM presets WHERE retired=0 ORDER BY CASE WHEN (name='queen-ant' AND version='2.0.0') OR (name IN ('worker-ant','soldier-ant') AND version='1.0.0') THEN 0 ELSE 1 END,created_at DESC LIMIT ?",
+            "plugins" => "SELECT json_object('id',id,'version',version,'definition',json(body),'digest',digest,'created_at',created_at) FROM plugins WHERE kind='prompt-bundle' ORDER BY created_at DESC LIMIT ?",
+            "instances" => "SELECT json_object('id',id,'fleet_id',fleet_id,'preset_name',preset_name,'preset_version',preset_version,'state',state,'created_at',created_at,'snapshot',json(snapshot),'expires_at',expires_at,'slot',slot,'generation',generation) FROM instances ORDER BY (state != 'terminated') DESC,created_at DESC,id LIMIT ?",
+            "runs" => "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,'report',json(report),'created_at',created_at,'started_at',started_at,'finished_at',finished_at) FROM runs ORDER BY created_at DESC,rowid DESC LIMIT ?",
+            _ => return Err(fault(404, "collection_not_found")),
+        };
+        let limit = if table == "runs" {
+            ant3_domain::limits::SNAPSHOT_RUNS
+        } else {
+            ant3_domain::limits::SNAPSHOT_COLLECTION
+        };
+        let rows = connection
+            .prepare(sql)?
+            .query_map([limit], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|body| Ok(serde_json::from_str(&body)?))
+            .collect()
+    }
+
+    pub fn events_after(&self, after: i64) -> PResult<Vec<Value>> {
+        self.event_rows(
+            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 AND seq>? ORDER BY seq LIMIT 200",
+            [after],
+        )
+    }
+
+    pub fn latest_events(&self, limit: i64) -> PResult<Vec<Value>> {
+        let mut rows = self.event_rows(
+            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 ORDER BY seq DESC LIMIT ?",
+            [limit],
+        )?;
+        rows.reverse();
+        Ok(rows)
+    }
+
+    fn event_rows(&self, sql: &str, params: impl rusqlite::Params) -> PResult<Vec<Value>> {
+        let connection = self.lock()?;
+        let rows = connection
+            .prepare(sql)?
+            .query_map(params, |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(seq, kind, subject, body, at)| {
+                Ok(json!({"seq":seq,"kind":kind,"subject":subject,"data":serde_json::from_str::<Value>(&body)?,"at":at}))
+            })
+            .collect()
+    }
+
+    pub fn append_event(&self, kind: &str, subject: &str, body: Value) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO events(kind,subject,body,at) VALUES(?,?,?,?)",
+                params![kind, subject, body.to_string(), ant3_domain::now()],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn register_cli_server(&self, port: u16, version: &str) -> PResult<String> {
         self.immediate_transaction(|tx| {
             Ok(tx.query_row(

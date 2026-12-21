@@ -2,8 +2,7 @@
 -- while Storage owns these tables and their schema history.
 CREATE TABLE IF NOT EXISTS identity(
     id INTEGER PRIMARY KEY CHECK(id=1),
-    host_id TEXT NOT NULL,
-    imported_desktop INTEGER NOT NULL DEFAULT 0
+    host_id TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pairing_links(
     id TEXT PRIMARY KEY NOT NULL,

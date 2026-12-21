@@ -63,16 +63,14 @@ flowchart TB
 - Server 不再在 Workshop 请求路径创建持久表，Remote Worker 状态通过 Storage API 保存和读取。
 - Telemetry 不再执行 `otel.sql` 或创建导出索引，Exporter 只负责导出循环。
 
-## 尚未完成的收口
+## 后续 Repository 收口
 
-以下内容仍是本阶段的后续串行工作，不能把当前第一批收口误认为全部完成。
+数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。
 
-1. `ant3-platform/src/storage/migrations.rs` 仍向 `Database::upgrade` 注入 Platform 数据修复。需要把这些修复拆成 Storage migration helper，消除 Platform 对 schema version 的拥有权。
-2. Link 的配对协议已经通过 `storage::state` 访问配对链接、授权客户端、访问列表和路由身份。旧桌面数据库导入仍保留一个迁移专用兼容入口，下一步把导入列映射也收进 Storage。
-3. Workshop 的镜像、分块、交付、参与和聊天查询需要按 Repository 迁入 Storage，Server 只保留 HTTP 参数和响应适配。
-4. Telemetry 的导出游标仍直接读取事件、任务和运行表，需要改为 Storage 提供的只读导出批次 API，消除跨域 JOIN。
-5. Platform 的调度、Preset、Workspace、Knowledge 和消息模块仍通过 `Store` 使用 SQL。下一步按 `board`、`runs`、`presets`、`workspace`、`knowledge` 分区建立 Repository，不把它们继续集中到单一 `lib.rs`。
-6. `Store::transaction` 和裸 `rusqlite::Connection` 兼容入口将在所有调用者迁移后收紧为 crate 内可见。
+1. Workshop 的镜像、分块、交付、参与和聊天查询按 Repository 迁入 Storage，Server 只保留 HTTP 参数和响应适配。
+2. Telemetry 的导出游标改为 Storage 提供的只读导出批次 API，消除跨域 JOIN。
+3. Platform 的调度、Preset、Workspace、Knowledge 和消息模块按 `board`、`runs`、`presets`、`workspace`、`knowledge` 分区建立 Repository，不把它们集中到单一 `lib.rs`。
+4. 所有调用者迁移后删除 `Store::transaction`、`Store::lock` 和裸 `rusqlite::Connection` 入口。
 
 ## 验收口径
 
