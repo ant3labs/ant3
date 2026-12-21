@@ -12,7 +12,7 @@ pub mod presets;
 mod board;
 mod cli;
 mod collections;
-mod events;
+pub mod events;
 mod link;
 mod remote_worker;
 pub mod settings;

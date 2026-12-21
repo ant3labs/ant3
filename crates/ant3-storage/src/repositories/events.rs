@@ -2,6 +2,35 @@ use crate::{Database, PResult, fault};
 use rusqlite::params;
 use serde_json::{Value, json};
 
+pub fn append_tx(
+    tx: &rusqlite::Transaction<'_>,
+    kind: &str,
+    subject: &str,
+    body: &Value,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO events(kind,subject,body,at) VALUES(?,?,?,?)",
+        rusqlite::params![kind, subject, body.to_string(), at],
+    )?;
+    Ok(())
+}
+
+pub fn append_ledger_tx(
+    tx: &rusqlite::Transaction<'_>,
+    kind: &str,
+    root: &str,
+    run: Option<&str>,
+    body: &Value,
+    at: i64,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT INTO events(kind,subject,body,at,ledger_root_id,ledger_run_id)
+         VALUES(?1,?2,?3,?4,?2,?5) ON CONFLICT DO NOTHING",
+        rusqlite::params![kind, root, body.to_string(), at, run],
+    )? == 1)
+}
+
 impl Database {
     pub fn record_remote_tool_completion(
         &self,

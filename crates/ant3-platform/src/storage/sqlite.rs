@@ -6,7 +6,7 @@ use ant3::{
     Result as HResult,
     session::{Session, SessionStore},
 };
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Transaction};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -578,21 +578,13 @@ impl Store {
     }
 }
 pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO events(kind,subject,body,at) VALUES(?,?,?,?)",
-        params![kind, subject, body.to_string(), now()],
-    )?;
-    Ok(())
+    ant3_storage::repositories::events::append_tx(tx, kind, subject, &body, now())
 }
 
 pub(crate) fn ledger_event(
     tx: &Transaction<'_>, kind: &str, root: &str, run: Option<&str>, body: Value, at: i64,
 ) -> PResult<bool> {
-    Ok(tx.execute(
-        "INSERT INTO events(kind,subject,body,at,ledger_root_id,ledger_run_id)
-         VALUES(?1,?2,?3,?4,?2,?5) ON CONFLICT DO NOTHING",
-        params![kind, root, body.to_string(), at, run],
-    )? == 1)
+    ant3_storage::repositories::events::append_ledger_tx(tx, kind, root, run, &body, at)
 }
 
 #[async_trait::async_trait]
