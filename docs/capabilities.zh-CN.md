@@ -320,6 +320,20 @@ crates/
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── repositories/
+│   │   │   ├── runs/
+│   │   │   │   ├── claims.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── read_models.rs
+│   │   │   │   └── state.rs
+│   │   │   ├── workshop/
+│   │   │   │   ├── activity.rs
+│   │   │   │   ├── artifacts.rs
+│   │   │   │   ├── commands.rs
+│   │   │   │   ├── coordination.rs
+│   │   │   │   ├── knowledge.rs
+│   │   │   │   ├── memory.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   └── participation.rs
 │   │   │   ├── board.rs
 │   │   │   ├── board_titles.rs
 │   │   │   ├── cli.rs
@@ -337,15 +351,13 @@ crates/
 │   │   │   ├── presets.rs
 │   │   │   ├── remote_worker.rs
 │   │   │   ├── routing.rs
-│   │   │   ├── runs.rs
 │   │   │   ├── settings.rs
 │   │   │   ├── sources.rs
 │   │   │   ├── telemetry.rs
 │   │   │   ├── telemetry_export.rs
 │   │   │   ├── traces.rs
 │   │   │   ├── types.rs
-│   │   │   ├── web_pages.rs
-│   │   │   └── workshop.rs
+│   │   │   └── web_pages.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
 │   │   └── lib.rs

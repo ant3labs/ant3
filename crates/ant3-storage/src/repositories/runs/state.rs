@@ -1,20 +1,4 @@
-//! SQL operations for Run queue state and read models.
-
-use crate::PResult;
-use rusqlite::{OptionalExtension as _, Transaction, params};
-use serde_json::Value;
-
-pub type ClaimCandidate = (
-    String,
-    String,
-    Option<String>,
-    String,
-    String,
-    u32,
-    String,
-    Option<String>,
-    bool,
-);
+use super::*;
 
 pub fn run_state_instance_tx(
     tx: &Transaction<'_>,
@@ -285,87 +269,5 @@ pub fn settle_cleanup_tx(
 pub fn dispatch_generation_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
     Ok(tx.query_row(
         "SELECT generation FROM remote_run_dispatches WHERE run_id=?", [run], |row| row.get(0),
-    ).optional()?)
-}
-
-pub fn checkpoint_receipts_tx(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare(
-        "SELECT json_object('tool',substr(scope,7,instr(substr(scope,7),':')-1),
-            'command_key',key,'arguments',json(fingerprint),
-            'status',json_extract(response,'$.status'),'revision',json_extract(response,'$.revision'))
-         FROM commands WHERE scope IN ('board:progress:'||?1,'board:trace:'||?1,'board:note:'||?1)
-           AND key!='remote-started' ORDER BY rowid DESC LIMIT 33",
-    )?;
-    Ok(statement.query_map([run], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?)
-}
-
-pub fn published_artifacts_for_run_tx(
-    tx: &Transaction<'_>, run: &str,
-) -> PResult<Vec<(String, String, String, i64)>> {
-    let mut statement = tx.prepare(
-        "SELECT id,name,digest,bytes FROM workspace_artifacts
-         WHERE run_id=? ORDER BY created_at DESC LIMIT 16",
-    )?;
-    Ok(statement.query_map([run], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-        .collect::<Result<Vec<_>, _>>()?)
-}
-
-pub fn report_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT report FROM runs WHERE id=?", [run], |row| row.get(0)).optional()?)
-}
-
-pub fn expired_evidence_run_tx(
-    tx: &Transaction<'_>,
-    at: i64,
-) -> PResult<Option<(String, String, String)>> {
-    Ok(tx.query_row(
-        "SELECT r.id,r.instance_id,m.task_id FROM runs r JOIN board_members m ON m.run_id=r.id
-         JOIN board_evidence_sources e ON e.task_id=m.task_id LEFT JOIN run_leases l ON l.run_id=r.id
-         WHERE r.state='queued' AND r.cancel_requested=0
-           AND (r.created_at<=? OR l.generation>=3) LIMIT 1",
-        [at - 180_000],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).optional()?)
-}
-
-pub fn claim_candidate_tx(
-    tx: &Transaction<'_>,
-    at: i64,
-    remote: bool,
-    replacement: Option<&str>,
-    workspace: bool,
-) -> PResult<Option<ClaimCandidate>> {
-    Ok(tx.query_row(
-        "SELECT r.id,r.instance_id,m.task_id,r.input,i.snapshot,coalesce(w.resume_count,0),
-                r.state,json_extract(r.report,'$.question.id'),
-                coalesce(json_extract(r.report,'$.operator_paused'),0)
-         FROM runs r JOIN instances i ON i.id=r.instance_id
-         LEFT JOIN run_waits w ON w.run_id=r.id LEFT JOIN board_members m ON m.run_id=r.id
-         LEFT JOIN board_tasks t ON t.id=m.task_id LEFT JOIN board_evidence_sources src ON src.task_id=t.id
-         LEFT JOIN board_required_tools req ON req.task_id=t.id
-         LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
-              AND (NOT ?2 OR req.task_id IS NULL OR ?4)
-              AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
-              AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL
-              AND (NOT EXISTS(SELECT 1 FROM remote_run_dispatches d WHERE d.run_id=r.id)
-                   OR (?3 IS NOT NULL AND EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id
-                       AND (l.worker_id<>?3 OR src.worker_id=?3) AND l.generation<3
-                       AND l.expires_at IS NULL)))
-              AND NOT EXISTS(SELECT 1 FROM board_task_attachments a WHERE a.task_id=t.root_id)
-              AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
-         WHERE (r.state='queued' OR (r.state='waiting' AND r.cancel_requested=0
-                AND coalesce(w.wake_at,json_extract(r.report,'$.question.expires_at'))<=?1))
-           AND (src.worker_id IS NULL OR (src.worker_id=?3 AND portable.task_id IS NOT NULL
-                AND r.created_at>?1-180000
-                AND NOT EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.generation>=3)))
-           AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
-             OR NOT EXISTS(SELECT 1 FROM remote_worker_polls
-                WHERE available_until>?1 AND (req.task_id IS NULL OR worker_id LIKE 'workspace:%')) END
-         ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
-        params![at, remote, replacement, workspace],
-        |row| Ok((
-            row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
-            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?,
-        )),
     ).optional()?)
 }
