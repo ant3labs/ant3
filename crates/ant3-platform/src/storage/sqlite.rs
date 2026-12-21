@@ -88,6 +88,20 @@ impl Store {
     pub fn desktop_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
         self.database.desktop_provider_connections()
     }
+    pub fn record_remote_tool_completion(
+        &self,
+        run: &str,
+        worker: &str,
+        name: &str,
+        call_id: &str,
+        body: Value,
+    ) -> PResult<()> {
+        self.board_transaction(|tx| {
+            ant3_storage::Database::record_remote_tool_completion_tx(
+                tx, run, worker, name, call_id, body,
+            )
+        })
+    }
     pub fn memory() -> PResult<Self> {
         Self::open(Path::new(":memory:"))
     }

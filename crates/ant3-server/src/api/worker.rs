@@ -264,19 +264,10 @@ fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,na
     if digest.len()!=71 || !digest.starts_with("sha256:") || !digest[7..].bytes().all(|b|b.is_ascii_hexdigit()) {
         return Err(ant3_platform::domain::fault(400,"invalid_digest"));
     }
-    store.for_execution(lease.clone()).transaction(|tx|{
-        let state:i64=tx.query_row("SELECT coalesce(max(kind='execution.tool_completed'),-1) FROM events
-            WHERE subject=? AND kind IN ('execution.tool_started','execution.tool_completed')
-            AND json_extract(body,'$.worker_id')=? AND json_extract(body,'$.data.call.name')=?
-            AND json_extract(body,'$.data.call.id')=?",rusqlite::params![run,worker,name,key],|r|r.get(0))?;
-        if state<0 {return Err(ant3_platform::domain::fault(409,"tool_not_started"));}
-        if state==0 {
-            let body=json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
-            tx.execute("INSERT INTO events(kind,subject,body,at) VALUES('execution.tool_completed',?,?,?)",
-                rusqlite::params![run,body.to_string(),ant3_domain::now()])?;
-        }
-        Ok(())
-    })
+    let body=json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
+    store
+        .for_execution(lease.clone())
+        .record_remote_tool_completion(run, worker, name, &key, body)
 }
 
 // Expose only root-scoped board operations under the live execution lease.
