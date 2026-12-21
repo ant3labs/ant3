@@ -11,6 +11,7 @@ pub mod energy;
 pub mod presets;
 pub mod direct;
 pub mod notes;
+pub mod routing;
 mod board;
 mod cli;
 mod collections;

@@ -5,7 +5,6 @@ use crate::{
     store::{Store, event},
 };
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput, ModelReply, ToolSpec};
-use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -457,34 +456,23 @@ fn decode(reply: ModelReply, catalog: &[Value]) -> PResult<Selection> {
 impl Store {
     fn begin_board_route(&self, task: &str, model: &Value) -> PResult<Option<u32>> {
         self.transaction(|tx| {
-            let eligible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state='pending' AND route_state='unassigned')",[task],|r|r.get(0))?;
-            if !eligible {return Ok(None);}
-            let retry:Option<i64>=tx.query_row("SELECT routing_retry_at FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",[task],|r|r.get(0)).optional()?;
+            let Some(retry) = ant3_storage::repositories::routing::pending_route_tx(tx, task)? else {
+                return Ok(None);
+            };
             if retry.is_some_and(|at|at>now()) {return Ok(None);}
             // Oscillation cooldown: reworked tasks wait before re-routing.
             if !crate::board::cooled(tx,task)? {return Ok(None);}
-            let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
-            let routing:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",[now()],|r|r.get(0))?;
+            let active = ant3_storage::repositories::routing::active_runs_tx(tx)?;
+            let routing = ant3_storage::repositories::routing::routing_inflight_tx(tx, now())?;
             if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(None);}
-            tx.execute("UPDATE board_tasks SET routing_order=coalesce(routing_order,(SELECT coalesce(max(routing_order),0)+1 FROM board_tasks)), routing_attempts=routing_attempts+1,routing_retry_at=?,routing_state='routing',routing_error=NULL,routing_model=? WHERE id=?",params![now()+35000,model.to_string(),task])?;
+            let attempt = ant3_storage::repositories::routing::begin_tx(tx, task, model, now() + 35000)?;
             event(tx,"board.routing_started",task,model.clone())?;
-            let attempt = tx.query_row(
-                "SELECT routing_attempts FROM board_tasks WHERE id=?",
-                [task],
-                |row| row.get(0),
-            )?;
             Ok(Some(attempt))
         })
     }
     fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
         self.transaction(|tx| {
-            let updated = tx.execute(
-                "UPDATE board_tasks SET routing_retry_at=?
-                 WHERE id=? AND routing_attempts=? AND routing_state='routing'
-                   AND state='pending' AND route_state='unassigned'",
-                params![now()+35000, task, attempt],
-            )?;
-            Ok(updated == 1)
+            ant3_storage::repositories::routing::renew_tx(tx, task, attempt, now() + 35000)
         })
     }
     fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
@@ -500,18 +488,15 @@ impl Store {
             } else {
                 0
             };
-            let updated = tx.execute(
-                "UPDATE board_tasks SET routing_state=?,routing_error=?,routing_retry_at=?
-                 WHERE id=? AND routing_attempts=? AND routing_state='routing'",
-                params![
-                    if error.is_some() { "waiting" } else { "routed" },
-                    code,
-                    now() + delay,
-                    task,
-                    attempt,
-                ],
+            let updated = ant3_storage::repositories::routing::finish_tx(
+                tx,
+                task,
+                attempt,
+                if error.is_some() { "waiting" } else { "routed" },
+                code,
+                now() + delay,
             )?;
-            if updated == 1 && let Some(code) = code {
+            if updated && let Some(code) = code {
                 event(
                     tx,
                     "board.routing_deferred",
