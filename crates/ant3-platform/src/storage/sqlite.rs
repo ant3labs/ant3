@@ -246,6 +246,9 @@ impl Store {
         self.database
             .save_workshop_replica(workshop, source, artifact, digest, bytes, verified_at)
     }
+    pub fn next_workshop_artifact(&self, workshop: &str, device: &str) -> PResult<Option<String>> {
+        self.database.next_workshop_artifact(workshop, device)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,

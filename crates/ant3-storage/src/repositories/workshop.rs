@@ -76,6 +76,40 @@ pub struct WorkshopChunkKey<'a> {
 }
 
 impl Database {
+    pub fn next_workshop_artifact(&self, workshop: &str, device: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT f.value FROM workshop_mirrors m
+             JOIN json_each(m.body,'$.artifacts') f
+             JOIN json_each(m.body,'$.tasks') t
+               ON json_extract(f.value,'$.root_id')=json_extract(t.value,'$.id')
+             WHERE m.workshop=? AND json_extract(t.value,'$.state')='completed'
+               AND json_extract(f.value,'$.source_state')='completed'
+               AND (EXISTS (SELECT 1 FROM workshop_participation p,json_each(p.members) member
+                    WHERE p.workshop=m.workshop AND p.root=p.task
+                      AND p.root=json_extract(t.value,'$.participation_root') AND member.value=m.peer)
+                    OR (json_extract(t.value,'$.review_state')='accepted'
+                        AND json_extract(t.value,'$.colony_progress.total')>0
+                        AND EXISTS (SELECT 1 FROM json_each(m.body,'$.tasks') contribution
+                            WHERE json_extract(contribution.value,'$.root_id')=json_extract(t.value,'$.id')
+                              AND json_extract(contribution.value,'$.execution_device')=?)))
+               AND NOT EXISTS (SELECT 1 FROM workshop_replicas r
+                    WHERE r.workshop=m.workshop
+                      AND r.artifact=json_extract(f.value,'$.id')
+                      AND r.digest=json_extract(f.value,'$.digest'))
+             ORDER BY json_extract(f.value,'$.created_at') DESC LIMIT 32",
+        )?;
+        for row in statement.query_map(params![workshop, device], |row| row.get::<_, String>(0))? {
+            let item: serde_json::Value = serde_json::from_str(&row?)?;
+            if let Some(id) = item["id"].as_str()
+                && ant3_domain::id_suffix(id, "").is_some()
+            {
+                return Ok(Some(id.to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn workspace_artifact_chunk(
         &self,
         artifact: &str,
