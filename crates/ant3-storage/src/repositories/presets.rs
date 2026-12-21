@@ -1,0 +1,89 @@
+//! SQL helpers for preset and plugin configuration persistence.
+
+use crate::PResult;
+use rusqlite::{OptionalExtension as _, Transaction, params};
+
+pub fn prompt_bundle_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    version: &str,
+) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT body,digest FROM plugins WHERE id=? AND version=? AND kind='prompt-bundle'",
+            params![id, version],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn active_definition_tx(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+            params![name, version],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn saved_configuration_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row("SELECT value FROM settings WHERE key=?", [key], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn delete_configuration_tx(tx: &Transaction<'_>, key: &str) -> PResult<()> {
+    tx.execute("DELETE FROM settings WHERE key=?", [key])?;
+    Ok(())
+}
+
+pub fn upsert_configuration_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    body: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        params![key, body, at],
+    )?;
+    Ok(())
+}
+
+pub fn retire_preset_tx(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE presets SET retired=1 WHERE name=? AND version=? AND retired=0",
+        params![name, version],
+    )?;
+    Ok(())
+}
+
+pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',
+            json_extract(s.value,'$.model')) FROM settings s
+         WHERE f.wandering=1 AND f.state!='terminated'
+           AND s.key='preset-configuration:' || f.preset_name || '@' || f.preset_version
+           AND (json_extract(f.snapshot,'$.configuration.model.service') IS NOT
+                    json_extract(s.value,'$.model.service')
+             OR json_extract(f.snapshot,'$.configuration.model.model') IS NOT
+                    json_extract(s.value,'$.model.model'))",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE instances AS i SET snapshot=f.snapshot FROM fleets f
+         WHERE f.id=i.fleet_id AND f.wandering=1 AND i.state='ready'
+           AND i.snapshot!=f.snapshot",
+        [],
+    )?;
+    Ok(())
+}

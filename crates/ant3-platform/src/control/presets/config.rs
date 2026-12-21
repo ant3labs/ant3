@@ -191,10 +191,8 @@ pub(super) fn save_configuration(
     if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
         return Err(fault(400, "preset_configuration_too_large"));
     }
-    tx.execute(
-        "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
-         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-        params![key(name, version), body, now()],
+    ant3_storage::repositories::presets::upsert_configuration_tx(
+        tx, &key(name, version), &body, now(),
     )?;
     refresh_wandering_models(tx)?;
     Ok(configuration)
@@ -203,20 +201,7 @@ pub(super) fn save_configuration(
 // Wandering fleets are reusable stock. Preserve locked plugins, parameters and
 // the snapshot of every leased instance, including queued and suspended work.
 pub(crate) fn refresh_wandering_models(tx: &Transaction<'_>) -> PResult<()> {
-    tx.execute(
-        "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',json_extract(s.value,'$.model'))
-         FROM settings s WHERE f.wandering=1 AND f.state!='terminated'
-         AND s.key='preset-configuration:' || f.preset_name || '@' || f.preset_version
-         AND (json_extract(f.snapshot,'$.configuration.model.service') IS NOT json_extract(s.value,'$.model.service')
-           OR json_extract(f.snapshot,'$.configuration.model.model') IS NOT json_extract(s.value,'$.model.model'))",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE instances AS i SET snapshot=f.snapshot FROM fleets f
-         WHERE f.id=i.fleet_id AND f.wandering=1 AND i.state='ready' AND i.snapshot!=f.snapshot",
-        [],
-    )?;
-    Ok(())
+    ant3_storage::repositories::presets::refresh_wandering_models_tx(tx)
 }
 
 fn key(name: &str, version: &str) -> String {
@@ -276,19 +261,13 @@ pub(crate) fn saved_configuration(
     name: &str,
     version: &str,
 ) -> PResult<Option<Value>> {
-    tx.query_row(
-        "SELECT value FROM settings WHERE key=?",
-        [key(name, version)],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()?
+    ant3_storage::repositories::presets::saved_configuration_tx(tx, &key(name, version))?
     .map(|body| serde_json::from_str(&body).map_err(Into::into))
     .transpose()
 }
 
 pub(crate) fn remove(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
-    tx.execute("DELETE FROM settings WHERE key=?", [key(name, version)])?;
-    Ok(())
+    ant3_storage::repositories::presets::delete_configuration_tx(tx, &key(name, version))
 }
 
 fn apply(

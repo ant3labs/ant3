@@ -8,6 +8,7 @@ pub mod sources;
 pub mod traces;
 pub mod commands;
 pub mod energy;
+pub mod presets;
 mod board;
 mod cli;
 mod collections;
