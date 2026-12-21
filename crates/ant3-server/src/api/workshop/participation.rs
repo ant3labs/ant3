@@ -14,21 +14,17 @@ pub(super) struct Offer {
 
 // Compatibility only. New work uses native board members and execution leases.
 pub(super) fn offers(store: &Store, g: &Group, receiver: &str) -> PResult<Vec<Offer>> {
-    Ok(store.transaction(|tx|{
-        let mut stmt=tx.prepare("SELECT p.root,p.members,p.input,p.expires FROM workshop_participation p JOIN board_tasks t ON p.task=t.id WHERE p.workshop=? AND p.root=p.task AND p.expires>? AND t.state NOT IN ('cancelled','failed','interrupted')")?;
-        let rows=stmt.query_map(params![g.workshop,now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?)))?;
-        let mut result=vec![];
-        for row in rows{
-            let (root,members,input,expires)=row?;
+    let mut result = Vec::new();
+    for row in store.workshop_offers(&g.workshop, now())? {
+            let (root,members,input,expires) = (row.root, row.members, row.input, row.expires);
             let mut payload:Value=serde_json::from_str(&input)?;
             if let Some(briefs)=payload.get_mut("assignments"){
                 let Some(brief)=briefs.get_mut(receiver) else{continue;};
                 payload=brief.take();
             }
             result.push(Offer{root,author:g.device.clone(),participants:serde_json::from_str(&members)?,task:serde_json::from_value(payload)?,expires});
-        }
-        Ok(result)
-    })?)
+    }
+    Ok(result)
 }
 
 pub(super) fn claim(store: &Store, g: &Group, peer: &Member, offer: &Offer) -> ServerResult<()> {
@@ -40,13 +36,7 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, offer: &Offer) -> S
     {
         return Ok(());
     }
-    let taken = store.transaction(|tx| {
-        Ok(tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM workshop_participation WHERE workshop=? AND root=?)",
-            params![g.workshop, offer.root],
-            |r| r.get::<_, bool>(0),
-        )?)
-    })?;
+    let taken = store.workshop_participation_exists(&g.workshop, &offer.root)?;
     if !taken {
         let key = digest(&json!(["accept", g.workshop, offer.root, g.device]));
         store.publish_participation(
@@ -63,22 +53,16 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, offer: &Offer) -> S
 
 pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<()> {
     checkpoints::annotate(store, g, board)?;
-    let links = store.transaction(|tx| {
-        let mut q = tx.prepare(
-            "SELECT task,root,members,expires FROM workshop_participation WHERE workshop=?",
-        )?;
-        let rows = q.query_map([&g.workshop], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                (
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                ),
-            ))
-        })?;
-        Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
-    })?;
+    let links = store
+        .workshop_participation_records(&g.workshop)?
+        .into_iter()
+        .map(|record| {
+            (
+                record.task,
+                (record.root, record.members, record.expires),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     if let Some(tasks) = board["tasks"].as_array_mut() {
         for task in tasks {
             let Some((root, members, expires)) = task["id"].as_str().and_then(|id| links.get(id))

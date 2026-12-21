@@ -140,6 +140,77 @@ impl Store {
     pub fn prepare_workshop_knowledge(&self) -> PResult<()> {
         self.database.prepare_workshop_knowledge()
     }
+    pub fn workshop_checkpoint(
+        &self,
+        workshop: &str,
+        key: &str,
+        run: &str,
+    ) -> PResult<Option<ant3_storage::repositories::workshop::WorkshopCheckpointRecord>> {
+        self.database.workshop_checkpoint(workshop, key, run)
+    }
+    pub fn terminal_workshop_run(
+        &self,
+        workshop: &str,
+        task: &str,
+        run: &str,
+    ) -> PResult<Option<ant3_storage::repositories::workshop::WorkshopTerminalRun>> {
+        self.database.terminal_workshop_run(workshop, task, run)
+    }
+    pub fn insert_workshop_checkpoint(
+        &self,
+        workshop: &str,
+        key: &str,
+        run: &str,
+        fingerprint: &str,
+        target: &str,
+        expires: i64,
+        body: &str,
+    ) -> PResult<()> {
+        self.database
+            .insert_workshop_checkpoint(workshop, key, run, fingerprint, target, expires, body)
+    }
+    pub fn pending_workshop_checkpoints(
+        &self,
+        workshop: &str,
+        target: &str,
+        now: i64,
+    ) -> PResult<Vec<String>> {
+        self.database
+            .pending_workshop_checkpoints(workshop, target, now)
+    }
+    pub fn workshop_lineage_exists(&self, workshop: &str, previous_run: &str) -> PResult<bool> {
+        self.database.workshop_lineage_exists(workshop, previous_run)
+    }
+    pub fn workshop_lineage(
+        &self,
+        workshop: &str,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopLineageRecord>> {
+        self.database.workshop_lineage(workshop)
+    }
+    pub fn incarnated_agents(&self) -> PResult<Vec<(String, String)>> {
+        self.database.incarnated_agents()
+    }
+    pub fn workshop_placements(
+        &self,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopPlacement>> {
+        self.database.workshop_placements()
+    }
+    pub fn workshop_offers(
+        &self,
+        workshop: &str,
+        now: i64,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopOfferRecord>> {
+        self.database.workshop_offers(workshop, now)
+    }
+    pub fn workshop_participation_exists(&self, workshop: &str, root: &str) -> PResult<bool> {
+        self.database.workshop_participation_exists(workshop, root)
+    }
+    pub fn workshop_participation_records(
+        &self,
+        workshop: &str,
+    ) -> PResult<Vec<ant3_storage::repositories::workshop::WorkshopParticipationRecord>> {
+        self.database.workshop_participation_records(workshop)
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,

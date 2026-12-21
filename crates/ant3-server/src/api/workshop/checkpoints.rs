@@ -36,43 +36,55 @@ pub(in crate::api) async fn publish(
         return Err(fault(400, "invalid_execution_device"));
     }
     let fingerprint = digest(&json!([id, input]));
-    let receipt=app.store.transaction(|tx|{
-        if let Some((hash,body))=tx.query_row("SELECT fingerprint,body FROM workshop_successors WHERE workshop=? AND (key=? OR run=?)",params![g.workshop,key,input.run_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
-            if hash!=fingerprint {return Err(ant3_platform::domain::fault(409,"checkpoint_already_assigned"))}
-            return Ok(serde_json::from_str::<Checkpoint>(&body)?)
+    let receipt = if let Some(saved) = app
+        .store
+        .workshop_checkpoint(&g.workshop, key, &input.run_id)?
+    {
+        if saved.fingerprint != fingerprint {
+            return Err(ant3_platform::domain::fault(409, "checkpoint_already_assigned").into());
         }
-        let (agent,report)=tx.query_row(
-            "SELECT coalesce(l.agent,a.agent_id,t.instance_id),json_object('title',t.title,'state',t.state,'output',json_extract(t.result,'$.output'),'progress',t.progress_message)
-             FROM board_tasks t JOIN runs r ON t.run_id=r.id LEFT JOIN swarm_incarnations a ON a.instance_id=t.instance_id LEFT JOIN workshop_lineage l ON l.task=t.id AND l.workshop=?
-             WHERE t.id=? AND t.run_id=? AND t.state IN ('completed','failed','interrupted') AND r.state IN ('completed','failed','interrupted')",
-            params![g.workshop,id,input.run_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))
-        ).optional()?.ok_or_else(||ant3_platform::domain::fault(409,"checkpoint_not_terminal"))?;
-        let cp=Checkpoint{from:g.device.clone(),target:input.device,agent,task_id:id,run_id:input.run_id,
-            report:serde_json::from_str(&report)?,next:input.task,expires:now()+86400000};
-        let body=serde_json::to_string(&cp)?;
-        if body.len()>ant3_domain::limits::HTTP_JSON_BYTES{return Err(ant3_platform::domain::fault(413,"checkpoint_too_large"));}
-        tx.execute("INSERT INTO workshop_successors(workshop,key,run,fingerprint,target,expires,body) VALUES(?,?,?,?,?,?,?)",
-            params![g.workshop,key,cp.run_id,fingerprint,cp.target,cp.expires,body])?;
-        Ok(cp)
-    })?;
+        serde_json::from_str::<Checkpoint>(&saved.body)?
+    } else {
+        let terminal = app
+            .store
+            .terminal_workshop_run(&g.workshop, &id, &input.run_id)?
+            .ok_or_else(|| ant3_platform::domain::fault(409, "checkpoint_not_terminal"))?;
+        let cp = Checkpoint {
+            from: g.device.clone(),
+            target: input.device,
+            agent: terminal.agent,
+            task_id: id,
+            run_id: input.run_id,
+            report: serde_json::from_str(&terminal.report)?,
+            next: input.task,
+            expires: now() + 86400000,
+        };
+        let body = serde_json::to_string(&cp)?;
+        if body.len() > ant3_domain::limits::HTTP_JSON_BYTES {
+            return Err(ant3_platform::domain::fault(413, "checkpoint_too_large").into());
+        }
+        app.store.insert_workshop_checkpoint(
+            &g.workshop,
+            key,
+            &cp.run_id,
+            &fingerprint,
+            &cp.target,
+            cp.expires,
+            &body,
+        )?;
+        cp
+    };
     Ok(Json(
         json!({"agent_id":receipt.agent,"source_run_id":receipt.run_id,"device":receipt.target,"expires":receipt.expires}),
     ))
 }
 
 pub(super) fn pending(store: &Store, g: &Group, member: &Member) -> PResult<Vec<Checkpoint>> {
-    Ok(store.transaction(|tx| {
-        let mut q = tx.prepare(
-            "SELECT body FROM workshop_successors WHERE workshop=? AND target=? AND expires>?",
-        )?;
-        let mut out = Vec::new();
-        for row in q.query_map(params![g.workshop, member.id, now()], |r| {
-            r.get::<_, String>(0)
-        })? {
-            out.push(serde_json::from_str(&row?)?);
-        }
-        Ok(out)
-    })?)
+    store
+        .pending_workshop_checkpoints(&g.workshop, &member.id, now())?
+        .into_iter()
+        .map(|body| serde_json::from_str(&body).map_err(Into::into))
+        .collect()
 }
 
 pub(super) fn claim(store: &Store, g: &Group, peer: &Member, cp: Checkpoint) -> ServerResult<()> {
@@ -85,13 +97,7 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, cp: Checkpoint) -> 
     {
         return Ok(());
     }
-    if store.transaction(|tx| {
-        Ok(tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM workshop_lineage WHERE workshop=? AND previous_run=?)",
-            params![g.workshop, cp.run_id],
-            |r| r.get::<_, bool>(0),
-        )?)
-    })? {
+    if store.workshop_lineage_exists(&g.workshop, &cp.run_id)? {
         return Ok(());
     }
     let key = digest(&json!(["successor", g.workshop, cp.from, cp.run_id]));
@@ -107,25 +113,25 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, cp: Checkpoint) -> 
 }
 
 pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<()> {
-    let links = store.transaction(|tx| {
-        let mut q =
-            tx.prepare("SELECT task,agent,previous_run FROM workshop_lineage WHERE workshop=?")?;
-        Ok(q.query_map([&g.workshop], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                (r.get::<_, String>(1)?, r.get::<_, String>(2)?),
-            ))
-        })?
-        .collect::<Result<HashMap<_, _>, _>>()?)
-    })?;
-    let identities=store.transaction(|tx|{
-        let mut q=tx.prepare("SELECT instance_id,agent_id FROM swarm_incarnations WHERE epoch>1")?;
-        Ok(q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<HashMap<_,_>,_>>()?)
-    })?;
-    let placements=store.transaction(|tx|{
-        let mut q=tx.prepare("SELECT m.run_id,l.worker_id,l.generation,d.run_id IS NOT NULL FROM board_members m JOIN run_leases l ON l.run_id=m.run_id LEFT JOIN remote_run_dispatches d ON d.run_id=l.run_id AND d.generation=l.generation WHERE l.dispatched=1")?;
-        Ok(q.query_map([],|r|Ok((r.get::<_,String>(0)?,(r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?))))?.collect::<Result<HashMap<_,_>,_>>()?)
-    })?;
+    let links = store
+        .workshop_lineage(&g.workshop)?
+        .into_iter()
+        .map(|record| (record.task, (record.agent, record.previous_run)))
+        .collect::<HashMap<_, _>>();
+    let identities = store
+        .incarnated_agents()?
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+    let placements = store
+        .workshop_placements()?
+        .into_iter()
+        .map(|placement| {
+            (
+                placement.run_id,
+                (placement.worker_id, placement.generation, placement.remote),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     for (field, key) in [("tasks", "id"), ("agents", "task_id")] {
         for item in board[field].as_array_mut().into_iter().flatten() {
             if let Some((worker, generation, remote)) =
