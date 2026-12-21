@@ -1,6 +1,8 @@
 # 阶段 3：Storage 数据库边界
 
-状态：**进行中**
+状态：**暂停，当前批次完成**
+
+暂停点记录于 2026-12-21。非 `ant3-platform` crate 的直接 SQLite 边界已经收口，当前完成的 Platform 批次也已提交推送。后续暂不继续把 `ant3-platform` 内的 SQL 迁入 Storage，恢复时从本文的剩余清单继续。
 
 本阶段把设备上的 `ant3.db` 定义为一个由 `ant3-storage` 统一管理的持久化边界。边界包含四个层次。
 
@@ -62,6 +64,62 @@ flowchart TB
 - Link 的 host identity 和 route identity 使用 Storage API，Link 不再现场 `CREATE TABLE` 或 `ALTER TABLE`。
 - Server 不再在 Workshop 请求路径创建持久表，Remote Worker 状态通过 Storage API 保存和读取。
 - Telemetry 不再执行 `otel.sql` 或创建导出索引，Exporter 只负责导出循环。
+
+## 当前迁移进度
+
+### 非 Platform crate
+
+以下 crate 已完成直接持久化边界迁移。它们不再包含 `rusqlite`、SQLite 连接、裸事务或持久化 SQL，数据库实现集中在 `ant3-storage`。
+
+- `ant3-server`
+- `ant3-telemetry`
+- `ant3-cli`
+- `ant3-link`
+
+当前工作区没有 Storage 之外的独立 `.sql` 文件。`ant3-storage` 保留全部 schema、迁移和 Repository SQL，这是目标边界的一部分。
+
+### Platform 已完成的域
+
+Platform 的迁移已经按 Repository 分域推进，已完成的主要域包括：
+
+- Model Services
+- Information Sources
+- Events、Trace、Board Notes 和 Energy
+- Settings、Presets 和 Routing State
+- Direct Run、Run Queue、Run State、Checkpoint、Wait、Recovery 和 Lease
+- Lifecycle、Remote Worker、Web Pages
+- Board Title Jobs
+
+最近完成的提交如下：
+
+| 提交 | 范围 |
+| --- | --- |
+| `2433c7f` | Board Title Jobs 查询、更新和标题事件迁入 `repositories/board_titles.rs` |
+| `99c7784` | Board Web Page scope 和 recovery 查询迁入 `repositories/web_pages.rs` |
+| `8ab323a` 及其后续提交 | Run、Lease、Lifecycle、Routing、Preset、Settings、Source、Trace 等 Repository 收口 |
+
+### 暂停时的实测状态
+
+以下数字由当前分支工作区重新扫描得到。SQL 扫描口径是 `SELECT`、`INSERT`、`UPDATE`、`DELETE`、DDL 和 `PRAGMA` 关键字所在的源码行，Platform 的数据库 API 扫描包含 `rusqlite`、连接打开和 `Transaction` 引用。
+
+| 范围 | 结果 |
+| --- | ---: |
+| `ant3-platform/src` SQL 扫描行 | 501 |
+| `ant3-platform/src` SQLite / 事务 API 扫描行 | 219 |
+| `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
+| Storage 之外的独立 `.sql` 文件 | 0 |
+
+Platform 仍未完成的主要域包括 Board 主编排、Attachments、Schedules、Workshop、Conversation、Delivery、Demand、Assists、Coverage、Fleets、Interaction、Audit、Messaging、Colony Environment、Workspace 和 Knowledge。它们保留在后续恢复点，不代表本阶段已完成。
+
+## 本次暂停的提交与验证
+
+- 当前分支：`architecture/serial-migration`
+- 最新提交：`2433c7f refactor: move board title persistence into storage`
+- 远端已推送：`origin/architecture/serial-migration`
+- 原生工作区检查：`/opt/homebrew/bin/cargo check --locked --workspace --all-targets` 通过
+- 本批次未运行 Clippy、quickstart 或独立 daemon 验收。恢复阶段完成全部 SQL 收口后再按阶段验收口径执行。
+
+恢复迁移时，优先处理 Board Attachments 的 typed Storage API，再按剩余域拆分 Repository。不得把 Platform 的业务编排整体搬进 Storage，也不得把实现重新集中到 `repositories/mod.rs`。
 
 ## 后续 Repository 收口
 
