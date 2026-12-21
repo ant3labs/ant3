@@ -104,13 +104,7 @@ fn local_capabilities(store: &Store, model: bool) -> ant3_platform::domain::PRes
     let permissions = settings.ant_permissions;
     let cost = settings.energy.unknown_cost.max(1);
     let effective = store.workshop_permissions(ant3_domain::AntKind::Worker)?;
-    let busy = store.transaction(|tx| {
-        Ok(tx.query_row(
-            "SELECT count(*) FROM runs WHERE state IN ('queued','running')",
-            [],
-            |r| r.get::<_, usize>(0),
-        )?)
-    })?;
+    let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":ant3_link::device_kind(),
         "model":model,"scratch_v1":ant3_worker::Scratch::enabled(store),
@@ -127,23 +121,11 @@ pub(crate) fn start(
     stop: ant3::CancellationToken,
     gate: ant3_worker::WorkGate,
 ) -> ServerResult<Option<Group>> {
-    let Some(config) = app.store.transaction(|tx| {
-        if !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
-            [],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Ok(None);
-        }
-        let raw: Option<String> = tx
-            .query_row("SELECT body FROM workshop_membership WHERE id=1", [], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        raw.map(|s| serde_json::from_str::<Config>(&s))
-            .transpose()
-            .map_err(Into::into)
-    })?
+    let Some(config) = app
+        .store
+        .workshop_membership_body()?
+        .map(|raw| serde_json::from_str::<Config>(&raw))
+        .transpose()?
     else {
         return Ok(None);
     };
@@ -160,36 +142,11 @@ pub(crate) fn start(
         .timeout(Duration::from_secs(25))
         .connect_timeout(Duration::from_secs(5))
         .build()?;
-    app.store.transaction(|tx| {
-        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect));")?;
-        Ok(())
-    })?;
-    app.store.transaction(|tx| {
-        let keys = tx
-            .prepare("SELECT key FROM settings WHERE key LIKE 'workshop-ceiling:%'")?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        for key in keys {
-            if !config
-                .peers
-                .iter()
-                .any(|m| key == format!("workshop-ceiling:{}", m.id))
-            {
-                tx.execute("DELETE FROM settings WHERE key=?", [key])?;
-            }
-        }
-        Ok(())
-    })?;
+    app.store.prepare_workshop_knowledge()?;
+    let peer_ids = config.peers.iter().map(|member| member.id.clone()).collect::<Vec<_>>();
+    app.store.cleanup_workshop_ceilings(&peer_ids)?;
     for member in config.peers {
-        let saved = app.store.transaction(|tx| {
-            Ok(tx
-                .query_row(
-                    "SELECT version,body FROM workshop_mirrors WHERE workshop=? AND peer=?",
-                    params![group.workshop, member.id],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-                )
-                .optional()?)
-        })?;
+        let saved = app.store.workshop_mirror(&group.workshop, &member.id)?;
         let mut mirror = Mirror::default();
         if let Some((version, body)) = saved {
             mirror.replace(version, serde_json::from_str(&body)?);

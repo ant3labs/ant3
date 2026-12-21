@@ -106,13 +106,18 @@ fn vote(store: &Store, g: &Group, p: &Proposal) -> PResult<String> {
     {
         return Err(fault(409, "workshop_membership_changed"));
     }
-    Ok(store.transaction(|tx|{
-        tx.execute("INSERT OR IGNORE INTO workshop_commands(workshop,key,fingerprint,owner,body,created_at) VALUES(?,?,?,?,?,?)",
-            params![p.workshop,p.key,p.fingerprint,p.device,serde_json::to_string(p)?,now()])?;
-        let (hash,owner):(String,String)=tx.query_row("SELECT fingerprint,owner FROM workshop_commands WHERE workshop=? AND key=?",params![p.workshop,p.key],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if hash!=p.fingerprint{return Err(ant3_platform::domain::fault(409,"idempotency_conflict"))}
-        Ok(owner)
-    })?)
+    let command = store.reserve_workshop_command(
+        &p.workshop,
+        &p.key,
+        &p.fingerprint,
+        &p.device,
+        &serde_json::to_string(p)?,
+        now(),
+    )?;
+    if command.fingerprint != p.fingerprint {
+        return Err(ant3_platform::domain::fault(409, "idempotency_conflict").into());
+    }
+    Ok(command.owner)
 }
 
 pub(super) async fn reserve(
@@ -123,11 +128,9 @@ pub(super) async fn reserve(
     Ok(Json(vote(&app.store, &group, &p)?))
 }
 fn finish(store: &Store, p: &Proposal, status: u16) -> PResult<()> {
-    store.transaction(|tx|{
-        tx.execute("UPDATE workshop_commands SET status=?,body=NULL WHERE workshop=? AND key=? AND fingerprint=?",params![status,p.workshop,p.key,p.fingerprint])?;
-        Ok(())
-    })?;
-    Ok(())
+    store
+        .finish_workshop_command(&p.workshop, &p.key, &p.fingerprint, status)
+        .map_err(Into::into)
 }
 
 async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
@@ -272,15 +275,7 @@ pub(super) async fn automatic(
         }
     }
     // A retry must honor the durable owner even while its capabilities are stale.
-    let existing = app.store.transaction(|tx| {
-        Ok(tx
-            .query_row(
-                "SELECT owner FROM workshop_commands WHERE workshop=? AND key=?",
-                params![g.workshop, key],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?)
-    })?;
+    let existing = app.store.workshop_command_owner(&g.workshop, &key)?;
     let device = match existing {
         Some(id) => id,
         None => select(g, app, &req, &key)?,
@@ -301,16 +296,15 @@ pub(super) async fn recover(app: App, g: Group, stop: ant3::CancellationToken) {
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(8)).await;
-            let rows=app.store.transaction(|tx|{
-                let mut q=tx.prepare("SELECT body FROM workshop_commands WHERE workshop=? AND body IS NOT NULL AND created_at<? ORDER BY created_at LIMIT 8")?;
-                Ok(q.query_map(params![g.workshop,now()-15000],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
-            }).unwrap_or_default();
+            let rows = app
+                .store
+                .stale_workshop_commands(&g.workshop, now() - 15000, 8)
+                .unwrap_or_default();
             for row in rows {
                 if let Ok(p) = serde_json::from_str::<Proposal>(&row) {
-                    let _=app.store.transaction(|tx|{
-                        tx.execute("UPDATE workshop_commands SET created_at=? WHERE workshop=? AND key=? AND body IS NOT NULL",params![now(),p.workshop,p.key])?;
-                        Ok(())
-                    });
+                    let _ = app
+                        .store
+                        .touch_workshop_command(&p.workshop, &p.key, now());
                     match deliver(&app, &g, &p).await {
                         Err(e) if (400..500).contains(&e.0) => {
                             let _ = finish(&app.store, &p, e.0);

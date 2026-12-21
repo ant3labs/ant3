@@ -88,6 +88,58 @@ impl Store {
     pub fn desktop_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
         self.database.desktop_provider_connections()
     }
+    pub fn reserve_workshop_command(
+        &self,
+        workshop: &str,
+        key: &str,
+        fingerprint: &str,
+        owner: &str,
+        body: &str,
+        created_at: i64,
+    ) -> PResult<ant3_storage::repositories::workshop::CommandOwner> {
+        self.database.reserve_workshop_command(
+            workshop, key, fingerprint, owner, body, created_at,
+        )
+    }
+    pub fn finish_workshop_command(
+        &self,
+        workshop: &str,
+        key: &str,
+        fingerprint: &str,
+        status: u16,
+    ) -> PResult<()> {
+        self.database
+            .finish_workshop_command(workshop, key, fingerprint, status)
+    }
+    pub fn workshop_command_owner(&self, workshop: &str, key: &str) -> PResult<Option<String>> {
+        self.database.workshop_command_owner(workshop, key)
+    }
+    pub fn stale_workshop_commands(
+        &self,
+        workshop: &str,
+        before: i64,
+        limit: usize,
+    ) -> PResult<Vec<String>> {
+        self.database.stale_workshop_commands(workshop, before, limit)
+    }
+    pub fn touch_workshop_command(&self, workshop: &str, key: &str, at: i64) -> PResult<()> {
+        self.database.touch_workshop_command(workshop, key, at)
+    }
+    pub fn running_workshop_tasks(&self) -> PResult<usize> {
+        self.database.running_workshop_tasks()
+    }
+    pub fn workshop_membership_body(&self) -> PResult<Option<String>> {
+        self.database.workshop_membership_body()
+    }
+    pub fn workshop_mirror(&self, workshop: &str, peer: &str) -> PResult<Option<(i64, String)>> {
+        self.database.workshop_mirror(workshop, peer)
+    }
+    pub fn cleanup_workshop_ceilings(&self, peer_ids: &[String]) -> PResult<()> {
+        self.database.cleanup_workshop_ceilings(peer_ids)
+    }
+    pub fn prepare_workshop_knowledge(&self) -> PResult<()> {
+        self.database.prepare_workshop_knowledge()
+    }
     pub fn record_remote_tool_completion(
         &self,
         run: &str,
