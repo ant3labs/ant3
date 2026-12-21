@@ -9,7 +9,7 @@ use crate::{
     domain::*,
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_domain::notes::{Adjudication, NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput, adjudicate};
@@ -25,12 +25,7 @@ fn support_score(tx: &Transaction<'_>, root: &str, support: &[String]) -> PResul
 }
 
 fn current(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
-    let row: Option<String> = tx.query_row(
-        "SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support',json(support),'support_score',support_score,'source_run_id',source_run_id,'superseded_by',superseded_by,'created_at',created_at) FROM board_notes WHERE root_id=? AND key=? AND status='active' ORDER BY revision DESC LIMIT 1",
-        params![root, key],
-        |r| r.get(0),
-    ).optional()?;
-    Ok(row.map(|s| serde_json::from_str(&s)).transpose()?)
+    ant3_storage::repositories::notes::active_note_tx(tx, root, key)
 }
 
 struct NoteRow<'a> {
@@ -43,11 +38,11 @@ struct NoteRow<'a> {
     superseded_by: Option<i64>,
 }
 fn insert(tx: &Transaction<'_>, row: NoteRow<'_>) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO board_notes(root_id,key,revision,body,status,support,support_score,source_run_id,superseded_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-        params![row.root, row.input.key, row.revision, row.input.body, row.status, serde_json::to_string(&row.input.support)?, row.score, row.run, row.superseded_by, now()],
-    )?;
-    Ok(())
+    ant3_storage::repositories::notes::insert_note_tx(
+        tx, row.root, &row.input.key, row.revision, &row.input.body, row.status,
+        &serde_json::to_string(&row.input.support)?, row.score, row.run,
+        row.superseded_by, now(),
+    )
 }
 
 impl Store {
@@ -79,11 +74,7 @@ impl Store {
                     if input.expected_revision != 0 {
                         return Err(fault(409, "note_revision_conflict"));
                     }
-                    let count: usize = tx.query_row(
-                        "SELECT count(DISTINCT key) FROM board_notes WHERE root_id=?",
-                        [root],
-                        |r| r.get(0),
-                    )?;
+                    let count = ant3_storage::repositories::notes::note_key_count_tx(tx, root)?;
                     if count >= NOTES_PER_ROOT {
                         return Err(fault(409, "board_note_capacity"));
                     }
@@ -95,19 +86,12 @@ impl Store {
                     let inc_rev = inc["revision"].as_i64().unwrap();
                     // Revisions are monotonic per key even when losers are
                     // recorded above the active incumbent.
-                    let max_rev: i64 = tx.query_row(
-                        "SELECT max(revision) FROM board_notes WHERE root_id=? AND key=?",
-                        params![root, input.key],
-                        |r| r.get(0),
-                    )?;
+                    let max_rev = ant3_storage::repositories::notes::max_revision_tx(tx, root, &input.key)?;
                     if input.expected_revision == inc_rev && inc["status"] == "active" {
                         // Clean CAS update.
                         let revision = max_rev + 1;
                         insert(tx, NoteRow { root, input, revision, status: "active", score, run, superseded_by: None })?;
-                        tx.execute(
-                            "UPDATE board_notes SET status='superseded',superseded_by=? WHERE root_id=? AND key=? AND revision=?",
-                            params![revision, root, input.key, inc_rev],
-                        )?;
+                        ant3_storage::repositories::notes::supersede_tx(tx, root, &input.key, inc_rev, revision)?;
                         event(tx, "board.note_published", root, json!({"key":input.key,"revision":revision,"support_score":score,"source_run_id":run}))?;
                         json!({"key":input.key,"revision":revision,"status":"active","adjudication":"cas_update","support_score":score})
                     } else {
@@ -120,10 +104,7 @@ impl Store {
                         match verdict {
                             Adjudication::Supersede => {
                                 insert(tx, NoteRow { root, input, revision, status: "active", score, run, superseded_by: None })?;
-                                tx.execute(
-                                    "UPDATE board_notes SET status='superseded',superseded_by=? WHERE root_id=? AND key=? AND revision=?",
-                                    params![revision, root, input.key, inc_rev],
-                                )?;
+                                ant3_storage::repositories::notes::supersede_tx(tx, root, &input.key, inc_rev, revision)?;
                                 event(tx, "board.note_adjudicated", root, json!({"key":input.key,"winner_revision":revision,"loser_revision":inc_rev,"winner_score":score,"loser_score":inc["support_score"],"rule":"stronger_evidence","source_run_id":run}))?;
                                 json!({"key":input.key,"revision":revision,"status":"active","adjudication":"superseded_incumbent","support_score":score})
                             }
@@ -184,11 +165,7 @@ impl Store {
     /// Operator view.
     pub fn board_notes(&self, root: &str) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?)",
-                [root],
-                |r| r.get(0),
-            )?;
+            let exists = ant3_storage::repositories::notes::task_exists_tx(tx, root)?;
             if !exists {
                 return Err(fault(404, "board_task_not_found"));
             }
@@ -198,13 +175,7 @@ impl Store {
 }
 
 fn notes_in(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    let mut stmt = tx.prepare(
-        "SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support',json(support),'support_score',support_score,'source_run_id',source_run_id,'superseded_by',superseded_by,'created_at',created_at) FROM board_notes WHERE root_id=? ORDER BY key,revision DESC LIMIT 256",
-    )?;
-    let notes = stmt
-        .query_map([root], |r| r.get::<_, String>(0))?
-        .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
-        .collect::<PResult<Vec<_>>>()?;
+    let notes = ant3_storage::repositories::notes::list_notes_tx(tx, root)?;
     Ok(json!({"root_id":root,"notes":notes,"untrusted_evidence":true}))
 }
 
