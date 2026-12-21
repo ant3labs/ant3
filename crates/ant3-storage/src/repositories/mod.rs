@@ -9,6 +9,7 @@ pub mod traces;
 pub mod commands;
 pub mod energy;
 pub mod presets;
+pub mod direct;
 mod board;
 mod cli;
 mod collections;

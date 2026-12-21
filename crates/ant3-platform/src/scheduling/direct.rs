@@ -3,7 +3,6 @@ use crate::{
     domain::*,
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 /// Queue one execution on an already provisioned local instance.
@@ -20,48 +19,27 @@ impl Store {
         }
         self.board_transaction(|tx| {
             let fingerprint = json!({"instance_id":instance,"input":input}).to_string();
-            if let Some((old, response)) = tx
-                .query_row(
-                    "SELECT fingerprint,response FROM commands WHERE scope='direct' AND key=?",
-                    [key],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()?
+            if let Some((old, response)) =
+                ant3_storage::repositories::direct::command_tx(tx, key)?
             {
                 if old != fingerprint {
                     return Err(fault(409, "idempotency_conflict"));
                 }
                 return Ok(serde_json::from_str(&response)?);
             }
-            let profile: (String, String, String) = tx
-                .query_row(
-                    "SELECT state,preset_name,preset_version FROM instances WHERE id=?",
-                    [instance],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?
+            let profile = ant3_storage::repositories::direct::instance_profile_tx(tx, instance)?
                 .ok_or_else(|| fault(404, "instance_not_found"))?;
             if profile.0 != "ready" {
                 return Err(fault(409, "direct_instance_unavailable"));
             }
-            if tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",
-                [instance],
-                |row| row.get::<_, bool>(0),
-            )? {
+            if ant3_storage::repositories::direct::instance_busy_tx(tx, instance)? {
                 return Err(fault(409, "direct_instance_busy"));
             }
             let run = new_id();
-            if tx.execute(
-                "UPDATE instances SET state='busy' WHERE id=? AND state='ready'",
-                [instance],
-            )? != 1 {
+            if !ant3_storage::repositories::direct::mark_instance_busy_tx(tx, instance)? {
                 return Err(fault(409, "direct_instance_unavailable"));
             }
-            tx.execute(
-                "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
-                params![run, instance, input, now()],
-            )?;
+            ant3_storage::repositories::direct::insert_run_tx(tx, &run, instance, input, now())?;
             let response = json!({
                 "id": run,
                 "run_id": run,
@@ -71,9 +49,8 @@ impl Store {
                 "preset_name": profile.1,
                 "preset_version": profile.2,
             });
-            tx.execute(
-                "INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('direct',?,?,?,?)",
-                params![key, fingerprint, response.to_string(), run],
+            ant3_storage::repositories::direct::save_command_tx(
+                tx, key, &fingerprint, &response, &run,
             )?;
             event(tx, "run.queued", &run, json!({
                 "instance_id": instance,
