@@ -35,36 +35,14 @@ impl Store {
     }
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
-            tx.execute(
-                "UPDATE runs SET report=json_set(report,'$.question.expires_at',?1)
-                 WHERE state='waiting' AND json_extract(report,'$.question.id') IS NOT NULL
-                   AND json_extract(report,'$.question.expires_at') IS NULL",
-                [now() + QUESTION_TIMEOUT_MS],
-            )?;
+            ant3_storage::repositories::runs::expire_questions_tx(tx, now() + QUESTION_TIMEOUT_MS)?;
             // Exclusive process lock must be held by the daemon before this method.
             super::leases::recover_unstarted_leases(tx)?;
             crate::presets::refresh_wandering_models(tx)?;
             tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
-            let mut statement = tx.prepare(
-                "SELECT r.id,r.instance_id,coalesce(w.resume_count,0)
-                 FROM runs r LEFT JOIN run_waits w ON w.run_id=r.id WHERE r.state='running'",
-            )?;
-            let rows = statement
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, u32>(2)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(statement);
+            let rows = ant3_storage::repositories::runs::running_runs_tx(tx)?;
             for (run, agent, resume_count) in rows {
-                let existing = tx
-                    .query_row("SELECT body FROM sessions WHERE id=?", [&agent], |r| {
-                        r.get::<_, String>(0)
-                    })
-                    .optional()?;
+                let existing = ant3_storage::repositories::runs::session_body_tx(tx, &agent)?;
                 let session = existing
                     .map(|body| serde_json::from_str::<Session>(&body))
                     .transpose()?;
@@ -80,23 +58,13 @@ impl Store {
                             .as_ref()
                             .is_some_and(|e| e.code == "interrupted_before_dispatch")
                     })
-                    && tx.query_row(
-                        "SELECT cancel_requested=0 FROM runs WHERE id=?",
-                        [&run],
-                        |r| r.get::<_, bool>(0),
-                    )?
+                    && ant3_storage::repositories::runs::cancel_allowed_tx(tx, &run)?
                 {
                     // The answer is already in the task input log or session. Allocate
                     // a fresh delivery for a model turn that started no tools.
-                    tx.execute(
-                        "UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?",
-                        [&run],
-                    )?;
-                    tx.execute("UPDATE runs SET state='queued' WHERE id=?", [&run])?;
-                    tx.execute(
-                        "UPDATE run_input_cursors SET closed=0 WHERE run_id=?",
-                        [&run],
-                    )?;
+                    ant3_storage::repositories::runs::bump_resume_tx(tx, &run)?;
+                    ant3_storage::repositories::runs::queue_run_tx(tx, &run)?;
+                    ant3_storage::repositories::runs::reopen_input_cursor_tx(tx, &run)?;
                     event(tx, "run.recovered", &run, json!({"state":"queued"}))?;
                     continue;
                 }
@@ -114,15 +82,11 @@ impl Store {
                         .is_some_and(|s| !s.inputs.contains_key(&delivery))
                 {
                     // The timer was claimed, but the next model turn was never admitted.
-                    let cancelled: bool = tx.query_row(
-                        "SELECT cancel_requested FROM runs WHERE id=?",
-                        [&run],
-                        |r| r.get(0),
-                    )?;
+                    let cancelled = !ant3_storage::repositories::runs::cancel_allowed_tx(tx, &run)?;
                     if cancelled {
                         ("cancelled", json!({"error":{"code":"cancelled"}}))
                     } else {
-                        tx.execute("UPDATE runs SET state='queued' WHERE id=?", [&run])?;
+                        ant3_storage::repositories::runs::queue_run_tx(tx, &run)?;
                         event(tx, "run.recovered", &run, json!({"state":"queued"}))?;
                         continue;
                     }
@@ -133,8 +97,7 @@ impl Store {
                     )
                 };
                 finish_run(tx, &run, &agent, state, report)?;
-                let state: String =
-                    tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
+                let state = ant3_storage::repositories::runs::run_state_tx(tx, &run)?;
                 event(tx, "run.recovered", &run, json!({"state":state}))?;
             }
             Ok(())
@@ -231,11 +194,11 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
     let Some((run, agent, task_id, input, snapshot, mut resume_count, state, question, operator_resume)) = row else {
         return Ok(None);
     };
-    let answered = if let Some(id) = question.as_deref() {
-        tx.query_row("SELECT EXISTS(SELECT 1 FROM task_inputs WHERE question_id=?)", [id], |row| row.get::<_,bool>(0))?
-    } else {
-        false
-    };
+    let answered = question
+        .as_deref()
+        .map(|id| ant3_storage::repositories::runs::question_answered_tx(tx, id))
+        .transpose()?
+        .unwrap_or(false);
     let timed_out = question.is_some() && !answered;
     if state == "waiting" {
         if timed_out {
@@ -246,17 +209,13 @@ pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, repl
         tx.execute("DELETE FROM run_pauses WHERE run_id=?", [&run])?;
         event(tx,"run.resumed",&run,json!({"instance_id":agent,"resume_count":resume_count}))?;
     }
-    tx.execute("UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",params![at,run])?;
+    ant3_storage::repositories::runs::set_running_tx(tx, &run, at)?;
     event(tx,"run.started",&run,json!({"instance_id":agent}))?;
     let checkpoint = board_checkpoint(tx, &run)?;
     // A self-selected run stores only an internal board pointer. Restore
     // the same brief on local failover as on a replacement remote host.
     let input = if checkpoint.is_some() && !remote {
-        let task_id = tx.query_row(
-            "SELECT t.id FROM board_tasks t JOIN board_members m ON m.task_id=t.id
-             WHERE m.run_id=? AND t.run_id=m.run_id AND t.route_state='self-selected'",
-            [&run], |r| r.get::<_,String>(0),
-        ).optional()?;
+        let task_id = ant3_storage::repositories::runs::self_selected_task_tx(tx, &run)?;
         match task_id {
             Some(id) => crate::board::task_prompt(&crate::board::task(tx,&id)?),
             None => input,

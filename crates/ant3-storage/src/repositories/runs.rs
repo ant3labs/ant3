@@ -69,3 +69,144 @@ pub fn set_run_finished_tx(
     )?;
     Ok(())
 }
+
+pub fn expire_questions_tx(tx: &Transaction<'_>, expires_at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE runs SET report=json_set(report,'$.question.expires_at',?1)
+         WHERE state='waiting' AND json_extract(report,'$.question.id') IS NOT NULL
+           AND json_extract(report,'$.question.expires_at') IS NULL",
+        [expires_at],
+    )?;
+    Ok(())
+}
+
+pub fn running_runs_tx(tx: &Transaction<'_>) -> PResult<Vec<(String, String, u32)>> {
+    let mut statement = tx.prepare(
+        "SELECT r.id,r.instance_id,coalesce(w.resume_count,0)
+         FROM runs r LEFT JOIN run_waits w ON w.run_id=r.id WHERE r.state='running'",
+    )?;
+    Ok(statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn session_body_tx(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row("SELECT body FROM sessions WHERE id=?", [agent], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn cancel_allowed_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT cancel_requested=0 FROM runs WHERE id=?",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn bump_resume_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?", [run])?;
+    Ok(())
+}
+
+pub fn queue_run_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE runs SET state='queued' WHERE id=?", [run])?;
+    Ok(())
+}
+
+pub fn reopen_input_cursor_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [run])?;
+    Ok(())
+}
+
+pub fn run_state_tx(tx: &Transaction<'_>, run: &str) -> PResult<String> {
+    Ok(tx.query_row("SELECT state FROM runs WHERE id=?", [run], |row| row.get(0))?)
+}
+
+pub fn question_answered_tx(tx: &Transaction<'_>, id: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_inputs WHERE question_id=?)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_running_tx(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE runs SET state='running',started_at=coalesce(started_at,?) WHERE id=?",
+        params![at, run],
+    )?;
+    Ok(())
+}
+
+pub fn self_selected_task_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT t.id FROM board_tasks t JOIN board_members m ON m.task_id=t.id
+             WHERE m.run_id=? AND t.run_id=m.run_id AND t.route_state='self-selected'",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn run_finish_context_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+) -> PResult<Option<(bool, bool, Option<String>)>> {
+    Ok(tx
+        .query_row(
+            "SELECT r.cancel_requested,coalesce(w.resume_count,0)>0,r.report
+             FROM runs r LEFT JOIN run_waits w ON w.run_id=r.id
+             WHERE r.id=? AND r.instance_id=? AND r.state='running'",
+            params![run, agent],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+pub fn paused_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn resume_count_tx(tx: &Transaction<'_>, run: &str) -> PResult<u32> {
+    Ok(tx.query_row(
+        "SELECT coalesce((SELECT resume_count FROM run_waits WHERE run_id=?),0)",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn ensure_wait_tx(tx: &Transaction<'_>, run: &str, wake_at: Option<i64>) -> PResult<()> {
+    match wake_at {
+        Some(at) => tx.execute(
+            "INSERT INTO run_waits(run_id,wake_at) VALUES(?,?)
+             ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at",
+            params![run, at],
+        )?,
+        None => tx.execute(
+            "INSERT INTO run_waits(run_id,wake_at) VALUES(?,NULL)
+             ON CONFLICT(run_id) DO UPDATE SET wake_at=NULL",
+            [run],
+        )?,
+    };
+    Ok(())
+}
+
+pub fn close_cursor_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [run])?;
+    Ok(())
+}
+
+pub fn set_waiting_report_tx(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult<()> {
+    tx.execute(
+        "UPDATE runs SET state='waiting',report=? WHERE id=?",
+        params![report.to_string(), run],
+    )?;
+    Ok(())
+}
