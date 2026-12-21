@@ -15,6 +15,7 @@ members = [
     "crates/ant3-server",
     "crates/ant3-link",
     "crates/ant3-cli",
+    "plugins/harnesses/ant3-harness",
 ]
 default-members = ["crates/ant3-core"]
 resolver = "2"

@@ -1,3 +1,3 @@
 # harnesses 插件域
 
-该目录是 Ant³ 官方预制插件的目标归属。具体实现按串行迁移阶段进入，当前阶段只建立目录边界。
+该目录收纳 Ant³ 官方 Harness 实现和后端适配。`ant3-harness` 提供 HarnessBackend 契约与原生 Ant³ 执行后端，外部 ACP 适配在后续阶段接入。

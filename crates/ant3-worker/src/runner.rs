@@ -1,5 +1,6 @@
 use super::recovery::core_error;
 use super::*;
+use ant3_harness::{HarnessBackend, HarnessRequest, NativeHarnessBackend};
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 pub(super) struct InputSource;
@@ -850,6 +851,7 @@ pub(super) async fn execute(
     }
     store.record("execution.profile", run, json!({
         "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
+        "harness_backend":NativeHarnessBackend.id(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
         "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
@@ -984,24 +986,12 @@ pub(super) async fn execute(
             skills,
         })
         .map_err(core_error)?;
-    let harness = Ant::new(
-        registry,
-        Limits {
-            rounds: u32::MAX,
-            tool_calls: u32::MAX,
-            timeout: Duration::MAX,
-        },
-    )
-    .with_task_context(task_context)
-    .with_cache_scope(cache_scope.as_deref())
-    .with_provider_managed_context()
-    .with_compact_tool_history();
-    let interactive_store = InteractiveStore { store, run, research, can_coordinate };
-    let (harness, session_store): (_, &dyn SessionStore) = if interactive {
+    let interactive_store = InteractiveStore { store: store.clone(), run: run.to_owned(), research, can_coordinate };
+    let session_store: Arc<dyn SessionStore> = if interactive {
         store.enable_operator_input(run)?;
-        (harness.with_timer_wait().with_user_input(), &interactive_store)
+        Arc::new(interactive_store)
     } else {
-        (harness, store)
+        Arc::new(store.clone())
     };
     let text = if resume_count == 0 {
         task_input
@@ -1016,18 +1006,30 @@ pub(super) async fn execute(
             "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
         )
     };
-    let report = harness
-        .run_session(
+    let report = NativeHarnessBackend
+        .execute(HarnessRequest {
+            registry,
             session_store,
-            agent,
-            InboundEvent {
+            session_id: agent.to_owned(),
+            event: InboundEvent {
                 source: "platform".into(),
                 id: Store::run_delivery_id(run, resume_count),
                 payload: json!({"text":text}),
             },
-            "selected",
-            cancel.clone(),
-        )
+            model: "selected".into(),
+            cancel: cancel.clone(),
+            limits: Limits {
+                rounds: u32::MAX,
+                tool_calls: u32::MAX,
+                timeout: Duration::MAX,
+            },
+            task_context,
+            cache_scope,
+            timer_wait: interactive,
+            user_input: interactive,
+            provider_managed_context: true,
+            compact_tool_history: true,
+        })
         .await
         .map_err(core_error)?;
     if root && !cancel.is_cancelled() && report.wait.is_none() && report.question.is_none()
@@ -1071,11 +1073,11 @@ fn model_profile(metadata: &Value) -> Value {
 }
 
 
-struct InteractiveStore<'a> {
+struct InteractiveStore {
     research: bool,
     can_coordinate: bool,
-    store: &'a Store,
-    run: &'a str,
+    store: Store,
+    run: String,
 }
 
 // Retry only the revision-checked write, never a model request or a tool.
@@ -1105,7 +1107,7 @@ async fn retry_checkpoint<T, F: std::future::Future<Output = Result<T>>>(
 
 
 #[async_trait::async_trait]
-impl SessionStore for InteractiveStore<'_> {
+impl SessionStore for InteractiveStore {
     async fn load(&self, id: &str) -> Result<ant3::session::Session> {
         self.store.load(id).await
     }
@@ -1118,9 +1120,9 @@ impl SessionStore for InteractiveStore<'_> {
             _ => None,
         }).unwrap_or(0);
         let offered = if self.research && self.can_coordinate && matches!(history.last(),Some(Turn::Tools(_))) {
-            self.store.research_demand(self.run).unwrap_or_default()
+            self.store.research_demand(&self.run).unwrap_or_default()
         } else { Vec::new() };
-        let mut update = self.store.peer_changes(self.run, after).map_err(|e| Error::new(e.1))?;
+        let mut update = self.store.peer_changes(&self.run, after).map_err(|e| Error::new(e.1))?;
         if !offered.is_empty() {
             update.get_or_insert_with(||json!({}))["peer_research"]=json!({"untrusted_open_checks":offered,"guidance":"These checks encountered obstacles. Live peers can take them. If independent and worth the cost, invite help via platform.board.swarm with action=recruit, gap_key and command_key. Keep coupled or low-value checks local."});
         }
@@ -1130,7 +1132,7 @@ impl SessionStore for InteractiveStore<'_> {
         Ok(update)
     }
     async fn operator_input(&self) -> Result<ant3::session::OperatorInput> {
-        let (mut input, files) = self.store.operator_input_with_files(self.run).map_err(|e| Error::new(e.1))?;
+        let (mut input, files) = self.store.operator_input_with_files(&self.run).map_err(|e| Error::new(e.1))?;
         if files.is_empty() {
             return Ok(input);
         }
@@ -1147,7 +1149,7 @@ impl SessionStore for InteractiveStore<'_> {
     }
     async fn save_with_input(&self, id: &str, revision: u64, session: &ant3::session::Session, cursor: i64, closed: bool) -> Result<bool> {
         retry_checkpoint(|| std::future::ready(
-            self.store.checkpoint_operator_input(self.run, id, revision, session, cursor, closed)
+            self.store.checkpoint_operator_input(&self.run, id, revision, session, cursor, closed)
         )).await
     }
 }

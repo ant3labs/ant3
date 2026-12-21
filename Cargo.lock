@@ -266,6 +266,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-harness"
+version = "0.1.0"
+dependencies = [
+ "ant3",
+ "async-trait",
+ "serde_json",
+]
+
+[[package]]
 name = "ant3-link"
 version = "0.1.0"
 dependencies = [
@@ -419,6 +428,7 @@ version = "0.1.0"
 dependencies = [
  "ant3",
  "ant3-computer-use",
+ "ant3-harness",
  "ant3-mcp",
  "ant3-models",
  "ant3-platform",

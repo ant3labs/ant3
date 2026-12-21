@@ -1,0 +1,12 @@
+[package]
+name = "ant3-harness"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Pluggable HarnessBackend contract and native Ant³ Harness adapter"
+
+[dependencies]
+ant3 = { path = "../../../crates/ant3-core" }
+async-trait = "0.1"
+serde_json = "1"

@@ -448,6 +448,10 @@ crates/
     └── Cargo.toml
 plugins/
 ├── harnesses/
+│   ├── ant3-harness/
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── integrations/
 │   ├── ant3-mcp/
