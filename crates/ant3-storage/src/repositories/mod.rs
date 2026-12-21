@@ -9,6 +9,7 @@ use crate::{Database, PResult, fault};
 use rusqlite::{OptionalExtension as _, params};
 use serde_json::{Value, json};
 
+
 #[derive(Clone, Debug)]
 pub struct CliServerStatus {
     pub generation: String,
