@@ -495,6 +495,7 @@ async fn recover_interrupted_with(store: &dyn SessionStore, id: &str, run: &str,
                 usage: None,
                 generation_ms: 0,
                 execution_ms: None,
+                metadata: Value::Null,
             },
         );
     }

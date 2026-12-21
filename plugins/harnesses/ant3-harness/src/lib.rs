@@ -383,6 +383,10 @@ pub struct Report {
     /// Whole run, including tools, policies and context compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_ms: Option<u64>,
+    /// Backend-specific non-secret details retained by the host when a
+    /// backend exposes provider metadata such as an ACP stop reason.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub metadata: Value,
 }
 
 /// Stable execution boundary for native and external Harness implementations.
@@ -414,7 +418,7 @@ pub struct HarnessRequirements {
 }
 
 impl HarnessRequirements {
-    fn missing_from(self, capabilities: HarnessCapabilities) -> Vec<&'static str> {
+    pub fn missing_from(self, capabilities: HarnessCapabilities) -> Vec<&'static str> {
         [
             (self.session_resume && !capabilities.session_resume, "session_resume"),
             (self.cancellation && !capabilities.cancellation, "cancellation"),

@@ -429,6 +429,7 @@ impl Ant {
             usage: None,
             generation_ms: 0,
             execution_ms: None,
+            metadata: Value::Null,
         };
         let sequence = tokio::sync::Mutex::new(0);
         let start = Instant::now();

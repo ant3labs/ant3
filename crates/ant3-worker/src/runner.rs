@@ -1,6 +1,7 @@
 use super::recovery::core_error;
 use super::*;
 use ant3::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
+use ant3_acp::AcpHarnessBackend;
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 pub(super) struct InputSource;
@@ -589,7 +590,22 @@ pub(super) async fn execute(
         });
     }
     if use_external_agent {
-        store.record("execution.profile",run,json!({"phase":phase,"executor":"acp","interactive":false,"tools":[],"skills":[]}))?;
+        store.record("execution.profile",run,json!({
+            "phase":phase,
+            "executor":"acp",
+            "harness_backend":"ant3-acp",
+            "harness_capabilities": {
+                "session_resume": false,
+                "cancellation": true,
+                "timer_wait": false,
+                "user_input": false,
+                "model_selection": true,
+                "tool_execution": true
+            },
+            "interactive":false,
+            "tools":[],
+            "skills":[]
+        }))?;
         let choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
@@ -620,21 +636,56 @@ pub(super) async fn execute(
             );
             prompt
         };
-        let output = acp
-            .run_selected(
-                store.clone(),
-                workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?,
-                run,
-                ant3_acp::SelectedRequest {
-                    choice,
-                    mode: permissions.mode,
-                    prompt,
+        let executor = choice.executor.clone();
+        let backend = AcpHarnessBackend::new(
+            acp.clone(),
+            store.clone(),
+            workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?,
+            choice,
+            permissions.mode,
+        );
+        let report = backend
+            .execute(HarnessRequest {
+                registry: ant3::Registry::default(),
+                session_store: Arc::new(store.clone()),
+                session_id: agent.to_owned(),
+                event: InboundEvent {
+                    source: "platform".into(),
+                    id: run.to_owned(),
+                    payload: json!({"text":prompt}),
                 },
+                model: "external".into(),
                 cancel,
-            )
+                limits: Limits {
+                    rounds: u32::MAX,
+                    tool_calls: u32::MAX,
+                    timeout: Duration::MAX,
+                },
+                task_context: String::new(),
+                cache_scope: None,
+                timer_wait: false,
+                user_input: false,
+                provider_managed_context: false,
+                compact_tool_history: false,
+                requirements: HarnessRequirements {
+                    session_resume: false,
+                    cancellation: true,
+                    timer_wait: false,
+                    user_input: false,
+                    model_selection: true,
+                    tool_execution: true,
+                },
+            })
             .await
-            .map_err(core_error)?
-            .content;
+            .map_err(core_error)?;
+        let text = report.output.unwrap_or_default();
+        let mut output = report.metadata;
+        if !output.is_object() {
+            output = json!({});
+        }
+        output["executor"] = json!(executor);
+        output["output"] = json!(text);
+        output["harness_backend"] = json!(backend.id());
         if audit.is_some() {
             let verdict = serde_json::from_str(output["output"].as_str().unwrap_or_default())
                 .map_err(|_| fault(400, "invalid_acp_audit_verdict"))?;

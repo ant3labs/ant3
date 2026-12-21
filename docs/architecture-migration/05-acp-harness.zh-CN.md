@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**进行中**
+状态：**进行中，统一后端入口已完成**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -25,7 +25,7 @@ plugins/harnesses/
 | 工作区变更跟踪 | `plugins/harnesses/ant3-acp/src/workspace/changes.rs` | 记录 ACP 会话声明的文件变更和临时目录 |
 | 子进程组回收 | `plugins/harnesses/ant3-acp/src/process.rs` | Unix process group 与 Windows Job Object 的生命周期 |
 
-Worker 现在只通过 `ant3_acp::AcpExecutors`、`AcpSource`、`SelectedRequest` 和 `approve` 调用插件。原 `crates/ant3-worker/src/acp/` 已删除，ACP 专用常量也从 Worker limits 移除。
+Worker 现在通过 `ant3_acp::AcpHarnessBackend` 实现统一的 `HarnessBackend`。`AcpExecutors`、`AcpSource` 和 `approve` 仍由 Worker 用于注册、路由和授权。原 `crates/ant3-worker/src/acp/` 已删除，ACP 专用常量也从 Worker limits 移除。
 
 ## 统一执行路径
 
@@ -33,7 +33,7 @@ Worker 现在只通过 `ant3_acp::AcpExecutors`、`AcpSource`、`SelectedRequest
 flowchart LR
     W[ant3-worker\nRun 调度 / 授权 / Store] --> H{Harness 选择}
     H --> N[ant3-harness\nNativeHarnessBackend]
-    H --> A[ant3-acp\nACP Harness Backend]
+    H --> A[ant3-acp\nAcpHarnessBackend]
     A --> P[外部 ACP Agent\nCodex / Claude Code / Gemini CLI]
     A --> B[ant3-mcp\n只读 MCP Bridge]
     A --> T[ant3-platform Store\n审批 / 事件 / 工作区变更]
@@ -52,11 +52,10 @@ flowchart LR
 
 - ACP 插件不领取 Run Lease、不创建实例、不提交业务状态，也不直接访问 SQLite。
 - 外部进程使用当前 daemon 用户和显式继承的环境变量，工作区与临时目录由插件注入。
-- `ant3-worker` 继续负责把 `Store`、工作区路径、Preset 选择和审批模式传入插件。
+- `ant3-worker` 继续负责把 `Store`、工作区路径、Preset 选择和审批模式传入插件，并通过同一个 `HarnessRequest` 调用原生与 ACP 后端。
 - `ant3-acp` 复制了 ACP 所需的工作区跟踪和上下文 MCP 装配代码，后续阶段再把这些通用宿主能力归并到独立 Host API，避免插件内部保留重复实现。
 
 ## 下一步
 
-1. 将 Native Harness 和 ACP Harness 收敛为同一套 `HarnessBackend` 选择与能力协商入口。
-2. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
-3. 将 ACP 插件的工作区跟踪与 MCP 能力改为 Host 注入，完成阶段 5 后再进入工具插件化。
+1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
+2. 将 ACP 插件的工作区跟踪与 MCP 能力改为 Host 注入，完成阶段 5 后再进入工具插件化。

@@ -16,7 +16,10 @@ mod process;
 pub use transport::approve;
 
 use tokio::sync::Mutex;
-use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
+use ant3::{
+    CancellationToken, Context, Error, HarnessBackend, HarnessCapabilities, HarnessRequest,
+    Report, Result, Tool, ToolOutput, ToolSpec,
+};
 use ant3_platform::{domain::permissions::ApprovalMode, presets::AgentChoice, store::Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +42,89 @@ pub struct SelectedRequest {
     pub choice: AgentChoice,
     pub mode: Option<ApprovalMode>,
     pub prompt: String,
+}
+
+/// HarnessBackend adapter for a selected external ACP executor.
+///
+/// Worker still owns the Store and workspace binding. The adapter translates
+/// the common HarnessRequest into one ACP session and returns the common
+/// Harness Report shape.
+pub struct AcpHarnessBackend {
+    executors: AcpExecutors,
+    store: Store,
+    workspace: PathBuf,
+    choice: AgentChoice,
+    mode: Option<ApprovalMode>,
+}
+
+impl AcpHarnessBackend {
+    pub fn new(
+        executors: AcpExecutors,
+        store: Store,
+        workspace: PathBuf,
+        choice: AgentChoice,
+        mode: Option<ApprovalMode>,
+    ) -> Self {
+        Self { executors, store, workspace, choice, mode }
+    }
+}
+
+#[async_trait::async_trait]
+impl HarnessBackend for AcpHarnessBackend {
+    fn id(&self) -> &str {
+        "ant3-acp"
+    }
+
+    fn capabilities(&self) -> HarnessCapabilities {
+        HarnessCapabilities {
+            session_resume: false,
+            cancellation: true,
+            timer_wait: false,
+            user_input: false,
+            model_selection: true,
+            tool_execution: true,
+        }
+    }
+
+    async fn execute(&self, request: HarnessRequest) -> Result<Report> {
+        let missing = request.requirements.missing_from(self.capabilities());
+        if !missing.is_empty() {
+            return Err(Error::new("harness_capability_unavailable").explain(
+                "The selected ACP Harness cannot satisfy this run's requirements.",
+                json!({"backend": self.id(), "missing": missing}),
+            ));
+        }
+        let prompt = request.event.payload["text"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| Error::new("invalid_input"))?;
+        let output = self
+            .executors
+            .run_selected(
+                self.store.clone(),
+                self.workspace.clone(),
+                &request.event.id,
+                SelectedRequest {
+                    choice: self.choice.clone(),
+                    mode: self.mode,
+                    prompt: prompt.to_owned(),
+                },
+                request.cancel,
+            )
+            .await?;
+        Ok(Report {
+            wait: None,
+            question: None,
+            run_id: request.event.id,
+            output: output.content["output"].as_str().map(str::to_owned),
+            error: None,
+            observations: Vec::new(),
+            usage: None,
+            generation_ms: 0,
+            execution_ms: None,
+            metadata: output.content,
+        })
+    }
 }
 
 #[derive(Clone)]
