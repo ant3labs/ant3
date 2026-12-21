@@ -7,6 +7,7 @@ pub mod models;
 pub mod sources;
 pub mod traces;
 pub mod commands;
+pub mod energy;
 mod board;
 mod cli;
 mod collections;

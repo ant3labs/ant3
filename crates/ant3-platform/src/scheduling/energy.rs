@@ -9,27 +9,17 @@ use crate::{
     settings::Settings,
     store::{Store, ledger_event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_domain::energy::*;
 
 pub(crate) fn init(tx: &Transaction<'_>, root: &str, budget: i64) -> PResult<()> {
-    tx.execute(
-        "UPDATE board_tasks SET energy_budget=? WHERE id=? AND energy_budget IS NULL",
-        params![budget, root],
-    )?;
-    Ok(())
+    ant3_storage::repositories::energy::init(tx, root, budget)
 }
 
 fn balance(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, i64, i64)> {
-    tx.query_row(
-        "SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",
-        [root],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )
-    .optional()?
-    .ok_or_else(|| fault(404, "energy_pool_not_found"))
+    ant3_storage::repositories::energy::balance(tx, root)
 }
 
 pub(crate) fn available(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
@@ -69,36 +59,16 @@ pub(crate) fn reserve(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<()
 /// Settle a finished Run: release the reservation and bill actual usage.
 /// Unknown usage bills conservatively. Idempotent per Run.
 pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult<()> {
-    let root: Option<String> = tx
-        .query_row(
-            "SELECT root_id FROM board_members WHERE run_id=?",
-            [run],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let root: Option<String> = match root {
-        Some(root) => Some(root),
-        None => tx
-            .query_row(
-                "SELECT t.root_id FROM board_verifications v JOIN board_tasks t ON t.id=v.task_id WHERE v.run_id=?",
-                [run],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?,
-    };
+    let root = ant3_storage::repositories::energy::root_for_run(tx, run)?;
     let Some(root) = root else { return Ok(()) };
-    let already: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown'))",
-        [run],
-        |r| r.get(0),
-    )?;
+    let already = ant3_storage::repositories::energy::settled(tx, run)?;
     if already {
         return Ok(());
     }
-    let reserved: i64 = tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_entries WHERE run_id=? AND kind='reserve'",[run],|r|r.get(0))?;
-    tx.execute("UPDATE board_tasks SET energy_reserved=max(0,energy_reserved-?) WHERE id=?",params![reserved,root])?;
+    let reserved = ant3_storage::repositories::energy::reserve_sum(tx, run)?;
+    ant3_storage::repositories::energy::update_reserved(tx, &root, reserved)?;
     let settings = Settings::load(tx)?.energy;
-    let billed:i64=tx.query_row("SELECT coalesce(sum(amount),0) FROM energy_entries WHERE run_id=? AND kind='model_usage'",[run],|r|r.get(0))?;
+    let billed = ant3_storage::repositories::energy::usage_sum(tx, run)?;
     let usage = &report["usage"];
     let (cost, kind) = if usage.is_object() {
         let input = usage["input"].as_u64().unwrap_or(0);
@@ -108,20 +78,14 @@ pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult
     } else {
         (settings.unknown_cost, "settle_unknown")
     };
-    tx.execute(
-        "UPDATE board_tasks SET energy_spent=energy_spent+? WHERE id=?",
-        params![cost.saturating_sub(billed).max(0), root],
-    )?;
+    ant3_storage::repositories::energy::add_spent(tx, &root, cost.saturating_sub(billed).max(0))?;
     ledger(tx, &root, Some(run), kind, cost)?;
     Ok(())
 }
 
 /// Verified success earns energy back.
 pub(crate) fn refund(tx: &Transaction<'_>, root: &str, run: Option<&str>, kind: &str, amount: i64) -> PResult<()> {
-    tx.execute(
-        "UPDATE board_tasks SET energy_refunded=energy_refunded+? WHERE id=?",
-        params![amount, root],
-    )?;
+    ant3_storage::repositories::energy::add_refunded(tx, root, amount)?;
     ledger(tx, root, run, kind, amount)
 }
 
@@ -135,12 +99,12 @@ pub(crate) fn cull_if_starved(tx: &Transaction<'_>, root: &str) -> PResult<()> {
 impl Store {
     pub fn run_energy_root(&self,run:&str)->PResult<Option<String>> {
         if let Some(scope)=self.board_run(run)? {return Ok(scope["root_id"].as_str().map(str::to_owned));}
-        self.transaction(|tx|Ok(tx.query_row("SELECT t.root_id FROM board_verifications v JOIN board_tasks t ON t.id=v.task_id WHERE v.run_id=?",[run],|r|r.get(0)).optional()?))
+        self.transaction(|tx| ant3_storage::repositories::energy::root_for_run(tx, run))
     }
     pub fn energy_available(&self,root:&str)->PResult<i64>{self.transaction(|tx|available(tx,root))}
     pub fn charge_turn(&self,root:&str,run:&str,cost:i64)->PResult<()> {
         self.transaction(|tx| {
-            tx.execute("UPDATE board_tasks SET energy_spent=energy_spent+? WHERE id=?",params![cost,root])?;
+            ant3_storage::repositories::energy::add_spent(tx, root, cost)?;
             ledger(tx,root,Some(run),"model_usage",cost)
         })
     }
@@ -148,15 +112,15 @@ impl Store {
         if amount<=0 || key.is_empty() || key.len()>160{return Err(fault(400,"invalid_top_up"));}
         self.transaction(|tx|{
             let command=format!("energy:{root}:{key}");
-            if let Some((fingerprint,response))=tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",[&command],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            if let Some((fingerprint,response))=ant3_storage::repositories::energy::command(tx, &command)? {
                 if fingerprint!=amount.to_string(){return Err(fault(409,"idempotency_conflict"));}
                 return Ok(serde_json::from_str(&response)?);
             }
             let budget=balance(tx,root)?.0.checked_add(amount).filter(|v|*v<=ENERGY_MAX).ok_or_else(||fault(400,"invalid_energy_budget"))?;
-            tx.execute("UPDATE board_tasks SET energy_budget=? WHERE id=?",params![budget,root])?;
+            ant3_storage::repositories::energy::update_budget(tx, root, budget)?;
             ledger(tx,root,None,"top_up",amount)?;
             let response=json!({"budget":budget,"available":available(tx,root)?});
-            tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",params![command,amount.to_string(),response.to_string()])?;
+            ant3_storage::repositories::energy::save_command(tx, &command, &amount.to_string(), &response)?;
             Ok(response)
         })
     }
@@ -169,13 +133,10 @@ impl Store {
     pub fn board_energy(&self, root: &str) -> PResult<Value> {
         self.transaction(|tx| {
             let (budget, reserved, spent, refunded) = balance(tx, root)?;
-            let mut stmt = tx.prepare(
-                "SELECT json_object('run_id',run_id,'kind',kind,'amount',amount,'balance',balance,'created_at',created_at) FROM energy_entries WHERE root_id=? ORDER BY (ledger_order IS NULL) DESC,coalesce(ledger_order,seq) DESC LIMIT 100",
-            )?;
-            let entries = stmt
-                .query_map([root], |r| r.get::<_, String>(0))?
-                .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
-                .collect::<PResult<Vec<_>>>()?;
+            let entries = ant3_storage::repositories::energy::ledger_entries(tx, root)?
+                .into_iter()
+                .map(|body| serde_json::from_str::<Value>(&body))
+                .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({
                 "root_id": root,
                 "budget": budget,
