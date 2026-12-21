@@ -14,6 +14,7 @@ pub mod notes;
 pub mod routing;
 pub mod runs;
 pub mod lifecycle;
+pub mod leases;
 mod board;
 mod cli;
 mod collections;

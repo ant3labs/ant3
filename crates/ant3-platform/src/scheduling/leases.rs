@@ -259,20 +259,11 @@ fn dispatch(tx: &Transaction<'_>, lease: &RunLease) -> PResult<()> {
     if dispatch_stopping(tx, &lease.run_id)? {
         return Err(fault(409, "run_dispatch_cancelled"));
     }
-    tx.execute(
-        "UPDATE run_leases SET dispatched=1 WHERE run_id=?",
-        [&lease.run_id],
-    )?;
-    Ok(())
+    ant3_storage::repositories::leases::mark_dispatched_tx(tx, &lease.run_id)
 }
 
 fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
-    Ok(tx.query_row(
-        "SELECT cancel_requested OR EXISTS(SELECT 1 FROM run_pauses WHERE run_id=runs.id)
-         FROM runs WHERE id=?",
-        [run],
-        |row| row.get(0),
-    )?)
+    ant3_storage::repositories::leases::dispatch_stopping_tx(tx, run)
 }
 
 // Never replay a command whose side effects may have escaped the scratch directory.
@@ -285,8 +276,7 @@ fn recover_remote(tx:&Transaction<'_>,run:&str,agent:&str)->PResult<()> {
 }
 
 fn requeue(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE runs SET state='queued' WHERE id=?", [run])?;
-    Ok(())
+    ant3_storage::repositories::leases::requeue_tx(tx, run)
 }
 
 fn deadline(at: i64, duration: Duration) -> PResult<i64> {
@@ -298,20 +288,9 @@ fn deadline(at: i64, duration: Duration) -> PResult<i64> {
 }
 
 fn lease_owner(tx: &Transaction<'_>, lease: &RunLease, at: i64) -> PResult<(String, bool)> {
-    tx.query_row(
-        "SELECT r.instance_id,l.dispatched FROM run_leases l JOIN runs r ON r.id=l.run_id
-         WHERE r.id=? AND r.state='running' AND l.worker_id=? AND l.generation=? AND l.token=?
-           AND l.expires_at>?",
-        params![
-            lease.run_id,
-            lease.worker_id,
-            lease.generation,
-            lease.token,
-            at
-        ],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()?
+    ant3_storage::repositories::leases::lease_owner_tx(
+        tx, &lease.run_id, &lease.worker_id, lease.generation, &lease.token, at,
+    )?
     .ok_or_else(|| fault(409, "run_lease_lost"))
 }
 
@@ -324,11 +303,7 @@ pub(crate) fn require_dispatched_lease(tx: &Transaction<'_>, lease: &RunLease) -
 }
 
 fn release(tx: &Transaction<'_>, run_id: &str) -> PResult<()> {
-    tx.execute(
-        "UPDATE run_leases SET expires_at=NULL WHERE run_id=?",
-        [run_id],
-    )?;
-    Ok(())
+    ant3_storage::repositories::leases::release_tx(tx, run_id)
 }
 
 /// On coordinator restart, release claims with no dispatch and recover
