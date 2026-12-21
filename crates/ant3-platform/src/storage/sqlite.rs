@@ -158,16 +158,9 @@ impl Store {
     }
     pub fn insert_workshop_checkpoint(
         &self,
-        workshop: &str,
-        key: &str,
-        run: &str,
-        fingerprint: &str,
-        target: &str,
-        expires: i64,
-        body: &str,
+        checkpoint: &ant3_storage::repositories::workshop::WorkshopCheckpointInsert<'_>,
     ) -> PResult<()> {
-        self.database
-            .insert_workshop_checkpoint(workshop, key, run, fingerprint, target, expires, body)
+        self.database.insert_workshop_checkpoint(checkpoint)
     }
     pub fn pending_workshop_checkpoints(
         &self,

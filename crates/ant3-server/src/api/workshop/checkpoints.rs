@@ -64,13 +64,15 @@ pub(in crate::api) async fn publish(
             return Err(ant3_platform::domain::fault(413, "checkpoint_too_large").into());
         }
         app.store.insert_workshop_checkpoint(
-            &g.workshop,
-            key,
-            &cp.run_id,
-            &fingerprint,
-            &cp.target,
-            cp.expires,
-            &body,
+            &ant3_storage::repositories::workshop::WorkshopCheckpointInsert {
+                workshop: &g.workshop,
+                key,
+                run: &cp.run_id,
+                fingerprint: &fingerprint,
+                target: &cp.target,
+                expires: cp.expires,
+                body: &body,
+            },
         )?;
         cp
     };

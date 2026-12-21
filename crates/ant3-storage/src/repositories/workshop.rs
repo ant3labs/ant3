@@ -20,6 +20,16 @@ pub struct WorkshopCheckpointRecord {
     pub body: String,
 }
 
+pub struct WorkshopCheckpointInsert<'a> {
+    pub workshop: &'a str,
+    pub key: &'a str,
+    pub run: &'a str,
+    pub fingerprint: &'a str,
+    pub target: &'a str,
+    pub expires: i64,
+    pub body: &'a str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkshopTerminalRun {
     pub agent: String,
@@ -165,21 +175,20 @@ impl Database {
             .optional()?)
     }
 
-    pub fn insert_workshop_checkpoint(
-        &self,
-        workshop: &str,
-        key: &str,
-        run: &str,
-        fingerprint: &str,
-        target: &str,
-        expires: i64,
-        body: &str,
-    ) -> PResult<()> {
+    pub fn insert_workshop_checkpoint(&self, checkpoint: &WorkshopCheckpointInsert<'_>) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(
                 "INSERT INTO workshop_successors(workshop,key,run,fingerprint,target,expires,body)
                  VALUES(?,?,?,?,?,?,?)",
-                params![workshop, key, run, fingerprint, target, expires, body],
+                params![
+                    checkpoint.workshop,
+                    checkpoint.key,
+                    checkpoint.run,
+                    checkpoint.fingerprint,
+                    checkpoint.target,
+                    checkpoint.expires,
+                    checkpoint.body
+                ],
             )?;
             Ok(())
         })
