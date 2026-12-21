@@ -11,7 +11,6 @@ anyhow = "1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-client", "trace"] }
-rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde_json = "1"
 sha2 = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
