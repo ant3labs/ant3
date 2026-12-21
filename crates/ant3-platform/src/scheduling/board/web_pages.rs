@@ -28,10 +28,8 @@ impl Store {
     fn page_scope(&self, run: &str) -> PResult<(String, i64)> {
         self.board_transaction(|tx| {
             let scope = active_scope(tx, run)?;
-            Ok(tx.query_row(
-                "SELECT id, created_at FROM board_tasks WHERE id=?",
-                [scope["root_id"].as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+            Ok(ant3_storage::repositories::web_pages::task_scope_tx(
+                tx, scope["root_id"].as_str().unwrap_or_default(),
             )?)
         })
     }
@@ -94,69 +92,5 @@ impl Store {
 // Recover evidence, never commands, local paths, secrets or arbitrary shell output.
 // The requeue is a trusted link to a previous attempt of this exact task.
 pub(super) fn recovery(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
-    let run: Option<String> = tx
-        .query_row(
-            "SELECT json_extract(body,'$.previous_run_id') FROM events
-         WHERE subject=? AND kind='board.task_requeued' AND seq>?
-         ORDER BY seq DESC LIMIT 1",
-            params![id, workshop::cycle(tx, id)?],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    // A user continuation after a lost lease can reuse public receipts. Do
-    // not replay tools, or carry sources across ordinary completed turns.
-    let run = match run {
-        Some(run) => run,
-        None => {
-            let previous:Option<String> = tx.query_row(
-                "SELECT json_extract(body,'$.previous_run_id') FROM events
-                 WHERE subject=? AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation'
-                 ORDER BY seq DESC LIMIT 1", [id], |r|r.get(0)).optional()?.flatten();
-            let Some(previous) = previous else {return Ok(None)};
-            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND state='interrupted')",
-                [&previous],|r|r.get::<_,bool>(0))? { return Ok(None); }
-            previous
-        }
-    };
-    let progress:Option<String>=tx.query_row("SELECT substr(json_extract(body,'$.message'),1,500) FROM events
-        WHERE subject=? AND kind='board.progress_updated' AND json_extract(body,'$.run_id')=?
-        AND json_extract(body,'$.generation_seconds') IS NULL AND json_extract(body,'$.tool_calls') IS NULL
-        ORDER BY seq DESC LIMIT 1",params![id,run],|r|r.get(0)).optional()?;
-    let mut stmt=tx.prepare("SELECT json_extract(body,'$.data.output.content.source'),
-        json_extract(body,'$.data.output.content.digest'),json_extract(body,'$.data.output.content.start_byte'),
-        substr(json_extract(body,'$.data.output.content.text'),1,220)
-        FROM events WHERE subject=? AND kind='execution.tool_completed'
-        AND json_extract(body,'$.data.call.name')='web_fetch'
-        AND json_extract(body,'$.data.output.content.source') LIKE 'https://%'
-        AND json_extract(body,'$.data.output.content.text')!=''
-        AND coalesce(json_extract(body,'$.data.output.content.needs_render'),0)=0
-        AND json_type(body,'$.data.output.content.digest')='text'
-        ORDER BY seq DESC LIMIT 48")?;
-    let mut seen = std::collections::HashSet::new();
-    let mut sources = vec![];
-    let mut room = 6144;
-    for row in stmt.query_map([&run], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<u64>>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    })? {
-        let (url, digest, offset, excerpt) = row?;
-        if !seen.insert(digest.clone()) {
-            continue;
-        }
-        let item = json!({"url":url,"digest":digest,"byte_offset":offset,"excerpt":excerpt});
-        let size = item.to_string().len();
-        if size > room {
-            continue;
-        }
-        room -= size;
-        sources.push(item);
-    }
-    Ok(Some(
-        json!({"last_milestone":progress,"public_sources":sources}),
-    ))
+    ant3_storage::repositories::web_pages::recovery_tx(tx, id, workshop::cycle(tx, id)?)
 }

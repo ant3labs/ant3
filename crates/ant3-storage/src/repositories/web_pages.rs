@@ -1,0 +1,95 @@
+//! SQL projections used to recover public web evidence.
+
+use crate::PResult;
+use rusqlite::{OptionalExtension as _, Transaction, params};
+use serde_json::{Value, json};
+
+pub fn task_scope_tx(tx: &Transaction<'_>, task: &str) -> PResult<(String, i64)> {
+    Ok(tx.query_row(
+        "SELECT id,created_at FROM board_tasks WHERE id=?",
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+
+pub fn recovery_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    cycle: i64,
+) -> PResult<Option<Value>> {
+    let run = tx
+        .query_row(
+            "SELECT json_extract(body,'$.previous_run_id') FROM events
+             WHERE subject=? AND kind='board.task_requeued' AND seq>?
+             ORDER BY seq DESC LIMIT 1",
+            params![id, cycle],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .or_else(|| {
+            tx.query_row(
+                "SELECT json_extract(body,'$.previous_run_id') FROM events
+                 WHERE subject=? AND kind='task.input_received'
+                   AND json_extract(body,'$.mode')='continuation'
+                 ORDER BY seq DESC LIMIT 1",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+        });
+    let Some(run) = run else { return Ok(None) };
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND state='interrupted')",
+        [&run],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(None);
+    }
+    let progress: Option<String> = tx
+        .query_row(
+            "SELECT substr(json_extract(body,'$.message'),1,500) FROM events
+             WHERE subject=? AND kind='board.progress_updated'
+               AND json_extract(body,'$.run_id')=?
+               AND json_extract(body,'$.generation_seconds') IS NULL
+               AND json_extract(body,'$.tool_calls') IS NULL
+             ORDER BY seq DESC LIMIT 1",
+            params![id, run],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut statement = tx.prepare(
+        "SELECT json_extract(body,'$.data.output.content.source'),
+            json_extract(body,'$.data.output.content.digest'),
+            json_extract(body,'$.data.output.content.start_byte'),
+            substr(json_extract(body,'$.data.output.content.text'),1,220)
+         FROM events WHERE subject=? AND kind='execution.tool_completed'
+           AND json_extract(body,'$.data.call.name')='web_fetch'
+           AND json_extract(body,'$.data.output.content.source') LIKE 'https://%'
+           AND json_extract(body,'$.data.output.content.text')!=''
+           AND coalesce(json_extract(body,'$.data.output.content.needs_render'),0)=0
+           AND json_type(body,'$.data.output.content.digest')='text'
+         ORDER BY seq DESC LIMIT 48",
+    )?;
+    let mut seen = std::collections::HashSet::new();
+    let mut sources = Vec::new();
+    let mut room = 6144;
+    for row in statement.query_map([&run], |row| {
+        Ok((
+            row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+            row.get::<_, Option<u64>>(2)?, row.get::<_, String>(3)?,
+        ))
+    })? {
+        let (url, digest, offset, excerpt) = row?;
+        if !seen.insert(digest.clone()) { continue; }
+        let item = json!({"url":url,"digest":digest,"byte_offset":offset,"excerpt":excerpt});
+        let size = item.to_string().len();
+        if size > room { continue; }
+        room -= size;
+        sources.push(item);
+    }
+    Ok(Some(json!({"last_milestone":progress,"public_sources":sources})))
+}
