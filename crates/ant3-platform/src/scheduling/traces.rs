@@ -10,7 +10,7 @@ use crate::{
     settings::Settings,
     store::{Store, ledger_event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 use ant3_domain::traces::*;
@@ -40,13 +40,7 @@ fn apply(
     source_run: Option<&str>,
 ) -> PResult<bool> {
     let at = now();
-    let existing: Option<(f64, i64)> = tx
-        .query_row(
-            "SELECT strength,updated_at FROM board_traces WHERE root_id=? AND key=?",
-            params![root, key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let existing = ant3_storage::repositories::traces::state(tx, root, key)?;
     let cfg = Settings::load(tx)?.traces;
     let base = existing
         .map(|(strength, updated_at)| effective_strength_with(strength, updated_at, at, cfg.half_life_ms()))
@@ -64,11 +58,7 @@ fn apply(
     if !inserted {
         return Ok(false);
     }
-    tx.execute(
-        "INSERT INTO board_traces(root_id,key,kind,strength,deposits,created_at,updated_at) VALUES(?,?,?,?,1,?,?)
-         ON CONFLICT(root_id,key) DO UPDATE SET strength=excluded.strength,deposits=deposits+1,updated_at=excluded.updated_at",
-        params![root, key, kind, strength, at, at],
-    )?;
+    ant3_storage::repositories::traces::upsert(tx, root, key, kind, strength, at)?;
     Ok(true)
 }
 
@@ -84,11 +74,7 @@ fn deposit_once(
 ) -> PResult<bool> {
     let kind = match kind {
         Some(kind) => kind.to_owned(),
-        None => tx.query_row(
-            "SELECT kind FROM board_traces WHERE root_id=? AND key=?",
-            params![root, key],
-            |r| r.get(0),
-        )?,
+        None => ant3_storage::repositories::traces::kind(tx, root, key)?,
     };
     apply(tx, root, key, &kind, amount, reason, Some(run))
 }
@@ -136,13 +122,7 @@ pub(crate) fn penalize_failure(
 }
 
 pub(crate) fn trace_view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
-    let row: Option<(String, f64, i64, i64, i64)> = tx
-        .query_row(
-            "SELECT kind,strength,deposits,created_at,updated_at FROM board_traces WHERE root_id=? AND key=?",
-            params![root, key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()?;
+    let row = ant3_storage::repositories::traces::view(tx, root, key)?;
     let half_life = Settings::load(tx)?.traces.half_life_ms();
     Ok(row.map(|(kind, strength, deposits, created_at, updated_at)| {
         json!({
@@ -158,43 +138,14 @@ pub(crate) fn trace_view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult
 }
 
 pub(crate) fn traces_in(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?)",
-        [root],
-        |r| r.get(0),
-    )?;
-    if !exists {
-        return Err(fault(404, "board_task_not_found"));
-    }
-    let mut stmt = tx.prepare(
-        "SELECT key,kind,strength,deposits,created_at,updated_at FROM board_traces WHERE root_id=?",
-    )?;
+    let mut entries = ant3_storage::repositories::traces::list(tx, root)?;
     let at = now();
     let cfg = Settings::load(tx)?.traces;
-    let mut entries = stmt
-        .query_map([root], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
-            ))
-        })?
-        .map(|row| {
-            let (key, kind, strength, deposits, created_at, updated_at) = row?;
-            Ok(json!({
-                "key": key,
-                "kind": kind,
-                "strength": effective_strength_with(strength, updated_at, at, cfg.half_life_ms()),
-                "raw_strength": strength,
-                "deposits": deposits,
-                "created_at": created_at,
-                "updated_at": updated_at,
-            }))
-        })
-        .collect::<PResult<Vec<_>>>()?;
+    for entry in &mut entries {
+        let strength = entry["strength"].as_f64().unwrap_or_default();
+        let updated = entry["updated_at"].as_i64().unwrap_or_default();
+        entry["strength"] = json!(effective_strength_with(strength, updated, at, cfg.half_life_ms()));
+    }
     entries.sort_by(|a, b| {
         b["strength"]
             .as_f64()
@@ -267,17 +218,9 @@ impl Store {
             if used >= TRACE_DEPOSITS_PER_RUN {
                 return Err(fault(409, "board_trace_quota"));
             }
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM board_traces WHERE root_id=? AND key=?)",
-                params![root, input.key],
-                |r| r.get(0),
-            )?;
+            let exists = ant3_storage::repositories::traces::exists(tx, root, &input.key)?;
             if !exists {
-                let count: usize = tx.query_row(
-                    "SELECT count(*) FROM board_traces WHERE root_id=?",
-                    [root],
-                    |r| r.get(0),
-                )?;
+                let count = ant3_storage::repositories::traces::count(tx, root)?;
                 if count >= TRACES_PER_ROOT {
                     return Err(fault(409, "board_trace_capacity"));
                 }

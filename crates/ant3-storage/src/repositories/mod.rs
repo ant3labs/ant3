@@ -5,6 +5,7 @@ pub mod workshop;
 pub mod telemetry_export;
 pub mod models;
 pub mod sources;
+pub mod traces;
 mod board;
 mod cli;
 mod collections;
