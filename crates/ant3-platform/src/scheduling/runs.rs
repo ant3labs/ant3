@@ -4,7 +4,7 @@ use crate::{
     store::{Store, event},
 };
 use ant3::session::Session;
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 impl Store {
