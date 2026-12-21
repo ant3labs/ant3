@@ -83,22 +83,22 @@ WHERE id IN (SELECT old FROM id_upgrade);
 
 UPDATE instances SET fleet_id=(SELECT new FROM id_upgrade WHERE old=instances.fleet_id)
 WHERE fleet_id IN (SELECT old FROM id_upgrade);
-UPDATE runs SET instance_id=(SELECT new FROM id_upgrade WHERE old=runs.instance_id),
-               review_task_id=(SELECT new FROM id_upgrade WHERE old=runs.review_task_id)
+UPDATE runs SET instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=runs.instance_id),instance_id),
+               review_task_id=coalesce((SELECT new FROM id_upgrade WHERE old=runs.review_task_id),review_task_id)
 WHERE instance_id IN (SELECT old FROM id_upgrade)
    OR review_task_id IN (SELECT old FROM id_upgrade);
 UPDATE run_waits SET run_id=(SELECT new FROM id_upgrade WHERE old=run_waits.run_id)
 WHERE run_id IN (SELECT old FROM id_upgrade);
 UPDATE run_pauses SET run_id=(SELECT new FROM id_upgrade WHERE old=run_pauses.run_id)
 WHERE run_id IN (SELECT old FROM id_upgrade);
-UPDATE task_inputs SET root_id=(SELECT new FROM id_upgrade WHERE old=task_inputs.root_id),
-                       run_id=(SELECT new FROM id_upgrade WHERE old=task_inputs.run_id)
+UPDATE task_inputs SET root_id=coalesce((SELECT new FROM id_upgrade WHERE old=task_inputs.root_id),root_id),
+                       run_id=coalesce((SELECT new FROM id_upgrade WHERE old=task_inputs.run_id),run_id)
 WHERE root_id IN (SELECT old FROM id_upgrade)
    OR run_id IN (SELECT old FROM id_upgrade);
 UPDATE run_input_cursors SET run_id=(SELECT new FROM id_upgrade WHERE old=run_input_cursors.run_id)
 WHERE run_id IN (SELECT old FROM id_upgrade);
-UPDATE run_leases SET run_id=(SELECT new FROM id_upgrade WHERE old=run_leases.run_id),
-                      worker_id=(SELECT new FROM id_upgrade WHERE old=run_leases.worker_id)
+UPDATE run_leases SET run_id=coalesce((SELECT new FROM id_upgrade WHERE old=run_leases.run_id),run_id),
+                      worker_id=coalesce((SELECT new FROM id_upgrade WHERE old=run_leases.worker_id),worker_id)
 WHERE run_id IN (SELECT old FROM id_upgrade)
    OR worker_id IN (SELECT old FROM id_upgrade);
 UPDATE remote_worker_polls SET worker_id=(SELECT new FROM id_upgrade WHERE old=remote_worker_polls.worker_id)
@@ -107,62 +107,62 @@ UPDATE remote_run_dispatches SET run_id=(SELECT new FROM id_upgrade WHERE old=re
 WHERE run_id IN (SELECT old FROM id_upgrade);
 UPDATE sessions SET id=(SELECT new FROM id_upgrade WHERE old=sessions.id)
 WHERE id IN (SELECT old FROM id_upgrade);
-UPDATE commands SET run_id=(SELECT new FROM id_upgrade WHERE old=commands.run_id),
-                    operation_fleet_id=(SELECT new FROM id_upgrade WHERE old=commands.operation_fleet_id)
+UPDATE commands SET run_id=coalesce((SELECT new FROM id_upgrade WHERE old=commands.run_id),run_id),
+                    operation_fleet_id=coalesce((SELECT new FROM id_upgrade WHERE old=commands.operation_fleet_id),operation_fleet_id)
 WHERE run_id IN (SELECT old FROM id_upgrade)
    OR operation_fleet_id IN (SELECT old FROM id_upgrade);
-UPDATE events SET subject=(SELECT new FROM id_upgrade WHERE old=events.subject),
-                  ledger_root_id=(SELECT new FROM id_upgrade WHERE old=events.ledger_root_id),
-                  ledger_run_id=(SELECT new FROM id_upgrade WHERE old=events.ledger_run_id)
+UPDATE events SET subject=coalesce((SELECT new FROM id_upgrade WHERE old=events.subject),subject),
+                  ledger_root_id=coalesce((SELECT new FROM id_upgrade WHERE old=events.ledger_root_id),ledger_root_id),
+                  ledger_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=events.ledger_run_id),ledger_run_id)
 WHERE subject IN (SELECT old FROM id_upgrade)
    OR ledger_root_id IN (SELECT old FROM id_upgrade)
    OR ledger_run_id IN (SELECT old FROM id_upgrade);
-UPDATE fleet_slots SET fleet_id=(SELECT new FROM id_upgrade WHERE old=fleet_slots.fleet_id),
-                       instance_id=(SELECT new FROM id_upgrade WHERE old=fleet_slots.instance_id)
+UPDATE fleet_slots SET fleet_id=coalesce((SELECT new FROM id_upgrade WHERE old=fleet_slots.fleet_id),fleet_id),
+                       instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=fleet_slots.instance_id),instance_id)
 WHERE fleet_id IN (SELECT old FROM id_upgrade)
    OR instance_id IN (SELECT old FROM id_upgrade);
-UPDATE messages SET sender_instance_id=(SELECT new FROM id_upgrade WHERE old=messages.sender_instance_id),
-                    source_run_id=(SELECT new FROM id_upgrade WHERE old=messages.source_run_id),
-                    recipient_id=(SELECT new FROM id_upgrade WHERE old=messages.recipient_id),
-                    correlation_id=(SELECT new FROM id_upgrade WHERE old=messages.correlation_id),
-                    causation_id=(SELECT new FROM id_upgrade WHERE old=messages.causation_id),
-                    inbox_run_id=(SELECT new FROM id_upgrade WHERE old=messages.inbox_run_id)
+UPDATE messages SET sender_instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.sender_instance_id),sender_instance_id),
+                    source_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.source_run_id),source_run_id),
+                    recipient_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.recipient_id),recipient_id),
+                    correlation_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.correlation_id),correlation_id),
+                    causation_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.causation_id),causation_id),
+                    inbox_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=messages.inbox_run_id),inbox_run_id)
 WHERE sender_instance_id IN (SELECT old FROM id_upgrade)
    OR source_run_id IN (SELECT old FROM id_upgrade)
    OR recipient_id IN (SELECT old FROM id_upgrade)
    OR correlation_id IN (SELECT old FROM id_upgrade)
    OR causation_id IN (SELECT old FROM id_upgrade)
    OR inbox_run_id IN (SELECT old FROM id_upgrade);
-UPDATE workspace_artifacts SET instance_id=(SELECT new FROM id_upgrade WHERE old=workspace_artifacts.instance_id),
-                               run_id=(SELECT new FROM id_upgrade WHERE old=workspace_artifacts.run_id)
+UPDATE workspace_artifacts SET instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=workspace_artifacts.instance_id),instance_id),
+                               run_id=coalesce((SELECT new FROM id_upgrade WHERE old=workspace_artifacts.run_id),run_id)
 WHERE instance_id IN (SELECT old FROM id_upgrade)
    OR run_id IN (SELECT old FROM id_upgrade);
-UPDATE board_tasks SET root_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.root_id),
-                       parent_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.parent_id),
-                       instance_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.instance_id),
-                       run_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.run_id),
-                       source_run_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.source_run_id),
-                       progress_run_id=(SELECT new FROM id_upgrade WHERE old=board_tasks.progress_run_id)
+UPDATE board_tasks SET root_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.root_id),root_id),
+                       parent_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.parent_id),parent_id),
+                       instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.instance_id),instance_id),
+                       run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.run_id),run_id),
+                       source_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.source_run_id),source_run_id),
+                       progress_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_tasks.progress_run_id),progress_run_id)
 WHERE root_id IN (SELECT old FROM id_upgrade)
    OR parent_id IN (SELECT old FROM id_upgrade)
    OR instance_id IN (SELECT old FROM id_upgrade)
    OR run_id IN (SELECT old FROM id_upgrade)
    OR source_run_id IN (SELECT old FROM id_upgrade)
    OR progress_run_id IN (SELECT old FROM id_upgrade);
-UPDATE board_schedules SET task_id=(SELECT new FROM id_upgrade WHERE old=board_schedules.task_id),
-                           last_task_id=(SELECT new FROM id_upgrade WHERE old=board_schedules.last_task_id)
+UPDATE board_schedules SET task_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_schedules.task_id),task_id),
+                           last_task_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_schedules.last_task_id),last_task_id)
 WHERE task_id IN (SELECT old FROM id_upgrade)
    OR last_task_id IN (SELECT old FROM id_upgrade);
 UPDATE board_conversation_context SET task_id=(SELECT new FROM id_upgrade WHERE old=board_conversation_context.task_id)
 WHERE task_id IN (SELECT old FROM id_upgrade);
 UPDATE board_task_attachments SET task_id=(SELECT new FROM id_upgrade WHERE old=board_task_attachments.task_id)
 WHERE task_id IN (SELECT old FROM id_upgrade);
-UPDATE board_members SET instance_id=(SELECT new FROM id_upgrade WHERE old=board_members.instance_id),
-                         root_id=(SELECT new FROM id_upgrade WHERE old=board_members.root_id),
-                         task_id=(SELECT new FROM id_upgrade WHERE old=board_members.task_id),
-                         run_id=(SELECT new FROM id_upgrade WHERE old=board_members.run_id),
-                         claimed_task_id=(SELECT new FROM id_upgrade WHERE old=board_members.claimed_task_id),
-                         via_message=(SELECT new FROM id_upgrade WHERE old=board_members.via_message)
+UPDATE board_members SET instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.instance_id),instance_id),
+                         root_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.root_id),root_id),
+                         task_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.task_id),task_id),
+                         run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.run_id),run_id),
+                         claimed_task_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.claimed_task_id),claimed_task_id),
+                         via_message=coalesce((SELECT new FROM id_upgrade WHERE old=board_members.via_message),via_message)
 WHERE instance_id IN (SELECT old FROM id_upgrade)
    OR root_id IN (SELECT old FROM id_upgrade)
    OR task_id IN (SELECT old FROM id_upgrade)
@@ -171,16 +171,16 @@ WHERE instance_id IN (SELECT old FROM id_upgrade)
    OR via_message IN (SELECT old FROM id_upgrade);
 UPDATE board_traces SET root_id=(SELECT new FROM id_upgrade WHERE old=board_traces.root_id)
 WHERE root_id IN (SELECT old FROM id_upgrade);
-UPDATE board_verifications SET task_id=(SELECT new FROM id_upgrade WHERE old=board_verifications.task_id),
-                               fleet_id=(SELECT new FROM id_upgrade WHERE old=board_verifications.fleet_id),
-                               instance_id=(SELECT new FROM id_upgrade WHERE old=board_verifications.instance_id),
-                               run_id=(SELECT new FROM id_upgrade WHERE old=board_verifications.run_id)
+UPDATE board_verifications SET task_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_verifications.task_id),task_id),
+                               fleet_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_verifications.fleet_id),fleet_id),
+                               instance_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_verifications.instance_id),instance_id),
+                               run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_verifications.run_id),run_id)
 WHERE task_id IN (SELECT old FROM id_upgrade)
    OR fleet_id IN (SELECT old FROM id_upgrade)
    OR instance_id IN (SELECT old FROM id_upgrade)
    OR run_id IN (SELECT old FROM id_upgrade);
-UPDATE board_notes SET root_id=(SELECT new FROM id_upgrade WHERE old=board_notes.root_id),
-                       source_run_id=(SELECT new FROM id_upgrade WHERE old=board_notes.source_run_id)
+UPDATE board_notes SET root_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_notes.root_id),root_id),
+                       source_run_id=coalesce((SELECT new FROM id_upgrade WHERE old=board_notes.source_run_id),source_run_id)
 WHERE root_id IN (SELECT old FROM id_upgrade)
    OR source_run_id IN (SELECT old FROM id_upgrade);
 UPDATE board_title_jobs SET task_id=(SELECT new FROM id_upgrade WHERE old=board_title_jobs.task_id)
@@ -241,6 +241,22 @@ WITH RECURSIVE ordered(rowid,value,n) AS (
     UNION ALL
     SELECT o.rowid,
            replace(o.value,'"' || m.old || '"','"' || m.new || '"'),
+           o.n+1
+    FROM ordered o
+    JOIN (SELECT old,new,row_number() OVER (ORDER BY old)-1 AS n FROM id_upgrade) m
+      ON m.n=o.n
+), final AS (
+    SELECT rowid,value FROM ordered
+    WHERE n=(SELECT count(*) FROM id_upgrade)
+)
+UPDATE sessions SET body=(SELECT value FROM final WHERE final.rowid=sessions.rowid)
+WHERE rowid IN (SELECT rowid FROM final);
+
+WITH RECURSIVE ordered(rowid,value,n) AS (
+    SELECT rowid,body,0 FROM sessions WHERE body IS NOT NULL
+    UNION ALL
+    SELECT o.rowid,
+           replace(o.value,m.old || ':resume:',m.new || ':resume:'),
            o.n+1
     FROM ordered o
     JOIN (SELECT old,new,row_number() OVER (ORDER BY old)-1 AS n FROM id_upgrade) m
