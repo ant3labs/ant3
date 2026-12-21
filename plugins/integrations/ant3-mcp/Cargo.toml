@@ -15,6 +15,7 @@ mcp = [
     "dep:uuid",
     "rmcp/server",
     "rmcp/server-side-http",
+    "rmcp/transport-child-process",
     "rmcp/transport-io",
     "rmcp/transport-streamable-http-server",
     "rmcp/transport-streamable-http-client-reqwest",
@@ -24,11 +25,12 @@ mcp = [
 ]
 
 [dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 ant3-plugin-host = { path = "../../../crates/ant3-plugin-host" }
 axum = { version = "0.8", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["json"], optional = true }
 rmcp = { version = "3.16.0", default-features = false, optional = true }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt", "sync"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "sync"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"], optional = true }

@@ -211,11 +211,12 @@
     "name": "内部工具扩展",
     "phase": "P2",
     "status": "implemented",
-    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，MCP 作为 integrations 插件只导出已授权的只读能力。",
+    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
     "source": [
       "crates/ant3-plugin-api/src/lib.rs",
       "crates/ant3-plugin-host/src/lib.rs",
       "plugins/integrations/ant3-mcp/src/mcp.rs",
+      "plugins/integrations/ant3-mcp/src/external.rs",
       "crates/ant3-worker/src/plugins.rs",
       "crates/ant3-worker/src/colony_memory.rs"
     ],

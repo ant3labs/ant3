@@ -60,7 +60,12 @@ API 不依赖 SQLite、HTTP、Axum、MCP 或具体 Worker。API 不决定某个 
 
 ## MCP 归属
 
-[`plugins/integrations/ant3-mcp`](/Users/neo/ideas/ant3/ant3-architecture-migration/plugins/integrations/ant3-mcp/src/mcp.rs) 是入口层插件。它接收 Host 生成的 `AuthorizedRegistry`，只导出已选能力，并强制 MCP 会话只接受只读能力。MCP 适配器不注册插件、不解析权限、不改变生命周期状态。协议编解码和传输由官方 Rust SDK `rmcp 3.16.0` 提供，适配器只实现 `ServerHandler` 到 Ant³ 能力的映射。
+[`plugins/integrations/ant3-mcp`](/Users/neo/ideas/ant3/ant3-architecture-migration/plugins/integrations/ant3-mcp/src/) 是双向 MCP 集成插件。它有两个方向。
+
+- **MCP Client** 连接外部 MCP Server，协商协议并执行 `tools/list`，将远端 Tools 映射为 `mcp.<server-id>.<tool-name>` 形式的 Ant³ Capability。远端能力先进入 Plugin Host，再由每个 Run 的 `PluginGrant` 决定是否可调用。外部 HTTP Server 支持 Streamable HTTP 和可选 Bearer Token，外部 stdio Server 由受控子进程承载。
+- **MCP Server / Bridge** 接收 Host 生成的 `AuthorizedRegistry`，把本次 Run 允许的只读能力暴露给外部 MCP Client，例如 ACP Harness。Bridge 当前拒绝包含写能力的注册表。
+
+MCP 适配器不注册插件、不解析权限、不改变生命周期状态。协议编解码和传输由官方 Rust SDK `rmcp 3.16.0` 提供，适配器只实现 MCP Client 与 Ant³ Capability 的映射，以及 `ServerHandler` 到 Ant³ 能力的映射。
 
 ### MCP 协议支持矩阵
 
@@ -70,17 +75,20 @@ API 不依赖 SQLite、HTTP、Axum、MCP 或具体 Worker。API 不决定某个 
 | --- | --- | --- |
 | `2026-07-28` | 支持 | `server/discover`、按请求 `_meta`、无状态 Streamable HTTP、`resultType`、新错误码和 JSON Schema 规则由 SDK 处理 |
 | `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` | 兼容 | SDK 保留旧版 `initialize` 生命周期和旧版结果形状，客户端可按协商版本使用 |
-| Tools | 支持 | `tools/list`、`tools/call` 映射到已授权的 Ant³ Capability |
-| Resources、Prompts、Sampling、Roots、Elicitation、Tasks | 未由 Ant³ 能力提供 | SDK 能处理协议层协商，但本适配器没有声明这些业务能力 |
-| HTTP Authorization | 当前仅本机端点 | Bridge 绑定 `127.0.0.1`，外部鉴权由上层 daemon 或 CLI 入口负责 |
+| Tools | 支持 | 外部 MCP Tools 可导入为 `Capability`，Bridge 也可将 Ant³ 只读 Capability 导出为 MCP Tools |
+| Resources、Prompts | 协议可协商，尚未导入 Host | 外部资源和提示词保留 MCP 语义，当前不会伪装成 Ant³ Tool |
+| Sampling、Roots、Elicitation、Tasks | 未由 Ant³ 能力提供 | SDK 能处理协议层类型，但当前集成没有声明这些业务能力 |
+| HTTP Authorization | 部分支持 | 外部 Client 连接支持显式 Bearer Token，Bridge 仍只绑定 `127.0.0.1`，动态 OAuth 和宿主级远端鉴权属于后续阶段 |
 
-因此可以称为“支持 MCP `2026-07-28` 的只读 Tools 适配器”。不能把它描述成已经提供 MCP 全部资源、Prompt、任务和 OAuth 业务能力的完整 MCP Server。
+因此可以称为“支持 MCP `2026-07-28` 的双向 Tools 集成”。Resources、Prompts、Tasks 和完整 OAuth 业务能力仍未纳入 Ant³ Host。
 
 因此依赖方向固定为：
 
 ```mermaid
 flowchart LR
-    UI[ant3-mcp\n入口与协议适配] --> Host[ant3-plugin-host\n注册 授权 调用 生命周期]
+    External[外部 MCP Server\nHTTP 或 stdio] <-->|MCP Client\n导入远端 Tools| UI[ant3-mcp\n双向协议适配]
+    UI -->|Bridge\n导出本次只读能力| Client[外部 MCP Client\nACP Harness 等]
+    UI --> Host[ant3-plugin-host\n注册 授权 调用 生命周期]
     Host --> API[ant3-plugin-api\n契约与能力处理器]
     Worker[ant3-worker\n每次 Run 装配] --> Host
     Worker --> API
@@ -100,9 +108,9 @@ Worker 当前把目录搜索和导入历史查询封装为 `platform.context` �
 - API、Host、MCP 三个包的 Cargo 依赖方向通过边界脚本
 - Worker 能通过 Host 注册、启动、授权并装配上下文能力
 - 未授权能力和缺少清单权限的插件调用被拒绝
-- MCP 适配器只接受只读能力，且使用 `rmcp` 提供的 `ServerHandler`、`StreamableHttpService` 和 stdio transport
+- Bridge 只接受只读能力，外部 MCP Client 导入的写能力仍须经过 Plugin Host 的显式授权，且使用 `rmcp` 提供的 `ServerHandler`、`StreamableHttpService` 和 stdio transport
 - direct run 和任务板路径都保持可构建
-- 原生 workspace check、严格 Clippy、quickstart 和独立 daemon 真实请求全部通过
+- 原生 workspace check、严格 Clippy、quickstart 和双向 MCP smoke 全部通过
 
 ## 后续前置条件
 
