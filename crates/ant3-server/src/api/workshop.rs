@@ -161,17 +161,7 @@ pub(crate) fn start(
         .connect_timeout(Duration::from_secs(5))
         .build()?;
     app.store.transaction(|tx| {
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS workshop_commands(workshop TEXT,key TEXT,fingerprint TEXT,owner TEXT,body TEXT,created_at INTEGER,status INTEGER,PRIMARY KEY(workshop,key)); CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
-        CREATE TEMP TABLE IF NOT EXISTS workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect));
-        CREATE TABLE IF NOT EXISTS workshop_records(workshop TEXT,key TEXT,body TEXT,PRIMARY KEY(workshop,key));
-        CREATE TABLE IF NOT EXISTS workshop_successors(workshop TEXT,key TEXT,run TEXT,fingerprint TEXT,target TEXT,expires INTEGER,body TEXT,PRIMARY KEY(workshop,run),UNIQUE(workshop,key));
-        CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
-        CREATE TABLE IF NOT EXISTS workshop_replicas(workshop TEXT,source TEXT,artifact TEXT,digest TEXT,bytes INTEGER,verified_at INTEGER,PRIMARY KEY(workshop,artifact,digest));
-        CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
-        CREATE TABLE IF NOT EXISTS workshop_chunk_hashes(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,checksum TEXT NOT NULL,PRIMARY KEY(workshop,artifact,digest,offset),FOREIGN KEY(workshop,artifact,digest,offset) REFERENCES workshop_chunks(workshop,artifact,digest,offset) ON DELETE CASCADE);
-        CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
-        CREATE TABLE IF NOT EXISTS workshop_activity_cursor(workshop TEXT,peer TEXT,seq INTEGER,PRIMARY KEY(workshop,peer));
-        CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));")?;
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS workshop_knowledge(workshop TEXT,peer TEXT,topic TEXT,aspect TEXT,body TEXT,seen INTEGER,PRIMARY KEY(workshop,peer,topic,aspect));")?;
         Ok(())
     })?;
     app.store.transaction(|tx| {
@@ -1219,7 +1209,6 @@ fn validate(config: &Config) -> ServerResult<()> {
 
 pub fn configure_workshop(dir: &std::path::Path, raw: Option<&str>) -> ServerResult<Value> {
     let db = ant3_storage::database::open(dir)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS workshop_membership(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL)")?;
     if let Some(raw) = raw {
         let config: Config =
             serde_json::from_str(raw).map_err(|_| "Expected workshop configuration on stdin")?;

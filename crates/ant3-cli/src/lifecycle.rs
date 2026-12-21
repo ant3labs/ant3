@@ -2,39 +2,25 @@
 //! foreground server, never a PID that could have been reused by another app.
 use crate::Mode;
 use ant3_cli::client::ClientResult;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::json;
 use std::{net::SocketAddr, path::Path, time::Duration};
 use tokio::time::{Instant, sleep};
 
-fn open(dir: &Path) -> ClientResult<Connection> {
-    let db = Connection::open_with_flags(
-        ant3_storage::database::path(dir),
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    )?;
-    db.busy_timeout(Duration::from_secs(3))?;
-    Ok(db)
+fn open(dir: &Path) -> ClientResult<ant3_storage::Database> {
+    Ok(ant3_storage::Database::open(&ant3_storage::database::path(dir))?)
 }
 
-struct Registration(Connection, String);
+struct Registration(ant3_storage::Database, String);
 impl Registration {
     fn register(dir: &Path, port: u16) -> ClientResult<Self> {
         let db = open(dir)?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS cli_server(
-            id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL,
-            port INTEGER NOT NULL, request TEXT, version TEXT NOT NULL)",
-        )?;
-        let generation=db.query_row("INSERT OR REPLACE INTO cli_server VALUES(1,hex(randomblob(16)),?,NULL,?) RETURNING generation",
-            params![port,env!("CARGO_PKG_VERSION")], |row|row.get(0))?;
+        let generation = db.register_cli_server(port, env!("CARGO_PKG_VERSION"))?;
         Ok(Self(db, generation))
     }
 }
 impl Drop for Registration {
     fn drop(&mut self) {
-        let _ = self
-            .0
-            .execute("DELETE FROM cli_server WHERE generation=?", [&self.1]);
+        let _ = self.0.clear_cli_server(&self.1);
     }
 }
 
@@ -52,12 +38,7 @@ pub async fn run(
             let Ok(reg) = rx.await else { return };
             loop {
                 sleep(Duration::from_millis(500)).await;
-                let action = reg.0.query_row(
-                    "SELECT request FROM cli_server WHERE generation=?",
-                    [&reg.1],
-                    |r| r.get::<_, Option<String>>(0),
-                );
-                if let Ok(Some(action)) = action {
+                if let Ok(Some(action)) = reg.0.cli_server_request(&reg.1) {
                     let _ = result_tx.send((reg, action));
                     break;
                 }
@@ -82,17 +63,10 @@ pub async fn run(
     }
 }
 
-fn current(db: &Connection) -> ClientResult<Option<(String, u16, String)>> {
-    if !db.table_exists(None, "cli_server")? {
-        return Ok(None);
-    }
+fn current(db: &ant3_storage::Database) -> ClientResult<Option<(String, u16, String)>> {
     Ok(db
-        .query_row(
-            "SELECT generation,port,version FROM cli_server WHERE id=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?)
+        .cli_server_status()?
+        .map(|status| (status.generation, status.port, status.version)))
 }
 
 async fn healthy(port: u16) -> bool {
@@ -148,11 +122,7 @@ pub async fn control(dir: &Path, action: &str, mode: Mode) -> ClientResult<()> {
             json!({"state":"running","version":version,"data_dir":dir,"port":port}),
         );
     }
-    if db.execute(
-        "UPDATE cli_server SET request=? WHERE generation=? AND request IS NULL",
-        params![action, generation],
-    )? != 1
-    {
+    if !db.request_cli_server(&generation, action)? {
         return Err("Server generation changed or a request is already pending".into());
     }
     let deadline = Instant::now() + Duration::from_secs(60);

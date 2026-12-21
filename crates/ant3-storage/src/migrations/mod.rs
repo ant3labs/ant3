@@ -113,6 +113,16 @@ pub(super) fn upgrade(tx: &Transaction<'_>, version: i64) -> PResult<()> {
             [],
         )?;
     }
+    if version < 40 {
+        let has_retired: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('presets') WHERE name='retired')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_retired {
+            tx.execute_batch("ALTER TABLE presets ADD COLUMN retired INTEGER NOT NULL DEFAULT 0;")?;
+        }
+    }
     if version < 43 {
         schema43::migrate(tx)?;
     }

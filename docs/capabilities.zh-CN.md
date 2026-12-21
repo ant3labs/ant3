@@ -297,10 +297,15 @@ crates/
 │   ├── migrations/
 │   │   └── sqlite/
 │   │       ├── board.sql
+│   │       ├── cli.sql
+│   │       ├── link.sql
+│   │       ├── remote_worker.sql
 │   │       ├── schema.sql
 │   │       ├── sources.sql
+│   │       ├── telemetry.sql
 │   │       ├── tool_executions.sql
-│   │       └── traces.sql
+│   │       ├── traces.sql
+│   │       └── workshop.sql
 │   ├── src/
 │   │   ├── migrations/
 │   │   │   ├── mod.rs
@@ -309,12 +314,12 @@ crates/
 │   │   │   └── schema43.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
-│   │   └── lib.rs
+│   │   ├── lib.rs
+│   │   └── state.rs
 │   └── Cargo.toml
 ├── ant3-telemetry/
 │   ├── src/
-│   │   ├── lib.rs
-│   │   └── otel.sql
+│   │   └── lib.rs
 │   └── Cargo.toml
 └── ant3-worker/
     ├── src/

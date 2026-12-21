@@ -34,18 +34,8 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
             .map(|route| route.endpoint.clone())
             .collect(),
     };
-    let db = ant3_storage::database::open(data_dir)?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS remote_worker_connection(
-            id INTEGER PRIMARY KEY CHECK(id=1),
-            body TEXT NOT NULL CHECK(json_valid(body))
-        );",
-    )?;
-    db.execute(
-        "INSERT INTO remote_worker_connection(id,body) VALUES(1,?)
-         ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-        [serde_json::to_string(&connection)?],
-    )?;
+    let db = ant3_storage::Database::open(&ant3_storage::database::path(data_dir))?;
+    db.save_remote_worker_connection(&serde_json::to_string(&connection)?)?;
     Ok(())
 }
 
@@ -102,28 +92,12 @@ impl Connection {
 }
 
 fn load_connection(data_dir: &Path) -> ServerResult<Option<Connection>> {
-    use rusqlite::{OpenFlags, OptionalExtension as _};
     let path = ant3_storage::database::path(data_dir);
     if !path.try_exists()? {
         return Ok(None);
     }
-    let db = rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='remote_worker_connection')",
-        [], |row| row.get(0),
-    )?;
-    if !exists {
-        return Ok(None);
-    }
-    let saved: Option<String> = db
-        .query_row(
-            "SELECT body FROM remote_worker_connection WHERE id=1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    saved
+    let db = ant3_storage::Database::open(&path)?;
+    db.load_remote_worker_connection()?
         .map(|body| serde_json::from_str(&body))
         .transpose()
         .map_err(Into::into)

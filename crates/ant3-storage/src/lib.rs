@@ -11,6 +11,7 @@ use std::{
 
 pub mod database;
 pub mod error;
+pub mod state;
 mod migrations;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 46;
@@ -28,6 +29,27 @@ impl Database {
         connection.execute_batch(include_str!("../migrations/sqlite/board.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/traces.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/sources.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/cli.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/link.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/workshop.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/remote_worker.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/telemetry.sql"))?;
+        // These columns were historically added by Link on first use. Keep
+        // compatibility for existing ant3.db files while making the upgrade
+        // decision part of Storage's schema boundary.
+        for (table, column, ddl) in [
+            ("pairing_links", "url", "ALTER TABLE pairing_links ADD COLUMN url TEXT"),
+            ("paired_clients", "device_type", "ALTER TABLE paired_clients ADD COLUMN device_type TEXT"),
+        ] {
+            let present: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+                rusqlite::params![table, column],
+                |row| row.get(0),
+            )?;
+            if !present {
+                connection.execute_batch(ddl)?;
+            }
+        }
         if (21..24).contains(&version) {
             let has: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preset_experience') WHERE name='energy_spent')",
@@ -78,7 +100,17 @@ impl Database {
         ))
     }
     /// Upgrade the runtime schema and apply product data migrations atomically.
-    pub fn upgrade(
+    /// Apply Storage-owned structural migrations and finalize the schema
+    /// version. Product data repairs are deliberately separate while the
+    /// remaining Platform repairs are being moved into Storage repositories.
+    pub fn upgrade(&self) -> PResult<()> {
+        self.upgrade_with_data_migrations(|_, _| Ok(()))
+    }
+
+    /// Transitional compatibility entry point for legacy Platform data
+    /// repairs. New callers must use [`Database::upgrade`] and add repairs to
+    /// `ant3-storage` migrations instead of injecting SQL from another crate.
+    pub fn upgrade_with_data_migrations(
         &self,
         apply_data_migrations: impl FnOnce(&Transaction<'_>, i64) -> PResult<()>,
     ) -> PResult<()> {

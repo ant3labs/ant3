@@ -1,0 +1,307 @@
+//! Typed access to small pieces of device-local state used by adapters.
+//!
+//! The adapters still decide when an operation should happen, but they do not
+//! own table creation or the SQL shape of these records. This keeps CLI and
+//! Link state on the same `ant3.db` schema and lets future migrations change
+//! the representation behind a stable API.
+
+use crate::{Database, PResult, fault};
+use rusqlite::{OptionalExtension as _, params};
+
+#[derive(Clone, Debug)]
+pub struct CliServerStatus {
+    pub generation: String,
+    pub port: u16,
+    pub version: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PairingAccess {
+    pub id: String,
+    pub name: Option<String>,
+    pub expires_at: i64,
+    pub client: bool,
+    pub last_seen: Option<i64>,
+    pub invitation_url: Option<String>,
+    pub permissions: u8,
+    pub device_type: Option<String>,
+}
+
+pub struct PairingRedemption<'a> {
+    pub code_hash: &'a str,
+    pub now: i64,
+    pub worker_only: bool,
+    pub worker_permission: u8,
+    pub client_id: &'a str,
+    pub name: &'a str,
+    pub token_hash: &'a str,
+    pub expires_at: i64,
+    pub device_type: Option<&'a str>,
+}
+
+impl Database {
+    pub fn register_cli_server(&self, port: u16, version: &str) -> PResult<String> {
+        self.immediate_transaction(|tx| {
+            Ok(tx.query_row(
+                "INSERT OR REPLACE INTO cli_server(id,generation,port,request,version)
+                 VALUES(1,hex(randomblob(16)),?,NULL,?) RETURNING generation",
+                params![port, version],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    pub fn clear_cli_server(&self, generation: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("DELETE FROM cli_server WHERE generation=?", [generation])?;
+            Ok(())
+        })
+    }
+
+    pub fn cli_server_status(&self) -> PResult<Option<CliServerStatus>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT generation,port,version FROM cli_server WHERE id=1",
+                [],
+                |row| {
+                    Ok(CliServerStatus {
+                        generation: row.get(0)?,
+                        port: row.get(1)?,
+                        version: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn cli_server_request(&self, generation: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT request FROM cli_server WHERE generation=?",
+                [generation],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn request_cli_server(&self, generation: &str, request: &str) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            Ok(tx.execute(
+                "UPDATE cli_server SET request=? WHERE generation=? AND request IS NULL",
+                params![request, generation],
+            )? == 1)
+        })
+    }
+
+    pub fn cli_output_mode(&self) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT value FROM cli_preferences WHERE key='output_mode'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_cli_output_mode(&self, mode: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO cli_preferences(key,value) VALUES('output_mode',?)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [mode],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn host_identity(&self) -> PResult<String> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO identity(id,host_id) VALUES(1,?)",
+                [uuid::Uuid::new_v4().to_string()],
+            )?;
+            Ok(tx.query_row("SELECT host_id FROM identity WHERE id=1", [], |row| row.get(0))?)
+        })
+    }
+
+    pub fn route_identity_seed(&self, candidate: &[u8; 32]) -> PResult<Vec<u8>> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO route_identity(id,seed) VALUES(1,?)",
+                [candidate.as_slice()],
+            )?;
+            Ok(tx.query_row("SELECT seed FROM route_identity WHERE id=1", [], |row| row.get(0))?)
+        })
+    }
+
+    pub fn authorize_pairing_client(
+        &self,
+        secret_hash: &str,
+        now: i64,
+        record_activity: bool,
+        device_type: Option<&str>,
+    ) -> PResult<Option<(String, u8, Option<String>)>> {
+        self.immediate_transaction(|tx| {
+            let client: Option<(String, u8, Option<String>)> = tx
+                .query_row(
+                    "SELECT id,permissions,device_type FROM paired_clients
+                     WHERE secret_hash=?1 AND expires_at>?2",
+                    params![secret_hash, now],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((id, permissions, previous)) = client else {
+                return Ok(None);
+            };
+            if record_activity {
+                let upgrade = match (previous.as_deref(), device_type) {
+                    (None, kind) => kind,
+                    (Some("macos"), Some("macbook" | "mac_mini" | "mac_studio" | "imac" | "mac_pro"))
+                    | (Some("linux" | "windows"), Some("laptop" | "server" | "desktop" | "tablet" | "all_in_one")) => device_type,
+                    _ => None,
+                };
+                tx.execute(
+                    "UPDATE paired_clients SET last_seen=?2,
+                       device_type=CASE WHEN device_type IS ?4 THEN COALESCE(?3,device_type)
+                       ELSE device_type END
+                     WHERE secret_hash=?1 AND (last_seen IS NULL OR last_seen<?2-60 OR ?3 IS NOT NULL)",
+                    params![secret_hash, now, upgrade, previous],
+                )?;
+            }
+            Ok(Some((id, permissions, previous)))
+        })
+    }
+
+    pub fn delete_pairing_client(&self, secret_hash: &str) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            Ok(tx.execute("DELETE FROM paired_clients WHERE secret_hash=?", [secret_hash])? == 1)
+        })
+    }
+
+    pub fn purge_pairing_state(&self, now: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("DELETE FROM pairing_links WHERE expires_at<=?", [now])?;
+            tx.execute("DELETE FROM paired_clients WHERE expires_at<=?", [now])?;
+            Ok(())
+        })
+    }
+
+    pub fn insert_pairing_link(
+        &self,
+        id: &str,
+        secret_hash: &str,
+        expires_at: i64,
+        label: Option<&str>,
+        permissions: u8,
+        url: &str,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO pairing_links(id,secret_hash,expires_at,label,permissions,url)
+                 VALUES(?,?,?,?,?,?)",
+                params![id, secret_hash, expires_at, label, permissions, url],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_pairing_access(&self, now: i64) -> PResult<Vec<PairingAccess>> {
+        let connection = self.lock()?;
+        let mut query = connection.prepare(
+            "SELECT id,label,expires_at,0,last_seen,url,permissions,device_type
+             FROM pairing_links WHERE expires_at>?1
+             UNION ALL
+             SELECT id,name,expires_at,1,last_seen,NULL,permissions,device_type
+             FROM paired_clients WHERE expires_at>?1 ORDER BY expires_at",
+        )?;
+        Ok(query
+            .query_map([now], |row| {
+                Ok(PairingAccess {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    expires_at: row.get(2)?,
+                    client: row.get(3)?,
+                    last_seen: row.get(4)?,
+                    invitation_url: row.get(5)?,
+                    permissions: row.get(6)?,
+                    device_type: row.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn delete_pairing_link(&self, id: &str, client: bool) -> PResult<bool> {
+        let table = if client { "paired_clients" } else { "pairing_links" };
+        self.immediate_transaction(|tx| {
+            Ok(tx.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])? == 1)
+        })
+    }
+
+    pub fn delete_all_pairing_state(&self) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("DELETE FROM paired_clients", [])?;
+            tx.execute("DELETE FROM pairing_links", [])?;
+            Ok(())
+        })
+    }
+
+    pub fn redeem_pairing(&self, input: PairingRedemption<'_>) -> PResult<Option<(u8, String)>> {
+        self.immediate_transaction(|tx| {
+            let invitation: Option<(Option<String>, u8)> = tx
+                .query_row(
+                    "DELETE FROM pairing_links WHERE secret_hash=?1 AND expires_at>?2
+                     AND (NOT ?3 OR permissions=?4) RETURNING label,permissions",
+                    params![input.code_hash, input.now, input.worker_only, input.worker_permission],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((label, permissions)) = invitation else {
+                return Ok(None);
+            };
+            let name = label.clone().unwrap_or_else(|| input.name.to_owned());
+            tx.execute(
+                "INSERT INTO paired_clients(id,name,secret_hash,expires_at,permissions,last_seen,device_type)
+                 VALUES(?,?,?,?,?,?,?)",
+                params![input.client_id, name, input.token_hash, input.expires_at, permissions, input.now, input.device_type],
+            )?;
+            Ok(Some((permissions, name)))
+        })
+    }
+
+    pub fn save_remote_worker_connection(&self, body: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO remote_worker_connection(id,body) VALUES(1,?)
+                 ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+                [body],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn load_remote_worker_connection(&self) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row("SELECT body FROM remote_worker_connection WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn require_state(&self, table: &str) -> PResult<()> {
+        let connection = self.lock()?;
+        let exists: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
+            [table],
+            |row| row.get(0),
+        )?;
+        if exists {
+            Ok(())
+        } else {
+            Err(fault(500, "storage_schema_incomplete"))
+        }
+    }
+}

@@ -38,15 +38,6 @@ pub(super) fn apply(tx: &Transaction<'_>, version: i64) -> PResult<()> {
 }
 
 fn retire_codex_presets(tx: &Transaction<'_>) -> PResult<()> {
-    let has_retired: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('presets') WHERE name='retired')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_retired {
-        tx.execute_batch("ALTER TABLE presets ADD COLUMN retired INTEGER NOT NULL DEFAULT 0;")?;
-    }
-
     let definitions = {
         let mut statement = tx.prepare(
             "SELECT p.name, p.version, p.body, s.value FROM presets p

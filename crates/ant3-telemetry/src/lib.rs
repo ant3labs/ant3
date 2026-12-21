@@ -41,7 +41,6 @@ pub struct Settings {
 }
 
 pub fn initialize(connection: &Connection) -> Result<()> {
-    connection.execute_batch(include_str!("otel.sql"))?;
     if DEBUG
         && !connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM otel_export WHERE id=1)",
@@ -247,11 +246,10 @@ pub async fn export(database: PathBuf) {
 
 async fn run(database: PathBuf) -> Result<()> {
     let connection = connect(&database)?;
+    // Storage initializes the shared schema before telemetry reads it. The
+    // telemetry crate keeps only exporter behavior and never creates tables.
+    let _storage = ant3_storage::Database::open(&database)?;
     initialize(&connection)?;
-    connection.execute_batch(
-        "CREATE INDEX IF NOT EXISTS execution_events_by_run ON events(subject,seq);
-        CREATE INDEX IF NOT EXISTS otel_settlements ON events(seq) WHERE kind='run.settled';",
-    )?;
     loop {
         let version = connection
             .query_row(

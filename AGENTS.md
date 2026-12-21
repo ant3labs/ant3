@@ -20,6 +20,30 @@ Validate changes by building and running the real product: `cargo check --locked
 
 Use the existing `ant3.db` as the preferred store for Ant³ configuration, application data, state, and caches. Before adding a product data directory, tell the user its path and purpose, explain why the existing database cannot meet the requirement, and obtain explicit approval. This rule also applies to directories created by upgrade migrations or background tasks.
 
+# Storage Boundary
+
+`ant3-storage` is the only owner of persistent SQLite access in this repository.
+
+- Do not add `rusqlite` dependencies, SQLite connections, transactions, SQL
+  strings, DDL, views, indexes, schema-version checks, or data migrations to
+  `ant3-cli`, `ant3-link`, `ant3-server`, `ant3-telemetry`, `ant3-worker`,
+  `ant3-platform`, plugins, or applications.
+- This prohibition covers reads and writes equally. `SELECT` queries and
+  `INSERT`, `UPDATE`, `DELETE`, and `REPLACE` statements are database access
+  even when they appear inside a business workflow.
+- Add a typed method under `crates/ant3-storage/src/` and a domain repository
+  there, then call that method from the business crate. Do not expose a raw
+  `Connection`, `Transaction`, SQL fragment, or closure that receives one to
+  an upper layer.
+- Persistent table creation, compatibility columns, indexes, views, and
+  migrations belong under `crates/ant3-storage/migrations/sqlite/` and are
+  loaded by `Database`. Request-local `TEMP` tables are allowed only when the
+  operation cannot be represented as a typed Storage command and must not
+  alter the persistent schema.
+- Before committing Rust changes, run the storage-boundary scan together with
+  the workspace check and strict Clippy. Existing compatibility shims must be
+  removed in the same phase that introduces their typed Storage replacement.
+
 # Kernel Updates and macOS Installation
 
 After changing or syncing the kernel code in this repository, rebuild and install the Ant³ macOS app locally from the corresponding kernel checkout by default. This also applies to kernel-only updates. Follow `AGENTS.md` in the adjacent `ant3-app` repository for the Debug build, installation, and verification. Confirm that Cargo resolves the kernel dependencies to the updated checkout.

@@ -405,6 +405,7 @@ name = "ant3-telemetry"
 version = "0.1.0"
 dependencies = [
  "ant3-domain",
+ "ant3-storage",
  "anyhow",
  "opentelemetry",
  "opentelemetry-otlp",

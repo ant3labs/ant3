@@ -29,7 +29,7 @@ pub use super::model_services::ModelServiceInput;
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        database.upgrade(super::migrations::apply)?;
+        database.upgrade_with_data_migrations(super::migrations::apply)?;
         let models = database.transaction(|tx| {
             // Each publisher reports its own cumulative counters. Never export this view.
             tx.execute_batch("CREATE TEMP TABLE workshop_experience(

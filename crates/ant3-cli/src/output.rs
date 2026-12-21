@@ -7,7 +7,6 @@ use std::{
     fmt::Write as _,
     io::{self, Write as _},
     path::Path,
-    time::Duration,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -35,27 +34,8 @@ impl Mode {
         if !path.try_exists()? {
             return Ok(Self::Human);
         }
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
-        db.busy_timeout(Duration::from_secs(5))?;
-        let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cli_preferences')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Ok(Self::Human);
-        }
-        use rusqlite::OptionalExtension as _;
-        let value: Option<String> = db
-            .query_row(
-                "SELECT value FROM cli_preferences WHERE key='output_mode'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let db = ant3_storage::Database::open(&path)?;
+        let value = db.cli_output_mode()?;
         Ok(Self::from_str(value.as_deref().unwrap_or("human"), false)?)
     }
 
@@ -67,18 +47,9 @@ impl Mode {
             )
             .into());
         }
-        let mut db = ant3_storage::database::open(data_dir)?;
-        let tx = db.transaction()?;
-        tx.execute(
-            "CREATE TABLE IF NOT EXISTS cli_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-            [],
-        )?;
-        tx.execute(
-            "INSERT INTO cli_preferences (key,value) VALUES ('output_mode',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [self.name()],
-        )?;
-        Ok(tx.commit()?)
+        let db = ant3_storage::Database::open(&ant3_storage::database::path(data_dir))?;
+        db.set_cli_output_mode(self.name())?;
+        Ok(())
     }
 
     pub fn write(self, value: &Value, human: impl FnOnce() -> String) -> ClientResult<()> {
