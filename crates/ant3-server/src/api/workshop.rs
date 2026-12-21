@@ -1165,19 +1165,15 @@ fn validate(config: &Config) -> ServerResult<()> {
 }
 
 pub fn configure_workshop(dir: &std::path::Path, raw: Option<&str>) -> ServerResult<Value> {
-    let db = ant3_storage::database::open(dir)?;
+    let db = ant3_storage::Database::open(&ant3_storage::database::path(dir))?;
     if let Some(raw) = raw {
         let config: Config =
             serde_json::from_str(raw).map_err(|_| "Expected workshop configuration on stdin")?;
         validate(&config)?;
-        db.execute("INSERT INTO workshop_membership VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",[raw])?;
+        db.save_workshop_membership(raw)?;
         Ok(json!({"workshop":config.workshop,"device":config.device,"peers":config.peers.len()}))
     } else {
-        db.execute(
-            "DELETE FROM settings WHERE key LIKE 'workshop-ceiling:%'",
-            [],
-        )?;
-        db.execute("DELETE FROM workshop_membership WHERE id=1", [])?;
+        db.clear_workshop_membership()?;
         Ok(json!({"joined":false}))
     }
 }

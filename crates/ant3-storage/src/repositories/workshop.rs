@@ -76,6 +76,25 @@ pub struct WorkshopChunkKey<'a> {
 }
 
 impl Database {
+    pub fn save_workshop_membership(&self, body: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO workshop_membership VALUES(1,?)
+                 ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+                [body],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn clear_workshop_membership(&self) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("DELETE FROM settings WHERE key LIKE 'workshop-ceiling:%'", [])?;
+            tx.execute("DELETE FROM workshop_membership WHERE id=1", [])?;
+            Ok(())
+        })
+    }
+
     pub fn next_workshop_artifact(&self, workshop: &str, device: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
