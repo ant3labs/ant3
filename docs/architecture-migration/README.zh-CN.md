@@ -1,0 +1,98 @@
+# Ant³ 架构串行迁移
+
+本目录安排 Ant³ 从当前架构迁移到[插件化目标架构](../plugin-architecture.zh-CN.md)的全部步骤。迁移按单线推进，每个阶段独立提交、独立验收，完成当前阶段后才进入下一阶段。
+
+## 迁移规则
+
+1. 每个阶段只处理一个主要边界。
+2. 每个阶段保留可运行的旧路径，直到新路径完成真实运行验收。
+3. 每个阶段使用独立提交或 PR，提交说明写明范围、验证结果和已知限制。
+4. 不在同一个阶段同时重命名 crate、迁移数据库、改变协议和修改客户端。
+5. `ant3-src` 内核迁移完成后，才修改独立的 `ant3-app` 仓库中的 macOS App 和 iOS App。
+6. 数据库继续使用现有 `ant3.db`。迁移不得新增产品数据目录。
+7. 仓库禁止测试代码。验收使用原生 Cargo、离线 quickstart、独立 daemon 和真实请求。
+
+## 阶段总览
+
+| 阶段 | 名称 | 主要结果 | 状态 |
+| --- | --- | --- | --- |
+| 0 | [基线与验收口径](00-baseline.zh-CN.md) | 固定架构基线、范围、验收命令和回滚规则 | **已完成** |
+| 1 | 直接执行闭环 | 无任务板时可手选设备、工作区和 Harness 完成一次执行 | 待开始 |
+| 2 | Plugin API 与 Plugin Host | 建立插件契约、注册、授权、调用和生命周期 | 待开始 |
+| 3 | Storage 数据库边界 | SQL、DDL、迁移和 CLI/Link 状态统一归 Storage | 待开始 |
+| 4 | HarnessBackend | 将单 Agent 执行循环收敛为可替换 Harness 后端 | 待开始 |
+| 5 | ACP 统一接入 | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | 待开始 |
+| 6 | 工具插件化 | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | 待开始 |
+| 7 | ModelBackend | `ant3-models` 成为模型后端插件并完成文件拆分 | 待开始 |
+| 8 | ant3-core 编排插件 | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | 待开始 |
+| 9 | Core 可停用 | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | 待开始 |
+| 10 | Link 收窄 | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector | 待开始 |
+| 11 | 移除 ant3-domain | 按实际所有者迁移剩余共享类型和规则，删除独立 crate | 待开始 |
+| 12 | 预制插件目录整理 | 将官方实现移动到 `plugins/`，清理兼容导出和旧路径 | 待开始 |
+| 13 | App 接入 | 最后修改 macOS App 和 iOS App，接入稳定后的内核协议 | 待开始 |
+
+## 依赖关系
+
+```mermaid
+flowchart LR
+    S0["0 基线"] --> S1["1 直接执行"]
+    S1 --> S2["2 Plugin API / Host"]
+    S2 --> S3["3 Storage 边界"]
+    S3 --> S4["4 HarnessBackend"]
+    S4 --> S5["5 ACP 统一"]
+    S5 --> S6["6 工具插件化"]
+    S6 --> S7["7 ModelBackend"]
+    S7 --> S8["8 ant3-core 插件"]
+    S8 --> S9["9 Core 可停用"]
+    S9 --> S10["10 Link 收窄"]
+    S10 --> S11["11 删除 ant3-domain"]
+    S11 --> S12["12 plugins/ 整理"]
+    S12 --> S13["13 macOS / iOS 接入"]
+    classDef current fill:#fff1e7,stroke:#a8431b,stroke-width:2px;
+    classDef future fill:#eef4f8,stroke:#366489;
+    class S0 current;
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S12,S13 future;
+```
+
+## 阶段完成的共同门槛
+
+每个阶段完成时，必须记录以下信息。
+
+```text
+提交 SHA
+修改范围
+保留的旧路径
+新增的运行路径
+原生 cargo check 结果
+严格 clippy 结果
+quickstart 结果
+独立 daemon 的端口和数据目录
+真实请求、响应、回执或交付物
+/health 响应
+已知限制和下一阶段前置条件
+```
+
+使用以下命令进行通用验证。
+
+```sh
+/opt/homebrew/bin/cargo check --locked --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo run --locked --example quickstart
+python3 .github/scripts/render-progress.py --check
+```
+
+涉及服务行为时，使用独立数据目录和端口启动 daemon，再发送实际请求。Blaze 可以用于开发阶段的增量编译，不能替代原生 rustc 的检查和 CI 命令。
+
+## App 接入边界
+
+`ant3-app` 是独立仓库。阶段 0 到阶段 12 只修改 `ant3-src`，除非某个内核阶段需要读取 App 的 Cargo 依赖来确认兼容关系。阶段 13 才开始修改 App。
+
+阶段 13 的入口条件是：
+
+- 内核目标分层已经稳定。
+- Plugin API、Host API、HarnessBackend、Storage API 和设备连接 API 已有版本标识。
+- 直接模式和蚁群模式均已通过内核侧真实运行验收。
+- `ant3-domain` 已从内核和客户端依赖中移除。
+- App 使用的接口已经整理成公开服务契约或插件配置描述。
+
+App 阶段也单独建立 worktree 和分支，不与内核最后一个迁移提交混在一起。

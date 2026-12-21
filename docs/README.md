@@ -25,6 +25,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | --- | --- |
 | [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
 | [插件化目标架构](plugin-architecture.zh-CN.md) · [全景图 SVG](images/plugin-architecture.zh-CN.svg) | 宿主与插件边界、直接执行与蚁群协作、ACP 双向接入、工具清单和存储归属 |
+| [架构串行迁移](architecture-migration/README.zh-CN.md) | 从基线、直接执行、Plugin Host 到最终 macOS / iOS App 接入的单线迁移计划 |
 | [通用 Agent 场景目录](agent-scenarios-and-capabilities.zh-CN.md) · [内核能力差距评估](agent-kernel-assessment.zh-CN.md) | 18 个场景的交付要求、8 项能力的证据与下一轮评测计划 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
 | [模型适配三方替换评估](models-third-party-assessment.zh-CN.md) | rig、genai 等候选库的核实结论与保留决定 |
