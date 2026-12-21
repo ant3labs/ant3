@@ -39,21 +39,40 @@ impl Store {
         if prompt.trim().is_empty() || prompt.len()>4096 {return Err(fault(400,"invalid_approval"));}
         self.transaction(|tx| {
             let id = format!("approval:{}",new_id());
-            let (root, granted) = tx.query_row(
+            let scoped = tx.query_row(
                 "SELECT m.root_id, EXISTS(SELECT 1 FROM task_approval_context WHERE root_id=m.root_id AND task_scope=1)
                  FROM runs r JOIN board_members m ON m.run_id=r.id JOIN board_tasks t ON t.id=m.root_id
                  WHERE r.id=? AND m.claimed_task_id IS NOT NULL AND r.state='running' AND r.cancel_requested=0
                    AND t.state IN ('pending','running','waiting') AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=r.id)",
                 [run], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))
-            ).optional()?.ok_or_else(|| fault(409,"approval_unavailable"))?;
+            ).optional()?;
+            let (root, granted) = match scoped {
+                Some((root, granted)) => (Some(root), granted),
+                None => {
+                    let direct = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND state='running' AND cancel_requested=0
+                            AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?))
+                         AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
+                        params![run, run, run],
+                        |row| row.get::<_, bool>(0),
+                    )?;
+                    if !direct {
+                        return Err(fault(409, "approval_unavailable"));
+                    }
+                    (None, false)
+                }
+            };
             tx.execute("INSERT INTO run_approvals(id,run_id,prompt,expires_at,decision) VALUES(?,?,?,?,?)",
                 params![id,run,prompt,now()+super::runs::QUESTION_TIMEOUT_MS,granted.then_some(true)])?;
             if granted {
                 event(tx,"run.approval_decided",run,json!({"id":id,"allowed":true,"scope":"task","automatic":true}))?;
             } else {
-                tx.execute("INSERT INTO task_approval_context(approval_id,root_id,mode) VALUES(?,?,json_extract(?,'$'))",
-                    params![id,root,serde_json::to_string(&mode)?])?;
-                event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":mode,"can_allow_task":true}))?;
+                let can_allow_task = root.is_some();
+                if let Some(root) = root {
+                    tx.execute("INSERT INTO task_approval_context(approval_id,root_id,mode) VALUES(?,?,json_extract(?,'$'))",
+                        params![id,root,serde_json::to_string(&mode)?])?;
+                }
+                event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":mode,"can_allow_task":can_allow_task}))?;
             }
             Ok(id)
         })
@@ -116,6 +135,40 @@ impl Store {
                 }
             }
             crate::board::task(tx,task)
+        })
+    }
+
+    /// Decide an approval belonging to a direct, boardless execution.
+    pub fn decide_run_approval(&self, run: &str, id: &str, allow: bool, key: &str) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        self.transaction(|tx| {
+            let previous: Option<(Option<String>, Option<bool>)> = tx
+                .query_row(
+                    "SELECT command_key,decision FROM run_approvals
+                     WHERE run_id=? AND id=?
+                       AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
+                    params![run, id, run],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((command_key, decision)) = previous else {
+                return Err(fault(404, "approval_not_found"));
+            };
+            if command_key.as_deref() == Some(key) && decision == Some(allow) {
+                return Ok(json!({"run_id":run,"approval_id":id,"allowed":allow}));
+            }
+            let changed = tx.execute(
+                "UPDATE run_approvals SET decision=?,command_key=?
+                 WHERE run_id=? AND id=? AND decision IS NULL AND expires_at>?
+                   AND EXISTS(SELECT 1 FROM runs WHERE id=? AND state='running' AND cancel_requested=0)
+                   AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
+                params![allow, key, run, id, now(), run, run],
+            )?;
+            if changed != 1 {
+                return Err(fault(409, "approval_closed"));
+            }
+            event(tx, "run.approval_decided", run, json!({"id":id,"allowed":allow,"scope":"once"}))?;
+            Ok(json!({"run_id":run,"approval_id":id,"allowed":allow}))
         })
     }
 

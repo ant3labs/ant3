@@ -226,6 +226,7 @@ crates/
 │   │   │   │   └── workshop.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── decision.rs
+│   │   │   ├── direct.rs
 │   │   │   ├── division.rs
 │   │   │   ├── energy.rs
 │   │   │   ├── interaction.rs

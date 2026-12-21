@@ -549,6 +549,33 @@ pub(super) async fn cancel(
     }
     Ok(Json(result))
 }
+
+pub(super) async fn direct_run(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<DirectRunRequest>,
+) -> PResult<(StatusCode, Json<Value>)> {
+    let instance = app.store.canonical_id(ResourceId::Instance, input.instance_id)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(app.store.queue_direct_run(&instance, &input.input, key(&headers)?)?),
+    ))
+}
+
+pub(super) async fn run_approval(
+    State(app): State<App>,
+    Path(run): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<RunApprovalRequest>,
+) -> PResult<Json<Value>> {
+    let run = app.store.canonical_id(ResourceId::Run, run)?;
+    Ok(Json(app.store.decide_run_approval(
+        &run,
+        &input.id,
+        input.allow,
+        key(&headers)?,
+    )?))
+}
 pub(super) async fn patch_preset(
     State(app): State<App>,
     Path((name, version)): Path<(String, String)>,

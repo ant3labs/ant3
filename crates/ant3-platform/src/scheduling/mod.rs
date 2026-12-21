@@ -2,6 +2,7 @@ pub mod audit;
 pub mod board;
 pub mod decision;
 pub mod division;
+pub mod direct;
 pub mod energy;
 pub mod interaction;
 pub mod notes;

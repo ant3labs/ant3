@@ -117,3 +117,17 @@ pub(crate) mod worker;
 pub use routes::router;
 
 pub(crate) mod workshop;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DirectRunRequest {
+    pub(super) instance_id: String,
+    pub(super) input: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RunApprovalRequest {
+    pub(super) id: String,
+    pub(super) allow: bool,
+}

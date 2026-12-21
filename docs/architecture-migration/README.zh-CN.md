@@ -17,7 +17,7 @@
 | 阶段 | 名称 | 主要结果 | 状态 |
 | --- | --- | --- | --- |
 | 0 | [基线与验收口径](00-baseline.zh-CN.md) | 固定架构基线、范围、验收命令和回滚规则 | **已完成** |
-| 1 | 直接执行闭环 | 无任务板时可手选设备、工作区和 Harness 完成一次执行 | 待开始 |
+| 1 | [直接执行闭环](01-direct-execution.zh-CN.md) | 无任务板时绑定实例 Profile 完成一次执行 | **已完成** |
 | 2 | Plugin API 与 Plugin Host | 建立插件契约、注册、授权、调用和生命周期 | 待开始 |
 | 3 | Storage 数据库边界 | SQL、DDL、迁移和 CLI/Link 状态统一归 Storage | 待开始 |
 | 4 | HarnessBackend | 将单 Agent 执行循环收敛为可替换 Harness 后端 | 待开始 |

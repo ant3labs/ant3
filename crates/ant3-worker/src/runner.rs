@@ -460,19 +460,16 @@ pub(super) async fn execute(
     } else {
         None
     };
-    // Standalone fixture runs exercise adapters in test builds only.
-    if board.is_none() && audit.is_none() {
-        return Err(fault(409, "board_context_required"));
-    }
-    let solo = target
+    let direct = board.is_none() && audit.is_none();
+    let solo = direct || target
         .as_ref()
         .is_some_and(|task| task["collaboration"] == false);
-    let root = target.as_ref().is_some_and(|task| task["parent_id"].is_null());
+    let root = direct || target.as_ref().is_some_and(|task| task["parent_id"].is_null());
     let mut instructions = format!(
         "{}\nPurpose: {}\nObjective: {}",
         preset.instructions, preset.purpose, preset.objective
     );
-    let native = board.is_some() && !use_external_agent && audit.is_none();
+    let native = !use_external_agent && audit.is_none();
     let preset_end = instructions.len();
     let phase = super::harness::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
     if audit.is_none() && let Some(path) = &workspace {
@@ -493,7 +490,7 @@ pub(super) async fn execute(
             instructions.push_str("\nPeer cross-check: use platform.board.swarm offer for a material claim when peers are active. Take another member's open check if feasible, independently verify it and publish evidence under its key. Reconcile disagreements before delivery. Do not wait for unavailable peers or claim a check without evidence.");
         }
     }
-    if root && !use_external_agent && !query {
+    if root && board.is_some() && !use_external_agent && !query {
         instructions.push_str("\nReply directly for answers and local changes. Only for a standalone deliverable use platform.board.delivery before replying (delivery, or review for explicit sign-off). Resolve preflight gaps first. For published files omit summary and link current versions as [name](ant3-artifact:ID). For inline documents give a short tool summary and full Markdown reply. Execution approvals remain separate.");
     }
     // Keep role and phase differences behind the common skill catalog and
