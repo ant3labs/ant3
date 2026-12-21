@@ -13,7 +13,7 @@ mod collections;
 mod events;
 mod link;
 mod remote_worker;
-mod settings;
+pub mod settings;
 mod telemetry;
 
 pub use types::{CliServerStatus, PairingAccess, PairingRedemption, TelemetrySettings};

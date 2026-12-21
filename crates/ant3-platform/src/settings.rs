@@ -11,7 +11,7 @@ use ant3_domain::energy::{
     ENERGY_UNKNOWN_COST,
 };
 use ant3_domain::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -27,22 +27,7 @@ impl Store {
 
     /// Stable per workshop database. Never derive routing hints from user text or paths.
     pub fn prompt_cache_namespace(&self) -> PResult<String> {
-        use rusqlite::OptionalExtension;
-        self.transaction(|tx| {
-            let load = || tx.query_row(
-                "SELECT json_extract(value,'$') FROM settings WHERE key='prompt_cache_namespace'",
-                [], |row| row.get::<_, String>(0),
-            );
-            if let Some(id) = load().optional()? {
-                return Ok(id);
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO settings(key,value,updated_at)
-                 VALUES ('prompt_cache_namespace',json_quote(lower(hex(randomblob(16)))),unixepoch()*1000)",
-                [],
-            )?;
-            Ok(load()?)
-        })
+        self.ensure_prompt_cache_namespace()
     }
 }
 
@@ -148,9 +133,8 @@ impl TraceSettings {
 impl Settings {
     pub(crate) fn effective_permissions(&self, tx: &Transaction<'_>, kind: AntKind) -> PResult<ExecutionPermissions> {
         let mut rights = self.ant_permissions.for_kind(kind);
-        let mut query = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
-        for row in query.query_map([], |r| r.get::<_, String>(0))? {
-            let ceiling: AntPermissions = serde_json::from_str(&row?)?;
+        for body in ant3_storage::repositories::settings::workshop_ceiling_values(tx)? {
+            let ceiling: AntPermissions = serde_json::from_str(&body)?;
             rights = rights.intersect(ceiling.for_kind(kind));
         }
         Ok(rights)
@@ -178,20 +162,13 @@ impl Settings {
         settings[key] = value.clone();
         let Ok(candidate) = serde_json::from_value::<Self>(settings) else { return Ok(false) };
         if candidate.validate().is_err() { return Ok(false); }
-        tx.execute(
-            "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-            params![key, value.to_string(), now()],
-        )?;
+        ant3_storage::repositories::settings::upsert_setting(tx, key, &value.to_string(), now())?;
         Ok(true)
     }
 
     pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
         let mut settings = Self::default();
-        let mut stmt = tx.prepare("SELECT key,value FROM settings")?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (key, body) in rows {
+        for (key, body) in ant3_storage::repositories::settings::load_rows(tx)? {
             match key.as_str() {
                 "review_level" => settings.review_level = serde_json::from_str(&body)?,
                 "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
@@ -225,11 +202,7 @@ impl Settings {
                 serde_json::to_value(&settings.acp_default_models)?,
             ),
         ] {
-            tx.execute(
-                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
-                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-                params![key, section.to_string(), now()],
-            )?;
+            ant3_storage::repositories::settings::upsert_setting(tx, key, &section.to_string(), now())?;
         }
         Ok(())
     }

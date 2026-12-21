@@ -68,6 +68,9 @@ impl Store {
     pub fn setting_json(&self, key: &str) -> PResult<Option<String>> {
         self.database.setting_json(key)
     }
+    pub fn ensure_prompt_cache_namespace(&self) -> PResult<String> {
+        self.database.ensure_prompt_cache_namespace()
+    }
     pub fn set_setting_json(&self, key: &str, value: &str) -> PResult<()> {
         self.database.set_setting_json(key, value)
     }
