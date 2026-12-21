@@ -22,10 +22,8 @@ impl Store {
     ) -> PResult<Configuration> {
         use crate::settings::Settings;
         self.transaction(|tx| {
-            let template: String = tx.query_row(
-                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-                params![name, version], |row| row.get(0)
-            ).optional()?.ok_or_else(|| fault(404, "preset_not_found"))?;
+            let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
+                .ok_or_else(|| fault(404, "preset_not_found"))?;
             let mut current: Configuration = saved_configuration(tx, name, version)?
                 .map(serde_json::from_value).transpose()?.unwrap_or_default();
             let execution_changed = patch.execution.is_some();
@@ -67,10 +65,8 @@ impl Store {
             if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
                 return Err(fault(400, "preset_configuration_too_large"));
             }
-            tx.execute(
-                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
-                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-                params![key(name, version), body, now()],
+            ant3_storage::repositories::presets::upsert_configuration_tx(
+                tx, &key(name, version), &body, now(),
             )?;
             Ok(current)
         })
@@ -98,13 +94,7 @@ impl Store {
             return Err(fault(400, "invalid_preset"));
         }
         self.transaction(|tx| {
-            let template: String = tx
-                .query_row(
-                    "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-                    params![name, version],
-                    |row| row.get(0),
-                )
-                .optional()?
+            let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
                 .ok_or_else(|| fault(404, "preset_not_found"))?;
             save_configuration(self, tx, name, version, &template, configuration)
         })
@@ -213,21 +203,7 @@ fn model_provider_in(
     tx: &Transaction<'_>,
     choice: &ModelChoice,
 ) -> PResult<Arc<ant3_models::Provider>> {
-    let saved: Option<(String, String, String, String, String)> = tx
-        .query_row(
-            "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
-            [&choice.service],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .optional()?;
+    let saved = ant3_storage::repositories::models::provider_fields_tx(tx, &choice.service)?;
     let Some((protocol, base, key, models, options)) = saved else {
         let provider = store
             .startup_models
