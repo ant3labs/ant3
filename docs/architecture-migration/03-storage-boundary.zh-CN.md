@@ -107,11 +107,11 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | 范围 | 结果 |
 | --- | ---: |
 | `ant3-platform/src` SQL 语句关键字行 | 0 |
-| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 169 行，28 个文件 |
+| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 167 行，28 个文件 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion 和 Workshop signal 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 49 个 `Store::transaction` 或 `Store::board_transaction` 调用点，另有 169 行 SQLite/`Transaction` 相关引用，涉及 28 个文件。剩余入口集中在 Board 主编排、Leases、Runs、Fleets、Schedules、Workshop、Demand、Assists、Coverage、Audit、Messaging、Colony Environment、Workspace、Knowledge、Learning 和 Presets。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
+Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal 和 Messaging send 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 48 个 `Store::transaction` 或 `Store::board_transaction` 调用点，另有 167 行 SQLite/`Transaction` 相关引用，涉及 28 个文件。剩余入口集中在 Board 主编排、Leases、Runs、Fleets、Schedules、Workshop、Demand、Assists、Coverage、Audit、Messaging reconcile、Colony Environment、Workspace、Knowledge、Learning 和 Presets。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
 
 ## 本次暂停的提交与验证
 
