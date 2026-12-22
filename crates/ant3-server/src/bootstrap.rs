@@ -320,7 +320,12 @@ pub async fn start_with_desktop_preferences(
     store.seed_builtin_presets(&protocol)?;
     // Reject incomplete classifier configuration before accepting work.
     if store.core_enabled()? {ant3_platform::routing::Router::from_env(&configured_models)?;}
-    runtime::recover_with_executors(&store, &configured_models, &acp.snapshot()).await?;
+    runtime::recover_sessions(&store).await?;
+    ant3_platform::control_tick::recover(
+        &store,
+        &configured_models,
+        &acp.snapshot().ids().map(str::to_owned).collect::<Vec<_>>(),
+    )?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
     store.recover_colony_scans()?;

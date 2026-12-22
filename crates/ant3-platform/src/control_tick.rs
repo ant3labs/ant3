@@ -130,6 +130,13 @@ pub async fn run<F>(
     }
 }
 
+/// Recover persisted control-plane state before accepting new work.
+pub fn recover(store: &Store, models: &Models, acp_executors: &[String]) -> PResult<()> {
+    store.recover_startup()?;
+    let reviewers = ControlPlaneTick::reviewers(store, models, acp_executors);
+    ControlPlaneTick::default().reconcile(store, reviewers)
+}
+
 fn reviewer_available(store: &Store, models: &Models, acp_executors: &[String], kind: AntKind) -> bool {
     let (name, version) = kind.preset();
     let Ok(configuration) = store.preset_configuration(name, version) else {

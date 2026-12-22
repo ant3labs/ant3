@@ -32,7 +32,7 @@ mod titles;
 mod self_check;
 pub mod workspaces;
 pub mod remote;
-pub use recovery::{recover, recover_with_executors, recover_with_models};
+pub use recovery::recover_sessions;
 pub use ant3_acp::{AcpExecutors, AcpSource};
 pub use colony_memory::STDIO_FLAG as COLONY_ENVIRONMENT_MCP_FLAG;
 pub use ant3_mcp::mcp::stdio_bridge as colony_environment_mcp;
