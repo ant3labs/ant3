@@ -518,11 +518,8 @@ impl Store {
         call_id: &str,
         body: Value,
     ) -> PResult<()> {
-        self.board_transaction(|tx| {
-            ant3_storage::Database::record_remote_tool_completion_tx(
-                tx, run, worker, name, call_id, body,
-            )
-        })
+        self.database
+            .record_remote_tool_completion(run, worker, name, call_id, body)
     }
     pub fn clear_remote_worker_connection(&self, token: &str) -> PResult<()> {
         self.database.clear_remote_worker_connection(token)
@@ -601,9 +598,7 @@ impl Store {
         self.database.latest_events(limit)
     }
     pub fn record(&self, kind: &str, subject: &str, body: Value) -> PResult<()> {
-        // Acquire the writer before reading the worker lease. A deferred
-        // transaction cannot upgrade a stale WAL snapshot after another commit.
-        self.board_transaction(|tx| event(tx, kind, subject, body))
+        self.database.append_event(kind, subject, body)
     }
 }
 pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value) -> PResult<()> {
