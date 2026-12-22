@@ -76,7 +76,7 @@ fn temporary_path(store: &Store, instance: &str) -> PResult<String> {
 pub(crate) fn guidance(store: &Store, instance: &str, root: &Path) -> PResult<String> {
     let temporary = temporary_path(store, instance)?;
     fs::create_dir_all(resolved(root, &temporary)?).map_err(io)?;
-    Ok(format!("\nAll agents and tasks on this device share the workspace root. Inspect relevant existing files before creating new ones. Organize durable files by project or purpose, reuse existing project folders and preserve unrelated work. Do not create per-agent or per-task output directories. Use {temporary}/ for scratch only. Read before replacing files and supply expected_digest. Shell and ACP use the live workspace. Other tasks can see changes immediately. Prefer version-checked file tools for existing files. For known command outputs supply track_paths relative to ANT3_WORKSPACE for history. Avoid concurrent edits to the same file. Finish background sessions with write_stdin and verify outputs. On edit_conflict re-read before retrying."))
+    Ok(format!("\n{}", super::prompts::WORKSPACE_GUIDANCE.text.replace("{temporary}", &temporary)))
 }
 
 pub(crate) fn check_scope(store:&Store,instance:&str,path:&str) -> PResult<()> {

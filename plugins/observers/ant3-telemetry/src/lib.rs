@@ -263,28 +263,7 @@ fn text(value: &Value) -> Value {
         return Value::Null;
     };
     let preview = &raw[..raw.floor_char_boundary(4096)];
-    let lower = preview.to_ascii_lowercase();
-    if [
-        "authorization",
-        "bearer ",
-        "sk-",
-        "cookie",
-        "password",
-        "passwd",
-        "token",
-        "secret",
-        "api_key",
-        "api-key",
-        "apikey",
-        "private key",
-        "base64,",
-        "密码",
-        "密钥",
-        "口令",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-    {
+    if ant3_plugin_api::security::contains_sensitive_shape(preview) {
         return json!("[redacted]");
     }
     if raw.len() > preview.len() {

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 ant3-storage = { path = "../../../crates/ant3-storage" }
 anyhow = "1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }

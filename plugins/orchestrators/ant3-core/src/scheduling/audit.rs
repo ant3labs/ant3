@@ -31,10 +31,10 @@ pub fn plan(task: &Value, reviewers: Option<Reviewers>) -> PResult<Option<AuditP
     };
     let unavailable = match kind {
         AntKind::Soldier if !reviewers.soldier => {
-            Some(("soldier_unavailable", "兵蚁不可用，未完成 L4 专业审计。"))
+            Some(("soldier_unavailable", "No Soldier reviewer is available, so the L4 professional audit was not completed."))
         }
         AntKind::Worker if !reviewers.worker => {
-            Some(("reviewer_unavailable", "没有可用的核验者，请人工复核。"))
+            Some(("reviewer_unavailable", "No reviewer is available. Human review is required."))
         }
         _ => None,
     };

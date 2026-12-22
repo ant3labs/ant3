@@ -641,6 +641,7 @@ dependencies = [
 name = "ant3-telemetry"
 version = "0.1.0"
 dependencies = [
+ "ant3-plugin-api",
  "ant3-storage",
  "anyhow",
  "opentelemetry",

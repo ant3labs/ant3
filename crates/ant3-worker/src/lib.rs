@@ -22,6 +22,7 @@ mod harness;
 mod interaction;
 pub use interaction::file_runtime_available;
 mod plugins;
+mod prompts;
 mod tool_hosts;
 mod recovery;
 mod runner;

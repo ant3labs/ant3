@@ -6,6 +6,16 @@ When handling a request about an Apple platform app, use the platform convention
 
 For every line of code and every architecture decision, ask whether the least capable AI model that we support could understand its purpose, data flow, constraints, and failure behavior from the local context. Prefer explicit names, small single-purpose functions, visible data flow, typed boundaries, and declarative manifests. Keep important decisions close to the data and capability declarations that explain them. Avoid hidden conventions, magic strings, language-specific keyword matching, long condition chains, and abstractions that require repository-wide archaeology. When complexity is necessary, make it legible through types, schemas, manifests, focused comments, and nearby documentation. Before committing, review the change as a cold reader and simplify or document anything that cannot be inferred reliably from the surrounding code.
 
+# Directory stability
+
+Treat the repository tree as a public architecture surface. Keep a module in
+the directory that owns its responsibility, keep cross-cutting contracts in a
+shared contract crate, and do not create parallel copies, compatibility
+aliases, or catch-all folders to avoid choosing an owner. Move a path only when
+ownership changes or the current location prevents a clear dependency
+boundary. A move must update imports, manifests, generated capability
+documentation, and the owning prompt or plugin catalog in the same change.
+
 # Committing and Pushing
 
 After completing and validating changes in this repository, commit them by default, push to the current branch's upstream, and verify that the remote contains the commit. Follow any explicit request to keep the commit local or skip the push.

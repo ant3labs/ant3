@@ -424,7 +424,7 @@ fn insert_task(
         json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":ant3_core::scheduling::board::initial_state(source)}),
     )
 }
-pub use ant3_core::protocol::execution::{needs_public_lookup, task_prompt};
+pub use ant3_core::protocol::execution::{requires_public_lookup, task_prompt};
 
 pub(crate) fn settle(
     tx: &Transaction<'_>,
@@ -1186,10 +1186,10 @@ impl Store {
                 return Ok(false);
             }
             let answer = board_read_models::clarification_answer(tx, run, id)?;
-            let Some(answer) = answer else {
+            let Some(_answer) = answer else {
                 return Ok(false);
             };
-            if !needs_public_lookup(&t, &answer) {
+            if !requires_public_lookup(&t) {
                 return Ok(false);
             }
             let permissions = Settings::load(tx)?.ant_permissions;

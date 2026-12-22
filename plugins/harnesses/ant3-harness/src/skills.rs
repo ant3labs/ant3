@@ -328,7 +328,7 @@ impl Skill for FileSkill {
             let mut instructions = body;
             if !bundle.manifest.resources.is_empty() {
                 instructions.push_str(&format!(
-                    "\n\n参考资源（通过 {} 按 id 读取，不执行脚本）：",
+                    "\n\nReference resources (read by ID through {} and never execute scripts):",
                     bundle.resource_tool_name()
                 ));
                 for resource in &bundle.manifest.resources {
@@ -361,7 +361,7 @@ impl Tool for ResourceReader {
         ToolSpec {
             name: self.bundle.resource_tool_name(),
             description: format!(
-                "按 ID 读取 {} 插件声明的参考资源",
+                "Read a reference resource declared by the {} plugin by ID",
                 self.bundle.manifest.name
             ),
             parameters: json!({"type":"object","properties":{"id":{"type":"string","enum":self.bundle.manifest.resources.iter().map(|r|&r.id).collect::<Vec<_>>()}},"required":["id"],"additionalProperties":false}),

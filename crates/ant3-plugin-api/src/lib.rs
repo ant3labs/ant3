@@ -16,6 +16,7 @@ pub mod history;
 pub mod learning;
 pub mod lease;
 pub mod runtime;
+pub mod security;
 pub mod execution;
 pub mod environment;
 

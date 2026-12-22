@@ -20,7 +20,7 @@ pub fn project(members: &[(&str, &str)], board: &mut Value, at: i64) {
         let name = members
             .iter()
             .find(|(id, _)| Some(*id) == task["source_device"].as_str())
-            .map_or("本机", |(_, name)| *name);
+            .map_or("local device", |(_, name)| *name);
         joined.entry(root.clone()).or_default().push(json!({"device_name":name,"questions":task["questions"],"finished_at":task["finished_at"],"device_id":task["source_device"],"instance_id":task["instance_id"],"run_id":task["run_id"],"task_id":task["id"],"state":task["state"],"output":task["result"]["output"],"error":task["error"]}));
         if task["id"] != root && roots.contains(&task["participation_root"]) {
             owners.insert(task["id"].clone(), json!(root));
@@ -101,7 +101,7 @@ pub fn project(members: &[(&str, &str)], board: &mut Value, at: i64) {
                         format!(
                             "**{}**\n\n{}",
                             p["device_name"].as_str().unwrap_or_default(),
-                            p["output"].as_str().unwrap_or("（无文本结果）")
+                            p["output"].as_str().unwrap_or("(no text result)")
                         )
                     })
                     .collect::<Vec<_>>()
@@ -119,7 +119,7 @@ pub fn project(members: &[(&str, &str)], board: &mut Value, at: i64) {
                     });
                 if all_terminal || task["participation_state"] == "expired" {
                     task["state"] = json!("failed");
-                    task["error"] = json!(format!("工作坊任务未全部完成（{complete}/{expected}）"));
+                    task["error"] = json!(format!("Workshop task did not complete all participants ({complete}/{expected})."));
                 } else {
                     task["state"] = json!("waiting");
                     task["finished_at"] = Value::Null;

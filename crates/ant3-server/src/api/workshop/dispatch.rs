@@ -162,7 +162,7 @@ pub(super) async fn automatic(
     if input.continue_task_id.is_some() || input.reply_to_instance_id.is_some() {
         return Err(fault(400, "invalid_execution_device"));
     }
-    req=ant3_core::workshop::dispatch::requirements(req,&publication.instructions)?;
+    req=ant3_core::workshop::dispatch::requirements(req)?;
     // A retry must honor the durable owner even while its capabilities are stale.
     let existing = app.store.workshop_command_owner(&g.workshop, &key)?;
     let device = match existing {

@@ -238,6 +238,7 @@ crates/
 │   │   ├── orchestrator.rs
 │   │   ├── permissions.rs
 │   │   ├── runtime.rs
+│   │   ├── security.rs
 │   │   ├── tool.rs
 │   │   ├── transport.rs
 │   │   └── workspace.rs
@@ -403,6 +404,7 @@ crates/
     │   ├── local.rs
     │   ├── observations.rs
     │   ├── plugins.rs
+    │   ├── prompts.rs
     │   ├── recovery.rs
     │   ├── remote.rs
     │   ├── runner.rs
@@ -433,6 +435,7 @@ plugins/
 │   │   │   ├── limits.rs
 │   │   │   ├── policy.rs
 │   │   │   ├── prompt.rs
+│   │   │   ├── prompts.rs
 │   │   │   ├── registry.rs
 │   │   │   ├── session.rs
 │   │   │   ├── skills.rs
@@ -540,6 +543,7 @@ plugins/
 │   │   │   ├── limits.rs
 │   │   │   ├── messaging.rs
 │   │   │   ├── notes.rs
+│   │   │   ├── prompts.rs
 │   │   │   ├── research.rs
 │   │   │   ├── roles.rs
 │   │   │   └── traces.rs

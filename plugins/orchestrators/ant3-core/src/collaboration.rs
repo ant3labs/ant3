@@ -98,14 +98,14 @@ impl Preferences {
         let mut lines = Vec::new();
         for dimension in GROUPS.iter().flat_map(|g| g.dimensions) {
             if let Some(selected) = self.0.get(dimension.id) {
-                let labels: Vec<_> = dimension
+                let selected_ids: Vec<_> = dimension
                     .options
                     .iter()
                     .filter(|(id, _)| selected.contains(*id))
-                    .map(|(_, label)| *label)
+                    .map(|(id, _)| *id)
                     .collect();
-                if !labels.is_empty() {
-                    lines.push(format!("{}（{}）", dimension.title, labels.join("、")));
+                if !selected_ids.is_empty() {
+                    lines.push(format!("{}: {}", dimension.id, selected_ids.join(", ")));
                 }
             }
         }
@@ -114,7 +114,7 @@ impl Preferences {
         }
         format!(
             "\nOperator collaboration preferences. Choose applicable options for this task. Unspecified dimensions are automatic. Respect the user request, permissions, available tools, budget and mandatory checks.\n{}",
-            lines.join("，")
+            lines.join("; ")
         )
     }
 }

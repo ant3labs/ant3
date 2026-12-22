@@ -1,6 +1,7 @@
 //! Ant³ colony rules, collaboration protocol and optional orchestration plugin.
 pub mod algorithms;
 pub mod protocol;
+pub mod prompts;
 pub mod scheduling;
 pub mod tools;
 pub mod workshop;

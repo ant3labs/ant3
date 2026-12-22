@@ -131,7 +131,8 @@ impl Votes {
     }
 }
 
-pub fn requirements(mut req: Value, instructions: &str) -> PResult<Value> {
+/// Validate structured workshop requirements without guessing from prose.
+pub fn requirements(req: Value) -> PResult<Value> {
     if !req.is_null() {
         let map = req
             .as_object()
@@ -148,15 +149,6 @@ pub fn requirements(mut req: Value, instructions: &str) -> PResult<Value> {
             if !valid {
                 return Err(fault(400, "invalid_workshop_requirements"));
             }
-        }
-    }
-    if req.is_null() {
-        let lower = instructions.to_lowercase();
-        if lower.contains("xcodebuild") || lower.contains("xcode 构建") {
-            req = json!({"xcode":true});
-        }
-        if lower.contains("在 linux 上") || lower.contains("在linux上") {
-            req = json!({"os":"linux"});
         }
     }
     Ok(req)

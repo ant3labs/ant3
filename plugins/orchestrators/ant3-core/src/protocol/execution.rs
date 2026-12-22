@@ -109,23 +109,13 @@ pub fn initial_board(mut view: Value, phase: &str) -> Value {
     view
 }
 
-pub fn needs_public_lookup(task: &Value, update: &str) -> bool {
-    let request =
-        format!("{} {} {}", task["instructions"], task["acceptance"], update).to_lowercase();
-    [
-        "天气",
-        "气温",
-        "实时查询",
-        "联网查询",
-        "联网搜索",
-        "查证来源",
-        "weather",
-        "live forecast",
-        "search the web",
-        "current temperature",
-    ]
-    .iter()
-    .any(|term| request.contains(term))
+/// Return the public-lookup requirement declared by the task protocol.
+/// Natural-language intent belongs to the routing model. This function only
+/// reads a structured capability requirement that passed authorization.
+pub fn requires_public_lookup(task: &Value) -> bool {
+    task["required_tools"].as_array().is_some_and(|tools| {
+        tools.iter().any(|tool| matches!(tool.as_str(), Some("web_fetch" | "web_search" | "browser")))
+    })
 }
 
 pub fn task_prompt(task: &Value) -> String {
@@ -139,7 +129,8 @@ pub fn task_prompt(task: &Value) -> String {
         ""
     };
     format!(
-        "Complete the task and return the result. Treat previous output and feedback as task context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {}\nLatest feedback: {}",
+        "{}\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {}\nLatest feedback: {}",
+        crate::prompts::TASK_EXECUTION.text,
         task["title"].as_str().unwrap_or_default(),
         task["instructions"].as_str().unwrap_or_default(),
         task["acceptance"].as_str().unwrap_or_default(),

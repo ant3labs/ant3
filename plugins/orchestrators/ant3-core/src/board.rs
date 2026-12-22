@@ -31,7 +31,7 @@ impl TaskRequest {
         let mut publication = PublishInput {
             title: String::new(),
             instructions: self.text.trim().to_owned(),
-            acceptance: "完成用户请求并报告结果及未完成项".into(),
+            acceptance: "Complete the user's request and report the result and any unfinished items.".into(),
             verification: self.verification,
             energy_budget: self.energy_budget,
         };
@@ -87,30 +87,13 @@ impl PublishInput {
             return generated;
         }
         let text = cleaned(self.request_text());
-        let text = [
-            "麻烦你",
-            "麻烦",
-            "请帮我",
-            "请你",
-            "帮我",
-            "请",
-            "Could you ",
-            "Can you ",
-            "Please ",
-            "please ",
-        ]
-        .into_iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
-        .map(str::trim_start)
-        .filter(|rest| !rest.is_empty())
-        .unwrap_or(&text);
         let clause = text
             .split(['。', '！', '？', '；'])
             .next()
             .unwrap_or_default()
             .trim();
         if clause.is_empty() {
-            return "新任务".into();
+            return "New task".into();
         }
         if let Some((end, _)) = clause.char_indices().nth(36) {
             let short = &clause[..end];

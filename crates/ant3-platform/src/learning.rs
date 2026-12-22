@@ -26,37 +26,7 @@ struct Candidate {
 }
 
 fn safe(s: &str, limit: usize) -> bool {
-    let lower = s.to_lowercase();
-    !s.trim().is_empty()
-        && s.len() <= limit
-        && !s.chars().any(char::is_control)
-        && ![
-            "password",
-            "passwd",
-            "api_key",
-            "apikey",
-            "api-key",
-            "authorization",
-            "bearer ",
-            "secret",
-            "token=",
-            "private key",
-            "sk-",
-            "密钥",
-            "密码",
-            "口令",
-            "验证码",
-            "凭据",
-            "令牌",
-            "@",
-            "https://",
-            "http://",
-        ]
-        .iter()
-        .any(|v| lower.contains(v))
-        && !s.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| {
-            word.len() >= 32 || (word.len() >= 8 && word.bytes().all(|b| b.is_ascii_digit()))
-        })
+    ant3_plugin_api::security::safe_memory_text(s, limit)
 }
 
 // Require the actual project/topic phrase. Do not infer device scope from a model's label.

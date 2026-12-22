@@ -7,11 +7,17 @@ pub mod context;
 pub mod driver;
 pub mod policy;
 pub mod prompt;
+pub(crate) mod prompts;
 pub mod session;
 pub mod skills;
 pub mod trace;
 pub mod transport;
 pub mod work;
+
+/// Return metadata for the built-in model-facing harness prompts.
+pub fn prompt_catalog() -> serde_json::Value {
+    prompts::catalog_value()
+}
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
