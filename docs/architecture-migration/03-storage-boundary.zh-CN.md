@@ -106,7 +106,7 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 
 | 范围 | 结果 |
 | --- | ---: |
-| `ant3-platform/src` SQL、SQLite 类型和事务关键字扫描行 | 705 |
+| `ant3-platform/src` SQL、SQLite 类型和事务关键字扫描行 | 694 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
