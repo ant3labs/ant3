@@ -101,9 +101,8 @@ impl Store {
         evidence: &Evidence,
         candidates: &[Value],
     ) -> PResult<usize> {
-        self.transaction(|tx|{
-            let mut saved=0;
-            for raw in candidates.iter().take(5) {
+        let mut rows = Vec::new();
+        for raw in candidates.iter().take(5) {
                 let Ok(c)=serde_json::from_value::<Candidate>(raw.clone()) else {continue};
                 let key=c.key.trim();
                 let scope=c.scope.trim();
@@ -130,13 +129,19 @@ impl Store {
                 let hash=crate::workspaces::digest(format!("{kind}\0{}\0{}",scope.to_lowercase(),key.to_lowercase()));
                 let id=format!("learned-{}",&hash[7..]);
                 let name=format!("{} · {scope} · {key}",label);
-                saved+=ant3_storage::repositories::knowledge::save_private_memory(
-                    tx, &id, kind, scope, &name, text, run, &reference, at, at+days*86_400_000,
-                )?;
-            }
-            ant3_storage::repositories::knowledge::prune_private_memory(tx, now())?;
-            Ok(saved)
-        })
+                rows.push(ant3_storage::repositories::knowledge::PrivateMemoryWrite {
+                    id,
+                    kind: kind.to_owned(),
+                    scope: scope.to_owned(),
+                    name,
+                    text: text.to_owned(),
+                    source_run: run.to_owned(),
+                    evidence: reference,
+                    observed_at: at,
+                    expires_at: at + days * 86_400_000,
+                });
+        }
+        self.database().save_private_memories(&rows, now())
     }
 
     pub fn recall_workshop(&self, query: &str) -> PResult<Vec<Value>> {

@@ -231,6 +231,46 @@ pub fn save_private_memory(
     )?)
 }
 
+pub struct PrivateMemoryWrite {
+    pub id: String,
+    pub kind: String,
+    pub scope: String,
+    pub name: String,
+    pub text: String,
+    pub source_run: String,
+    pub evidence: String,
+    pub observed_at: i64,
+    pub expires_at: i64,
+}
+
+impl crate::Database {
+    pub fn save_private_memories(
+        &self,
+        rows: &[PrivateMemoryWrite],
+        at: i64,
+    ) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            let mut saved = 0;
+            for row in rows {
+                saved += save_private_memory(
+                    tx,
+                    &row.id,
+                    &row.kind,
+                    &row.scope,
+                    &row.name,
+                    &row.text,
+                    &row.source_run,
+                    &row.evidence,
+                    row.observed_at,
+                    row.expires_at,
+                )?;
+            }
+            prune_private_memory(tx, at)?;
+            Ok(saved)
+        })
+    }
+}
+
 pub fn prune_private_memory(tx: &Transaction<'_>, at: i64) -> PResult<()> {
     tx.execute(
         "DELETE FROM learned_memory WHERE corrected=0 AND text IS NOT NULL AND
