@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const MAX_FRAME: u64 = 4 * 1024 * 1024;
-const PROTOCOL: &str = "2025-11-25";
+const PROTOCOL: &str = "2026-07-28";
 
 pub fn tools(allow_write: bool) -> Vec<Value> {
     let id = json!({"type":"string","minLength":1,"maxLength":80});
@@ -224,7 +224,7 @@ impl McpServer {
                     return Some(error(id, -32602, "protocolVersion is required"));
                 };
                 let version = match version {
-                    "2024-11-05" | "2025-03-26" | "2025-06-18" | PROTOCOL => version,
+                    "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" | PROTOCOL => version,
                     _ => PROTOCOL,
                 };
                 self.negotiated = true;

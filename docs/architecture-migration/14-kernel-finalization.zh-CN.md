@@ -19,6 +19,8 @@
 - 文档、架构图、能力索引、实现状态和源码路径
 - macOS App / iOS App 将要依赖的最终服务接口
 
+配置 precedence 见[配置来源与 precedence](14-config-precedence.zh-CN.md)，真实入口验收见[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。
+
 ## 完成条件
 
 - 依赖图没有未计划的上行依赖和循环。
@@ -65,19 +67,19 @@ crates/ant3-platform/src/storage/
 
 阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消和启动失败结算已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复仍未实现。
 
-#### 3. 配置来源尚未完全收口
+#### 3. 配置来源已形成公开 precedence 契约
 
-`ANT3_*` 环境变量仍分布在 Platform、Worker、CLI、Search、Documents、Server 和工具插件中，同时存在 DB settings 与文件配置。当前源码没有覆盖所有配置项的统一 precedence 证明。阶段 15 前需要固定并公开 `env > DB settings > file` 的适用范围、密钥读取方式和缺省行为，或者明确逐项例外。
+配置入口已经按配置族记录实际 precedence、密钥来源和例外。当前规则见[配置来源与 precedence](14-config-precedence.zh-CN.md)。Board legacy 开关、managed model service、Search 凭证和 ACP executor 清单各自保留明确例外，阶段 15 只调用 daemon 配置接口，不直接读取数据库或配置文件。
 
-#### 4. 真实 daemon 验收矩阵仍不完整
+#### 4. 真实 daemon 验收矩阵已建立
 
-当前文档没有一份以同一基线记录 Direct Run、Core Run、ACP Run、CLI、MCP 和设备连接的完整端到端响应、回执、`/health` 和产物清单。分布式 crate 的隔离检查通过，只能证明它没有进入默认依赖，不能证明多设备协作已经可用。该能力按照阶段 13 的决定继续标记为开发中。
+Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH transport 的现有真实验收已经汇总到[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。MCP stdio 已在当前 `main` 复核到 `2026-07-28` 协议协商。多设备分布式协作继续按阶段 13 标记为开发中，SSH 正反向隧道和写入型 MCP 场景仍是矩阵缺口。
 
 ### 阶段 14 的收口顺序
 
 1. 先保持本报告中的 SQL 阻塞项为未完成，按 Board、Runs、Fleets、Presets、Workspace、Knowledge、Telemetry 和协作消息的 Repository 域继续迁移。每个域都必须移除上层 `rusqlite` 类型、连接和 SQL 字符串，再进入下一个域。
 2. 阶段 5 的 Board ACP、审批、取消、时间线和失败结算已经完成记录。后续只需处理跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复。
-3. 列出配置键、来源和优先级的机器可读清单，确保 CLI、Server、Worker 和插件不各自解释同一键。
+3. 按配置 precedence 文档收口新增配置键，新增入口必须加入配置表和对应服务 API。
 4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
 5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。
 

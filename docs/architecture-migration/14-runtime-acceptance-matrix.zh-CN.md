@@ -1,0 +1,27 @@
+# 阶段 14 · Runtime 验收矩阵
+
+本矩阵汇总当前 `main` 的真实 daemon 验收记录。每一行都保留入口、响应、回执或事件证据。旧阶段记录的 Run ID 仍然对应已提交的源码基线，当前 ACP 场景使用阶段 5 的最新隔离 daemon 结果。
+
+| 场景 | 入口 | 结果 | 证据 |
+| --- | --- | --- | --- |
+| daemon 健康 | `GET /health` | 通过 | 返回 `200`、`status=ok`、`product=Ant³`、`stage=kernel-preview` |
+| Native Direct Run | HTTP Direct Run | 通过 | 阶段 9 Run `12c963126a4c4b4fbb8e25d11cfa4430` completed，`harness_backend=ant3-harness`，输出 `42` |
+| Core Run | Board / Core Orchestrator | 通过 | 阶段 10 Task `a6282a76e0b54dcb8c297d7f323975fe`，Run `a66bd159f2f6443398738068ba03adb4` completed，输出 `13`，事件含 `execution.model_started` |
+| Core 工具编排 | Board / Core tool | 通过 | 阶段 8 Run `04bbacb4a25b41fe91488cf5393bf286` 使用 `platform.board.progress`，输出 `17`，Task 与 Run 均 completed |
+| ACP Board Run | Board HTTP + 官方 Codex ACP | 通过 | Task `b95e5f412c414897ac16eb0161527fa5`，Run `6395a81a72ca402fac0eb6601a6c7003`，输出 `ACP_BOARD_OK`，`stop_reason=end_turn` |
+| ACP 权限审批 | Board approval callback | 通过 | Run `494402503c274dc88f15a936847f4c26` 的事件含 `execution.acp_request`、`run.question`、`run.approval_decided` 和 ACP 回执 |
+| ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
+| ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
+| CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
+| MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
+| MCP 写权限 | `--allow-write` | 已实现 | 工具目录按 `allow_write` 过滤，默认只暴露查询工具。独立写入任务的最新 daemon 记录尚需补充 |
+| Link / Gateway | 配对、Worker Connector、共享 Gateway | 通过 | 阶段 10 普通设备 Board 查询 `200`，Worker-only 端点按权限返回 `403`，撤销后 session 返回 `401` |
+| SSH transport | OpenSSH provider | 部分通过 | 阶段 10 provider 注册、HTTP fallback 和撤销通过，真实 SSH 正反向隧道及网络切换仍待设备验收 |
+| 多设备分布式协作 | `ant3-distributed` | 开发中 | 契约 crate 已隔离，未进入 Core、Platform、Worker、Server 或 Link 默认依赖，生产 Workshop 尚未接入 |
+
+## 当前缺口
+
+- MCP 的只读 stdio 入口已在当前 `main` 复核，写工具和外部 MCP Server 导入仍需要独立运行记录。
+- 设备连接的 HTTP Gateway、配对、撤销和 Worker Connector 已有真实证据。SSH 隧道、多设备网络切换和跨设备 Workshop 仍未完成。
+- ACP 跨 Run、暂停恢复和 daemon 重启后的 session 恢复不属于本矩阵已通过项目。
+- App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。
