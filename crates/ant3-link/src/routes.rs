@@ -7,8 +7,8 @@ use std::{
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::limits::{DISCOVERED_ROUTES as MAX_ROUTES, PAIRING_ROUTES};
 use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
+use crate::limits::{DISCOVERED_ROUTES as MAX_ROUTES, PAIRING_ROUTES};
 const PAIR_PATH: &str = "/ant3-share/pair";
 const MULTI_ROUTE_LINK: &str = "ant3://link/ant3-share/pair";
 
@@ -22,7 +22,7 @@ impl Route {
     pub fn new(endpoint: &str) -> Result<Self> {
         let endpoint = endpoint.trim();
         let endpoint = if endpoint.starts_with("ssh://") {
-            SshRoute::parse(endpoint)?.url.into()
+            ant3_ssh::normalize_route(endpoint)?
         } else {
             normalize_endpoint(endpoint)?
         };
@@ -89,7 +89,10 @@ impl FromStr for Invitation {
     type Err = anyhow::Error;
 
     fn from_str(link: &str) -> Result<Self> {
-        ensure!(link.len() <= crate::limits::PAIRING_LINK_BYTES, "pairing link is too long");
+        ensure!(
+            link.len() <= crate::limits::PAIRING_LINK_BYTES,
+            "pairing link is too long"
+        );
         let mut url = Url::parse(link.trim()).context("invalid Ant³ pairing link")?;
         ensure!(url.path() == PAIR_PATH, "invalid Ant³ pairing path");
         let envelope = url.scheme() == "ant3";
@@ -174,70 +177,9 @@ fn private_ipv4(ip: Ipv4Addr) -> bool {
     ip.is_loopback() || ip.is_private() || (first == 100 && (64..=127).contains(&second))
 }
 
-pub(crate) fn private_ip(ip: IpAddr) -> bool {
+pub fn private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => private_ipv4(ip),
         IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
-    }
-}
-
-pub(crate) struct SshRoute {
-    pub url: Url,
-    pub host: String,
-    pub user: Option<String>,
-    pub port: u16,
-    pub share_port: u16,
-}
-
-impl SshRoute {
-    pub fn parse(value: &str) -> Result<Self> {
-        ensure!(
-            value.len() <= MAX_ENDPOINT_BYTES,
-            "route address is too long"
-        );
-        let url = Url::parse(value).context("invalid SSH route")?;
-        let host = url
-            .host_str()
-            .context("SSH route is missing a host")?
-            .trim_matches(['[', ']']);
-        let user = url.username();
-        ensure!(
-            url.scheme() == "ssh"
-                && !host.is_empty()
-                && !host.starts_with('-')
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b))
-                && !user.starts_with('-')
-                && user
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                && url.password().is_none()
-                && matches!(url.path(), "" | "/")
-                && url.fragment().is_none(),
-            "use ssh://user@host:port?port=7344"
-        );
-        let port = url.port().unwrap_or(22);
-        let mut arguments = url.query_pairs();
-        let share_port = match arguments.next() {
-            Some((name, value)) if name == "port" => value
-                .parse::<u16>()
-                .context("invalid remote sharing port")?,
-            None => 7344,
-            _ => anyhow::bail!("SSH routes accept only the remote sharing port"),
-        };
-        ensure!(
-            arguments.next().is_none() && port != 0 && share_port != 0,
-            "invalid SSH route port"
-        );
-        let user = (!user.is_empty()).then(|| user.to_owned());
-        let host = host.to_owned();
-        Ok(Self {
-            url,
-            host,
-            user,
-            port,
-            share_port,
-        })
     }
 }

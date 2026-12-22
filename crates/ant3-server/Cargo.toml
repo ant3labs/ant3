@@ -16,7 +16,7 @@ ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 base64 = "0.23"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 ant3-telemetry = { path = "../ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
@@ -35,3 +35,8 @@ axum = { version = "0.8", features = ["multipart"] }
 fs2 = "0.4"
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
+ant3-ssh = { path = "../../plugins/transports/ant3-ssh" }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

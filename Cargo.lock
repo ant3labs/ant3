@@ -380,19 +380,14 @@ dependencies = [
 name = "ant3-link"
 version = "0.1.0"
 dependencies = [
- "ant3-domain",
- "ant3-storage",
+ "ant3-ssh",
  "anyhow",
- "axum",
  "futures-util",
- "libc",
  "reqwest 0.13.5",
  "ring",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "tokio",
- "tower-http",
  "url",
  "uuid",
 ]
@@ -498,6 +493,7 @@ dependencies = [
  "ant3-platform",
  "ant3-plugin-api",
  "ant3-plugin-host",
+ "ant3-ssh",
  "ant3-storage",
  "ant3-telemetry",
  "ant3-worker",
@@ -507,12 +503,14 @@ dependencies = [
  "base64 0.23.1",
  "fs2",
  "futures-util",
+ "libc",
  "reqwest 0.13.5",
  "ring",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+ "tower-http",
  "uuid",
 ]
 
@@ -538,6 +536,15 @@ dependencies = [
  "tokio",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ant3-ssh"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "tokio",
+ "url",
 ]
 
 [[package]]

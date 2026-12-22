@@ -1,23 +1,15 @@
-//! The scoped sharing endpoint and client route contract used by Ant³ hosts.
+//! Device pairing, route proofs and client connection protocols.
 mod limits;
 
 mod client;
 mod device;
-mod discovery;
-mod gateway;
+pub mod discovery;
 mod routes;
-mod sharing;
-mod ssh;
-mod store;
 
-pub use client::Connector;
+pub use client::{Connector, RouteCatalogStore};
 pub use device::device_kind;
 pub use discovery::RouteCatalog;
-pub use gateway::Gateway;
-pub use routes::{Invitation, Route, Routes, normalize_endpoint};
-pub use sharing::{ShareOptions, Sharing};
-pub use ssh::OutboundRelay;
-pub use store::{AccessEntry, AccessStore, PairingLink};
+pub use routes::{Invitation, Route, Routes, normalize_endpoint, private_ip};
 
 pub const WORKER_PERMISSION: u8 = 4;
 pub const WORKER_ID_HEADER: &str = "x-ant3-worker-id";

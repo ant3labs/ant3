@@ -6,21 +6,14 @@ rust-version = "1.99"
 license = "MIT"
 description = "Scoped multi-route access to an Ant³ runtime"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-
 [dependencies]
-ant3-domain = { path = "../ant3-domain" }
-ant3-storage = { path = "../ant3-storage" }
+ant3-ssh = { path = "../../plugins/transports/ant3-ssh" }
 anyhow = "1"
-axum = "0.8"
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream", "rustls"] }
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
 tokio = { version = "1", features = ["fs", "macros", "sync", "net", "process", "rt", "time"] }
-tower-http = { version = "0.6", features = ["compression-gzip"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

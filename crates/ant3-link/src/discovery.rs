@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::limits::DISCOVERED_ROUTES as MAX_DISCOVERED;
+pub use crate::limits::DISCOVERED_ROUTES as MAX_DISCOVERED;
 const PROBE_DOMAIN: &str = "ant3-route-proof-v1:";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,20 +13,20 @@ pub struct RouteCatalog {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ProofRequest {
+pub struct ProofRequest {
     pub nonce: String,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Proof {
+pub struct Proof {
     pub signature: String,
 }
 
-pub(crate) fn challenge(nonce: &str) -> String {
+pub fn challenge(nonce: &str) -> String {
     format!("{PROBE_DOMAIN}{nonce}")
 }
 
-pub(crate) fn to_hex(bytes: &[u8]) -> String {
+pub fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut text = String::with_capacity(2 * bytes.len());
     for byte in bytes {

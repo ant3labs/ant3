@@ -83,9 +83,9 @@
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
 | API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
 | 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs` | `crates/ant3-server/src/events/` |
-| 工作坊配对与备用路径 | `crates/ant3-link/src/gateway.rs`<br>`crates/ant3-storage/src/database.rs` | `crates/ant3-link/src/` |
+| 工作坊配对与备用路径 | `crates/ant3-server/src/sharing/gateway.rs`<br>`crates/ant3-storage/src/repositories/link.rs`<br>`crates/ant3-link/src/client.rs`<br>`plugins/transports/ant3-ssh/src/lib.rs` | `crates/ant3-server/src/sharing/`<br>`crates/ant3-link/src/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
-| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-link/src/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
+| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-server/src/sharing/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
 | 监督 Worker 与所有权 fencing | 尚无实现模块 | `crates/ant3-worker/src/` |
 | 远程控制面与 PostgreSQL | 尚无实现模块 | `crates/ant3-storage/src/`<br>`crates/ant3-worker/src/backends/` |
 | 涌现评估基线 | 尚无实现模块 | `docs/evaluation/` |
@@ -141,13 +141,9 @@ crates/
 │   │   ├── client.rs
 │   │   ├── device.rs
 │   │   ├── discovery.rs
-│   │   ├── gateway.rs
 │   │   ├── lib.rs
 │   │   ├── limits.rs
-│   │   ├── routes.rs
-│   │   ├── sharing.rs
-│   │   ├── ssh.rs
-│   │   └── store.rs
+│   │   └── routes.rs
 │   └── Cargo.toml
 ├── ant3-platform/
 │   ├── src/
@@ -254,6 +250,13 @@ crates/
 │   │   │   ├── status.rs
 │   │   │   ├── worker.rs
 │   │   │   └── workshop.rs
+│   │   ├── sharing/
+│   │   │   ├── gateway/
+│   │   │   │   └── forward.rs
+│   │   │   ├── access.rs
+│   │   │   ├── catalog.rs
+│   │   │   ├── gateway.rs
+│   │   │   └── mod.rs
 │   │   ├── bootstrap.rs
 │   │   ├── desktop_acp.rs
 │   │   ├── lib.rs
@@ -601,6 +604,11 @@ plugins/
 │   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── transports/
+│   ├── ant3-ssh/
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   └── route.rs
+│   │   └── Cargo.toml
 │   └── README.zh-CN.md
 └── README.zh-CN.md
 ```

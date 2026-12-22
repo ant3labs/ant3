@@ -119,7 +119,7 @@ impl Database {
     pub fn list_pairing_access(&self, now: i64) -> PResult<Vec<PairingAccess>> {
         let connection = self.lock()?;
         let mut query = connection.prepare(
-            "SELECT id,label,expires_at,0,last_seen,url,permissions,device_type
+            "SELECT id,label,expires_at,0,NULL,url,permissions,NULL
              FROM pairing_links WHERE expires_at>?1
              UNION ALL
              SELECT id,name,expires_at,1,last_seen,NULL,permissions,device_type

@@ -1,5 +1,6 @@
 use crate::output::{Mode, Table};
-use ant3_link::{AccessStore, Routes};
+use ant3_link::Routes;
+use ant3_server::sharing::AccessStore;
 use clap::{Args, Subcommand};
 use std::path::Path;
 

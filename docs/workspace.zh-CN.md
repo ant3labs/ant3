@@ -25,8 +25,9 @@
 | `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry` | 遥测事件导出 | domain、storage |
-| `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | domain、storage |
-| `ant3-server` | HTTP、认证、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、storage、telemetry、plugin-api、plugin-host |
+| `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | ssh |
+| `ant3-ssh` | OpenSSH 正向隧道与反向中继 | 无 |
+| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、ssh、storage、telemetry、plugin-api、plugin-host |
 | `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | domain、server、link、storage |
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
@@ -59,11 +60,11 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 | `ant3_platform::models` | `ant3_models`；平台保留重导出 |
 | 共享请求与策略类型 | `ant3_domain`；原平台业务模块保留对应重导出 |
 
-`ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备授权表和旧共享数据由 `ant3-link` 管理。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
+`ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备身份、配对授权、路由目录缓存和远程 Worker 连接数据由 Storage 的 Link Repository 管理；Server 持有配对授权服务。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
 
 任务请求、Preset 配置与执行权限定义在 `ant3-domain`，供应用和服务端共用。Harness、设备共享和内部工具扩展各自定义本层的容量限制。
 
-对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备配对与共享网关在 `ant3-link`，通过受设备授权的入口访问同一宿主。
+对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备共享 Gateway 位于 `ant3-server/src/sharing/`，协议、路由验证和连接器位于 `ant3-link`，OpenSSH 传输位于 `plugins/transports/ant3-ssh/`。
 
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 

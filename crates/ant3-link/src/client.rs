@@ -1,12 +1,11 @@
 use crate::discovery::Proof;
-use crate::ssh::Tunnel;
 use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
 use crate::{Route, RouteCatalog};
+use ant3_ssh::Tunnel;
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use std::{
-    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -34,8 +33,13 @@ struct ConnectionState {
 #[derive(Clone)]
 struct Discovery {
     token: String,
-    database: PathBuf,
-    environment_id: String,
+    cache: Arc<dyn RouteCatalogStore>,
+}
+
+/// Host-provided persistence for a paired environment's authenticated routes.
+pub trait RouteCatalogStore: Send + Sync {
+    fn load(&self) -> Result<Option<RouteCatalog>>;
+    fn save(&self, catalog: &RouteCatalog) -> Result<()>;
 }
 
 struct ActiveRoute {
@@ -61,17 +65,8 @@ impl Connector {
     }
 
     /// Enable discovery for a paired client. The cache contains routes and a public key.
-    pub fn with_discovery(
-        mut self,
-        token: String,
-        database: PathBuf,
-        environment_id: String,
-    ) -> Self {
-        self.discovery = Some(Discovery {
-            token,
-            database,
-            environment_id,
-        });
+    pub fn with_discovery(mut self, token: String, cache: Arc<dyn RouteCatalogStore>) -> Self {
+        self.discovery = Some(Discovery { token, cache });
         self
     }
 
@@ -211,9 +206,9 @@ impl Connector {
         }
         // Only race unauthenticated checks. Respect explicit SSH boundaries:
         // never start a tunnel while a preceding direct route can still win.
-        for batch in candidates.chunk_by(|a, b| {
-            !a.0.starts_with("ssh://") && !b.0.starts_with("ssh://")
-        }) {
+        for batch in
+            candidates.chunk_by(|a, b| !a.0.starts_with("ssh://") && !b.0.starts_with("ssh://"))
+        {
             let (address, learned) = batch[0];
             let (address, endpoint) = if address.starts_with("ssh://") {
                 if !state
@@ -226,7 +221,10 @@ impl Connector {
                 let Some(tunnel) = &state.tunnel else {
                     continue;
                 };
-                if !self.verified(&tunnel.endpoint, learned, catalog.as_ref()).await {
+                if !self
+                    .verified(&tunnel.endpoint, learned, catalog.as_ref())
+                    .await
+                {
                     continue;
                 }
                 (address, tunnel.endpoint.clone())
@@ -257,14 +255,23 @@ impl Connector {
         bail!("无法通过已保存的路径连接此 Ant³ 环境");
     }
 
-    async fn verified(&self, endpoint: &str, learned: bool, catalog: Option<&RouteCatalog>) -> bool {
+    async fn verified(
+        &self,
+        endpoint: &str,
+        learned: bool,
+        catalog: Option<&RouteCatalog>,
+    ) -> bool {
         if learned {
             return match catalog {
                 Some(catalog) => self.prove_route(endpoint, catalog, ROUTE_TIMEOUT).await,
                 None => false,
             };
         }
-        match self.host_id.as_deref().or_else(|| catalog.map(|c| c.host_id.as_str())) {
+        match self
+            .host_id
+            .as_deref()
+            .or_else(|| catalog.map(|c| c.host_id.as_str()))
+        {
             Some(expected) => self.match_identity(endpoint, expected, ROUTE_TIMEOUT).await,
             None => true,
         }
@@ -312,8 +319,13 @@ impl Connector {
     /// Check or revoke a saved Worker session without claiming a Run.
     pub async fn worker_session(&self, token: &str, revoke: bool) -> Result<bool> {
         let endpoint = self.endpoint().await?;
-        let method = if revoke { reqwest::Method::DELETE } else { reqwest::Method::GET };
-        let response = self.http
+        let method = if revoke {
+            reqwest::Method::DELETE
+        } else {
+            reqwest::Method::GET
+        };
+        let response = self
+            .http
             .request(method, format!("{endpoint}{PREFIX}/session"))
             .header(crate::DEVICE_TYPE_HEADER, crate::device_kind())
             .bearer_auth(token)
@@ -323,16 +335,22 @@ impl Connector {
         match response.status() {
             StatusCode::UNAUTHORIZED => Ok(false),
             StatusCode::NO_CONTENT if revoke => Ok(true),
-            StatusCode::OK if !revoke => Ok(response.json::<u8>().await? == crate::WORKER_PERMISSION),
+            StatusCode::OK if !revoke => {
+                Ok(response.json::<u8>().await? == crate::WORKER_PERMISSION)
+            }
             status => bail!("Worker session request failed (HTTP {status})"),
         }
     }
 
     pub async fn worker_request(
-        &self, token: &str, operation: &impl serde::Serialize,
+        &self,
+        token: &str,
+        operation: &impl serde::Serialize,
     ) -> Result<reqwest::Response> {
         let endpoint = self.endpoint().await?;
-        let mut request = self.http.post(format!("{endpoint}{PREFIX}{}", crate::WORKER_PATH))
+        let mut request = self
+            .http
+            .post(format!("{endpoint}{PREFIX}{}", crate::WORKER_PATH))
             .header(crate::DEVICE_TYPE_HEADER, crate::device_kind())
             .timeout(Duration::from_secs(8))
             .bearer_auth(token)
@@ -355,11 +373,18 @@ impl Connector {
 
     pub async fn pair_worker(invitation: &Invitation, name: String) -> Result<PairResponse> {
         let (pair, _) = Self::redeem(invitation, name, true).await?;
-        ensure!(pair.permissions == crate::WORKER_PERMISSION, "Use an invitation created with ant3 share invite --worker");
+        ensure!(
+            pair.permissions == crate::WORKER_PERMISSION,
+            "Use an invitation created with ant3 share invite --worker"
+        );
         Ok(pair)
     }
 
-    async fn redeem(invitation: &Invitation, name: String, worker_only: bool) -> Result<(PairResponse, String)> {
+    async fn redeem(
+        invitation: &Invitation,
+        name: String,
+        worker_only: bool,
+    ) -> Result<(PairResponse, String)> {
         let connector = Self::new(invitation.routes.clone(), invitation.host_id.clone())?;
         let endpoint = connector.endpoint().await?;
         let response = connector
@@ -377,7 +402,9 @@ impl Connector {
             .await
             .context("无法连接共享环境")?;
         match response.status() {
-            StatusCode::UNAUTHORIZED if worker_only => bail!("Provide an unused Worker invitation from ant3 share invite --worker"),
+            StatusCode::UNAUTHORIZED if worker_only => {
+                bail!("Provide an unused Worker invitation from ant3 share invite --worker")
+            }
             StatusCode::UNAUTHORIZED => bail!("配对链接已过期、已撤销或已使用"),
             StatusCode::OK => {}
             status => bail!("配对失败（HTTP {status}）"),
@@ -395,31 +422,18 @@ impl Connector {
 }
 
 async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<RouteCatalog> {
-    let database = discovery.database.clone();
-    let environment_id = discovery.environment_id.clone();
-    let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
-        let db = ant3_storage::Database::open(&database)?;
-        Ok(db.linked_route_catalog(&environment_id)?)
-    })
-    .await
-    .ok()?
-    .ok()??;
-    let catalog: RouteCatalog = serde_json::from_str(&bytes).ok()?;
+    let cache = discovery.cache.clone();
+    let catalog = tokio::task::spawn_blocking(move || cache.load())
+        .await
+        .ok()?
+        .ok()??;
     catalog.validate(expected).then_some(catalog)
 }
 
 async fn write_catalog(discovery: &Discovery, catalog: &RouteCatalog) {
-    let Ok(json) = serde_json::to_string(catalog) else {
-        return;
-    };
-    let database = discovery.database.clone();
-    let environment_id = discovery.environment_id.clone();
-    let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let db = ant3_storage::Database::open(&database)?;
-        db.save_linked_route_catalog(&environment_id, &json)?;
-        Ok(())
-    })
-    .await;
+    let cache = discovery.cache.clone();
+    let catalog = catalog.clone();
+    let saved = tokio::task::spawn_blocking(move || cache.save(&catalog)).await;
     if let Ok(Err(error)) = saved {
         eprintln!("could not save Ant³ route catalog: {error:#}");
     }

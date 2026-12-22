@@ -1,5 +1,8 @@
-use crate::routes::SshRoute;
+//! OpenSSH transport for forward tunnels and outbound relays.
+mod route;
 use anyhow::{Context, Result, bail};
+use route::SshRoute;
+pub use route::normalize_route;
 use std::{
     net::{Ipv4Addr, TcpListener},
     process::Stdio,
@@ -11,7 +14,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-pub(crate) struct Tunnel {
+pub struct Tunnel {
     pub endpoint: String,
     pub address: String,
     child: Child,

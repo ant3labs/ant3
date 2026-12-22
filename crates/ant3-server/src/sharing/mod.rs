@@ -1,6 +1,13 @@
 //! Listener, advertised path and relay lifecycle shared by desktop and CLI hosts.
-use crate::{AccessStore, Gateway, OutboundRelay};
+mod access;
+mod catalog;
+mod gateway;
+
+pub use access::{AccessEntry, AccessStore, PairingLink};
+use ant3_ssh::OutboundRelay;
 use anyhow::{Result, ensure};
+pub use catalog::StoredRouteCatalog;
+pub use gateway::Gateway;
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::runtime::Handle;
 

@@ -1,4 +1,5 @@
 pub mod api;
+pub mod sharing;
 mod bootstrap;
 pub mod desktop_acp;
 pub mod remote_worker;

@@ -1,11 +1,11 @@
-use crate::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
-use crate::{AccessStore, Identity, PREFIX, PairRequest, store::LEGACY_FULL_ACCESS, valid_secret};
-use crate::{Route, RouteCatalog, WORKER_ID_HEADER, WORKER_PATH, WORKER_PERMISSION};
+use super::{AccessStore, access::LEGACY_FULL_ACCESS};
+use ant3_link::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
+use ant3_link::{Identity, PairRequest, valid_secret};
+use ant3_link::{Route, RouteCatalog, WORKER_PERMISSION};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
-    extract::{DefaultBodyLimit, OriginalUri, Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -18,6 +18,12 @@ use std::{
     time::Duration,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
+
+mod forward;
+use forward::forward;
+
+const SHARED_CONNECT_SECONDS: u64 = 2;
+const SHARED_READ_SECONDS: u64 = 120;
 
 pub struct Gateway {
     router: Router,
@@ -61,11 +67,16 @@ async fn trace_mobile_read(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let Some(id) = request.headers().get("x-ant3-probe").filter(|value| {
-        request.method() == Method::GET
-            && value.as_bytes().len() == 8
-            && value.as_bytes().iter().all(u8::is_ascii_hexdigit)
-    }).cloned() else {
+    let Some(id) = request
+        .headers()
+        .get("x-ant3-probe")
+        .filter(|value| {
+            request.method() == Method::GET
+                && value.as_bytes().len() == 8
+                && value.as_bytes().iter().all(u8::is_ascii_hexdigit)
+        })
+        .cloned()
+    else {
         return next.run(request).await;
     };
     let started = std::time::Instant::now();
@@ -73,9 +84,14 @@ async fn trace_mobile_read(
     probe_log(&format!("id={label} received"));
     let mut response = next.run(request).await;
     let ms = started.elapsed().as_millis() as u64;
-    probe_log(&format!("id={label} status={} headersMs={ms}", response.status().as_u16()));
+    probe_log(&format!(
+        "id={label} status={} headersMs={ms}",
+        response.status().as_u16()
+    ));
     response.headers_mut().insert("x-ant3-probe", id);
-    response.headers_mut().insert("x-ant3-gateway-ms", ms.into());
+    response
+        .headers_mut()
+        .insert("x-ant3-gateway-ms", ms.into());
     response
 }
 
@@ -84,7 +100,13 @@ fn probe_log(message: &str) {
     {
         let text = std::ffi::CString::new(message).expect("fixed diagnostic fields");
         // SAFETY: constant format and one valid NUL-terminated string for the duration of the call.
-        unsafe { libc::syslog(libc::LOG_NOTICE, c"Ant3 connection %s".as_ptr(), text.as_ptr()) };
+        unsafe {
+            libc::syslog(
+                libc::LOG_NOTICE,
+                c"Ant3 connection %s".as_ptr(),
+                text.as_ptr(),
+            )
+        };
     }
     #[cfg(not(target_os = "macos"))]
     eprintln!("Ant3 connection {message}");
@@ -104,8 +126,8 @@ impl Gateway {
             "invalid local upstream"
         );
         let http = Client::builder()
-            .connect_timeout(Duration::from_secs(crate::limits::SHARED_CONNECT_SECONDS))
-            .read_timeout(Duration::from_secs(crate::limits::SHARED_READ_SECONDS))
+            .connect_timeout(Duration::from_secs(SHARED_CONNECT_SECONDS))
+            .read_timeout(Duration::from_secs(SHARED_READ_SECONDS))
             .redirect(Policy::none())
             .no_proxy()
             .build()?;
@@ -124,11 +146,18 @@ impl Gateway {
             .route("/ant3-share/routes", get(route_catalog))
             .route("/ant3-share/route-proof", get(route_proof))
             .route("/ant3-share/pair", post(exchange))
-            .route("/ant3-share/api/{*path}", get(forward).post(forward).put(forward).patch(forward).delete(forward))
+            .route(
+                "/ant3-share/api/{*path}",
+                get(forward)
+                    .post(forward)
+                    .put(forward)
+                    .patch(forward)
+                    .delete(forward),
+            )
             .route("/ant3-share/session", get(session).delete(disconnect))
             .layer(tower_http::compression::CompressionLayer::new().compress_when(compress_board))
             .layer(axum::middleware::from_fn(trace_mobile_read))
-            .layer(DefaultBodyLimit::max(crate::limits::SHARED_JSON_BYTES))
+            .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
             .with_state(state);
         let mut gateway = Self {
             router,
@@ -160,7 +189,7 @@ impl Gateway {
         ensure!(
             addresses
                 .iter()
-                .all(|address| crate::routes::private_ip(address.ip())),
+                .all(|address| ant3_link::private_ip(address.ip())),
             "sharing must bind to a loopback or private IP"
         );
         let mut failures = Vec::new();
@@ -240,7 +269,9 @@ impl Gateway {
         Ok(())
     }
 
-    fn advertised_routes(origins: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Vec<String>> {
+    fn advertised_routes(
+        origins: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<Vec<String>> {
         let mut routes = Vec::new();
         for origin in origins {
             let route = Route::new(origin.as_ref())?.endpoint;
@@ -319,7 +350,11 @@ async fn route_catalog(State(gateway): State<GatewayState>, headers: HeaderMap) 
     if authorized(&gateway, token, None).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    ([(header::CACHE_CONTROL, "no-store")], Json(current_catalog(&gateway))).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(current_catalog(&gateway)),
+    )
+        .into_response()
 }
 
 fn current_catalog(gateway: &GatewayState) -> RouteCatalog {
@@ -380,15 +415,26 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     valid_secret(token).then(|| token.to_owned())
 }
 
-async fn authorized(gateway: &GatewayState, token: String, activity: Option<&HeaderMap>) -> Option<(String, u8)> {
+async fn authorized(
+    gateway: &GatewayState,
+    token: String,
+    activity: Option<&HeaderMap>,
+) -> Option<(String, u8)> {
     let access = gateway.access.clone();
     let record_activity = activity.is_some();
-    let device_type = activity.and_then(|headers| headers.get(crate::DEVICE_TYPE_HEADER)).cloned();
+    let device_type = activity
+        .and_then(|headers| headers.get(ant3_link::DEVICE_TYPE_HEADER))
+        .cloned();
     tokio::task::spawn_blocking(move || {
-        access.authorize(&token, record_activity, device_type.as_ref().and_then(|v| v.to_str().ok()))
+        access.authorize(
+            &token,
+            record_activity,
+            device_type.as_ref().and_then(|v| v.to_str().ok()),
+        )
     })
-        .await
-        .ok()?.ok()?
+    .await
+    .ok()?
+    .ok()?
 }
 
 async fn session(State(gateway): State<GatewayState>, headers: HeaderMap) -> Response {
@@ -398,7 +444,11 @@ async fn session(State(gateway): State<GatewayState>, headers: HeaderMap) -> Res
     if let Some((_, permissions)) = authorized(&gateway, token, Some(&headers)).await {
         (
             [(header::CACHE_CONTROL, "no-store")],
-            Json(if permissions == WORKER_PERMISSION { permissions } else { LEGACY_FULL_ACCESS }),
+            Json(if permissions == WORKER_PERMISSION {
+                permissions
+            } else {
+                LEGACY_FULL_ACCESS
+            }),
         )
             .into_response()
     } else {
@@ -414,205 +464,4 @@ async fn disconnect(State(gateway): State<GatewayState>, headers: HeaderMap) -> 
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-}
-
-fn shared_route(path: &str) -> bool {
-    matches!(
-        path,
-        "/api/v1/board"
-            | "/api/v1/swarm/pool"
-            | "/api/v1/chat/messages"
-            | "/api/chat/history"
-            | "/api/chat/stream"
-            | "/api/v1/workspace-artifacts"
-            | "/api/v1/deliveries/work"
-            | "/api/v1/deliveries/files"
-    ) || ["/api/v1/board/tasks/", "/api/v1/workspace-artifacts/"]
-        .iter()
-        .any(|prefix| {
-            path.strip_prefix(prefix).is_some_and(|id| {
-                !id.is_empty()
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            })
-        })
-}
-
-fn settings_route(method: &Method, path: &str) -> bool {
-    fn segment(value: &str) -> bool {
-        !matches!(value, "" | "." | "..")
-            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-    }
-
-    let parts: Vec<_> = path.split('/').collect();
-    match (method, parts.as_slice()) {
-        (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings"])
-        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings", "catalog"])
-        | (&Method::POST, ["", "api", "v1", "settings" | "presets"])
-        | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "settings", "model-services"])
-        | (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "colony", "environment", "folders"])
-        | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", "browse"])
-        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "memory", "personal" | "colony"])
-        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "knowledge"])
-        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "colony", "environment", "memory", "documents"]) => true,
-        (&Method::POST | &Method::DELETE, ["", "api", "v1", "settings", "model-services", id])
-        | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
-        | (&Method::POST, ["", "api", "v1", "colony", "environment", "folders", id, "scan"])
-        | (&Method::PUT, ["", "api", "v1", "memory", "colony", id])
-        | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "memory", "personal", id])
-        | (&Method::PUT, ["", "api", "v1", "colony", "environment", "knowledge", id])
-        | (&Method::PUT | &Method::DELETE, ["", "api", "v1", "colony", "environment", "memory", "documents", id]) => segment(id),
-        (&Method::DELETE, ["", "api", "v1", "presets", name, version])
-        | (&Method::PUT | &Method::PATCH, ["", "api", "v1", "presets", name, version, "configuration"]) => segment(name) && segment(version),
-        _ => false,
-    }
-}
-
-async fn forward(
-    State(gateway): State<GatewayState>,
-    axum::Extension(stop): axum::Extension<watch::Receiver<bool>>,
-    OriginalUri(uri): OriginalUri,
-    method: Method,
-    headers: HeaderMap,
-    body: Body,
-) -> Response {
-    if *stop.borrow() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    let Some(path) = uri.path().strip_prefix(PREFIX) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Some(token) = session_token(&headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let Some((client_id, permissions)) = authorized(&gateway, token.clone(), Some(&headers)).await else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let worker = permissions == WORKER_PERMISSION;
-    let worker_request = method == Method::POST && path == WORKER_PATH;
-    if worker != worker_request {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if headers
-        .get("x-ant3-host")
-        .is_some_and(|id| id.as_bytes() != gateway.access.host_id().as_bytes())
-    {
-        return StatusCode::MISDIRECTED_REQUEST.into_response();
-    }
-    let attachments = method == Method::POST && path == "/api/v1/board/tasks/with-attachments";
-    let allowed = match method {
-        Method::GET | Method::HEAD => {
-            shared_route(path)
-                || path.strip_suffix("/interaction").is_some_and(|base| {
-                    base.starts_with("/api/v1/board/tasks/") && shared_route(base)
-                })
-        }
-        Method::POST => {
-            attachments
-                || path == "/api/v1/board/tasks"
-                || ["/review", "/complete-reminder", "/cancel", "/interaction", "/control", "/follow-up", "/approval"]
-                    .into_iter()
-                    .any(|suffix| {
-                        path.strip_suffix(suffix).is_some_and(|base| {
-                            base.starts_with("/api/v1/board/tasks/") && shared_route(base)
-                        })
-                    })
-        }
-        _ => false,
-    };
-    if !worker_request && !allowed && !settings_route(&method, path) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let url = uri
-        .path_and_query()
-        .and_then(|value| value.as_str().strip_prefix(PREFIX))
-        .unwrap_or(path);
-    let post_body = if attachments {
-        let Some(content_type) = headers
-            .get(header::CONTENT_TYPE)
-            .filter(|value| value.as_bytes().starts_with(b"multipart/form-data;"))
-        else {
-            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-        };
-        Some((
-            content_type.clone(),
-            reqwest::Body::wrap_stream(body.into_data_stream()),
-        ))
-    } else if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
-        match to_bytes(body, crate::limits::SHARED_JSON_BYTES).await {
-            Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
-            Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-        }
-    } else {
-        None
-    };
-    let response = async {
-        let mut request = gateway
-            .http
-            .request(method.clone(), format!("{}{url}", gateway.upstream))
-            .bearer_auth(&gateway.upstream_token);
-        if worker_request {
-            request = request.header(WORKER_ID_HEADER, client_id);
-        }
-        for language in headers.get_all(header::ACCEPT_LANGUAGE) {
-            request = request.header(header::ACCEPT_LANGUAGE, language);
-        }
-        if let Some(id) = headers.get("last-event-id") {
-            request = request.header("last-event-id", id);
-        }
-        if let Some((content_type, body)) = post_body {
-            request = request
-                .header(header::CONTENT_TYPE, content_type)
-                .body(body);
-            if let Some(id) = headers.get("idempotency-key") {
-                request = request.header("idempotency-key", id);
-            }
-        }
-        request.send().await
-    }
-    .await;
-    let Ok(response) = response else {
-        return StatusCode::BAD_GATEWAY.into_response();
-    };
-    let status = response.status();
-    let large_board = path == "/api/v1/board"
-        && method == Method::GET
-        && status == StatusCode::OK
-        && response.content_length().is_none_or(|size| size >= 1024);
-    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
-    let language = response.headers().get(header::CONTENT_LANGUAGE).cloned();
-    let body = if path == "/api/chat/stream" {
-        use futures_util::StreamExt as _;
-        let revoke = async move {
-            loop {
-                tokio::select! {
-                    _ = wait_until_stopped(stop.clone()) => break,
-                    _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                        if authorized(&gateway, token.clone(), None).await.is_none() {
-                            break;
-                        }
-                    }
-                }
-            }
-        };
-        Body::from_stream(response.bytes_stream().take_until(revoke))
-    } else {
-        Body::from_stream(response.bytes_stream())
-    };
-    let mut response = Response::new(body);
-    *response.status_mut() = status;
-    if large_board {
-        response.extensions_mut().insert(LargeBoard);
-    }
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    if let Some(content_type) = content_type {
-        headers.insert(header::CONTENT_TYPE, content_type);
-    }
-    if let Some(language) = language {
-        headers.insert(header::CONTENT_LANGUAGE, language);
-        headers.insert(header::VARY, header::HeaderValue::from_static("Accept-Language"));
-    }
-    response
 }
