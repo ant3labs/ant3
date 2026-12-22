@@ -54,9 +54,9 @@
 
 Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行复核和 ACP 恢复语义，不再继续把 Platform 业务规则整体搬进 Storage。
 
-#### 2. ACP 遗留运行验收尚未清零
+#### 2. ACP 运行边界复核
 
-阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消、启动失败结算、暂停恢复和权限拒绝已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、daemon 重启、Board 暂停恢复和 Board 权限拒绝的最新真实记录见阶段 5 和 Runtime 矩阵。恢复失败后的完整 Board 结算证据仍待补齐。
+阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消、启动失败结算、暂停恢复和权限拒绝已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c26` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、daemon 重启成功恢复、Board 暂停恢复和 Board 权限拒绝的最新真实记录见阶段 5 和 Runtime 矩阵。仍待补充的单项是执行器拒绝 `session/load` 时，Board 恢复失败后的完整结算证据。
 
 #### 3. 配置来源已形成公开 precedence 契约
 
@@ -78,13 +78,13 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run、daemon 重启、Board 暂停恢复、权限拒绝和官方 Codex ACP 结构化审查已经有真实证据，SSH 隧道、设备网络切换和多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
-## 2026-12-23 增量（事务收口前记录）
+## 历史记录：2026-12-23 增量（事务收口前）
 
 提交 `bad7b3c` 之后的迁移仍在 `main` 上继续。Board root publish、Board reply continuation、Demand sweep、Board settlement 和审计启动的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 1 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 56 行，涉及文件从 19 个降为 16 个。
 
 本轮仍未完成审计 reconcile 的最后事务入口迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。Board settlement 的成员结算和审计启动已改用 Storage Repository command。回复续接、全量 root publish、Demand sweep、settlement 和审计启动代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
 
-当前 `HEAD` 为 `f6a6798`。本轮重新执行了 quickstart，实际输出为 `Ant³: 4 characters.` 和 `Duplicate delivery reused the settled run: true`。原生 check、严格 Clippy、边界检查、progress 检查和 diff 检查均通过。最后的 `audit::reconcile` 仍保留 Platform 事务，阶段 14 不能据此关闭。
+当时 `HEAD` 为 `f6a6798`。本轮重新执行了 quickstart，实际输出为 `Ant³: 4 characters.` 和 `Duplicate delivery reused the settled run: true`。原生 check、严格 Clippy、边界检查、progress 检查和 diff 检查均通过。后续批次已删除最后的 `audit::reconcile` 事务入口，当前源码扫描结果见本文“2026-12-23 最新收口”。
 
 随后新增了 `reconcile_terminal_storage` 和 `Database::settle_audit`。审计任务被取消、结果过期、结果摘要变更或 reviewer Run 已确认失败时，verification 结算、Fleet 完成、instance drain 和 `board.audit_settled` 事件现在先走 Storage typed command。reviewer dispatch、verdict/rework 和剩余的 audit coordinator 事务仍待迁移。
 
@@ -96,11 +96,11 @@ Accepted verdict 的 energy refund 和 accepted Trace 已纳入 `AuditVerdictCom
 
 Accepted verdict 的 knowledge settlement 现在经过 `settled_storage`，候选事实、coverage gap 和 source counts 通过 Storage typed read/write API 落库。旧 `colony_knowledge::settled` 仅保留给未经过 verdict prepass 的兼容路径。
 
-## Platform SQL 迁移进度
+## 历史记录：Platform SQL 迁移进度
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit 和 Knowledge 用户编辑写入。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`、`a27a9e8`、`f91dfc6`、`40c928b`、`b25017a`、`a963cca`、`fd46fe2`、`b02aa93`、`fb13827`、`355e557`。所有这些批次均已推送到 `main`。
 
-Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::board_transaction` 以及 Board、Runs、Fleets 创建和 Spawn、Schedules、Demand、Coverage、Colony Environment、Knowledge harvest、Learning 和 Preset 模块的 `Transaction` 参数。Self-select enabled sweep 已按域拆分，候选 read model、typed claim、assistance claim plan、wandering pool preparation、wandering fleet creation、typed Core enabled read 和 assistance read model 已迁入 Storage，Board settlement 已移除旧 sweep 事务调用。Workshop Offer / Take / Release / Recruit / Challenge / Open / Converge / Assess、Workshop goal view、Workshop gap projection、Workshop signal、Board signal call-site、Web page recovery wrapper、Coverage current / view wrapper、Board task view wrapper、task tools wrapper、task ids wrapper、Workshop goal Platform wrapper、Workshop cycle / active / closing wrappers、Board progress 以及旧 Settings shared-section transaction API 清理已完成，Platform 保留概率抽样、Capability 判断、预算决策、required tools 校验和机会决策。Fleet / Spawn 业务仍按独立域继续迁移。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。
+该历史阶段 Platform 仍保留直接 `rusqlite` 和事务入口，后续按域完成类型化替换。Self-select、Workshop、Board settlement、Fleet/Spawn 和审计协调器的迁移顺序与边界记录保留在本节，当前源码扫描结果以本文“2026-12-23 最新收口”表为准。Platform 的概率抽样、Capability 判断、预算决策、required tools 校验和机会决策继续属于业务编排职责，未整体搬入 Storage。
 
 ## 2026-12-23 最新收口
 

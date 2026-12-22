@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**主要运行验收完成，session 恢复和 Board 交互控制已有真实证据，运行矩阵收口待补**
+状态：**运行验收完成，session 恢复和 Board 交互控制已有真实证据，执行器拒绝 `session/load` 时的 Board 回退结算证据待补**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 

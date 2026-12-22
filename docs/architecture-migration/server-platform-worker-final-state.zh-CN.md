@@ -176,7 +176,7 @@ Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
 | Worker Scheduler | 已不再启动控制面 tick，仍负责 claim、dispatch、heartbeat、执行和结算 | Platform 启动并拥有控制面 tick，Worker 只负责执行资源 |
 | Worker Plugin Assembly | `plugins.rs` 直接枚举工具插件 | Host 维护宿主级插件目录，Worker 请求 Run 级授权能力 |
 | Platform Board | Board、Workshop 和协作规则集中在 Platform | Core 拥有协作策略，Platform 提供 typed host operations |
-| Platform Storage | 仍有 Platform SQL 和 `rusqlite` 依赖 | 所有持久化读写经 Storage Repository |
+| Platform Storage | SQL、SQLite 类型和裸事务已清零 | 所有持久化读写经 Storage Repository，当前边界已满足 |
 | Platform API | Server 仍直接使用部分历史模块 | Server 逐步改为调用 Platform 的应用入口，避免继续新增 facade 套层 |
 | Distributed Workshop | `ant3-distributed` 只有隔离契约 | 作为独立研发线实现，完成后再接入 Core |
 

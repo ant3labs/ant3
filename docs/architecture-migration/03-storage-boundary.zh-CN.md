@@ -118,9 +118,11 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 
 Platform 的 SQL 字符串已经迁入 Storage Repository。当前 Platform 不再声明 `rusqlite`，源码中也不再出现 `rusqlite`、`Connection` 或 `Transaction`。Board 审计的 terminal、pending、verdict 三个 prepass 统一调用 Storage command，旧 `audit::reconcile` 和 `Store::board_transaction` 已删除。业务编排仍由 Platform 负责，Storage 只承担持久化、事务和事件写入。
 
-Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read model、typed self-selected claim、assistance claim plan、wandering pool preparation 和 wandering fleet creation 已接入 standalone `Store::self_select_sweep`，Storage 现在负责候选任务/实例快照、Trace 原始强度、Crowd、Required tools、经验统计、Agent 绑定、闲置实例淘汰、Fleet 创建及 wandering 标记、Fleet / operation / `swarm.peer_spawned` 事件的同一事务写入，以及 Run、Board member、实例状态和能量可用性。Board settlement 已在自身事务提交后调用 standalone 入口。Platform 继续负责概率抽样、Capability 判断、经验阈值、reproduction target 和 Demand / Workshop 机会决策。其他 Fleet / Spawn 业务仍按独立域继续迁移。
+Self-select enabled sweep 已接入 standalone `Store::self_select_sweep`，Storage 负责候选任务/实例快照、Trace 原始强度、Crowd、Required tools、经验统计、Agent 绑定、闲置实例淘汰、Fleet 创建及 wandering 标记、Fleet / operation / `swarm.peer_spawned` 事件的同一事务写入，以及 Run、Board member、实例状态和能量可用性。Board settlement 已在自身事务提交后调用 standalone 入口。Platform 继续负责概率抽样、Capability 判断、经验阈值、reproduction target 和 Demand / Workshop 机会决策，这些属于业务编排，不构成 SQL 边界遗留。
 
-## 本次暂停的提交与验证
+## 历史迁移记录（已归档）
+
+以下内容保留迁移过程中的阶段快照。当前状态以本文上方的“当前实测状态”和下方的“最终事务边界收口”为准，历史快照中的旧数字不再代表当前工作区。
 
 - 当前分支：`main`
 - 最新迁移提交：`f27ea5b refactor: remove task ids wrapper`
@@ -131,11 +133,11 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 - 能力索引检查：`python3 .github/scripts/render-progress.py --check` 通过
 - 本次未运行 quickstart 或独立 daemon 验收。恢复阶段完成全部 SQL 收口后再按阶段验收口径执行。
 
-恢复迁移时，优先处理 Workshop Open / Assess / Converge 以及 Board 主编排的 typed Storage API，再按剩余域拆分 Repository。不得把 Platform 的业务编排整体搬进 Storage，也不得把实现重新集中到 `repositories/mod.rs`。
+历史恢复迁移阶段优先处理 Workshop Open / Assess / Converge 以及 Board 主编排的 typed Storage API，再按剩余域拆分 Repository。该阶段遵循的边界约束仍然有效，Platform 业务编排不进入 Storage，实现也不集中到 `repositories/mod.rs`。
 
-## 后续 Repository 收口
+## 历史后续 Repository 收口（已完成）
 
-### 2026-12-23 本轮进度
+### 历史记录：2026-12-23 本轮进度
 
 提交 `bad7b3c` 已推送到 `origin/main`。本轮完成了三组改动。
 
@@ -143,9 +145,9 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 - Demand 的读取、Trace 写入、Assist offer、Workshop signal 和事件写入改为 Database API，Platform 不再把 `Transaction` 传入 Demand 计算。
 - 删除迁移后已无调用方的事务辅助函数，并重新统计 Platform 的持久化耦合。
 
-当前实测为 Platform 只剩 1 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 56 行，分布在 16 个文件。Demand sweep 的 Trace、Assist、Workshop signal 和事件已经由 `DemandSweepCommand` 在 Storage 的单一事务中提交。Board settlement 的成员结算、Trace、Workshop signal、能量、邀请、生命周期、父任务状态转换和审计启动已经由 Storage typed API 承担，剩余事务入口只服务于审计 reconcile。
+当时实测为 Platform 只剩 1 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 56 行，分布在 16 个文件。后续批次已将这些剩余入口全部删除，当前数字见本文上方的最终状态表。
 
-当前 `HEAD` 为 `f6a6798`，quickstart 已在这组迁移上重新运行并通过。审计 reconcile 仍需要按 Fleet allocation、reviewer dispatch、verdict settlement 和 auto-rework 继续拆分，不能把该入口视为已收口。
+当时 `HEAD` 为 `f6a6798`，quickstart 已在那组迁移上重新运行并通过。审计 reconcile 后续已按 Fleet allocation、reviewer dispatch、verdict settlement 和 auto-rework 拆分完成，当前源码不再保留该入口。
 
 审计推进的终态分支已经开始使用 `reconcile_terminal_storage`。取消、过期、结果变化和 reviewer Run 失败的 verification 写入由 `Database::settle_audit` 处理，正常 reviewer dispatch 和 verdict/rework 仍在剩余事务链中。
 
