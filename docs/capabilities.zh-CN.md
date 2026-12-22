@@ -405,6 +405,7 @@ crates/
     │   │   ├── mod.rs
     │   │   ├── text.rs
     │   │   └── tools.rs
+    │   ├── acp_host.rs
     │   ├── actions.rs
     │   ├── board-protocol.txt
     │   ├── colony_index.rs
@@ -427,9 +428,6 @@ plugins/
 ├── harnesses/
 │   ├── ant3-acp/
 │   │   ├── src/
-│   │   │   ├── workspace/
-│   │   │   │   └── changes.rs
-│   │   │   ├── colony_memory.rs
 │   │   │   ├── lib.rs
 │   │   │   ├── process.rs
 │   │   │   ├── timeline.rs

@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 pub type Cancellations = Arc<Mutex<HashMap<String, CancellationToken>>>;
 
 mod limits;
+mod acp_host;
 mod colony_memory;
 mod learning;
 pub mod colony_index;

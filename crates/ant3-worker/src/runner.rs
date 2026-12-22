@@ -637,12 +637,15 @@ pub(super) async fn execute(
             prompt
         };
         let executor = choice.executor.clone();
+        let workspace = workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?;
+        let host = super::acp_host::host(store, run, &workspace);
         let backend = AcpHarnessBackend::new(
             acp.clone(),
             store.clone(),
-            workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?,
+            workspace,
             choice,
             permissions.mode,
+            host,
         );
         let report = backend
             .execute(HarnessRequest {
@@ -779,7 +782,8 @@ pub(super) async fn execute(
             if permissions.allows_external() && (configuration.agent.is_some()
                 || (snapshot.get("configuration").is_none() && !solo && !queen))
                 && let Some(tool) =
-                    acp.tool(store.clone(), root.clone(), configuration.agent.clone(), permissions.mode)
+                    acp.tool(store.clone(), root.clone(), configuration.agent.clone(), permissions.mode,
+                        super::acp_host::host(store, run, &root))
             {
                 tools.push(tool.spec().name);
                 registry.tool(scope_tool(tool, true)).map_err(core_error)?;

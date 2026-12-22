@@ -10,8 +10,6 @@ mod limits {
 /// Run-scoped system plugin for operator-registered ACP executors.
 mod timeline;
 mod transport;
-mod workspace;
-mod colony_memory;
 mod process;
 pub use transport::approve;
 
@@ -29,11 +27,19 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use async_trait::async_trait;
+use ant3_mcp::mcp::Bridge;
 use transport::Session;
 
 use limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
 pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
 use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
+
+fn tracking_schema() -> Value {
+    json!({"type":"array","maxItems":32,
+        "items":{"type":"string","minLength":1,"maxLength":512},
+        "description":"Optional regular files this call intends to change, relative to ANT3_WORKSPACE."})
+}
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
@@ -42,6 +48,50 @@ pub struct SelectedRequest {
     pub choice: AgentChoice,
     pub mode: Option<ApprovalMode>,
     pub prompt: String,
+}
+
+pub struct AcpContextResources {
+    pub bridge: Option<Bridge>,
+    pub server: Option<Value>,
+    pub has_history: bool,
+    pub history_guidance: Option<String>,
+}
+
+#[async_trait]
+pub trait AcpContextProvider: Send + Sync {
+    async fn prepare(&self, supports_http: bool) -> std::result::Result<Option<AcpContextResources>, String>;
+}
+
+#[async_trait]
+pub trait AcpWorkspaceChange: Send + Sync {
+    fn set_temp(&self, command: &mut tokio::process::Command);
+    async fn finish(self: Box<Self>);
+}
+
+#[async_trait]
+pub trait AcpWorkspaceProvider: Send + Sync {
+    async fn start(
+        &self,
+        delivery: &str,
+        root: &std::path::Path,
+        paths: &Value,
+    ) -> Result<Option<Box<dyn AcpWorkspaceChange>>>;
+    fn tracking_schema(&self) -> Value;
+}
+
+#[derive(Clone)]
+pub struct AcpHost {
+    pub context: Arc<dyn AcpContextProvider>,
+    pub workspace: Arc<dyn AcpWorkspaceProvider>,
+}
+
+impl AcpHost {
+    pub fn new(
+        context: Arc<dyn AcpContextProvider>,
+        workspace: Arc<dyn AcpWorkspaceProvider>,
+    ) -> Self {
+        Self { context, workspace }
+    }
 }
 
 /// HarnessBackend adapter for a selected external ACP executor.
@@ -55,6 +105,7 @@ pub struct AcpHarnessBackend {
     workspace: PathBuf,
     choice: AgentChoice,
     mode: Option<ApprovalMode>,
+    host: AcpHost,
 }
 
 impl AcpHarnessBackend {
@@ -64,8 +115,9 @@ impl AcpHarnessBackend {
         workspace: PathBuf,
         choice: AgentChoice,
         mode: Option<ApprovalMode>,
+        host: AcpHost,
     ) -> Self {
-        Self { executors, store, workspace, choice, mode }
+        Self { executors, store, workspace, choice, mode, host }
     }
 }
 
@@ -110,6 +162,7 @@ impl HarnessBackend for AcpHarnessBackend {
                     prompt: prompt.to_owned(),
                 },
                 request.cancel,
+                self.host.clone(),
             )
             .await?;
         Ok(Report {
@@ -255,7 +308,7 @@ impl AcpExecutors {
                 "required":["executor","prompt"],
                 "properties":{
                     "executor":{"type":"string","enum":executors},
-                    "track_paths":crate::workspace::changes::tracking_schema(),
+                    "track_paths":tracking_schema(),
                     "prompt":{"type":"string","minLength":1,"maxLength":MAX_PROMPT},
                     "session_id":{"type":"string","description":"Handle returned earlier in this Run"}
                 }
@@ -270,8 +323,9 @@ impl AcpExecutors {
         workspace: PathBuf,
         choice: Option<AgentChoice>,
         mode: Option<ApprovalMode>,
+        host: AcpHost,
     ) -> Option<Arc<dyn Tool>> {
-        self.executor_tool(store, workspace, choice)
+        self.executor_tool(store, workspace, choice, host)
             .map(|mut tool| {
                 tool.mode = mode;
                 Arc::new(tool) as Arc<dyn Tool>
@@ -283,6 +337,7 @@ impl AcpExecutors {
         store: Store,
         workspace: PathBuf,
         choice: Option<AgentChoice>,
+        host: AcpHost,
     ) -> Option<AcpTool> {
         (!self.0.is_empty()
             && choice
@@ -295,6 +350,7 @@ impl AcpExecutors {
             sessions: Mutex::default(),
             mode: None,
             choice,
+            host,
         })
     }
     pub fn ids(&self) -> impl Iterator<Item = &str> {
@@ -312,11 +368,12 @@ impl AcpExecutors {
         run: &str,
         request: SelectedRequest,
         cancel: CancellationToken,
+        host: AcpHost,
     ) -> Result<ToolOutput> {
         let SelectedRequest { choice, mode, prompt } = request;
         let executor = choice.executor.clone();
         let mut tool = self
-            .executor_tool(store, workspace, Some(choice))
+            .executor_tool(store, workspace, Some(choice), host)
             .ok_or_else(|| Error::new("acp_executor_not_registered"))?;
         tool.mode = mode;
         tool.execute(
@@ -355,6 +412,7 @@ struct AcpTool {
     workspace: PathBuf,
     sessions: Mutex<HashMap<String, ActiveSession>>,
     choice: Option<AgentChoice>,
+    host: AcpHost,
 }
 
 #[derive(Deserialize)]
@@ -409,8 +467,11 @@ impl Tool for AcpTool {
         } else if sessions.len() == MAX_SESSIONS {
             return Err(Error::new("acp_session_limit"));
         }
-        let changes=crate::workspace::changes::CommandChange::start(
-            &self.store,&context.event_id,&self.workspace,&input.track_paths).await?;
+        let changes = self.host.workspace.start(
+            &context.event_id,
+            &self.workspace,
+            &input.track_paths,
+        ).await?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
             let active = sessions.remove(&handle).unwrap();
             (handle, active.session)
@@ -427,24 +488,8 @@ impl Tool for AcpTool {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let task_run = self
-                .store
-                .board_run(&context.event_id)
-                .ok()
-                .flatten()
-                .is_some()
-                && self
-                    .store
-                    .board_audit_job(&context.event_id)
-                    .is_ok_and(|job| job.is_none());
-            let (memory, history) = if task_run {
-                (
-                    crate::colony_memory::Memory::new(&self.store, &context.event_id),
-                    crate::colony_memory::History::new(&self.store, &context.event_id),
-                )
-            } else {
-                (None, None)
-            };
+            let task_run = self.store.board_run(&context.event_id).ok().flatten().is_some()
+                && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none());
             let settings = self
                 .store
                 .settings_config()
@@ -458,9 +503,8 @@ impl Tool for AcpTool {
                 &workspace,
                 self.choice.as_ref(),
                 default_model,
-                changes.as_ref(),
-                memory,
-                history,
+                changes.as_deref(),
+                &self.host,
             );
             let session = tokio::select! {
                 biased;

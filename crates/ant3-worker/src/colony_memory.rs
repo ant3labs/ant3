@@ -1,5 +1,6 @@
 use ant3_platform::{colony_environment::Search, imported_history::Lookup, store::Store};
-use ant3_plugin_api::{Capability, Output, Result, Spec};
+use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Result, Spec, StaticPlugin};
+use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -152,6 +153,26 @@ impl History {
         .await
         .map_err(|_| "imported_history_unavailable".to_owned())?
     }
+}
+
+pub(super) fn mcp_tools(
+    memory: Option<Memory>,
+    history: Option<History>,
+) -> Result<AuthorizedRegistry> {
+    let mut capabilities = Vec::new();
+    if let Some(memory) = memory {
+        capabilities.push(memory.capability().named(MEMORY_MCP_NAME));
+    }
+    if let Some(history) = history {
+        capabilities.push(history.capability().named("imported_history_lookup"));
+    }
+    let mut host = PluginHost::default();
+    host.register(std::sync::Arc::new(StaticPlugin::new(
+        PluginManifest::new("platform.context", "1.0.0", PluginKind::Tool),
+        capabilities,
+    )))?;
+    host.start_all()?;
+    host.authorize(&PluginGrant::for_run("acp-mcp").plugin("platform.context"))
 }
 
 impl History {

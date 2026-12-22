@@ -1,7 +1,6 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
-use crate::colony_memory::{HISTORY_NAME, History, Memory, STDIO_FLAG, mcp_tools};
-use ant3_mcp::mcp::Bridge;
+use crate::{AcpHost, AcpWorkspaceChange};
 use ant3::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -22,8 +21,9 @@ pub(super) struct Session {
     frame: Vec<u8>,
     next_id: u64,
     id: String,
-    _memory_bridge: Option<Bridge>,
+    _memory_bridge: Option<ant3_mcp::mcp::Bridge>,
     has_history: bool,
+    history_guidance: Option<String>,
     pub(super) approval_context: Option<(ant3_platform::store::Store, String, String, Option<ant3_platform::domain::permissions::ApprovalMode>)>,
 }
 
@@ -149,9 +149,8 @@ impl Session {
         workspace: &Path,
         choice: Option<&ant3_platform::presets::AgentChoice>,
         default_model: Option<&str>,
-        changes: Option<&crate::workspace::changes::CommandChange>,
-        memory: Option<Memory>,
-        history: Option<History>,
+        changes: Option<&dyn AcpWorkspaceChange>,
+        host: &AcpHost,
     ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
         command
@@ -180,6 +179,7 @@ impl Session {
             id: String::new(),
             _memory_bridge: None,
             has_history: false,
+            history_guidance: None,
             approval_context: None,
         };
         let initialized = session
@@ -209,31 +209,15 @@ impl Session {
         let mut servers = choice
             .map(|choice| choice.mcp_servers.clone())
             .unwrap_or_default();
-        let has_history = history.is_some();
-        let has_memory = memory.is_some();
-        if has_memory || has_history {
-            let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
-            let setup = async {
-                let name = "ant3_colony_environment";
-                let tools = mcp_tools(memory, history).map_err(std::io::Error::other)?;
-                let bridge = Bridge::start(name, tools).await?;
-                let server = if supports_http {
-                    json!({"type":"http","name":name,"url":bridge.url(),"headers":[]})
-                } else {
-                    json!({"name":name,"command":std::env::current_exe()?,"args":[STDIO_FLAG,bridge.url()],"env":[]})
-                };
-                Ok::<_, std::io::Error>((bridge, server))
-            };
-            match setup.await {
-                Ok((bridge, server)) => {
-                    servers.retain(|server| server["name"] != "ant3_colony_environment");
-                    servers.push(server);
-                    session._memory_bridge = Some(bridge);
-                    session.has_history = has_history;
-                }
-                Err(_) if has_memory => return Err("colony_memory_bridge_failed"),
-                Err(_) => {}
+        let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+        if let Some(resources) = host.context.prepare(supports_http).await.map_err(|_| "colony_memory_bridge_failed")? {
+            if let Some(server) = resources.server {
+                servers.retain(|server| server["name"] != "ant3_colony_environment");
+                servers.push(server);
             }
+            session._memory_bridge = resources.bridge;
+            session.has_history = resources.has_history;
+            session.history_guidance = resources.history_guidance;
         }
         let created = session
             .request("session/new", json!({"cwd":workspace,"mcpServers":servers}))
@@ -296,8 +280,8 @@ impl Session {
         if cancel.is_cancelled() {
             return Err(TurnError::BeforePrompt("cancelled"));
         }
-        let prompt = if self.has_history {
-            std::borrow::Cow::Owned(format!("{prompt}{}", History::guidance(HISTORY_NAME)))
+        let prompt = if let Some(guidance) = &self.history_guidance {
+            std::borrow::Cow::Owned(format!("{prompt}{guidance}"))
         } else {
             std::borrow::Cow::Borrowed(prompt)
         };
