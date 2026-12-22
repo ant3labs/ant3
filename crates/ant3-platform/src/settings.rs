@@ -184,11 +184,6 @@ impl Settings {
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
     }
 
-    /// Shared settings are allowlisted. Local credentials, models and grants stay local.
-    pub fn workshop_sections(tx: &Transaction<'_>) -> PResult<Vec<(&'static str, Value)>> {
-        Self::workshop_sections_from_rows(&ant3_storage::repositories::settings::load_rows(tx)?)
-    }
-
     fn workshop_sections_from_rows(rows: &[(String, String)]) -> PResult<Vec<(&'static str, Value)>> {
         let mut settings = Self::from_rows(rows)?.to_json();
         Ok(Self::SHARED.iter().map(|&key| (key, settings[key].take())).collect())
@@ -198,16 +193,6 @@ impl Settings {
         "review_level", "collaboration", "collaboration_preferences", "default_work_ant",
         "traces", "self_select", "energy",
     ];
-
-    pub fn apply_workshop_section(tx: &Transaction<'_>, key: &str, value: &Value) -> PResult<bool> {
-        if !Self::SHARED.contains(&key) { return Ok(false); }
-        let mut settings = Self::load(tx)?.to_json();
-        settings[key] = value.clone();
-        let Ok(candidate) = serde_json::from_value::<Self>(settings) else { return Ok(false) };
-        if candidate.validate().is_err() { return Ok(false); }
-        ant3_storage::repositories::settings::upsert_setting(tx, key, &value.to_string(), now())?;
-        Ok(true)
-    }
 
     pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
         Self::from_rows(&ant3_storage::repositories::settings::load_rows(tx)?)
