@@ -193,6 +193,29 @@ impl crate::Database {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+
+    pub fn complete_reminder(&self, task: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let base = crate::repositories::board::task_base(tx, task)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            let fire = schedule_fire_record(tx, task)?
+                .ok_or_else(|| crate::fault(409, "not_a_due_reminder"))?;
+            if !fire.3 {
+                return Err(crate::fault(409, "not_a_due_reminder"));
+            }
+            if base["result"]["reminder_completed_at"].is_null() {
+                set_reminder_result(tx, task, at)?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "board.reminder_completed",
+                    task,
+                    &serde_json::json!({}),
+                    at,
+                )?;
+            }
+            Ok(())
+        })
+    }
 }
 
 pub fn update_watch_check(tx: &Transaction<'_>, task: &str, at: i64, stamp: Option<&str>) -> PResult<()> {

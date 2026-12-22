@@ -448,17 +448,8 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
 
 impl Store {
     pub fn complete_reminder(&self, id: &str) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let current = task(tx, id)?;
-            if current["reminder"] != true || current["schedule_fired_at"].is_null() {
-                return Err(fault(409, "not_a_due_reminder"));
-            }
-            if current["reminder_completed_at"].is_null() {
-                ant3_storage::repositories::schedules::set_reminder_result(tx, id, now())?;
-                event(tx, "board.reminder_completed", id, json!({}))?;
-            }
-            task(tx, id)
-        })
+        self.database().complete_reminder(id, now())?;
+        self.board_task(id)
     }
 }
 
