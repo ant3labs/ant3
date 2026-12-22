@@ -1695,11 +1695,13 @@ impl Store {
         )
     }
     pub fn cancel_board_task(&self, id: &str) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            task(tx, id)?;
-            cancel_descendants(tx, id, "operator_cancelled")?;
-            task(tx, id)
-        })
+        self.database()
+            .board_task_base(id)?
+            .ok_or_else(|| fault(404, "board_task_not_found"))?;
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database()
+            .cancel_board_branch(id, "operator_cancelled", now(), unknown_cost)?;
+        self.board_task(id)
     }
     pub fn reconcile_board(&self) -> PResult<()> {
         self.reconcile_board_with_soldier(false)

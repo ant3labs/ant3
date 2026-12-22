@@ -252,6 +252,48 @@ fn update_schedule_reminder_storage(
     schedules::list_storage(store, Some(&id))
 }
 
+fn cancel_schedule_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("cancel")
+        || fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields).to_string();
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().cancel_schedule_command(
+        ant3_storage::repositories::board_transitions::CancelScheduleCommand {
+            scope: &scope,
+            key: &key,
+            fingerprint: &fingerprint,
+            task: &id,
+            reason: "operator_cancelled",
+            at: now(),
+            unknown_cost: store.settings_config()?.energy.unknown_cost,
+        },
+    )
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -324,6 +366,9 @@ impl Store {
                         && args["rule"].is_null() =>
                 {
                     update_schedule_reminder_storage(self, args, &root, turn)
+                }
+                "platform.schedule.change" if args["action"].as_str() == Some("cancel") => {
+                    cancel_schedule_storage(self, args, &root, turn)
                 }
                 _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };

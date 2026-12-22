@@ -52,6 +52,114 @@ pub fn settle(
     Ok(())
 }
 
+/// Cancel a board branch and all active executions owned by its descendants.
+///
+/// This command owns the complete persistent transition. Callers provide the
+/// reason and the conservative cost used when a parked run has no usage
+/// report. Business layers do not receive a transaction or compose these SQL
+/// operations themselves.
+pub fn cancel_descendants(
+    tx: &Transaction<'_>,
+    task: &str,
+    reason: &str,
+    at: i64,
+    unknown_cost: i64,
+) -> PResult<()> {
+    for descendant in crate::repositories::board::descendants(tx, task)? {
+        let Some(view) = crate::repositories::board::task_base(tx, &descendant)? else {
+            continue;
+        };
+        if matches!(
+            view["state"].as_str(),
+            Some("scheduled" | "staged" | "pending" | "running" | "waiting")
+        ) {
+            crate::repositories::schedules::delete_schedule(tx, &descendant)?;
+            settle(tx, &descendant, "cancelled", Some(reason), at)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.task_settled",
+                &descendant,
+                &serde_json::json!({"state":"cancelled","error":reason}),
+                at,
+            )?;
+        }
+        for (run, agent) in crate::repositories::board::active_member_runs(tx, &descendant)? {
+            let state = crate::repositories::board::run_state(tx, &run)?
+                .ok_or_else(|| crate::fault(404, "run_not_found"))?;
+            if state == "running" {
+                crate::repositories::board::request_run_cancel(tx, &run)?;
+            } else {
+                crate::repositories::lifecycle::cancel_parked_run_tx(
+                    tx,
+                    &run,
+                    &agent,
+                    at,
+                    unknown_cost,
+                )?;
+            }
+            crate::repositories::lifecycle::drain_tx(tx, &agent, false, at)?;
+        }
+    }
+    Ok(())
+}
+
+pub struct CancelScheduleCommand<'a> {
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub task: &'a str,
+    pub reason: &'a str,
+    pub at: i64,
+    pub unknown_cost: i64,
+}
+
+impl crate::Database {
+    pub fn cancel_board_branch(
+        &self,
+        task: &str,
+        reason: &str,
+        at: i64,
+        unknown_cost: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| cancel_descendants(tx, task, reason, at, unknown_cost))
+    }
+
+    pub fn cancel_schedule_command(
+        &self,
+        command: CancelScheduleCommand<'_>,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = replay(tx, command.scope, command.key, command.fingerprint)? {
+                return Ok(value);
+            }
+            crate::repositories::schedules::schedule_record(tx, command.task)?
+                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            cancel_descendants(
+                tx,
+                command.task,
+                command.reason,
+                command.at,
+                command.unknown_cost,
+            )?;
+            let response = serde_json::json!({"id":command.task,"state":"cancelled"});
+            crate::repositories::events::append_tx(
+                tx,
+                "board.schedule_changed",
+                command.task,
+                &serde_json::json!({"action":"cancel","schedule":response}),
+                command.at,
+            )?;
+            receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                response,
+            )
+        })
+    }
+}
+
 pub fn claim(
     tx: &Transaction<'_>,
     task: &str,
