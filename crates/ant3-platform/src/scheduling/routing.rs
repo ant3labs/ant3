@@ -89,13 +89,11 @@ impl Router {
         let mut result = Vec::new();
         let permissions = store.settings_config()?.ant_permissions;
         for row in store.list("presets")? {
-            let Ok(snapshot) = store.transaction(|tx| {
-                crate::presets::instantiate_configured(
-                    tx,
-                    row["definition"].clone(),
-                    &Default::default(),
-                )
-            }) else {
+            let Ok(snapshot) = crate::presets::instantiate_configured_storage(
+                store,
+                row["definition"].clone(),
+                &Default::default(),
+            ) else {
                 continue;
             };
             let preset = crate::presets::runtime_preset(&snapshot)?;
