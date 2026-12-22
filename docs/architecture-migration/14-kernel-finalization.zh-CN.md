@@ -93,6 +93,8 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 本轮仍未完成审计 reconcile 的最后事务入口迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。Board settlement 的成员结算和审计启动已改用 Storage Repository command。回复续接、全量 root publish、Demand sweep、settlement 和审计启动代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
 
+当前 `HEAD` 为 `edb76ef`。本轮重新执行了 quickstart，实际输出为 `Ant³: 4 characters.` 和 `Duplicate delivery reused the settled run: true`。原生 check、严格 Clippy、边界检查、progress 检查和 diff 检查均通过。最后的 `audit::reconcile` 仍保留 Platform 事务，阶段 14 不能据此关闭。
+
 ## Platform SQL 迁移进度
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit 和 Knowledge 用户编辑写入。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`、`a27a9e8`、`f91dfc6`、`40c928b`、`b25017a`、`a963cca`、`fd46fe2`、`b02aa93`、`fb13827`、`355e557`。所有这些批次均已推送到 `main`。
