@@ -9,12 +9,4 @@ pub(super) fn view(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Valu
     Ok(ant3_core::workshop::coverage::summary(rows))
 }
 
-pub(crate) fn current(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    view(
-        tx,
-        root,
-        ant3_storage::repositories::board_workshop::cycle(tx, root)?,
-    )
-}
-
 pub(super) use ant3_core::workshop::coverage::compact;

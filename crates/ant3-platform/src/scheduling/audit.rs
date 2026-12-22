@@ -120,7 +120,13 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     if let Some(summary)=ant3_core::research::for_audit(result) {
         snapshot["research_evidence"]=summary;
     }
-    let ledger = crate::board::coverage::current(tx, root)?;
+    let ledger = ant3_core::workshop::coverage::summary(
+        ant3_storage::repositories::coverage::view_rows(
+            tx,
+            root,
+            ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+        )?,
+    );
     if !ledger["areas"].as_array().unwrap().is_empty() {
         snapshot["coverage"] = ledger;
     }
