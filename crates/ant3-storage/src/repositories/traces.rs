@@ -141,6 +141,17 @@ pub fn agent_keys(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn trace_view(&self, root: &str, key: &str) -> PResult<Option<TraceView>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT kind,strength,deposits,created_at,updated_at FROM board_traces WHERE root_id=? AND key=?",
+                params![root, key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?)
+    }
+
     pub fn board_trace_entries(&self, root: &str) -> PResult<Vec<Value>> {
         self.transaction(|tx| list(tx, root))
     }

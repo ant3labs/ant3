@@ -7,44 +7,21 @@
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::{
-    board::{active_scope, receipt, replay},
-    store::{Store, event},
+    store::Store,
 };
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_core::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
 pub use ant3_core::algorithms::notes::{Adjudication, adjudicate};
 
-fn support_score(tx: &Transaction<'_>, root: &str, support: &[String]) -> PResult<f64> {
+fn support_score(database: &ant3_storage::Database, root: &str, support: &[String]) -> PResult<f64> {
     let mut total = 0.0;
     for key in support {
-        if let Some(trace) = crate::traces::trace_view(tx, root, key)? {
-            total += trace["strength"].as_f64().unwrap_or(0.0);
+        if let Some(trace) = database.trace_view(root, key)? {
+            total += trace.1;
         }
     }
     Ok(ant3_core::algorithms::traces::quantize_strength(total))
-}
-
-fn current(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
-    ant3_storage::repositories::notes::active_note_tx(tx, root, key)
-}
-
-struct NoteRow<'a> {
-    root: &'a str,
-    input: &'a NoteInput,
-    revision: i64,
-    status: &'a str,
-    score: f64,
-    run: &'a str,
-    superseded_by: Option<i64>,
-}
-fn insert(tx: &Transaction<'_>, row: NoteRow<'_>) -> PResult<()> {
-    ant3_storage::repositories::notes::insert_note_tx(
-        tx, row.root, &row.input.key, row.revision, &row.input.body, row.status,
-        &serde_json::to_string(&row.input.support)?, row.score, row.run,
-        row.superseded_by, now(),
-    )
 }
 
 impl Store {
@@ -54,77 +31,57 @@ impl Store {
         if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx, run)?;
-            let root = scope["root_id"].as_str().unwrap();
-            let command_scope = format!("note:{run}");
-            let fingerprint = serde_json::to_string(input)?;
-            if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {
-                return Ok(value);
-            }
-            let used = ant3_storage::repositories::commands::command_count_for_scope_tx(
-                tx,
-                &format!("board:{command_scope}"),
-            )?;
-            if used >= NOTE_WRITES_PER_RUN {
-                return Err(fault(409, "board_note_quota"));
-            }
-            let score = support_score(tx, root, &input.support)?;
-            let incumbent = current(tx, root, &input.key)?;
-            let response = match &incumbent {
+        let root = self.database().active_board_scope(run)?["root_id"]
+            .as_str().unwrap_or_default().to_owned();
+        let command_scope = format!("note:{run}");
+        let fingerprint = serde_json::to_string(input)?;
+        let score = support_score(self.database(), &root, &input.support)?;
+        let incumbent = self.database().active_note(&root, &input.key)?;
+        let (expected_active_revision, expected_status, revision, status, superseded_by, event_kind, event_body, response) =
+            match &incumbent {
                 None => {
-                    if input.expected_revision != 0 {
-                        return Err(fault(409, "note_revision_conflict"));
-                    }
-                    let count = ant3_storage::repositories::notes::note_key_count_tx(tx, root)?;
-                    if count >= NOTES_PER_ROOT {
-                        return Err(fault(409, "board_note_capacity"));
-                    }
-                    insert(tx, NoteRow { root, input, revision: 1, status: "active", score, run, superseded_by: None })?;
-                    event(tx, "board.note_published", root, json!({"key":input.key,"revision":1,"support_score":score,"source_run_id":run}))?;
-                    json!({"key":input.key,"revision":1,"status":"active","adjudication":"created","support_score":score})
+                    if input.expected_revision != 0 { return Err(fault(409, "note_revision_conflict")); }
+                    let response = json!({"key":input.key,"revision":1,"status":"active","adjudication":"created","support_score":score});
+                    (None, None, 1, "active", None, "board.note_published", json!({"key":input.key,"revision":1,"support_score":score,"source_run_id":run}), response)
                 }
                 Some(inc) => {
                     let inc_rev = inc["revision"].as_i64().unwrap();
-                    // Revisions are monotonic per key even when losers are
-                    // recorded above the active incumbent.
-                    let max_rev = ant3_storage::repositories::notes::max_revision_tx(tx, root, &input.key)?;
+                    let max_rev = self.database().max_note_revision(&root, &input.key)?;
                     if input.expected_revision == inc_rev && inc["status"] == "active" {
-                        // Clean CAS update.
                         let revision = max_rev + 1;
-                        insert(tx, NoteRow { root, input, revision, status: "active", score, run, superseded_by: None })?;
-                        ant3_storage::repositories::notes::supersede_tx(tx, root, &input.key, inc_rev, revision)?;
-                        event(tx, "board.note_published", root, json!({"key":input.key,"revision":revision,"support_score":score,"source_run_id":run}))?;
-                        json!({"key":input.key,"revision":revision,"status":"active","adjudication":"cas_update","support_score":score})
+                        let response = json!({"key":input.key,"revision":revision,"status":"active","adjudication":"cas_update","support_score":score});
+                        (Some(inc_rev), Some("active"), revision, "active", None, "board.note_published", json!({"key":input.key,"revision":revision,"support_score":score,"source_run_id":run}), response)
                     } else {
-                        // Conflict: adjudicate by evidence support. Both sides
-                        // are evaporated to now so decay jitter cannot flip it.
                         let inc_support: Vec<String> = serde_json::from_value(inc["support"].clone())?;
-                        let inc_score = support_score(tx, root, &inc_support)?;
+                        let inc_score = support_score(self.database(), &root, &inc_support)?;
                         let verdict = adjudicate(inc_score, score);
                         let revision = max_rev + 1;
                         match verdict {
                             Adjudication::Supersede => {
-                                insert(tx, NoteRow { root, input, revision, status: "active", score, run, superseded_by: None })?;
-                                ant3_storage::repositories::notes::supersede_tx(tx, root, &input.key, inc_rev, revision)?;
-                                event(tx, "board.note_adjudicated", root, json!({"key":input.key,"winner_revision":revision,"loser_revision":inc_rev,"winner_score":score,"loser_score":inc["support_score"],"rule":"stronger_evidence","source_run_id":run}))?;
-                                json!({"key":input.key,"revision":revision,"status":"active","adjudication":"superseded_incumbent","support_score":score})
+                                let response = json!({"key":input.key,"revision":revision,"status":"active","adjudication":"superseded_incumbent","support_score":score});
+                                (Some(inc_rev), Some("active"), revision, "active", None, "board.note_adjudicated", json!({"key":input.key,"winner_revision":revision,"loser_revision":inc_rev,"winner_score":score,"loser_score":inc["support_score"],"rule":"stronger_evidence","source_run_id":run}), response)
                             }
                             Adjudication::Keep | Adjudication::TieKeep => {
-                                insert(tx, NoteRow { root, input, revision, status: "superseded", score, run, superseded_by: Some(inc_rev) })?;
                                 let rule = if verdict == Adjudication::TieKeep { "tie_first_writer_wins" } else { "stronger_evidence" };
-                                event(tx, "board.note_adjudicated", root, json!({"key":input.key,"winner_revision":inc_rev,"loser_revision":revision,"winner_score":inc_score,"loser_score":score,"rule":rule,"source_run_id":run}))?;
-                                json!({"key":input.key,"revision":revision,"status":"superseded","adjudication":"incumbent_kept","support_score":score,"active_revision":inc_rev})
+                                let response = json!({"key":input.key,"revision":revision,"status":"superseded","adjudication":"incumbent_kept","support_score":score,"active_revision":inc_rev});
+                                (Some(inc_rev), Some("active"), revision, "superseded", Some(inc_rev), "board.note_adjudicated", json!({"key":input.key,"winner_revision":inc_rev,"loser_revision":revision,"winner_score":inc_score,"loser_score":score,"rule":rule,"source_run_id":run}), response)
                             }
                         }
                     }
                 }
             };
-            crate::board::workshop::signal(tx,root,run,if !matches!(response["adjudication"].as_str(),Some("created"|"cas_update")) {"conflict"} else {"note"},
-                json!({"key":input.key,"revision":response["revision"],"status":response["status"],
-                "excerpt":input.body.chars().take(320).collect::<String>()}))?;
-            receipt(tx, &command_scope, key, &fingerprint, response)
-        })
+        let response = self.database().write_note_command(
+            &command_scope, key, &fingerprint, &root, &input.key, &input.body,
+            &serde_json::to_string(&input.support)?, run, score,
+            expected_active_revision, expected_status, revision, status, superseded_by,
+            event_kind, &event_body, &response, NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, now(),
+        )?;
+        self.board_transaction(|tx| {
+            crate::board::workshop::signal(tx, &root, run,
+                if !matches!(response["adjudication"].as_str(), Some("created"|"cas_update")) { "conflict" } else { "note" },
+                json!({"key":input.key,"revision":response["revision"],"status":response["status"],"excerpt":input.body.chars().take(320).collect::<String>()}))
+        })?;
+        Ok(response)
     }
     /// Resolve all selected revisions in a single snapshot. Only the run's
     /// root is visible. Never interpret nested references in a peer's text.

@@ -96,6 +96,90 @@ pub fn list_notes_tx(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
 }
 
 impl crate::Database {
+    pub fn max_note_revision(&self, root: &str, key: &str) -> PResult<i64> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT coalesce(max(revision),0) FROM board_notes WHERE root_id=? AND key=?",
+            params![root, key],
+            |row| row.get(0),
+        )?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_note_command(
+        &self,
+        scope: &str,
+        command_key: &str,
+        fingerprint: &str,
+        root: &str,
+        note_key: &str,
+        body: &str,
+        support: &str,
+        run: &str,
+        score: f64,
+        expected_active_revision: Option<i64>,
+        expected_status: Option<&str>,
+        revision: i64,
+        status: &str,
+        superseded_by: Option<i64>,
+        event_kind: &str,
+        event_body: &Value,
+        response: &Value,
+        max_writes: usize,
+        max_notes: usize,
+        at: i64,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx, scope, command_key, fingerprint,
+            )? {
+                return Ok(value);
+            }
+            if crate::repositories::commands::command_count_for_scope_tx(
+                tx,
+                &format!("board:{scope}"),
+            )? >= max_writes
+            {
+                return Err(crate::fault(409, "board_note_quota"));
+            }
+            let current = active_note_tx(tx, root, note_key)?;
+            let actual_revision = current.as_ref().and_then(|value| value["revision"].as_i64());
+            let actual_status = current.as_ref().and_then(|value| value["status"].as_str());
+            if actual_revision != expected_active_revision || actual_status != expected_status {
+                return Err(crate::fault(409, "note_revision_conflict"));
+            }
+            if expected_active_revision.is_none()
+                && note_key_count_tx(tx, root)? >= max_notes
+            {
+                return Err(crate::fault(409, "board_note_capacity"));
+            }
+            insert_note_tx(
+                tx,
+                root,
+                note_key,
+                revision,
+                body,
+                status,
+                support,
+                score,
+                run,
+                superseded_by,
+                at,
+            )?;
+            if status == "active" && let Some(previous) = expected_active_revision {
+                supersede_tx(tx, root, note_key, previous, revision)?;
+            }
+            crate::repositories::events::append_tx(tx, event_kind, root, event_body, at)?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                scope,
+                command_key,
+                fingerprint,
+                response.clone(),
+            )
+        })
+    }
+
     pub fn active_note(&self, root: &str, key: &str) -> PResult<Option<Value>> {
         let connection = self.lock()?;
         let body: Option<String> = connection
