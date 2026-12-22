@@ -338,6 +338,7 @@ crates/
 │   │   │   ├── energy.rs
 │   │   │   ├── events.rs
 │   │   │   ├── experience.rs
+│   │   │   ├── fleets.rs
 │   │   │   ├── leases.rs
 │   │   │   ├── lifecycle.rs
 │   │   │   ├── link.rs

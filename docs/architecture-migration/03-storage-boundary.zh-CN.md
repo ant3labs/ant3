@@ -1,8 +1,8 @@
 # 阶段 3：Storage 数据库边界
 
-状态：**暂停，当前批次完成**
+状态：**进行中，Platform SQL 逐域迁移已恢复**
 
-暂停点记录于 2026-12-21。非 `ant3-platform` crate 的直接 SQLite 边界已经收口，当前完成的 Platform 批次也已提交推送。后续暂不继续把 `ant3-platform` 内的 SQL 迁入 Storage，恢复时从本文的剩余清单继续。
+非 `ant3-platform` crate 的直接 SQLite 边界已经收口。Platform SQL 已从 Board 读模型、附件、Fleet/Preset 读模型和部分 Fleet 写入开始逐域迁移，后续继续直到 Platform 不再声明 `rusqlite`，上层也不再接收裸 `Transaction`。
 
 本阶段把设备上的 `ant3.db` 定义为一个由 `ant3-storage` 统一管理的持久化边界。边界包含四个层次。
 
@@ -100,14 +100,13 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | `8ab323a` 及其后续提交 | Run、Lease、Lifecycle、Routing、Preset、Settings、Source、Trace 等 Repository 收口 |
 | `7569e96` | 修复严格 Clippy 告警并重新生成 `docs/capabilities.zh-CN.md` |
 
-### 暂停时的实测状态
+### 当前实测状态
 
 以下数字由当前分支工作区重新扫描得到。SQL 扫描口径是 `SELECT`、`INSERT`、`UPDATE`、`DELETE`、DDL 和 `PRAGMA` 关键字所在的源码行，Platform 的数据库 API 扫描包含 `rusqlite`、连接打开和 `Transaction` 引用。
 
 | 范围 | 结果 |
 | --- | ---: |
-| `ant3-platform/src` SQL 扫描行 | 501 |
-| `ant3-platform/src` SQLite / 事务 API 扫描行 | 219 |
+| `ant3-platform/src` SQL、SQLite 类型和事务关键字扫描行 | 705 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 

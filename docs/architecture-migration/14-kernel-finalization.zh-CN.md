@@ -50,7 +50,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 曾明确暂停 Platform SQL 下沉，本次复核确认该暂停状态仍然存在。按源码中 SQL 关键字和 SQLite 类型的审计口径统计，`crates/ant3-platform/src` 仍有 561 行匹配。对 Server 使用同一组关键字的粗略扫描会命中 5 行 HTTP `Method::DELETE` 路由匹配，它们不是 SQL，Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
+阶段 3 的 Platform SQL 下沉已经恢复，当前仍未收口。按 SQL 关键字和 SQLite 类型的统一审计口径重新扫描，`crates/ant3-platform/src` 仍有 705 行匹配。对 Server 使用同一组关键字的粗略扫描会命中 HTTP `Method::DELETE` 路由匹配，它们不是 SQL，Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
 
 ```text
 crates/ant3-platform/src/control/
@@ -89,4 +89,6 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ## Platform SQL 迁移进度
 
-已建立 `crates/ant3-storage/src/registry/`，首批完成 `BoardRegistry` 的附件读取、Blob 完整性复核、来源枚举、Prompt Bundle 安装写入和资源 ID 解析入口。Platform 的附件读取、Prompt Bundle 安装和公开资源 ID 解析已经通过 Storage Registry 调用。Board 发布写入、任务投影、成员、回执和附件写入仍需要保持同一原子命令，后续继续按 `board_registry` 逐项迁移。
+迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记，以及 Fleet/Preset 的读模型和部分 Fleet slot mutation。对应提交为 `c034a64`、`99b2887`、`53038f1`、`40f5895`、`a52a3c7`、`de6e58e` 和 `f85480b`。
+
+Platform 仍保留直接 `rusqlite` 和事务入口。下一批继续处理 Board 发布/拆分/结算原子命令、Fleet 重协调写入、Runs、Workspace、Knowledge、Messaging、Telemetry 和剩余 Preset SQL。阶段 3 和阶段 14 均保持进行中，不能把当前批次描述成 Storage 边界已完成。
