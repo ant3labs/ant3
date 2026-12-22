@@ -64,7 +64,7 @@ Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行�
 
 #### 4. 真实 daemon 验收矩阵已建立
 
-Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH provider 的现有真实验收已经汇总到[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。MCP stdio 已在当前 `main` 复核到 `2026-07-28` 协议协商。多设备分布式协作继续按阶段 13 标记为开发中，SSH 正反向隧道和写入型 MCP 实际执行仍是矩阵缺口。
+Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH provider 的现有真实验收已经汇总到[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。MCP stdio 已在当前 `main` 复核到 `2026-07-28` 协议协商，外部 MCP 导入、写入型 MCP 和官方 Codex ACP Board 审查也已有记录。多设备分布式协作继续按阶段 13 标记为开发中，SSH 正反向隧道和设备网络切换仍是矩阵缺口。
 
 ### 阶段 14 的收口顺序
 
@@ -76,7 +76,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ### 当前结论
 
-阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run、daemon 重启、Board 暂停恢复和权限拒绝已经有真实证据，SSH 写入型 MCP、多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
+阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run、daemon 重启、Board 暂停恢复、权限拒绝和官方 Codex ACP 结构化审查已经有真实证据，SSH 隧道、设备网络切换和多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
 ## 2026-12-23 增量（事务收口前记录）
 
@@ -117,4 +117,4 @@ Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务�
 | Storage 之外独立 `.sql` 文件 | 0 |
 | `Store::board_transaction` 调用点 | 0 |
 
-验证已通过 `/opt/homebrew/bin/cargo check --locked --workspace --all-targets`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`python3 .github/scripts/check-boundaries.py` 和 `python3 .github/scripts/render-progress.py --check`。阶段 14 仍需补齐写入型 MCP 实际执行、真实 SSH 隧道及设备连接矩阵，不能因为代码检查通过就关闭阶段。
+验证已通过 `/opt/homebrew/bin/cargo check --locked --workspace --all-targets`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`python3 .github/scripts/check-boundaries.py` 和 `python3 .github/scripts/render-progress.py --check`。阶段 14 仍需补齐真实 SSH 隧道、设备网络切换和多设备运行矩阵，不能因为代码检查通过就关闭阶段。
