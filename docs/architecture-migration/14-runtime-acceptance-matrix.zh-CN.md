@@ -15,8 +15,11 @@
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
 | ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `59ee371fc1e94fca80b8afe3fccbdafc` 与 `1d9a51aa0b044dcbbb03753f4cea168c` 返回 `FALLBACK_ONE`、`FALLBACK_TWO`，两次报告复用同一 ACP session 句柄 |
+| ACP 同 daemon 跨 Run 续接（2026-12-23 复验） | 同一实例的两次 Direct Run | 通过 | 实例 `fdf2592d36f9477a9b631629275731d3` 的 Run `dfc83940ed4149cbaec063345d7e1611` 与 `12431c9e3c3049fea4a1d0fb381a4858` 返回 `CROSS_RUN_ONE`、`CROSS_RUN_TWO`，两次报告复用 `session_id=62a427ae-60df-431f-8df9-50af1ba0cafc` |
 | ACP daemon 重启恢复 | 重启后 Direct Run | 通过回退恢复 | Run `259f658427be4c6b9c7c7300874a65dd` 返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。Codex ACP 不接受 `session/load`，宿主使用 checkpoint 历史摘要新建 session 继续执行 |
+| ACP daemon 重启 `session/load`（2026-12-23 复验） | 同一数据目录重启后 Direct Run | 通过 | Run `0019ab7beeab4bc8ae43f07ef53d84f1` 返回 `RESTART_THREE`，报告复用 `session_id=62a427ae-60df-431f-8df9-50af1ba0cafc` 且 `session_recreated=false` |
 | ACP Board 暂停恢复 | Board control pause/resume | 通过 | Task `53b76a4e6a7648a1af02a856b7d82da2`、Run `baa029a850444fcdbe2d1b5e9802c8b2` 事件依次包含 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`、第二轮 `execution.acp_started` 和 `run.settled(state=completed)`，最终输出 `PAUSE_RESUME_OK` |
+| ACP Board 暂停恢复（2026-12-23 复验） | Board control pause/resume | 通过 | Task `dc801154d9e84e9d828521b1a575a581`、Run `cc7177b08b8747a08d31257bcd4e67f9` 记录暂停、恢复和第二轮 ACP 结算，最终输出 `PAUSE_RESUME_OK` |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
 | MCP 写权限 | `--allow-write` | 写入通过，执行未验收 | 隔离 daemon `7455` 上 `tools/call(board_publish)` 返回结构化任务回执，Task `3dd4c8c5d8ac49fb939eec359541721d`，`/health` 返回 `200`。该 daemon 未配置模型，随后产生 `board.routing_deferred(model_not_configured)`，任务保持 `pending`，因此只证明 MCP 写入和宿主错误回执 |

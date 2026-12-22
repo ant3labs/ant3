@@ -77,6 +77,18 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 Board ACP 的暂停和恢复也已在隔离 daemon 上完成。Task `53b76a4e6a7648a1af02a856b7d82da2`、Run `baa029a850444fcdbe2d1b5e9802c8b2` 先收到 `run.pause_requested`，第一轮 ACP 返回 `stopReason=cancelled` 后产生 `run.paused`，随后 `run.resume_requested`、`run.resumed(resume_count=1)` 和第二轮 `execution.acp_started` 依次出现，最终返回 `PAUSE_RESUME_OK` 并写入 `run.settled(state=completed)`。
 
+## 2026-12-23 重新验收
+
+本次按同一实例和同一 `/tmp/ant3-stage5-acp` 数据目录重新启动 daemon，监听 `127.0.0.1:7461`。使用隔离 fake ACP executor 验证协议和 checkpoint 行为，`GET /health` 返回 `200`、`status=ok`。
+
+| 场景 | 证据 |
+| --- | --- |
+| 同一实例跨 Run | 实例 `fdf2592d36f9477a9b631629275731d3` 的 Run `dfc83940ed4149cbaec063345d7e1611` 返回 `CROSS_RUN_ONE`，Run `12431c9e3c3049fea4a1d0fb381a4858` 返回 `CROSS_RUN_TWO`，两次报告共用 `session_id=62a427ae-60df-431f-8df9-50af1ba0cafc` |
+| Board 暂停恢复 | Task `dc801154d9e84e9d828521b1a575a581`、Run `cc7177b08b8747a08d31257bcd4e67f9` 记录 `run.pause_requested`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`，第二轮返回 `PAUSE_RESUME_OK` 并完成结算 |
+| daemon 重启后 `session/load` | 重启同一 daemon 后，Run `0019ab7beeab4bc8ae43f07ef53d84f1` 返回 `RESTART_THREE`，报告仍为 `session_id=62a427ae-60df-431f-8df9-50af1ba0cafc`，`session_recreated=false`，说明 checkpoint 句柄被读取并成功恢复 |
+
+隔离 daemon 已停止，`/tmp/ant3-stage5-acp` 已在验收结束后删除。
+
 ## 当前阶段 5 剩余问题
 
 ### 1. 跨 Run ACP session 恢复
@@ -117,5 +129,5 @@ Workspace dependency boundaries PASS
 
 ## 下一步
 
-1. 将跨 Run、daemon 重启、Board 暂停恢复和权限拒绝证据同步到阶段 14 Runtime 矩阵。
+1. 将本次重新验收的 Run、Task 和 session 句柄同步到阶段 14 Runtime 矩阵。
 2. 继续补齐外部 MCP Server 导入、写入型 MCP 实际执行和设备连接矩阵。
