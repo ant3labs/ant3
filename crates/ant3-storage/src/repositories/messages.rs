@@ -68,6 +68,53 @@ impl crate::Database {
     pub fn recent_messages(&self, limit: usize) -> PResult<Vec<Value>> {
         self.transaction(|tx| recent(tx, limit))
     }
+
+    pub fn apply_message_action(
+        &self,
+        id: &str,
+        action: &str,
+        note: &str,
+        key: &str,
+        fingerprint: &str,
+        at: i64,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(response) = command(tx, key, fingerprint)? {
+                return Ok(response);
+            }
+            let current = detail(tx, id)?;
+            match action {
+                "discard" if current["delivery_state"] == "pending" => {
+                    if !discard_delivery(tx, id, note, at)? {
+                        return Err(crate::fault(409, "message_action_state_conflict"));
+                    }
+                }
+                "discard" if current["inbox_state"] == "pending" => {
+                    if !discard_inbox(tx, id, note, at)? {
+                        return Err(crate::fault(409, "message_action_state_conflict"));
+                    }
+                }
+                "resolve" if current["inbox_state"] == "unknown"
+                    && current["resolved_at"].is_null() =>
+                {
+                    if !resolve_inbox(tx, id, note, at)? {
+                        return Err(crate::fault(409, "message_action_state_conflict"));
+                    }
+                }
+                _ => return Err(crate::fault(409, "message_action_state_conflict")),
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "message.operator_action",
+                id,
+                &serde_json::json!({"action":action,"note":note}),
+                at,
+            )?;
+            let response = detail(tx, id)?;
+            save_command(tx, key, fingerprint, &response)?;
+            Ok(response)
+        })
+    }
 }
 
 pub fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {

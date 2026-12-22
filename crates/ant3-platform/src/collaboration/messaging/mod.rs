@@ -18,9 +18,6 @@ pub enum Sender<'a> {
     Operator,
     AgentRun(&'a str),
 }
-fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    ant3_storage::repositories::messages::detail(tx, id)
-}
 fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
     ant3_storage::repositories::messages::command(tx, key, fingerprint)
 }
@@ -165,18 +162,11 @@ impl Store {
         {
             return Err(fault(400, "invalid_message_action"));
         }
-        self.transaction(|tx| {
-            let key=format!("message-action:{id}:{key}");let fingerprint=json!({"action":action.action,"note":action.note}).to_string();if let Some(response)=command(tx,&key,&fingerprint)? {return Ok(response);}
-            let current=detail(tx,id)?;
-            match action.action.as_str() {
-                "discard" if current["delivery_state"]=="pending"=>{if !ant3_storage::repositories::messages::discard_delivery(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
-                "discard" if current["inbox_state"]=="pending"=>{if !ant3_storage::repositories::messages::discard_inbox(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
-                "resolve" if current["inbox_state"]=="unknown"&&current["resolved_at"].is_null()=>{if !ant3_storage::repositories::messages::resolve_inbox(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
-                _=>return Err(fault(409,"message_action_state_conflict")),
-            }
-            event(tx,"message.operator_action",id,json!({"action":action.action,"note":action.note}))?;
-            let response=detail(tx,id)?;save_command(tx,&key,&fingerprint,&response)?;Ok(response)
-        })
+        let key = format!("message-action:{id}:{key}");
+        let fingerprint = json!({"action":action.action,"note":action.note}).to_string();
+        self.database().apply_message_action(
+            id, &action.action, &action.note, &key, &fingerprint, now(),
+        )
     }
     pub fn reconcile_messages(&self) -> PResult<()> {
         self.transaction(reconcile)
