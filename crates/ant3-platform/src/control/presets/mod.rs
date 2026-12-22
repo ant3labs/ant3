@@ -300,20 +300,9 @@ impl Store {
     }
 
     pub fn seed_builtin_presets(&self, protocol: &Protocol) -> PResult<()> {
-        self.transaction(|tx| {
-            let (old, version) = AntKind::LEGACY_QUEEN;
-            let (queen, _) = AntKind::Queen.preset();
-            let copied = ant3_storage::repositories::presets::copy_legacy_preset(tx, queen, old, version)?;
-            if copied {
-                ant3_storage::repositories::presets::copy_configuration(
-                    tx,
-                    &format!("preset-configuration:{queen}@{version}"),
-                    &format!("preset-configuration:{old}@{version}"),
-                )?;
-            }
-            ant3_storage::repositories::presets::retire_preset_tx(tx, old, version)?;
-            Ok(())
-        })?;
+        let (old, version) = AntKind::LEGACY_QUEEN;
+        let (queen, _) = AntKind::Queen.preset();
+        self.database().seed_builtin_preset_compat(old, queen, version)?;
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
             let exists = self.database().preset_exists(name, version)?;

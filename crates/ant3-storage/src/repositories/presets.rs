@@ -181,6 +181,25 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 impl crate::Database {
+    pub fn seed_builtin_preset_compat(
+        &self,
+        legacy_name: &str,
+        target_name: &str,
+        version: &str,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let copied = copy_legacy_preset(tx, target_name, legacy_name, version)?;
+            if copied {
+                copy_configuration(
+                    tx,
+                    &format!("preset-configuration:{target_name}@{version}"),
+                    &format!("preset-configuration:{legacy_name}@{version}"),
+                )?;
+            }
+            retire_preset_tx(tx, legacy_name, version)
+        })
+    }
+
     pub fn preset_exists(&self, name: &str, version: &str) -> PResult<bool> {
         self.transaction(|tx| preset_exists(tx, name, version))
     }
