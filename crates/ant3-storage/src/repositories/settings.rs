@@ -10,6 +10,29 @@ pub fn load_rows(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<(String, String)
 }
 
 impl Database {
+    pub fn save_platform_settings(
+        &self,
+        core_enabled: bool,
+        rows: &[(String, String)],
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            if crate::repositories::plugin_state::set_enabled(tx, core_enabled, at)? {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "plugin.activation_changed",
+                    "ant3-core",
+                    &serde_json::json!({"enabled":core_enabled}),
+                    at,
+                )?;
+            }
+            for (key, value) in rows {
+                upsert_setting(tx, key, value, at)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn settings_rows(&self) -> PResult<Vec<(String, String)>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare("SELECT key,value FROM settings")?;

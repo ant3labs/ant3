@@ -231,23 +231,30 @@ impl Settings {
         if ant3_storage::repositories::plugin_state::set_enabled(tx, settings.core_enabled, now())? {
             crate::store::event(tx,"plugin.activation_changed","ant3-core",json!({"enabled":settings.core_enabled}))?;
         }
-        for (key, section) in [
-            ("review_level", json!(settings.review_level)),
-            ("collaboration", json!(settings.collaboration)),
-            ("collaboration_preferences", json!(settings.collaboration_preferences)),
-            ("default_work_ant", json!(settings.default_work_ant)),
-            ("traces", serde_json::to_value(&settings.traces)?),
-            ("self_select", serde_json::to_value(&settings.self_select)?),
-            ("energy", serde_json::to_value(&settings.energy)?),
-            ("ant_permissions", serde_json::to_value(settings.ant_permissions)?),
-            (
-                "acp_default_models",
-                serde_json::to_value(&settings.acp_default_models)?,
-            ),
-        ] {
-            ant3_storage::repositories::settings::upsert_setting(tx, key, &section.to_string(), now())?;
+        for (key, section) in settings.storage_rows()? {
+            ant3_storage::repositories::settings::upsert_setting(tx, &key, &section, now())?;
         }
         Ok(())
+    }
+    pub(crate) fn storage_rows(&self) -> PResult<Vec<(String, String)>> {
+        self.validate()?;
+        Ok([
+            ("review_level", json!(self.review_level)),
+            ("collaboration", json!(self.collaboration)),
+            ("collaboration_preferences", json!(self.collaboration_preferences)),
+            ("default_work_ant", json!(self.default_work_ant)),
+            ("traces", serde_json::to_value(&self.traces)?),
+            ("self_select", serde_json::to_value(&self.self_select)?),
+            ("energy", serde_json::to_value(&self.energy)?),
+            ("ant_permissions", serde_json::to_value(self.ant_permissions)?),
+            (
+                "acp_default_models",
+                serde_json::to_value(&self.acp_default_models)?,
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_string()))
+        .collect())
     }
     pub(crate) fn merged(base: &Self, patch: &Value) -> PResult<Self> {
         let mut current = serde_json::to_value(base)?;
@@ -342,11 +349,10 @@ impl Store {
         Ok(self.settings_config()?.to_json())
     }
     pub fn update_settings(&self, patch: Value) -> PResult<Value> {
-        let value = self.board_transaction(|tx| {
-            let next = Settings::merged(&Settings::load(tx)?, &patch)?;
-            Settings::save(tx, &next)?;
-            Ok(next.to_json())
-        })?;
+        let next = Settings::merged(&self.settings_config()?, &patch)?;
+        self.database()
+            .save_platform_settings(next.core_enabled, &next.storage_rows()?, now())?;
+        let value = next.to_json();
         self.core_status()?;
         Ok(value)
     }
