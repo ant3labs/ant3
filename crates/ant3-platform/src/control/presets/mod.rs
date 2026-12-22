@@ -6,6 +6,7 @@ pub use types::{Bundle, Preset};
 use ant3_plugin_api::execution::{Configuration, PluginRef};
 mod schema;
 pub(crate) use config::{instantiate_configured, refresh_wandering_models};
+pub(crate) use config::instantiate_configured_storage;
 
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
@@ -100,6 +101,28 @@ fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
         &reference.id,
         &reference.version,
     )? {
+        let mut value: Value = serde_json::from_str(&body)?;
+        value["digest"] = digest.into();
+        return Ok(value);
+    }
+    Err(fault(404, "plugin_not_found"))
+}
+
+pub(crate) fn lock_plugin_storage(store: &Store, reference: &PluginRef) -> PResult<Value> {
+    if reference.id == "external.codex" {
+        return Err(fault(410, "preset_retired"));
+    }
+    if let Some(package) = crate::organization::package(&reference.id) {
+        return if package["version"] == reference.version {
+            Ok(package)
+        } else {
+            Err(fault(404, "plugin_not_found"))
+        };
+    }
+    if !valid_name(&reference.id) || !valid_name(&reference.version) {
+        return Err(fault(400, "invalid_plugin_reference"));
+    }
+    if let Some((body, digest)) = store.database().prompt_bundle(&reference.id, &reference.version)? {
         let mut value: Value = serde_json::from_str(&body)?;
         value["digest"] = digest.into();
         return Ok(value);

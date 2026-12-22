@@ -181,6 +181,17 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 impl crate::Database {
+    pub fn prompt_bundle(&self, id: &str, version: &str) -> PResult<Option<(String, String)>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT body,digest FROM plugins WHERE id=? AND version=? AND kind='prompt-bundle'",
+                rusqlite::params![id, version],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     pub fn seed_builtin_preset_compat(
         &self,
         legacy_name: &str,

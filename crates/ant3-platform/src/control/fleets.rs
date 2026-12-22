@@ -104,7 +104,30 @@ impl Store {
         Ok(json!({"limit":crate::limits::INSTANCES,"reserved":used,"active":live,"available":crate::limits::INSTANCES.saturating_sub(used)}))
     }
     pub fn create_fleet(&self, plan: &FleetPlan, key: &str) -> PResult<Value> {
-        self.transaction(|tx| create_in(tx, plan, key))
+        validate_plan(plan, key)?;
+        let fingerprint = serde_json::to_string(plan)?;
+        let template = self
+            .database()
+            .fleet_template(&plan.preset_name, &plan.preset_version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let snapshot = crate::presets::instantiate_configured_storage(
+            self,
+            serde_json::from_str(&template)?,
+            &plan.parameters,
+        )?
+        .to_string();
+        self.database().create_fleet(fleet_storage::FleetCreateCommand {
+            preset_name: &plan.preset_name,
+            preset_version: &plan.preset_version,
+            count: plan.count,
+            mode: &plan.mode,
+            ttl_seconds: plan.ttl_seconds,
+            snapshot: &snapshot,
+            key,
+            fingerprint: &fingerprint,
+            max_instances: crate::limits::INSTANCES,
+            at: now(),
+        })
     }
     pub fn fleet_action(&self, fleet: &str, action: &FleetAction, key: &str) -> PResult<Value> {
         key_valid(key)?;
@@ -140,6 +163,20 @@ impl Store {
     pub fn reconcile_fleets(&self) -> PResult<()> {
         self.database().reconcile_fleets(8, now())
     }
+}
+
+fn validate_plan(plan: &FleetPlan, key: &str) -> PResult<()> {
+    key_valid(key)?;
+    if plan.count == 0
+        || plan.count > crate::limits::INSTANCES
+        || !["finite", "maintain"].contains(&plan.mode.as_str())
+        || plan
+            .ttl_seconds
+            .is_some_and(|ttl| ttl == 0 || ttl > crate::limits::FLEET_MAX_TTL_SECONDS)
+    {
+        return Err(fault(400, "invalid_fleet_plan"));
+    }
+    Ok(())
 }
 
 pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PResult<Value> {

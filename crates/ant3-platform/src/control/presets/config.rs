@@ -298,3 +298,36 @@ pub(crate) fn instantiate_configured(
     }
     instantiate(definition, parameters)
 }
+
+pub(crate) fn instantiate_configured_storage(
+    store: &Store,
+    mut definition: Value,
+    parameters: &Map<String, Value>,
+) -> PResult<Value> {
+    refresh_default_role(&mut definition);
+    if let (Some(name), Some(version)) =
+        (definition["name"].as_str(), definition["version"].as_str())
+        && let Some(value) = store.database().preset_configuration(&key(name, version))?
+    {
+        let configuration: Configuration = serde_json::from_str(&value)?;
+        let mut snapshot = definition;
+        if let Some(instructions) = &configuration.instructions {
+            snapshot["instructions"] = json!(instructions);
+        }
+        if let Some(plugins) = &configuration.plugins {
+            let mut ids = BTreeSet::new();
+            if plugins.len() > crate::limits::PRESET_PLUGIN_COUNT
+                || plugins.iter().any(|plugin| !ids.insert(&plugin.id))
+            {
+                return Err(fault(400, "invalid_preset_plugin_bindings"));
+            }
+            let locks = plugins
+                .iter()
+                .map(|plugin| super::lock_plugin_storage(store, plugin))
+                .collect::<PResult<Vec<_>>>()?;
+            snapshot["plugin_snapshots"] = json!(locks);
+        }
+        definition = snapshot;
+    }
+    instantiate(definition, parameters)
+}

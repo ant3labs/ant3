@@ -274,7 +274,98 @@ pub struct FleetActionCommand<'a> {
     pub at: i64,
 }
 
+pub struct FleetCreateCommand<'a> {
+    pub preset_name: &'a str,
+    pub preset_version: &'a str,
+    pub count: usize,
+    pub mode: &'a str,
+    pub ttl_seconds: Option<u64>,
+    pub snapshot: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub max_instances: usize,
+    pub at: i64,
+}
+
 impl crate::Database {
+    pub fn fleet_template(&self, name: &str, version: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| fleet_template(tx, name, version))
+    }
+
+    pub fn create_fleet(&self, input: FleetCreateCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            let command = format!("fleet-create:{}", input.key);
+            if let Some((old, response)) =
+                crate::repositories::commands::command_response(tx, "platform", &command)?
+            {
+                if old != input.fingerprint {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(serde_json::from_str(&response)?);
+            }
+            crate::repositories::lifecycle::reconcile_tx(tx, input.at)?;
+            if quota_used(tx)? + input.count > input.max_instances {
+                return Err(crate::fault(409, "instance_quota_exceeded"));
+            }
+            let fleet = uuid::Uuid::new_v4().simple().to_string();
+            insert_fleet(
+                tx,
+                FleetInsert {
+                    id: &fleet,
+                    name: input.preset_name,
+                    version: input.preset_version,
+                    snapshot: input.snapshot,
+                    mode: input.mode,
+                    desired: input.count,
+                    ttl: input.ttl_seconds,
+                    at: input.at,
+                },
+            )?;
+            enable_slots(tx, &fleet, input.count)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "fleet.created",
+                &fleet,
+                &serde_json::json!({"desired_count":input.count,"mode":input.mode}),
+                input.at,
+            )?;
+            let operation_id = uuid::Uuid::new_v4().simple().to_string();
+            let response = serde_json::json!({
+                "operation_id":operation_id,
+                "fleet_id":fleet,
+                "revision":1,
+                "desired_count":input.count,
+                "state":"pending",
+                "links":{
+                    "operation":format!("/api/v1/operations/{operation_id}"),
+                    "fleet":format!("/api/v1/agent-fleets/{fleet}")
+                }
+            });
+            insert_operation_command(
+                tx,
+                OperationCommand {
+                    command: &command,
+                    fingerprint: input.fingerprint,
+                    response: &response.to_string(),
+                    operation_id: &operation_id,
+                    fleet: &fleet,
+                    kind: "create",
+                    revision: 1,
+                    target: input.count as i64,
+                    at: input.at,
+                },
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "operation.accepted",
+                &operation_id,
+                &serde_json::json!({"fleet_id":fleet,"kind":"create","revision":1}),
+                input.at,
+            )?;
+            Ok(response)
+        })
+    }
+
     pub fn apply_fleet_action(&self, input: FleetActionCommand<'_>) -> PResult<Value> {
         self.immediate_transaction(|tx| {
             let command = format!("fleet-action:{}:{}", input.fleet, input.key);
