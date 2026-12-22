@@ -57,7 +57,7 @@ impl Store {
             .collect())
     }
     pub fn user_skills(&self, config: &Configuration) -> PResult<Vec<Arc<dyn Skill>>> {
-        let records = self.transaction(persistence::records)?;
+        let records = self.database().user_skill_records()?;
         let skills = records
             .into_iter()
             .filter(|row| {

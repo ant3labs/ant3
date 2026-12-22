@@ -40,6 +40,24 @@ pub fn records(tx: &Transaction<'_>) -> PResult<Vec<SkillRecord>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+impl Database {
+    pub fn user_skill_records(&self) -> PResult<Vec<SkillRecord>> {
+        let connection = self.lock()?;
+        let mut statement =
+            connection.prepare("SELECT name,description,instructions,revision FROM user_skills ORDER BY name")?;
+        Ok(statement
+            .query_map([], |row| {
+                Ok(SkillRecord {
+                    name: row.get(0)?,
+                    description: row.get(1)?,
+                    instructions: row.get(2)?,
+                    revision: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
 pub fn detail(tx: &Transaction<'_>, name: &str) -> PResult<Value> {
     tx.query_row("SELECT description,instructions,revision FROM user_skills WHERE name=?",[name],
         |row|Ok(json!({"name":name,"description":row.get::<_,String>(0)?,"instructions":row.get::<_,String>(1)?,"revision":row.get::<_,i64>(2)?})))
