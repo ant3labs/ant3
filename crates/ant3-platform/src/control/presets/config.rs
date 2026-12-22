@@ -1,6 +1,33 @@
 use super::*;
+use rusqlite::Transaction;
 use std::sync::Arc;
 use ant3_plugin_api::execution::{Configuration, ModelChoice};
+
+fn lock_plugin(tx: &Transaction<'_>, reference: &ant3_plugin_api::execution::PluginRef) -> PResult<Value> {
+    if reference.id == "external.codex" {
+        return Err(fault(410, "preset_retired"));
+    }
+    if let Some(package) = crate::organization::package(&reference.id) {
+        return if package["version"] == reference.version {
+            Ok(package)
+        } else {
+            Err(fault(404, "plugin_not_found"))
+        };
+    }
+    if !valid_name(&reference.id) || !valid_name(&reference.version) {
+        return Err(fault(400, "invalid_plugin_reference"));
+    }
+    if let Some((body, digest)) = ant3_storage::repositories::presets::prompt_bundle_tx(
+        tx,
+        &reference.id,
+        &reference.version,
+    )? {
+        let mut value: Value = serde_json::from_str(&body)?;
+        value["digest"] = digest.into();
+        return Ok(value);
+    }
+    Err(fault(404, "plugin_not_found"))
+}
 
 /// Settings clients may save the shared instructions, local runtime, or both.
 /// Absent sections are preserved, including changes arriving from a peer.
@@ -116,97 +143,8 @@ impl Store {
     }
 }
 
-pub(super) fn save_configuration(
-    store: &Store,
-    tx: &Transaction<'_>,
-    name: &str,
-    version: &str,
-    template: &str,
-    mut configuration: Configuration,
-) -> PResult<Configuration> {
-    if let Some(skills) = &mut configuration.skills {
-        skills.retain(|skill| skill != "writing");
-    }
-    if configuration.agent_only && configuration.agent.is_none() {
-        return Err(fault(400, "invalid_preset_provider_selection"));
-    }
-    if configuration.agent.as_ref().is_some_and(|agent| {
-        !valid_name(&agent.executor)
-            || agent.model.as_ref().is_some_and(|model| {
-                model.trim().is_empty() || model.len() > crate::limits::PRESET_AGENT_MODEL_BYTES
-            })
-            || agent.mcp_servers.len() > crate::limits::PRESET_AGENT_MCP_SERVERS
-            || agent.mcp_servers.iter().any(|server| {
-                !server.is_object() || server["name"].as_str().is_none_or(str::is_empty)
-            })
-    }) {
-        return Err(fault(400, "invalid_preset_agent"));
-    }
-    if configuration.tool_groups.as_ref().is_some_and(|groups| {
-        groups.len() > Configuration::TOOL_GROUPS.len()
-            || groups
-                .iter()
-                .any(|group| !Configuration::TOOL_GROUPS.iter().any(|(id, _)| group == id))
-    }) {
-        return Err(fault(400, "invalid_preset_tools"));
-    }
-    if configuration.tools.as_ref().is_some_and(|tools| {
-        tools.len() > Configuration::WORKSPACE_TOOLS.len()
-            || tools
-                .iter()
-                .any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))
-    }) {
-        return Err(fault(400, "invalid_preset_tools"));
-    }
-    let options = ant3_core::roles::skill_options(AntKind::from_preset(name, version));
-    let custom = crate::board::management::names_tx(tx)?;
-    if configuration.skills.as_ref().is_some_and(|skills| {
-        skills.len() > options.len() + custom.len()
-            || skills
-                .iter()
-                .any(|skill| !options.contains(&skill.as_str()) && !custom.contains(skill))
-            || skills
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != skills.len()
-    }) {
-        return Err(fault(400, "invalid_preset_skills"));
-    }
-    if let Some(model) = &configuration.model {
-        model_provider_in(store, tx, model)?;
-    }
-    let snapshot = apply(tx, serde_json::from_str(template)?, &configuration)?;
-    core(&snapshot)?.validate()?;
-    parameter_contract(&snapshot)?;
-    let body = serde_json::to_string(&configuration)?;
-    if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
-        return Err(fault(400, "preset_configuration_too_large"));
-    }
-    ant3_storage::repositories::presets::upsert_configuration_tx(
-        tx, &key(name, version), &body, now(),
-    )?;
-    refresh_wandering_models(tx)?;
-    Ok(configuration)
-}
-
-// Wandering fleets are reusable stock. Preserve locked plugins, parameters and
-// the snapshot of every leased instance, including queued and suspended work.
-pub(crate) fn refresh_wandering_models(tx: &Transaction<'_>) -> PResult<()> {
-    ant3_storage::repositories::presets::refresh_wandering_models_tx(tx)
-}
-
 fn key(name: &str, version: &str) -> String {
     format!("preset-configuration:{name}@{version}")
-}
-
-fn model_provider_in(
-    store: &Store,
-    tx: &Transaction<'_>,
-    choice: &ModelChoice,
-) -> PResult<Arc<ant3_models::Provider>> {
-    let saved = ant3_storage::repositories::models::provider_fields_tx(tx, &choice.service)?;
-    model_provider_from_fields(store, choice, saved)
 }
 
 fn model_provider(
@@ -362,8 +300,28 @@ pub(super) fn save_configuration_storage(
     name: &str,
     version: &str,
     template: &str,
-    mut configuration: Configuration,
+    configuration: Configuration,
 ) -> PResult<Configuration> {
+    let (configuration, body) = prepare_configuration_storage(
+        store,
+        name,
+        version,
+        template,
+        configuration,
+    )?;
+    store
+        .database()
+        .save_preset_runtime_configuration(&key(name, version), &body, now())?;
+    Ok(configuration)
+}
+
+pub(super) fn prepare_configuration_storage(
+    store: &Store,
+    name: &str,
+    version: &str,
+    template: &str,
+    mut configuration: Configuration,
+) -> PResult<(Configuration, String)> {
     if let Some(skills) = &mut configuration.skills {
         skills.retain(|skill| skill != "writing");
     }
@@ -419,8 +377,5 @@ pub(super) fn save_configuration_storage(
     if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
         return Err(fault(400, "preset_configuration_too_large"));
     }
-    store
-        .database()
-        .save_preset_runtime_configuration(&key(name, version), &body, now())?;
-    Ok(configuration)
+    Ok((configuration, body))
 }

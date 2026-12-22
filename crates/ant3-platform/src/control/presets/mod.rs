@@ -13,9 +13,8 @@ use ant3_storage::now;
 use ant3_core::roles::AntKind;
 use ant3_models::Protocol;
 use ant3_plugin_api::identity::valid_name;
-use crate::store::{Store, event};
+use crate::store::Store;
 use schema::{check_schema, validate_value};
-use rusqlite::Transaction;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -82,32 +81,6 @@ fn core(snapshot: &Value) -> PResult<Preset> {
         });
     Ok(serde_json::from_value(value)?)
 }
-fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
-    if reference.id == "external.codex" {
-        return Err(fault(410, "preset_retired"));
-    }
-    if let Some(package) = crate::organization::package(&reference.id) {
-        return if package["version"] == reference.version {
-            Ok(package)
-        } else {
-            Err(fault(404, "plugin_not_found"))
-        };
-    }
-    if !valid_name(&reference.id) || !valid_name(&reference.version) {
-        return Err(fault(400, "invalid_plugin_reference"));
-    }
-    if let Some((body, digest)) = ant3_storage::repositories::presets::prompt_bundle_tx(
-        tx,
-        &reference.id,
-        &reference.version,
-    )? {
-        let mut value: Value = serde_json::from_str(&body)?;
-        value["digest"] = digest.into();
-        return Ok(value);
-    }
-    Err(fault(404, "plugin_not_found"))
-}
-
 pub(crate) fn lock_plugin_storage(store: &Store, reference: &PluginRef) -> PResult<Value> {
     if reference.id == "external.codex" {
         return Err(fault(410, "preset_retired"));
@@ -376,81 +349,183 @@ impl Store {
             return Err(fault(400, "invalid_preset"));
         }
         ensure_active(&input)?;
-        self.transaction(|tx| {
-            if let Some((body, retired)) = ant3_storage::repositories::presets::preset_record(
-                tx,
-                &draft.name,
-                &draft.version,
-            )? {
-                if retired { return Err(fault(410, "preset_retired")); }
-                let stored:Value=serde_json::from_str(&body)?;
-                let legacy=serde_json::to_value(core(&stored)?)?;
-                if stored.get("publication").unwrap_or(&legacy)!=&input {return Err(fault(409,"preset_version_immutable"));}
-                return Ok(stored);
+        if let Some((body, retired)) = self.database().preset_record(&draft.name, &draft.version)? {
+            if retired { return Err(fault(410, "preset_retired")); }
+            let stored: Value = serde_json::from_str(&body)?;
+            let legacy = serde_json::to_value(core(&stored)?)?;
+            if stored.get("publication").unwrap_or(&legacy) != &input {
+                return Err(fault(409, "preset_version_immutable"));
             }
-            let mut snapshot=if let Some(parent)=&draft.extends {
-                if !valid_name(&parent.name)||!valid_name(&parent.version)||(parent.name==draft.name&&parent.version==draft.version) {return Err(fault(400,"invalid_preset_parent"));}
-                let body = ant3_storage::repositories::presets::active_definition_tx(
-                    tx, &parent.name, &parent.version,
-                )?.ok_or_else(||fault(404,"parent_preset_not_found"))?;
-                serde_json::from_str(&body)?
-            } else {json!({"plugin":null})};
-            let mut lineage=snapshot.get("lineage").and_then(Value::as_array).cloned().unwrap_or_default();
-            if let Some(parent)=&draft.extends {
-                lineage.push(json!({"name":parent.name,"version":parent.version}));
-                if lineage.len()>crate::limits::PRESET_INHERITANCE_DEPTH || lineage.iter().any(|p|p["name"]==draft.name&&p["version"]==draft.version) {return Err(fault(400,"preset_inheritance_depth_or_cycle"));}
+            return Ok(stored);
+        }
+        let mut snapshot = if let Some(parent) = &draft.extends {
+            if !valid_name(&parent.name)
+                || !valid_name(&parent.version)
+                || (parent.name == draft.name && parent.version == draft.version)
+            {
+                return Err(fault(400, "invalid_preset_parent"));
             }
-            snapshot["name"]=draft.name.clone().into();snapshot["version"]=draft.version.clone().into();
-            snapshot.as_object_mut().unwrap().remove("ant_kind");
-            if let Some(kind)=AntKind::from_preset(&draft.name,&draft.version) {
-                snapshot["ant_kind"]=serde_json::to_value(kind)?;
+            let body = self
+                .database()
+                .active_definition(&parent.name, &parent.version)?
+                .ok_or_else(|| fault(404, "parent_preset_not_found"))?;
+            serde_json::from_str(&body)?
+        } else {
+            json!({"plugin":null})
+        };
+        let mut lineage = snapshot
+            .get("lineage")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(parent) = &draft.extends {
+            lineage.push(json!({"name":parent.name,"version":parent.version}));
+            if lineage.len() > crate::limits::PRESET_INHERITANCE_DEPTH
+                || lineage.iter().any(|p| p["name"] == draft.name && p["version"] == draft.version)
+            {
+                return Err(fault(400, "preset_inheritance_depth_or_cycle"));
             }
-            for (field,value) in [("purpose",draft.purpose.as_ref()),("objective",draft.objective.as_ref()),("instructions",draft.instructions.as_ref())] {
-                if let Some(value)=value {snapshot[field]=value.clone().into();}
-                if !snapshot[field].is_string() {return Err(fault(400,"preset_field_required"));}
+        }
+        snapshot["name"] = draft.name.clone().into();
+        snapshot["version"] = draft.version.clone().into();
+        snapshot.as_object_mut().unwrap().remove("ant_kind");
+        if let Some(kind) = AntKind::from_preset(&draft.name, &draft.version) {
+            snapshot["ant_kind"] = serde_json::to_value(kind)?;
+        }
+        for (field, value) in [
+            ("purpose", draft.purpose.as_ref()),
+            ("objective", draft.objective.as_ref()),
+            ("instructions", draft.instructions.as_ref()),
+        ] {
+            if let Some(value) = value {
+                snapshot[field] = value.clone().into();
             }
-            if let Some(protocol)=&draft.protocol {snapshot["protocol"]=serde_json::to_value(protocol)?;}
-            if snapshot.get("protocol").is_none() {return Err(fault(400,"preset_protocol_required"));}
-            if input.get("plugin").is_some() && draft.plugins.is_some() {return Err(fault(400,"ambiguous_plugin_bindings"));}
-            let replacing=input.get("plugin").is_some() || draft.plugins.is_some();
-            let references:Vec<PluginRef>=if let Some(plugins)=draft.plugins {plugins} else if replacing {draft.plugin.into_iter().collect()} else {
-                ant3_plugin_api::execution::bindings(&snapshot).into_iter().map(|p|serde_json::from_value(json!({"id":p["id"],"version":p["version"]}))).collect::<Result<_,_>>()?
-            };
-            if references.len()>crate::limits::PRESET_PLUGIN_COUNT {return Err(fault(400,"too_many_plugin_bindings"));}
-            let mut ids=BTreeSet::new();let mut locks=Vec::new();let mut tool_names=BTreeSet::new();let mut instruction_bytes=0;
-            for reference in &references {
-                if !ids.insert(&reference.id) {return Err(fault(400,"duplicate_plugin_binding"));}
-                let lock=lock_plugin(tx,reference)?;
-                instruction_bytes+=lock["instructions"].as_str().unwrap_or_default().len();
-                if lock["kind"]=="organization" || lock["kind"]=="builtin" {for tool in lock["tools"].as_array().unwrap(){if !tool_names.insert(tool["name"].as_str().unwrap().to_owned()){return Err(fault(400,"plugin_tool_name_collision"));}}}
-                locks.push(lock);
+            if !snapshot[field].is_string() {
+                return Err(fault(400, "preset_field_required"));
             }
-            if instruction_bytes>crate::limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES || tool_names.len()>crate::limits::PRESET_TOOL_COUNT {return Err(fault(400,"preset_capability_limit"));}
-            let object=snapshot.as_object_mut().ok_or_else(||fault(500,"invalid_preset_snapshot"))?;
-            for key in ["plugin_snapshot","plugin_snapshots","plugins","extends","lineage","publication"] {object.remove(key);}
-            snapshot["plugin"]=if references.len()==1 {serde_json::to_value(&references[0])?} else {Value::Null};
-            // Preserve the legacy single-binding representation for existing consumers.
-            if locks.len()==1 {snapshot["plugin_snapshot"]=locks.remove(0);} else if !locks.is_empty() {snapshot["plugins"]=serde_json::to_value(&references)?;snapshot["plugin_snapshots"]=locks.into();}
-            if let Some(schema)=draft.parameters_schema {snapshot["parameters_schema"]=schema;}
-            if let Some(defaults)=draft.parameter_defaults {snapshot["parameter_defaults"]=defaults.into();}
-            let preset=core(&snapshot)?;preset.validate()?;parameter_contract(&snapshot)?;validate_protocol(&preset.protocol)?;
-            if let Some(parent)=draft.extends {snapshot["extends"]=json!({"name":parent.name,"version":parent.version});snapshot["lineage"]=lineage.into();}
-            snapshot["publication"]=input;
-            let body=serde_json::to_string(&snapshot)?;
-            if body.len()>crate::limits::PRESET_SNAPSHOT_BYTES {return Err(fault(400,"preset_snapshot_too_large"));}
-            ant3_storage::repositories::presets::insert_preset(
-                tx,
-                &draft.name,
-                &draft.version,
-                &body,
-                now(),
-            )?;
-            if let Some(configuration) = draft.configuration {
-                config::save_configuration(self, tx, &draft.name, &draft.version, &body, configuration)?;
+        }
+        if let Some(protocol) = &draft.protocol {
+            snapshot["protocol"] = serde_json::to_value(protocol)?;
+        }
+        if snapshot.get("protocol").is_none() {
+            return Err(fault(400, "preset_protocol_required"));
+        }
+        if input.get("plugin").is_some() && draft.plugins.is_some() {
+            return Err(fault(400, "ambiguous_plugin_bindings"));
+        }
+        let replacing = input.get("plugin").is_some() || draft.plugins.is_some();
+        let references: Vec<PluginRef> = if let Some(plugins) = &draft.plugins {
+            plugins.clone()
+        } else if replacing {
+            draft.plugin.clone().into_iter().collect()
+        } else {
+            ant3_plugin_api::execution::bindings(&snapshot)
+                .into_iter()
+                .map(|p| serde_json::from_value(json!({"id":p["id"],"version":p["version"]})))
+                .collect::<Result<_, _>>()?
+        };
+        if references.len() > crate::limits::PRESET_PLUGIN_COUNT {
+            return Err(fault(400, "too_many_plugin_bindings"));
+        }
+        let mut ids = BTreeSet::new();
+        let mut locks = Vec::new();
+        let mut tool_names = BTreeSet::new();
+        let mut instruction_bytes = 0;
+        for reference in &references {
+            if !ids.insert(&reference.id) {
+                return Err(fault(400, "duplicate_plugin_binding"));
             }
-            event(tx,"preset.published",&draft.name,json!({"version":draft.version,"extends":snapshot.get("extends"),"bindings":references.len()}))?;
-            Ok(snapshot)
-        })
+            let lock = lock_plugin_storage(self, reference)?;
+            instruction_bytes += lock["instructions"].as_str().unwrap_or_default().len();
+            if lock["kind"] == "organization" || lock["kind"] == "builtin" {
+                for tool in lock["tools"].as_array().unwrap() {
+                    if !tool_names.insert(tool["name"].as_str().unwrap().to_owned()) {
+                        return Err(fault(400, "plugin_tool_name_collision"));
+                    }
+                }
+            }
+            locks.push(lock);
+        }
+        if instruction_bytes > crate::limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES
+            || tool_names.len() > crate::limits::PRESET_TOOL_COUNT
+        {
+            return Err(fault(400, "preset_capability_limit"));
+        }
+        let object = snapshot
+            .as_object_mut()
+            .ok_or_else(|| fault(500, "invalid_preset_snapshot"))?;
+        for key in ["plugin_snapshot", "plugin_snapshots", "plugins", "extends", "lineage", "publication"] {
+            object.remove(key);
+        }
+        snapshot["plugin"] = if references.len() == 1 {
+            serde_json::to_value(&references[0])?
+        } else {
+            Value::Null
+        };
+        if locks.len() == 1 {
+            snapshot["plugin_snapshot"] = locks.remove(0);
+        } else if !locks.is_empty() {
+            snapshot["plugins"] = serde_json::to_value(&references)?;
+            snapshot["plugin_snapshots"] = locks.into();
+        }
+        if let Some(schema) = &draft.parameters_schema {
+            snapshot["parameters_schema"] = schema.clone();
+        }
+        if let Some(defaults) = &draft.parameter_defaults {
+            snapshot["parameter_defaults"] = defaults.clone().into();
+        }
+        let preset = core(&snapshot)?;
+        preset.validate()?;
+        parameter_contract(&snapshot)?;
+        validate_protocol(&preset.protocol)?;
+        if let Some(parent) = &draft.extends {
+            snapshot["extends"] = json!({"name":parent.name,"version":parent.version});
+            snapshot["lineage"] = lineage.into();
+        }
+        snapshot["publication"] = input.clone();
+        let body = serde_json::to_string(&snapshot)?;
+        if body.len() > crate::limits::PRESET_SNAPSHOT_BYTES {
+            return Err(fault(400, "preset_snapshot_too_large"));
+        }
+        let configuration_body = draft
+            .configuration
+            .as_ref()
+            .map(|configuration| {
+                config::prepare_configuration_storage(
+                    self,
+                    &draft.name,
+                    &draft.version,
+                    &body,
+                    configuration.clone(),
+                )
+                .map(|(_, body)| body)
+            })
+            .transpose()?;
+        let event_body = json!({
+            "version":draft.version,
+            "extends":snapshot.get("extends"),
+            "bindings":references.len()
+        });
+        let result = self.database().publish_preset(
+            &draft.name,
+            &draft.version,
+            &body,
+            configuration_body.as_deref(),
+            &event_body,
+            now(),
+        )?;
+        if result.retired {
+            return Err(fault(410, "preset_retired"));
+        }
+        if !result.inserted {
+            let stored: Value = serde_json::from_str(&result.body)?;
+            let legacy = serde_json::to_value(core(&stored)?)?;
+            if stored.get("publication").unwrap_or(&legacy) != &input {
+                return Err(fault(409, "preset_version_immutable"));
+            }
+            return Ok(stored);
+        }
+        Ok(snapshot)
     }
 }
 

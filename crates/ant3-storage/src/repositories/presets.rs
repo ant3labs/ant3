@@ -81,6 +81,12 @@ pub fn preset_record(
         .optional()?)
 }
 
+pub struct PresetPublishResult {
+    pub body: String,
+    pub retired: bool,
+    pub inserted: bool,
+}
+
 pub fn preset_exists(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
@@ -181,6 +187,47 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 impl crate::Database {
+    pub fn preset_record(&self, name: &str, version: &str) -> PResult<Option<(String, bool)>> {
+        self.transaction(|tx| preset_record(tx, name, version))
+    }
+
+    pub fn publish_preset(
+        &self,
+        name: &str,
+        version: &str,
+        body: &str,
+        configuration: Option<&str>,
+        event_body: &serde_json::Value,
+        at: i64,
+    ) -> PResult<PresetPublishResult> {
+        self.immediate_transaction(|tx| {
+            if let Some((body, retired)) = preset_record(tx, name, version)? {
+                return Ok(PresetPublishResult {
+                    body,
+                    retired,
+                    inserted: false,
+                });
+            }
+            insert_preset(tx, name, version, body, at)?;
+            if let Some(configuration) = configuration {
+                upsert_configuration_tx(tx, &format!("preset-configuration:{name}@{version}"), configuration, at)?;
+                refresh_wandering_models_tx(tx)?;
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "preset.published",
+                name,
+                event_body,
+                at,
+            )?;
+            Ok(PresetPublishResult {
+                body: body.to_owned(),
+                retired: false,
+                inserted: true,
+            })
+        })
+    }
+
     pub fn active_definition(&self, name: &str, version: &str) -> PResult<Option<String>> {
         self.transaction(|tx| active_definition_tx(tx, name, version))
     }
