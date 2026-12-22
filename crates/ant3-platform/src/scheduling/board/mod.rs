@@ -556,21 +556,12 @@ impl Store {
             let started = now();
             // A late title from the previous turn must not rename this one.
             ant3_storage::repositories::board_titles::delete_title_job(tx, id)?;
-            tx.execute(
-                "UPDATE board_tasks SET title=?,instructions=?,acceptance=?,state='pending',created_at=?,
-                 route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,
-                 result=NULL,finished_at=NULL,error=NULL,progress_run_id=NULL,progress_message=NULL,
-                 progress_updated_at=NULL,retry_attempts=0,rework_chain=0,rework_not_before=NULL,
-                 routing_order=NULL,routing_attempts=0,routing_retry_at=NULL,routing_state=NULL,
-                 routing_error=NULL,routing_model=NULL WHERE id=?",
-                params![request.title, input.instructions, input.acceptance, started, id],
+            ant3_storage::repositories::board::reset_for_continuation(
+                tx, id, &request.title, &input.instructions, &input.acceptance, started,
             )?;
             // Broadcasts belong to the turn in which they were posted, even if
             // cancellation prevented the previous worker from applying them.
-            let previous_input_seq: i64 = tx.query_row(
-                "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL",
-                [id], |row| row.get(0),
-            )?;
+            let previous_input_seq = ant3_storage::repositories::board::previous_input_seq(tx, id)?;
             event(tx, "task.input_received", id, json!({
                 "mode":"continuation", "text":input.instructions,
                 "previous_input_seq":previous_input_seq,
@@ -674,7 +665,9 @@ impl Store {
             let command_scope = format!("progress:{run}");
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
             let mut progress = json!({"run_id":run,"message":message,"updated_at":now()});
-            tx.execute("UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=? WHERE id=?", params![run,message,progress["updated_at"].as_i64(),claimed])?;
+            ant3_storage::repositories::board::update_progress(
+                tx, claimed, run, message, progress["updated_at"].as_i64().unwrap_or_default(),
+            )?;
             event(tx, "board.progress_updated", claimed, progress.clone())?;
             if t["parent_id"].is_string() || t["workshop"]["mode"]=="swarm" {
                 workshop::signal(tx,s["root_id"].as_str().unwrap(),run,"progress",json!({"task_id":claimed,"excerpt":message.chars().take(300).collect::<String>()}))?;

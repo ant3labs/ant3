@@ -569,6 +569,15 @@ pub fn direct_children_since(tx: &Transaction<'_>, anchor: &str) -> PResult<Vec<
     statement.query_map([anchor], |row| row.get(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
 }
 
+pub fn previous_input_seq(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
+    Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL", [task], |row| row.get(0))?)
+}
+
+pub fn reset_for_continuation(tx: &Transaction<'_>, task: &str, title: &str, instructions: &str, acceptance: &str, created_at: i64) -> PResult<()> {
+    tx.execute("UPDATE board_tasks SET title=?,instructions=?,acceptance=?,state='pending',created_at=?,route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL,progress_run_id=NULL,progress_message=NULL,progress_updated_at=NULL,retry_attempts=0,rework_chain=0,rework_not_before=NULL,routing_order=NULL,routing_attempts=0,routing_retry_at=NULL,routing_state=NULL,routing_error=NULL,routing_model=NULL WHERE id=?", rusqlite::params![title,instructions,acceptance,created_at,task])?;
+    Ok(())
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,
