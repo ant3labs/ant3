@@ -1,5 +1,6 @@
 use super::*;
-use ant3_platform::colony_environment::{Folder, MemoryDocument, MemoryUpdate, Search};
+use ant3_platform::colony_environment::{Folder, MemoryDocument, MemoryUpdate};
+use ant3_plugin_api::environment::Search;
 use std::path::PathBuf;
 
 #[derive(Deserialize)]

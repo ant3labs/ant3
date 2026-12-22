@@ -8,13 +8,11 @@ use ant3::CancellationToken;
 use ant3_core::roles::AntKind;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
-use std::sync::Arc;
-use tokio::sync::RwLock;
 
 /// Prevents control-plane routing and Worker claims while the daemon applies
 /// an idle-only change. The gate belongs to the local control plane because it
 /// coordinates admission, while Worker only consumes it during execution.
-pub type WorkGate = Arc<RwLock<()>>;
+use ant3_plugin_api::runtime::WorkGate;
 
 #[derive(Default)]
 pub struct ControlPlaneTick {

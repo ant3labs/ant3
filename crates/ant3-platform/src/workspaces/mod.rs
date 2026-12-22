@@ -2,44 +2,7 @@
 mod history;
 mod specs;
 
-// Hold the registry mutex only while inserting/removing a key. No database
-// transaction or filesystem operation runs under this mutex.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub enum WriteKey {
-    Receipt(String, String),
-    File(std::path::PathBuf),
-    TextCommit(std::path::PathBuf),
-}
-pub struct WriteGuard(WriteKey);
-static ACTIVE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<WriteKey>>> =
-    std::sync::LazyLock::new(Default::default);
-static RELEASED: std::sync::Condvar = std::sync::Condvar::new();
-
-impl WriteGuard {
-    pub fn wait(key: WriteKey) -> Self {
-        let mut active = ACTIVE.lock().unwrap_or_else(|e|e.into_inner());
-        while active.contains(&key) {
-            active = RELEASED.wait(active).unwrap_or_else(|e|e.into_inner());
-        }
-        active.insert(key.clone());
-        Self(key)
-    }
-
-    pub fn try_file(path: std::path::PathBuf) -> PResult<Self> {
-        let key = WriteKey::File(path);
-        if ACTIVE.lock().unwrap_or_else(|e|e.into_inner()).insert(key.clone()) {
-            Ok(Self(key))
-        } else {
-            Err(fault(409,"edit_conflict"))
-        }
-    }
-}
-impl Drop for WriteGuard {
-    fn drop(&mut self) {
-        ACTIVE.lock().unwrap_or_else(|e|e.into_inner()).remove(&self.0);
-        RELEASED.notify_all();
-    }
-}
+use ant3_plugin_host::{WriteGuard, WriteKey};
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::identity::new_id;
@@ -47,38 +10,13 @@ use crate::{
     store::{Store, event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use specs::{package, tool_specs};
 use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES as MAX_BYTES;
 use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WriteInput {
-    pub path: String,
-    pub content: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PublishInput {
-    pub name: String,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub value: Option<Value>,
-}
-pub fn file_digest(mut file: std::fs::File) -> PResult<String> {
-    let mut sha = Sha256::new();
-    let mut buf = [0; 65536];
-    loop {
-        let n=std::io::Read::read(&mut file,&mut buf).map_err(|_|fault(500,"workspace_io_error"))?;
-        if n==0 {break;}
-        sha.update(&buf[..n]);
-    }
-    Ok(format_digest(&sha.finalize()))
-}
+use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 pub fn digest(content: impl AsRef<[u8]>) -> String {
     format_digest(&Sha256::digest(content.as_ref()))
 }

@@ -334,10 +334,10 @@ fn respond_to_checks(
                 continue;
             };
             let config =
-                crate::presets::Configuration::from_snapshot(&serde_json::from_str(&raw)?)?;
+                ant3_plugin_api::execution::Configuration::from_snapshot(&serde_json::from_str(&raw)?)?;
             let kind = AntKind::from_preset(preset, version);
             let permissions = settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?;
-            if config.agent_only || !config.allows_tool(kind, permissions, "web_fetch") {
+            if config.agent_only || !config.allows_tool(kind == Some(AntKind::Queen), permissions, "web_fetch") {
                 continue;
             }
             let threshold = crate::division::evidence(tx, preset, version)?["response_threshold"]

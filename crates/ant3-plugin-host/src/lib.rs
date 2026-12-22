@@ -15,6 +15,8 @@ pub use ant3_plugin_api::{Output, StaticPlugin};
 
 mod transport;
 pub use transport::HostedTransport;
+mod workspace_lock;
+pub use workspace_lock::{WriteGuard, WriteKey};
 
 #[derive(Clone, Default)]
 pub struct CapabilityRegistry(BTreeMap<String, Capability>);

@@ -1,6 +1,6 @@
 use super::*;
 use ant3::skills::FileBundle;
-use ant3_platform::presets::Configuration;
+use ant3_plugin_api::execution::Configuration;
 
 pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
 

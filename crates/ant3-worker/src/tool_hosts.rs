@@ -23,10 +23,10 @@ impl WorkspaceAccess for ToolHost {
 
 impl ant3_filesystem::FilesystemHost for ToolHost {
     fn skip_directory(&self, path: &Path) -> bool {
-        ant3_platform::colony_environment::skip_directory(path)
+        ant3_plugin_api::environment::skip_directory(path)
     }
     fn timestamp(&self, time: std::time::SystemTime) -> Option<i64> {
-        ant3_platform::colony_environment::timestamp(time)
+        ant3_plugin_api::environment::timestamp(time)
     }
     fn read_file(&self, path: &Path) -> Result<String> {
         crate::workspaces::read_file(path).map_err(error)
@@ -35,7 +35,7 @@ impl ant3_filesystem::FilesystemHost for ToolHost {
         crate::workspaces::read_publication(path).map_err(error)
     }
     fn commit_guard(&self, path: &Path) -> Box<dyn Send> {
-        use ant3_platform::workspaces::{WriteGuard, WriteKey};
+        use ant3_plugin_host::{WriteGuard, WriteKey};
         Box::new(WriteGuard::wait(WriteKey::TextCommit(path.to_owned())))
     }
     fn start_change(
@@ -122,7 +122,7 @@ impl ant3_session::SessionHost for ToolHost {
 
 impl ant3_automation::AutomationHost for ToolHost {
     fn execute(&self, name: &str, args: Value) -> Result<Value> {
-        ant3_platform::board::management::execute(&self.store, &self.run, name, args).map_err(error)
+        self.store.execute_automation(&self.run, name, args).map_err(error)
     }
 }
 

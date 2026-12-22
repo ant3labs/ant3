@@ -1,8 +1,9 @@
 //! Directory registration and scanning on the device that owns the files.
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3::CancellationToken;
+use ant3_plugin_api::environment::{skip_directory, timestamp};
 use ant3_platform::{
-    colony_environment::{Entry, Folder, Scan, skip_directory, timestamp},
+    colony_environment::{Entry, Folder, Scan},
 
     limits::{COLONY_DIRECTORY_ROOTS as MAX_ROOTS, COLONY_INDEX_ENTRIES as MAX_ENTRIES},
     store::Store,

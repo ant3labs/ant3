@@ -4,7 +4,7 @@ use super::*;
 
 fn fields(text: &str) -> Option<Vec<String>> {
     let keys: Vec<String> = serde_json::from_str(text.trim()).ok()?;
-    let sample = ant3_platform::board::runtime_sample();
+    let sample = ant3_plugin_api::runtime::runtime_sample();
     let keys = keys.into_iter().collect::<std::collections::BTreeSet<_>>();
     if keys.is_empty() || keys.iter().any(|k| sample.get(k).is_none()) {
         return None;

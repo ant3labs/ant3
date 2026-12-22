@@ -197,7 +197,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
             child["expected_source"]=json!(expected);
             child["source_label"]=json!(row.get::<_,String>(11)?);
             if child["state"]=="completed" && child["execution_worker"]==expected
-                && result["source"]==expected && crate::board::valid_runtime_sample(&result["runtime_sample"]) {
+                && result["source"]==expected && ant3_plugin_api::runtime::valid_runtime_sample(&result["runtime_sample"]) {
                 child["runtime_sample"]=result["runtime_sample"].clone();
             } else {
                 child["missing_observation"]=true.into();
@@ -207,7 +207,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
                 let sample=row.get::<_,Option<String>>(14)?
                     .and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or_default();
                 let ids:Value=serde_json::from_str(&ids).unwrap_or_default();
-                if !crate::board::valid_runtime_sample(&sample)
+                if !ant3_plugin_api::runtime::valid_runtime_sample(&sample)
                     || !ids.as_array().is_some_and(|items|items.contains(&child["task_id"])) {
                     child["missing_observation"]=true.into();
                 } else {

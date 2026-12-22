@@ -16,7 +16,8 @@ pub use transport::approve;
 use tokio::sync::Mutex;
 use ant3::{CancellationToken, Context, Error, HarnessBackend, HarnessCapabilities, HarnessRequest, Report, Result};
 use ant3_plugin_api::permissions::ApprovalMode;
-use ant3_platform::{presets::AgentChoice, store::Store};
+use ant3_platform::store::Store;
+use ant3_plugin_api::execution::AgentChoice;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

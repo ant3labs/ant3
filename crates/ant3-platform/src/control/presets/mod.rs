@@ -2,7 +2,8 @@
 mod config;
 pub use config::PresetPatch;
 mod types;
-pub use types::{AgentChoice, Bundle, Configuration, ModelChoice, PluginRef, Preset};
+pub use types::{Bundle, Preset};
+use ant3_plugin_api::execution::{Configuration, PluginRef};
 mod schema;
 pub(crate) use config::{instantiate_configured, refresh_wandering_models};
 

@@ -119,3 +119,16 @@ impl ExecutionPermissions {
         }
     }
 }
+
+pub fn queen_tool(name: &str, workspace_tool: bool) -> bool {
+    workspace_tool
+        || matches!(
+            name,
+            "update_plan"
+                | "platform.workspace.publish"
+                | "platform.board.read"
+                | "platform.board.claim"
+                | "platform.board.delivery"
+                | "platform.board.result"
+        )
+}

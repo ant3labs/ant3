@@ -182,7 +182,6 @@ crates/
 │   │   │   │   ├── handoff.rs
 │   │   │   │   ├── management.rs
 │   │   │   │   ├── mod.rs
-│   │   │   │   ├── research.rs
 │   │   │   │   ├── schedules.rs
 │   │   │   │   ├── titles.rs
 │   │   │   │   ├── web_pages.rs
@@ -227,12 +226,18 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
+│   │   ├── environment.rs
 │   │   ├── error.rs
+│   │   ├── execution.rs
+│   │   ├── history.rs
 │   │   ├── identity.rs
+│   │   ├── learning.rs
+│   │   ├── lease.rs
 │   │   ├── lib.rs
 │   │   ├── model.rs
 │   │   ├── orchestrator.rs
 │   │   ├── permissions.rs
+│   │   ├── runtime.rs
 │   │   ├── tool.rs
 │   │   ├── transport.rs
 │   │   └── workspace.rs
@@ -240,7 +245,8 @@ crates/
 ├── ant3-plugin-host/
 │   ├── src/
 │   │   ├── lib.rs
-│   │   └── transport.rs
+│   │   ├── transport.rs
+│   │   └── workspace_lock.rs
 │   └── Cargo.toml
 ├── ant3-server/
 │   ├── src/
@@ -328,20 +334,26 @@ crates/
 │   │   │   │   ├── memory.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── participation.rs
+│   │   │   ├── audit.rs
 │   │   │   ├── board.rs
 │   │   │   ├── board_titles.rs
 │   │   │   ├── board_transitions.rs
 │   │   │   ├── cli.rs
 │   │   │   ├── collections.rs
+│   │   │   ├── colony_environment.rs
 │   │   │   ├── commands.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── energy.rs
 │   │   │   ├── events.rs
 │   │   │   ├── experience.rs
 │   │   │   ├── fleets.rs
+│   │   │   ├── imported_history.rs
+│   │   │   ├── interaction.rs
+│   │   │   ├── knowledge.rs
 │   │   │   ├── leases.rs
 │   │   │   ├── lifecycle.rs
 │   │   │   ├── link.rs
+│   │   │   ├── messages.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── models.rs
 │   │   │   ├── notes.rs
@@ -349,6 +361,7 @@ crates/
 │   │   │   ├── presets.rs
 │   │   │   ├── remote_worker.rs
 │   │   │   ├── routing.rs
+│   │   │   ├── schedules.rs
 │   │   │   ├── settings.rs
 │   │   │   ├── snapshot.rs
 │   │   │   ├── sources.rs
@@ -357,7 +370,8 @@ crates/
 │   │   │   ├── traces.rs
 │   │   │   ├── types.rs
 │   │   │   ├── user_skills.rs
-│   │   │   └── web_pages.rs
+│   │   │   ├── web_pages.rs
+│   │   │   └── workspace_history.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
 │   │   └── lib.rs
@@ -554,6 +568,7 @@ plugins/
 │   │   │   ├── limits.rs
 │   │   │   ├── messaging.rs
 │   │   │   ├── notes.rs
+│   │   │   ├── research.rs
 │   │   │   ├── roles.rs
 │   │   │   └── traces.rs
 │   │   └── Cargo.toml

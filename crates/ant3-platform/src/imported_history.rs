@@ -2,26 +2,10 @@
 use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
 use rusqlite::{Connection, OpenFlags, params};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Lookup {
-    query: Option<String>,
-    project: Option<String>,
-    session: Option<SessionRef>,
-    message_index: Option<u32>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SessionRef {
-    provider_id: String,
-    source: String,
-    session_id: String,
-}
+use ant3_plugin_api::history::{Lookup, SessionRef};
 
 struct Archive {
     db: Connection,

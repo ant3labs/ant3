@@ -74,70 +74,7 @@ fn matches_scope(query: &str, scope: &str) -> bool {
     })
 }
 
-pub struct Evidence {
-    pub requests: Vec<String>,
-    pub receipts: Vec<Value>,
-    pub successful: bool,
-}
-
-impl Evidence {
-    // Never pass raw tool output, files, web text or the assistant reply into preference extraction.
-    pub fn collect(requests: Vec<String>, report: &ant3::Report) -> Self {
-        let mut receipts = Vec::new();
-        for (index, obs) in report.observations.iter().enumerate().rev() {
-            let tool = obs.call.name.as_str();
-            let out = &obs.output.content;
-            if !matches!(
-                tool,
-                "read"
-                    | "find"
-                    | "grep"
-                    | "bash"
-                    | "exec_command"
-                    | "write_stdin"
-                    | "web_fetch"
-                    | "web_search"
-                    | "browser"
-            ) || out["running"] == true
-            {
-                continue;
-            }
-            let error = out["error"].as_str();
-            if matches!(
-                error,
-                Some("cancelled" | "superseded_by_user_input" | "approval_denied")
-            ) {
-                continue;
-            }
-            let exit = out["exit_code"].as_i64();
-            let failed = error.is_some() || exit.is_some_and(|n| n != 0) || out["success"] == false;
-            if !failed && matches!(tool, "web_fetch" | "web_search" | "browser") {
-                continue;
-            }
-            if !failed && matches!(tool, "bash" | "exec_command" | "write_stdin") && exit != Some(0)
-            {
-                continue;
-            }
-            let mut entry = json!({"index":index,"tool":tool,"failed":failed,"exit":exit,
-                "error":error.filter(|s|safe(s,80))});
-            for field in ["workdir", "command"] {
-                if let Some(s) = obs.call.arguments[field].as_str().filter(|s| safe(s, 180)) {
-                    entry[field] = json!(s);
-                }
-            }
-            receipts.push(entry);
-            if receipts.len() == 12 {
-                break;
-            }
-        }
-        receipts.reverse();
-        Self {
-            requests,
-            receipts,
-            successful: report.error.is_none(),
-        }
-    }
-}
+use ant3_plugin_api::learning::Evidence;
 
 impl Store {
     pub fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {

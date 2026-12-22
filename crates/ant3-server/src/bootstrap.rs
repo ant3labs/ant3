@@ -1,9 +1,10 @@
+use ant3_plugin_api::runtime::WorkGate;
 use crate::api::{App, router};
 use crate::desktop_acp;
 use ant3::CancellationToken;
 use ant3_models::Protocol;
 use ant3_models::Models;
-use ant3_platform::{control_tick::WorkGate, store::Store};
+use ant3_platform::store::Store;
 use ant3_worker as runtime;
 use fs2::FileExt;
 use std::{

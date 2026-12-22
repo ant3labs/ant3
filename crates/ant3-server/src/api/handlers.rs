@@ -5,7 +5,7 @@ use ant3_worker::{AcpExecutors, AcpSource};
 
 fn tool_options() -> Value {
     let files = ant3_worker::file_runtime_available();
-    json!(ant3_platform::presets::Configuration::TOOL_GROUPS.iter()
+    json!(ant3_plugin_api::execution::Configuration::TOOL_GROUPS.iter()
         .map(|&(id, legacy)| {
             let supported = match id {
                 "visual" | "documents_read" | "analysis" | "media" | "export" | "image_create" => files,
@@ -604,15 +604,15 @@ pub(super) async fn patch_preset(
     State(app): State<App>,
     Path((name, version)): Path<(String, String)>,
     Json(input): Json<ant3_platform::presets::PresetPatch>,
-) -> PResult<Json<ant3_platform::presets::Configuration>> {
+) -> PResult<Json<ant3_plugin_api::execution::Configuration>> {
     Ok(Json(app.store.patch_preset(&name, &version, input)?))
 }
 
 pub(super) async fn preset_configuration(
     State(app): State<App>,
     Path((name, version)): Path<(String, String)>,
-    Json(input): Json<ant3_platform::presets::Configuration>,
-) -> PResult<Json<ant3_platform::presets::Configuration>> {
+    Json(input): Json<ant3_plugin_api::execution::Configuration>,
+) -> PResult<Json<ant3_plugin_api::execution::Configuration>> {
     Ok(Json(app.store.update_preset_configuration(&name, &version, input)?))
 }
 

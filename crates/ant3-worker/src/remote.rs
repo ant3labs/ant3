@@ -5,7 +5,8 @@
 
 use crate::Scratch;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
-use ant3_platform::{board::runtime_sample, scheduling::leases::RunLease, store::Store};
+use ant3_plugin_api::lease::RunLease;
+use ant3_platform::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -116,7 +117,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
     let output = LiveOutput::internal();
-    let sample = transport.workshop_store().map(|_| runtime_sample());
+    let sample = transport.workshop_store().map(|_| ant3_plugin_api::runtime::runtime_sample());
     let actions = std::sync::atomic::AtomicUsize::new(0);
     let mut progress = ExecutionProgress {
         last_change: tokio::time::Instant::now(),

@@ -101,7 +101,7 @@ impl Router {
             let preset = crate::presets::runtime_preset(&snapshot)?;
             let identity = (preset.name.as_str(), preset.version.as_str());
             let kind = AntKind::from_preset(identity.0, identity.1);
-            let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
+            let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
             let agent = kind.is_none_or(|kind| permissions.for_kind(kind).allows_external())
                 && configuration.agent.as_ref().is_some_and(|agent| {
                     self.acp_executors.contains(&agent.executor)
@@ -112,7 +112,7 @@ impl Router {
                 continue;
             }
             let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
-            let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind, execution, name);
+            let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind == Some(AntKind::Queen), execution, name);
             let mut capabilities = Vec::new();
             let ordinary_tools=ant3_core::scheduling::routing::ordinary_tools();
             capabilities.extend(

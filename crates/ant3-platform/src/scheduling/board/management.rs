@@ -4,7 +4,7 @@ use ant3::{
     CancellationToken, Error,
     skills::{LoadedSkill, Skill, SkillInfo},
 };
-use crate::presets::Configuration;
+use ant3_plugin_api::execution::Configuration;
 use ant3_storage::repositories::user_skills as persistence;
 use std::sync::Arc;
 
@@ -173,8 +173,9 @@ fn manage(
     receipt(tx, &scope, key, &fingerprint, value)
 }
 
-pub fn execute(store: &Store, run: &str, name: &str, args: Value) -> PResult<Value> {
-    store.board_transaction(|tx| {
+impl Store {
+    pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        self.board_transaction(|tx| {
         if ant3_storage::repositories::direct::active_run_tx(tx, run)? {
             if matches!(name, "platform.skill.list" | "platform.skill.save") {
                 return manage(tx, run, name, args, true);
@@ -192,4 +193,6 @@ pub fn execute(store: &Store, run: &str, name: &str, args: Value) -> PResult<Val
         }
         manage(tx, root, name, args, false)
     })
+}
+
 }

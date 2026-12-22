@@ -12,6 +12,12 @@ pub mod tool;
 pub mod model;
 pub mod orchestrator;
 pub mod transport;
+pub mod history;
+pub mod learning;
+pub mod lease;
+pub mod runtime;
+pub mod execution;
+pub mod environment;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;

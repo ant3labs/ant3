@@ -1,9 +1,7 @@
 use super::runner::execute;
 use super::*;
-use ant3_platform::{
-    control_tick::WorkGate,
-    scheduling::leases::{ClaimedRun, RunLease},
-};
+use ant3_plugin_api::lease::{ClaimedRun, RunLease};
+use ant3_plugin_api::runtime::WorkGate;
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);

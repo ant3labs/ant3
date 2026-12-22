@@ -38,26 +38,6 @@ pub use ant3_core::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_core::traces::TraceInput;
-pub fn valid_runtime_sample(sample: &Value) -> bool {
-    sample.as_object().is_some_and(|o|o.len()==4)
-        && ["os","arch"].iter().all(|k|sample[*k].as_str().is_some_and(|v|
-            !v.is_empty() && v.len()<=64 && v.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_')))
-        && (sample["parallelism"].as_u64().is_some_and(|n|n>0)
-            || sample.get("parallelism").is_some_and(Value::is_null))
-        && sample["sampled_at"].as_str().is_some_and(|s|
-            s.len()<=40 && chrono::DateTime::parse_from_rfc3339(s).is_ok())
-}
-
-/// Public runtime facts sampled where a contribution actually executes.
-/// No shell, filesystem, network address or process environment access.
-pub fn runtime_sample() -> Value {
-    let at = now();
-    json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-        "parallelism": std::thread::available_parallelism().ok().map(|n| n.get()),
-        "sampled_at":chrono::DateTime::from_timestamp_millis(at)
-            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis,true))})
-}
-
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
         self.transaction(|tx| {
@@ -147,9 +127,9 @@ pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>>
 pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<AntKind>,
     snapshot: &Value, required: &[String]) -> PResult<bool> {
     if required.is_empty() { return Ok(true); }
-    let config = crate::presets::Configuration::from_snapshot(snapshot)?;
+    let config = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
     let permissions = settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?;
-    Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind,permissions,tool)))
+    Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind == Some(AntKind::Queen),permissions,tool)))
 }
 
 pub use ant3_core::protocol::board::portable_tools;
@@ -935,7 +915,7 @@ impl Store {
                 params![name,version], |row| row.get(0)).optional()?;
             row.map(|body| crate::presets::instantiate_configured(tx,serde_json::from_str(&body)?,&Default::default())).transpose()
         })? else { return Ok(false) };
-        let config = crate::presets::Configuration::from_snapshot(&snapshot)?;
+        let config = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
         let preset = crate::presets::runtime_preset(&snapshot)?;
         if config.agent_only || self.configured_preset_provider(&config, models, &preset).is_err() {
             return Ok(false);
@@ -968,9 +948,9 @@ impl Store {
             let permissions = Settings::load(tx)?.ant_permissions;
             let source_snapshot: String = tx.query_row("SELECT snapshot FROM instances WHERE id=?",
                 [scope["instance_id"].as_str()], |row| row.get(0))?;
-            let source = crate::presets::Configuration::from_snapshot(&serde_json::from_str(&source_snapshot)?)?;
-            if source.allows_tool(Some(AntKind::Queen),permissions.queen,"web_fetch")
-                || !config.allows_tool(Some(AntKind::Worker),permissions.worker,"web_fetch") {
+            let source = ant3_plugin_api::execution::Configuration::from_snapshot(&serde_json::from_str(&source_snapshot)?)?;
+            if source.allows_tool(true,permissions.queen,"web_fetch")
+                || !config.allows_tool(false,permissions.worker,"web_fetch") {
                 return Ok(false);
             }
             tx.execute("UPDATE run_input_cursors SET closed=1 WHERE run_id=?", [run])?;
@@ -1116,7 +1096,7 @@ impl Store {
     /// Each contribution observes its own environment. The planner cannot
     /// provide an executable command, grant a capability, or choose an ant.
     pub fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value> {
-        let facts = runtime_sample();
+        let facts = ant3_plugin_api::runtime::runtime_sample();
         if fields.is_empty() || fields.iter().any(|k| facts.get(k).is_none())
             || sources.is_empty() || sources.len()>ant3_core::limits::BOARD_SPLIT_CHILDREN {
             return Err(fault(400,"invalid_runtime_observations"));

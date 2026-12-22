@@ -1,6 +1,6 @@
 use super::*;
 use ant3_link::WORKER_ID_HEADER;
-use ant3_platform::scheduling::leases::RunLease;
+use ant3_plugin_api::lease::RunLease;
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) const OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
@@ -9,7 +9,7 @@ pub(crate) use ant3_worker::remote::{Assignment, Operation, Outcome};
 pub(super) async fn service(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
-    work_gate: Option<axum::Extension<ant3_platform::control_tick::WorkGate>>,
+    work_gate: Option<axum::Extension<ant3_plugin_api::runtime::WorkGate>>,
     member: Option<axum::Extension<std::sync::Arc<super::workshop::Member>>>,
     headers: HeaderMap,
     Json(mut operation): Json<Operation>,
@@ -121,7 +121,7 @@ pub(super) async fn service(
             }
             let id=workspaces::digest(serde_json::to_vec(&(&name,&digest))?);
             store.remote_tool_permit(&lease,"publish_file",&id,&digest)?;
-            let input=workspaces::PublishInput{name:name.clone(),path:Some(name),value:None};
+            let input=ant3_plugin_api::workspace::PublishInput{name:name.clone(),path:Some(name),value:None};
             let receipt=store.for_execution(lease.clone()).publish_workspace_artifact(&lease.run_id,&input,&id,|_,_|Ok(bytes))?;
             record_tool(store,&lease,worker,"publish_file",&id,json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}))?;
             receipt
@@ -178,7 +178,7 @@ pub(super) async fn service(
             let (state, report) = match outcome {
                 Outcome::Observation { text, facts } => {
                     if member.is_none() || text.trim().is_empty() || text.len() > OUTPUT_BYTES
-                        || !ant3_platform::board::valid_runtime_sample(&facts) {
+                        || !ant3_plugin_api::runtime::valid_runtime_sample(&facts) {
                         return Err(fault(400, "invalid_worker_observation"));
                     }
                     ("completed", json!({"output":text,"runtime_sample":facts,"source":worker}))

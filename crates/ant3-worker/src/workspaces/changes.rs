@@ -2,8 +2,29 @@
 //! have their own working directories.
 use super::*;
 use ant3::Error;
-use ant3_platform::workspaces::{WriteGuard, file_digest};
+use ant3_plugin_host::WriteGuard;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+
+fn file_digest(mut file: fs::File) -> PResult<String> {
+    let mut sha = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let count = std::io::Read::read(&mut file, &mut buffer)
+            .map_err(|_| fault(500, "workspace_io_error"))?;
+        if count == 0 {
+            break;
+        }
+        sha.update(&buffer[..count]);
+    }
+    Ok(format!(
+        "sha256:{}",
+        sha.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
+}
 
 fn error(e: Fault) -> Error {
     Error::new(e.1)
@@ -40,7 +61,7 @@ impl FileChange {
         if path.starts_with(".tmp/") {
             return Ok(None);
         }
-        let lock = WriteGuard::try_file(target.clone())?;
+        let lock = WriteGuard::try_file(target.clone()).map_err(|code| fault(409, code))?;
         let previous = if target.try_exists().map_err(io)? {
             let Some(expected) = expected else {
                 return Err(fault(409, "edit_conflict"));

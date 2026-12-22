@@ -222,22 +222,7 @@ pub struct Entry {
     pub modified_at: Option<i64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Search {
-    #[serde(default)]
-    pub query: String,
-    pub folder_id: Option<String>,
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    pub modified_since: Option<i64>,
-    pub modified_before: Option<i64>,
-    pub kind: Option<String>,
-    #[serde(default)]
-    pub count_only: bool,
-    #[serde(default)]
-    pub offset: usize,
-}
+use ant3_plugin_api::environment::Search;
 
 pub struct ScanJob {
     id: String,

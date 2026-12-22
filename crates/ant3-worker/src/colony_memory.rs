@@ -1,4 +1,5 @@
-use ant3_platform::{colony_environment::Search, imported_history::Lookup, store::Store};
+use ant3_plugin_api::{environment::Search, history::Lookup};
+use ant3_platform::store::Store;
 use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Result, Spec, StaticPlugin};
 use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use serde_json::{Value, json};

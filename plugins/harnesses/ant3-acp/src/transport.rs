@@ -147,7 +147,7 @@ impl Session {
     pub async fn open(
         executor: &Executor,
         workspace: &Path,
-        choice: Option<&ant3_platform::presets::AgentChoice>,
+        choice: Option<&ant3_plugin_api::execution::AgentChoice>,
         default_model: Option<&str>,
         changes: Option<&dyn AcpWorkspaceChange>,
         host: &AcpHost,

@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::Arc;
+use ant3_plugin_api::execution::{Configuration, ModelChoice};
 
 /// Settings clients may save the shared instructions, local runtime, or both.
 /// Absent sections are preserved, including changes arriving from a peer.

@@ -5,11 +5,8 @@ pub(crate) mod changes;
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::workspace::{WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES, WORKSPACE_TEXT_BYTES as MAX_BYTES};
-use ant3_platform::{
-
-    store::Store,
-    workspaces::{PublishInput, WriteInput},
-};
+use ant3_platform::store::Store;
+use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,

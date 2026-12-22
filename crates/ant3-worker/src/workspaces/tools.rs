@@ -1,10 +1,8 @@
 //! Host-side workspace scope, version checks and persistent operations.
 use super::LocalWorkspace;
 use ant3::{Error, Result};
-use ant3_platform::{
-    store::Store,
-    workspaces::{PublishInput, WriteInput},
-};
+use ant3_platform::store::Store;
+use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use ant3_workspace::WorkspaceCommand;
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
