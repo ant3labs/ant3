@@ -12,7 +12,7 @@
 
 | 目录 | 目标内容 | 当前状态 |
 | --- | --- | --- |
-| `orchestrators/` | `ant3-core` 蚁群编排插件 | 阶段 8 迁移 |
+| `orchestrators/` | `ant3-core` 蚁群编排插件 | ant3-core 第一批迁入，阶段 8 进行中 |
 | `harnesses/` | `ant3-harness`、ACP Harness 适配器 | 阶段 4–5 迁移 |
 | `models/` | ModelBackend 与模型协议适配器 | ant3-models 已迁入 |
 | `tools/` | 文件、Shell、浏览器、Computer Use 和平台工具 | 12 个通用工具族已迁入 |

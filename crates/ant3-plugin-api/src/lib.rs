@@ -10,6 +10,7 @@ pub use tokio_util::sync::CancellationToken;
 
 pub mod tool;
 pub mod model;
+pub mod orchestrator;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
@@ -154,6 +155,13 @@ impl Capability {
         Ok(tool::ToolOutput { content: output.content, changed: output.changed })
     }
 
+    pub fn completion(&self, receipt: &tool::Observation) -> Option<String> {
+        match &self.handler {
+            CapabilityHandler::Tool(tool) => tool.completion(receipt),
+            CapabilityHandler::Json(_) => None,
+        }
+    }
+
     pub fn spec(&self) -> &Spec {
         &self.spec
     }
@@ -194,6 +202,8 @@ pub trait Plugin: Send + Sync {
     fn capabilities(&self) -> Vec<Capability>;
 
     fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> { None }
+
+    fn orchestrator(&self) -> Option<Arc<dyn orchestrator::Orchestrator>> { None }
 
     fn start(&self) -> Result<()> {
         Ok(())

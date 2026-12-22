@@ -7,6 +7,7 @@ license = "MIT"
 description = "Local Ant³ control plane and inspection console"
 
 [dependencies]
+ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }

@@ -147,7 +147,7 @@ pub(super) fn brief(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
     Ok(json!({"latest_children":children,"more_children":truncated,"publications":index(tx,task)?}))
 }
 
-pub(super) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
+pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
     store.transaction(|tx| {
         let scope = active_scope(tx,run)?;
         let id = scope["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;

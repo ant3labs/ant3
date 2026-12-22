@@ -737,44 +737,7 @@ impl Peer {
     }
 }
 
-// Allocate in canonical order, including offline mirrors. The UUID remains
-// authoritative. Keep every non-conflicting legacy number and allocate
-// collisions from a separate range so they never displace another member.
-fn number_members(agents: &mut [Value]) {
-    let mut ids: Vec<_> = agents
-        .iter()
-        .filter_map(|a| {
-            a["agent_id"]
-                .as_str()
-                .or_else(|| a["instance_id"].as_str())
-                .map(str::to_owned)
-        })
-        .collect();
-    ids.sort();
-    ids.dedup();
-    let mut assigned = HashMap::new();
-    let mut used = std::collections::HashSet::new();
-    for id in ids {
-        let tag = digest(&json!(id));
-        let mut number = 1 + u32::from_str_radix(&tag[..6], 16).unwrap() % 99999;
-        if !used.insert(number) {
-            number = 100000 + u32::from_str_radix(&tag[6..14], 16).unwrap() % 900000;
-            while !used.insert(number) {
-                number += 1;
-            }
-        }
-        assigned.insert(id, number);
-    }
-    for agent in agents {
-        if let Some(n) = agent["agent_id"]
-            .as_str()
-            .or_else(|| agent["instance_id"].as_str())
-            .and_then(|id| assigned.get(id))
-        {
-            agent["number"] = json!(n);
-        }
-    }
-}
+use ant3_core::workshop::projection::number_members;
 
 impl Group {
     // Pool entries are ants. A runtime contributes a roster and a connectivity

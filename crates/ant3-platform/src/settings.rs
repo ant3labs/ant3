@@ -5,7 +5,7 @@
 //! switches (`ANT3_SELF_SELECT`, `ANT3_BOARD_EXPLORATION`) on first boot; once
 //! saved, the stored value wins.
 use crate::{domain::*, store::Store};
-use ant3_domain::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
+use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
 use ant3_domain::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,

@@ -2,34 +2,16 @@
 //! Observation never dispatches work. Peers may take a check in place or
 //! explicitly recruit through the same atomic opportunity path as open.
 use super::*;
-use ant3_domain::traces::{TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
+use ant3_core::algorithms::traces::{TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
 use std::collections::BTreeSet;
 
-pub(crate) fn trail(start: i64, key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(format!("{start}/{key}"));
-    format!(
-        "gap-{}",
-        hash[..12]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    )
-}
-
+pub(crate) use ant3_core::workshop::demand::trail;
 fn terms(s: &str) -> BTreeSet<String> {
     crate::colony_knowledge::tokens(s).into_iter().collect()
 }
 
 pub(crate) fn allowed(settings: &Settings) -> bool {
-    let fixed = |k: &str, v: &str| {
-        settings
-            .collaboration_preferences
-            .0
-            .get(k)
-            .is_some_and(|s| s.len() == 1 && s.contains(v))
-    };
-    settings.collaboration && !fixed("size", "solo") && !fixed("dependencies", "serial")
+    ant3_core::workshop::demand::allowed(settings.collaboration,&settings.collaboration_preferences)
 }
 
 impl Store {

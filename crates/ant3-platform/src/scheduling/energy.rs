@@ -13,6 +13,7 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_domain::energy::*;
+pub use ant3_core::algorithms::energy::usage_cost;
 
 pub(crate) fn init(tx: &Transaction<'_>, root: &str, budget: i64) -> PResult<()> {
     ant3_storage::repositories::energy::init(tx, root, budget)

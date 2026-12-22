@@ -7,11 +7,12 @@
 | `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | plugin-api、session |
 | `ant3-domain` | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
 | `ant3-models`（目录 `plugins/models/ant3-models`） | 三类模型协议、配置加载与 ModelBackend，Bailian Decision 传输 | plugin-api、domain |
-| `ant3-plugin-api` | 插件清单、能力契约和调用输出 | 无 |
+| `ant3-core`（目录 `plugins/orchestrators/ant3-core`） | 蚁群规则、协作工具、Workshop 编排策略 | plugin-api、domain |
+| `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness、domain |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、domain、storage、models、plugin-api、plugin-host、workspace |
+| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、domain、storage、models、core、plugin-api、plugin-host、workspace |
 | `ant3-browser` | Obscura 浏览器工具插件 | `ant3-plugin-api` |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
@@ -22,13 +23,15 @@
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
 | `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
-| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
+| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry` | 遥测事件导出 | domain、storage |
 | `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | domain、storage |
-| `ant3-server` | HTTP、认证、工作坊活动流与 daemon 装配 | harness、domain、platform、models、worker、link、storage、telemetry、plugin-host |
+| `ant3-server` | HTTP、认证、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、storage、telemetry、plugin-api、plugin-host |
 | `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | domain、server、link、storage |
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
+
+Core 的设备选择通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API 和 Domain。阶段 8 仍有事务编排与网络同步待迁移，见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
 
 Worker 使用 Plugin API 和 Plugin Host 装配能力。Worker 装配 Run 权限及资源，Harness 与 ACP 会话通过各自适配层调用。MCP 只作为入口适配器暴露已经授权的只读能力。[内部工具扩展](plugins.zh-CN.md)
 

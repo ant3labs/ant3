@@ -6,6 +6,7 @@
 
 use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginKind, PluginState, Result, model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError}};
 use serde::{Deserialize, Serialize};
+use ant3_plugin_api::orchestrator::Orchestrator;
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::Arc};
 pub use ant3_plugin_api::CancellationToken;
@@ -78,6 +79,9 @@ impl PluginHost {
         }
         if manifest.kind == PluginKind::Model && plugin.model_backend().is_none() {
             return Err("plugin_model_manifest_mismatch".into());
+        }
+        if manifest.kind == PluginKind::Core && plugin.orchestrator().is_none() {
+            return Err("plugin_orchestrator_manifest_mismatch".into());
         }
         let mut registry = CapabilityRegistry::default();
         for capability in plugin.capabilities() {
@@ -220,6 +224,23 @@ impl PluginHost {
         self.register(plugin)?;
         self.start(&id)?;
         self.authorize_model(&grant,&id)
+    }
+
+    pub fn authorize_orchestrator(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn Orchestrator>> {
+        let plugin=self.authorized_plugin(grant,id)?;
+        if !grant.capabilities.is_empty() {
+            return Err("plugin_orchestrator_permission_denied".into());
+        }
+        plugin.plugin.orchestrator().ok_or_else(|| "plugin_orchestrator_missing".into())
+    }
+
+    pub fn activate_orchestrator(&mut self, plugin: Arc<dyn Plugin>, scope: &str) -> Result<Arc<dyn Orchestrator>> {
+        if scope.trim().is_empty() { return Err("invalid_plugin_run_id".into()); }
+        let id=plugin.manifest().id.clone();
+        let grant=PluginGrant::for_run(scope).plugin(&id);
+        self.register(plugin)?;
+        self.start(&id)?;
+        self.authorize_orchestrator(&grant,&id)
     }
 
     pub fn authorize(&self, grant: &PluginGrant) -> Result<AuthorizedRegistry> {

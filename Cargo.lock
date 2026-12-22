@@ -296,6 +296,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-core"
+version = "0.1.0"
+dependencies = [
+ "ant3-domain",
+ "ant3-plugin-api",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "ant3-documents"
 version = "0.1.0"
 dependencies = [
@@ -429,6 +441,7 @@ dependencies = [
 name = "ant3-platform"
 version = "0.1.0"
 dependencies = [
+ "ant3-core",
  "ant3-domain",
  "ant3-harness",
  "ant3-models",
@@ -476,11 +489,13 @@ dependencies = [
 name = "ant3-server"
 version = "0.1.1"
 dependencies = [
+ "ant3-core",
  "ant3-domain",
  "ant3-harness",
  "ant3-link",
  "ant3-models",
  "ant3-platform",
+ "ant3-plugin-api",
  "ant3-plugin-host",
  "ant3-storage",
  "ant3-telemetry",
@@ -579,6 +594,7 @@ dependencies = [
  "ant3-automation",
  "ant3-browser",
  "ant3-computer-use",
+ "ant3-core",
  "ant3-documents",
  "ant3-filesystem",
  "ant3-harness",

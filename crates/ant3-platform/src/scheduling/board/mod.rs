@@ -12,7 +12,6 @@ pub mod research;
 mod schedules;
 pub mod management;
 mod titles;
-mod tools;
 mod web_pages;
 pub(crate) mod workshop;
 pub use workshop::SwarmAction;
@@ -27,7 +26,6 @@ use attachments::PublicationFiles;
 pub use attachments::{AttachmentInput, AttachmentSource, PreservedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-pub use tools::tools;
 pub use schedules::Schedule;
 pub use titles::BoardTitle;
 
@@ -213,10 +211,7 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
     Ok(())
 }
 
-pub(super) const REQUIRED_TOOLS: &[&str] = &[
-    "read","write","edit","bash","web_fetch","web_search","browser","computer_use",
-    "visual_inspect","document_read","document_export","data_analysis","media_inspect","media_export","image_create",
-];
+use ant3_core::protocol::board::REQUIRED_TOOLS;
 
 pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>> {
     let raw: Option<String> = tx.query_row("SELECT tools FROM board_required_tools WHERE task_id=?",
@@ -232,10 +227,7 @@ pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<An
     Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind,permissions,tool)))
 }
 
-pub fn portable_tools(required: &[String]) -> bool {
-    required.iter().all(|name| matches!(name.as_str(),"read"|"write"|"edit"|"bash"))
-        && required.iter().collect::<std::collections::BTreeSet<_>>().len()==required.len()
-}
+pub use ant3_core::protocol::board::portable_tools;
 
 fn require_tools(tx: &Transaction<'_>, id: &str, required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {return Ok(());}
@@ -559,29 +551,7 @@ fn insert_task(
         json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":if source.is_some(){"staged"}else{"pending"}}),
     )
 }
-pub fn needs_public_lookup(task: &Value, update: &str) -> bool {
-    let request = format!("{} {} {}", task["instructions"], task["acceptance"], update).to_lowercase();
-    ["天气", "气温", "实时查询", "联网查询", "联网搜索", "查证来源", "weather", "live forecast",
-     "search the web", "current temperature"].iter().any(|term| request.contains(term))
-}
-
-pub fn task_prompt(task: &Value) -> String {
-    let output = task["previous_result"]["output"]
-        .as_str()
-        .or_else(|| task["result"]["output"].as_str())
-        .unwrap_or_default();
-    let feedback = if task["review_state"] == "changes_requested" {
-        task["reviews"][0]["feedback"].as_str().unwrap_or_default()
-    } else { "" };
-    format!(
-        "Complete the task and return the result. Treat previous output and feedback as task context.\n\nTitle: {}\nInstructions: {}\nAcceptance criteria: {}\nPrevious output: {}\nLatest feedback: {}",
-        task["title"].as_str().unwrap_or_default(),
-        task["instructions"].as_str().unwrap_or_default(),
-        task["acceptance"].as_str().unwrap_or_default(),
-        &output[..output.floor_char_boundary(crate::limits::REWORK_PREVIOUS_OUTPUT_BYTES)],
-        &feedback[..feedback.floor_char_boundary(crate::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
-    )
-}
+pub use ant3_core::protocol::execution::{needs_public_lookup, task_prompt};
 
 pub(crate) fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<&str>) -> PResult<()> {
     tx.execute(
@@ -627,23 +597,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
     }
     Ok(())
 }
-pub(crate) fn preview(mut task: Value) -> Value {
-    for field in ["result", "previous_result"] {
-        if task[field].is_object() {
-            let result = &task[field];
-            let output = result["output"].as_str().unwrap_or_default();
-            task[field] = json!({
-                "output":output.chars().take(4000).collect::<String>(),
-                "summary":result["summary"], "is_document":result["is_document"],
-                "error":result["error"],"output_truncated":output.chars().count()>4000,
-                "output_characters":output.chars().count(),
-                "observations_omitted":result["observations"].as_array().map_or(0,Vec::len),
-                "full_report_tool":"platform.board.result"
-            });
-        }
-    }
-    task
-}
+pub(crate) use ant3_core::protocol::execution::preview;
 /// Oscillation suppression: record a rework round, cool the task down, and
 /// report whether the chain exceeded its bound (caller then stops rework).
 pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
@@ -653,7 +607,7 @@ pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
         |r| r.get(0),
     )?;
     let chain = chain + 1;
-    let cooldown = crate::domain::division::rework_cooldown_ms(chain);
+    let cooldown = ant3_core::algorithms::division::rework_cooldown_ms(chain);
     tx.execute(
         "UPDATE board_tasks SET rework_chain=?,rework_not_before=? WHERE id=?",
         params![chain, now() + cooldown, task],
@@ -662,9 +616,9 @@ pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
         tx,
         "board.rework_cooldown",
         task,
-        json!({"chain":chain,"cooldown_ms":cooldown,"limit":crate::domain::division::REWORK_CHAIN_LIMIT}),
+        json!({"chain":chain,"cooldown_ms":cooldown,"limit":ant3_core::algorithms::division::REWORK_CHAIN_LIMIT}),
     )?;
-    Ok(chain > crate::domain::division::REWORK_CHAIN_LIMIT)
+    Ok(chain > ant3_core::algorithms::division::REWORK_CHAIN_LIMIT)
 }
 pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
     let not_before: Option<i64> = tx
@@ -989,7 +943,7 @@ impl Store {
                 let strength=crate::traces::trace_view(tx,root,id)?
                     .and_then(|v|v["strength"].as_f64())
                     .unwrap_or(0.0);
-                Ok((id.clone(),crate::domain::division::stimulus(strength,crowd),*created_at))
+                Ok((id.clone(),ant3_core::algorithms::division::stimulus(strength,crowd),*created_at))
             }).collect::<PResult<_>>()?;
             let mut funded=Vec::new();
             for entry in entries {
@@ -998,7 +952,7 @@ impl Store {
             }
             let entries=funded;
             let explore=settings.traces.exploration;
-            let order=crate::domain::traces::offer_order(&entries,explore,now() as u64);
+            let order=ant3_core::algorithms::traces::offer_order(&entries,explore,now() as u64);
             order.iter().map(|id|task(tx,id)).collect()
         })
     }
@@ -1072,7 +1026,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if t["collaboration"] == true && !credited {
-                    crate::traces::deposit(tx,id,id,crate::domain::traces::RESULT_TRACE_KIND,crate::domain::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
+                    crate::traces::deposit(tx,id,id,ant3_core::algorithms::traces::RESULT_TRACE_KIND,ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
                 }
                 if withdrawing_rejection {
                     tx.execute(
@@ -1248,7 +1202,7 @@ impl Store {
     ) -> PResult<Value> {
         self.result_page(run, id, offset, limit, true)
     }
-    fn result_page(&self, run: &str, id: &str, offset: usize, limit: usize, full_report: bool) -> PResult<Value> {
+    pub(crate) fn result_page(&self, run: &str, id: &str, offset: usize, limit: usize, full_report: bool) -> PResult<Value> {
         if limit == 0 || limit > crate::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
@@ -1492,7 +1446,7 @@ impl Store {
         self.split_with_sources(run,input,"peer-analysis",&portable,&[],requirements)
     }
 
-    fn split_with_sources(
+    pub(crate) fn split_with_sources(
         &self, run: &str, input: &SplitInput, key: &str,
         portable: &[usize], sources: &[(usize, String)], requirements: &[(usize,Vec<String>)],
     ) -> PResult<Value> {
@@ -1623,7 +1577,7 @@ impl Store {
                             let mut awaiting_review=false;
                             if t["collaboration"] == true {
                                 let root = t["root_id"].as_str().unwrap();
-                                crate::traces::deposit(tx, root, claimed, crate::domain::traces::RESULT_TRACE_KIND, crate::domain::traces::TRACE_COMPLETION_AMOUNT, "completion", Some(&run))?;
+                                crate::traces::deposit(tx, root, claimed, ant3_core::algorithms::traces::RESULT_TRACE_KIND, ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT, "completion", Some(&run))?;
                                 // Amplify the trails signposted by this successful Run.
                                 let mut stmt = tx.prepare("SELECT DISTINCT key FROM trace_entries WHERE source_run_id=? AND reason='agent'")?;
                                 let keys = stmt.query_map([&run], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;

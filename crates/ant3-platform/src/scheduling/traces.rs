@@ -14,6 +14,7 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 use ant3_domain::traces::*;
+use ant3_core::algorithms::traces::*;
 pub use ant3_domain::traces::TraceInput;
 
 /// Decay the current strength, then persist the deposit and the new strength atomically.

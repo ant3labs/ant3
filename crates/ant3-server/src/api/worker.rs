@@ -131,9 +131,12 @@ pub(super) async fn service(
                 preset.instructions, preset.purpose, preset.objective
             );
             let tools = if member.is_some() {
-                workshop_tools(store, &claim.lease)
-                    .into_iter()
-                    .map(|t| t.spec())
+                let (_host,tools)=workshop_tools(store,&claim.lease)?;
+                tools.iter().map(|cap| {
+                    let spec=cap.spec();
+                    ant3::ToolSpec{name:spec.name.clone(),description:spec.description.clone(),
+                        parameters:spec.parameters.clone(),mutates:spec.mutates}
+                })
                     .collect()
             } else {
                 vec![]
@@ -185,9 +188,8 @@ pub(super) async fn service(
             if member.is_none() {
                 return Err(fault(403, "workshop_required"));
             }
-            let tool = workshop_tools(store, &lease)
-                .into_iter()
-                .find(|t| t.spec().name == call.name)
+            let (_host,tools)=workshop_tools(store,&lease)?;
+            let tool = tools.get(&call.name)
                 .ok_or_else(|| fault(403, "workshop_tool_denied"))?;
             if store.run_should_stop(&lease.run_id)? {
                 return Err(fault(409, "run_stopping"));
@@ -201,7 +203,7 @@ pub(super) async fn service(
                 metadata: Value::Null,
             };
             let output = tool
-                .execute(&ctx, call.arguments, ant3::CancellationToken::new())
+                .invoke_tool(&ctx, call.arguments, ant3::CancellationToken::new(), &Default::default())
                 .await
                 .map_err(|_| fault(409, "workshop_tool_failed"))?;
             json!(output)
@@ -275,21 +277,23 @@ fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,na
 fn workshop_tools(
     store: &ant3_platform::store::Store,
     lease: &RunLease,
-) -> Vec<std::sync::Arc<dyn ant3::Tool>> {
-    ant3_platform::board::tools(store.for_execution(lease.clone()), &lease.run_id)
-        .into_iter()
-        .chain(ant3_platform::notes::tools(store.for_execution(lease.clone()), &lease.run_id))
-        .filter(|t| {
-            matches!(
-                t.spec().name.as_str(),
-                "platform.board.notes"
-                    | "platform.board.note"
-                    | "platform.board.read"
-                    | "platform.board.result"
-                    | "platform.board.traces"
-                    | "platform.board.trace"
-                    | "platform.board.progress"
-            )
-        })
-        .collect()
+) -> PResult<(ant3_plugin_host::PluginHost, ant3_plugin_host::AuthorizedRegistry)> {
+    use ant3_plugin_host::{PluginGrant,PluginHost};
+    let plugin=ant3_platform::core_host::plugin(store.for_execution(lease.clone()),&lease.run_id);
+    let id=plugin.manifest().id.clone();
+    let names: Vec<_> = plugin.manifest().capabilities.iter()
+        .filter(|name| ant3_core::tools::remote_allowed(name))
+        .collect();
+    if names.is_empty() {
+        return Err(fault(403, "workshop_tool_denied"));
+    }
+    let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);
+    for name in names {
+        grant = grant.capability(name);
+    }
+    let mut host=PluginHost::default();
+    host.register(plugin).map_err(|error|fault(500,&error))?;
+    host.start(&id).map_err(|error|fault(500,&error))?;
+    let tools=host.authorize(&grant).map_err(|error|fault(403,&error))?;
+    Ok((host,tools))
 }

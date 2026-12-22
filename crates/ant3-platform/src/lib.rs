@@ -3,6 +3,7 @@ pub mod collaboration;
 pub mod colony_environment;
 pub mod colony_knowledge;
 pub mod control;
+pub mod core_host;
 pub mod domain;
 pub mod imported_history;
 pub mod language;

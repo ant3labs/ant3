@@ -11,6 +11,8 @@ default = ["desktop"]
 desktop = ["ant3-worker/desktop"]
 
 [dependencies]
+ant3-plugin-api = { path = "../ant3-plugin-api" }
+ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

@@ -19,12 +19,6 @@ pub use crate::limits::ENERGY_UNKNOWN_COST;
 pub use crate::limits::ENERGY_ACCEPT_REFUND;
 /// Refund on plain completion of a child contribution.
 pub use crate::limits::ENERGY_COMPLETE_REFUND;
-/// One energy unit per input or output token. Cache usage is reported
-/// separately and does not change the task budget.
-pub fn usage_cost(input: u64, output: u64, _cached_input: Option<u64>) -> i64 {
-    input.saturating_add(output).min(i64::MAX as u64) as i64
-}
-
 /// Validate a publisher-supplied energy budget.
 pub fn validate_budget(budget: i64) -> PResult<()> {
     if !(ENERGY_RESERVE..=ENERGY_MAX).contains(&budget) {

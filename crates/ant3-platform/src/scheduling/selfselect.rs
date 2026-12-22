@@ -14,7 +14,7 @@ use crate::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
-pub use ant3_domain::division::{pool_targets, responds};
+pub use ant3_core::algorithms::division::{pool_targets, responds};
 
 fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
     // Only presets whose model protocol can actually run are eligible; the
@@ -68,7 +68,7 @@ fn bind_agents(tx: &Transaction<'_>) -> PResult<()> {
 /// number of standing idle instances after maintenance.
 fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usize> {
     let exp = experience(tx)?;
-    let targets = ant3_domain::division::pool_targets_with_limit(
+    let targets = ant3_core::algorithms::division::pool_targets_with_limit(
         &exp,
         cfg.pool_max as usize,
         cfg.poor_failures as u32,

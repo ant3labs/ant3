@@ -7,25 +7,11 @@ use crate::{domain::*, store::Store};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
-pub use ant3_domain::division::{
+pub use ant3_core::algorithms::division::{
     cost_adjusted_threshold, response_probability, response_threshold, stimulus,
 };
 
-pub(crate) fn provider_unavailable(report: &Value) -> bool {
-    match report["error"]["code"].as_str().unwrap_or_default() {
-        "provider_network_error"
-        | "provider_timeout"
-        | "provider_stream_error"
-        | "provider_http_401"
-        | "provider_http_403"
-        | "provider_http_408"
-        | "provider_http_429" => true,
-        code => code
-            .strip_prefix("provider_http_")
-            .and_then(|status| status.parse::<u16>().ok())
-            .is_some_and(|status| (500..600).contains(&status)),
-    }
-}
+pub use ant3_core::algorithms::division::provider_unavailable;
 
 pub(crate) fn record_outcome(
     tx: &Transaction<'_>,
@@ -60,12 +46,7 @@ fn stats(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<(u32, u32, 
 
 /// Mean energy per success relative to the reservation unit; neutral 1.0
 /// until a preset has both successes and recorded spend.
-fn efficiency(successes: u32, energy_spent: i64, reserve: i64) -> f64 {
-    if successes == 0 || energy_spent <= 0 {
-        return 1.0;
-    }
-    (energy_spent as f64 / successes as f64) / reserve.max(1) as f64
-}
+use ant3_core::algorithms::division::efficiency;
 
 /// Experience evidence for one catalog entry: counts, adaptive threshold.
 pub(crate) fn evidence(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<Value> {
@@ -77,7 +58,7 @@ pub(crate) fn evidence(tx: &Transaction<'_>, name: &str, version: &str) -> PResu
         "failures": failures,
         "energy_spent": energy_spent,
         "energy_per_success": if successes>0 { Some(energy_spent / successes as i64) } else { None },
-        "cost_efficiency": ant3_domain::traces::quantize_strength(eff),
+        "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
         "response_threshold": cost_adjusted_threshold(base, eff),
     }))
 }
@@ -109,7 +90,7 @@ impl Store {
                         "successes": successes,
                         "failures": failures,
                         "energy_spent": energy_spent,
-                        "cost_efficiency": ant3_domain::traces::quantize_strength(eff),
+                        "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
                         "response_threshold": cost_adjusted_threshold(response_threshold(successes, failures), eff),
                     }))
                 })

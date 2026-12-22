@@ -5,7 +5,7 @@
 //! stimulus is its trail strength diluted by how many workers already crowd
 //! its root. Low-threshold, experienced presets respond to weaker stimuli;
 //! crowded branches lose attractiveness so workers spread across the board.
-use crate::traces::quantize_strength;
+use super::traces::quantize_strength;
 
 /// Base threshold for an inexperienced preset.
 pub const THRESHOLD_BASE: f64 = 0.5;
@@ -29,9 +29,9 @@ pub fn stimulus(strength: f64, crowd: usize) -> f64 {
 /// Oscillation suppression: rework chains cool down exponentially and stop
 /// at a bounded chain length, handing the task back to human review instead
 /// of looping between worker and reviewer forever.
-pub use crate::limits::REWORK_CHAIN_LIMIT;
-pub use crate::limits::REWORK_COOLDOWN_BASE_MS;
-pub use crate::limits::REWORK_COOLDOWN_MAX_MS;
+pub use ant3_domain::limits::REWORK_CHAIN_LIMIT;
+pub use ant3_domain::limits::REWORK_COOLDOWN_BASE_MS;
+pub use ant3_domain::limits::REWORK_COOLDOWN_MAX_MS;
 
 /// Cooldown before a reworked task is offered again: base * 2^(chain-1),
 /// capped. Chain counts consecutive changes_requested rounds.
@@ -52,14 +52,14 @@ pub fn cost_adjusted_threshold(threshold: f64, efficiency: f64) -> f64 {
     quantize_strength((threshold * factor).clamp(THRESHOLD_MIN, THRESHOLD_MAX))
 }
 
+/// A preset with this many consecutive failures and no recent success is
+/// retired from the wandering pool.
+pub use ant3_domain::limits::POOR_PRESET_FAILURES;
 /// Self-selection mode: idle peers scan the open board and claim work
 /// themselves; the control plane keeps only physics (capacity, energy,
 /// atomicity). The wandering pool reproduces toward successful presets and
 /// starves out wasteful ones — colony composition emerges from experience.
-pub use crate::limits::SELF_SELECT_POOL_MAX;
-/// A preset with this many consecutive failures and no recent success is
-/// retired from the wandering pool.
-pub use crate::limits::POOR_PRESET_FAILURES;
+pub use ant3_domain::limits::SELF_SELECT_POOL_MAX;
 
 /// Whether an idle peer responds to a task: probability s²/(s²+θ²) drawn
 /// against a uniform sample in [0,1). Deterministic given the sample.
@@ -72,10 +72,14 @@ pub fn responds(stimulus: f64, threshold: f64, sample: f64) -> bool {
 /// presets retired for sustained failure. At least one slot stays open for
 /// exploration when any preset is eligible.
 pub fn pool_targets(experience: &[(String, u32, u32)], pool_max: usize) -> Vec<(String, usize)> {
-    pool_targets_with_limit(experience,pool_max,POOR_PRESET_FAILURES)
+    pool_targets_with_limit(experience, pool_max, POOR_PRESET_FAILURES)
 }
 
-pub fn pool_targets_with_limit(experience:&[(String,u32,u32)],pool_max:usize,failures:u32)->Vec<(String,usize)> {
+pub fn pool_targets_with_limit(
+    experience: &[(String, u32, u32)],
+    pool_max: usize,
+    failures: u32,
+) -> Vec<(String, usize)> {
     let eligible: Vec<_> = experience
         .iter()
         .filter(|(_, s, f)| !(*f >= failures && *s == 0))
@@ -114,4 +118,28 @@ pub fn response_probability(stimulus: f64, threshold: f64) -> f64 {
     let s = stimulus.max(0.0);
     let t = threshold.max(1e-9);
     quantize_strength(s * s / (s * s + t * t))
+}
+
+use serde_json::Value;
+pub fn provider_unavailable(report: &Value) -> bool {
+    match report["error"]["code"].as_str().unwrap_or_default() {
+        "provider_network_error"
+        | "provider_timeout"
+        | "provider_stream_error"
+        | "provider_http_401"
+        | "provider_http_403"
+        | "provider_http_408"
+        | "provider_http_429" => true,
+        code => code
+            .strip_prefix("provider_http_")
+            .and_then(|status| status.parse::<u16>().ok())
+            .is_some_and(|status| (500..600).contains(&status)),
+    }
+}
+
+pub fn efficiency(successes: u32, energy_spent: i64, reserve: i64) -> f64 {
+    if successes == 0 || energy_spent <= 0 {
+        return 1.0;
+    }
+    (energy_spent as f64 / successes as f64) / reserve.max(1) as f64
 }

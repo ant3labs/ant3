@@ -16,6 +16,12 @@ pub(super) fn register_tools(
     plugin: StaticPlugin,
     allows: impl Fn(&str) -> bool,
 ) -> PResult<Vec<Arc<dyn Tool>>> {
+    register_plugin_tools(host,run,Arc::new(plugin),allows)
+}
+
+pub(super) fn register_plugin_tools(
+    host: &mut PluginHost, run: &str, plugin: Arc<dyn Plugin>, allows: impl Fn(&str)->bool,
+) -> PResult<Vec<Arc<dyn Tool>>> {
     let id = plugin.manifest().id.clone();
     let names: Vec<_> = plugin
         .manifest()
@@ -27,7 +33,7 @@ pub(super) fn register_tools(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    host.register(Arc::new(plugin))
+    host.register(plugin)
         .map_err(|error| fault(500, &error))?;
     host.start(&id).map_err(|error| fault(500, &error))?;
     let mut grant = PluginGrant::for_run(run).plugin(id);
@@ -42,6 +48,7 @@ struct HarnessTool(Capability);
 
 #[async_trait::async_trait]
 impl Tool for HarnessTool {
+    fn completion(&self, receipt: &ant3::Observation) -> Option<String> { self.0.completion(receipt) }
     fn spec(&self) -> ToolSpec {
         let spec = self.0.spec();
         ToolSpec {

@@ -1,12 +1,11 @@
 //! Durable local Outbox/Inbox and explicit first-party organization capability.
-mod tools;
 use crate::{
     domain::*,
     store::{Store, event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-pub use tools::{package, tool};
+pub use ant3_core::tools::messaging_package as package;
 
 pub use ant3_domain::messaging::{MessageAction, MessageInput, MessageQuery};
 /// Only the host constructs AgentRun. HTTP/MCP bodies never accept sender identity.

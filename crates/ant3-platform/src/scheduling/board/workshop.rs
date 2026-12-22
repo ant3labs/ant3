@@ -1,43 +1,8 @@
 //! A goal has one live, flat set of contributions. The hierarchy is retained
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
-use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SwarmAction {
-    Open {
-        #[serde(default,skip_serializing_if="Option::is_none")]
-        portable:Option<bool>,
-        #[serde(default,skip_serializing_if="Vec::is_empty")]
-        required_tools:Vec<String>,
-        gap_key: String,
-        title: String,
-        instructions: String,
-        acceptance: String,
-    },
-    Offer {
-        gap_key: String,
-        title: String,
-    },
-    Recruit { gap_key: String },
-    Take {
-        gap_key: String,
-    },
-    Release {
-        gap_key: String,
-    },
-    Challenge {
-        gap_key: String,
-        reason: String,
-    },
-    Assess {
-        areas: Vec<Area>,
-    },
-    Converge {
-        reason: String,
-    },
-}
+pub use ant3_core::protocol::board::SwarmAction;
 
 // Events are monotonically ordered even if review and re-dispatch share a millisecond.
 pub(crate) fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {

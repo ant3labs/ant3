@@ -1,6 +1,8 @@
-use super::{MessageInput, Sender};
-use crate::store::Store;
-use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
+use super::{Command, CoreHost};
+use ant3_plugin_api::{
+    CancellationToken,
+    tool::{Context, Error, Result, Tool, ToolOutput, ToolSpec},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,15 +27,11 @@ pub fn package() -> Value {
     .into();
     package
 }
-pub fn tool(store: Store, run: &str) -> Arc<dyn Tool> {
-    Arc::new(SendTool {
-        store,
-        run: run.into(),
-    })
+pub(super) fn tool(host: Arc<dyn CoreHost>) -> Arc<dyn Tool> {
+    Arc::new(SendTool { host })
 }
 struct SendTool {
-    store: Store,
-    run: String,
+    host: Arc<dyn CoreHost>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,19 +56,11 @@ impl Tool for SendTool {
         }
         let input: Input =
             serde_json::from_value(arguments).map_err(|_| Error::new("invalid_arguments"))?;
-        let receipt = self
-            .store
-            .send_message(
-                Sender::AgentRun(&self.run),
-                &input.recipient_id,
-                &MessageInput {
-                    text: input.text,
-                    correlation_id: None,
-                    causation_id: None,
-                },
-                &input.key,
-            )
-            .map_err(|e| Error::new(e.1))?;
+        let receipt = self.host.execute(Command::Message {
+            recipient: input.recipient_id,
+            text: input.text,
+            key: input.key,
+        })?;
         // A receipt proves a durable admission; a replay may return this same receipt.
         Ok(ToolOutput {
             content: receipt,

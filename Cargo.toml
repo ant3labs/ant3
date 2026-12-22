@@ -1,6 +1,7 @@
 [workspace]
 exclude = ["third_party/obscura"]
 members = [
+    "plugins/orchestrators/ant3-core",
     "plugins/tools/ant3-computer-use",
     "plugins/tools/ant3-browser",
     "plugins/tools/ant3-filesystem",
@@ -28,7 +29,8 @@ members = [
     "plugins/harnesses/ant3-harness",
     "plugins/harnesses/ant3-acp",
 ]
-default-members = ["plugins/harnesses/ant3-harness"]
+default-members = [
+    "plugins/orchestrators/ant3-core","plugins/harnesses/ant3-harness"]
 resolver = "2"
 
 [workspace.package]

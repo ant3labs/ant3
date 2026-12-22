@@ -1,11 +1,16 @@
-use super::SplitInput;
-use crate::store::Store;
-use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
+use super::{Command, CoreHost};
+use crate::protocol::board::REQUIRED_TOOLS;
+use ant3_domain::board::{PublishInput, SplitInput};
+use ant3_domain::traces::TraceInput;
+use ant3_plugin_api::{
+    CancellationToken,
+    tool::{Context, Error, Result, Tool, ToolOutput, ToolSpec},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":super::REQUIRED_TOOLS},"uniqueItems":true,"description":"List only indispensable tools. These narrow eligibility, never grant permission. Portable scratch work can require read, write, edit or bash."},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh scratch workspace. Declare required_tools for scratch files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":"List only indispensable tools. These narrow eligibility, never grant permission. Portable scratch work can require read, write, edit or bash."},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh scratch workspace. Declare required_tools for scratch files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "platform.board.read",
@@ -74,20 +79,18 @@ fn spec(kind: u8) -> ToolSpec {
         mutates: matches!(kind, 1 | 2 | 4 | 6 | 8),
     }
 }
-pub fn tools(store: Store, run: &str) -> Vec<Arc<dyn Tool>> {
+pub(super) fn tools(host: Arc<dyn CoreHost>) -> Vec<Arc<dyn Tool>> {
     (0..9)
         .map(|kind| {
             Arc::new(BoardTool {
-                store: store.clone(),
-                run: run.into(),
+                host: host.clone(),
                 kind,
             }) as Arc<dyn Tool>
         })
         .collect()
 }
 struct BoardTool {
-    store: Store,
-    run: String,
+    host: Arc<dyn CoreHost>,
     kind: u8,
 }
 #[derive(Deserialize)]
@@ -109,7 +112,7 @@ struct SplitTask {
     #[serde(default)]
     required_tools: Vec<String>,
     #[serde(flatten)]
-    publication: super::PublishInput,
+    publication: PublishInput,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,7 +173,7 @@ impl Tool for BoardTool {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
-        let content = match self.kind {
+        let command = match self.kind {
             0 => {
                 let input: Page =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
@@ -179,64 +182,89 @@ impl Tool for BoardTool {
                     Some("all") => false,
                     _ => return Err(Error::new("invalid_arguments")),
                 };
-                self.store.agent_board_view(
-                    &self.run,
-                    input.offset,
-                    input.limit,
+                Command::BoardView {
+                    offset: input.offset,
+                    limit: input.limit,
                     neighborhood,
-                )
+                }
             }
             1 => {
                 let input: Claim =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                self.store.claim_board_task(&self.run, &input.task_id)
+                Command::Claim {
+                    task_id: input.task_id,
+                }
             }
             2 => {
                 let input: Split =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                let portable = input.tasks.iter().enumerate()
-                    .filter_map(|(index, task)| (task.portable || task.evidence_source.is_some()).then_some(index))
+                let portable = input
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, task)| {
+                        (task.portable || task.evidence_source.is_some()).then_some(index)
+                    })
                     .collect::<Vec<_>>();
-                let sources = input.tasks.iter().enumerate()
-                    .filter_map(|(i,t)| Some((i,t.evidence_source.clone()?))).collect::<Vec<_>>();
-                let requirements = input.tasks.iter().enumerate()
-                    .filter(|(_,t)| !t.required_tools.is_empty())
-                    .map(|(i,t)| (i,t.required_tools.clone())).collect::<Vec<_>>();
-                self.store.split_with_sources(
-                    &self.run,
-                    &SplitInput { tasks: input.tasks.into_iter().map(|task| task.publication).collect() },
-                    &input.command_key,
-                    &portable, &sources, &requirements,
-                )
+                let sources = input
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| Some((i, t.evidence_source.clone()?)))
+                    .collect::<Vec<_>>();
+                let requirements = input
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| !t.required_tools.is_empty())
+                    .map(|(i, t)| (i, t.required_tools.clone()))
+                    .collect::<Vec<_>>();
+                Command::Split {
+                    input: SplitInput {
+                        tasks: input
+                            .tasks
+                            .into_iter()
+                            .map(|task| task.publication)
+                            .collect(),
+                    },
+                    key: input.command_key,
+                    portable,
+                    sources,
+                    requirements,
+                }
             }
             4 => {
                 let input: Progress =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                self.store
-                    .update_board_progress(&self.run, &input.message, &input.command_key)
+                Command::Progress {
+                    message: input.message,
+                    key: input.command_key,
+                }
             }
             5 => {
                 let min = match args.get("min_strength") {
                     None => None,
                     Some(v) => Some(v.as_f64().ok_or_else(|| Error::new("invalid_arguments"))?),
                 };
-                if args.as_object().is_some_and(|m| m.keys().any(|k| k != "min_strength")) {
+                if args
+                    .as_object()
+                    .is_some_and(|m| m.keys().any(|k| k != "min_strength"))
+                {
                     return Err(Error::new("invalid_arguments"));
                 }
-                self.store.read_board_traces(&self.run, min)
+                Command::Traces { minimum: min }
             }
             6 => {
                 let input: TraceDeposit =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                self.store.deposit_board_trace(
-                    &self.run,
-                    &super::TraceInput {
+                Command::Trace {
+                    input: TraceInput {
                         key: input.key,
                         kind: input.kind,
                         note: input.note,
                     },
-                    &input.command_key,
-                )
+                    key: input.command_key,
+                }
             }
             7 => {
                 // The successful tool receipt is part of this Run's report.
@@ -251,25 +279,36 @@ impl Tool for BoardTool {
                     }
                     receipt["summary"] = json!(summary);
                 }
-                super::delivery::preflight(&self.store, &self.run, receipt)
+                Command::Delivery { receipt }
             }
             8 => {
-                let mut args=args;
-                let key=args.as_object_mut().and_then(|o|o.remove("command_key")).ok_or_else(||Error::new("invalid_arguments"))?;
-                let action=serde_json::from_value(args).map_err(|_|Error::new("invalid_arguments"))?;
-                self.store.swarm_action(&self.run,&action,key.as_str().unwrap_or_default())
+                let mut args = args;
+                let key = args
+                    .as_object_mut()
+                    .and_then(|o| o.remove("command_key"))
+                    .ok_or_else(|| Error::new("invalid_arguments"))?;
+                let action =
+                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                Command::Swarm {
+                    action,
+                    key: key.as_str().unwrap_or_default().into(),
+                }
             }
             _ => {
                 let input: ResultPage =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
-                self.store
-                    .result_page(&self.run, &input.task_id, input.offset, input.limit, input.full_report)
+                Command::ResultPage {
+                    task_id: input.task_id,
+                    offset: input.offset,
+                    limit: input.limit,
+                    full_report: input.full_report,
+                }
             }
-        }
-        .map_err(|e| Error::new(e.1))?;
+        };
+        let content = self.host.execute(command)?;
         Ok(ToolOutput {
             content,
-            changed: matches!(self.kind, 1 | 2 | 4 | 6 | 8 | 9),
+            changed: matches!(self.kind, 1 | 2 | 4 | 6 | 8),
         })
     }
 }
