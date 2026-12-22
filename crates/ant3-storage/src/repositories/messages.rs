@@ -49,3 +49,47 @@ pub fn recent(tx: &Transaction<'_>, limit: usize) -> PResult<Vec<Value>> {
         .map(|row| Ok(serde_json::from_str::<Value>(&row?)?))
         .collect()
 }
+
+pub fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
+    let old = tx
+        .query_row(
+            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
+            [key],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    match old {
+        Some((old, response)) if old == fingerprint => Ok(Some(serde_json::from_str(&response)?)),
+        Some(_) => Err(fault(409, "idempotency_conflict")),
+        None => Ok(None),
+    }
+}
+
+pub fn save_command(tx: &Transaction<'_>, key: &str, fingerprint: &str, response: &Value) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
+        rusqlite::params![key, fingerprint, response.to_string()],
+    )?;
+    Ok(())
+}
+
+pub fn discard_delivery(tx: &Transaction<'_>, id: &str, note: &str, at: i64) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE messages SET delivery_state='discarded',delivery_error='operator_discarded',delivery_resolution=?,delivery_resolved_at=? WHERE id=? AND delivery_state='pending'",
+        rusqlite::params![note, at, id],
+    )? == 1)
+}
+
+pub fn discard_inbox(tx: &Transaction<'_>, id: &str, note: &str, at: i64) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE messages SET inbox_state='discarded',finished_at=?,inbox_resolution=?,inbox_resolved_at=? WHERE id=? AND inbox_state='pending'",
+        rusqlite::params![at, note, at, id],
+    )? == 1)
+}
+
+pub fn resolve_inbox(tx: &Transaction<'_>, id: &str, note: &str, at: i64) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE messages SET inbox_resolution=?,inbox_resolved_at=? WHERE id=? AND inbox_state='unknown' AND inbox_resolved_at IS NULL",
+        rusqlite::params![note, at, id],
+    )? == 1)
+}

@@ -22,18 +22,7 @@ fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     ant3_storage::repositories::messages::detail(tx, id)
 }
 fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    let old = tx
-        .query_row(
-            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
-            [key],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    match old {
-        Some((old, response)) if old == fingerprint => Ok(Some(serde_json::from_str(&response)?)),
-        Some(_) => Err(fault(409, "idempotency_conflict")),
-        None => Ok(None),
-    }
+    ant3_storage::repositories::messages::command(tx, key, fingerprint)
 }
 fn save_command(
     tx: &Transaction<'_>,
@@ -41,11 +30,7 @@ fn save_command(
     fingerprint: &str,
     response: &Value,
 ) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
-        params![key, fingerprint, response.to_string()],
-    )?;
-    Ok(())
+    ant3_storage::repositories::messages::save_command(tx, key, fingerprint, response)
 }
 fn valid_key(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
@@ -183,9 +168,9 @@ impl Store {
             let key=format!("message-action:{id}:{key}");let fingerprint=json!({"action":action.action,"note":action.note}).to_string();if let Some(response)=command(tx,&key,&fingerprint)? {return Ok(response);}
             let current=detail(tx,id)?;
             match action.action.as_str() {
-                "discard" if current["delivery_state"]=="pending"=>{tx.execute("UPDATE messages SET delivery_state='discarded',delivery_error='operator_discarded',delivery_resolution=?,delivery_resolved_at=? WHERE id=?",params![action.note,now(),id])?;}
-                "discard" if current["inbox_state"]=="pending"=>{tx.execute("UPDATE messages SET inbox_state='discarded',finished_at=?,inbox_resolution=?,inbox_resolved_at=? WHERE id=?",params![now(),action.note,now(),id])?;}
-                "resolve" if current["inbox_state"]=="unknown"&&current["resolved_at"].is_null()=>{tx.execute("UPDATE messages SET inbox_resolution=?,inbox_resolved_at=? WHERE id=?",params![action.note,now(),id])?;}
+                "discard" if current["delivery_state"]=="pending"=>{if !ant3_storage::repositories::messages::discard_delivery(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
+                "discard" if current["inbox_state"]=="pending"=>{if !ant3_storage::repositories::messages::discard_inbox(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
+                "resolve" if current["inbox_state"]=="unknown"&&current["resolved_at"].is_null()=>{if !ant3_storage::repositories::messages::resolve_inbox(tx,id,&action.note,now())? {return Err(fault(409,"message_action_state_conflict"));}}
                 _=>return Err(fault(409,"message_action_state_conflict")),
             }
             event(tx,"message.operator_action",id,json!({"action":action.action,"note":action.note}))?;
