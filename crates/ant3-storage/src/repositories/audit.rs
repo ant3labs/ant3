@@ -357,6 +357,50 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_evidence_page(
+        &self,
+        run: &str,
+        offset: usize,
+        limit: usize,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            let id = authorized_run(tx, run)?
+                .ok_or_else(|| crate::fault(403, "audit_run_not_authorized"))?;
+            let job = detail(tx, &id)?;
+            let body = evidence(tx, &id)?;
+            let total = body.chars().count();
+            if offset > total {
+                return Err(crate::fault(400, "invalid_evidence_range"));
+            }
+            let content: String = body.chars().skip(offset).take(limit).collect();
+            let end = offset + content.chars().count();
+            if offset < end {
+                let mut ranges = read_ranges(tx, &id)?;
+                ranges.push((offset, end));
+                ranges.sort_unstable();
+                let mut merged: Vec<(usize, usize)> = Vec::new();
+                for (start, end) in ranges {
+                    if let Some(last) = merged.last_mut().filter(|last| last.1 >= start) {
+                        last.1 = last.1.max(end);
+                    } else {
+                        merged.push((start, end));
+                    }
+                }
+                set_read_ranges(tx, &id, &serde_json::to_string(&merged)?)?;
+            }
+            Ok(serde_json::json!({
+                "audit_id":job["id"],
+                "digest":job["evidence_digest"],
+                "offset":offset,
+                "next_offset":end,
+                "total_characters":total,
+                "complete":end==total,
+                "content":content,
+                "untrusted_evidence":true,
+            }))
+        })
+    }
+
     pub fn audit_job(&self, run: &str) -> PResult<Option<Value>> {
         self.transaction(|tx| {
             let Some(id) = verification_id_for_run(tx, run)? else {

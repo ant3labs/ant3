@@ -554,34 +554,7 @@ impl Store {
         if !(1..=EVIDENCE_LIMIT).contains(&limit) {
             return Err(fault(400, "invalid_evidence_range"));
         }
-        self.transaction(|tx| {
-            let job = authorized(tx, run)?;
-            let body = ant3_storage::repositories::audit::evidence(tx, job["id"].as_str().unwrap())?;
-            let total = body.chars().count();
-            if offset > total {
-                return Err(fault(400, "invalid_evidence_range"));
-            }
-            let content: String = body.chars().skip(offset).take(limit).collect();
-            let end = offset + content.chars().count();
-            if offset < end {
-                let id = job["id"].as_str().unwrap();
-                let mut ranges = read_ranges(tx, id)?;
-                ranges.push((offset, end));
-                ranges.sort_unstable();
-                let mut merged: Vec<(usize, usize)> = Vec::new();
-                for (start, end) in ranges {
-                    if let Some(last) = merged.last_mut().filter(|last| last.1 >= start) {
-                        last.1 = last.1.max(end);
-                    } else {
-                        merged.push((start, end));
-                    }
-                }
-                ant3_storage::repositories::audit::set_read_ranges(
-                    tx, id, &serde_json::to_string(&merged)?,
-                )?;
-            }
-            Ok(json!({"audit_id":job["id"],"digest":job["evidence_digest"],"offset":offset,"next_offset":end,"total_characters":total,"complete":end==total,"content":content,"untrusted_evidence":true}))
-        })
+        self.database().audit_evidence_page(run, offset, limit)
     }
     pub fn submit_board_audit(&self, run: &str, verdict: &Value) -> PResult<Value> {
         let status = verdict["status"].as_str().unwrap_or_default();
