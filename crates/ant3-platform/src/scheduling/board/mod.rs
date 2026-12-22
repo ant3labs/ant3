@@ -1646,7 +1646,15 @@ impl Store {
                                     let title = t["title"].as_str().unwrap_or_default();
                                     let answer=report.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
                                     let excerpt=answer.as_ref().and_then(|a|a["output"].as_str()).unwrap_or_default().chars().take(320).collect::<String>();
-                                    workshop::signal(tx,t["root_id"].as_str().unwrap(),&run,"result",json!({"task_id":claimed,"title":title,"excerpt":excerpt}))?;
+                                    let signal = json!({"task_id":claimed,"title":title,"excerpt":excerpt});
+                                    ant3_storage::repositories::board_workshop::signal_tx(
+                                        tx,
+                                        t["root_id"].as_str().unwrap(),
+                                        &run,
+                                        "result",
+                                        &signal,
+                                        now(),
+                                    )?;
                                     relay_progress(tx,parent,claimed,&format!("已收到「{title}」的结果。"))?;
                                 }
                                 crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
@@ -1693,7 +1701,10 @@ impl Store {
                                     cancel_descendants(tx,root,"goal_owner_stopped")?;
                                 }
                                 if claimed!=root && t["workshop"]["mode"]=="swarm" {
-                                    workshop::signal(tx,root,&run,"unresolved",json!({"task_id":claimed,"error":error}))?;
+                                    let signal = json!({"task_id":claimed,"error":error});
+                                    ant3_storage::repositories::board_workshop::signal_tx(
+                                        tx, root, &run, "unresolved", &signal, now(),
+                                    )?;
                                 }
                                 settle(tx,claimed,if failed_state=="interrupted"{"failed"}else{failed_state},Some(error))?;
                             }

@@ -124,12 +124,19 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
             continue;
         }
         if ant3_storage::repositories::demand::insert_assist_offer(tx, &root, start, key, run)? {
-            workshop::signal(
+            let signal = json!({
+                "key":key,
+                "objective":a["objective"],
+                "read_only":true,
+                "stimulus":stimulus
+            });
+            ant3_storage::repositories::board_workshop::signal_tx(
                 tx,
                 &root,
                 run,
                 "offered",
-                json!({"key":key,"objective":a["objective"],"read_only":true,"stimulus":stimulus}),
+                &signal,
+                now(),
             )?;
             visible.push(json!({"gap_key":key,"stimulus":stimulus}));
         }

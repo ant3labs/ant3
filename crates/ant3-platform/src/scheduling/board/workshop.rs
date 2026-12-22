@@ -5,17 +5,6 @@ use ant3_core::workshop::swarm;
 
 pub use ant3_core::protocol::board::SwarmAction;
 
-// Events are monotonically ordered even if review and re-dispatch share a millisecond.
-pub(crate) fn signal(
-    tx: &Transaction<'_>,
-    root: &str,
-    run: &str,
-    kind: &str,
-    data: Value,
-) -> PResult<()> {
-    ant3_storage::repositories::board_workshop::signal_tx(tx, root, run, kind, &data, now())
-}
-
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
         key_valid(key)?;
