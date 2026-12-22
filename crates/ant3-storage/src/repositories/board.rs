@@ -32,6 +32,13 @@ pub fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>> {
         .unwrap_or_default())
 }
 
+pub struct RemoteClaimContext {
+    pub scope: Value,
+    pub task: Value,
+    pub required_tools: Vec<String>,
+    pub instance_snapshot: String,
+}
+
 pub fn colony_progress(
     tx: &Transaction<'_>,
     root: &str,
@@ -806,6 +813,33 @@ pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl Database {
+    pub fn remote_claim_context(&self, run: &str, task: &str) -> PResult<RemoteClaimContext> {
+        self.transaction(|tx| {
+            let scope = crate::repositories::board::scope(tx, run)?
+                .ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            let task_view = task_base(tx, task)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            let required_tools = task_tools(tx, task)?;
+            let snapshot = instance_snapshot(tx, &scope.agent)?;
+            Ok(RemoteClaimContext {
+                scope: serde_json::json!({
+                    "handoff":scope.handoff,
+                    "root_id":scope.root,
+                    "task_id":scope.task,
+                    "target_task_id":scope.task,
+                    "instance_id":scope.agent,
+                    "claimed_task_id":scope.claimed,
+                    "preset_name":scope.preset_name,
+                    "preset_version":scope.preset_version,
+                    "run_id":run
+                }),
+                task: task_view,
+                required_tools,
+                instance_snapshot: snapshot,
+            })
+        })
+    }
+
     pub fn active_board_scope(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx| {
             let scope = scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;

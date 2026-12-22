@@ -180,6 +180,53 @@ pub fn has_remote_shell_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn portable_task(&self, run: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| portable_task_tx(tx, run))
+    }
+
+    pub fn begin_remote_dispatch(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        task: &str,
+        self_selected: bool,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let owner = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if owner.1 {
+                return Ok(());
+            }
+            if dispatch_stopping_tx(tx, &lease.run_id)? {
+                return Err(crate::fault(409, "run_dispatch_cancelled"));
+            }
+            let scope = crate::repositories::board::scope(tx, &lease.run_id)?
+                .ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            let portable = portable_task_tx(tx, &lease.run_id)?
+                .ok_or_else(|| crate::fault(403, "run_not_portable"))?;
+            if portable != task {
+                return Err(crate::fault(409, "board_task_claim_mismatch"));
+            }
+            mark_dispatched_tx(tx, &lease.run_id)?;
+            crate::repositories::board_transitions::claim_with_event(
+                tx,
+                task,
+                &scope.agent,
+                &lease.run_id,
+                self_selected,
+                at,
+            )?;
+            record_remote_dispatch_tx(tx, &lease.run_id, lease.generation)
+        })
+    }
+
     pub fn begin_run_dispatch(
         &self,
         lease: &ant3_plugin_api::lease::RunLease,

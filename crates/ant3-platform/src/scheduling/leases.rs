@@ -129,18 +129,34 @@ impl Store {
     }
 
     pub fn begin_remote_dispatch(&self, lease: &RunLease) -> PResult<()> {
-        self.board_transaction(|tx| {
-            let (_, dispatched) = lease_owner(tx, lease, now())?;
-            if dispatched {
-                return Ok(());
+        let task = self.database().portable_task(&lease.run_id)?
+        .ok_or_else(|| fault(403, "run_not_portable"))?;
+        let context = self.database().remote_claim_context(&lease.run_id, &task)?;
+        ant3_core::scheduling::board::validate_claim(&context.scope, &context.task)?;
+        if context.task["required_tools"].is_array() {
+            let kind = AntKind::from_preset(
+                context.scope["preset_name"].as_str().unwrap_or_default(),
+                context.scope["preset_version"].as_str().unwrap_or_default(),
+            );
+            let settings = self.settings_config()?;
+            let config = ant3_plugin_api::execution::Configuration::from_snapshot(
+                &serde_json::from_str(&context.instance_snapshot)?,
+            )?;
+            let permissions = settings.effective_permissions_from_storage(
+                self.database(),
+                kind.unwrap_or(AntKind::Worker),
+            )?;
+            if config.agent_only
+                || !context.required_tools.iter().all(|tool| {
+                    config.allows_tool(kind == Some(AntKind::Queen), permissions, tool)
+                })
+            {
+                return Err(fault(403, "board_capability_mismatch"));
             }
-            let task = ant3_storage::repositories::leases::portable_task_tx(tx, &lease.run_id)?
-                .ok_or_else(|| fault(403, "run_not_portable"))?;
-            dispatch(tx, lease)?;
-            crate::board::claim_task(tx, &lease.run_id, &task)?;
-            ant3_storage::repositories::leases::record_remote_dispatch_tx(tx, &lease.run_id, lease.generation)?;
-            Ok(())
-        })
+        }
+        let self_selected = ant3_core::scheduling::board::self_selected(&context.task, &lease.run_id);
+        self.database()
+            .begin_remote_dispatch(lease, &task, self_selected, now())
     }
 
     pub fn renew_run_lease(&self, lease: &RunLease, duration: Duration) -> PResult<()> {
@@ -209,17 +225,6 @@ impl Store {
         self.database()
             .recover_expired_run_leases(now(), false, unknown_cost)
     }
-}
-
-fn dispatch(tx: &Transaction<'_>, lease: &RunLease) -> PResult<()> {
-    let (_, dispatched) = lease_owner(tx, lease, now())?;
-    if dispatched {
-        return Err(fault(409, "run_already_dispatched"));
-    }
-    if dispatch_stopping(tx, &lease.run_id)? {
-        return Err(fault(409, "run_dispatch_cancelled"));
-    }
-    ant3_storage::repositories::leases::mark_dispatched_tx(tx, &lease.run_id)
 }
 
 fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {

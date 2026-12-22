@@ -171,6 +171,14 @@ impl Settings {
         Ok(rights)
     }
 
+    pub(crate) fn effective_permissions_from_storage(
+        &self,
+        database: &ant3_storage::Database,
+        kind: AntKind,
+    ) -> PResult<ExecutionPermissions> {
+        self.effective_permissions_from_values(&database.workshop_ceiling_values()?, kind)
+    }
+
     pub(crate) fn default_work_kind(&self) -> PResult<AntKind> {
         AntKind::ALL.into_iter().find(|kind| kind.preset().0 == self.default_work_ant)
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
