@@ -94,3 +94,27 @@ pub fn list_notes_tx(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
         .map(|body| serde_json::from_str(&body).map_err(Into::into))
         .collect()
 }
+
+impl crate::Database {
+    pub fn board_notes(&self, root: &str) -> PResult<Vec<Value>> {
+        let connection = self.lock()?;
+        let exists: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?)",
+            [root],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(crate::fault(404, "board_task_not_found"));
+        }
+        let mut statement = connection.prepare(
+            "SELECT json_object('key',key,'revision',revision,'body',body,'status',status,
+                'support',json(support),'support_score',support_score,'source_run_id',source_run_id,
+                'superseded_by',superseded_by,'created_at',created_at)
+             FROM board_notes WHERE root_id=? ORDER BY key,revision DESC LIMIT 256",
+        )?;
+        statement
+            .query_map([root], |row| row.get::<_, String>(0))?
+            .map(|row| serde_json::from_str(&row?).map_err(Into::into))
+            .collect()
+    }
+}

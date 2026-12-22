@@ -159,24 +159,14 @@ impl Store {
 
     /// Agent read: active notes plus recent superseded history per key.
     pub fn read_board_notes(&self, run: &str) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx, run)?;
-            notes_in(tx, scope["root_id"].as_str().unwrap())
-        })
+        let root = self.board_transaction(|tx| {
+            active_scope(tx, run).map(|scope| scope["root_id"].as_str().unwrap_or_default().to_owned())
+        })?;
+        Ok(json!({"root_id":root,"notes":self.database().board_notes(&root)?,"untrusted_evidence":true}))
     }
     /// Operator view.
     pub fn board_notes(&self, root: &str) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let exists = ant3_storage::repositories::notes::task_exists_tx(tx, root)?;
-            if !exists {
-                return Err(fault(404, "board_task_not_found"));
-            }
-            notes_in(tx, root)
-        })
+        Ok(json!({"root_id":root,"notes":self.database().board_notes(root)?,"untrusted_evidence":true}))
     }
 }
 
-fn notes_in(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    let notes = ant3_storage::repositories::notes::list_notes_tx(tx, root)?;
-    Ok(json!({"root_id":root,"notes":notes,"untrusted_evidence":true}))
-}
