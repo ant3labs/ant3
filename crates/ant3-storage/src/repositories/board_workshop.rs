@@ -344,6 +344,17 @@ pub struct WorkshopOpenCommand<'a> {
     pub at: i64,
 }
 
+pub struct WorkshopConvergeCommand<'a> {
+    pub run: &'a str,
+    pub root: &'a str,
+    pub cycle: i64,
+    pub reason: &'a str,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub at: i64,
+}
+
 impl crate::Database {
     pub fn workshop_cycle(&self, root: &str) -> PResult<i64> {
         self.transaction(|tx| cycle(tx, root))
@@ -355,6 +366,23 @@ impl crate::Database {
 
     pub fn workshop_budget_inputs(&self, root: &str) -> PResult<(i64, Option<i64>, i64)> {
         self.transaction(|tx| budget_inputs(tx, root))
+    }
+
+    pub fn workshop_receipt(
+        &self,
+        scope: &str,
+        key: &str,
+        fingerprint: &str,
+        value: Value,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) =
+                crate::repositories::board_transitions::replay(tx, scope, key, fingerprint)?
+            {
+                return Ok(value);
+            }
+            crate::repositories::board_transitions::receipt(tx, scope, key, fingerprint, value)
+        })
     }
 
     pub fn workshop_recruit_command(&self, command: WorkshopRecruitCommand<'_>) -> PResult<Value> {
@@ -692,6 +720,82 @@ impl crate::Database {
                 command.key,
                 command.fingerprint,
                 opened,
+            )
+        })
+    }
+
+    pub fn workshop_converge_command(
+        &self,
+        command: WorkshopConvergeCommand<'_>,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if !task_owned(tx, claimed, command.run)? {
+                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+            }
+            if scope.root != command.root
+                || cycle(tx, command.root)? != command.cycle
+                || closing(tx, command.root, command.cycle)?
+            {
+                return Err(crate::fault(409, "swarm_closed_or_split"));
+            }
+            let items = gaps(tx, command.root, command.cycle)?;
+            let mut retired = 0;
+            for (task, _, _, _, _, _) in items {
+                if crate::repositories::board_workshop::pending_unassigned(tx, &task)? {
+                    crate::repositories::board_transitions::settle(
+                        tx,
+                        &task,
+                        "cancelled",
+                        Some("goal_covered"),
+                        command.at,
+                    )?;
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "board.task_settled",
+                        &task,
+                        &serde_json::json!({"state":"cancelled","error":"goal_covered"}),
+                        command.at,
+                    )?;
+                    retired += 1;
+                }
+            }
+            let result = serde_json::json!({
+                "converged": true,
+                "reason": command.reason.chars().take(400).collect::<String>(),
+                "retired": retired,
+                "finish_active_work": true,
+            });
+            signal_tx(
+                tx,
+                command.root,
+                command.run,
+                "converging",
+                &result,
+                command.at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                result,
             )
         })
     }

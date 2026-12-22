@@ -224,6 +224,9 @@ impl Store {
         if matches!(action, SwarmAction::Open { .. }) {
             return self.swarm_open(run, action, key, &fingerprint);
         }
+        if matches!(action, SwarmAction::Converge { .. }) {
+            return self.swarm_converge(run, action, key, &fingerprint);
+        }
         self.board_transaction(|tx| self.apply_swarm_action(tx, run, action, key, &fingerprint))
     }
 
@@ -299,6 +302,47 @@ impl Store {
                 estimated_child_capacity: budget["estimated_child_capacity"]
                     .as_i64()
                     .unwrap_or_default(),
+                scope: &scope,
+                key,
+                fingerprint,
+                at: now(),
+            },
+        )
+    }
+
+    fn swarm_converge(
+        &self,
+        run: &str,
+        action: &SwarmAction,
+        key: &str,
+        fingerprint: &str,
+    ) -> PResult<Value> {
+        let SwarmAction::Converge { reason } = action else {
+            unreachable!()
+        };
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"]
+            .as_str()
+            .ok_or_else(|| fault(403, "board_claim_required"))?;
+        let claimed = scope["claimed_task_id"]
+            .as_str()
+            .ok_or_else(|| fault(409, "board_claim_required"))?;
+        let view = self.database().workshop_goal(root)?;
+        ant3_core::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        if let Some(response) = ant3_core::workshop::swarm::unresolved_convergence(&view) {
+            let scope = format!("swarm:{run}");
+            return self
+                .database()
+                .workshop_receipt(&scope, key, fingerprint, response);
+        }
+        let cycle = self.database().workshop_cycle(root)?;
+        let scope = format!("swarm:{run}");
+        self.database().workshop_converge_command(
+            ant3_storage::repositories::board_workshop::WorkshopConvergeCommand {
+                run,
+                root,
+                cycle,
+                reason,
                 scope: &scope,
                 key,
                 fingerprint,
