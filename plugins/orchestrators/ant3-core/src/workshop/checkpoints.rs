@@ -1,6 +1,8 @@
 //! Immutable transfer of task evidence and logical identity between runtimes.
 use super::dispatch::digest;
-use ant3_domain::{PResult, board::PublishInput, fault, id_suffix, limits};
+use crate::{board::PublishInput};
+use ant3_plugin_api::error::{PResult, fault};
+use ant3_plugin_api::identity::{id_suffix};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -46,7 +48,7 @@ impl Checkpoint {
     }
     pub fn body(&self) -> PResult<String> {
         let body = serde_json::to_string(self)?;
-        if body.len() > limits::HTTP_JSON_BYTES {
+        if body.len() > crate::limits::CHECKPOINT_BODY_BYTES {
             return Err(fault(413, "checkpoint_too_large"));
         }
         Ok(body)

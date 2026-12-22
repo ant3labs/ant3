@@ -67,7 +67,7 @@ impl Database {
                             "board.task_title_updated",
                             task,
                             serde_json::json!({"title": title}).to_string(),
-                            ant3_domain::now()
+                            crate::now()
                         ],
                     )?;
                 }

@@ -20,8 +20,8 @@
 | 04 | 数据与工具连接 | 中等 | 支持[工具扩展](plugins.zh-CN.md)和 [ACP 执行器](acp-executors.zh-CN.md)，MCP 会话可导出选定的只读工具 | 在两个账号和同名资源间选对目标，按授权读写，并从源系统查回结果 |
 | 05 | 记忆与上下文 | 中等 | [上下文压缩](../plugins/harnesses/ant3-harness/src/context.rs)与[运行恢复](runtime.md)保留任务续接依据 | 中断后恢复，材料换版、偏好纠正或授权撤销后停止沿用旧信息 |
 | 06 | 多 Agent 与工作流 | 较强 | [任务板](../crates/ant3-platform/src/scheduling/board/mod.rs)与[选型](../crates/ant3-platform/src/scheduling/routing.rs)提供拆分、复用、汇总及个体失败后的接手 | 在等预算下与单 Agent 比较质量、耗时和实际成本，找出值得拆分的任务 |
-| 07 | 安全与治理 | 中等 | 有[工具审批](../crates/ant3-domain/src/permissions.rs)和[交付审核](../crates/ant3-platform/src/scheduling/audit.rs)，外部写入恢复依赖[宿主与工具](../SECURITY.md) | 限定账号、资源和动作，拒绝材料中的越权指令，写入结果不明时先查状态，避免重复提交 |
-| 08 | 评估与商业化 | 薄弱 | [能量账本](../crates/ant3-domain/src/energy.rs)计量运行次数、能量和结果复用 | 按真实验收结果统计每次成功交付的费用、等待时间、人工复核及失败补救成本 |
+| 07 | 安全与治理 | 中等 | 有[工具审批](../crates/ant3-plugin-api/src/permissions.rs)和[交付审核](../crates/ant3-platform/src/scheduling/audit.rs)，外部写入恢复依赖[宿主与工具](../SECURITY.md) | 限定账号、资源和动作，拒绝材料中的越权指令，写入结果不明时先查状态，避免重复提交 |
+| 08 | 评估与商业化 | 薄弱 | [能量账本](../plugins/orchestrators/ant3-core/src/energy.rs)计量运行次数、能量和结果复用 | 按真实验收结果统计每次成功交付的费用、等待时间、人工复核及失败补救成本 |
 
 ## 二、18 个场景离交付还差什么
 

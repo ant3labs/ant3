@@ -5,14 +5,14 @@
 | Crate | 职责 | 项目内直接依赖 |
 | --- | --- | --- |
 | `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | plugin-api、session |
-| `ant3-domain` | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
-| `ant3-models`（目录 `plugins/models/ant3-models`） | 三类模型协议、配置加载与 ModelBackend，Bailian Decision 传输 | plugin-api、domain |
-| `ant3-core`（目录 `plugins/orchestrators/ant3-core`） | 蚁群规则、协作工具、Workshop 编排策略 | plugin-api、domain |
+| 已删除的 ant3-domain | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
+| `ant3-models`（目录 `plugins/models/ant3-models`） | 三类模型协议、配置加载与 ModelBackend，Bailian Decision 传输 | plugin-api |
+| `ant3-core`（目录 `plugins/orchestrators/ant3-core`） | 蚁群规则、协作工具、Workshop 编排策略 | plugin-api |
 | `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
-| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness、domain |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、domain、storage、models、core、plugin-api、plugin-host、workspace |
+| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness |
+| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、storage、models、core、plugin-api、plugin-host、workspace |
 | `ant3-browser` | Obscura 浏览器工具插件 | `ant3-plugin-api` |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
@@ -24,15 +24,15 @@
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
 | `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
-| `ant3-telemetry` | 遥测事件导出 | domain、storage |
+| `ant3-telemetry` | 遥测事件导出 | storage |
 | `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |
 | `ant3-ssh` | OpenSSH 正向隧道与反向中继，预制 Connector 插件 | link、plugin-api |
-| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、ssh（可选）、storage、telemetry、plugin-api、plugin-host |
-| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | domain、server、link、storage |
+| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、platform、models、core、worker、link、ssh（可选）、storage、telemetry、plugin-api、plugin-host |
+| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、link、storage、plugin-api |
 
-domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
+跨边界错误由 Plugin API 定义，Storage 将 SQLite 错误适配为宿主错误，HTTP 状态响应由 Server 适配。需要读取已发布 Preset 的策略校验仍在 Platform 内执行。
 
-Core 的设备选择、Preset 选型、执行申请与 Run 回执决策通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API 和 Domain。Core 提供 Workshop 镜像、分块、交接和同步策略；Platform 执行事务，Server 适配网络。迁移进度见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
+Core 的设备选择、Preset 选型、执行申请与 Run 回执决策通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API。Core 提供 Workshop 镜像、分块、交接和同步策略；Platform 执行事务，Server 适配网络。迁移进度见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
 
 Core 由 daemon 的共享 Plugin Host 注册，设备本地 core_enabled 开关存于 Storage。停用时暂停新蚁群工作，在途 Run 完成后停止插件，重启后保留该设置。Native / ACP 的 direct Run 独立于 Core，详见[阶段 9](architecture-migration/09-core-activation.zh-CN.md)。
 
@@ -58,11 +58,11 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 | `ant3_platform::client` | `ant3_cli::client` |
 | `ant3_platform::mcp` | `ant3_cli::mcp` |
 | `ant3_platform::models` | `ant3_models`；平台保留重导出 |
-| 共享请求与策略类型 | `ant3_domain`；原平台业务模块保留对应重导出 |
+| Board、Message 与 Fleet 请求 | server::contracts，由 Core 和 Platform 提供实际类型 |
 
 `ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备身份、配对授权、路由目录缓存和远程 Worker 连接数据由 Storage 的 Link Repository 管理；Server 持有配对授权服务。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
 
-任务请求、Preset 配置与执行权限定义在 `ant3-domain`，供应用和服务端共用。Harness、设备共享和内部工具扩展各自定义本层的容量限制。
+任务板与协作类型由 Core 提供，Preset 与 Fleet 配置由 Platform 提供，执行权限由 Plugin API 提供，模型协议由 Models 提供。HTTP 限制由 Server、CLI 等适配器各自持有。
 
 对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备共享 Gateway 位于 `ant3-server/src/sharing/`，协议、路由验证和连接器位于 `ant3-link`，OpenSSH 传输位于 `plugins/transports/ant3-ssh/`，由 Server 经 Plugin Host 注册、授权，向 Link 注入 Plugin API 的 TransportProvider。构建时关闭 ssh feature 后，HTTP(S) 直连继续可用。
 

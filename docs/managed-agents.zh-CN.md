@@ -312,7 +312,7 @@ Workspace 的包及其依赖以根清单和[能力与源码索引](capabilities.
 | 源码落点 | 职责 |
 | --- | --- |
 | [ant3-harness](../plugins/harnesses/ant3-harness/) | 单 Agent 模型/工具循环、策略、会话和检查点 |
-| [ant3-domain](../crates/ant3-domain/) · [ant3-platform](../crates/ant3-platform/) | 领域契约、控制面、业务事务、任务板、痕迹与能量 |
+| [ant3-domain](../crates/ant3-platform/) · [ant3-platform](../crates/ant3-platform/) | 领域契约、控制面、业务事务、任务板、痕迹与能量 |
 | [ant3-storage](../crates/ant3-storage/) | SQLite、schema、事务与会话存储 |
 | [ant3-worker](../crates/ant3-worker/) · [ant3-models](../plugins/models/ant3-models/) | 运行调度、恢复、模型协议、内置工具和 ACP |
 | [ant3-plugin-api](../crates/ant3-plugin-api/) | 插件清单、能力契约和调用输出 |

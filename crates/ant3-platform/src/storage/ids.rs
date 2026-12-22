@@ -1,5 +1,6 @@
-use crate::{domain::PResult, store::Store};
-use ant3_domain::id_suffix;
+use ant3_storage::error::PResult;
+use crate::store::Store;
+use ant3_plugin_api::identity::id_suffix;
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Clone, Copy)]

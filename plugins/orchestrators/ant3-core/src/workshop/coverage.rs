@@ -1,5 +1,5 @@
 use crate::protocol::board::{Area, CoverageStatus};
-use ant3_domain::{PResult, fault};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 
 pub struct NormalizedArea<'a> {
@@ -21,7 +21,7 @@ pub fn normalize(areas: &[Area]) -> PResult<Vec<NormalizedArea<'_>>> {
         let objective = area.objective.trim();
         let evidence = area.evidence.trim();
         if key.is_empty()
-            || key.len() > crate::limits::IDENTIFIER_BYTES
+            || key.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES
             || !keys.insert(key.clone())
             || objective.is_empty()
             || objective.len() > crate::limits::TASK_TITLE_BYTES

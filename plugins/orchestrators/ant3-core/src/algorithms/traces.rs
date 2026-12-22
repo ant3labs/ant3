@@ -1,5 +1,5 @@
 //! Pheromone rules and offering order.
-use ant3_domain::traces::{TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
+use crate::traces::{TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 /// Fixed deposit weights. Agents cannot choose amounts; only the platform
 /// decides how much a verified event is worth.
 pub const TRACE_AGENT_AMOUNT: f64 = 2.0;

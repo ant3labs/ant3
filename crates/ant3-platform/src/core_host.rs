@@ -1,6 +1,7 @@
 //! Host service adapter for the Core collaboration plugin.
+use ant3_storage::error::{PResult, fault};
 use crate::{
-    domain::{PResult, fault},
+
     store::Store,
 };
 use ant3_core::tools::{Command, CoreHost};
@@ -148,7 +149,7 @@ impl Store {
     pub fn core_status(&self) -> PResult<Value> {
         self.transaction(|tx| {
             self.core_runtime
-                .sync(&plugin_state::activity(tx, crate::domain::now())?)
+                .sync(&plugin_state::activity(tx, ant3_storage::now())?)
         })
     }
 
@@ -193,7 +194,7 @@ impl Store {
     pub(crate) fn submit_core_execution(
         &self,
         request: ant3_plugin_api::orchestrator::ExecutionRequest,
-    ) -> crate::domain::PResult<Value> {
+    ) -> ant3_storage::error::PResult<Value> {
         let selection = request.selection;
         if !selection.evidence.is_null() {
             self.record(

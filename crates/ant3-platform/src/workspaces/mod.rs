@@ -40,8 +40,10 @@ impl Drop for WriteGuard {
         RELEASED.notify_all();
     }
 }
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use crate::identity::new_id;
 use crate::{
-    domain::*,
     store::{Store, event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -49,8 +51,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use specs::{package, tool_specs};
-use crate::limits::WORKSPACE_TEXT_BYTES as MAX_BYTES;
-use crate::limits::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
+use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES as MAX_BYTES;
+use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +95,7 @@ fn scope(tx: &Transaction<'_>, run: &str) -> PResult<String> {
     tx.query_row("SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'", [run], |r| r.get(0)).optional()?.ok_or_else(||fault(403,"workspace_run_not_authorized"))
 }
 fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+    if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_workspace_command_key"));
     }
     let old: Option<(String, String)> = tx

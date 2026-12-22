@@ -1,3 +1,5 @@
+const CLI_INPUT_BYTES: usize = ant3_server::limits::HTTP_JSON_BYTES;
+
 use crate::output::Mode;
 use ant3_cli::client::{ClientResult, Command, PlatformClient};
 use clap::{Args, Subcommand, ValueEnum};
@@ -582,7 +584,7 @@ pub async fn deliveries(args: DeliveryArgs, data_dir: &Path, mode: Mode) -> Clie
 
 fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
     let mut bytes = Vec::new();
-    let limit = ant3_domain::limits::CLI_INPUT_BYTES as u64 + 1;
+    let limit = CLI_INPUT_BYTES as u64 + 1;
     if path == Path::new("-") {
         io::stdin().lock().take(limit).read_to_end(&mut bytes)?;
     } else {
@@ -591,10 +593,10 @@ fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
             .take(limit)
             .read_to_end(&mut bytes)?;
     }
-    if bytes.len() > ant3_domain::limits::CLI_INPUT_BYTES {
+    if bytes.len() > CLI_INPUT_BYTES {
         return Err(format!(
             "input exceeds {} bytes",
-            ant3_domain::limits::CLI_INPUT_BYTES
+            CLI_INPUT_BYTES
         )
         .into());
     }

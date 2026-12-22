@@ -1,5 +1,5 @@
 //! System One wire transport. The caller supplies the decision question and interprets the response.
-use ant3_domain::{PResult, fault};
+use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
     tool::{Error, Result},

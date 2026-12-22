@@ -1,6 +1,7 @@
 //! Run queue, settlement and startup recovery.
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use crate::{
-    domain::*,
     store::{Store, event},
 };
 use ant3::session::Session;
@@ -360,4 +361,22 @@ fn settle_run(
     event(tx, "run.settled", run, settled)?;
     crate::energy::settle(tx, run, report)?;
     Ok(())
+}
+
+pub(crate) fn outcome_unknown(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            // Only string codes count: an "error" object wrapper is a
+            // container, not an outcome-unknown marker. Recursing into it
+            // under the same key would flag every ordinary error report.
+            (((key == "code" || key == "error")
+                && value
+                    .as_str()
+                    .is_some_and(|s| s.contains("outcome_unknown")))
+                || (key == "outcome_unknown" && value == &Value::Bool(true)))
+                || (key != "arguments" && key != "call" && outcome_unknown(value))
+        }),
+        Value::Array(items) => items.iter().any(outcome_unknown),
+        _ => false,
+    }
 }

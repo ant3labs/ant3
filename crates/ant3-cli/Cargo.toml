@@ -15,7 +15,7 @@ unicode-width = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 ant3-link = { path = "../ant3-link" }
 ant3-server = { path = "../ant3-server", default-features = false }
-ant3-domain = { path = "../ant3-domain" }
+ant3-plugin-api = { path = "../ant3-plugin-api" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util"] }

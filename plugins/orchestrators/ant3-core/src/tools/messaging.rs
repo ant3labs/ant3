@@ -11,7 +11,7 @@ fn spec() -> ToolSpec {
     ToolSpec {
         name:"platform.messaging.send".into(),
         description:"Send task data to an existing Agent in this fleet or engaged on the same shared board root. Admission is not consumption. Recipient will run when ready; do not send acknowledgement-only reply loops. Reuse key and identical content after uncertain transport outcomes.".into(),
-        parameters:json!({"type":"object","properties":{"recipient_id":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":crate::limits::AGENT_MESSAGE_BYTES},"key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["recipient_id","text","key"],"additionalProperties":false}),
+        parameters:json!({"type":"object","properties":{"recipient_id":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":crate::limits::AGENT_MESSAGE_BYTES},"key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["recipient_id","text","key"],"additionalProperties":false}),
         mutates:true,
     }
 }

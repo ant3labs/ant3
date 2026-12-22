@@ -1,4 +1,4 @@
-use ant3_domain::board::{task_id_suffix, task_reference};
+use ant3_server::contracts::board::{task_id_suffix, task_reference};
 use serde_json::Value;
 use std::fmt::Write as _;
 

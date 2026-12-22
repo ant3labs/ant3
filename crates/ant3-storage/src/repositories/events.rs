@@ -68,7 +68,7 @@ impl Database {
             if state == 0 {
                 tx.execute(
                     "INSERT INTO events(kind,subject,body,at) VALUES('execution.tool_completed',?,?,?)",
-                    params![run, body.to_string(), ant3_domain::now()],
+                    params![run, body.to_string(), crate::now()],
                 )?;
             }
             Ok(())
@@ -116,7 +116,7 @@ impl Database {
         self.immediate_transaction(|tx| {
             tx.execute(
                 "INSERT INTO events(kind,subject,body,at) VALUES(?,?,?,?)",
-                params![kind, subject, body.to_string(), ant3_domain::now()],
+                params![kind, subject, body.to_string(), crate::now()],
             )?;
             Ok(())
         })

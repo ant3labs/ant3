@@ -1,6 +1,7 @@
+use ant3_storage::error::PResult;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_models::Models;
-use ant3_platform::{domain::PResult, store::Store};
+use ant3_platform::store::Store;
 use serde_json::json;
 use std::time::Duration;
 
@@ -31,11 +32,11 @@ async fn update_next_title(store: &Store, models: &Models) -> PResult<bool> {
     let model = store.configured_models(models).1.default_provider();
     let request = job.publication.request_text();
     let request = &request
-        [..request.floor_char_boundary(ant3_platform::limits::TITLE_GENERATION_INPUT_BYTES)];
+        [..request.floor_char_boundary(ant3_core::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
         Some(model) => {
             let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")
-                .map_err(|error| ant3_platform::domain::fault(500,&error))?;
+                .map_err(|error| ant3_storage::error::fault(500,&error))?;
             generate(&hosted, request, &job.attachments).await
         },
         None => None,

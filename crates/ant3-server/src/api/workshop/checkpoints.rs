@@ -22,14 +22,14 @@ pub(in crate::api) async fn publish(
             .workshop_checkpoint(&g.workshop, key, &input.run_id)?
     {
         if saved.fingerprint != fingerprint {
-            return Err(ant3_platform::domain::fault(409, "checkpoint_already_assigned").into());
+            return Err(ant3_storage::error::fault(409, "checkpoint_already_assigned").into());
         }
         serde_json::from_str::<Checkpoint>(&saved.body)?
     } else {
         let terminal = app
             .store
             .terminal_workshop_run(&g.workshop, &id, &input.run_id)?
-            .ok_or_else(|| ant3_platform::domain::fault(409, "checkpoint_not_terminal"))?;
+            .ok_or_else(|| ant3_storage::error::fault(409, "checkpoint_not_terminal"))?;
         let cp = Checkpoint::new(
             &g.device,
             id,

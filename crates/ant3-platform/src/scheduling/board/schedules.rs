@@ -292,7 +292,7 @@ impl Store {
                     candidate=CASE WHEN version=?2 THEN NULL ELSE ?2 END
                     WHERE task_id=?3 AND checked_at<?1",params![at,stamp,id])?;
             }
-            let room = crate::limits::BOARD_ACTIVE_ROOTS.saturating_sub(active_root_count(tx)?);
+            let room = ant3_core::limits::BOARD_ACTIVE_ROOTS.saturating_sub(active_root_count(tx)?);
             if room == 0 {
                 return Ok(0);
             }

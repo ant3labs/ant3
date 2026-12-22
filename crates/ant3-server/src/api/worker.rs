@@ -258,13 +258,13 @@ pub(super) async fn service(
 }
 
 // Return bounded evidence to the task timeline, never raw command arguments or stdout.
-fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,name:&str,id:&str,mut content:Value)->ant3_platform::domain::PResult<()> {
+fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,name:&str,id:&str,mut content:Value)->ant3_storage::error::PResult<()> {
     let run=&lease.run_id;
     let key=ant3_platform::workspaces::digest(serde_json::to_vec(&(run,id))?);
     if content["success"]!=true {content["error"]=json!("remote_tool_failed");}
     let digest=content["digest"].as_str().unwrap_or_default();
     if digest.len()!=71 || !digest.starts_with("sha256:") || !digest[7..].bytes().all(|b|b.is_ascii_hexdigit()) {
-        return Err(ant3_platform::domain::fault(400,"invalid_digest"));
+        return Err(ant3_storage::error::fault(400,"invalid_digest"));
     }
     let body=json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
     store

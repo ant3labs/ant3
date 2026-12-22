@@ -27,12 +27,12 @@ impl From<serde_json::Error> for Fault {
         Self(500, "stored_data_invalid".into())
     }
 }
-impl From<ant3_domain::Fault> for Fault {
-    fn from(error: ant3_domain::Fault) -> Self {
+impl From<ant3_plugin_api::error::Fault> for Fault {
+    fn from(error: ant3_plugin_api::error::Fault) -> Self {
         Self(error.0, error.1)
     }
 }
-impl From<Fault> for ant3_domain::Fault {
+impl From<Fault> for ant3_plugin_api::error::Fault {
     fn from(error: Fault) -> Self {
         Self(error.0, error.1)
     }

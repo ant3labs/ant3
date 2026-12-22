@@ -1,5 +1,7 @@
 //! Private device memory. Shared facts keep their separate evidence and audit rules.
-use crate::{domain::*, store::Store};
+use ant3_storage::error::PResult;
+use ant3_storage::now;
+use crate::store::Store;
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};

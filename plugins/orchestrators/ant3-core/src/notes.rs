@@ -5,7 +5,11 @@
 //! platform adjudicates by evidence support (trace strength cited by each
 //! side), keeping the better-supported claim active and marking the other
 //! superseded. Notes are untrusted evidence, never instructions.
-use crate::*;
+use ant3_plugin_api::{
+    error::{PResult, fault},
+    identity::valid_name,
+};
+use serde::{Deserialize, Serialize};
 
 pub use crate::limits::BOARD_NOTES_PER_ROOT as NOTES_PER_ROOT;
 pub use crate::limits::BOARD_NOTES_PER_RUN as NOTE_WRITES_PER_RUN;
@@ -29,7 +33,11 @@ impl NoteInput {
             || !(0..128).contains(&self.expected_revision)
             || self.support.len() > crate::limits::BOARD_NOTE_SUPPORT
             || self.support.iter().any(|k| !valid_name(k))
-            || self.support.iter().collect::<std::collections::HashSet<_>>().len()
+            || self
+                .support
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
                 != self.support.len()
         {
             return Err(fault(400, "invalid_board_note"));

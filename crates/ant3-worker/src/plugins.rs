@@ -1,5 +1,5 @@
+use ant3_storage::error::{PResult, fault};
 use ant3::{CancellationToken, Context, Result, Tool, ToolOutput, ToolProgress, ToolSpec};
-use ant3_platform::domain::{PResult, fault};
 use ant3_plugin_api::{Capability, Plugin, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 use serde_json::Value;

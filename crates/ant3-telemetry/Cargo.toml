@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 ant3-storage = { path = "../ant3-storage" }
-ant3-domain = { path = "../ant3-domain" }
 anyhow = "1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }

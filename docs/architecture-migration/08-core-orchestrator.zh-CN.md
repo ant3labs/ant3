@@ -47,7 +47,7 @@ plugins/orchestrators/ant3-core/
         └── records.rs          复制记录排序、冲突处理及变更计划
 ```
 
-Core 的 workspace 依赖仅为 `ant3-plugin-api` 与阶段 11 待移除的 `ant3-domain`。依赖检查禁止 Core 触及 Storage、Platform、Worker、Server 及具体 Harness/Model 插件，同时禁止 Storage 反向依赖 Core。
+Core 的 workspace 依赖仅为 `ant3-plugin-api` 。依赖检查禁止 Core 触及 Storage、Platform、Worker、Server 及具体 Harness/Model 插件，同时禁止 Storage 反向依赖 Core。
 
 ## 第一批运行路径
 

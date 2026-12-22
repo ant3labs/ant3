@@ -1,7 +1,7 @@
 use crate::api::{App, router};
 use crate::desktop_acp;
 use ant3::CancellationToken;
-use ant3_domain::Protocol;
+use ant3_models::Protocol;
 use ant3_models::Models;
 use ant3_platform::store::Store;
 use ant3_worker as runtime;
@@ -188,8 +188,8 @@ pub async fn up_with_sharing_until(
         api: format!("http://127.0.0.1:{}/api/v1", daemon.port),
         token_file: data_dir.join("token"),
         data_dir,
-        worker_slots: ant3_domain::limits::WORKERS,
-        instance_quota: ant3_domain::limits::INSTANCES,
+        worker_slots: ant3_platform::limits::WORKERS,
+        instance_quota: ant3_platform::limits::INSTANCES,
         sharing_listeners: sharing
             .as_ref()
             .map(|s| s.gateway().addresses().to_vec())

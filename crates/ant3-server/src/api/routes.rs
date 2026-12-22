@@ -103,11 +103,11 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/settings/catalog", get(settings_catalog))
         .route("/api/v1/settings", get(settings).post(update_settings))
         .route("/api/v1/plugins/ant3-core",get(core_plugin).put(set_core_plugin))
-        .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
+        .layer(DefaultBodyLimit::max(crate::limits::HTTP_JSON_BYTES))
         .route(
             "/api/v1/board/tasks/with-attachments",
             post(board_create_with_attachments).layer(DefaultBodyLimit::max(
-                ant3_platform::board::MAX_ATTACHMENT_BYTES + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
+                ant3_platform::board::MAX_ATTACHMENT_BYTES + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
         .layer(middleware::from_fn_with_state(app.clone(),super::workshop::route))

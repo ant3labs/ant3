@@ -120,7 +120,7 @@ impl Settings {
             &serde_json::to_string(&self.endpoints)?,
             &self.pem,
             &self.key,
-            ant3_domain::now(),
+            ant3_storage::now(),
         )?;
         Ok(())
     }

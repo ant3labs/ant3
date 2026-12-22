@@ -58,7 +58,7 @@ pub(super) fn assess(
         }
     }
     let all = view(tx, root, start)?;
-    if all["areas"].as_array().unwrap().len() > crate::limits::BOARD_SPLIT_CHILDREN {
+    if all["areas"].as_array().unwrap().len() > ant3_core::limits::BOARD_SPLIT_CHILDREN {
         return Err(fault(409, "coverage_capacity_exhausted"));
     }
     let changes: Vec<_> = areas

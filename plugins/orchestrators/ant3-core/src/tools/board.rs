@@ -1,7 +1,7 @@
 use super::{Command, CoreHost};
 use crate::protocol::board::REQUIRED_TOOLS;
-use ant3_domain::board::{PublishInput, SplitInput};
-use ant3_domain::traces::TraceInput;
+use crate::board::{PublishInput, SplitInput};
+use crate::traces::TraceInput;
 use ant3_plugin_api::{
     CancellationToken,
     tool::{Context, Error, Result, Tool, ToolOutput, ToolSpec},
@@ -20,17 +20,17 @@ fn spec(kind: u8) -> ToolSpec {
         1 => (
             "platform.board.claim",
             "Atomically claim one pending task for this Run before working. Choose a task from the shared board matching your Preset. A successful receipt gives ownership; another Agent may win first. Repeating the same claim is idempotent. One task per Run.",
-            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES}},"required":["task_id"]}),
+            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES}},"required":["task_id"]}),
         ),
         2 => (
             "platform.board.split",
             "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Declare essential tools in required_tools. Mark self-contained reasoning and independent scratch work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
-            json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
+            json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
         ),
         4 => (
             "platform.board.progress",
             "Report concrete progress, findings or blockers on your claimed task. This records progress, not completion or human approval. Update at meaningful milestones; use a stable command_key for retries.",
-            json!({"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_PROGRESS_BYTES},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["message","command_key"]}),
+            json!({"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_PROGRESS_BYTES},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["message","command_key"]}),
         ),
         5 => (
             "platform.board.traces",
@@ -40,7 +40,7 @@ fn spec(kind: u8) -> ToolSpec {
         6 => (
             "platform.board.trace",
             "Deposit one bounded pheromone signal on a shared trail so peers can find it: kind finding (a discovered fact), path (a promising approach or source) or blocker (a dead end to avoid). Use a short stable key, an optional note, and a stable command_key for retries. Deposits are quota-limited per Run; strength is fixed by the platform and evaporates over time. Verified quality signals (completion, acceptance, reuse) are deposited by the platform, not by you.",
-            json!({"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"kind":{"type":"string","enum":["finding","path","blocker"]},"note":{"type":"string","maxLength":500},"command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}},"required":["key","kind","command_key"]}),
+            json!({"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},"kind":{"type":"string","enum":["finding","path","blocker"]},"note":{"type":"string","maxLength":500},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["key","kind","command_key"]}),
         ),
         7 => (
             "platform.board.delivery",
@@ -57,19 +57,19 @@ fn spec(kind: u8) -> ToolSpec {
                 "action":{"type":"string","enum":["open","assess","converge","offer","recruit","take","release","challenge"]},
                 "areas":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
                     "type":"object","additionalProperties":false,"required":["key","objective","status","evidence"],
-                    "properties":{"key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
+                    "properties":{"key":{"type":"string","maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},
                     "objective":task["properties"]["title"],"status":{"type":"string","enum":["open","delegate","supported","limited"]},
                     "evidence":{"type":"string","maxLength":1024}}}},
-                "gap_key":{"type":"string","maxLength":crate::limits::IDENTIFIER_BYTES},
+                "gap_key":{"type":"string","maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
                 "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string"},
-                "command_key":{"type":"string","minLength":1,"maxLength":crate::limits::COMMAND_KEY_BYTES}
+                "command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}
             },"required":["action","command_key"]}),
         ),
         _ => (
             "platform.board.result",
             "Only read settled results. Never poll active peers, their changes arrive automatically. Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
-            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":crate::limits::IDENTIFIER_BYTES},"full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
+            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},"full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
         ),
     };
     ToolSpec {

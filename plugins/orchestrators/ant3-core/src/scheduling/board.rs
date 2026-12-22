@@ -1,15 +1,11 @@
 //! Board decisions over snapshots collected under the host write transaction.
-use ant3_domain::{
-    PResult,
-    board::{PublishInput, ReviewDecision, ReviewInput, SplitInput},
-    collaboration::ReviewLevel,
-    fault, limits,
-};
+use crate::{board::{PublishInput, ReviewDecision, ReviewInput, SplitInput}, collaboration::ReviewLevel};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 
 pub fn publication(input: &PublishInput) -> PResult<(PublishInput, bool)> {
     let mut publication = input.clone();
-    let automatic = input.uses_automatic_title() && input.title.len() <= limits::TASK_TITLE_BYTES;
+    let automatic = input.uses_automatic_title() && input.title.len() <= crate::limits::TASK_TITLE_BYTES;
     if automatic {
         publication.title = input.automatic_title(None);
     }
@@ -75,7 +71,7 @@ pub fn validate_split(
     sources: &[(usize, String)],
     requirements: &[(usize, Vec<String>)],
 ) -> PResult<()> {
-    if input.tasks.is_empty() || input.tasks.len() > limits::BOARD_SPLIT_CHILDREN {
+    if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
         return Err(fault(400, "invalid_board_split"));
     }
     if portable.iter().any(|index| *index >= input.tasks.len())
@@ -99,7 +95,7 @@ pub fn split_depth(task: &Value, run: &str) -> PResult<usize> {
         return Err(fault(409, "swarm_already_active"));
     }
     let depth = task["depth"].as_u64().unwrap_or(0) as usize;
-    if depth >= limits::BOARD_SPLIT_DEPTH {
+    if depth >= crate::limits::BOARD_SPLIT_DEPTH {
         return Err(fault(409, "board_depth_limit"));
     }
     Ok(depth)
@@ -114,7 +110,7 @@ pub fn split_budget(
 ) -> Value {
     let cost = average.filter(|cost| *cost > 0).unwrap_or(fallback.max(1));
     let headroom = (available.max(0) / cost - pending - depth - 1)
-        .clamp(0, limits::BOARD_SPLIT_CHILDREN as i64);
+        .clamp(0, crate::limits::BOARD_SPLIT_CHILDREN as i64);
     json!({"remaining_energy":available,"mean_run_energy":average,"estimated_child_capacity":headroom})
 }
 

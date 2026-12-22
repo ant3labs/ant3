@@ -1,12 +1,48 @@
 //! Durable fleet intent, bounded reconciliation and operation receipts.
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use crate::identity::new_id;
 use crate::{
-    domain::*,
     store::{Store, event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Serialize, Deserialize};
 use serde_json::{Value, json};
 
-pub use ant3_domain::fleets::{FleetAction, FleetPlan};
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetPlan {
+    pub preset_name: String,
+    pub preset_version: String,
+    pub count: usize,
+    #[serde(default = "finite")]
+    pub mode: String,
+    #[serde(default)]
+    pub ttl_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub parameters: serde_json::Map<String, Value>,
+}
+fn finite() -> String {
+    "finite".into()
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetAction {
+    pub action: String,
+    pub expected_revision: i64,
+    #[serde(default)]
+    pub count: Option<usize>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spawn {
+    pub preset_name: String,
+    pub preset_version: String,
+    pub count: usize,
+}
+
+
 fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let row = tx
         .query_row(
@@ -22,7 +58,7 @@ fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Opt
     }
 }
 fn key_valid(key: &str) -> PResult<()> {
-    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+    if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_idempotency_key"));
     }
     Ok(())
@@ -381,7 +417,7 @@ impl Store {
         if input.count == 0
             || input.count > crate::limits::INSTANCES
             || key.is_empty()
-            || key.len() > crate::limits::COMMAND_KEY_BYTES
+            || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES
         {
             return Err(fault(400, "invalid_spawn_or_idempotency_key"));
         }

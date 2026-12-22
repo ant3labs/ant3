@@ -224,7 +224,7 @@ fn probe(
             && let Some(query) = row.get::<_, Option<String>>(1)?
         {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            if query.is_empty() || query.len() > crate::limits::TASK_TITLE_BYTES {
+            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES {
                 continue;
             }
             let topic = topics.entry(query.clone()).or_insert_with(|| Topic {

@@ -82,7 +82,7 @@ pub(super) fn register(
         if (audit && name != "review")
             || (!collaboration && name == "collaboration")
             || (!scheduling && name == "task_scheduling")
-            || (!audit && !Configuration::skill_options(kind).contains(&name.as_str()))
+            || (!audit && !ant3_core::roles::skill_options(kind).contains(&name.as_str()))
             || configuration
                 .skills
                 .as_ref()

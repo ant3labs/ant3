@@ -1,5 +1,5 @@
 //! Authenticated loopback HTTP client shared by CLI and outward MCP adapters.
-use ant3_domain::valid_name;
+use ant3_plugin_api::identity::valid_name;
 use reqwest::{Method, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ pub enum Command {
         id: String,
     },
     BoardPublish {
-        input: ant3_domain::board::PublishInput,
+        input: ant3_server::contracts::board::PublishInput,
         key: String,
     },
     BoardStatus {
@@ -63,7 +63,7 @@ pub enum Command {
     },
     BoardReview {
         id: String,
-        input: ant3_domain::board::ReviewInput,
+        input: ant3_server::contracts::board::ReviewInput,
         key: String,
     },
     MessagesList {
@@ -78,7 +78,7 @@ pub enum Command {
     },
     MessagesSend {
         id: String,
-        input: ant3_domain::messaging::MessageInput,
+        input: ant3_server::contracts::messaging::MessageInput,
         key: String,
     },
     MessagesAction {
@@ -132,7 +132,7 @@ pub enum Command {
     },
     FleetsList,
     FleetsCreate {
-        plan: ant3_domain::fleets::FleetPlan,
+        plan: ant3_server::contracts::FleetPlan,
         key: String,
     },
     FleetsShow {
@@ -263,10 +263,10 @@ impl PlatformClient {
         }
         if let Some(body) = body {
             let bytes = serde_json::to_vec(&body)?;
-            if bytes.len() > ant3_domain::limits::HTTP_JSON_BYTES {
+            if bytes.len() > ant3_server::limits::HTTP_JSON_BYTES {
                 return Err(format!(
                     "request exceeds {} bytes",
-                    ant3_domain::limits::HTTP_JSON_BYTES
+                    ant3_server::limits::HTTP_JSON_BYTES
                 )
                 .into());
             }
@@ -345,11 +345,11 @@ impl PlatformClient {
 
     pub async fn publish_with_attachments(
         &self,
-        input: &ant3_domain::board::PublishInput,
+        input: &ant3_server::contracts::board::PublishInput,
         key: &str,
         attachments: &[std::path::PathBuf],
     ) -> ClientResult<Value> {
-        use ant3_domain::limits::{TASK_ATTACHMENT_COUNT, TASK_ATTACHMENT_TOTAL_BYTES};
+        use ant3_server::contracts::{TASK_ATTACHMENT_COUNT, TASK_ATTACHMENT_TOTAL_BYTES};
         use reqwest::multipart::Form;
 
         validate_key(key)?;
@@ -358,7 +358,7 @@ impl PlatformClient {
         }
         let mut remaining = TASK_ATTACHMENT_TOTAL_BYTES as u64;
         let task = serde_json::to_string(input)?;
-        if task.len() > ant3_domain::limits::TASK_MULTIPART_JSON_BYTES {
+        if task.len() > ant3_server::limits::TASK_MULTIPART_JSON_BYTES {
             return Err("Task JSON exceeds the attachment upload limit".into());
         }
         let mut form = Form::new().text("task", task);
@@ -673,7 +673,7 @@ impl PlatformClient {
     }
 }
 fn validate_key(key: &str) -> ClientResult<()> {
-    let limit = ant3_domain::limits::COMMAND_KEY_BYTES;
+    let limit = ant3_plugin_api::identity::COMMAND_KEY_BYTES;
     if key.is_empty() || key.len() > limit || !key.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
         return Err(format!(
             "Invalid idempotency key (1–{limit} printable ASCII characters required)"

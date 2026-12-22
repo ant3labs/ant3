@@ -9,7 +9,7 @@ license = "MIT"
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
-ant3-domain = { path = "../ant3-domain" }
+ant3-plugin-api = { path = "../ant3-plugin-api" }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "hooks", "limits"] }
 serde_json = "1"
 sha2 = "0.10"

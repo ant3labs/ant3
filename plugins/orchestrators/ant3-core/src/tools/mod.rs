@@ -1,5 +1,5 @@
 use crate::protocol::board::SwarmAction;
-use ant3_domain::{board::SplitInput, notes::NoteInput, traces::TraceInput};
+use crate::{board::SplitInput, notes::NoteInput, traces::TraceInput};
 use ant3_plugin_api::{
     Capability,
     tool::{Result, Tool},

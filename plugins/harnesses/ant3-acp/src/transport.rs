@@ -24,7 +24,7 @@ pub(super) struct Session {
     _memory_bridge: Option<ant3_mcp::mcp::Bridge>,
     has_history: bool,
     history_guidance: Option<String>,
-    pub(super) approval_context: Option<(ant3_platform::store::Store, String, String, Option<ant3_platform::domain::permissions::ApprovalMode>)>,
+    pub(super) approval_context: Option<(ant3_platform::store::Store, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>)>,
 }
 
 struct PendingApproval<'store> {
@@ -39,8 +39,8 @@ impl Drop for PendingApproval<'_> {
     }
 }
 
-pub async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_platform::domain::permissions::ApprovalMode>) -> bool {
-    let mode = mode.unwrap_or(ant3_platform::domain::permissions::ApprovalMode::Ask);
+pub async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_plugin_api::permissions::ApprovalMode>) -> bool {
+    let mode = mode.unwrap_or(ant3_plugin_api::permissions::ApprovalMode::Ask);
     let Ok(id) = store.request_approval_in_mode(run, prompt, mode) else { return false };
     let pending = PendingApproval { store, run, id };
     loop {

@@ -72,7 +72,7 @@ impl TransferHost for ArtifactHost<'_> {
         &self,
         digest: &str,
         offset: usize,
-    ) -> ant3_domain::PResult<Option<Vec<u8>>> {
+    ) -> ant3_plugin_api::error::PResult<Option<Vec<u8>>> {
         self.store
             .cached_workshop_chunk(&ant3_storage::repositories::workshop::WorkshopChunkKey {
                 workshop: &self.group.workshop,
@@ -87,8 +87,8 @@ impl TransferHost for ArtifactHost<'_> {
         digest: &str,
         offset: usize,
         size: usize,
-    ) -> ant3_domain::PResult<Chunk> {
-        use ant3_domain::fault;
+    ) -> ant3_plugin_api::error::PResult<Chunk> {
+        use ant3_plugin_api::error::fault;
         let response = self
             .peer
             .request(reqwest::Method::GET, &format!("/part/{}", self.id))
@@ -124,7 +124,7 @@ impl TransferHost for ArtifactHost<'_> {
         digest: &str,
         offset: usize,
         chunk: &Chunk,
-    ) -> ant3_domain::PResult<()> {
+    ) -> ant3_plugin_api::error::PResult<()> {
         self.store.save_workshop_chunk(
             &ant3_storage::repositories::workshop::WorkshopChunkKey {
                 workshop: &self.group.workshop,
@@ -137,7 +137,7 @@ impl TransferHost for ArtifactHost<'_> {
         ).map_err(Into::into)
     }
 
-    fn discard(&self, digest: &str) -> ant3_domain::PResult<()> {
+    fn discard(&self, digest: &str) -> ant3_plugin_api::error::PResult<()> {
         self.store.discard_workshop_artifact(
             &ant3_storage::repositories::workshop::WorkshopChunkKey {
                 workshop: &self.group.workshop,
@@ -148,7 +148,7 @@ impl TransferHost for ArtifactHost<'_> {
         ).map_err(Into::into)
     }
 
-    fn complete(&self, digest: &str, size: usize) -> ant3_domain::PResult<()> {
+    fn complete(&self, digest: &str, size: usize) -> ant3_plugin_api::error::PResult<()> {
         self.store.save_workshop_replica(
             &self.group.workshop,
             &self.peer.member.id,
@@ -192,7 +192,7 @@ pub(in crate::api) async fn handoff(
     Extension(g): Extension<Group>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_domain::board::PublishInput>,
+    Json(input): Json<ant3_core::board::PublishInput>,
 ) -> PResult<Json<Value>> {
     let key = handlers::key(&headers)?;
     input.validate()?;

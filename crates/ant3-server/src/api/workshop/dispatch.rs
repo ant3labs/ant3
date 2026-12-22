@@ -38,7 +38,7 @@ fn vote(store: &Store, g: &Group, p: &Proposal) -> PResult<String> {
         now(),
     )?;
     if command.fingerprint != p.fingerprint {
-        return Err(ant3_platform::domain::fault(409, "idempotency_conflict").into());
+        return Err(ant3_storage::error::fault(409, "idempotency_conflict").into());
     }
     Ok(command.owner)
 }

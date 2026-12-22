@@ -27,7 +27,7 @@ impl Database {
         for row in statement.query_map(params![workshop, device], |row| row.get::<_, String>(0))? {
             let item: serde_json::Value = serde_json::from_str(&row?)?;
             if let Some(id) = item["id"].as_str()
-                && ant3_domain::id_suffix(id, "").is_some()
+                && ant3_plugin_api::identity::id_suffix(id, "").is_some()
             {
                 return Ok(Some(id.to_owned()));
             }

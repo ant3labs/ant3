@@ -5,7 +5,14 @@ pub mod scheduling;
 pub mod tools;
 pub mod workshop;
 
-use ant3_domain::limits;
+pub mod board;
+pub mod collaboration;
+pub mod energy;
+pub mod limits;
+pub mod messaging;
+pub mod notes;
+pub mod roles;
+pub mod traces;
 use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
     model::ModelReply,

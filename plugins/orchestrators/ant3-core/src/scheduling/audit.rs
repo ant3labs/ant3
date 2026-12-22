@@ -1,4 +1,5 @@
-use ant3_domain::{AntKind, PResult, board::BoardVerification, collaboration::ReviewLevel};
+use crate::{roles::AntKind, board::BoardVerification, collaboration::ReviewLevel};
+use ant3_plugin_api::error::{PResult};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Default)]

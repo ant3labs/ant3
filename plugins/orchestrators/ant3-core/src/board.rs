@@ -1,4 +1,8 @@
-use crate::*;
+use ant3_plugin_api::{
+    error::{PResult, fault},
+    identity::{id_suffix, valid_name},
+};
+use serde::{Deserialize, Serialize};
 
 pub fn task_id_suffix(id: &str) -> Option<&str> {
     id_suffix(id, "task_")
@@ -43,7 +47,9 @@ impl PublishInput {
     pub fn automatic_title(&self, generated: Option<&str>) -> String {
         let cleaned = |text: &str| {
             text.lines()
-                .map(|line| line.trim_matches(|c: char| c.is_whitespace() || "#*-「」“”\"".contains(c)))
+                .map(|line| {
+                    line.trim_matches(|c: char| c.is_whitespace() || "#*-「」“”\"".contains(c))
+                })
                 .find(|line| line.chars().any(char::is_alphanumeric))
                 .unwrap_or_default()
                 .trim_end_matches(['。', '！', '？', '.', '!', '?'])
@@ -51,26 +57,45 @@ impl PublishInput {
                 .to_owned()
         };
         if let Some(generated) = generated.map(cleaned)
-            && !generated.is_empty() && generated.chars().count() <= 36
+            && !generated.is_empty()
+            && generated.chars().count() <= 36
         {
             return generated;
         }
         let text = cleaned(self.request_text());
-        let text = ["麻烦你", "麻烦", "请帮我", "请你", "帮我", "请", "Could you ", "Can you ", "Please ", "please "]
-            .into_iter()
-            .find_map(|prefix| text.strip_prefix(prefix))
-            .map(str::trim_start)
-            .filter(|rest| !rest.is_empty())
-            .unwrap_or(&text);
-        let clause = text.split(['。', '！', '？', '；']).next().unwrap_or_default().trim();
+        let text = [
+            "麻烦你",
+            "麻烦",
+            "请帮我",
+            "请你",
+            "帮我",
+            "请",
+            "Could you ",
+            "Can you ",
+            "Please ",
+            "please ",
+        ]
+        .into_iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .map(str::trim_start)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(&text);
+        let clause = text
+            .split(['。', '！', '？', '；'])
+            .next()
+            .unwrap_or_default()
+            .trim();
         if clause.is_empty() {
             return "新任务".into();
         }
         if let Some((end, _)) = clause.char_indices().nth(36) {
             let short = &clause[..end];
-            let short = short.rsplit_once(' ')
+            let short = short
+                .rsplit_once(' ')
                 .map(|(words, _)| words)
-                .filter(|words| words.chars().count() >= 20 && clause[end..].starts_with(char::is_alphanumeric))
+                .filter(|words| {
+                    words.chars().count() >= 20 && clause[end..].starts_with(char::is_alphanumeric)
+                })
                 .unwrap_or(short);
             return format!("{}…", short.trim_end_matches([',', '，', '、', ' ']));
         }
@@ -141,7 +166,7 @@ pub enum ReviewDecision {
 impl ReviewInput {
     pub fn validate(&self) -> PResult<()> {
         if self.run_id.is_empty()
-            || self.run_id.len() > crate::limits::IDENTIFIER_BYTES
+            || self.run_id.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES
             || self.feedback.len() > crate::limits::TASK_REVIEW_FEEDBACK_BYTES
             || (self.decision == ReviewDecision::ChangesRequested
                 && self.feedback.trim().is_empty())

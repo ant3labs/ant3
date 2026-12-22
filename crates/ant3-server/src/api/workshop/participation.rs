@@ -1,7 +1,7 @@
 //! One board offer. Each member pulls it, admits one local run and records
 //! one reply on its own ledger. No fan-out POST, no coordinator polling runs.
 use super::*;
-use ant3_domain::board::PublishInput;
+use ant3_core::board::PublishInput;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub(super) struct Offer {
@@ -32,7 +32,7 @@ pub(super) fn claim(store: &Store, g: &Group, peer: &Member, offer: &Offer) -> S
         || offer.expires <= now()
         || !offer.participants.contains(&g.device)
         || !offer.participants.contains(&peer.id)
-        || ant3_domain::id_suffix(&offer.root, "").is_none()
+        || ant3_plugin_api::identity::id_suffix(&offer.root, "").is_none()
     {
         return Ok(());
     }
@@ -153,7 +153,7 @@ pub(in crate::api) async fn approve(
         .iter()
         .find(|p| p.member.id == source["device_id"])
         .ok_or_else(|| fault(409, "question_closed"))?;
-    if ant3_domain::id_suffix(child, "").is_none() {
+    if ant3_plugin_api::identity::id_suffix(child, "").is_none() {
         return Err(fault(409, "question_closed"));
     }
     let response = peer
@@ -228,7 +228,7 @@ pub(super) fn import_activity(
     g: &Group,
     peer: &str,
     rows: &[Activity],
-) -> ant3_platform::domain::PResult<()> {
+) -> ant3_storage::error::PResult<()> {
     for a in rows {
         if !milestone(&a.kind) || !a.data.is_object() {
             continue;

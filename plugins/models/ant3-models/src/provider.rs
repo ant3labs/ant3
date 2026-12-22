@@ -1,5 +1,6 @@
 use crate::config::{ModelOptions, mapped_reasoning_effort};
-use ant3_domain::{PResult, Protocol, fault};
+use crate::Protocol;
+use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
     model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply},
@@ -46,7 +47,7 @@ impl Provider {
     ) -> PResult<Self> {
         let url = reqwest::Url::parse(&base).map_err(|_| fault(400, "invalid_model_base_url"))?;
         if model.trim().is_empty()
-            || model.len() > ant3_domain::limits::MODEL_SERVICE_MODEL_BYTES
+            || model.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES
             || !["http", "https"].contains(&url.scheme())
             || !url.username().is_empty()
             || url.password().is_some()

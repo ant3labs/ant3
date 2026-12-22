@@ -157,7 +157,7 @@ impl Gateway {
             .route("/ant3-share/session", get(session).delete(disconnect))
             .layer(tower_http::compression::CompressionLayer::new().compress_when(compress_board))
             .layer(axum::middleware::from_fn(trace_mobile_read))
-            .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
+            .layer(DefaultBodyLimit::max(crate::limits::HTTP_JSON_BYTES))
             .with_state(state);
         let mut gateway = Self {
             router,

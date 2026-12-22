@@ -35,7 +35,7 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
     }
     let mut requirements=Vec::new();
     let input = if let Ok(briefs) = serde_json::from_str::<Briefs>(text) {
-        if briefs.context.len() > ant3_platform::limits::TASK_INSTRUCTIONS_BYTES {
+        if briefs.context.len() > ant3_core::limits::TASK_INSTRUCTIONS_BYTES {
             return None;
         }
         let mut tasks=Vec::new();

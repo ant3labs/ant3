@@ -4,15 +4,16 @@
 //! Stale writes are adjudicated by trace-backed support instead of failing:
 //! stronger evidence supersedes the incumbent; weaker or tied claims are
 //! recorded as superseded history. Every adjudication is an auditable event.
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use crate::{
     board::{active_scope, receipt, replay},
-    domain::*,
     store::{Store, event},
 };
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
-pub use ant3_domain::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
+pub use ant3_core::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
 pub use ant3_core::algorithms::notes::{Adjudication, adjudicate};
 
 fn support_score(tx: &Transaction<'_>, root: &str, support: &[String]) -> PResult<f64> {
@@ -50,7 +51,7 @@ impl Store {
     /// Agent write with CAS + adjudication. Idempotent per command key.
     pub fn write_board_note(&self, run: &str, input: &NoteInput, key: &str) -> PResult<Value> {
         input.validate()?;
-        if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+        if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }
         self.board_transaction(|tx| {
@@ -140,7 +141,7 @@ impl Store {
                 if let Some(literal) = part.as_str() {
                     text.push_str(literal);
                 } else {
-                    let key = part["key"].as_str().filter(|k| !k.is_empty() && k.len()<=crate::limits::IDENTIFIER_BYTES)
+                    let key = part["key"].as_str().filter(|k| !k.is_empty() && k.len()<=ant3_plugin_api::identity::IDENTIFIER_BYTES)
                         .ok_or_else(|| fault(400,"invalid_document_sections"))?;
                     if !selected.insert(key) || part.as_object().unwrap().len()!=2 || !part["revision"].is_u64() {
                         return Err(fault(400,"invalid_document_sections"));
@@ -149,7 +150,7 @@ impl Store {
                         .ok_or_else(|| fault(409,"section_revision_changed"))?;
                     text.push_str(note["body"].as_str().unwrap());
                 }
-                if text.len()>crate::limits::WORKSPACE_TEXT_BYTES {return Err(fault(400,"workspace_file_too_large"));}
+                if text.len()>ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES {return Err(fault(400,"workspace_file_too_large"));}
             }
             if selected.is_empty() {return Err(fault(400,"invalid_document_sections"));}
             Ok(text)

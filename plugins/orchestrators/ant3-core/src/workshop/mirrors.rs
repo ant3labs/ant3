@@ -1,6 +1,6 @@
 //! Merge and delta projection for authenticated Workshop snapshots.
 use super::{dispatch::digest, projection::number_members};
-use ant3_domain::{PResult, fault};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

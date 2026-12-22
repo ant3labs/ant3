@@ -1,6 +1,6 @@
 //! Published artifact and work catalogues across Workshop members.
 use super::{dispatch::digest, mirrors::MirrorView};
-use ant3_domain::{PResult, fault};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 

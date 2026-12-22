@@ -17,8 +17,12 @@ pub(crate) mod workshop;
 pub use workshop::SwarmAction;
 pub use web_pages::PublicPage;
 pub(crate) use web_pages::PageCache;
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use ant3_core::roles::AntKind;
+use ant3_plugin_api::identity::valid_name;
+use crate::identity::new_id;
 use crate::{
-    domain::*,
     settings::Settings,
     store::{Store, event},
 };
@@ -30,10 +34,10 @@ use serde_json::{Value, json};
 pub use schedules::Schedule;
 pub use titles::BoardTitle;
 
-pub use ant3_domain::board::{
+pub use ant3_core::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
-pub use ant3_domain::traces::TraceInput;
+pub use ant3_core::traces::TraceInput;
 pub fn valid_runtime_sample(sample: &Value) -> bool {
     sample.as_object().is_some_and(|o|o.len()==4)
         && ["os","arch"].iter().all(|k|sample[*k].as_str().is_some_and(|v|
@@ -74,7 +78,7 @@ impl Store {
 }
 
 pub(crate) fn key_valid(key: &str) -> PResult<()> {
-    if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+    if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
     } else {
         Ok(())
@@ -132,7 +136,7 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
         )?;
         format!("子任务已完成 {done}/{total} · {message}")
     };
-    summary.truncate(summary.floor_char_boundary(crate::limits::TASK_PROGRESS_BYTES));
+    summary.truncate(summary.floor_char_boundary(ant3_core::limits::TASK_PROGRESS_BYTES));
     let at = now();
     if tx.execute(
         "UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=?
@@ -274,7 +278,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         .unwrap_or(Value::Null);
     let mut stmt = tx.prepare("SELECT json_object('run_id',id,'decision',review_decision,'feedback',review_feedback,'author_kind',review_author_kind,'created_at',review_created_at) FROM runs WHERE review_task_id=? ORDER BY review_created_at DESC,review_order DESC LIMIT ?")?;
     let reviews = stmt
-        .query_map(params![id, crate::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
+        .query_map(params![id, ant3_core::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
         .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
         .collect::<PResult<Vec<_>>>()?;
     if value["collaboration"] == true && matches!(value["state"].as_str(),Some("pending"|"running"|"waiting")) {
@@ -355,7 +359,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     value["notes"] = if value["parent_id"].is_null() {
         let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT ?")?;
         let rows = stmt
-            .query_map(params![id, crate::limits::BOARD_NOTES_PER_ROOT], |r| r.get::<_, String>(0))?
+            .query_map(params![id, ant3_core::limits::BOARD_NOTES_PER_ROOT], |r| r.get::<_, String>(0))?
             .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
             .collect::<PResult<Vec<_>>>()?;
         json!(rows)
@@ -453,7 +457,7 @@ fn insert_task(
     source: Option<&str>,
 ) -> PResult<()> {
     persistence::insert_task(tx,persistence::TaskInsert{
-        id,root,parent,input,depth,source,state:ant3_core::scheduling::board::initial_state(source),created_at:now(),
+        id,root,parent,title:&input.title,instructions:&input.instructions,acceptance:&input.acceptance,depth,source,state:ant3_core::scheduling::board::initial_state(source),created_at:now(),
     })?;
     if parent.is_none() {
         let settings=Settings::load(tx)?;
@@ -692,7 +696,7 @@ impl Store {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
             ant3_storage::repositories::plugin_state::require_enabled(tx)?;
             let active = active_root_count(tx)?;
-            if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
+            if active>=ant3_core::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
             if let Some((workshop,device,root,members))=participation {
                 if let Some((agent,run))=lineage {
@@ -735,7 +739,7 @@ impl Store {
             {
                 return Err(fault(409, "board_task_not_finished"));
             }
-            if active_root_count(tx)? >= crate::limits::BOARD_ACTIVE_ROOTS {
+            if active_root_count(tx)? >= ant3_core::limits::BOARD_ACTIVE_ROOTS {
                 return Err(fault(409, "board_root_limit"));
             }
             let reference = format!("[原任务时间线](ant3-task:{id})\n\n{}", input.instructions);
@@ -809,7 +813,7 @@ impl Store {
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
             let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('scheduled','pending','running','waiting') OR (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,coalesce((SELECT fired_at FROM board_schedule_fires WHERE task_id=t.id),created_at) DESC,rowid DESC LIMIT ?")?;
-            let roots=stmt.query_map([crate::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+            let roots=stmt.query_map([ant3_core::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
             let mut tasks=vec![];let mut agents=vec![];
             for root in &roots {
@@ -818,7 +822,7 @@ impl Store {
                 agents.extend(stmt.query_map([root],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?);
             }
             let count:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE parent_id IS NULL",[],|r|r.get(0))?;
-            Ok(json!({"tasks":tasks,"agents":agents,"root_limit":crate::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+            Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
         })
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
@@ -862,7 +866,7 @@ impl Store {
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > crate::limits::TASK_PROGRESS_BYTES {
+        if message.trim().is_empty() || message.len() > ant3_core::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
         self.board_transaction(|tx| {
@@ -974,7 +978,7 @@ impl Store {
         })
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
-        self.read_board_page(run, 0, crate::limits::BOARD_TOOL_PAGE)
+        self.read_board_page(run, 0, ant3_core::limits::BOARD_TOOL_PAGE)
     }
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
@@ -1014,7 +1018,7 @@ impl Store {
         limit: usize,
         neighborhood: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > crate::limits::BOARD_TOOL_PAGE {
+        if limit == 0 || limit > ant3_core::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
         self.board_transaction(|tx| {
@@ -1055,7 +1059,7 @@ impl Store {
                 .map(|trail| json!({"key":trail["key"],"kind":trail["kind"],"strength":trail["strength"]}))
                 .collect();
             let budget = Self::split_budget(tx, root, target["depth"].as_i64().unwrap_or_default())?;
-            Ok(json!({"split_budget":budget,"signals":signals,"scope":s,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::limits::BOARD_SPLIT_DEPTH}))
+            Ok(json!({"split_budget":budget,"signals":signals,"scope":s,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
         })
     }
     pub fn read_board_result(
@@ -1068,7 +1072,7 @@ impl Store {
         self.result_page(run, id, offset, limit, true)
     }
     pub(crate) fn result_page(&self, run: &str, id: &str, offset: usize, limit: usize, full_report: bool) -> PResult<Value> {
-        if limit == 0 || limit > crate::limits::BOARD_RESULT_PAGE_CHARS {
+        if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
         self.board_transaction(|tx| {
@@ -1199,7 +1203,7 @@ impl Store {
         ant3_storage::repositories::plugin_state::require_enabled(tx)?;
         if !valid_name(name)
             || !valid_name(version)
-            || reason.len() > crate::limits::ROUTING_REASON_BYTES
+            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
         {
             return Err(fault(400, "invalid_board_route"));
         }
@@ -1288,7 +1292,7 @@ impl Store {
     pub fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value> {
         let facts = runtime_sample();
         if fields.is_empty() || fields.iter().any(|k| facts.get(k).is_none())
-            || sources.is_empty() || sources.len()>crate::limits::BOARD_SPLIT_CHILDREN {
+            || sources.is_empty() || sources.len()>ant3_core::limits::BOARD_SPLIT_CHILDREN {
             return Err(fault(400,"invalid_runtime_observations"));
         }
         let mut sources=sources.to_vec();

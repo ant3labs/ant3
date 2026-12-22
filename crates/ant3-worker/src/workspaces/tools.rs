@@ -23,7 +23,7 @@ impl ant3_workspace::WorkspaceHost for WorkspaceHost {
             if let Some(dir) = &directory
                 && let Some(key) = fields.get_mut("command_key")
                 && let Some(raw) = key.as_str().filter(|s| {
-                    !s.is_empty() && s.len() <= ant3_platform::limits::COMMAND_KEY_BYTES
+                    !s.is_empty() && s.len() <= ant3_plugin_api::identity::COMMAND_KEY_BYTES
                 })
             {
                 *key = Value::String(super::digest(

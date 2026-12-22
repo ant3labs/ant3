@@ -6,8 +6,11 @@
 //! responding peers race to claim atomically. The control plane enforces
 //! only physics: capacity, energy reservation, atomicity. Idle wandering
 //! is unbilled. Presets with failures and no verified success can retire.
+use ant3_storage::error::PResult;
+use ant3_storage::now;
+use ant3_core::roles::AntKind;
+use crate::identity::new_id;
 use crate::{
-    domain::*,
     settings::{SelfSelectSettings, Settings},
     store::{Store, event},
 };

@@ -1,5 +1,6 @@
 //! Workspace messages and task conversations backed by the persistent event ledger.
-use crate::{domain::*, store::Store};
+use ant3_storage::error::{PResult, fault};
+use crate::store::Store;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 

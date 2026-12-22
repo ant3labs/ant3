@@ -133,7 +133,7 @@ pub(super) fn replace(
     g: &Group,
     m: &Member,
     items: &[Value],
-) -> ant3_platform::domain::PResult<()> {
+) -> ant3_storage::error::PResult<()> {
     let mut owned = Vec::new();
     for item in items.iter().take(32) {
         let Some(topic) = item["topic"].as_str() else {

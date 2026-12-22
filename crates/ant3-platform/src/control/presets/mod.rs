@@ -1,13 +1,18 @@
 //! Immutable single-parent publication, capability locks and instance parameters.
 mod config;
-pub use config::{AgentChoice, Configuration, ModelChoice, PresetPatch};
+pub use config::PresetPatch;
+mod types;
+pub use types::{AgentChoice, Bundle, Configuration, ModelChoice, PluginRef, Preset};
+mod schema;
 pub(crate) use config::{instantiate_configured, refresh_wandering_models};
 
-use crate::{
-    domain::*,
-    store::{Store, event},
-};
-use ant3_domain::schema::{check_schema, validate_value};
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use ant3_core::roles::AntKind;
+use ant3_models::Protocol;
+use ant3_plugin_api::identity::valid_name;
+use crate::store::{Store, event};
+use schema::{check_schema, validate_value};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

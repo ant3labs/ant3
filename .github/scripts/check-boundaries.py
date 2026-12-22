@@ -34,12 +34,10 @@ for name, package in packages.items():
 
 for name in graph:
     closure(name)
-for name in ['ant3-domain', 'ant3-models']:
-    dependencies = closure(name)
-    assert not dependencies & {'rusqlite', 'axum', 'ant3-platform', 'ant3-worker', 'ant3-server'}, (name, dependencies)
-assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
-assert not (closure('ant3-models') - {'ant3-domain', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
-assert not (closure('ant3-core') - {'ant3-domain', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
+assert 'ant3-domain' not in packages
+assert not (root / 'crates/ant3-domain').exists()
+for name in ['ant3-models', 'ant3-core']:
+    assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'}), name
 assert not closure('ant3-storage') & {'ant3-core'}
 # Core policies use host operations; no persistent SQL belongs in the plugin.
 core_sources = Path(packages['ant3-core']['manifest_path']).parent / 'src'
@@ -67,7 +65,7 @@ assert not closure('ant3-server') & {'ant3-cli'}
 assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugin-host'}
 # Storage still implements Harness SessionStore. Only contracts and the session
 # control provider are transitively reachable through that existing dependency.
-assert not graph['ant3-storage'] & (tool_packages | {'ant3-plugin-api'})
+assert not graph['ant3-storage'] & tool_packages
 assert not closure('ant3-storage') & (tool_packages - {'ant3-session'})
 assert any(t['name'] == 'ant3' and 'bin' in t['kind']
            for t in packages['ant3-cli']['targets'])

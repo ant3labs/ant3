@@ -23,6 +23,7 @@ mod board;
 pub mod board_transitions;
 mod cli;
 mod collections;
+pub use collections::{SNAPSHOT_COLLECTION, SNAPSHOT_RUNS};
 pub mod events;
 mod link;
 mod remote_worker;

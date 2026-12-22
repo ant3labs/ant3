@@ -249,3 +249,8 @@ impl Plugin for StaticPlugin {
         self.capabilities.clone()
     }
 }
+
+pub mod error;
+pub mod identity;
+pub mod permissions;
+pub mod workspace;

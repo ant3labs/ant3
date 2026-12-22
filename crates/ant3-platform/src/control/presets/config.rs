@@ -1,8 +1,6 @@
 use super::*;
 use std::sync::Arc;
 
-pub use ant3_domain::presets::{AgentChoice, Configuration, ModelChoice};
-
 /// Settings clients may save the shared instructions, local runtime, or both.
 /// Absent sections are preserved, including changes arriving from a peer.
 #[derive(Deserialize)]
@@ -158,7 +156,7 @@ pub(super) fn save_configuration(
     }) {
         return Err(fault(400, "invalid_preset_tools"));
     }
-    let options = Configuration::skill_options(AntKind::from_preset(name, version));
+    let options = ant3_core::roles::skill_options(AntKind::from_preset(name, version));
     let custom = crate::board::management::names(tx)?;
     if configuration.skills.as_ref().is_some_and(|skills| {
         skills.len() > options.len() + custom.len()

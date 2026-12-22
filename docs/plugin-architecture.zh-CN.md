@@ -37,7 +37,7 @@
 | `ant3-cli` | `commands` 命令、`client` 本地 HTTP、`mcp` 对外 stdio、`lifecycle` 启停、`output` 展示偏好 | 业务请求走服务。独立二进制启动、代际检查、离线输出偏好使用 Storage 的本机接口 |
 | `ant3-storage` | `connection` 连接、`migrations` 升级与旧库归并、`transactions` 原子提交、`repositories` 分域读写、`state` 插件状态 | 唯一拥有 SQL、DDL、迁移版本和 SQLite 事务的包。禁止向上层返回裸连接和裸事务 |
 
-**取消独立的 `ant3-domain`。** 蚁种、编制、角色 Preset、任务、消息、黑板、协作参数校验归 Core。`ApprovalMode`、`ExecutionPermissions` 等跨插件类型归 Plugin API，宿主执行授权，Core 只能按角色进一步收紧权限。模型协议归 Models，HTTP 和 MCP 限制归对应适配器。客户端通过轻量服务契约与插件配置描述呈现设置。蚁群专属视图随 Core 启停，宿主历史和交付界面始终保留。
+**取消独立的 已删除的 ant3-domain。** 蚁种、编制、角色 Preset、任务、消息、黑板、协作参数校验归 Core。`ApprovalMode`、`ExecutionPermissions` 等跨插件类型归 Plugin API，宿主执行授权，Core 只能按角色进一步收紧权限。模型协议归 Models，HTTP 和 MCP 限制归对应适配器。客户端通过轻量服务契约与插件配置描述呈现设置。蚁群专属视图随 Core 启停，宿主历史和交付界面始终保留。
 
 <a id="composition"></a>
 ## 2. 构建、装配与插件契约

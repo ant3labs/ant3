@@ -4,13 +4,17 @@
 //! or settlement without a restart. Defaults honour the legacy environment
 //! switches (`ANT3_SELF_SELECT`, `ANT3_BOARD_EXPLORATION`) on first boot; once
 //! saved, the stored value wins.
-use crate::{domain::*, store::Store};
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use ant3_core::roles::AntKind;
+use ant3_plugin_api::identity::valid_name;
+use crate::store::Store;
 use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
-use ant3_domain::energy::{
+use ant3_core::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,
 };
-use ant3_domain::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
+use ant3_core::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,15 +36,16 @@ impl Store {
 }
 
 pub mod tuning;
-pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
+pub use ant3_core::roles::AntPermissions;
+pub use ant3_plugin_api::permissions::ExecutionPermissions;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub core_enabled: bool,
     pub collaboration: bool,
-    pub review_level: ant3_domain::collaboration::ReviewLevel,
-    pub collaboration_preferences: ant3_domain::collaboration::Preferences,
+    pub review_level: ant3_core::collaboration::ReviewLevel,
+    pub collaboration_preferences: ant3_core::collaboration::Preferences,
     pub default_work_ant: String,
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
@@ -231,23 +236,23 @@ impl Settings {
             return Err(fault(400, "invalid_acp_default_model"));
         }
         let t = &self.traces;
-        if !(1..=crate::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
-            || !(1.0..=crate::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
+        if !(1..=ant3_core::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
+            || !(1.0..=ant3_core::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
             || !(0.0..=t.max_strength).contains(&t.perception_threshold)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let s = &self.self_select;
-        if !(1..=crate::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
+        if !(1..=ant3_core::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
             || !(1..=100).contains(&s.poor_failures)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let e = &self.energy;
-        if !(1..=ant3_domain::energy::ENERGY_MAX).contains(&e.default_budget)
-            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
-            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
-            || !(0..=crate::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
+        if !(1..=ant3_core::energy::ENERGY_MAX).contains(&e.default_budget)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
         {
             return Err(fault(400, "invalid_settings"));
         }

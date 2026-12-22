@@ -614,7 +614,7 @@ pub(super) async fn execute(
             loop {
                 let page = store.board_audit_evidence(run, offset, 4000)?;
                 evidence.push_str(page["content"].as_str().unwrap_or_default());
-                if evidence.len() > ant3_platform::limits::AUDIT_EVIDENCE_BYTES {
+                if evidence.len() > ant3_core::limits::AUDIT_EVIDENCE_BYTES {
                     store.submit_board_audit(run, &json!({"status":"unknown","reason":"Evidence exceeds the ACP audit prompt limit."}))?;
                     return Ok(json!({"output":"Evidence exceeds the ACP audit prompt limit."}));
                 }
@@ -976,7 +976,7 @@ pub(super) async fn execute(
             ant3_core::protocol::execution::initial_board(view, phase)
         ));
     }
-    let context_budget = if query || start == Start::Web { 6144 } else { ant3_platform::limits::CONVERSATION_PROMPT_BYTES };
+    let context_budget = if query || start == Start::Web { 6144 } else { ant3_core::limits::CONVERSATION_PROMPT_BYTES };
     task_context.push_str(&conversation.prompt(context_budget));
     task_context.push_str(&individual);
     if web_sources {

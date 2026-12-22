@@ -1,5 +1,5 @@
 //! Bailian System One returns typed choices, not generated assistant text.
-use crate::domain::{PResult, fault};
+use ant3_storage::error::{PResult, fault};
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput, ModelReply, Result};
 use serde_json::{Value, json};
 

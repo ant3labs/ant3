@@ -1,12 +1,12 @@
 //! Immutable artifact transfer policy; the host supplies network and storage operations.
-use ant3_domain::{PResult, fault, limits};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const CHUNK: usize = 1024 * 1024;
 
 pub fn validate_offset(offset: usize) -> PResult<()> {
-    if !offset.is_multiple_of(CHUNK) || offset >= limits::WORKSPACE_ARTIFACT_BYTES {
+    if !offset.is_multiple_of(CHUNK) || offset >= ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES {
         return Err(fault(400, "invalid_artifact_offset"));
     }
     Ok(())
@@ -26,7 +26,7 @@ pub fn metadata(meta: &Value) -> PResult<(&str, usize)> {
         .ok_or_else(|| fault(409, "missing_digest"))?;
     let size = meta["bytes"]
         .as_u64()
-        .filter(|size| *size <= limits::WORKSPACE_ARTIFACT_BYTES as u64)
+        .filter(|size| *size <= ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as u64)
         .ok_or_else(|| fault(413, "file_too_large"))? as usize;
     Ok((digest, size))
 }

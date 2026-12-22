@@ -5,7 +5,7 @@ use ant3_worker::{AcpExecutors, AcpSource};
 
 fn tool_options() -> Value {
     let files = ant3_worker::file_runtime_available();
-    json!(ant3_domain::presets::Configuration::TOOL_GROUPS.iter()
+    json!(ant3_platform::presets::Configuration::TOOL_GROUPS.iter()
         .map(|&(id, legacy)| {
             let supported = match id {
                 "visual" | "documents_read" | "analysis" | "media" | "export" | "image_create" => files,
@@ -17,8 +17,8 @@ fn tool_options() -> Value {
 }
 
 fn skill_options(custom: &[String]) -> Value {
-    use ant3_domain::{AntKind, presets::Configuration};
-    let options = |kind| Configuration::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
+    use ant3_core::roles::AntKind;
+    let options = |kind| ant3_core::roles::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
     json!({
         "queen": options(Some(AntKind::Queen)),
         "worker": options(Some(AntKind::Worker)),
@@ -33,34 +33,34 @@ pub(super) async fn snapshot(
     axum::Extension(language): axum::Extension<Language>,
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
-    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_core::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
     value["core_plugin"]=app.store.core_status()?;
     value["tool_options"] = tool_options();
     value["skill_options"] = skill_options(&app.store.user_skill_names()?);
-    use ant3_domain::limits;
+
     value["limits"]["input"] = json!({
-        "task_title": limits::TASK_TITLE_BYTES,
-        "task_text": limits::TASK_INSTRUCTIONS_BYTES,
-        "acceptance": limits::TASK_ACCEPTANCE_BYTES,
-        "feedback": limits::TASK_REVIEW_FEEDBACK_BYTES,
-        "task_reply": limits::TASK_REPLY_BYTES,
-        "agent_message": limits::AGENT_MESSAGE_BYTES,
-        "message_note": limits::MESSAGE_DISPOSITION_BYTES,
-        "purpose": limits::PRESET_PURPOSE_BYTES,
-        "objective": limits::PRESET_OBJECTIVE_BYTES,
-        "preset_instructions": limits::PRESET_INSTRUCTIONS_BYTES,
-        "description": limits::PROMPT_BUNDLE_DESCRIPTION_BYTES,
-        "plugin_instructions": limits::PROMPT_BUNDLE_INSTRUCTIONS_BYTES,
-        "run_input": limits::RUN_INPUT_BYTES,
-        "preset_plugins": limits::PRESET_PLUGIN_COUNT,
-        "preset_tools": limits::PRESET_TOOL_COUNT,
-        "preset_plugin_bytes": limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES,
-        "preset_parameter_count": limits::PRESET_PARAMETER_COUNT,
-        "preset_parameter_bytes": limits::PRESET_PARAMETERS_BYTES,
-        "preset_snapshot_bytes": limits::PRESET_SNAPSHOT_BYTES,
-        "preset_depth": limits::PRESET_INHERITANCE_DEPTH,
-        "audit_reworks": limits::AUDIT_AUTO_REWORKS,
-        "fleet_ttl_minutes": limits::FLEET_MAX_TTL_SECONDS / 60,
+        "task_title": ant3_core::limits::TASK_TITLE_BYTES,
+        "task_text": ant3_core::limits::TASK_INSTRUCTIONS_BYTES,
+        "acceptance": ant3_core::limits::TASK_ACCEPTANCE_BYTES,
+        "feedback": ant3_core::limits::TASK_REVIEW_FEEDBACK_BYTES,
+        "task_reply": ant3_core::limits::TASK_REPLY_BYTES,
+        "agent_message": ant3_core::limits::AGENT_MESSAGE_BYTES,
+        "message_note": ant3_core::limits::MESSAGE_DISPOSITION_BYTES,
+        "purpose": ant3_platform::limits::PRESET_PURPOSE_BYTES,
+        "objective": ant3_platform::limits::PRESET_OBJECTIVE_BYTES,
+        "preset_instructions": ant3_platform::limits::PRESET_INSTRUCTIONS_BYTES,
+        "description": ant3_platform::limits::PROMPT_BUNDLE_DESCRIPTION_BYTES,
+        "plugin_instructions": ant3_platform::limits::PROMPT_BUNDLE_INSTRUCTIONS_BYTES,
+        "run_input": ant3_platform::limits::RUN_INPUT_BYTES,
+        "preset_plugins": ant3_platform::limits::PRESET_PLUGIN_COUNT,
+        "preset_tools": ant3_platform::limits::PRESET_TOOL_COUNT,
+        "preset_plugin_bytes": ant3_platform::limits::PRESET_PLUGIN_INSTRUCTIONS_BYTES,
+        "preset_parameter_count": ant3_platform::limits::PRESET_PARAMETER_COUNT,
+        "preset_parameter_bytes": ant3_platform::limits::PRESET_PARAMETERS_BYTES,
+        "preset_snapshot_bytes": ant3_platform::limits::PRESET_SNAPSHOT_BYTES,
+        "preset_depth": ant3_platform::limits::PRESET_INHERITANCE_DEPTH,
+        "audit_reworks": ant3_core::limits::AUDIT_AUTO_REWORKS,
+        "fleet_ttl_minutes": ant3_platform::limits::FLEET_MAX_TTL_SECONDS / 60,
     });
     value["model_services"] = json!(app.store.model_services()?);
     let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
@@ -349,7 +349,7 @@ pub(super) async fn board_create_with_attachments(
                 let live = kind == "interaction";
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
-                    if data.len() + chunk.len() > ant3_domain::limits::TASK_MULTIPART_JSON_BYTES {
+                    if data.len() + chunk.len() > crate::limits::TASK_MULTIPART_JSON_BYTES {
                         return Err(fault(413, "invalid_task_input"));
                     }
                     data.extend_from_slice(&chunk);
@@ -891,7 +891,7 @@ pub(super) async fn workspace_artifact(
 }
 
 async fn download(
-    load: impl FnOnce() -> ant3_platform::domain::PResult<Vec<u8>> + Send + 'static,
+    load: impl FnOnce() -> ant3_storage::error::PResult<Vec<u8>> + Send + 'static,
 ) -> PResult<Response> {
     let bytes = tokio::task::spawn_blocking(load)
         .await

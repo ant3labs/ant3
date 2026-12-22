@@ -12,9 +12,9 @@ impl Database {
             _ => return Err(fault(404, "collection_not_found")),
         };
         let limit = if table == "runs" {
-            ant3_domain::limits::SNAPSHOT_RUNS
+            self::SNAPSHOT_RUNS
         } else {
-            ant3_domain::limits::SNAPSHOT_COLLECTION
+            self::SNAPSHOT_COLLECTION
         };
         let rows = connection
             .prepare(sql)?
@@ -25,3 +25,6 @@ impl Database {
             .collect()
     }
 }
+
+pub const SNAPSHOT_RUNS: usize = 400;
+pub const SNAPSHOT_COLLECTION: usize = 1_024;

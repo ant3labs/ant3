@@ -199,7 +199,7 @@ pub(super) async fn forward(
             reqwest::Body::wrap_stream(body.into_data_stream()),
         ))
     } else if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
-        match to_bytes(body, ant3_domain::limits::HTTP_JSON_BYTES).await {
+        match to_bytes(body, crate::limits::HTTP_JSON_BYTES).await {
             Ok(bytes) => Some(("application/json".parse().unwrap(), bytes.into())),
             Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         }

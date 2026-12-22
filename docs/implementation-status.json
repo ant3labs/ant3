@@ -23,12 +23,12 @@
     "status": "implemented",
     "detail": "用途、目标、指令、模型协议与插件按版本锁定；保存原始发布定义、单继承来源和能力摘要。",
     "source": [
-      "crates/ant3-domain/src/lib.rs",
+      "crates/ant3-platform/src/control/presets/types.rs",
       "crates/ant3-platform/src/storage/sqlite.rs",
       "crates/ant3-platform/src/control/presets/mod.rs"
     ],
     "target": [
-      "crates/ant3-domain/src/presets/"
+      "crates/ant3-platform/src/control/presets/"
     ],
     "verification": "existing-tests",
     "scope": "current",
@@ -44,7 +44,7 @@
       "crates/ant3-platform/src/control/presets/mod.rs"
     ],
     "target": [
-      "crates/ant3-domain/src/presets/"
+      "crates/ant3-platform/src/control/presets/"
     ],
     "verification": "native-tests",
     "scope": "extension",
@@ -79,7 +79,7 @@
     ],
     "target": [
       "crates/ant3-platform/src/control/",
-      "crates/ant3-domain/src/agents/"
+      "crates/ant3-platform/src/control/"
     ],
     "verification": "native-tests",
     "scope": "extension",
@@ -95,7 +95,7 @@
       "crates/ant3-platform/src/control/fleets.rs"
     ],
     "target": [
-      "crates/ant3-domain/src/operations/",
+      "crates/ant3-platform/src/control/",
       "crates/ant3-platform/src/control/"
     ],
     "verification": "native-tests",
@@ -283,7 +283,7 @@
     "status": "implemented",
     "detail": "完成、验收、复用和招募增强根任务痕迹，明确失败降权。默认半衰期 30 分钟、浓度上限 100、感知阈值 1.0。Agent 自建痕迹每 Run 最多 512 次、每根 8,192 条。连续返工冷却从 60 秒起步、最高 900 秒，链长上限 8。",
     "source": [
-      "crates/ant3-domain/src/traces.rs",
+      "plugins/orchestrators/ant3-core/src/traces.rs",
       "plugins/orchestrators/ant3-core/src/algorithms/traces.rs",
       "crates/ant3-platform/src/scheduling/traces.rs",
       "crates/ant3-storage/migrations/sqlite/traces.sql",
@@ -304,7 +304,7 @@
     "path": "emergence",
     "detail": "根任务黑板以稳定键和 CAS 修订发布发现。每 Run 最多 32 次，单根最多 256 键，每项可引用最多 16 个痕迹键。冲突按证据强度裁决，旧修订与裁决事件可追溯。操作员通过 ant3 debug board TASK_ID 查看。",
     "source": [
-      "crates/ant3-domain/src/notes.rs",
+      "plugins/orchestrators/ant3-core/src/notes.rs",
       "plugins/orchestrators/ant3-core/src/algorithms/notes.rs",
       "crates/ant3-platform/src/scheduling/notes.rs"
     ],
@@ -357,7 +357,7 @@
     "path": "emergence",
     "detail": "根任务默认 1 亿能量，子任务共享。派工预留默认为 0，每 token 结算 1 能量并计入缓存输入。余额耗尽暂停后续模型请求，已发出的请求继续结算。通过 ant3 debug board TASK_ID 查询流水。",
     "source": [
-      "crates/ant3-domain/src/energy.rs",
+      "plugins/orchestrators/ant3-core/src/energy.rs",
       "plugins/orchestrators/ant3-core/src/algorithms/energy.rs",
       "crates/ant3-platform/src/scheduling/energy.rs"
     ],
@@ -379,7 +379,7 @@
     ],
     "target": [
       "crates/ant3-storage/src/inbox_outbox/",
-      "crates/ant3-domain/src/collaboration/"
+      "plugins/orchestrators/ant3-core/src/collaboration/"
     ],
     "verification": "native-tests",
     "scope": "current",
@@ -402,7 +402,7 @@
     "target": [
       "crates/ant3-platform/src/workspaces/",
       "crates/ant3-worker/src/workspaces/",
-      "crates/ant3-domain/src/artifacts/"
+      "crates/ant3-plugin-api/src/workspace.rs"
     ],
     "verification": "native-tests",
     "path": "emergence"
@@ -492,7 +492,7 @@
     "source": [],
     "target": [
       "crates/ant3-platform/src/accounting/",
-      "crates/ant3-domain/src/budgets/"
+      "plugins/orchestrators/ant3-core/src/energy.rs"
     ],
     "verification": "not-implemented",
     "scope": "deferred",
@@ -510,7 +510,7 @@
     ],
     "target": [
       "crates/ant3-platform/src/authorization/",
-      "crates/ant3-domain/src/identity/"
+      "crates/ant3-plugin-api/src/identity.rs"
     ],
     "verification": "existing-tests",
     "scope": "deferred",

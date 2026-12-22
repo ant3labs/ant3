@@ -44,7 +44,7 @@
 
 ## 参数 schema、默认值与模板
 
-parameters_schema 使用严格有界的 JSON Schema 子集，根必须为 object 且 additionalProperties=false，最多 64 个顶级参数。支持的关键词与拒绝规则见 [领域校验实现](../crates/ant3-domain/src/schema.rs)。参数名遵循平台名称字符规则。schema 不接受 default 关键词，默认值单独放在 parameter_defaults。
+parameters_schema 使用严格有界的 JSON Schema 子集，根必须为 object 且 additionalProperties=false，最多 64 个顶级参数。支持的关键词与拒绝规则见 [领域校验实现](../crates/ant3-platform/src/control/presets/schema.rs)。参数名遵循平台名称字符规则。schema 不接受 default 关键词，默认值单独放在 parameter_defaults。
 
 参数 schema 与默认值分别按整字段继承/替换。子级替换 schema 后必须保证继承的默认值仍合法；要清空默认值，显式提交 `{}`。默认值逐项校验；required 可由创建时输入补齐。未声明参数时，不允许创建者传入非空参数对象。
 

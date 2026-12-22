@@ -1,5 +1,7 @@
 //! Persisted model services and the revisioned runtime provider cache.
-use crate::{domain::*, store::Store};
+use ant3_storage::error::{PResult, fault};
+use ant3_models::Protocol;
+use crate::store::Store;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -198,9 +200,9 @@ impl Store {
         let models = &input.models;
         if name.is_empty()
             || models.is_empty()
-            || models.len() > crate::limits::MODEL_SERVICE_MODELS
+            || models.len() > ant3_models::limits::MODEL_SERVICE_MODELS
             || models.iter().any(|model| {
-                model.trim().is_empty() || model.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES
+                model.trim().is_empty() || model.len() > ant3_models::limits::MODEL_SERVICE_MODEL_BYTES
             })
         {
             return Err(fault(400, "invalid_model_service"));

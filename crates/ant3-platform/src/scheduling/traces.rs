@@ -4,18 +4,19 @@
 //! weights; Agents may add low-bandwidth signals under a per-Run quota.
 //! Strength is always evaporated to `now` before reinforcement, so stale
 //! trails cannot be amplified by fresh deposits.
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use crate::{
     board::{active_scope, receipt, replay},
-    domain::*,
     settings::Settings,
     store::{Store, ledger_event},
 };
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
-use ant3_domain::traces::*;
+use ant3_core::traces::*;
 use ant3_core::algorithms::traces::*;
-pub use ant3_domain::traces::TraceInput;
+pub use ant3_core::traces::TraceInput;
 
 /// Decay the current strength, then persist the deposit and the new strength atomically.
 pub(crate) fn deposit(
@@ -200,7 +201,7 @@ impl Store {
         key: &str,
     ) -> PResult<Value> {
         input.validate()?;
-        if key.is_empty() || key.len() > crate::limits::COMMAND_KEY_BYTES {
+        if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }
         self.board_transaction(|tx| {

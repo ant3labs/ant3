@@ -3,18 +3,22 @@
 //! Traces are the stigmergy medium: verified events and bounded agent signals
 //! reinforce them, and strength evaporates with a fixed half-life. Decay is
 //! computed lazily at read/deposit time, so no background job is required.
-use crate::*;
+use ant3_plugin_api::{
+    error::{PResult, fault},
+    identity::valid_name,
+};
+use serde::{Deserialize, Serialize};
 
+pub use crate::limits::BOARD_TRACES_PER_ROOT as TRACES_PER_ROOT;
+pub use crate::limits::BOARD_TRACES_PER_RUN as TRACE_DEPOSITS_PER_RUN;
 /// Strength halves every 30 minutes without reinforcement.
 pub use crate::limits::TRACE_HALF_LIFE_MS;
 /// Saturation cap: positive feedback cannot grow without bound.
 pub use crate::limits::TRACE_MAX_STRENGTH;
-pub use crate::limits::BOARD_TRACES_PER_ROOT as TRACES_PER_ROOT;
 /// Local perception: agent trace reads default to trails at or above this
 /// decayed strength. Weaker trails exist but stay below the agent's notice
 /// threshold unless it explicitly asks for everything.
 pub use crate::limits::TRACE_PERCEPTION_THRESHOLD as PERCEPTION_THRESHOLD;
-pub use crate::limits::BOARD_TRACES_PER_RUN as TRACE_DEPOSITS_PER_RUN;
 /// Kinds an Agent may deposit. Quality-like kinds (`reuse`, `completion`,
 /// `accepted`) are platform-only and tied to tool receipts or human review.
 pub const AGENT_TRACE_KINDS: [&str; 3] = ["finding", "path", "blocker"];

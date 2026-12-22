@@ -2,11 +2,8 @@
 
 pub(crate) mod changes;
 
-use ant3_platform::{
-    domain::{Fault, PResult, fault, valid_name},
-    limits::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES,
-    store::Store,
-};
+use ant3_platform::store::Store;
+use ant3_plugin_api::{error::{Fault, PResult, fault}, identity::valid_name, workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES};
 use std::{
     fs,
     io::Read,

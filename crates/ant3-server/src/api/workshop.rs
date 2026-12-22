@@ -10,7 +10,7 @@ pub(super) mod participation;
 mod relay;
 pub(super) mod transfers;
 use crate::{ServerResult, remote_worker};
-use ant3_domain::now;
+use ant3_storage::now;
 use axum::{Extension, body::Body, extract::ConnectInfo, http::Method};
 use serde::Serialize;
 use std::{
@@ -73,7 +73,7 @@ fn shares(key: &str, member: &Member) -> bool {
                 .any(|p| p.eq_ignore_ascii_case(scope))
         })
 }
-fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
+fn capabilities(app: &App) -> ant3_storage::error::PResult<Value> {
     local_capabilities(
         &app.store,
         app.store
@@ -83,7 +83,7 @@ fn capabilities(app: &App) -> ant3_platform::domain::PResult<Value> {
             .is_some(),
     )
 }
-fn local_capabilities(store: &Store, model: bool) -> ant3_platform::domain::PResult<Value> {
+fn local_capabilities(store: &Store, model: bool) -> ant3_storage::error::PResult<Value> {
     let folders = store
         .colony_folders()?
         .into_iter()
@@ -97,7 +97,7 @@ fn local_capabilities(store: &Store, model: bool) -> ant3_platform::domain::PRes
     let settings = store.settings_config()?;
     let permissions = settings.ant_permissions;
     let cost = settings.energy.unknown_cost.max(1);
-    let effective = store.workshop_permissions(ant3_domain::AntKind::Worker)?;
+    let effective = store.workshop_permissions(ant3_core::roles::AntKind::Worker)?;
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":ant3_link::device_kind(),
@@ -177,7 +177,7 @@ pub(crate) fn start(
             "/api/v1/board/tasks/with-attachments",
             post(handlers::board_create_with_attachments).layer(DefaultBodyLimit::max(
                 ant3_platform::board::MAX_ATTACHMENT_BYTES
-                    + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES,
+                    + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
         .route(
@@ -360,7 +360,7 @@ fn records(
     store: &Store,
     group: &Group,
     incoming: Records,
-) -> ant3_platform::domain::PResult<Records> {
+) -> ant3_storage::error::PResult<Records> {
     let mut stored = Records::new();
     for (key, body) in store.workshop_records(&group.workshop)? {
         stored.insert(key, serde_json::from_str(&body)?);
@@ -373,7 +373,7 @@ fn records(
         let value = serde_json::from_str::<Value>(&body)?;
         local.insert(key, value);
     }
-    let save = |key: &str, record: &Record| -> ant3_platform::domain::PResult<()> {
+    let save = |key: &str, record: &Record| -> ant3_storage::error::PResult<()> {
         store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
     };
     let defaults = ant3_platform::settings::Settings::default().to_json();
@@ -569,7 +569,7 @@ impl Peer {
         snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
         records(store, group, snapshot.records)?;
         if let Some(value) = snapshot.capabilities.get("permissions") {
-            let rights: ant3_domain::permissions::AntPermissions =
+            let rights: ant3_core::roles::AntPermissions =
                 serde_json::from_value(value.clone())?;
             store.save_workshop_permission_ceiling(
                 id,
@@ -679,7 +679,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
     }
     if let Some(artifact) = path.strip_prefix("/api/v1/workspace-artifacts/") {
         id = Some(
-            ant3_domain::id_suffix(artifact, "fileartifact_")
+            ant3_plugin_api::identity::id_suffix(artifact, "fileartifact_")
                 .unwrap_or(artifact)
                 .to_owned(),
         );
@@ -695,9 +695,9 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
     let multipart = path == "/api/v1/board/tasks/with-attachments";
     let max_body = if multipart {
         ant3_platform::board::MAX_ATTACHMENT_BYTES
-            + ant3_domain::limits::TASK_MULTIPART_OVERHEAD_BYTES
+            + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES
     } else {
-        ant3_domain::limits::HTTP_JSON_BYTES
+        crate::limits::HTTP_JSON_BYTES
     };
     let body = if multipart {
         let Ok(bytes) = axum::body::to_bytes(body, max_body).await else {
@@ -716,7 +716,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                         id = v[if live { "task_id" } else { "continue_task_id" }]
                             .as_str()
                             .or_else(|| {
-                                ant3_domain::board::task_reference(v["instructions"].as_str()?)
+                                ant3_core::board::task_reference(v["instructions"].as_str()?)
                                     .map(|x| x.0)
                             })
                             .map(str::to_owned);
@@ -750,7 +750,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
             id = v["continue_task_id"]
                 .as_str()
                 .or_else(|| {
-                    ant3_domain::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
+                    ant3_core::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
                 })
                 .map(str::to_owned);
             if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {

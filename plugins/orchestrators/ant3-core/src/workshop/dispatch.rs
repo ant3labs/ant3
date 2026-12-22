@@ -1,5 +1,5 @@
 //! Workshop membership and dispatch policy over host-supplied snapshots.
-use ant3_domain::{PResult, fault};
+use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::orchestrator::DeviceCandidate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -100,7 +100,7 @@ pub fn validate_proposal(p: &Proposal, workshop: &str, members: &[String]) -> PR
         || p.workshop != workshop
         || p.members != roster(members)
         || p.key.is_empty()
-        || p.key.len() > ant3_domain::limits::COMMAND_KEY_BYTES
+        || p.key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES
         || !members.iter().any(|id| id == &p.device)
         || p.fingerprint != digest(&json!([p.task, p.requirements]))
     {

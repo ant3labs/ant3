@@ -60,11 +60,11 @@
 | 能力 | 当前落点 | 目标目录 |
 | --- | --- | --- |
 | Ant 执行循环 | `plugins/harnesses/ant3-harness/src/engine.rs`<br>`plugins/harnesses/ant3-harness/src/session.rs` | `plugins/harnesses/ant3-harness/src/` |
-| 不可变 Preset 发布 | `crates/ant3-domain/src/lib.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
-| Preset 继承与参数化 | `crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-domain/src/presets/` |
+| 不可变 Preset 发布 | `crates/ant3-platform/src/control/presets/types.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-platform/src/control/presets/` |
+| Preset 继承与参数化 | `crates/ant3-platform/src/control/presets/mod.rs` | `crates/ant3-platform/src/control/presets/` |
 | 有限批量实例化 | `crates/ant3-platform/src/control/fleets.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/` |
-| 实例生命周期与 TTL | `crates/ant3-platform/src/control/lifecycle.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-domain/src/agents/` |
-| Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs` | `crates/ant3-domain/src/operations/`<br>`crates/ant3-platform/src/control/` |
+| 实例生命周期与 TTL | `crates/ant3-platform/src/control/lifecycle.rs`<br>`crates/ant3-platform/src/storage/sqlite.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-platform/src/control/` |
+| Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-platform/src/control/` |
 | 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/board/` |
 | 持久队列与取消 | `crates/ant3-platform/src/scheduling/leases.rs`<br>`crates/ant3-server/src/api/worker.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
 | SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs` | `crates/ant3-storage/src/` |
@@ -73,19 +73,19 @@
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
 | 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-api/src/orchestrator.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/orchestrators/ant3-core/src/lib.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/routing.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/settlement.rs`<br>`crates/ant3-platform/src/core_host.rs`<br>`crates/ant3-storage/src/repositories/plugin_state.rs`<br>`crates/ant3-storage/src/repositories/user_skills.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs`<br>`crates/ant3-plugin-api/src/tool.rs`<br>`crates/ant3-worker/src/tool_hosts.rs`<br>`plugins/tools/ant3-filesystem/src/lib.rs`<br>`plugins/tools/ant3-shell/src/lib.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs`<br>`plugins/tools/ant3-web/src/lib.rs`<br>`plugins/tools/ant3-documents/src/lib.rs`<br>`plugins/tools/ant3-media/src/lib.rs`<br>`plugins/tools/ant3-image/src/lib.rs`<br>`plugins/tools/ant3-analysis/src/lib.rs`<br>`plugins/tools/ant3-session/src/lib.rs`<br>`plugins/tools/ant3-automation/src/lib.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/`<br>`plugins/tools/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
-| 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/` |
-| 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
+| 信息素痕迹场 | `plugins/orchestrators/ant3-core/src/traces.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/` |
+| 根任务黑板与冲突裁决 | `plugins/orchestrators/ant3-core/src/notes.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
 | 响应阈值分工与拥挤规避 | `plugins/orchestrators/ant3-core/src/algorithms/division.rs`<br>`crates/ant3-platform/src/scheduling/division.rs`<br>`crates/ant3-platform/src/scheduling/routing.rs` | `crates/ant3-platform/src/scheduling/` |
 | 个体自选认领（选型下沉） | `plugins/orchestrators/ant3-core/src/algorithms/division.rs`<br>`crates/ant3-platform/src/scheduling/selfselect.rs` | `crates/ant3-platform/src/scheduling/` |
-| 预算即能量 | `crates/ant3-domain/src/energy.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/energy.rs`<br>`crates/ant3-platform/src/scheduling/energy.rs` | `crates/ant3-platform/src/scheduling/` |
-| 可靠协作消息 | `crates/ant3-platform/src/collaboration/messaging/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/messaging.rs` | `crates/ant3-storage/src/inbox_outbox/`<br>`crates/ant3-domain/src/collaboration/` |
-| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-domain/src/artifacts/` |
+| 预算即能量 | `plugins/orchestrators/ant3-core/src/energy.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/energy.rs`<br>`crates/ant3-platform/src/scheduling/energy.rs` | `crates/ant3-platform/src/scheduling/` |
+| 可靠协作消息 | `crates/ant3-platform/src/collaboration/messaging/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/messaging.rs` | `crates/ant3-storage/src/inbox_outbox/`<br>`plugins/orchestrators/ant3-core/src/collaboration/` |
+| 实例工作区与文件/JSON交接 | `crates/ant3-platform/src/workspaces/mod.rs`<br>`crates/ant3-platform/src/workspaces/specs.rs`<br>`crates/ant3-worker/src/workspaces/mod.rs`<br>`crates/ant3-worker/src/workspaces/tools.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs` | `crates/ant3-platform/src/workspaces/`<br>`crates/ant3-worker/src/workspaces/`<br>`crates/ant3-plugin-api/src/workspace.rs` |
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
 | API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
 | 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs` | `crates/ant3-server/src/events/` |
 | 工作坊配对与备用路径 | `crates/ant3-server/src/sharing/gateway.rs`<br>`crates/ant3-storage/src/repositories/link.rs`<br>`crates/ant3-link/src/client.rs`<br>`plugins/transports/ant3-ssh/src/lib.rs` | `crates/ant3-server/src/sharing/`<br>`crates/ant3-link/src/` |
-| 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`crates/ant3-domain/src/budgets/` |
-| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-server/src/sharing/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-domain/src/identity/` |
+| 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`plugins/orchestrators/ant3-core/src/energy.rs` |
+| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-server/src/sharing/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-plugin-api/src/identity.rs` |
 | 监督 Worker 与所有权 fencing | 尚无实现模块 | `crates/ant3-worker/src/` |
 | 远程控制面与 PostgreSQL | 尚无实现模块 | `crates/ant3-storage/src/`<br>`crates/ant3-worker/src/backends/` |
 | 涌现评估基线 | 尚无实现模块 | `docs/evaluation/` |
@@ -121,21 +121,6 @@ crates/
 │   │   └── task_output.rs
 │   ├── Cargo.toml
 │   └── build.rs
-├── ant3-domain/
-│   ├── src/
-│   │   ├── board.rs
-│   │   ├── collaboration.rs
-│   │   ├── energy.rs
-│   │   ├── fleets.rs
-│   │   ├── lib.rs
-│   │   ├── limits.rs
-│   │   ├── messaging.rs
-│   │   ├── notes.rs
-│   │   ├── permissions.rs
-│   │   ├── presets.rs
-│   │   ├── schema.rs
-│   │   └── traces.rs
-│   └── Cargo.toml
 ├── ant3-link/
 │   ├── src/
 │   │   ├── client.rs
@@ -162,13 +147,13 @@ crates/
 │   │   ├── control/
 │   │   │   ├── presets/
 │   │   │   │   ├── config.rs
-│   │   │   │   └── mod.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── schema.rs
+│   │   │   │   └── types.rs
 │   │   │   ├── fleets.rs
 │   │   │   ├── lifecycle.rs
 │   │   │   ├── mod.rs
 │   │   │   └── organization.rs
-│   │   ├── domain/
-│   │   │   └── mod.rs
 │   │   ├── scheduling/
 │   │   │   ├── board/
 │   │   │   │   ├── assists.rs
@@ -212,21 +197,27 @@ crates/
 │   │   │   └── specs.rs
 │   │   ├── colony_environment.rs
 │   │   ├── core_host.rs
+│   │   ├── identity.rs
 │   │   ├── imported_history.rs
 │   │   ├── language.rs
 │   │   ├── learning.rs
 │   │   ├── lib.rs
+│   │   ├── limits.rs
 │   │   ├── messages.json
 │   │   ├── settings.rs
 │   │   └── sources.rs
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
+│   │   ├── error.rs
+│   │   ├── identity.rs
 │   │   ├── lib.rs
 │   │   ├── model.rs
 │   │   ├── orchestrator.rs
+│   │   ├── permissions.rs
 │   │   ├── tool.rs
-│   │   └── transport.rs
+│   │   ├── transport.rs
+│   │   └── workspace.rs
 │   └── Cargo.toml
 ├── ant3-plugin-host/
 │   ├── src/
@@ -262,8 +253,10 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   └── transports.rs
 │   │   ├── bootstrap.rs
+│   │   ├── contracts.rs
 │   │   ├── desktop_acp.rs
 │   │   ├── lib.rs
+│   │   ├── limits.rs
 │   │   ├── remote_worker.rs
 │   │   └── workspace_root.rs
 │   └── Cargo.toml
@@ -475,7 +468,9 @@ plugins/
 │   │   │   ├── discovery.rs
 │   │   │   ├── errors.rs
 │   │   │   ├── lib.rs
+│   │   │   ├── limits.rs
 │   │   │   ├── plugin.rs
+│   │   │   ├── protocol.rs
 │   │   │   ├── provider.rs
 │   │   │   ├── streaming.rs
 │   │   │   ├── transport.rs
@@ -525,7 +520,15 @@ plugins/
 │   │   │   │   ├── records.rs
 │   │   │   │   ├── swarm.rs
 │   │   │   │   └── transfers.rs
-│   │   │   └── lib.rs
+│   │   │   ├── board.rs
+│   │   │   ├── collaboration.rs
+│   │   │   ├── energy.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── limits.rs
+│   │   │   ├── messaging.rs
+│   │   │   ├── notes.rs
+│   │   │   ├── roles.rs
+│   │   │   └── traces.rs
 │   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── tools/

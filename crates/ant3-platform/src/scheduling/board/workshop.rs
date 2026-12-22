@@ -34,7 +34,7 @@ pub(crate) fn signal(
         if matches!(kind, "note" | "conflict")
             && let Some(key) = data["key"].as_str()
             && !key.trim().is_empty()
-            && key.trim().to_lowercase().len() <= crate::limits::IDENTIFIER_BYTES
+            && key.trim().to_lowercase().len() <= ant3_plugin_api::identity::IDENTIFIER_BYTES
         {
             assists::revisit(tx, root, run, Some(key), &reason)?;
         }

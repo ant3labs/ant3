@@ -1,7 +1,8 @@
+use ant3_core::roles::AntKind;
+use ant3_models::Protocol;
 use ant3::session::SessionStore;
 use ant3_models::Models;
 use ant3_platform::{
-    domain::*,
     fleets::{FleetAction, FleetPlan},
     language::Language,
     store::Store,
@@ -29,13 +30,13 @@ pub struct App {
 type PResult<T> = Result<T, ApiError>;
 #[derive(Clone, Debug)]
 struct ApiError(u16, String);
-impl From<ant3_platform::domain::Fault> for ApiError {
-    fn from(e: ant3_platform::domain::Fault) -> Self {
+impl From<ant3_storage::error::Fault> for ApiError {
+    fn from(e: ant3_storage::error::Fault) -> Self {
         Self(e.0, e.1)
     }
 }
-impl From<ant3_domain::Fault> for ApiError {
-    fn from(e: ant3_domain::Fault) -> Self {
+impl From<ant3_plugin_api::error::Fault> for ApiError {
+    fn from(e: ant3_plugin_api::error::Fault) -> Self {
         Self(e.0, e.1)
     }
 }

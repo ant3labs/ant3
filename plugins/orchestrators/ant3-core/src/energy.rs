@@ -6,8 +6,12 @@
 //! energy — efficient paths earn their budget back, wasteful paths starve
 //! and are culled from offering. This turns accounting into an emergence
 //! mechanism: strategies that convert energy into accepted results survive.
-use crate::*;
+use ant3_plugin_api::error::{PResult, fault};
 
+/// Refund on independent-audit acceptance: verified success earns energy.
+pub use crate::limits::ENERGY_ACCEPT_REFUND;
+/// Refund on plain completion of a child contribution.
+pub use crate::limits::ENERGY_COMPLETE_REFUND;
 /// Default root energy when the publisher does not specify one.
 pub use crate::limits::ENERGY_DEFAULT;
 pub use crate::limits::ENERGY_MAX;
@@ -15,10 +19,6 @@ pub use crate::limits::ENERGY_MAX;
 pub use crate::limits::ENERGY_RESERVE;
 /// Conservative bill when the provider reports no usage.
 pub use crate::limits::ENERGY_UNKNOWN_COST;
-/// Refund on independent-audit acceptance: verified success earns energy.
-pub use crate::limits::ENERGY_ACCEPT_REFUND;
-/// Refund on plain completion of a child contribution.
-pub use crate::limits::ENERGY_COMPLETE_REFUND;
 /// Validate a publisher-supplied energy budget.
 pub fn validate_budget(budget: i64) -> PResult<()> {
     if !(ENERGY_RESERVE..=ENERGY_MAX).contains(&budget) {

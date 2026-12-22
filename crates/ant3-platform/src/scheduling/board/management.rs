@@ -4,7 +4,7 @@ use ant3::{
     CancellationToken, Error,
     skills::{LoadedSkill, Skill, SkillInfo},
 };
-use ant3_domain::presets::Configuration;
+use crate::presets::Configuration;
 use ant3_storage::repositories::user_skills as persistence;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ pub(crate) fn names(db: &rusqlite::Connection) -> PResult<Vec<String>> {
 }
 
 fn reserved(name: &str) -> bool {
-    Configuration::skill_options(BUILTINS).contains(&name)
+    ant3_core::roles::skill_options(BUILTINS).contains(&name)
         || matches!(name, "skill_load" | "tool_load")
 }
 
@@ -85,7 +85,7 @@ fn skill_list(tx: &Transaction<'_>, name: Option<&str>) -> PResult<Value> {
         return persistence::detail(tx, name);
     }
     Ok(
-        json!({"items":persistence::summaries(tx)?,"reserved":Configuration::skill_options(BUILTINS)}),
+        json!({"items":persistence::summaries(tx)?,"reserved":ant3_core::roles::skill_options(BUILTINS)}),
     )
 }
 

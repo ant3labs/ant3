@@ -4,7 +4,7 @@ use super::*;
 
 fn key(value: &str) -> PResult<String> {
     let k = value.trim().to_lowercase();
-    if k.is_empty() || k.len() > crate::limits::IDENTIFIER_BYTES {
+    if k.is_empty() || k.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES {
         return Err(fault(400, "invalid_gap_key"));
     }
     Ok(k)
@@ -35,12 +35,12 @@ pub(super) fn offer(
 ) -> PResult<Value> {
     let gap = key(gap)?;
     let title = title.trim();
-    if title.is_empty() || title.len() > crate::limits::TASK_TITLE_BYTES {
+    if title.is_empty() || title.len() > ant3_core::limits::TASK_TITLE_BYTES {
         return Err(fault(400, "invalid_assist_title"));
     }
     let view = coverage::view(tx, root, start)?;
     let areas = view["areas"].as_array().unwrap();
-    if areas.len() >= crate::limits::BOARD_SPLIT_CHILDREN || areas.iter().any(|a| a["key"] == gap) {
+    if areas.len() >= ant3_core::limits::BOARD_SPLIT_CHILDREN || areas.iter().any(|a| a["key"] == gap) {
         return Err(fault(409, "assist_requires_new_gap"));
     }
     tx.execute(

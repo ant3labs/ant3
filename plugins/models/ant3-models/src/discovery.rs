@@ -1,5 +1,6 @@
 use crate::Provider;
-use ant3_domain::{PResult, Protocol, fault};
+use crate::Protocol;
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 impl Provider {
     pub(crate) async fn discover_model_names(&self) -> PResult<Vec<String>> {
@@ -16,9 +17,9 @@ impl Provider {
             .iter()
             .filter_map(|model| model["id"].as_str())
             .filter(|id| {
-                !id.is_empty() && id.len() <= ant3_domain::limits::MODEL_SERVICE_MODEL_BYTES
+                !id.is_empty() && id.len() <= crate::limits::MODEL_SERVICE_MODEL_BYTES
             })
-            .take(ant3_domain::limits::MODEL_SERVICE_MODELS)
+            .take(crate::limits::MODEL_SERVICE_MODELS)
             .map(str::to_owned)
             .collect();
         result.sort_unstable();

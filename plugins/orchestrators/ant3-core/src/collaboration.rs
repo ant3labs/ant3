@@ -74,7 +74,7 @@ pub const GROUPS: &[Group] = &[
 pub struct Preferences(pub BTreeMap<String, BTreeSet<String>>);
 
 impl Preferences {
-    pub fn validate(&self) -> crate::PResult<()> {
+    pub fn validate(&self) -> ant3_plugin_api::error::PResult<()> {
         for (key, values) in &self.0 {
             let row = GROUPS
                 .iter()
@@ -85,7 +85,10 @@ impl Preferences {
                     .iter()
                     .all(|value| row.options.iter().any(|(id, _)| value == id))
             }) {
-                return Err(crate::fault(400, "invalid_collaboration_preferences"));
+                return Err(ant3_plugin_api::error::fault(
+                    400,
+                    "invalid_collaboration_preferences",
+                ));
             }
         }
         Ok(())

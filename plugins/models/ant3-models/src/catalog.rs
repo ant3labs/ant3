@@ -1,5 +1,6 @@
 use crate::Provider;
-use ant3_domain::{PResult, Protocol, fault};
+use crate::Protocol;
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 #[derive(Clone, Default)]
 pub struct Models {

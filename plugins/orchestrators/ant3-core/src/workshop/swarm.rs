@@ -1,11 +1,12 @@
 //! Collaboration opportunity and convergence policy.
 use crate::protocol::board::SwarmAction;
-use ant3_domain::{PResult, board::PublishInput, fault, limits};
+use crate::{board::PublishInput};
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 
 pub fn gap_key(key: &str) -> PResult<String> {
     let key = key.trim().to_lowercase();
-    if key.is_empty() || key.len() > limits::IDENTIFIER_BYTES {
+    if key.is_empty() || key.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES {
         return Err(fault(400, "invalid_gap_key"));
     }
     Ok(key)
@@ -23,7 +24,7 @@ pub fn open_allowed(
         if matches!(area["status"].as_str(), Some("limited" | "supported")) {
             return Err(fault(409, "coverage_reopen_required"));
         }
-    } else if areas.len() >= limits::BOARD_SPLIT_CHILDREN {
+    } else if areas.len() >= crate::limits::BOARD_SPLIT_CHILDREN {
         return Err(fault(409, "coverage_capacity_exhausted"));
     }
     if assists
@@ -32,7 +33,7 @@ pub fn open_allowed(
     {
         return Err(fault(409, "assist_in_progress"));
     }
-    if count >= limits::BOARD_SPLIT_CHILDREN
+    if count >= crate::limits::BOARD_SPLIT_CHILDREN
         || budget["remaining_energy"].as_i64().unwrap_or(0) <= 0
         || budget["estimated_child_capacity"] == 0
     {
@@ -54,7 +55,7 @@ pub fn validate_action(action: &SwarmAction, owner: bool, view: &Value) -> PResu
             if !owner
                 || view["coverage"].is_null()
                 || reason.trim().is_empty()
-                || reason.len() > limits::TASK_PROGRESS_BYTES =>
+                || reason.len() > crate::limits::TASK_PROGRESS_BYTES =>
         {
             Err(fault(409, "swarm_goal_owner_and_reason_required"))
         }

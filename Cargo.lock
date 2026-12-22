@@ -261,8 +261,8 @@ dependencies = [
 name = "ant3-cli"
 version = "0.1.1"
 dependencies = [
- "ant3-domain",
  "ant3-link",
+ "ant3-plugin-api",
  "ant3-server",
  "ant3-storage",
  "chrono",
@@ -299,7 +299,6 @@ dependencies = [
 name = "ant3-core"
 version = "0.1.0"
 dependencies = [
- "ant3-domain",
  "ant3-plugin-api",
  "async-trait",
  "serde",
@@ -321,15 +320,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "zip",
-]
-
-[[package]]
-name = "ant3-domain"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]
@@ -422,7 +412,6 @@ dependencies = [
 name = "ant3-models"
 version = "0.1.0"
 dependencies = [
- "ant3-domain",
  "ant3-plugin-api",
  "async-trait",
  "reqwest 0.13.5",
@@ -438,7 +427,6 @@ name = "ant3-platform"
 version = "0.1.0"
 dependencies = [
  "ant3-core",
- "ant3-domain",
  "ant3-harness",
  "ant3-models",
  "ant3-plugin-api",
@@ -487,7 +475,6 @@ name = "ant3-server"
 version = "0.1.1"
 dependencies = [
  "ant3-core",
- "ant3-domain",
  "ant3-harness",
  "ant3-link",
  "ant3-models",
@@ -554,8 +541,8 @@ dependencies = [
 name = "ant3-storage"
 version = "0.1.0"
 dependencies = [
- "ant3-domain",
  "ant3-harness",
+ "ant3-plugin-api",
  "anyhow",
  "async-trait",
  "rusqlite",
@@ -569,7 +556,6 @@ dependencies = [
 name = "ant3-telemetry"
 version = "0.1.0"
 dependencies = [
- "ant3-domain",
  "ant3-storage",
  "anyhow",
  "opentelemetry",

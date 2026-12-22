@@ -1,5 +1,6 @@
 use crate::{Models, Provider};
-use ant3_domain::{PResult, Protocol, fault};
+use crate::Protocol;
+use ant3_plugin_api::error::{PResult, fault};
 use serde_json::Value;
 use std::collections::BTreeMap;
 const DEFAULT_REASONING_EFFORT: &str = "high";

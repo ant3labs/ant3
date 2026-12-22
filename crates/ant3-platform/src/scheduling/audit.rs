@@ -3,19 +3,22 @@
 //! A fresh reviewer audits the frozen result. The default Soldier verdict
 //! informs operator review. An explicit verification policy can auto-accept
 //! a pass or request changes under a bounded rework budget.
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
+use ant3_core::roles::AntKind;
+use crate::identity::new_id;
 use crate::{
-    domain::*,
     settings::Settings,
     store::{Store, event},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
-pub use ant3_domain::board::BoardVerification;
+pub use ant3_core::board::BoardVerification;
 
-use crate::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
-use crate::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
-use crate::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
+use ant3_core::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
+use ant3_core::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
+use ant3_core::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
 
 fn digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -107,7 +110,7 @@ pub(crate) fn maybe_start(
 }
 
 fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
-    let limit = crate::limits::AUDIT_EVIDENCE_BYTES;
+    let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];
     let original = result.to_string();
     let run = task["run_id"].as_str().unwrap_or_default();
@@ -511,10 +514,10 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
             json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
         );
-        if input.len() > crate::limits::AUDIT_INPUT_BYTES {
+        if input.len() > ant3_core::limits::AUDIT_INPUT_BYTES {
             return settle(tx, &job, "failed", Some("audit_context_too_large"));
         }
-        let run = crate::domain::new_id();
+        let run = crate::identity::new_id();
         tx.execute(
             "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
             params![run, member, input, now()],
@@ -713,7 +716,7 @@ impl Store {
         let reason = verdict["reason"].as_str().unwrap_or_default();
         if !["passed", "failed", "unknown"].contains(&status)
             || reason.trim().is_empty()
-            || reason.len() > crate::limits::AUDIT_REASON_BYTES
+            || reason.len() > ant3_core::limits::AUDIT_REASON_BYTES
             || verdict.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(),"status"|"reason"|"findings"|"objectives"|"source_review"|"memories")))
             || verdict.get("memories").is_some_and(|v| !crate::colony_knowledge::valid(v))
             || verdict.get("source_review").is_some_and(|v|v.as_str().is_none_or(|s|s.trim().is_empty() || s.len()>2048))

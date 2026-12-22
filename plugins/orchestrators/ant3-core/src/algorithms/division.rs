@@ -29,9 +29,9 @@ pub fn stimulus(strength: f64, crowd: usize) -> f64 {
 /// Oscillation suppression: rework chains cool down exponentially and stop
 /// at a bounded chain length, handing the task back to human review instead
 /// of looping between worker and reviewer forever.
-pub use ant3_domain::limits::REWORK_CHAIN_LIMIT;
-pub use ant3_domain::limits::REWORK_COOLDOWN_BASE_MS;
-pub use ant3_domain::limits::REWORK_COOLDOWN_MAX_MS;
+pub use crate::limits::REWORK_CHAIN_LIMIT;
+pub use crate::limits::REWORK_COOLDOWN_BASE_MS;
+pub use crate::limits::REWORK_COOLDOWN_MAX_MS;
 
 /// Cooldown before a reworked task is offered again: base * 2^(chain-1),
 /// capped. Chain counts consecutive changes_requested rounds.
@@ -54,12 +54,12 @@ pub fn cost_adjusted_threshold(threshold: f64, efficiency: f64) -> f64 {
 
 /// A preset with this many consecutive failures and no recent success is
 /// retired from the wandering pool.
-pub use ant3_domain::limits::POOR_PRESET_FAILURES;
+pub use crate::limits::POOR_PRESET_FAILURES;
 /// Self-selection mode: idle peers scan the open board and claim work
 /// themselves; the control plane keeps only physics (capacity, energy,
 /// atomicity). The wandering pool reproduces toward successful presets and
 /// starves out wasteful ones — colony composition emerges from experience.
-pub use ant3_domain::limits::SELF_SELECT_POOL_MAX;
+pub use crate::limits::SELF_SELECT_POOL_MAX;
 
 /// Whether an idle peer responds to a task: probability s²/(s²+θ²) drawn
 /// against a uniform sample in [0,1). Deterministic given the sample.

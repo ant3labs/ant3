@@ -1,5 +1,5 @@
 use super::Provider;
-use ant3_domain::Protocol;
+use crate::Protocol;
 use ant3_plugin_api::model::{ModelInput, ModelReply};
 use ant3_plugin_api::{
     model::TokenUsage,

@@ -139,9 +139,9 @@ pub fn task_prompt(task: &Value) -> String {
         task["title"].as_str().unwrap_or_default(),
         task["instructions"].as_str().unwrap_or_default(),
         task["acceptance"].as_str().unwrap_or_default(),
-        &output[..output.floor_char_boundary(ant3_domain::limits::REWORK_PREVIOUS_OUTPUT_BYTES)],
+        &output[..output.floor_char_boundary(crate::limits::REWORK_PREVIOUS_OUTPUT_BYTES)],
         &feedback
-            [..feedback.floor_char_boundary(ant3_domain::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
+            [..feedback.floor_char_boundary(crate::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
     )
 }
 

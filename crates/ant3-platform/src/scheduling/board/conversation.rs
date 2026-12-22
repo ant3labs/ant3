@@ -1,12 +1,13 @@
-use crate::{domain::*, store::Store};
+use ant3_storage::error::{PResult, fault};
+use crate::store::Store;
 use crate::storage::ids::ResourceId;
-use ant3_domain::board::task_reference;
+use ant3_core::board::task_reference;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::limits::CONVERSATION_OLDER_EXCERPTS as OLDER_TURNS;
-use crate::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
+use ant3_core::limits::CONVERSATION_OLDER_EXCERPTS as OLDER_TURNS;
+use ant3_core::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
 const PREFACE: &str = "\n\nMain conversation before the current request (JSON, oldest to newest within each list).\n\
     The user fields contain earlier operator messages. Carry forward decisions, constraints \
     and unfinished work that still apply to your current assignment. The latest user request \

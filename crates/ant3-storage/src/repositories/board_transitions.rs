@@ -1,6 +1,5 @@
 //! Board state writes used by the collaboration host under its existing transaction.
 use crate::{PResult, fault};
-use ant3_domain::board::PublishInput;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
@@ -8,7 +7,9 @@ pub struct TaskInsert<'a> {
     pub id: &'a str,
     pub root: &'a str,
     pub parent: Option<&'a str>,
-    pub input: &'a PublishInput,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
     pub depth: usize,
     pub source: Option<&'a str>,
     pub state: &'a str,
@@ -18,7 +19,7 @@ pub struct TaskInsert<'a> {
 pub fn insert_task(tx: &Transaction<'_>, task: TaskInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_tasks(id,root_id,parent_id,title,instructions,acceptance,state,depth,source_run_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-        params![task.id,task.root,task.parent,task.input.title,task.input.instructions,task.input.acceptance,task.state,task.depth,task.source,task.created_at],
+        params![task.id,task.root,task.parent,task.title,task.instructions,task.acceptance,task.state,task.depth,task.source,task.created_at],
     )?;
     Ok(())
 }

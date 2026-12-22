@@ -112,4 +112,4 @@ flowchart TB
 
 macOS App 中原先从 ant3-link 导入的 AccessStore、Sharing、ShareOptions、AccessEntry、Gateway 改用 ant3-server::sharing。Connector 仍由 ant3-link 提供，构造和 pair 接口传入 Server 的 transport_providers() 或客户端宿主注册的 TransportProvider 列表，with_discovery 传入宿主的 Arc<dyn RouteCatalogStore>。macOS / iOS App 的修改与安装统一留至阶段 13。
 
-阶段 11 将继续按实际所有者消除 ant3-domain。
+阶段 11 已按实际所有者消除 ant3-domain。

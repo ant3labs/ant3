@@ -4,7 +4,8 @@ use crate::{
     streaming,
     wire::wire_tool_name,
 };
-use ant3_domain::{PResult, Protocol, fault};
+use crate::Protocol;
+use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
     model::{LiveOutput, ModelInput, ModelReply},
