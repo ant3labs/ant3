@@ -51,13 +51,15 @@ pub fn goal_view(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
                 serde_json::json!({"key":key,"objective":objective,"taken_by":taken_by})
             })
             .collect::<Vec<_>>();
-        view["assists"] = serde_json::json!(assists);
-        view["coverage"] = serde_json::json!({
+        if !assists.is_empty() {
+            view["assists"] = serde_json::json!(assists);
+        }
+        view["coverage"] = compact_coverage(serde_json::json!({
             "supported": supported,
             "limited": limited,
             "unresolved": unresolved,
             "areas": coverage_areas,
-        });
+        }));
         view["mode"] = serde_json::json!("swarm");
     }
     if !items.is_empty() {

@@ -142,34 +142,7 @@ fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
 }
 
 pub(crate) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    let start = cycle(tx, root)?;
-    let items = gaps(tx, root, start)?;
-    let (instructions, acceptance, enabled, split) =
-        ant3_storage::repositories::board_workshop::root_details(tx, root, start)?;
-    let mode = if !items.is_empty() {
-        "swarm"
-    } else if split {
-        "fork_join"
-    } else {
-        "solo"
-    };
-    let mut view = json!({"id":root,"mode":mode,
-        "can_recruit":enabled && !split && !closing(tx,root,start)?});
-    let ledger = coverage::view(tx, root, start)?;
-    if !ledger["areas"].as_array().unwrap().is_empty() {
-        let offers = assists::list(tx, root, start)?;
-        if !offers.is_empty() {
-            view["assists"] = json!(offers);
-        }
-        view["coverage"] = coverage::compact(&ledger);
-        view["mode"] = json!("swarm");
-    }
-    if !items.is_empty() {
-        view["goal"] = json!(instructions);
-        view["acceptance"] = json!(acceptance);
-        view["opportunities"] = json!(items);
-    }
-    Ok(view)
+    ant3_storage::repositories::board_workshop::goal_view(tx, root)
 }
 
 impl Store {
