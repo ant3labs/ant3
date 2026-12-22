@@ -339,17 +339,7 @@ fn settle_run(
     state: &str,
     report: &Value,
 ) -> PResult<()> {
-    ant3_storage::repositories::runs::settle_cleanup_tx(tx, run, agent, state, report, now())?;
-    let settled = json!({"instance_id":agent,"state":state});
-    #[cfg(debug_assertions)]
-    let settled = {
-        let mut body = settled;
-        body["debug_build"] = json!(true);
-        body
-    };
-    event(tx, "run.settled", run, settled)?;
-    crate::energy::settle(tx, run, report)?;
-    Ok(())
+    ant3_storage::repositories::runs::settle_run_tx(tx, run, agent, state, report, now())
 }
 
 pub(crate) fn outcome_unknown(value: &Value) -> bool {

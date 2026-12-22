@@ -318,6 +318,30 @@ pub fn settle_cleanup_tx(
     Ok(())
 }
 
+pub fn settle_run_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    state: &str,
+    report: &Value,
+    at: i64,
+) -> PResult<()> {
+    settle_cleanup_tx(tx, run, agent, state, report, at)?;
+    let mut settled = serde_json::json!({"instance_id":agent,"state":state});
+    #[cfg(debug_assertions)]
+    {
+        settled["debug_build"] = serde_json::json!(true);
+    }
+    crate::repositories::events::append_tx(tx, "run.settled", run, &settled, at)?;
+    crate::repositories::lifecycle::settle_energy_tx(
+        tx,
+        run,
+        report,
+        at,
+        crate::repositories::lifecycle::energy_unknown_cost_tx(tx)?,
+    )
+}
+
 pub fn dispatch_generation_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
     Ok(tx.query_row(
         "SELECT generation FROM remote_run_dispatches WHERE run_id=?", [run], |row| row.get(0),

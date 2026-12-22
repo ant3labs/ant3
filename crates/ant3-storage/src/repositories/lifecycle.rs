@@ -187,7 +187,7 @@ fn drain_expired_tx(tx: &Transaction<'_>, agent: &str, at: i64, unknown_cost: i6
     drain_instance_tx(tx, agent, true, at, unknown_cost).map(|_| ())
 }
 
-fn energy_unknown_cost_tx(tx: &Transaction<'_>) -> PResult<i64> {
+pub fn energy_unknown_cost_tx(tx: &Transaction<'_>) -> PResult<i64> {
     Ok(tx
         .query_row(
             "SELECT json_extract(value,'$.unknown_cost') FROM settings WHERE key='energy'",

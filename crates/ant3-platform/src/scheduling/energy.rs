@@ -7,7 +7,6 @@
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::{
-    settings::Settings,
     store::{Store, ledger_event},
 };
 use rusqlite::Transaction;
@@ -55,33 +54,6 @@ fn ledger(
 pub(crate) fn reserve(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<()> {
     let _ = run;
     if available(tx, root)? <= 0 {return Err(fault(409,"energy_exhausted"));}
-    Ok(())
-}
-
-/// Settle a finished Run: release the reservation and bill actual usage.
-/// Unknown usage bills conservatively. Idempotent per Run.
-pub(crate) fn settle(tx: &Transaction<'_>, run: &str, report: &Value) -> PResult<()> {
-    let root = ant3_storage::repositories::energy::root_for_run(tx, run)?;
-    let Some(root) = root else { return Ok(()) };
-    let already = ant3_storage::repositories::energy::settled(tx, run)?;
-    if already {
-        return Ok(());
-    }
-    let reserved = ant3_storage::repositories::energy::reserve_sum(tx, run)?;
-    ant3_storage::repositories::energy::update_reserved(tx, &root, reserved)?;
-    let settings = Settings::load(tx)?.energy;
-    let billed = ant3_storage::repositories::energy::usage_sum(tx, run)?;
-    let usage = &report["usage"];
-    let (cost, kind) = if usage.is_object() {
-        let input = usage["input"].as_u64().unwrap_or(0);
-        let output = usage["output"].as_u64().unwrap_or(0);
-        let cached = usage["cached_input"].as_u64();
-        (usage_cost(input, output, cached), "settle")
-    } else {
-        (settings.unknown_cost, "settle_unknown")
-    };
-    ant3_storage::repositories::energy::add_spent(tx, &root, cost.saturating_sub(billed).max(0))?;
-    ledger(tx, &root, Some(run), kind, cost)?;
     Ok(())
 }
 
