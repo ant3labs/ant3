@@ -888,9 +888,7 @@ impl Store {
         if self.workspace_root().is_err() { return Ok(false); }
         let (name, version) = AntKind::Worker.preset();
         let Some(snapshot) = self.transaction(|tx| {
-            let row: Option<String> = tx.query_row(
-                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-                params![name,version], |row| row.get(0)).optional()?;
+            let row = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?;
             row.map(|body| crate::presets::instantiate_configured(tx,serde_json::from_str(&body)?,&Default::default())).transpose()
         })? else { return Ok(false) };
         let config = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
@@ -960,7 +958,7 @@ impl Store {
     fn recall_member(tx:&Transaction<'_>,id:&str,agent:&str,name:&str,version:&str)->PResult<()> {
         let capacity:bool=tx.query_row("SELECT count(*)<? FROM board_members m JOIN runs r ON m.run_id=r.id WHERE r.state IN ('queued','running','waiting')",[crate::limits::WORKERS],|r|r.get(0))?;
         if !capacity || crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"board_worker_capacity"))}
-        let template:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![name,version],|r|r.get(0)).optional()?.ok_or_else(||fault(409,"board_member_unavailable"))?;
+        let template=ant3_storage::repositories::presets::active_definition_tx(tx,name,version)?.ok_or_else(||fault(409,"board_member_unavailable"))?;
         let snapshot=crate::presets::instantiate_configured(tx,serde_json::from_str(&template)?,&serde_json::Map::new())?;
         if tx.execute("UPDATE instances SET state='busy',snapshot=? WHERE id=? AND state IN ('terminated','ready','suspended') AND (expires_at IS NULL OR expires_at>?) AND NOT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",params![snapshot.to_string(),agent,now(),agent])?!=1{return Err(fault(409,"board_member_unavailable"))}
         let run=new_id();
@@ -1001,13 +999,7 @@ impl Store {
         if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
             return Err(fault(409, "instance_quota_exceeded"));
         }
-        let template: String = tx
-            .query_row(
-                "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-                params![name, version],
-                |r| r.get(0),
-            )
-            .optional()?
+        let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
             .ok_or_else(|| fault(404, "preset_not_found"))?;
         let snapshot = crate::presets::instantiate_configured(
             tx,
