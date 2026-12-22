@@ -43,6 +43,13 @@ pub fn ranked_bodies(tx: &Transaction<'_>, expression: &str) -> PResult<Vec<Stri
 }
 
 impl crate::Database {
+    pub fn knowledge_body_by_id(&self, id: &str) -> PResult<Option<Option<String>>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row("SELECT body FROM colony_knowledge WHERE id=?", [id], |row| row.get(0))
+            .optional()?)
+    }
+
     pub fn learning_requests(&self, run: &str) -> PResult<Vec<String>> {
         self.transaction(|tx| learning_requests(tx, run))
     }

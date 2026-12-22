@@ -94,19 +94,18 @@ impl Store {
     /// Recheck permissions and reconcile conflicts before filtering or paging.
     pub fn colony_memory_entries(&self, q: &str, offset: usize) -> PResult<Vec<MemoryEntry>> {
         use std::collections::{BTreeMap, HashMap, HashSet};
-        self.transaction(|db| {
         let mut shared = BTreeMap::new();
         let mut seen = HashMap::new();
         let mut conflicts = HashSet::new();
         let query = q.trim().to_lowercase();
-        for (topic, raw) in ant3_storage::repositories::knowledge::live_workshop_facts(db, now() - 15_000)? {
+        for (topic, raw) in self.database().live_workshop_facts(now() - 15_000)? {
             let fact: Value = serde_json::from_str(&raw)?;
             let (Some(aspect), Some(text)) = (fact["aspect"].as_str(), fact["text"].as_str())
             else {
                 continue;
             };
             let key = harvest::identity(&topic, aspect);
-            let local = ant3_storage::repositories::knowledge::body_by_id(db, &key)?;
+            let local = self.database().knowledge_body_by_id(&key)?;
             match local {
                 Some(None) => continue, // Forgotten locally.
                 Some(Some(body)) => {
@@ -164,7 +163,7 @@ impl Store {
             0
         };
         let mut items = if query.is_empty() {
-            ant3_storage::repositories::knowledge::list_bodies(db, 30 + shared.len(), start)?
+            self.database().knowledge_list_bodies(30 + shared.len(), start)?
                 .into_iter().map(|raw| decode(&raw)).collect::<PResult<Vec<_>>>()?
         } else {
             search::ranked(self.database(), q, false)?
@@ -199,7 +198,6 @@ impl Store {
             });
         }
         Ok(entries.into_iter().skip(offset - start).take(30).collect())
-        })
     }
 
     pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
