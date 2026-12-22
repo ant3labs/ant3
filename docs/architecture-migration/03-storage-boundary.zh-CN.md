@@ -145,7 +145,7 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 
 当前实测为 Platform 只剩 1 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 56 行，分布在 16 个文件。Demand sweep 的 Trace、Assist、Workshop signal 和事件已经由 `DemandSweepCommand` 在 Storage 的单一事务中提交。Board settlement 的成员结算、Trace、Workshop signal、能量、邀请、生命周期、父任务状态转换和审计启动已经由 Storage typed API 承担，剩余事务入口只服务于审计 reconcile。
 
-当前 `HEAD` 为 `edb76ef`，quickstart 已在这组迁移上重新运行并通过。审计 reconcile 仍需要按 Fleet allocation、reviewer dispatch、verdict settlement 和 auto-rework 继续拆分，不能把该入口视为已收口。
+当前 `HEAD` 为 `f6a6798`，quickstart 已在这组迁移上重新运行并通过。审计 reconcile 仍需要按 Fleet allocation、reviewer dispatch、verdict settlement 和 auto-rework 继续拆分，不能把该入口视为已收口。
 
 审计推进的终态分支已经开始使用 `reconcile_terminal_storage`。取消、过期、结果变化和 reviewer Run 失败的 verification 写入由 `Database::settle_audit` 处理，正常 reviewer dispatch 和 verdict/rework 仍在剩余事务链中。
 

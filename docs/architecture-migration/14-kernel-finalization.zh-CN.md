@@ -93,7 +93,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 本轮仍未完成审计 reconcile 的最后事务入口迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。Board settlement 的成员结算和审计启动已改用 Storage Repository command。回复续接、全量 root publish、Demand sweep、settlement 和审计启动代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
 
-当前 `HEAD` 为 `edb76ef`。本轮重新执行了 quickstart，实际输出为 `Ant³: 4 characters.` 和 `Duplicate delivery reused the settled run: true`。原生 check、严格 Clippy、边界检查、progress 检查和 diff 检查均通过。最后的 `audit::reconcile` 仍保留 Platform 事务，阶段 14 不能据此关闭。
+当前 `HEAD` 为 `f6a6798`。本轮重新执行了 quickstart，实际输出为 `Ant³: 4 characters.` 和 `Duplicate delivery reused the settled run: true`。原生 check、严格 Clippy、边界检查、progress 检查和 diff 检查均通过。最后的 `audit::reconcile` 仍保留 Platform 事务，阶段 14 不能据此关闭。
 
 随后新增了 `reconcile_terminal_storage` 和 `Database::settle_audit`。审计任务被取消、结果过期、结果摘要变更或 reviewer Run 已确认失败时，verification 结算、Fleet 完成、instance drain 和 `board.audit_settled` 事件现在先走 Storage typed command。reviewer dispatch、verdict/rework 和剩余的 audit coordinator 事务仍待迁移。
 
