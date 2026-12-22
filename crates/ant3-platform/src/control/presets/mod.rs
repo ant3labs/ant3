@@ -111,14 +111,11 @@ fn lock_plugin(tx: &Transaction<'_>, reference: &PluginRef) -> PResult<Value> {
     if !valid_name(&reference.id) || !valid_name(&reference.version) {
         return Err(fault(400, "invalid_plugin_reference"));
     }
-    if let Some((body, digest)) = tx
-        .query_row(
-            "SELECT body,digest FROM plugins WHERE id=? AND version=? AND kind='prompt-bundle'",
-            params![reference.id, reference.version],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?
-    {
+    if let Some((body, digest)) = ant3_storage::repositories::presets::prompt_bundle_tx(
+        tx,
+        &reference.id,
+        &reference.version,
+    )? {
         let mut value: Value = serde_json::from_str(&body)?;
         value["digest"] = digest.into();
         return Ok(value);
@@ -378,34 +375,12 @@ impl Store {
             return Err(fault(409, "builtin_preset"));
         }
         self.transaction(|tx| {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
-                params![name, version],
-                |r| r.get::<_, i64>(0),
-            )?
-                != 0;
+            let exists = ant3_storage::repositories::presets::preset_exists(tx, name, version)?;
             if !exists {
                 return Err(fault(404, "preset_not_found"));
             }
-            let active = |sql: &str| -> PResult<i64> {
-                Ok(tx.query_row(sql, params![name, version], |r| {
-                    r.get::<_, i64>(0)
-                })?)
-            };
-            let instances = active(
-                "SELECT count(*) FROM instances WHERE preset_name=? AND preset_version=? AND state!='terminated'",
-            )?;
-            let fleets = active(
-                "SELECT count(*) FROM fleets WHERE preset_name=? AND preset_version=? AND state!='terminated'",
-            )?;
-            let tasks = active(
-                "SELECT count(*) FROM board_tasks WHERE preset_name=? AND preset_version=? AND state NOT IN ('completed','failed','cancelled','interrupted')",
-            )?;
-            let verifications = tx.query_row(
-                "SELECT count(*) FROM board_tasks WHERE state NOT IN ('completed','failed','cancelled','interrupted') AND json_extract(verification,'$.preset_name')=? AND json_extract(verification,'$.preset_version')=?",
-                params![name, version],
-                |r| r.get::<_, i64>(0),
-            )?;
+            let (instances, fleets, tasks, verifications) =
+                ant3_storage::repositories::presets::preset_usage(tx, name, version)?;
             if instances + fleets + tasks + verifications > 0 {
                 return Err(fault(409, "preset_in_use"));
             }
@@ -436,7 +411,11 @@ impl Store {
         }
         ensure_active(&input)?;
         self.transaction(|tx| {
-            if let Some((body, retired))=tx.query_row("SELECT body, retired FROM presets WHERE name=? AND version=?",params![draft.name,draft.version],|r|Ok((r.get::<_,String>(0)?, r.get::<_,bool>(1)?))).optional()? {
+            if let Some((body, retired)) = ant3_storage::repositories::presets::preset_record(
+                tx,
+                &draft.name,
+                &draft.version,
+            )? {
                 if retired { return Err(fault(410, "preset_retired")); }
                 let stored:Value=serde_json::from_str(&body)?;
                 let legacy=serde_json::to_value(core(&stored)?)?;
@@ -491,7 +470,13 @@ impl Store {
             snapshot["publication"]=input;
             let body=serde_json::to_string(&snapshot)?;
             if body.len()>crate::limits::PRESET_SNAPSHOT_BYTES {return Err(fault(400,"preset_snapshot_too_large"));}
-            tx.execute("INSERT INTO presets(name,version,body,created_at) VALUES(?,?,?,?)",params![draft.name,draft.version,body,now()])?;
+            ant3_storage::repositories::presets::insert_preset(
+                tx,
+                &draft.name,
+                &draft.version,
+                &body,
+                now(),
+            )?;
             if let Some(configuration) = draft.configuration {
                 config::save_configuration(self, tx, &draft.name, &draft.version, &body, configuration)?;
             }

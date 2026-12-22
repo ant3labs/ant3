@@ -67,6 +67,70 @@ pub fn retire_preset_tx(tx: &Transaction<'_>, name: &str, version: &str) -> PRes
     Ok(())
 }
 
+pub fn preset_record(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+) -> PResult<Option<(String, bool)>> {
+    Ok(tx
+        .query_row(
+            "SELECT body,retired FROM presets WHERE name=? AND version=?",
+            params![name, version],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn preset_exists(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
+        params![name, version],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn preset_usage(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+) -> PResult<(i64, i64, i64, i64)> {
+    let instances = tx.query_row(
+        "SELECT count(*) FROM instances WHERE preset_name=? AND preset_version=? AND state!='terminated'",
+        params![name, version],
+        |row| row.get(0),
+    )?;
+    let fleets = tx.query_row(
+        "SELECT count(*) FROM fleets WHERE preset_name=? AND preset_version=? AND state!='terminated'",
+        params![name, version],
+        |row| row.get(0),
+    )?;
+    let tasks = tx.query_row(
+        "SELECT count(*) FROM board_tasks WHERE preset_name=? AND preset_version=? AND state NOT IN ('completed','failed','cancelled','interrupted')",
+        params![name, version],
+        |row| row.get(0),
+    )?;
+    let verifications = tx.query_row(
+        "SELECT count(*) FROM board_tasks WHERE state NOT IN ('completed','failed','cancelled','interrupted') AND json_extract(verification,'$.preset_name')=? AND json_extract(verification,'$.preset_version')=?",
+        params![name, version],
+        |row| row.get(0),
+    )?;
+    Ok((instances, fleets, tasks, verifications))
+}
+
+pub fn insert_preset(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+    body: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO presets(name,version,body,created_at) VALUES(?,?,?,?)",
+        params![name, version, body, at],
+    )?;
+    Ok(())
+}
+
 pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
     tx.execute(
         "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',
