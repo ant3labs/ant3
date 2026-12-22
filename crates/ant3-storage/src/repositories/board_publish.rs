@@ -19,6 +19,9 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub automatic_title: bool,
     pub preserved: Option<PreservedPublication<'a>>,
     pub participation: Option<ParticipationPublication<'a>>,
+    pub lineage: Option<LineagePublication<'a>>,
+    pub inline_attachment: Option<InlineAttachment<'a>>,
+    pub max_attachments: usize,
     pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
     pub at: i64,
@@ -39,6 +42,17 @@ pub struct ParticipationPublication<'a> {
     pub members_json: &'a str,
     pub input_json: &'a str,
     pub available_until: i64,
+}
+
+pub struct LineagePublication<'a> {
+    pub agent: &'a str,
+    pub run: &'a str,
+}
+
+pub struct InlineAttachment<'a> {
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub content: &'a [u8],
 }
 
 fn task_receipt(
@@ -127,6 +141,37 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 media_type: file.media_type,
                 max_bytes: command.max_attachment_bytes,
             },
+        )?;
+    }
+    if let Some(file) = &command.inline_attachment {
+        let (count, bytes) = crate::registry::board::attachment_usage(tx, command.id)?;
+        if count + 1 > command.max_attachments
+            || bytes + file.content.len() > command.max_attachment_bytes
+        {
+            return Err(fault(413, "task_attachments_limit"));
+        }
+        crate::registry::board::insert_attachments(
+            tx,
+            command.id,
+            count,
+            &[crate::registry::board::AttachmentRecord {
+                name: file.name,
+                media_type: file.media_type,
+                content: file.content,
+            }],
+        )?;
+    }
+    if let Some(lineage) = &command.lineage {
+        let participation = command
+            .participation
+            .as_ref()
+            .ok_or_else(|| fault(409, "invalid_workshop_lineage"))?;
+        crate::repositories::workshop::participation::insert_lineage(
+            tx,
+            participation.workshop,
+            command.id,
+            lineage.agent,
+            lineage.run,
         )?;
     }
     if let Some(participation) = &command.participation {

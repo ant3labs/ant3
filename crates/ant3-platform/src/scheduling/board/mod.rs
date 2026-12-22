@@ -710,12 +710,14 @@ impl Store {
             PublicationFiles::Preserved(file) => Some(file),
             _ => None,
         };
+        let inline_checkpoint = match &attachments {
+            PublicationFiles::Inline([file]) => Some(file),
+            _ => None,
+        };
         let simple_participation = participation.is_some() && lineage.is_none();
-        let simple_root = (matches!(&attachments, PublicationFiles::Inline([]))
-            || preserved.is_some())
-            && reply_to.is_none()
-            && (participation.is_none() || simple_participation)
-            && lineage.is_none()
+        let simple_successor = participation.is_some() && lineage.is_some() && inline_checkpoint.is_some();
+        let simple_root = reply_to.is_none()
+            && (simple_participation || simple_successor || (participation.is_none() && lineage.is_none() && (matches!(&attachments, PublicationFiles::Inline([])) || preserved.is_some())))
             && ant3_core::board::task_reference(&input.instructions).is_none();
         if simple_root {
             let settings = self.settings_config()?;
@@ -783,6 +785,17 @@ impl Store {
                         }
                     }),
                     participation,
+                    lineage: lineage.map(|(agent, run)| {
+                        ant3_storage::repositories::board_publish::LineagePublication { agent, run }
+                    }),
+                    inline_attachment: inline_checkpoint.map(|file| {
+                        ant3_storage::repositories::board_publish::InlineAttachment {
+                            name: &file.name,
+                            media_type: &file.media_type,
+                            content: &file.content,
+                        }
+                    }),
+                    max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                     at: now(),
