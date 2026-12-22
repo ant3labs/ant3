@@ -273,4 +273,8 @@ impl crate::Database {
             artifacts(tx, Some(&instance), limit)
         })
     }
+
+    pub fn workspace_shared_instance(&self, first: &str, second: &str) -> PResult<bool> {
+        self.transaction(|tx| shared_instance(tx, first, second))
+    }
 }

@@ -279,21 +279,22 @@ impl Store {
         Ok(json!({"artifacts":items,"untrusted_evidence":true}))
     }
     pub fn read_workspace_artifact(&self, run: &str, id: &str) -> PResult<Value> {
-        self.transaction(|tx| {
-            let instance = scope(tx, run)?;
-            let v = artifact_in(tx, id, true)?;
-            if v["instance_id"] != instance {
-                // Immutable snapshots are the stigmergy handoff: peers sharing
-                // a board root (invitation or recruitment) may read them.
-                let shared = ant3_storage::repositories::workspace::shared_instance(
-                    tx, &instance, v["instance_id"].as_str().unwrap(),
-                )?;
-                if !shared && !crate::board::delivered_to(tx,run,&v)? {
+        let instance = self.database().workspace_instance_for_run(run)
+            .map_err(|_| fault(403, "workspace_run_not_authorized"))?;
+        let value = artifact_from_database(self.database(), id, true)?;
+        if value["instance_id"] != instance {
+            let shared = self.database().workspace_shared_instance(
+                &instance,
+                value["instance_id"].as_str().unwrap_or_default(),
+            )?;
+            if !shared {
+                let delivered = self.transaction(|tx| crate::board::delivered_to(tx, run, &value))?;
+                if !delivered {
                     return Err(fault(403, "workspace_artifact_out_of_scope"));
                 }
             }
-            Ok(v)
-        })
+        }
+        Ok(value)
     }
 }
 fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<(Value, Vec<u8>)> {
