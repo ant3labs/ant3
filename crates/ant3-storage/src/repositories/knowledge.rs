@@ -135,6 +135,69 @@ pub fn save(
     index(tx, row, topic, aspect, content)
 }
 
+/// A complete knowledge write assembled by the owning business layer.
+/// Storage keeps the serialized body opaque while owning the transaction,
+/// revision fence, history row and search index.
+pub struct KnowledgeWrite {
+    pub id: String,
+    pub expected_revision: Option<i64>,
+    pub revision: i64,
+    pub updated_at: i64,
+    pub body: String,
+    pub topic: String,
+    pub aspect: String,
+    pub content: String,
+}
+
+impl crate::Database {
+    pub fn save_knowledge(&self, write: KnowledgeWrite) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let current: Option<(i64, Option<String>)> = tx
+                .query_row(
+                    "SELECT revision,body FROM colony_knowledge WHERE id=?",
+                    [&write.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            match (write.expected_revision, current) {
+                (None, Some(_)) => return Err(crate::fault(409, "knowledge_changed")),
+                (Some(expected), Some((actual, Some(_)))) if expected != actual => {
+                    return Err(crate::fault(409, "knowledge_changed"));
+                }
+                (Some(_), Some((_, None))) | (Some(_), None) => {
+                    return Err(crate::fault(404, "knowledge_not_found"));
+                }
+                (Some(_), Some(_)) | (None, None) => {}
+            }
+            save(tx, &write.id, write.revision, write.updated_at, &write.body,
+                &write.topic, &write.aspect, &write.content)
+        })
+    }
+
+    pub fn forget_knowledge(&self, id: &str, expected_revision: i64, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let current: Option<(i64, Option<String>, i64)> = tx
+                .query_row(
+                    "SELECT revision,body,rowid FROM colony_knowledge WHERE id=?",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((revision, body, row)) = current else {
+                return Err(crate::fault(404, "knowledge_not_found"));
+            };
+            if body.is_none() {
+                return Err(crate::fault(404, "knowledge_not_found"));
+            }
+            if revision != expected_revision {
+                return Err(crate::fault(409, "knowledge_changed"));
+            }
+            clear_body(tx, id, at)?;
+            clear_index(tx, row)
+        })
+    }
+}
+
 pub fn current_body(tx: &Transaction<'_>, id: &str) -> PResult<Option<(i64, String)>> {
     Ok(tx
         .query_row(

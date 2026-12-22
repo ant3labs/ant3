@@ -82,6 +82,20 @@ fn save(tx: &Transaction<'_>, item: &Item) -> PResult<()> {
     )
 }
 
+fn storage_write(item: &Item, expected_revision: Option<i64>)
+    -> PResult<ant3_storage::repositories::knowledge::KnowledgeWrite>
+{
+    let body = serde_json::to_string(item)?;
+    let labels = format!("{} {} {}", item.topic, item.title.as_deref().unwrap_or_default(), item.aliases.join(" "));
+    Ok(ant3_storage::repositories::knowledge::KnowledgeWrite {
+        id: item.id.clone(), expected_revision, revision: item.revision,
+        updated_at: item.updated_at, body,
+        topic: search::tokens(&labels).join(" "),
+        aspect: search::tokens(&item.aspect).join(" "),
+        content: search::tokens(&item.text).join(" "),
+    })
+}
+
 #[derive(Serialize)]
 pub struct MemoryEntry {
     #[serde(flatten)]
@@ -242,60 +256,59 @@ impl Store {
         {
             return Err(fault(400, "invalid_knowledge_text"));
         }
-        self.transaction(|tx| {
-            if let Change::Create { title, text } = change {
-                let title = validate_title(&title)?;
-                // Handwritten entries use a separate ID space from harvested facts.
-                if uuid::Uuid::parse_str(id).is_err() {
-                    return Err(fault(400, "invalid_knowledge_id"));
-                }
-                if ant3_storage::repositories::knowledge::body_by_id(tx, id)?.is_some() {
-                    return Err(fault(409, "knowledge_changed"));
-                }
-                return save(tx, &Item {
-                    id: id.into(), title: Some(title.clone()), topic: title,
-                    aliases: vec![], aspect: String::new(), text: text.trim().into(),
-                    state: State::Known, source_task: String::new(), source_run: String::new(),
-                    source: String::new(), quote: String::new(), updated_at: now(),
-                    expires_at: None, revision: 1, corrected: true,
-                });
+        if let Change::Create { title, text } = change {
+            let title = validate_title(&title)?;
+            // Handwritten entries use a separate ID space from harvested facts.
+            if uuid::Uuid::parse_str(id).is_err() {
+                return Err(fault(400, "invalid_knowledge_id"));
             }
-            let (row,raw) = ant3_storage::repositories::knowledge::current_body(tx, id)?
-                .ok_or_else(||fault(404,"knowledge_not_found"))?;
-            let mut i=decode(&raw)?;
-            match change {
-                Change::Create { .. } => unreachable!(),
-                Change::Correct { revision, .. } | Change::Review { revision } | Change::Forget { revision }
-                    if revision != i.revision => return Err(fault(409, "knowledge_changed")),
-                Change::Forget{..}=>{
-                    // A hash-only tombstone prevents late or repeated audits from resurrecting this key.
-                    ant3_storage::repositories::knowledge::clear_body(tx, id, now())?;
-                    return ant3_storage::repositories::knowledge::clear_index(tx, row);
-                }
-                Change::Correct { title, text, .. } => {
-                    if let Some(title) = title {
-                        let title = validate_title(&title)?;
-                        if i.source_task.is_empty() { i.topic = title.clone(); }
-                        i.title = Some(title);
-                        if text.trim() == i.text {
-                            // A rename alone does not confirm or invalidate task evidence.
-                            i.updated_at = now();
-                            i.revision += 1;
-                            return save(tx, &i);
-                        }
+            if self.database().knowledge_body_by_id(id)?.is_some() {
+                return Err(fault(409, "knowledge_changed"));
+            }
+            let item = Item {
+                id: id.into(), title: Some(title.clone()), topic: title,
+                aliases: vec![], aspect: String::new(), text: text.trim().into(),
+                state: State::Known, source_task: String::new(), source_run: String::new(),
+                source: String::new(), quote: String::new(), updated_at: now(),
+                expires_at: None, revision: 1, corrected: true,
+            };
+            return self.database().save_knowledge(storage_write(&item, None)?);
+        }
+        let raw = self.database().knowledge_body_by_id(id)?.flatten()
+            .ok_or_else(||fault(404,"knowledge_not_found"))?;
+        let mut i=decode(&raw)?;
+        let expected_revision = i.revision;
+        match change {
+            Change::Create { .. } => unreachable!(),
+            Change::Correct { revision, .. } | Change::Review { revision } | Change::Forget { revision }
+                if revision != expected_revision => return Err(fault(409, "knowledge_changed")),
+            Change::Forget{..}=>{
+                // A hash-only tombstone prevents late or repeated audits from resurrecting this key.
+                return self.database().forget_knowledge(id, expected_revision, now());
+            }
+            Change::Correct { title, text, .. } => {
+                if let Some(title) = title {
+                    let title = validate_title(&title)?;
+                    if i.source_task.is_empty() { i.topic = title.clone(); }
+                    i.title = Some(title);
+                    if text.trim() == i.text {
+                        // A rename alone does not confirm or invalidate task evidence.
+                        i.updated_at = now();
+                        i.revision += 1;
+                        return self.database().save_knowledge(storage_write(&i, Some(expected_revision))?);
                     }
-                    i.text=text.trim().to_string();
-                    i.state=State::Known;
-                    i.corrected=true;
-                    i.source.clear();
-                    i.quote.clear();
-                    i.expires_at=None;
                 }
-                Change::Review{..}=>{i.state=State::Review;}
+                i.text=text.trim().to_string();
+                i.state=State::Known;
+                i.corrected=true;
+                i.source.clear();
+                i.quote.clear();
+                i.expires_at=None;
             }
-            i.updated_at=now();
-            i.revision+=1;
-            save(tx,&i)
-        })
+            Change::Review{..}=>{i.state=State::Review;}
+        }
+        i.updated_at=now();
+        i.revision+=1;
+        self.database().save_knowledge(storage_write(&i, Some(expected_revision))?)
     }
 }
