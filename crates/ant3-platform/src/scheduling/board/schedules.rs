@@ -342,6 +342,33 @@ pub(super) fn list(tx: &Transaction<'_>, id: Option<&str>) -> PResult<Value> {
     Ok(json!({"now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),"timezone":iana_time_zone::get_timezone().ok(),"items":items}))
 }
 
+pub(super) fn list_storage(store: &Store) -> PResult<Value> {
+    let items = store
+        .database()
+        .schedule_records()?
+        .into_iter()
+        .map(|(id, (due, interval, calendar, paused, file, title, last_task_id, reminder))| {
+            let at = DateTime::<Utc>::from_timestamp_millis(due).map(|value| value.to_rfc3339());
+            let rule = if let Some(ref path) = file {
+                json!({"file":path})
+            } else if let Some(rule) = calendar {
+                json!({"calendar":serde_json::from_str::<Value>(&rule).unwrap_or_default()})
+            } else if let Some(ms) = interval {
+                json!({"every_ms":ms})
+            } else {
+                json!({"at":at})
+            };
+            json!({"id":id,"title":title,"paused":paused,"reminder":reminder,"rule":rule,
+                "next_at":if paused || file.is_some(){None}else{at},"last_task_id":last_task_id})
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),
+        "timezone":iana_time_zone::get_timezone().ok(),
+        "items":items
+    }))
+}
+
 pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     let invalid = || fault(400, "invalid_schedule_change");
     let Change {

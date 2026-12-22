@@ -130,6 +130,21 @@ pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<Sched
     ).optional()?)
 }
 
+impl crate::Database {
+    pub fn schedule_records(&self) -> PResult<Vec<(String, ScheduleRecord)>> {
+        self.transaction(|tx| {
+            scheduled_ids(tx)?
+                .into_iter()
+                .map(|id| {
+                    let record = schedule_record(tx, &id)?
+                        .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+                    Ok((id, record))
+                })
+                .collect()
+        })
+    }
+}
+
 pub type ScheduleProjection = (i64, Option<i64>, Option<String>, bool, bool, bool);
 
 pub fn schedule_projection(
