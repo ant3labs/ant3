@@ -188,3 +188,106 @@ pub fn recruit_member(tx: &Transaction<'_>, instance: &str, root: &str, message:
     )?;
     Ok(())
 }
+
+pub type DeliveryRow = (String, String, String);
+
+pub fn pending_deliveries(tx: &Transaction<'_>) -> PResult<Vec<DeliveryRow>> {
+    let mut statement = tx.prepare(
+        "SELECT m.id,m.recipient_id,i.state FROM messages m JOIN instances i ON i.id=m.recipient_id WHERE m.delivery_state='pending' ORDER BY m.seq LIMIT 32",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn mark_undeliverable(tx: &Transaction<'_>, id: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE messages SET delivery_state='undeliverable',delivery_attempts=delivery_attempts+1,delivery_error='recipient_terminal' WHERE id=?",
+        [id],
+    )?;
+    Ok(())
+}
+
+pub fn mark_delivered(tx: &Transaction<'_>, id: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE messages SET delivery_state='delivered',delivery_attempts=delivery_attempts+1,
+         delivered_at=?1,received_at=CASE WHEN inbox_state IS NULL THEN ?1 ELSE received_at END,
+         inbox_state=coalesce(inbox_state,'pending') WHERE id=?2",
+        params![at, id],
+    )?;
+    Ok(())
+}
+
+pub type SettlementRow = (String, String, Option<String>);
+
+pub fn pending_settlements(tx: &Transaction<'_>) -> PResult<Vec<SettlementRow>> {
+    let mut statement = tx.prepare(
+        "SELECT m.id,r.state,r.report FROM messages m JOIN runs r ON r.id=m.inbox_run_id WHERE m.inbox_state IN ('queued','running') AND r.state!='waiting' AND m.inbox_state!=r.state ORDER BY m.received_at,m.id LIMIT 32",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn update_consumption(
+    tx: &Transaction<'_>,
+    id: &str,
+    state: &str,
+    error: Option<&str>,
+    finished_at: Option<i64>,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE messages SET inbox_state=?,inbox_error=?,finished_at=? WHERE id=?",
+        params![state, error, finished_at, id],
+    )?;
+    Ok(())
+}
+
+pub type PendingInboxRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+pub fn pending_inbox(tx: &Transaction<'_>) -> PResult<Vec<PendingInboxRow>> {
+    let mut statement = tx.prepare(
+        "SELECT m.id,m.recipient_id,m.text,m.correlation_id,m.causation_id,m.sender_kind,m.sender_instance_id,m.source_run_id FROM messages m JOIN instances a ON a.id=m.recipient_id WHERE m.inbox_state='pending' AND (a.state IN ('terminated','draining') OR (a.state='ready' AND NOT EXISTS(SELECT 1 FROM messages blocked WHERE blocked.recipient_id=m.recipient_id AND blocked.inbox_state='unknown' AND blocked.inbox_resolved_at IS NULL))) ORDER BY m.seq LIMIT 32",
+    )?;
+    statement.query_map([], |row| Ok((
+        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+        row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?,
+    )))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn recipient_blocked(tx: &Transaction<'_>, recipient: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE recipient_id=? AND inbox_state='unknown' AND inbox_resolved_at IS NULL)",
+        [recipient], |row| row.get(0),
+    )?)
+}
+
+pub fn queue_inbox_run(
+    tx: &Transaction<'_>,
+    run: &str,
+    recipient: &str,
+    message: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
+        params![run, recipient, message, at],
+    )?;
+    tx.execute("UPDATE instances SET state='busy' WHERE id=?", [recipient])?;
+    Ok(())
+}
+
+pub fn acknowledge_inbox(tx: &Transaction<'_>, id: &str, run: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE messages SET inbox_state='queued',inbox_run_id=?,ack_at=? WHERE id=? AND inbox_state='pending'",
+        params![run, at, id],
+    )?;
+    Ok(())
+}
