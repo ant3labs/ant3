@@ -91,9 +91,6 @@ pub(crate) fn record_review(
     )
 }
 
-pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    task(tx, id)
-}
 fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Vec<Value>> {
     board_read_models::pending_questions(tx, root, task, now())
 }

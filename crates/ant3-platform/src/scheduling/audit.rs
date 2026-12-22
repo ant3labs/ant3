@@ -346,7 +346,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
     let mut job = detail(tx, id)?;
     if job["state"]=="pending" && !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(());}
     let task_id = job["task_id"].as_str().unwrap().to_owned();
-    let task = crate::board::task_view(tx, &task_id)?;
+    let task = crate::board::task(tx, &task_id)?;
     // A cancelled or reopened task retires its audit; the frozen evidence no
     // longer describes the live work.
     if task["state"] != "completed" {
