@@ -143,6 +143,23 @@ impl crate::Database {
                 .collect()
         })
     }
+
+    pub fn schedule_record_with_task(
+        &self,
+        task: &str,
+    ) -> PResult<(ScheduleRecord, String, String)> {
+        self.transaction(|tx| {
+            let record = schedule_record(tx, task)?
+                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            let task = crate::repositories::board::task_base(tx, task)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            Ok((
+                record,
+                task["instructions"].as_str().unwrap_or_default().to_owned(),
+                task["acceptance"].as_str().unwrap_or_default().to_owned(),
+            ))
+        })
+    }
 }
 
 pub type ScheduleProjection = (i64, Option<i64>, Option<String>, bool, bool, bool);

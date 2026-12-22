@@ -246,9 +246,10 @@ impl Store {
             return match name {
                 "platform.skill.list" => skill_list_storage(self, args["name"].as_str()),
                 "platform.skill.save" => save_direct(self, args, &root, turn),
-                "platform.schedule.list" if args["id"].is_null() => {
-                    schedules::list_storage(self)
-                }
+                "platform.schedule.list" => schedules::list_storage(
+                    self,
+                    args["id"].as_str(),
+                ),
                 _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };
         }
