@@ -30,11 +30,7 @@ impl ControlPlaneTick {
         reviewers: Reviewers,
         cancel: CancellationToken,
     ) -> PResult<()> {
-        store.recover_expired_run_leases()?;
-        store.reconcile_fleets()?;
-        store.reconcile_messages()?;
-        store.reconcile_board_with_reviewers(reviewers)?;
-        store.core_status()?;
+        self.reconcile(store, reviewers)?;
 
         if !store.core_enabled()? {
             self.router = None;
@@ -61,6 +57,15 @@ impl ControlPlaneTick {
                 .route_pending(store, &active_models, cancel)
                 .await?;
         }
+        Ok(())
+    }
+
+    pub fn reconcile(&self, store: &Store, reviewers: Reviewers) -> PResult<()> {
+        store.recover_expired_run_leases()?;
+        store.reconcile_fleets()?;
+        store.reconcile_messages()?;
+        store.reconcile_board_with_reviewers(reviewers)?;
+        store.core_status()?;
         Ok(())
     }
 }
