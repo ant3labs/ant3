@@ -1,6 +1,6 @@
 # Ant³ 官方预制插件
 
-`plugins/` 是官方插件的目标根目录。插件实现按能力类别分组，宿主基础设施继续位于 `crates/`，插件通过 `ant3-plugin-api` 与 `ant3-plugin-host` 接入。
+`plugins/` 是官方插件的目标根目录。插件实现按能力类别分组，宿主基础设施和分布式研发线继续位于 `crates/`，插件通过 `ant3-plugin-api` 与 `ant3-plugin-host` 接入。
 
 ## 已迁移
 

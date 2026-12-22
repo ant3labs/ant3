@@ -579,6 +579,32 @@
     "path": "support"
   },
   {
+    "id": "distributed-isolation",
+    "name": "多设备协作隔离契约",
+    "phase": "P4",
+    "status": "partial",
+    "detail": "ant3-distributed 已建立拓扑、成员、调度、镜像复制、租约 fencing、分块、交付、交接和远程 Worker 的隔离契约。生产 Workshop、Server、Worker 和 Link 实现仍未接入该 crate，分布式一致性与网络分区处理继续单独研发。",
+    "source": [
+      "crates/ant3-distributed/src/lib.rs",
+      "crates/ant3-distributed/src/protocol.rs",
+      "crates/ant3-distributed/src/topology.rs",
+      "crates/ant3-distributed/src/membership.rs",
+      "crates/ant3-distributed/src/dispatch.rs",
+      "crates/ant3-distributed/src/replication.rs",
+      "crates/ant3-distributed/src/transfers.rs",
+      "crates/ant3-distributed/src/deliveries.rs",
+      "crates/ant3-distributed/src/handoff.rs",
+      "crates/ant3-distributed/src/leases.rs",
+      "crates/ant3-distributed/src/remote_worker.rs"
+    ],
+    "target": [
+      "crates/ant3-distributed/"
+    ],
+    "verification": "pending",
+    "scope": "deferred",
+    "path": "governance"
+  },
+  {
     "id": "runtime-settings",
     "name": "运行时机制参数",
     "phase": "P3",

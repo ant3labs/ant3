@@ -53,6 +53,7 @@
 | 身份、授权与审批 | 部分实现 | 本机运行验收 | 本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。 |
 | 监督 Worker 与所有权 fencing | 规划中 | 待实现 | 使用嵌入式本地 Worker；没有独立进程、所有权 fencing 或跨进程租约。 |
 | 远程控制面与 PostgreSQL | 规划中 | 待实现 | 没有多机器 Worker、网络分区对账、分布式背压或滚动升级兼容契约。 |
+| 多设备协作隔离契约 | 部分实现 | 待验证 | ant3-distributed 已建立拓扑、成员、调度、镜像复制、租约 fencing、分块、交付、交接和远程 Worker 的隔离契约。生产 Workshop、Server、Worker 和 Link 实现仍未接入该 crate，分布式一致性与网络分区处理继续单独研发。 |
 | 宿主工具执行隔离 | 规划中 | 待实现 | 本机工具与 ACP 执行器按宿主用户权限执行。按平台接入操作系统级沙箱为后续工作。 |
 
 ## 当前模块 → 目标目录
@@ -90,6 +91,7 @@
 | 远程控制面与 PostgreSQL | 尚无实现模块 | `crates/ant3-storage/src/`<br>`crates/ant3-worker/src/backends/` |
 | 涌现评估基线 | 尚无实现模块 | `docs/evaluation/` |
 | 发行、生态与验收套件 | `.github/workflows/check.yml`<br>`docs/getting-started.zh-CN.md` | `deploy/`<br>`examples/`<br>`docs/` |
+| 多设备协作隔离契约 | `crates/ant3-distributed/src/lib.rs`<br>`crates/ant3-distributed/src/protocol.rs`<br>`crates/ant3-distributed/src/topology.rs`<br>`crates/ant3-distributed/src/membership.rs`<br>`crates/ant3-distributed/src/dispatch.rs`<br>`crates/ant3-distributed/src/replication.rs`<br>`crates/ant3-distributed/src/transfers.rs`<br>`crates/ant3-distributed/src/deliveries.rs`<br>`crates/ant3-distributed/src/handoff.rs`<br>`crates/ant3-distributed/src/leases.rs`<br>`crates/ant3-distributed/src/remote_worker.rs` | `crates/ant3-distributed/` |
 | 运行时机制参数 | `crates/ant3-platform/src/settings.rs` | `crates/ant3-platform/src/settings.rs` |
 | 宿主工具执行隔离 | `crates/ant3-worker/src/local.rs`<br>`plugins/tools/ant3-shell/src/process.rs` | `crates/ant3-worker/src/` |
 
@@ -121,6 +123,21 @@ crates/
 │   │   └── task_output.rs
 │   ├── Cargo.toml
 │   └── build.rs
+├── ant3-distributed/
+│   ├── src/
+│   │   ├── deliveries.rs
+│   │   ├── dispatch.rs
+│   │   ├── handoff.rs
+│   │   ├── leases.rs
+│   │   ├── lib.rs
+│   │   ├── membership.rs
+│   │   ├── protocol.rs
+│   │   ├── remote_worker.rs
+│   │   ├── replication.rs
+│   │   ├── topology.rs
+│   │   └── transfers.rs
+│   ├── Cargo.toml
+│   └── README.zh-CN.md
 ├── ant3-link/
 │   ├── src/
 │   │   ├── client.rs

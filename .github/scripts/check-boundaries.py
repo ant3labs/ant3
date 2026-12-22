@@ -38,6 +38,12 @@ for name in graph:
     closure(name)
 assert 'ant3-domain' not in packages
 assert not (root / 'crates/ant3-domain').exists()
+assert 'ant3-distributed' in packages
+for name in ['ant3-core', 'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli']:
+    assert 'ant3-distributed' not in closure(name), name
+assert not (closure('ant3-distributed') & {
+    'ant3-storage', 'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-link', 'rusqlite'
+}), 'ant3-distributed'
 for name in ['ant3-models', 'ant3-core']:
     assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'}), name
 assert not closure('ant3-storage') & {'ant3-core'}

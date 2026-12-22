@@ -29,7 +29,7 @@
 | 10 | [Link 收窄](10-link-boundary.zh-CN.md) | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector；SSH 传输独立 | **代码完成，共享 Gateway 与 Connector 验收通过** |
 | 11 | [移除 ant3-domain](11-remove-domain.zh-CN.md) | 按实际所有者迁移共享类型、权限、模型协议和容量常量，删除独立 crate | **代码完成，真实 daemon 验收通过** |
 | 12 | [预制插件目录整理](12-plugin-layout.zh-CN.md) | 将官方实现移动到 plugins/，清理兼容导出和旧路径 | **代码完成，目录边界检查通过** |
-| 13 | 分布式设备协作隔离 | 将多设备 Workshop、远程 Worker、镜像、分块、交付和交接代码独立到 ant3-distributed，暂不接入主链路 | **开发中，暂不接入** |
+| 13 | [分布式设备协作隔离](13-distributed-isolation.zh-CN.md) | 将多设备 Workshop、远程 Worker、镜像、分块、交付和交接代码独立到 ant3-distributed，暂不接入主链路 | **契约 crate 已建立，开发中，暂不接入** |
 | 14 | 内核最终收口与迁移复核 | 全仓整理内核代码，审计迁移遗漏、兼容遗留、依赖边界、公开契约和文档漂移 | 待开始 |
 | 15 | App 接入 | 最后修改 macOS App 和 iOS App，接入稳定后的内核协议 | 待开始 |
 
