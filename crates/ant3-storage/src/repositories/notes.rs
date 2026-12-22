@@ -96,6 +96,23 @@ pub fn list_notes_tx(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
 }
 
 impl crate::Database {
+    pub fn active_note(&self, root: &str, key: &str) -> PResult<Option<Value>> {
+        let connection = self.lock()?;
+        let body: Option<String> = connection
+            .query_row(
+                "SELECT json_object('key',key,'revision',revision,'body',body,'status',status,
+                    'support',json(support),'support_score',support_score,'source_run_id',source_run_id,
+                    'superseded_by',superseded_by,'created_at',created_at)
+                 FROM board_notes WHERE root_id=? AND key=? AND status='active'
+                 ORDER BY revision DESC LIMIT 1",
+                params![root, key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        body.map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .transpose()
+    }
+
     pub fn board_notes(&self, root: &str) -> PResult<Vec<Value>> {
         let connection = self.lock()?;
         let exists: bool = connection.query_row(

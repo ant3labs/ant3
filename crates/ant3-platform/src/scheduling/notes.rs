@@ -131,30 +131,28 @@ impl Store {
     pub fn compose_sections(&self, run: &str, sections: &Value) -> PResult<String> {
         let parts = sections.as_array().filter(|p| (1..=64).contains(&p.len()))
             .ok_or_else(|| fault(400,"invalid_document_sections"))?;
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx,run)?;
-            let root = scope["root_id"].as_str().unwrap();
-            let mut text = String::new();
-            let mut selected = std::collections::HashSet::new();
-            for (index,part) in parts.iter().enumerate() {
-                if index>0 { text.push_str("\n\n"); }
-                if let Some(literal) = part.as_str() {
-                    text.push_str(literal);
-                } else {
-                    let key = part["key"].as_str().filter(|k| !k.is_empty() && k.len()<=ant3_plugin_api::identity::IDENTIFIER_BYTES)
-                        .ok_or_else(|| fault(400,"invalid_document_sections"))?;
-                    if !selected.insert(key) || part.as_object().unwrap().len()!=2 || !part["revision"].is_u64() {
-                        return Err(fault(400,"invalid_document_sections"));
-                    }
-                    let note = current(tx,root,key)?.filter(|n| n["revision"]==part["revision"])
-                        .ok_or_else(|| fault(409,"section_revision_changed"))?;
-                    text.push_str(note["body"].as_str().unwrap());
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"].as_str().unwrap();
+        let mut text = String::new();
+        let mut selected = std::collections::HashSet::new();
+        for (index,part) in parts.iter().enumerate() {
+            if index>0 { text.push_str("\n\n"); }
+            if let Some(literal) = part.as_str() {
+                text.push_str(literal);
+            } else {
+                let key = part["key"].as_str().filter(|k| !k.is_empty() && k.len()<=ant3_plugin_api::identity::IDENTIFIER_BYTES)
+                    .ok_or_else(|| fault(400,"invalid_document_sections"))?;
+                if !selected.insert(key) || part.as_object().unwrap().len()!=2 || !part["revision"].is_u64() {
+                    return Err(fault(400,"invalid_document_sections"));
                 }
-                if text.len()>ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES {return Err(fault(400,"workspace_file_too_large"));}
+                let note = self.database().active_note(root,key)?.filter(|n| n["revision"]==part["revision"])
+                    .ok_or_else(|| fault(409,"section_revision_changed"))?;
+                text.push_str(note["body"].as_str().unwrap());
             }
-            if selected.is_empty() {return Err(fault(400,"invalid_document_sections"));}
-            Ok(text)
-        })
+            if text.len()>ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES {return Err(fault(400,"workspace_file_too_large"));}
+        }
+        if selected.is_empty() {return Err(fault(400,"invalid_document_sections"));}
+        Ok(text)
     }
 
     /// Agent read: active notes plus recent superseded history per key.
