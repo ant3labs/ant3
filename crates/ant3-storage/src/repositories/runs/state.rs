@@ -31,6 +31,30 @@ pub fn run_json_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
         .optional()?)
 }
 
+impl crate::Database {
+    pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT cancel_requested FROM runs WHERE id=?",
+            [run],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn run_json(&self, run: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT json_object('id',id,'instance_id',instance_id,'state',state,'input',input,
+                    'report',json(report),'created_at',created_at,'started_at',started_at,
+                    'finished_at',finished_at) FROM runs WHERE id=?",
+                [run],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
+
 pub fn remote_dispatch_generation_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
     Ok(tx
         .query_row(

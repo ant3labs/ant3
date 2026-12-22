@@ -350,9 +350,8 @@ impl Store {
     }
 }
 
-fn latest_input(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<i64> {
+fn latest_input(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
     ant3_storage::repositories::interaction::latest_input(tx, run)
-        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String {

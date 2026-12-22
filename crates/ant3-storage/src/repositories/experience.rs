@@ -48,6 +48,27 @@ pub fn list(tx: &Transaction<'_>) -> PResult<Vec<Experience>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+impl crate::Database {
+    pub fn experience_list(&self) -> PResult<Vec<Experience>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT preset_name,preset_version,successes,failures,energy_spent FROM swarm_experience ORDER BY preset_name,preset_version",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok(Experience {
+                    name: row.get(0)?,
+                    version: row.get(1)?,
+                    successes: row.get(2)?,
+                    failures: row.get(3)?,
+                    energy_spent: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}
+
 pub fn active_presets(tx: &Transaction<'_>) -> PResult<Vec<Experience>> {
     let mut statement = tx.prepare(
         "SELECT p.name,p.version,coalesce(e.successes,0),coalesce(e.failures,0),coalesce(e.energy_spent,0)

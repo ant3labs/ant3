@@ -52,3 +52,4 @@ mod telemetry;
 pub use types::{CliServerStatus, PairingAccess, PairingRedemption, TelemetrySettings};
 
 pub mod user_skills;
+pub mod transactions;

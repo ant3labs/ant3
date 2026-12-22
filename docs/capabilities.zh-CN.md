@@ -376,6 +376,7 @@ crates/
 │   │   │   ├── telemetry.rs
 │   │   │   ├── telemetry_export.rs
 │   │   │   ├── traces.rs
+│   │   │   ├── transactions.rs
 │   │   │   ├── types.rs
 │   │   │   ├── user_skills.rs
 │   │   │   ├── web_pages.rs

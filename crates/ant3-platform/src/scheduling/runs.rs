@@ -32,7 +32,7 @@ impl Store {
         })
     }
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
-        self.transaction(|tx| ant3_storage::repositories::runs::cancel_requested_tx(tx, run))
+        self.database().cancel_requested(run)
     }
     pub fn recover_startup(&self) -> PResult<()> {
         self.transaction(|tx| {
@@ -105,7 +105,7 @@ impl Store {
         })
     }
     pub fn run(&self, id: &str) -> PResult<Value> {
-        let body = self.transaction(|tx| ant3_storage::repositories::runs::run_json_tx(tx, id))?
+        let body = self.database().run_json(id)?
             .ok_or_else(|| fault(404, "run_not_found"))?;
         Ok(serde_json::from_str(&body)?)
     }

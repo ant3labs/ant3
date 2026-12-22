@@ -51,9 +51,9 @@ pub(crate) fn evidence(tx: &Transaction<'_>, name: &str, version: &str) -> PResu
 impl Store {
     /// Operator view of preset experience across the swarm.
     pub fn preset_experience(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            let reserve = 2_000;
-            let rows = ant3_storage::repositories::experience::list(tx)?.into_iter()
+        let reserve = 2_000;
+        let rows = self.database().experience_list()?
+                .into_iter()
                 .map(|row| {
                     let ant3_storage::repositories::experience::Experience {name,version,successes,failures,energy_spent}=row;
                     let eff = efficiency(successes, energy_spent, reserve);
@@ -68,7 +68,6 @@ impl Store {
                     })
                 })
                 .collect();
-            Ok(rows)
-        })
+        Ok(rows)
     }
 }

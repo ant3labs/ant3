@@ -378,7 +378,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
     }
     if job["state"] == "pending" {
         if job["fleet_id"].is_null() {
-            tx.execute_batch("SAVEPOINT audit_allocation;")?;
+            ant3_storage::repositories::transactions::savepoint(tx, "audit_allocation")?;
             let result = crate::fleets::create_in(
                 tx,
                 &crate::fleets::FleetPlan {
@@ -393,14 +393,14 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             );
             match result {
                 Ok(fleet) => {
-                    tx.execute_batch("RELEASE audit_allocation;")?;
+                    ant3_storage::repositories::transactions::release(tx, "audit_allocation")?;
                     ant3_storage::repositories::audit::assign_fleet(
                         tx, id, fleet["fleet_id"].as_str().unwrap(),
                     )?;
                     job = detail(tx, id)?;
                 }
                 Err(e) => {
-                    tx.execute_batch("ROLLBACK TO audit_allocation; RELEASE audit_allocation;")?;
+                    ant3_storage::repositories::transactions::rollback_to(tx, "audit_allocation")?;
                     return settle(tx, &job, "failed", Some(&e.1));
                 }
             }

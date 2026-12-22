@@ -81,7 +81,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         if quota >= crate::limits::INSTANCES {
             break;
         }
-        tx.execute_batch("SAVEPOINT wander_spawn;")?;
+        ant3_storage::repositories::transactions::savepoint(tx, "wander_spawn")?;
         let result = crate::fleets::create_in(
             tx,
             &crate::fleets::FleetPlan {
@@ -96,7 +96,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         );
         match result {
             Ok(fleet) => {
-                tx.execute_batch("RELEASE wander_spawn;")?;
+                ant3_storage::repositories::transactions::release(tx, "wander_spawn")?;
                 // Tag the fleet as wandering stock so maintenance can find it.
                 ant3_storage::repositories::selfselect::set_fleet_wandering(tx, fleet["fleet_id"].as_str().unwrap())?;
                 event(
@@ -107,7 +107,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
                 )?;
             }
             Err(_) => {
-                tx.execute_batch("ROLLBACK TO wander_spawn; RELEASE wander_spawn;")?;
+                ant3_storage::repositories::transactions::rollback_to(tx, "wander_spawn")?;
             }
         }
     }

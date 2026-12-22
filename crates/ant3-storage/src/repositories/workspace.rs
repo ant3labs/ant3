@@ -5,6 +5,12 @@ use serde_json::Value;
 
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 
+pub enum ArtifactContent {
+    Null,
+    Text(String),
+    Blob(Vec<u8>),
+}
+
 pub fn instance_for_run(tx: &Transaction<'_>, run: &str) -> PResult<String> {
     Ok(tx.query_row("SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'", [run], |row| row.get(0))?)
 }
@@ -60,7 +66,12 @@ pub fn insert_artifact_blob(tx: &Transaction<'_>, id: &str, instance: &str, run:
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, content: rusqlite::types::Value, digest: &str, bytes: usize, at: i64) -> PResult<()> {
+pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, content: ArtifactContent, digest: &str, bytes: usize, at: i64) -> PResult<()> {
+    let content = match content {
+        ArtifactContent::Null => rusqlite::types::Value::Null,
+        ArtifactContent::Text(text) => rusqlite::types::Value::Text(text),
+        ArtifactContent::Blob(bytes) => rusqlite::types::Value::Blob(bytes),
+    };
     tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,content,digest,bytes,at])?;
     Ok(())
 }

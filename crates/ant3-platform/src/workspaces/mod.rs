@@ -189,7 +189,7 @@ impl Store {
                 let hash=copy_snapshot(&mut file,len,std::io::sink())?;
                 file.rewind().map_err(|_|fault(500,"workspace_io_error"))?;
                 large=Some((file,len,hash));
-                ("binary","application/octet-stream",rusqlite::types::Value::Null)
+                ("binary","application/octet-stream",ant3_storage::repositories::workspace::ArtifactContent::Null)
             } else {
             let mut bytes=Vec::with_capacity(len as usize);
             file.take(len+1).read_to_end(&mut bytes).map_err(|_|fault(500,"workspace_io_error"))?;
@@ -200,10 +200,10 @@ impl Store {
             }
             match String::from_utf8(bytes) {
                 Ok(text) if text.len() <= MAX_BYTES && !text.contains('\0') => (
-                    "file", "text/plain; charset=utf-8", rusqlite::types::Value::Text(text),
+                    "file", "text/plain; charset=utf-8", ant3_storage::repositories::workspace::ArtifactContent::Text(text),
                 ),
-                Ok(text) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(text.into_bytes())),
-                Err(error) => ("binary", "application/octet-stream", rusqlite::types::Value::Blob(error.into_bytes())),
+                Ok(text) => ("binary", "application/octet-stream", ant3_storage::repositories::workspace::ArtifactContent::Blob(text.into_bytes())),
+                Err(error) => ("binary", "application/octet-stream", ant3_storage::repositories::workspace::ArtifactContent::Blob(error.into_bytes())),
             }
             }
         } else {
@@ -214,14 +214,13 @@ impl Store {
             (
                 "json",
                 "application/json",
-                rusqlite::types::Value::Text(text),
+                ant3_storage::repositories::workspace::ArtifactContent::Text(text),
             )
         };
         let bytes = match &content {
-            rusqlite::types::Value::Text(text) => text.as_bytes(),
-            rusqlite::types::Value::Blob(bytes) => bytes.as_slice(),
-            rusqlite::types::Value::Null => &[][..],
-            _ => unreachable!(),
+            ant3_storage::repositories::workspace::ArtifactContent::Text(text) => text.as_bytes(),
+            ant3_storage::repositories::workspace::ArtifactContent::Blob(bytes) => bytes.as_slice(),
+            ant3_storage::repositories::workspace::ArtifactContent::Null => &[][..],
         };
         let byte_len = bytes.len();
         let checksum=large.as_ref().map_or_else(||digest(bytes),|(_,_,hash)|hash.clone());

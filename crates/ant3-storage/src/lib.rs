@@ -33,6 +33,18 @@ const MIGRATIONS: &[(i64, &str)] = &[
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
 impl Database {
+    pub fn queue_direct_run(
+        &self,
+        instance: &str,
+        input: &str,
+        key: &str,
+        run: &str,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            repositories::direct::queue_direct_tx(tx, instance, input, key, run, now())
+        })
+    }
+
     pub fn open(path: &Path) -> PResult<Self> {
         let connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
