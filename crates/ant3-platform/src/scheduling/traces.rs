@@ -201,7 +201,6 @@ impl Store {
             return Err(fault(400, "invalid_perception_threshold"));
         }
         let scope = self.database().active_board_scope(run)?;
-        let cfg = self.settings_config()?.traces;
         let at = now();
         let traces = self
             .database()
