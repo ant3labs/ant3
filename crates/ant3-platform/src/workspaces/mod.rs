@@ -214,15 +214,13 @@ impl Store {
             )?
         };
         if let Some(root) = self.database().claimed_root_for_run(run)? {
-            self.board_transaction(|tx| {
-                crate::board::workshop::signal(
-                    tx,
-                    &root,
-                    run,
-                    "artifact",
-                    json!({"id":value["id"],"name":input.name,"digest":checksum,"provisional":true}),
-                )
-            })?;
+            self.database().workshop_signal(
+                &root,
+                run,
+                "artifact",
+                &json!({"id":value["id"],"name":input.name,"digest":checksum,"provisional":true}),
+                now(),
+            )?;
         }
         Ok(value)
     }
