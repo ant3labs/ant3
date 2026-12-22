@@ -337,9 +337,6 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     value["reuse_count"] = json!(ant3_storage::repositories::traces::reuse_count(tx, id)?);
     Ok(value)
 }
-fn task_ids(tx: &Transaction<'_>, root: Option<&str>) -> PResult<Vec<String>> {
-    board_read_models::task_ids(tx, root)
-}
 fn scope(tx: &Transaction<'_>, run: &str, active: bool) -> PResult<Option<Value>> {
     let Some(scope) = board_read_models::scope(tx, run)? else {
         return Ok(None);
@@ -889,7 +886,7 @@ impl Store {
             let roots = board_read_models::snapshot_root_ids(tx, ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
             let mut tasks=vec![];let mut agents=vec![];
             for root in &roots {
-                for id in task_ids(tx,Some(root))? {tasks.push(preview(task(tx,&id)?));}
+                for id in board_read_models::task_ids(tx,Some(root))? {tasks.push(preview(task(tx,&id)?));}
                 agents.extend(board_read_models::root_agents(tx, root)?);
             }
             let count = board_read_models::root_count(tx)?;
@@ -1104,9 +1101,9 @@ impl Store {
                     visible.extend(children);
                 }
                 // Keep board order (created_at,rowid) within the neighborhood.
-                task_ids(tx,Some(root))?.into_iter().filter(|id|visible.contains(id)).collect::<Vec<_>>()
+                board_read_models::task_ids(tx,Some(root))?.into_iter().filter(|id|visible.contains(id)).collect::<Vec<_>>()
             } else {
-                task_ids(tx,Some(root))?
+                board_read_models::task_ids(tx,Some(root))?
             };
             let tasks=ids.iter().skip(offset).take(limit).map(|id|task(tx,id).map(|mut t| {
                 t.as_object_mut().unwrap().remove("workshop");
