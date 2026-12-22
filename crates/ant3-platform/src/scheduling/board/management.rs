@@ -37,13 +37,6 @@ impl Skill for UserSkill {
     }
 }
 
-pub(crate) fn names_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
-    Ok(persistence::names_tx(tx)?
-        .into_iter()
-        .filter(|name| !reserved(name))
-        .collect())
-}
-
 fn reserved(name: &str) -> bool {
     ant3_core::roles::skill_options(BUILTINS).contains(&name)
         || matches!(name, "skill_load" | "tool_load")
@@ -82,15 +75,6 @@ impl Store {
     }
 }
 
-fn skill_list(tx: &Transaction<'_>, name: Option<&str>) -> PResult<Value> {
-    if let Some(name) = name {
-        return persistence::detail(tx, name);
-    }
-    Ok(
-        json!({"items":persistence::summaries(tx)?,"reserved":ant3_core::roles::skill_options(BUILTINS)}),
-    )
-}
-
 fn skill_list_storage(store: &Store, name: Option<&str>) -> PResult<Value> {
     if let Some(name) = name {
         return store.database().user_skill_detail(name);
@@ -109,43 +93,6 @@ struct Save {
     instructions: String,
     expected_revision: i64,
 }
-fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
-    let invalid = || fault(400, "invalid_user_skill");
-    let Save {
-        name,
-        description,
-        instructions,
-        expected_revision,
-    } = serde_json::from_value(args).map_err(|_| invalid())?;
-    if name.len() > 64
-        || !name.starts_with(|c: char| c.is_ascii_lowercase())
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
-        || reserved(&name)
-        || description.trim().is_empty()
-        || description.chars().count() > 160
-        || description.chars().any(char::is_control)
-        || instructions.trim().is_empty()
-        || instructions.len() > 16384
-        || expected_revision < 0
-    {
-        return Err(invalid());
-    }
-    let current = persistence::revision(tx, &name)?;
-    if current != expected_revision {
-        return Err(fault(409, "skill_revision_conflict"));
-    }
-    if current == 0 && names_tx(tx)?.len() >= MAX_SKILLS {
-        return Err(fault(409, "user_skill_limit"));
-    }
-    let revision = current + 1;
-    persistence::save(tx, &name, description.trim(), instructions.trim(), revision)?;
-    let result = json!({"name":name,"revision":revision,"available_from":"next_run"});
-    event(tx, "skill.saved", &name, result.clone())?;
-    Ok(result)
-}
-
 fn save_direct(store: &Store, args: Value, scope_root: &str, turn: i64) -> PResult<Value> {
     let invalid = || fault(400, "invalid_user_skill");
     let mut fields = args.as_object().cloned().ok_or_else(invalid)?;
@@ -315,10 +262,8 @@ fn manage(
     if name.starts_with("platform.schedule.") {
         ant3_storage::repositories::plugin_state::require_enabled(tx)?;
     }
-    match name {
-        "platform.schedule.list" => return schedules::list(tx, args["id"].as_str()),
-        "platform.skill.list" => return skill_list(tx, args["name"].as_str()),
-        _ => {}
+    if name == "platform.schedule.list" {
+        return schedules::list(tx, args["id"].as_str());
     }
     let key = args
         .as_object_mut()
@@ -338,7 +283,6 @@ fn manage(
     }
     let value = match name {
         "platform.schedule.change" => schedules::change(tx, args)?,
-        "platform.skill.save" => save(tx, args)?,
         _ => return Err(fault(400, "unknown_tool")),
     };
     receipt(tx, &scope, key, &fingerprint, value)
@@ -346,19 +290,21 @@ fn manage(
 
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
-        if self.database().direct_run_active(run)? {
-            return match name {
-                "platform.skill.list" => {
-                    skill_list_storage(self, args["name"].as_str())
-                }
-                "platform.skill.save" => save_direct(self, args, run, 0),
-                _ => Err(fault(403, "board_claim_required")),
+        if matches!(name, "platform.skill.list" | "platform.skill.save") {
+            let Some((root, turn)) = self.database().skill_context(run)? else {
+                return Err(fault(403, "board_claim_required"));
             };
-        }
-        if let Some((root, turn)) = self.database().board_skill_context(run)? {
             return match name {
                 "platform.skill.list" => skill_list_storage(self, args["name"].as_str()),
                 "platform.skill.save" => save_direct(self, args, &root, turn),
+                _ => unreachable!(),
+            };
+        }
+        if self.database().direct_run_active(run)? {
+            return Err(fault(403, "board_claim_required"));
+        }
+        if let Some((root, turn)) = self.database().board_skill_context(run)? {
+            return match name {
                 "platform.schedule.list" => schedules::list_storage(
                     self,
                     args["id"].as_str(),
@@ -384,9 +330,6 @@ impl Store {
         }
         self.board_transaction(|tx| {
         if ant3_storage::repositories::direct::active_run_tx(tx, run)? {
-            if matches!(name, "platform.skill.list" | "platform.skill.save") {
-                return manage(tx, run, name, args, true);
-            }
             return Err(fault(403, "board_claim_required"));
         }
         let scope = active_scope(tx, run)?;

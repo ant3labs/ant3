@@ -107,6 +107,16 @@ pub struct UserSkillCommand<'a> {
 }
 
 impl Database {
+    /// Return the authorization scope used by user-skill automation.
+    /// Direct Runs use their own command scope. Board Runs must satisfy the
+    /// normal Core-enabled, active-root and root-claim checks.
+    pub fn skill_context(&self, run: &str) -> PResult<Option<(String, i64)>> {
+        if self.direct_run_active(run)? {
+            return Ok(Some((run.to_owned(), 0)));
+        }
+        self.board_skill_context(run)
+    }
+
     pub fn board_skill_context(&self, run: &str) -> PResult<Option<(String, i64)>> {
         self.transaction(|tx| {
             if !crate::repositories::plugin_state::enabled(tx)? {
