@@ -1,0 +1,123 @@
+//! Fleet and operation read models owned by Storage.
+use crate::{PResult, error::fault};
+use rusqlite::{OptionalExtension, Transaction};
+use serde_json::{Value, json};
+
+pub fn quota_used(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT (SELECT count(*) FROM instances WHERE state!='terminated') + (SELECT count(*) FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id LEFT JOIN instances i ON i.id=s.instance_id WHERE s.enabled=1 AND f.state NOT IN ('draining','terminated') AND (f.mode='maintain' OR s.fulfilled=0) AND (i.id IS NULL OR i.state='terminated'))",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn live_instances(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM instances WHERE state!='terminated'",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn fleet_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "SELECT id FROM fleets ORDER BY created_at DESC,rowid DESC LIMIT 200",
+    )?;
+    statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn operation_json(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
+    let body: String = tx
+        .query_row(
+            "SELECT json_object('id',operation_id,'fleet_id',operation_fleet_id,'kind',operation_kind,'revision',operation_revision,'target_count',operation_target_count,'state',operation_state,'created_at',operation_created_at,'started_at',operation_started_at,'finished_at',operation_finished_at) FROM commands WHERE operation_id=?",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| fault(404, "operation_not_found"))?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+pub fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value> {
+    let body: String = tx
+        .query_row(
+            "SELECT json_object('id',id,'preset_name',preset_name,'preset_version',preset_version,'mode',mode,'desired_count',desired_count,'state',state,'revision',revision,'ttl_seconds',ttl_seconds,'created_at',created_at) FROM fleets WHERE id=?",
+            [fleet],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| fault(404, "fleet_not_found"))?;
+    let mut value: Value = serde_json::from_str(&body)?;
+    for (name, predicate) in [
+        ("current_count", "state!='terminated'"),
+        ("ready_count", "state='ready'"),
+        ("busy_count", "state='busy'"),
+        ("draining_count", "state='draining'"),
+        ("terminated_count", "state='terminated'"),
+    ] {
+        let count: i64 = tx.query_row(
+            &format!("SELECT count(*) FROM instances WHERE fleet_id=? AND {predicate}"),
+            [fleet],
+            |row| row.get(0),
+        )?;
+        value[name] = json!(count);
+    }
+    value["pending_operations"] = json!(tx.query_row(
+        "SELECT count(*) FROM commands WHERE operation_fleet_id=? AND operation_state IN ('pending','running')",
+        [fleet],
+        |row| row.get::<_, i64>(0),
+    )?);
+    if !details {
+        return Ok(value);
+    }
+    let mut slots = tx.prepare(
+        "SELECT json_object('slot',s.slot,'generation',s.generation,'instance_id',s.instance_id,'enabled',json(CASE WHEN s.enabled=1 THEN 'true' ELSE 'false' END),'fulfilled',json(CASE WHEN s.fulfilled=1 THEN 'true' ELSE 'false' END),'state',i.state) FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? ORDER BY s.slot",
+    )?;
+    value["slots"] = Value::Array(
+        slots
+            .query_map([fleet], |row| row.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect::<PResult<Vec<_>>>()?,
+    );
+    let mut operations = tx.prepare(
+        "SELECT operation_id FROM commands WHERE operation_fleet_id=? ORDER BY operation_created_at DESC,operation_order DESC LIMIT 20",
+    )?;
+    let ids = operations
+        .query_map([fleet], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    value["operations"] = Value::Array(
+        ids.iter()
+            .map(|id| operation_json(tx, id))
+            .collect::<PResult<Vec<_>>>()?,
+    );
+    Ok(value)
+}
+
+pub fn fleet_state(tx: &Transaction<'_>, fleet: &str) -> PResult<Option<(String, i64)>> {
+    Ok(tx
+        .query_row(
+            "SELECT state,revision FROM fleets WHERE id=?",
+            [fleet],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn preset_retired(tx: &Transaction<'_>, fleet: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fleets f JOIN presets p ON p.name=f.preset_name AND p.version=f.preset_version WHERE f.id=? AND p.retired=1)",
+        [fleet],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn operation_active(tx: &Transaction<'_>, fleet: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM commands WHERE operation_fleet_id=? AND operation_state IN ('pending','running'))",
+        [fleet],
+        |row| row.get(0),
+    )?)
+}
