@@ -140,6 +140,8 @@ pub struct UpdateScheduleRuleCommand<'a> {
     pub file_folder: Option<&'a str>,
     pub file_path: Option<&'a str>,
     pub file_version: Option<&'a str>,
+    pub context: Option<&'a str>,
+    pub clear_context: bool,
     pub reminder: Option<bool>,
     pub at: i64,
 }
@@ -682,6 +684,12 @@ impl crate::Database {
                 command.file_version,
             ) {
                 insert_file_watch(tx, command.task, folder, path, version)?;
+            }
+            if command.clear_context {
+                clear_conversation_context(tx, command.task)?;
+                if let Some(context) = command.context {
+                    crate::repositories::conversation::save_context(tx, command.task, context)?;
+                }
             }
             if let Some(reminder) = command.reminder {
                 set_schedule_reminder(tx, command.task, reminder)?;

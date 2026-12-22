@@ -348,7 +348,7 @@ fn update_schedule_rule_storage(
             .keys()
             .any(|key| !matches!(
                 key.as_str(),
-                "action" | "id" | "title" | "acceptance" | "rule" | "reminder" | "command_key"
+                "action" | "id" | "title" | "instructions" | "acceptance" | "rule" | "reminder" | "command_key"
             ))
     {
         return Err(fault(400, "invalid_schedule_change"));
@@ -371,6 +371,10 @@ fn update_schedule_rule_storage(
         .remove("acceptance")
         .map(serde_json::from_value::<String>)
         .transpose()?;
+    let instructions = fields
+        .remove("instructions")
+        .map(serde_json::from_value::<String>)
+        .transpose()?;
     let reminder = fields
         .remove("reminder")
         .map(serde_json::from_value::<bool>)
@@ -388,6 +392,20 @@ fn update_schedule_rule_storage(
     if let Some(acceptance) = acceptance {
         input.acceptance = acceptance;
     }
+    let mut clear_context = false;
+    let context = if let Some(instructions) = instructions {
+        clear_context = true;
+        input.instructions = instructions;
+        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        store.database().schedule_context(
+            &id,
+            reference,
+            ant3_core::limits::CONVERSATION_RECENT_TURNS,
+            ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+        )?
+    } else {
+        None
+    };
     input.validate()?;
     let at = now();
     let (due, interval, calendar) = rule.timing(at)?;
@@ -427,6 +445,8 @@ fn update_schedule_rule_storage(
             file_folder: file_folder.as_deref(),
             file_path: file_path.as_deref(),
             file_version: file_version.as_deref(),
+            context: context.as_deref(),
+            clear_context,
             reminder,
             at,
         },
@@ -659,7 +679,6 @@ impl Store {
                 }
                 "platform.schedule.change"
                     if args["action"].as_str() == Some("update")
-                        && args["instructions"].is_null()
                         && args["rule"].is_object() =>
                 {
                     update_schedule_rule_storage(self, args, &root, turn)
