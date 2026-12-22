@@ -63,7 +63,7 @@ crates/ant3-platform/src/storage/
 
 #### 2. ACP 遗留运行验收尚未清零
 
-阶段 5 报告仍记录全新数据库下 Board `task()` 回执投影的 `storage_sqlite_1` 问题。Board ACP 尚未通过真实 `AcpHarnessBackend` 执行、权限审批、Timeline 游标、失败结算、跨 Run、暂停恢复和 daemon 重启恢复的完整验收。阶段 14 只能引用阶段 5 的已知结果，不能把统一入口的代码完成等同于运行闭环完成。
+阶段 5 报告中的全新数据库 Board `task()` 回执投影问题已在当前 `main` 基线复核通过。使用此前批准的 `/tmp/ant3-stage5-acp` 数据目录重新启动 daemon 后，Board 发布返回 `201`，任务读取返回 `200`，`storage_sqlite_1` 不再复现。Board ACP 尚未通过真实 `AcpHarnessBackend` 执行、权限审批、Timeline 游标、失败结算、跨 Run、暂停恢复和 daemon 重启恢复的完整验收，统一入口的代码完成仍不能等同于运行闭环完成。
 
 #### 3. 配置来源尚未完全收口
 
@@ -76,7 +76,7 @@ crates/ant3-platform/src/storage/
 ### 阶段 14 的收口顺序
 
 1. 先保持本报告中的 SQL 阻塞项为未完成，按 Board、Runs、Fleets、Presets、Workspace、Knowledge、Telemetry 和协作消息的 Repository 域继续迁移。每个域都必须移除上层 `rusqlite` 类型、连接和 SQL 字符串，再进入下一个域。
-2. 复现并修复阶段 5 的全新数据库回执投影问题，随后用独立 daemon 记录 ACP direct run、Board run、审批、取消、时间线、失败结算和重启恢复的真实结果。
+2. 继续用独立 daemon 记录 ACP direct run、Board run、审批、取消、时间线、失败结算和重启恢复的真实结果。阶段 5 的全新数据库回执投影已完成复核。
 3. 列出配置键、来源和优先级的机器可读清单，确保 CLI、Server、Worker 和插件不各自解释同一键。
 4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
 5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。

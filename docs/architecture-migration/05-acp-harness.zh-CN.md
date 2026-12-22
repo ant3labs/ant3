@@ -70,15 +70,15 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 | ACP 权限审批 | 未完成 | smoke executor 没有发起 `session/request_permission`，本轮未伪造审批结果 |
 | ACP 时间线 | 部分通过 | ACP 文本结果和 `stop_reason` 已回到统一报告，独立的事件游标核对还需下一轮完成 |
 
-隔离数据库启动还发现一个初始 schema 漂移并已修复。`schema.sql` 原先没有创建 `presets.retired`，而内置 Preset 种子已经依赖该列。补齐后，全新数据库可以完成 daemon 启动、模型服务保存、ACP Preset 发布、配置和 Fleet 创建。任务发布在最终 `task()` 回执投影阶段仍返回 `storage_sqlite_1`，说明 Board 回执查询还存在另一处初始 schema 或 SQL 投影不一致，任务板 ACP、审批和事件时间线验收暂时停在该处。
+隔离数据库启动时发现的 `presets.retired` schema 漂移已经修复。此前报告的 `task()` 回执投影 `storage_sqlite_1` 在当前 `main` 基线重新验收时不再复现。使用此前批准的 `/tmp/ant3-stage5-acp` 数据目录重新启动 daemon 后，Board 发布接口返回 `201`，任务读取接口返回 `200`，两次回执均包含 `id`、`state`、`review_state`、`audits`、`notes` 和 `energy` 字段。其余 Board ACP、审批和事件时间线验收仍需继续完成。
 
 验收过程中创建的 `stage5-acp-smoke` Preset/Fleet 属于现有数据库中的运行态记录。由于数据库中存在一个会在 daemon 恢复时重新出现的同名活动 Fleet，停止 daemon 后保留了这些记录，没有直接修改 SQLite 删除它们。正式验收应使用隔离数据目录并在获得该目录授权后运行，避免污染用户的既有数据库。
 
 ## 当前阶段 5 剩余问题
 
-### 1. Board `task()` 回执投影仍报 `storage_sqlite_1`
+### 1. Board `task()` 回执投影已恢复
 
-隔离数据库已经可以：
+当前基线已经可以：
 
 - 启动 daemon
 - 通过 `/health`
@@ -88,16 +88,7 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 - 创建 ACP Fleet
 - 创建 ready Instance
 
-发布 Board 任务时，任务写入、附件处理和会话上下文冻结已经完成，但最终 `task()` 回执投影返回：
-
-storage_sqlite_1
-
-这仍然阻塞：
-
-- Board ACP 执行
-- Board ACP 审批
-- ACP Timeline 事件游标核对
-- Board ACP 失败结算
+发布 Board 任务时，任务写入和最终 `task()` 回执投影均已完成。该问题不再阻塞后续验收。
 
 ### 2. Board ACP 还没有真正跑到 `AcpHarnessBackend`
 
@@ -107,7 +98,7 @@ storage_sqlite_1
   "harness_backend": "ant3-harness"
 }
 
-隔离数据库则被 `task()` 投影问题挡住。
+隔离数据库已经可以进入下一步的 Board ACP 验收。
 
 ### 3. ACP 权限审批还没有真实验收
 
@@ -190,11 +181,11 @@ Duplicate delivery reused the settled run: true
 
 Workspace dependency boundaries PASS
 
-下一步的唯一硬阻塞是先修复全新数据库下的 `task()` 回执投影错误。修复后才能继续 Board ACP、权限审批和 Timeline 的真实 daemon 验收。
+`task()` 回执投影已经恢复，下一步直接继续 Board ACP、权限审批和 Timeline 的真实 daemon 验收。
 
 ## 下一步
 
 1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
-2. 修复全新数据库下 `task()` 回执投影的 `storage_sqlite_1`，再完成任务板 ACP、权限审批和事件时间线验收。
+2. 完成任务板 ACP、权限审批和事件时间线验收。
 
 按迁移安排，阶段 5 的全新数据库 Board 投影、真实 ACP 审批、取消、事件游标、失败结算和跨 Run 会话恢复留待后续处理。阶段 6 整理工具目录时，已将路由器的执行器可用性输入改为注册 ACP 执行器 ID 集合，解除原先对委派工具参数 schema 的依赖。
