@@ -281,7 +281,7 @@ pub fn cancel_parked_run_tx(
     settle_energy_tx(tx, run, &report, at, unknown_cost)
 }
 
-fn settle_energy_tx(
+pub fn settle_energy_tx(
     tx: &Transaction<'_>,
     run: &str,
     report: &serde_json::Value,

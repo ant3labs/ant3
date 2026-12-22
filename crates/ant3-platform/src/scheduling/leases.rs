@@ -205,7 +205,9 @@ impl Store {
     }
 
     pub fn recover_expired_run_leases(&self) -> PResult<()> {
-        self.board_transaction(|tx| recover_leases(tx, now(), false))
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database()
+            .recover_expired_run_leases(now(), false, unknown_cost)
     }
 }
 

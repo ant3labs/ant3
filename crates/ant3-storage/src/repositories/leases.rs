@@ -256,6 +256,88 @@ pub fn expired_lease_rows_tx(
     })?.collect::<Result<Vec<_>, _>>()?)
 }
 
+impl crate::Database {
+    pub fn recover_expired_run_leases(
+        &self,
+        at: i64,
+        unstarted_only: bool,
+        unknown_cost: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            for (run, agent, cancelled, dispatched, remote, paused) in
+                expired_lease_rows_tx(tx, at, unstarted_only)?
+            {
+                if dispatched && !remote {
+                    settle_recovered_run_tx(
+                        tx,
+                        &run,
+                        &agent,
+                        "interrupted",
+                        serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                        at,
+                        unknown_cost,
+                    )?;
+                } else if cancelled || (remote && paused) {
+                    settle_recovered_run_tx(
+                        tx,
+                        &run,
+                        &agent,
+                        "cancelled",
+                        serde_json::json!({"error":{"code":"cancelled"}}),
+                        at,
+                        unknown_cost,
+                    )?;
+                } else if remote {
+                    if has_remote_shell_tx(tx, &run)? {
+                        settle_recovered_run_tx(
+                            tx,
+                            &run,
+                            &agent,
+                            "interrupted",
+                            serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                            at,
+                            unknown_cost,
+                        )?;
+                    } else {
+                        requeue_tx(tx, &run)?;
+                    }
+                } else {
+                    requeue_tx(tx, &run)?;
+                }
+                release_tx(tx, &run)?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.lease_released",
+                    &run,
+                    &serde_json::json!({"dispatched":dispatched,"remote":remote}),
+                    at,
+                )?;
+            }
+            crate::repositories::lifecycle::reconcile_tx(tx, at)
+        })
+    }
+}
+
+fn settle_recovered_run_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    state: &str,
+    report: serde_json::Value,
+    at: i64,
+    unknown_cost: i64,
+) -> PResult<()> {
+    crate::repositories::runs::settle_cleanup_tx(tx, run, agent, state, &report, at)?;
+    crate::repositories::events::append_tx(
+        tx,
+        "run.settled",
+        run,
+        &serde_json::json!({"instance_id":agent,"state":state}),
+        at,
+    )?;
+    crate::repositories::lifecycle::settle_energy_tx(tx, run, &report, at, unknown_cost)
+}
+
 pub fn portable_snapshot_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String)>> {
     Ok(tx.query_row(
         "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
