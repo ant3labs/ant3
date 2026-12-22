@@ -77,9 +77,7 @@ use ant3_plugin_api::learning::Evidence;
 
 impl Store {
     pub fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {
-        let mut updates = self.transaction(|tx|
-            ant3_storage::repositories::knowledge::learning_requests(tx, run)
-        )?;
+        let mut updates = self.database().learning_requests(run)?;
         updates.reverse();
         updates.insert(0, request.into());
         Ok(updates
@@ -150,7 +148,9 @@ impl Store {
     /// Authorization may change while a previously received snapshot is live.
     /// Never treat omission by the prompt budget as evidence of agreement.
     pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
-        self.transaction(|db| {
+        let facts = self
+            .database()
+            .live_workshop_facts(now() - 15_000)?;
         let mut remaining = 4096usize;
         let identity = |v:&Value| (
             v["topic"].as_str().unwrap_or_default().to_lowercase(),
@@ -161,7 +161,7 @@ impl Store {
         for local in items.iter() {
             seen.insert(identity(local), local["text"].clone());
         }
-        for (topic, raw) in ant3_storage::repositories::knowledge::live_workshop_facts(db, now() - 15_000)? {
+        for (topic, raw) in facts {
             if !matches_scope(query,&topic) {continue;}
             let fact:Value = serde_json::from_str(&raw)?;
             let key = identity(&fact);
@@ -177,13 +177,10 @@ impl Store {
             if conflicts.contains(&identity(item)) { item["state"]=json!("review"); }
         }
         Ok(())
-        })
     }
 
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
-        let rows = self.transaction(|tx|
-            ant3_storage::repositories::knowledge::private_memory(tx, now())
-        )?;
+        let rows = self.database().private_memory(now())?;
         let mut items = Vec::new();
         let mut bytes = 4096usize;
         for row in rows {

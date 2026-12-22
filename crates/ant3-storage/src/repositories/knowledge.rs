@@ -43,6 +43,18 @@ pub fn ranked_bodies(tx: &Transaction<'_>, expression: &str) -> PResult<Vec<Stri
 }
 
 impl crate::Database {
+    pub fn learning_requests(&self, run: &str) -> PResult<Vec<String>> {
+        self.transaction(|tx| learning_requests(tx, run))
+    }
+
+    pub fn live_workshop_facts(&self, since: i64) -> PResult<Vec<(String, String)>> {
+        self.transaction(|tx| live_workshop_facts(tx, since))
+    }
+
+    pub fn private_memory(&self, at: i64) -> PResult<Vec<PrivateMemoryRecord>> {
+        self.transaction(|tx| private_memory(tx, at))
+    }
+
     pub fn knowledge_exists(&self) -> PResult<bool> {
         let connection = self.lock()?;
         Ok(connection.query_row(
