@@ -176,6 +176,25 @@ pub fn watched_samples(tx: &Transaction<'_>, at: i64) -> PResult<Vec<(String, St
         .collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn watched_schedule_samples(&self, at: i64) -> PResult<Vec<(String, String)>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT w.task_id,w.path FROM board_file_watches w
+             JOIN board_schedules s ON s.task_id=w.task_id
+             JOIN colony_environment_folders f ON f.id=w.folder_id
+             LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
+             WHERE coalesce(o.paused,0)=0 AND w.checked_at<=? AND s.due_at<=? ORDER BY w.checked_at LIMIT 16",
+        )?;
+        statement
+            .query_map(rusqlite::params![at - 1000, at], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}
+
 pub fn update_watch_check(tx: &Transaction<'_>, task: &str, at: i64, stamp: Option<&str>) -> PResult<()> {
     tx.execute(
         "UPDATE board_file_watches SET checked_at=?1,

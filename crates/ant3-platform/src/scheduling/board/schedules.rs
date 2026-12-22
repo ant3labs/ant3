@@ -248,7 +248,7 @@ impl Store {
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
         if !self.core_enabled()? {return Ok(0);}
-        let samples = self.transaction(|tx| ant3_storage::repositories::schedules::watched_samples(tx, at))?;
+        let samples = self.database().watched_schedule_samples(at)?;
         let versions: Vec<_> = samples
             .into_iter()
             .map(|(id, path)| (id, version(&path)))
