@@ -125,7 +125,7 @@ impl Store {
     }
 
     pub fn begin_run_dispatch(&self, lease: &RunLease) -> PResult<()> {
-        self.board_transaction(|tx| dispatch(tx, lease))
+        self.database().begin_run_dispatch(lease, now())
     }
 
     pub fn begin_remote_dispatch(&self, lease: &RunLease) -> PResult<()> {
@@ -144,12 +144,9 @@ impl Store {
     }
 
     pub fn renew_run_lease(&self, lease: &RunLease, duration: Duration) -> PResult<()> {
-        self.board_transaction(|tx| {
-            let at = now();
-            lease_owner(tx, lease, at)?;
-            ant3_storage::repositories::leases::renew_tx(tx, &lease.run_id, deadline(at, duration)?)?;
-            Ok(())
-        })
+        let at = now();
+        self.database()
+            .renew_run_lease(lease, deadline(at, duration)?, at)
     }
 
     pub fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<()> {

@@ -179,6 +179,53 @@ pub fn has_remote_shell_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     )?)
 }
 
+impl crate::Database {
+    pub fn begin_run_dispatch(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let owner = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if owner.1 {
+                return Err(crate::fault(409, "run_already_dispatched"));
+            }
+            if dispatch_stopping_tx(tx, &lease.run_id)? {
+                return Err(crate::fault(409, "run_dispatch_cancelled"));
+            }
+            mark_dispatched_tx(tx, &lease.run_id)
+        })
+    }
+
+    pub fn renew_run_lease(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        expires_at: i64,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            renew_tx(tx, &lease.run_id, expires_at)
+        })
+    }
+}
+
 pub fn reserve_remote_shell_tx(
     tx: &Transaction<'_>,
     key: &str,
