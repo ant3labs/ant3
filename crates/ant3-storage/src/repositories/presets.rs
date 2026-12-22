@@ -179,3 +179,9 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
     )?;
     Ok(())
 }
+
+impl crate::Database {
+    pub fn preset_configuration(&self, key: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| saved_configuration_tx(tx, key))
+    }
+}

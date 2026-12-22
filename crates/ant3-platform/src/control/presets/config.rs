@@ -102,12 +102,12 @@ impl Store {
     }
 
     pub fn preset_configuration(&self, name: &str, version: &str) -> PResult<Configuration> {
-        self.transaction(|tx| {
-            Ok(saved_configuration(tx, name, version)?
-                .map(serde_json::from_value)
-                .transpose()?
-                .unwrap_or_default())
-        })
+        Ok(self
+            .database()
+            .preset_configuration(&key(name, version))?
+            .map(|body| serde_json::from_str(&body))
+            .transpose()?
+            .unwrap_or_default())
     }
 
     pub fn preset_model(&self, choice: &ModelChoice) -> PResult<Arc<ant3_models::Provider>> {
