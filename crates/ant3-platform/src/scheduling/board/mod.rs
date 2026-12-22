@@ -968,7 +968,7 @@ impl Store {
         request.validate()?;
         let fingerprint =
             serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
-        if reply_to.is_none() && files.is_empty() {
+        if reply_to.is_none() {
             let previous = self.board_task(id)?;
             let context = self.database().schedule_context(
                 id,
@@ -976,6 +976,13 @@ impl Store {
                 ant3_core::limits::CONVERSATION_RECENT_TURNS,
                 ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
+            let attachments = files.iter().map(|file| {
+                ant3_storage::repositories::board_publish::InlineAttachment {
+                    name: &file.name,
+                    media_type: &file.media_type,
+                    content: &file.content,
+                }
+            }).collect::<Vec<_>>();
             return self.database().continue_board_task(
                 ant3_storage::repositories::board_continuation::ContinueBoardTaskCommand {
                     key,
@@ -986,6 +993,9 @@ impl Store {
                     acceptance: &input.acceptance,
                     context: context.as_deref(),
                     previous: &previous,
+                    attachments: &attachments,
+                    max_attachments: MAX_ATTACHMENTS,
+                    max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     at: now(),
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                     recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,

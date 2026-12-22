@@ -12,6 +12,9 @@ pub struct ContinueBoardTaskCommand<'a> {
     pub instructions: &'a str,
     pub acceptance: &'a str,
     pub context: Option<&'a str>,
+    pub attachments: &'a [crate::repositories::board_publish::InlineAttachment<'a>],
+    pub max_attachments: usize,
+    pub max_attachment_bytes: usize,
     pub previous: &'a Value,
     pub at: i64,
     pub max_active_roots: usize,
@@ -63,6 +66,19 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
     if crate::repositories::board::active_root_count(tx)? >= command.max_active_roots {
         return Err(fault(409, "board_root_limit"));
     }
+    let (attachment_count, attachment_bytes) = crate::registry::board::attachment_usage(tx, command.task)?;
+    let new_bytes = command.attachments.iter().map(|file| file.content.len()).sum::<usize>();
+    if attachment_count + command.attachments.len() > command.max_attachments
+        || attachment_bytes + new_bytes > command.max_attachment_bytes
+    {
+        return Err(fault(413, "task_attachments_limit"));
+    }
+    if !command.attachments.is_empty() {
+        let records = command.attachments.iter().map(|file| crate::registry::board::AttachmentRecord {
+            name: file.name, media_type: file.media_type, content: file.content,
+        }).collect::<Vec<_>>();
+        crate::registry::board::insert_attachments(tx, command.task, attachment_count, &records)?;
+    }
     crate::repositories::board_titles::delete_title_job(tx, command.task)?;
     crate::repositories::board::reset_for_continuation(
         tx,
@@ -95,7 +111,7 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
             "previous_review":command.previous["review_state"],
             "previous_finished_at":command.previous["finished_at"],
             "attachment_start":command.previous["attachments"].as_array().map_or(0, Vec::len),
-            "attachment_count":0
+            "attachment_count":command.attachments.len()
         }),
         command.at,
     )?;
