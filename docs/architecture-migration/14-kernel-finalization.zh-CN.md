@@ -50,7 +50,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 207 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 33 个文件，另有 175 行裸 `Transaction` 类型引用，事务封装调用点为 66 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads 和 Preset deletion commands 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
+阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 206 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 33 个文件，另有 175 行裸 `Transaction` 类型引用，事务封装调用点为 65 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads、Preset deletion commands 和 Workshop knowledge projection reads 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
 
 ```text
 crates/ant3-platform/src/control/
