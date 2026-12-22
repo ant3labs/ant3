@@ -806,6 +806,32 @@ pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl Database {
+    pub fn active_board_scope(&self, run: &str) -> PResult<Value> {
+        self.transaction(|tx| {
+            let scope = scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
+            Ok(serde_json::json!({
+                "handoff": scope.handoff,
+                "root_id": scope.root,
+                "task_id": scope.task,
+                "target_task_id": scope.task,
+                "instance_id": scope.agent,
+                "claimed_task_id": scope.claimed,
+                "preset_name": scope.preset_name,
+                "preset_version": scope.preset_version,
+                "run_id": run,
+            }))
+        })
+    }
+
     pub fn peer_web_receipt(
         &self,
         run: &str,

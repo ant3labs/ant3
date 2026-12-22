@@ -200,22 +200,45 @@ impl Store {
         if !(0.0..=cfg.max_strength).contains(&threshold) {
             return Err(fault(400, "invalid_perception_threshold"));
         }
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx, run)?;
-            let mut view = traces_in(tx, scope["root_id"].as_str().unwrap())?;
-            let all = view["traces"].as_array().unwrap().len();
-            let visible: Vec<Value> = view["traces"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|t| t["strength"].as_f64().unwrap_or(0.0) >= threshold)
-                .cloned()
-                .collect();
-            view["traces"] = json!(visible);
-            view["perception_threshold"] = json!(threshold);
-            view["below_threshold"] = json!(all - view["traces"].as_array().unwrap().len());
-            Ok(view)
-        })
+        let scope = self.database().active_board_scope(run)?;
+        let cfg = self.settings_config()?.traces;
+        let at = now();
+        let traces = self
+            .database()
+            .board_trace_entries(scope["root_id"].as_str().unwrap())?
+            .into_iter()
+            .map(|mut entry| {
+                let strength = entry["strength"].as_f64().unwrap_or_default();
+                let updated = entry["updated_at"].as_i64().unwrap_or_default();
+                entry["strength"] = json!(effective_strength_with(
+                    strength,
+                    updated,
+                    at,
+                    cfg.half_life_ms(),
+                ));
+                entry
+            })
+            .collect::<Vec<_>>();
+        let mut traces = traces;
+        traces.sort_by(|a, b| {
+            b["strength"]
+                .as_f64()
+                .unwrap_or_default()
+                .total_cmp(&a["strength"].as_f64().unwrap_or_default())
+        });
+        let mut view = json!({"root_id":scope["root_id"],"traces":traces,"half_life_ms":cfg.half_life_ms(),"max_strength":cfg.max_strength});
+        let all = view["traces"].as_array().unwrap().len();
+        let visible: Vec<Value> = view["traces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["strength"].as_f64().unwrap_or(0.0) >= threshold)
+            .cloned()
+            .collect();
+        view["traces"] = json!(visible);
+        view["perception_threshold"] = json!(threshold);
+        view["below_threshold"] = json!(all - view["traces"].as_array().unwrap().len());
+        Ok(view)
     }
     /// Bounded agent signal deposit with idempotent retries.
     pub fn deposit_board_trace(
