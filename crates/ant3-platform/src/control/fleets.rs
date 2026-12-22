@@ -116,71 +116,16 @@ impl Store {
         {
             return Err(fault(400, "invalid_fleet_action"));
         }
-        self.transaction(|tx| {
-            let command = format!("fleet-action:{fleet}:{key}");
-            let fingerprint = serde_json::to_string(action)?;
-            if let Some(value) = replay(tx, &command, &fingerprint)? {
-                return Ok(value);
-            }
-            let (state, revision) = fleet_storage::fleet_state(tx, fleet)?
-                .ok_or_else(|| fault(404, "fleet_not_found"))?;
-            if action.action == "scale" && fleet_storage::preset_retired(tx, fleet)? {
-                return Err(fault(410, "preset_retired"));
-            }
-            if revision != action.expected_revision {
-                return Err(fault(409, "fleet_revision_conflict"));
-            }
-            if ["draining", "terminated"].contains(&state.as_str()) {
-                return Err(fault(409, "fleet_terminal"));
-            }
-            let active = fleet_storage::operation_active(tx, fleet)?;
-            if active && action.action != "terminate" {
-                return Err(fault(409, "fleet_operation_in_progress"));
-            }
-            if active {
-                fleet_storage::supersede_operations(tx, fleet, now())?;
-                event(
-                    tx,
-                    "fleet.operations_superseded",
-                    fleet,
-                    json!({"reason":"terminate"}),
-                )?;
-            }
-            let count = if action.action == "terminate" {
-                0
-            } else {
-                action.count.unwrap()
-            };
-            let next = if action.action == "terminate" {
-                "draining"
-            } else {
-                "provisioning"
-            };
-            fleet_storage::set_intent(tx, fleet, count, next)?;
-            enable_slots(tx, fleet, count)?;
-            if action.action == "scale" {
-                fleet_storage::clear_unfulfilled_slots(tx, fleet)?;
-            }
-            for agent in fleet_storage::retiree_ids(tx, fleet)? {
-                ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
-            }
-            if quota_used(tx)? > crate::limits::INSTANCES {
-                return Err(fault(409, "instance_quota_exceeded"));
-            }
-            event(
-                tx,
-                "fleet.intent_changed",
-                fleet,
-                json!({"desired_count":count,"state":next,"revision":revision+1}),
-            )?;
-            receipt(
-                tx,
-                fleet,
-                &action.action,
-                revision + 1,
-                &command,
-                &fingerprint,
-            )
+        let fingerprint = serde_json::to_string(action)?;
+        self.database().apply_fleet_action(fleet_storage::FleetActionCommand {
+            fleet,
+            action: &action.action,
+            expected_revision: action.expected_revision,
+            count: action.count,
+            key,
+            fingerprint: &fingerprint,
+            max_instances: crate::limits::INSTANCES,
+            at: now(),
         })
     }
     pub fn fleet(&self, fleet: &str) -> PResult<Value> {

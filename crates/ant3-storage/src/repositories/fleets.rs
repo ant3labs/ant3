@@ -263,6 +263,117 @@ pub struct OperationCommand<'a> {
     pub at: i64,
 }
 
+pub struct FleetActionCommand<'a> {
+    pub fleet: &'a str,
+    pub action: &'a str,
+    pub expected_revision: i64,
+    pub count: Option<usize>,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub max_instances: usize,
+    pub at: i64,
+}
+
+impl crate::Database {
+    pub fn apply_fleet_action(&self, input: FleetActionCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            let command = format!("fleet-action:{}:{}", input.fleet, input.key);
+            if let Some((old, response)) =
+                crate::repositories::commands::command_response(tx, "platform", &command)?
+            {
+                if old != input.fingerprint {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(serde_json::from_str(&response)?);
+            }
+            let (state, revision) = fleet_state(tx, input.fleet)?
+                .ok_or_else(|| crate::fault(404, "fleet_not_found"))?;
+            if input.action == "scale" && preset_retired(tx, input.fleet)? {
+                return Err(crate::fault(410, "preset_retired"));
+            }
+            if revision != input.expected_revision {
+                return Err(crate::fault(409, "fleet_revision_conflict"));
+            }
+            if ["draining", "terminated"].contains(&state.as_str()) {
+                return Err(crate::fault(409, "fleet_terminal"));
+            }
+            let active = operation_active(tx, input.fleet)?;
+            if active && input.action != "terminate" {
+                return Err(crate::fault(409, "fleet_operation_in_progress"));
+            }
+            if active {
+                supersede_operations(tx, input.fleet, input.at)?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "fleet.operations_superseded",
+                    input.fleet,
+                    &serde_json::json!({"reason":"terminate"}),
+                    input.at,
+                )?;
+            }
+            let count = if input.action == "terminate" {
+                0
+            } else {
+                input.count.ok_or_else(|| crate::fault(400, "invalid_fleet_action"))?
+            };
+            let next = if input.action == "terminate" { "draining" } else { "provisioning" };
+            set_intent(tx, input.fleet, count, next)?;
+            enable_slots(tx, input.fleet, count)?;
+            if input.action == "scale" {
+                clear_unfulfilled_slots(tx, input.fleet)?;
+            }
+            for agent in retiree_ids(tx, input.fleet)? {
+                crate::repositories::lifecycle::drain_tx(tx, &agent, false, input.at)?;
+            }
+            if quota_used(tx)? > input.max_instances {
+                return Err(crate::fault(409, "instance_quota_exceeded"));
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "fleet.intent_changed",
+                input.fleet,
+                &serde_json::json!({"desired_count":count,"state":next,"revision":revision+1}),
+                input.at,
+            )?;
+            let operation_id = uuid::Uuid::new_v4().simple().to_string();
+            let target = desired_count(tx, input.fleet)?;
+            let response = serde_json::json!({
+                "operation_id":operation_id,
+                "fleet_id":input.fleet,
+                "revision":revision + 1,
+                "desired_count":target,
+                "state":"pending",
+                "links":{
+                    "operation":format!("/api/v1/operations/{operation_id}"),
+                    "fleet":format!("/api/v1/agent-fleets/{}", input.fleet)
+                }
+            });
+            insert_operation_command(
+                tx,
+                OperationCommand {
+                    command: &command,
+                    fingerprint: input.fingerprint,
+                    response: &response.to_string(),
+                    operation_id: &operation_id,
+                    fleet: input.fleet,
+                    kind: input.action,
+                    revision: revision + 1,
+                    target,
+                    at: input.at,
+                },
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "operation.accepted",
+                &operation_id,
+                &serde_json::json!({"fleet_id":input.fleet,"kind":input.action,"revision":revision+1}),
+                input.at,
+            )?;
+            Ok(response)
+        })
+    }
+}
+
 pub fn insert_operation_command(tx: &Transaction<'_>, input: OperationCommand<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO commands(scope,key,fingerprint,response,operation_id,operation_fleet_id,
