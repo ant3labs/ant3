@@ -246,7 +246,7 @@ fn drain_instance_tx(
     Ok(serde_json::json!({"id":agent,"state":next}))
 }
 
-fn cancel_parked_run_tx(
+pub fn cancel_parked_run_tx(
     tx: &Transaction<'_>,
     run: &str,
     agent: &str,

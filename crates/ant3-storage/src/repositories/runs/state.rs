@@ -32,6 +32,34 @@ pub fn run_json_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
 }
 
 impl crate::Database {
+    pub fn cancel_run(&self, run: &str, at: i64, unknown_cost: i64) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let (state, agent) = run_state_instance_tx(tx, run)?
+                .ok_or_else(|| crate::fault(404, "run_not_found"))?;
+            let parked = matches!(state.as_str(), "queued" | "waiting");
+            if parked {
+                crate::repositories::lifecycle::cancel_parked_run_tx(
+                    tx, run, &agent, at, unknown_cost,
+                )?;
+            } else if state == "running" {
+                set_run_cancelled_tx(tx, run)?;
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "run.cancel_requested",
+                run,
+                &serde_json::json!({"previous_state":state}),
+                at,
+            )?;
+            crate::repositories::lifecycle::reconcile_tx(tx, at)?;
+            Ok(serde_json::json!({
+                "id":run,
+                "state":if parked {"cancelled"} else {&state},
+                "cancel_requested":parked || state == "running"
+            }))
+        })
+    }
+
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
         let connection = self.lock()?;
         Ok(connection.query_row(

@@ -17,19 +17,8 @@ impl Store {
         }
     }
     pub fn cancel(&self, run: &str) -> PResult<Value> {
-        self.transaction(|tx| {
-            let (state, agent) = ant3_storage::repositories::runs::run_state_instance_tx(tx, run)?
-                .ok_or_else(|| fault(404, "run_not_found"))?;
-            let cancelled = matches!(state.as_str(), "queued" | "waiting");
-            if cancelled {
-                cancel_parked_run(tx, run, &agent)?;
-            } else if state == "running" {
-            ant3_storage::repositories::runs::set_run_cancelled_tx(tx, run)?;
-            }
-            event(tx,"run.cancel_requested",run,json!({"previous_state":state}))?;
-            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-            Ok(json!({"id":run,"state":if cancelled {"cancelled"} else {&state},"cancel_requested":cancelled || state=="running"}))
-        })
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database().cancel_run(run, now(), unknown_cost)
     }
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
         self.database().cancel_requested(run)
