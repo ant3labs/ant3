@@ -70,3 +70,24 @@ pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
 }
+
+impl crate::Database {
+    pub fn instance_exists(&self, agent: &str) -> PResult<bool> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM instances WHERE id=?)",
+            [agent],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn active_sessions(&self) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement =
+            connection.prepare("SELECT id FROM instances WHERE state IN ('busy','draining')")?;
+        statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}

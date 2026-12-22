@@ -89,9 +89,9 @@ impl Store {
         })
     }
     pub fn instance_exists(&self, agent: &str) -> PResult<bool> {
-        self.transaction(|tx| ant3_storage::repositories::lifecycle::exists_tx(tx, agent))
+        self.database().instance_exists(agent)
     }
     pub fn active_sessions(&self) -> PResult<Vec<String>> {
-        self.transaction(ant3_storage::repositories::lifecycle::active_sessions_tx)
+        self.database().active_sessions()
     }
 }
