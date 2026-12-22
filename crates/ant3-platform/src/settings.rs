@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 impl Store {
     pub fn workshop_sections(&self) -> PResult<Vec<(&'static str, Value)>> {
-        self.transaction(Settings::workshop_sections)
+        Settings::workshop_sections_from_rows(&self.database().settings_rows()?)
     }
 
     pub fn apply_workshop_section(&self, key: &str, value: &Value) -> PResult<bool> {
@@ -154,7 +154,11 @@ impl Settings {
 
     /// Shared settings are allowlisted. Local credentials, models and grants stay local.
     pub fn workshop_sections(tx: &Transaction<'_>) -> PResult<Vec<(&'static str, Value)>> {
-        let mut settings = Self::load(tx)?.to_json();
+        Self::workshop_sections_from_rows(&ant3_storage::repositories::settings::load_rows(tx)?)
+    }
+
+    fn workshop_sections_from_rows(rows: &[(String, String)]) -> PResult<Vec<(&'static str, Value)>> {
+        let mut settings = Self::from_rows(rows)?.to_json();
         Ok(Self::SHARED.iter().map(|&key| (key, settings[key].take())).collect())
     }
 
@@ -174,19 +178,23 @@ impl Settings {
     }
 
     pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
+        Self::from_rows(&ant3_storage::repositories::settings::load_rows(tx)?)
+    }
+
+    fn from_rows(rows: &[(String, String)]) -> PResult<Self> {
         let mut settings = Self::default();
-        for (key, body) in ant3_storage::repositories::settings::load_rows(tx)? {
+        for (key, body) in rows {
             match key.as_str() {
-                "core_enabled" => settings.core_enabled = serde_json::from_str(&body)?,
-                "review_level" => settings.review_level = serde_json::from_str(&body)?,
-                "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
-                "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(&body)?,
-                "default_work_ant" => settings.default_work_ant = serde_json::from_str(&body)?,
-                "traces" => settings.traces = serde_json::from_str(&body)?,
-                "self_select" => settings.self_select = serde_json::from_str(&body)?,
-                "energy" => settings.energy = serde_json::from_str(&body)?,
-                "acp_default_models" => settings.acp_default_models = serde_json::from_str(&body)?,
-                "ant_permissions" => settings.ant_permissions = serde_json::from_str(&body)?,
+                "core_enabled" => settings.core_enabled = serde_json::from_str(body)?,
+                "review_level" => settings.review_level = serde_json::from_str(body)?,
+                "collaboration" => settings.collaboration = serde_json::from_str(body)?,
+                "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(body)?,
+                "default_work_ant" => settings.default_work_ant = serde_json::from_str(body)?,
+                "traces" => settings.traces = serde_json::from_str(body)?,
+                "self_select" => settings.self_select = serde_json::from_str(body)?,
+                "energy" => settings.energy = serde_json::from_str(body)?,
+                "acp_default_models" => settings.acp_default_models = serde_json::from_str(body)?,
+                "ant_permissions" => settings.ant_permissions = serde_json::from_str(body)?,
                 _ => {}
             }
         }
@@ -300,7 +308,7 @@ impl Store {
     }
 
     pub fn settings_config(&self) -> PResult<Settings> {
-        self.transaction(Settings::load)
+        Settings::from_rows(&self.database().settings_rows()?)
     }
     pub fn settings(&self) -> PResult<Value> {
         Ok(self.settings_config()?.to_json())

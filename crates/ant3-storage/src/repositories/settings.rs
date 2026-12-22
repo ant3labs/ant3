@@ -9,6 +9,26 @@ pub fn load_rows(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<(String, String)
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+impl Database {
+    pub fn settings_rows(&self) -> PResult<Vec<(String, String)>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare("SELECT key,value FROM settings")?;
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn workshop_ceiling_values(&self) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
+        statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}
+
 pub fn workshop_ceiling_values(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<String>> {
     let mut statement = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
     Ok(statement
