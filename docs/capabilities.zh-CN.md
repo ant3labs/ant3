@@ -213,6 +213,7 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   └── specs.rs
 │   │   ├── colony_environment.rs
+│   │   ├── control_tick.rs
 │   │   ├── core_host.rs
 │   │   ├── identity.rs
 │   │   ├── imported_history.rs

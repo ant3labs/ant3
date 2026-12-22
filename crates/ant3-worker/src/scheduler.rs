@@ -68,63 +68,52 @@ async fn run_workers(
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let worker_id = new_id();
-    let route_store = store.clone();
-    let route_models = models.clone();
-    let route_stop = shutdown.clone();
-    let route_gate = work_gate.clone();
-    let route_acp = acp.clone();
-    let routing = tokio::spawn(async move {
-        let _stop_worker_on_exit = route_stop.clone().drop_guard();
-        let mut router:Option<(u64,ant3_platform::routing::Router)>=None;
+    let control_store = store.clone();
+    let control_models = models.clone();
+    let control_stop = shutdown.clone();
+    let control_gate = work_gate.clone();
+    let control_acp = acp.clone();
+    let control = tokio::spawn(async move {
+        let _stop_worker_on_exit = control_stop.clone().drop_guard();
+        let mut tick = ant3_platform::control_tick::ControlPlaneTick::default();
         loop {
             let admission = tokio::select! {
-                _ = route_stop.cancelled() => break,
-                admission = route_gate.read() => admission,
+                _ = control_stop.cancelled() => break,
+                admission = control_gate.read() => admission,
             };
-            if route_stop.is_cancelled() {
+            if control_stop.is_cancelled() {
                 break;
             }
-            if let Err(error) = route_store.recover_expired_run_leases() {
-                eprintln!("Run lease recovery failed: {error}");
-            }
-            match route_store.begin_core_operation() {
-                Ok(Some(_core))=>{
-                    if let Err(error)=route_store.release_due_board_tasks(now()) {
-                        eprintln!("Scheduled task release failed: {error}");
+            let acp_snapshot = control_acp.snapshot();
+            let acp_executors = acp_snapshot.ids().map(str::to_owned).collect::<Vec<_>>();
+            let (_, active_models) = control_store.configured_models(&control_models);
+            let reviewers = reviewers(&control_store, &active_models, &acp_snapshot);
+            match control_store.begin_core_operation() {
+                Ok(Some(core)) => {
+                    if let Err(error) = tick
+                        .run_once(
+                            &control_store,
+                            &control_models,
+                            &acp_executors,
+                            reviewers,
+                            control_stop.clone(),
+                        )
+                        .await
+                    {
+                        eprintln!("Control-plane tick failed: {error}");
                     }
-                    let (current,active_models)=route_store.configured_models(&route_models);
-                    if router.as_ref().is_none_or(|(revision,_)| *revision!=current) {
-                        match ant3_platform::routing::Router::from_env(&active_models) {
-                            Ok(updated)=>router=Some((current,updated)),
-                            Err(error)=>{
-                                router=None;
-                                eprintln!("Router configuration: {error}");
-                            }
-                        }
-                    }
-                    if let Some((_,router))=router.as_ref() {
-                        let router=router.clone().with_acp_executors(route_acp.snapshot().ids());
-                        if let Err(error)=router.dispatch_roots(&route_store,&active_models) {
-                            eprintln!("Default task dispatch failed: {error}");
-                        }
-                        if let Err(error)=router.route_pending(&route_store,&active_models,route_stop.clone()).await {
-                            eprintln!("Task routing failed: {error}");
-                        }
-                    }
+                    drop(core);
                 }
-                Ok(None)=>router=None,
-                Err(error)=>eprintln!("Core routing admission failed: {error}"),
+                Ok(None) => {}
+                Err(error) => eprintln!("Core control admission failed: {error}"),
             }
             drop(admission);
-            tokio::select! {_=route_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
+            tokio::select! {_=control_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
         }
     });
     loop {
-        if shutdown.is_cancelled() || routing.is_finished() {
+        if shutdown.is_cancelled() || control.is_finished() {
             break;
-        }
-        if let Err(error) = store.reconcile_fleets() {
-            eprintln!("Fleet reconciliation failed: {error}");
         }
         {
             let tokens = cancellations.lock().await;
@@ -134,26 +123,15 @@ async fn run_workers(
                 }
             }
         }
-        if let Err(error) = store.reconcile_messages() {
-            eprintln!("Message reconciliation failed: {error}");
-        }
         let (_, active_models) = store.configured_models(&models);
         let executors = acp.snapshot();
-        if let Err(error) =
-            store.reconcile_board_with_reviewers(reviewers(&store, &active_models, &executors))
-        {
-            eprintln!("Task board reconciliation failed: {error}");
-        }
-        if let Err(error)=store.core_status() {
-            eprintln!("Core lifecycle reconciliation failed: {error}");
-        }
         if tasks.len() < ant3_platform::limits::WORKERS {
             let claim = {
                 let admission = tokio::select! {
                     _ = shutdown.cancelled() => break,
                     admission = work_gate.read() => admission,
                 };
-                if shutdown.is_cancelled() || routing.is_finished() {
+                if shutdown.is_cancelled() || control.is_finished() {
                     break;
                 }
                 let claim = store.claim_run_lease(&worker_id, RUN_LEASE_DURATION);
@@ -218,19 +196,13 @@ async fn run_workers(
     }
     // Cancellation is cooperative; drain all started Ant calls before releasing the lock.
     shutdown.cancel();
-    if let Err(error) = routing.await {
-        eprintln!("Task router failed: {error}");
+    if let Err(error) = control.await {
+        eprintln!("Control-plane tick failed: {error}");
     }
     while let Some(result) = tasks.join_next().await {
         if let Err(error) = result {
             eprintln!("Worker failed: {error}");
         }
-    }
-    let (_, active_models) = store.configured_models(&models);
-    if let Err(error) =
-        store.reconcile_board_with_reviewers(reviewers(&store, &active_models, &acp.snapshot()))
-    {
-        eprintln!("Task board settlement failed: {error}");
     }
 }
 

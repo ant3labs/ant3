@@ -187,7 +187,7 @@ Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调�
 | --- | --- | --- | --- | --- |
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
 | 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **已完成**。Remote execution、Workshop sync、dispatch/relay 的 HTTP 反向调用已收口 |
-| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick | Worker 只保留 claim、execute、heartbeat、recovery | 待开始 |
+| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick | Worker 只保留 claim、execute、heartbeat、recovery | **进行中**。Platform `ControlPlaneTick` 已建立，待完成运行验收和调度器残余清理 |
 | 4 | Platform facade 建立 | 建立 sessions、executions、profiles、approvals、artifacts、events 的公开类型化入口 | Server 和 Worker 通过 facade 访问 Platform | 待开始 |
 | 5 | Plugin Host 装配收口 | 把 Worker 直接枚举的工具工厂迁入宿主级插件目录和启动装配 | Worker 只请求能力，不知道具体插件清单 | 待开始 |
 | 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | 待开始 |
@@ -233,6 +233,20 @@ crates/ant3-server/src/api/workshop/sync.rs
 - Workshop 能力投影与镜像同步位于独立 adapter 文件。
 - dispatch 和 relay 通过 `handlers::publish_board` 调用 Board 发布业务，HTTP handler 只负责请求解析、状态码和响应封装。
 - Server 仍可调用 Platform 的公开 Store 方法，内部模块 facade 化属于阶段 4。
+
+## 阶段 3 当前切片
+
+新增 `crates/ant3-platform/src/control_tick.rs`，集中执行以下控制面动作：
+
+- 过期 Run lease 恢复
+- Fleet reconciliation
+- durable message reconciliation
+- Board reviewer reconciliation
+- Core 生命周期状态同步
+- 到期任务释放
+- Router 初始化、根任务派发和待处理任务路由
+
+`ant3-worker/src/scheduler.rs` 现在只启动 `ControlPlaneTick`，并保留 cancellation、Run lease claim、Run dispatch、Harness 执行、heartbeat、结算和 drain。Worker 仍计算 ACP reviewer 可用性并把类型化结果注入 tick，具体控制面决策位于 Platform。
 
 ## 5. 每阶段暂停点
 
