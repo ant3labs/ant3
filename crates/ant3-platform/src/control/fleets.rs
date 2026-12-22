@@ -272,49 +272,30 @@ impl Store {
         {
             return Err(fault(400, "invalid_spawn_or_idempotency_key"));
         }
-        self.transaction(|tx| {
-            let fingerprint = match ttl_seconds {
-                Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
-                None => serde_json::to_string(input)?,
-            };
-            if let Some((old,response)) = ant3_storage::repositories::commands::command_response(tx, "platform", &format!("spawn:{key}"))? {
-                if old != fingerprint { return Err(fault(409,"idempotency_conflict")); }
-                return Ok(serde_json::from_str(&response)?);
-            }
-            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-            let current = crate::fleets::quota_used(tx)?;
-            if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
-            let template = fleet_storage::fleet_template(tx, &input.preset_name, &input.preset_version)?
-                .ok_or_else(||fault(404,"preset_not_found"))?;
-            let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
-            let fleet = new_id();
-            let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
-            fleet_storage::insert_active_fleet(tx, fleet_storage::FleetInsert {
-                id: &fleet, name: &input.preset_name, version: &input.preset_version, snapshot: &snapshot,
-                mode: "finite", desired: input.count, ttl: ttl_seconds, at: now(),
-            })?;
-            let mut ids=vec![];
-            for slot in 0..input.count {
-                let agent=new_id();
-                fleet_storage::insert_ready_instance(tx, fleet_storage::ReadyInstance {
-                    id: &agent,
-                    fleet: &fleet,
-                    name: &input.preset_name,
-                    version: &input.preset_version,
-                    snapshot: &snapshot,
-                    created_at: now(),
-                    expires_at,
-                    slot,
-                })?;
-                fleet_storage::insert_fulfilled_slot(tx, &fleet, slot, &agent)?;
-                event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
-                ids.push(agent);
-            }
-            let response=json!({"fleet_id":fleet,"instance_ids":ids,"count":input.count,"mode":"finite","state":"completed","expires_at":expires_at});
-            ant3_storage::repositories::commands::insert_platform_command(
-                tx, &format!("spawn:{key}"), &fingerprint, &response.to_string(),
-            )?;
-            Ok(response)
+        let fingerprint = match ttl_seconds {
+            Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
+            None => serde_json::to_string(input)?,
+        };
+        let template = self
+            .database()
+            .fleet_template(&input.preset_name, &input.preset_version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let snapshot = crate::presets::instantiate_configured_storage(
+            self,
+            serde_json::from_str(&template)?,
+            &serde_json::Map::new(),
+        )?
+        .to_string();
+        self.database().spawn_fleet(fleet_storage::SpawnFleetCommand {
+            preset_name: &input.preset_name,
+            preset_version: &input.preset_version,
+            count: input.count,
+            ttl_seconds,
+            snapshot: &snapshot,
+            key,
+            fingerprint: &fingerprint,
+            max_instances: crate::limits::INSTANCES,
+            at: now(),
         })
     }
 }
