@@ -1,0 +1,177 @@
+//! Atomic run settlement commands.
+
+use super::state::{finish_context_tx, paused_tx, resume_count_tx, set_waiting_tx};
+use crate::PResult;
+use ant3::{TimerWait, UserQuestion};
+use serde_json::{Value, json};
+
+const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
+
+/// Apply the execution report and settle or park the run in one transaction.
+///
+/// Report interpretation belongs to the run state transition. The caller only
+/// supplies the execution outcome and the instance that held the lease.
+pub fn finish_run_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run: &str,
+    agent: &str,
+    mut state: &str,
+    report: Value,
+    at: i64,
+) -> PResult<()> {
+    let (cancelled, resumed, previous) = finish_context_tx(tx, run, agent)?
+        .ok_or_else(|| crate::fault(409, "run_not_owned"))?;
+    let mut report = if resumed {
+        merge_resumed_report(previous.as_deref(), report)?
+    } else {
+        report
+    };
+    let pause_requested = paused_tx(tx, run)?;
+
+    // Preserve outcome_unknown in the session-facing report while turning a
+    // controlled stop into an explicit partial-effects marker.
+    if !cancelled && let Some(items) = report.get_mut("observations").and_then(Value::as_array_mut) {
+        for item in items {
+            if item["call"]["name"] != "bash" {
+                continue;
+            }
+            let Some(content) = item.pointer_mut("/output/content") else { continue };
+            if content["error"] == "cancelled" && content["outcome_unknown"] == true
+                && (pause_requested || content["interrupted_by_update"] == true)
+                && let Some(fields) = content.as_object_mut()
+            {
+                fields.remove("outcome_unknown");
+                fields.insert("partial_effects_possible".into(), json!(true));
+            }
+        }
+    }
+
+    if pause_requested
+        && !cancelled
+        && !outcome_unknown(&report)
+        && (state == "completed" || report["error"]["code"] == "cancelled")
+    {
+        if let Some(fields) = report.as_object_mut() {
+            fields.remove("error");
+            fields.remove("wait");
+            fields.remove("question");
+        }
+        report["operator_paused"] = json!(true);
+        set_waiting_tx(tx, run, &report, None)?;
+        crate::repositories::events::append_tx(
+            tx,
+            "run.paused",
+            run,
+            &json!({"instance_id":agent}),
+            at,
+        )?;
+        return Ok(());
+    }
+
+    if state == "completed" && !report["question"].is_null() && !outcome_unknown(&report) {
+        let question: UserQuestion = serde_json::from_value(report["question"].clone())?;
+        if !cancelled {
+            let count = resume_count_tx(tx, run)?;
+            let id = format!("{run}:{count}");
+            report["question"] = serde_json::to_value(question)?;
+            report["question"]["id"] = json!(id);
+            report["question"]["expires_at"] = json!(at + QUESTION_TIMEOUT_MS);
+            set_waiting_tx(tx, run, &report, None)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.question",
+                run,
+                &report["question"],
+                at,
+            )?;
+            return Ok(());
+        }
+        state = "cancelled";
+        report["error"] = json!({"code":"cancelled"});
+    }
+
+    if outcome_unknown(&report) {
+        state = "interrupted";
+        if let Some(fields) = report.as_object_mut() {
+            fields.remove("wait");
+            fields.remove("question");
+        }
+    } else if state == "completed" && !report["wait"].is_null() {
+        let wait: TimerWait = serde_json::from_value(report["wait"].clone())?;
+        if !cancelled {
+            set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.waiting",
+                run,
+                &json!({"instance_id":agent,"wake_at_ms":wait.wake_at_ms,"reason":wait.reason}),
+                at,
+            )?;
+            return Ok(());
+        }
+        state = "cancelled";
+        report
+            .as_object_mut()
+            .expect("wait is an object field")
+            .remove("wait");
+        report["error"] = json!({"code":"cancelled"});
+    }
+
+    if let Some(fields) = report.as_object_mut() {
+        fields.remove("wait");
+        fields.remove("question");
+    }
+    crate::repositories::runs::settle_run_tx(tx, run, agent, state, &report, at)
+}
+
+fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<Value> {
+    let previous: Value = previous
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or(Value::Null);
+    if let Some(mut observations) = previous["observations"].as_array().cloned() {
+        if let Some(current_observations) = current["observations"].as_array() {
+            observations.extend(current_observations.iter().cloned());
+        }
+        current["observations"] = json!(observations);
+    }
+    for field in ["generation_ms", "execution_ms"] {
+        if let Some(elapsed) = previous[field].as_u64() {
+            current[field] = json!(elapsed.saturating_add(current[field].as_u64().unwrap_or(0)));
+        }
+    }
+    if let Some(old) = previous["usage"].as_object() {
+        if let Some(usage) = current["usage"].as_object_mut() {
+            for field in ["input", "output", "cached_input"] {
+                let sum = old
+                    .get(field)
+                    .and_then(Value::as_u64)
+                    .zip(usage.get(field).and_then(Value::as_u64))
+                    .map(|(earlier, later)| earlier.saturating_add(later));
+                if let Some(sum) = sum {
+                    usage.insert(field.into(), json!(sum));
+                } else {
+                    usage.remove(field);
+                }
+            }
+        } else {
+            current["usage"] = previous["usage"].clone();
+        }
+    }
+    Ok(current)
+}
+
+pub(crate) fn outcome_unknown(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            (((key == "code" || key == "error")
+                && value
+                    .as_str()
+                    .is_some_and(|s| s.contains("outcome_unknown")))
+                || (key == "outcome_unknown" && value == &Value::Bool(true)))
+                || (key != "arguments" && key != "call" && outcome_unknown(value))
+        }),
+        Value::Array(items) => items.iter().any(outcome_unknown),
+        _ => false,
+    }
+}

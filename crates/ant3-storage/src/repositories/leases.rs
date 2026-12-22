@@ -172,6 +172,114 @@ pub fn save_remote_settle_tx(tx: &Transaction<'_>, key: &str, fingerprint: &str,
 }
 
 impl crate::Database {
+    /// Finish a local execution while validating and releasing its lease in
+    /// the same transaction as the run state transition.
+    pub fn finish_run_lease(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        state: &str,
+        report: serde_json::Value,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let (agent, dispatched) = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if !dispatched && state != "cancelled" {
+                return Err(crate::fault(409, "run_dispatch_required"));
+            }
+            crate::repositories::runs::finish_run_tx(tx, &lease.run_id, &agent, state, report, at)?;
+            release_tx(tx, &lease.run_id)?;
+            crate::repositories::lifecycle::reconcile_tx(tx, at)
+        })
+    }
+
+    /// Finish a remote execution with idempotent settlement and the recovery
+    /// path for a lost remote response.
+    pub fn finish_remote_dispatch(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        state: &str,
+        report: serde_json::Value,
+        at: i64,
+    ) -> PResult<()> {
+        let fingerprint = serde_json::json!({"state":state,"report":report}).to_string();
+        if state == "failed" && self.recover_remote_dispatch(lease, &fingerprint, at)? {
+            return Ok(());
+        }
+        self.immediate_transaction(|tx| {
+            let key = format!("{}:{}", lease.run_id, lease.generation);
+            if let Some(saved) = remote_settle_fingerprint_tx(
+                tx,
+                &key,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+            )? {
+                return if saved == fingerprint {
+                    Ok(())
+                } else {
+                    Err(crate::fault(409, "idempotency_conflict"))
+                };
+            }
+            let (agent, dispatched) = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if !dispatched && state != "cancelled" {
+                return Err(crate::fault(409, "run_dispatch_required"));
+            }
+            if state == "failed" && !dispatch_stopping_tx(tx, &lease.run_id)? {
+                recover_remote_tx(tx, &lease.run_id, &agent, at)?;
+            } else {
+                let (settled_state, settled_report) = if state == "failed" {
+                    ("cancelled", serde_json::json!({"error":{"code":"cancelled"}}))
+                } else {
+                    (state, report.clone())
+                };
+                crate::repositories::runs::finish_run_tx(
+                    tx,
+                    &lease.run_id,
+                    &agent,
+                    settled_state,
+                    settled_report,
+                    at,
+                )?;
+            }
+            release_tx(tx, &lease.run_id)?;
+            save_remote_settle_tx(tx, &key, &fingerprint, &lease.run_id)?;
+            crate::repositories::lifecycle::reconcile_tx(tx, at)
+        })
+    }
+}
+
+fn recover_remote_tx(tx: &Transaction<'_>, run: &str, agent: &str, at: i64) -> PResult<()> {
+    if has_remote_shell_tx(tx, run)? {
+        crate::repositories::runs::finish_run_tx(
+            tx,
+            run,
+            agent,
+            "interrupted",
+            serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+            at,
+        )
+    } else {
+        requeue_tx(tx, run)
+    }
+}
+
+impl crate::Database {
     pub fn recover_remote_dispatch(
         &self,
         lease: &ant3_plugin_api::lease::RunLease,

@@ -169,15 +169,7 @@ impl Store {
         if !matches!(state, "completed" | "cancelled" | "failed" | "interrupted") {
             return Err(fault(400, "invalid_run_outcome"));
         }
-        self.board_transaction(|tx| {
-            let (agent, dispatched) = lease_owner(tx, lease, now())?;
-            if !dispatched && state != "cancelled" {
-                return Err(fault(409, "run_dispatch_required"));
-            }
-            finish_run(tx, &lease.run_id, &agent, state, report)?;
-            release(tx, &lease.run_id)?;
-            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())
-        })
+        self.database().finish_run_lease(lease, state, report, now())
     }
 
     pub fn finish_remote_dispatch(
@@ -189,44 +181,7 @@ impl Store {
         if !matches!(state, "completed" | "cancelled" | "failed") {
             return Err(fault(400, "invalid_run_outcome"));
         }
-        if state == "failed" {
-            let fingerprint = json!({"state":state,"report":report}).to_string();
-            if self
-                .database()
-                .recover_remote_dispatch(lease, &fingerprint, now())?
-            {
-                return Ok(());
-            }
-        }
-        self.board_transaction(|tx| {
-            let key = format!("{}:{}", lease.run_id, lease.generation);
-            let fingerprint = json!({"state":state,"report":report}).to_string();
-            let saved = ant3_storage::repositories::leases::remote_settle_fingerprint_tx(
-                tx, &key, &lease.worker_id, lease.generation, &lease.token,
-            )?;
-            if let Some(saved) = saved {
-                return if saved == fingerprint { Ok(()) } else { Err(fault(409, "idempotency_conflict")) };
-            }
-            let (agent, dispatched) = lease_owner(tx, lease, now())?;
-            if !dispatched && state != "cancelled" {
-                return Err(fault(409, "run_dispatch_required"));
-            }
-            if state == "failed" && !dispatch_stopping(tx, &lease.run_id)? {
-                recover_remote(tx, &lease.run_id, &agent)?;
-            } else {
-                let (state, report) = if state == "failed" {
-                    ("cancelled", json!({"error":{"code":"cancelled"}}))
-                } else {
-                    (state, report)
-                };
-                finish_run(tx, &lease.run_id, &agent, state, report)?;
-            }
-            release(tx, &lease.run_id)?;
-            ant3_storage::repositories::leases::save_remote_settle_tx(
-                tx, &key, &fingerprint, &lease.run_id,
-            )?;
-            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())
-        })
+        self.database().finish_remote_dispatch(lease, state, report, now())
     }
 
     pub fn recover_expired_run_leases(&self) -> PResult<()> {
