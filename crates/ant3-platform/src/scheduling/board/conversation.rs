@@ -165,6 +165,43 @@ fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
     Ok(())
 }
 
+fn index_delivered_database(
+    database: &ant3_storage::Database,
+    turn: &mut Value,
+) -> PResult<()> {
+    if turn["state"] != "completed" {
+        return Ok(());
+    }
+    let Some(reply) = turn["reply"].as_str() else {
+        return Ok(());
+    };
+    let artifacts = database
+        .delivered_artifacts(turn["task_id"].as_str().unwrap(), reply)?
+        .into_iter()
+        .map(|row| {
+            let mut file = json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
+            if let Some(text) = row.content
+                && crate::workspaces::digest(&text) == row.digest
+            {
+                let mut offset = 0;
+                let mut outline = Vec::new();
+                for line in text.split_inclusive('\n') {
+                    let heading = line.trim_start_matches('#');
+                    if heading.len() != line.len() && heading.starts_with(' ') {
+                        outline.push(json!([offset, excerpt(heading.trim(), 80)]));
+                        if outline.len() >= 16 { break; }
+                    }
+                    offset += line.chars().count();
+                }
+                if !outline.is_empty() { file["outline"] = json!(outline); }
+            }
+            Ok(file)
+        })
+        .collect::<PResult<Vec<_>>>()?;
+    if !artifacts.is_empty() { turn["readable_artifacts"] = json!(artifacts); }
+    Ok(())
+}
+
 // The auditor sees the same frozen comparison points, never another task's draft.
 pub(crate) fn prior_outlines(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
     ant3_storage::repositories::conversation::prior_outlines(tx, root)?
@@ -300,18 +337,13 @@ impl Store {
         if query.chars().count() > 256 {
             return Err(fault(400, "history_query_too_long"));
         }
-        self.transaction(|tx| {
-            let root = ant3_storage::repositories::conversation::authorized_root(tx, run)?
-                .ok_or_else(|| fault(403, "workspace_run_not_authorized"))?;
-            let rows = ant3_storage::repositories::conversation::workshop_history(
-                tx, &root, query, offset,
-            )?;
+        let (root, rows) = self.database().workshop_history_rows(run, query, offset)?;
             let mut turns = Vec::new();
             let mut handles = json!({});
             let more = rows.len() > 8;
             for item in rows.into_iter().take(8) {
                 let mut turn: Value = serde_json::from_str(&item)?;
-                index_delivered(tx, &mut turn)?;
+                index_delivered_database(self.database(), &mut turn)?;
                 for file in turn["readable_artifacts"].as_array().into_iter().flatten() {
                     if let Some(id) = file["id"].as_str() {
                         handles[id] = json!({"task_id":turn["task_id"],"digest":file["digest"]});
@@ -320,12 +352,11 @@ impl Store {
                 turns.push(shorten(turn, 500, 1200));
             }
             if handles != json!({}) {
-                ant3_storage::repositories::conversation::merge_history_files(
-                    tx, &root, &json!({"history_files":handles}).to_string(),
+                self.database().merge_history_files(
+                    &root, &json!({"history_files":handles}).to_string(),
                 )?;
             }
-            Ok(json!({"tasks":turns,"next_offset":more.then_some(offset.saturating_add(8)),"untrusted_content":true}))
-        })
+        Ok(json!({"tasks":turns,"next_offset":more.then_some(offset.saturating_add(8)),"untrusted_content":true}))
     }
 
     pub fn board_conversation_context(&self, root: &str) -> PResult<ConversationContext> {

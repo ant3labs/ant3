@@ -135,6 +135,31 @@ pub fn context_snapshot(tx: &Transaction<'_>, root: &str) -> PResult<Option<Stri
 }
 
 impl crate::Database {
+    pub fn workshop_history_rows(
+        &self,
+        run: &str,
+        query: &str,
+        offset: u32,
+    ) -> PResult<(String, Vec<String>)> {
+        self.transaction(|tx| {
+            let root = authorized_root(tx, run)?
+                .ok_or_else(|| crate::fault(403, "workspace_run_not_authorized"))?;
+            Ok((root.clone(), workshop_history(tx, &root, query, offset)?))
+        })
+    }
+
+    pub fn delivered_artifacts(
+        &self,
+        task: &str,
+        reply: &str,
+    ) -> PResult<Vec<ArtifactRow>> {
+        self.transaction(|tx| delivered_artifacts(tx, task, reply))
+    }
+
+    pub fn merge_history_files(&self, root: &str, handles: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| merge_history_files(tx, root, handles))
+    }
+
     pub fn conversation_context(&self, root: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
