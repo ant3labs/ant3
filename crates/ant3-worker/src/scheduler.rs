@@ -7,6 +7,10 @@ use ant3_platform::{
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
 // A synchronous tool or a saturated async executor must not starve its own
 // heartbeat. Dropping the sender on completion, panic or abort stops renewal.
 // Ownership tokens and expiration remain enforced by the database.
@@ -34,6 +38,7 @@ fn heartbeat(
 struct WorkerServices {
     acp: AcpSource,
     work_gate: WorkGate,
+    capacity: usize,
 }
 
 pub async fn worker_loop_with_work_gate(
@@ -43,6 +48,7 @@ pub async fn worker_loop_with_work_gate(
     shutdown: CancellationToken,
     acp: impl Into<AcpSource>,
     work_gate: WorkGate,
+    capacity: usize,
 ) {
     run_workers(
         store,
@@ -52,6 +58,7 @@ pub async fn worker_loop_with_work_gate(
         WorkerServices {
             acp: acp.into(),
             work_gate,
+            capacity,
         },
     )
     .await;
@@ -65,6 +72,7 @@ async fn run_workers(
     WorkerServices {
         acp,
         work_gate,
+        capacity,
     }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
@@ -83,7 +91,7 @@ async fn run_workers(
         }
         let (_, active_models) = store.configured_models(&models);
         let executors = acp.snapshot();
-        if tasks.len() < ant3_platform::limits::WORKERS {
+        if tasks.len() < capacity {
             let claim = {
                 let admission = tokio::select! {
                     _ = shutdown.cancelled() => break,

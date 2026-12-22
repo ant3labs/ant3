@@ -4,7 +4,6 @@ pub(crate) mod changes;
 
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_plugin_api::identity::valid_name;
-use ant3_platform::identity::id;
 use ant3_plugin_api::workspace::{WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES, WORKSPACE_TEXT_BYTES as MAX_BYTES};
 use ant3_platform::{
 
@@ -20,6 +19,10 @@ use std::{
 };
 
 pub(crate) use tools::plugin;
+
+fn id(prefix: &str) -> String {
+    format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
+}
 
 fn io(_: std::io::Error) -> Fault {
     fault(500, "workspace_io_error")

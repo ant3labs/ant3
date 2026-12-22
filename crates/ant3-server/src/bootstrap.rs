@@ -361,6 +361,7 @@ pub async fn start_with_desktop_preferences(
         worker_stop.clone(),
         acp.clone(),
         work_gate.clone(),
+        ant3_platform::limits::WORKERS,
     ));
     let state = App {
         store: store.clone(),

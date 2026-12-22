@@ -3,7 +3,6 @@ use ant3_storage::now;
 use ant3_core::roles::AntKind;
 use ant3_models::Protocol;
 use ant3_plugin_api::permissions;
-use ant3_platform::identity::new_id;
 use ant3::{session::SessionStore, *};
 use ant3_models::Models;
 use ant3_platform::store::Store;
