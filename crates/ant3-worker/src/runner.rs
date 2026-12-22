@@ -173,7 +173,7 @@ impl Tool for ClaimedTool {
         let mut output = self.inner.execute_with_progress(context, args, cancel, progress).await?;
         if let Some((change,file))=export {
             let bytes=std::fs::read(file).map_err(|_|Error::new("workspace_io_error"))?;
-            change.finish(&ant3_platform::workspaces::digest(bytes)).map_err(|e|Error::new(e.1))?;
+            change.finish(&ant3_plugin_api::workspace::digest(bytes)).map_err(|e|Error::new(e.1))?;
         }
         if !merged.is_empty() {
             output.content["merged_sections"]=json!(merged);

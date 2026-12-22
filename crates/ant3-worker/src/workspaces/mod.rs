@@ -8,7 +8,7 @@ use ant3_plugin_api::workspace::{WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES,
 use ant3_platform::{
 
     store::Store,
-    workspaces::{PublishInput, WriteInput, digest},
+    workspaces::{PublishInput, WriteInput},
 };
 use serde_json::{Value, json};
 use std::{
@@ -19,6 +19,7 @@ use std::{
 };
 
 pub(crate) use tools::plugin;
+pub(crate) use ant3_plugin_api::workspace::digest;
 
 fn id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::new_v4().simple())

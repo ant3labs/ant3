@@ -211,7 +211,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                         Err(error) => serde_json::json!({"content":{"error":error.to_string()},"changed":false}),
                     }
                 } else if let Some(work) = &scratch && required_tools.contains(&call.name) {
-                    let digest = ant3_platform::workspaces::digest(serde_json::to_vec(&call.arguments)?);
+                    let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(&call.arguments)?);
                     transport
                         .call(&Operation::ToolPermit {
                             lease: lease.clone(),
@@ -227,7 +227,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                     let content = &result["content"];
                     let exit_code = content["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok());
                     let success = content["error"].is_null() && (call.name != "bash" || exit_code == Some(0));
-                    let digest = ant3_platform::workspaces::digest(serde_json::to_vec(content)?);
+                    let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(content)?);
                     transport
                         .call(&Operation::ToolReceipt {
                             lease: lease.clone(),
