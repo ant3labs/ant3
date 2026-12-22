@@ -159,3 +159,141 @@ pub fn run_should_stop(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
         |row| row.get(0),
     )?)
 }
+
+pub fn task_root(tx: &Transaction<'_>, task: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn followup_record(
+    tx: &Transaction<'_>,
+    root: &str,
+    key: &str,
+) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT text,run_id FROM run_followups WHERE root_id=? AND command_key=?",
+            params![root, key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub type TaskInputRecord = (i64, String, Option<String>, Option<String>);
+
+pub fn task_input_record(
+    tx: &Transaction<'_>,
+    root: &str,
+    key: &str,
+) -> PResult<Option<TaskInputRecord>> {
+    Ok(tx
+        .query_row(
+            "SELECT seq,text,question_id,run_id FROM task_inputs WHERE root_id=? AND command_key=?",
+            params![root, key],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?)
+}
+
+pub fn input_command_exists(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_inputs WHERE root_id=?1 AND command_key=?2
+             UNION ALL SELECT 1 FROM run_followups WHERE root_id=?1 AND command_key=?2)",
+        params![root, key],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn attachment_count(tx: &Transaction<'_>, task: &str) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM board_task_attachments WHERE task_id=?",
+        [task],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn insert_followup(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    key: &str,
+    text: &str,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT INTO run_followups(root_id,run_id,command_key,text) SELECT m.root_id,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id WHERE m.root_id=?1 AND r.id=?2 AND r.state IN ('running','waiting') AND r.cancel_requested=0 AND c.closed=0",
+        params![root, run, key, text],
+    )? == 1)
+}
+
+pub fn question_run(
+    tx: &Transaction<'_>,
+    root: &str,
+    question: &str,
+    at: i64,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
+             WHERE m.root_id=? AND r.state='waiting' AND r.cancel_requested=0
+               AND json_extract(r.report,'$.question.id')=?
+               AND json_extract(r.report,'$.question.expires_at')>?
+               AND NOT EXISTS(SELECT 1 FROM task_inputs i WHERE i.question_id=?)",
+            params![root, question, at, question],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn active_input_run(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: Option<&str>,
+) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
+         JOIN run_input_cursors c ON c.run_id=r.id
+         WHERE m.root_id=? AND (?2 IS NULL OR r.id=?2) AND r.state IN ('queued','running','waiting')
+           AND r.cancel_requested=0 AND c.closed=0)",
+        params![root, run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn insert_task_input(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: Option<&str>,
+    question: Option<&str>,
+    key: &str,
+    text: &str,
+    at: i64,
+) -> PResult<i64> {
+    tx.execute(
+        "INSERT INTO task_inputs(root_id,run_id,question_id,command_key,text,created_at) VALUES(?,?,?,?,?,?)",
+        params![root, run, question, key, text, at],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
+pub fn resuming_user_answer(tx: &Transaction<'_>, agent: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN run_waits w ON w.run_id=r.id
+         WHERE r.instance_id=? AND r.state='running' AND w.resume_count>0 AND r.cancel_requested=0
+           AND json_extract(r.report,'$.question.id') IS NOT NULL)",
+        [agent],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn enable_operator_input(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO run_input_cursors(run_id,seq)
+         VALUES(?1, coalesce((SELECT json_extract(body,'$.previous_input_seq') FROM events
+          WHERE subject=(SELECT root_id FROM board_members WHERE run_id=?1)
+            AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation'
+          ORDER BY seq DESC LIMIT 1),0))",
+        [run],
+    )?;
+    Ok(())
+}

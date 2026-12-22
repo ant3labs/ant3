@@ -206,25 +206,19 @@ impl Store {
             attachments::fingerprint(&(queued, input), files)?
         };
         self.transaction(|tx| {
-            let root: String = tx.query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
-                .optional()?.ok_or_else(|| fault(404, "board_task_not_found"))?;
+            let root = ant3_storage::repositories::interaction::task_root(tx, task)?
+                .ok_or_else(|| fault(404, "board_task_not_found"))?;
             let scope = format!("input-files:{root}");
             let replayed = replay(tx, &scope, key, &fingerprint)?.is_some();
             if queued {
-                if let Some((previous, target)) = tx.query_row(
-                    "SELECT text,run_id FROM run_followups WHERE root_id=? AND command_key=?",
-                    params![root,key], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))
-                ).optional()? {
+                if let Some((previous, target)) = ant3_storage::repositories::interaction::followup_record(tx, &root, key)? {
                     if previous != text || input.run_id.as_ref().is_some_and(|run|run!=&target)
                         || (!files.is_empty() && !replayed) {
                         return Err(fault(409,"idempotency_conflict"));
                     }
                     return crate::board::task(tx, task);
                 }
-            } else if let Some((seq, previous, question, run)) = tx.query_row(
-                "SELECT seq,text,question_id,run_id FROM task_inputs WHERE root_id=? AND command_key=?",
-                params![root,key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)),
-            ).optional()? {
+            } else if let Some((seq, previous, question, run)) = ant3_storage::repositories::interaction::task_input_record(tx, &root, key)? {
                 if previous != text || question != input.question_id || (question.is_none() && run != input.run_id)
                     || (!files.is_empty() && !replayed) {
                     return Err(fault(409,"idempotency_conflict"));
@@ -235,13 +229,10 @@ impl Store {
             if !files.is_empty() {
                 // The receipt binds the exact file range to this message, including
                 // the handoff from a queued follow-up to a checkpointed input.
-                if tx.query_row("SELECT EXISTS(SELECT 1 FROM task_inputs WHERE root_id=?1 AND command_key=?2
-                    UNION ALL SELECT 1 FROM run_followups WHERE root_id=?1 AND command_key=?2)",
-                    params![root,key], |r| r.get::<_,bool>(0))? {
+                if ant3_storage::repositories::interaction::input_command_exists(tx, &root, key)? {
                     return Err(fault(409,"idempotency_conflict"));
                 }
-                let start: usize = tx.query_row("SELECT count(*) FROM board_task_attachments WHERE task_id=?",
-                    [&root], |r| r.get(0))?;
+                let start = ant3_storage::repositories::interaction::attachment_count(tx, &root)?;
                 attachments::insert(tx, &root, files)?;
                 body["attachment_start"] = json!(start);
                 body["attachment_count"] = json!(files.len());
@@ -250,43 +241,28 @@ impl Store {
             if queued {
                 let task_view = crate::board::task(tx, task)?;
                 let run = input.run_id.as_deref().or_else(||task_view["run_id"].as_str()).ok_or_else(||fault(409,"task_not_running"))?;
-                let inserted = tx.execute("INSERT INTO run_followups(root_id,run_id,command_key,text) SELECT m.root_id,r.id,?3,?4 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id WHERE m.root_id=?1 AND r.id=?2 AND r.state IN ('running','waiting') AND r.cancel_requested=0 AND c.closed=0",params![root,run,key,text])?;
-                if inserted!=1 {return Err(fault(409,"recipient_not_running"));}
+                if !ant3_storage::repositories::interaction::insert_followup(tx, &root, run, key, text)? {return Err(fault(409,"recipient_not_running"));}
                 body["mode"] = json!("follow_up");
                 body["run_id"] = json!(run);
                 event(tx,"task.input_received",&root,body)?;
                 return Ok(task_view);
             }
             let run = if let Some(question_id) = &input.question_id {
-                let run: String = tx.query_row(
-                    "SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
-                     WHERE m.root_id=? AND r.state='waiting' AND r.cancel_requested=0
-                       AND json_extract(r.report,'$.question.id')=?
-                       AND json_extract(r.report,'$.question.expires_at')>?
-                       AND NOT EXISTS(SELECT 1 FROM task_inputs i WHERE i.question_id=?)",
-                    params![root,question_id,now(),question_id], |r| r.get(0),
-                ).optional()?.ok_or_else(||fault(409,"question_closed"))?;
+                let run = ant3_storage::repositories::interaction::question_run(tx, &root, question_id, now())?
+                    .ok_or_else(||fault(409,"question_closed"))?;
                 tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?",params![now(),run])?;
                 Some(run)
             } else {
-                let active: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
-                     JOIN run_input_cursors c ON c.run_id=r.id
-                     WHERE m.root_id=? AND (?2 IS NULL OR r.id=?2) AND r.state IN ('queued','running','waiting')
-                       AND r.cancel_requested=0 AND c.closed=0)",
-                    params![root,input.run_id], |r| r.get(0),
-                )?;
+                let active = ant3_storage::repositories::interaction::active_input_run(tx, &root, input.run_id.as_deref())?;
                 if !active {
                     let code = if input.run_id.is_some() { "recipient_not_running" } else { "task_not_running" };
                     return Err(fault(409,code));
                 }
                 input.run_id.clone()
             };
-            tx.execute(
-                "INSERT INTO task_inputs(root_id,run_id,question_id,command_key,text,created_at) VALUES(?,?,?,?,?,?)",
-                params![root,run,input.question_id,key,text,now()],
+            let seq = ant3_storage::repositories::interaction::insert_task_input(
+                tx, &root, run.as_deref(), input.question_id.as_deref(), key, text, now(),
             )?;
-            let seq = tx.last_insert_rowid();
             body["seq"] = json!(seq);
             body["question_id"] = json!(input.question_id);
             body["run_id"] = json!(run);
@@ -296,28 +272,11 @@ impl Store {
     }
 
     pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {
-        Ok(self.lock()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs r JOIN run_waits w ON w.run_id=r.id
-             WHERE r.instance_id=? AND r.state='running' AND w.resume_count>0 AND r.cancel_requested=0
-               AND json_extract(r.report,'$.question.id') IS NOT NULL)",
-            [agent], |r| r.get(0),
-        )?)
+        self.transaction(|tx| ant3_storage::repositories::interaction::resuming_user_answer(tx, agent))
     }
 
     pub fn enable_operator_input(&self, run: &str) -> PResult<()> {
-        self.transaction(|tx| {
-            tx.execute(
-                "INSERT OR IGNORE INTO run_input_cursors(run_id,seq)
-                 VALUES(?1, coalesce((
-                     SELECT json_extract(body,'$.previous_input_seq') FROM events
-                     WHERE subject=(SELECT root_id FROM board_members WHERE run_id=?1)
-                       AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation'
-                     ORDER BY seq DESC LIMIT 1
-                 ),0))",
-                [run],
-            )?;
-            Ok(())
-        })
+        self.transaction(|tx| ant3_storage::repositories::interaction::enable_operator_input(tx, run))
     }
 
     pub fn operator_input(&self, run: &str) -> PResult<ant3::session::OperatorInput> {
