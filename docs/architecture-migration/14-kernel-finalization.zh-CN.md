@@ -48,7 +48,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 曾明确暂停 Platform SQL 下沉，本次复核确认该暂停状态仍然存在。按 `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`REPLACE`、`CREATE TABLE` 和 `ALTER TABLE` 关键字统计，`crates/ant3-platform/src` 仍有 561 行，`crates/ant3-server/src` 仍有 5 行。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
+阶段 3 曾明确暂停 Platform SQL 下沉，本次复核确认该暂停状态仍然存在。按源码中 SQL 关键字和 SQLite 类型的审计口径统计，`crates/ant3-platform/src` 仍有 561 行匹配。对 Server 使用同一组关键字的粗略扫描会命中 5 行 HTTP `Method::DELETE` 路由匹配，它们不是 SQL，Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
 
 ```text
 crates/ant3-platform/src/control/
