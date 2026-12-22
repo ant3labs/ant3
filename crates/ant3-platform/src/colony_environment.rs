@@ -97,11 +97,11 @@ fn write_memory(
 
 impl Store {
     pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
-        self.transaction(manual_documents)
+        Ok(self.database().manual_memory_documents()?.into_iter().map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision }).collect())
     }
 
     pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
-        self.transaction(memory_documents)
+        Ok(self.database().memory_documents(now())?.into_iter().map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision }).collect())
     }
 
     pub fn update_colony_memory(
@@ -134,9 +134,7 @@ impl Store {
     }
 
     pub fn colony_memory(&self) -> PResult<String> {
-        Ok(self
-            .transaction(|tx| ant3_storage::repositories::colony_environment::legacy_memory(tx, LEGACY_MEMORY_ID))?
-            .unwrap_or_default())
+        Ok(self.database().legacy_memory(LEGACY_MEMORY_ID)?.unwrap_or_default())
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {

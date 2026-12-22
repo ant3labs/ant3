@@ -47,6 +47,20 @@ pub fn memory_documents(tx: &Transaction<'_>, now: i64) -> PResult<Vec<MemoryDoc
     Ok(docs)
 }
 
+impl crate::Database {
+    pub fn manual_memory_documents(&self) -> PResult<Vec<MemoryDocumentRecord>> {
+        self.transaction(manual_memory_documents)
+    }
+
+    pub fn memory_documents(&self, at: i64) -> PResult<Vec<MemoryDocumentRecord>> {
+        self.transaction(|tx| memory_documents(tx, at))
+    }
+
+    pub fn legacy_memory(&self, id: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| legacy_memory(tx, id))
+    }
+}
+
 pub fn update_learned_memory(
     tx: &Transaction<'_>,
     id: &str,
