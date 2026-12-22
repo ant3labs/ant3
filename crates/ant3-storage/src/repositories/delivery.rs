@@ -74,6 +74,24 @@ pub fn child_counts(tx: &Transaction<'_>, task: &str) -> PResult<(usize,usize)> 
 }
 
 impl crate::Database {
+    pub fn prior_publication_rows(
+        &self,
+        task: &str,
+        before: i64,
+    ) -> PResult<Vec<PriorPublicationRow>> {
+        self.transaction(|tx| prior_publication_rows(tx, task, before))
+    }
+
+    pub fn brief_rows(&self, task: &str) -> PResult<Vec<BriefRow>> {
+        self.transaction(|tx| brief_rows(tx, task))
+    }
+
+    pub fn manifest_rows(&self, task: &str, limit: usize) -> PResult<Vec<ManifestRow>> {
+        self.transaction(|tx| manifest_rows(tx, task, limit))
+    }
+}
+
+impl crate::Database {
     /// Remove stale probes and take the delivery inputs from one write snapshot.
     /// The caller only formats the returned rows and applies product policy.
     pub fn delivery_preflight(&self, run: &str) -> PResult<DeliveryPreflight> {

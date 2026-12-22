@@ -112,3 +112,12 @@ pub fn recovery_tx(
     }
     Ok(Some(json!({"last_milestone":progress,"public_sources":sources})))
 }
+
+impl crate::Database {
+    pub fn board_recovery(&self, task: &str) -> PResult<Option<Value>> {
+        self.transaction(|tx| {
+            let cycle = crate::repositories::board_workshop::cycle(tx, task)?;
+            recovery_tx(tx, task, cycle)
+        })
+    }
+}

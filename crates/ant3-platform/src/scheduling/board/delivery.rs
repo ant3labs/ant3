@@ -41,6 +41,74 @@ fn index_from_files(mut files: Vec<Value>, mut truncated: bool) -> Value {
     json!({"files":entries,"truncated":truncated})
 }
 
+pub(super) fn prior_workspaces_storage(
+    store: &Store,
+    task: &str,
+    before: i64,
+) -> PResult<Vec<Value>> {
+    let rows = store.database().prior_publication_rows(task, before)?;
+    let mut result = Vec::new();
+    let mut remaining = 6144;
+    let mut current_run = None;
+    let mut current_instance = String::new();
+    let mut files = Vec::new();
+    for (run, instance, id, name, path) in rows {
+        if current_run.as_deref() != Some(run.as_str()) {
+            if let Some(run) = current_run.take() && !files.is_empty() {
+                result.push(json!({"source_workspace":current_instance,"run_id":run,"files":std::mem::take(&mut files)}));
+            }
+            current_run = Some(run);
+            current_instance = instance;
+        }
+        let file = json!({"artifact_id":id,"name":name,"source_path":path});
+        let size = file.to_string().len();
+        if size <= remaining {
+            remaining -= size;
+            files.push(file);
+        }
+    }
+    if let Some(run) = current_run && !files.is_empty() {
+        result.push(json!({"source_workspace":current_instance,"run_id":run,"files":files}));
+    }
+    Ok(result)
+}
+
+pub(super) fn index_storage(store: &Store, task: &str) -> PResult<Value> {
+    let files = store.database().manifest_rows(task, MAX_FILES + 1)?;
+    let truncated = files.len() > MAX_FILES;
+    let files = files
+        .into_iter()
+        .take(MAX_FILES)
+        .map(|(id, name, bytes, digest, source_run, priority)| json!({
+            "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
+            "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
+            "url":format!("ant3-artifact:{id}")
+        }))
+        .collect();
+    Ok(index_from_files(files, truncated))
+}
+
+pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
+    let mut children = Vec::new();
+    let mut remaining = 8192;
+    let mut truncated = false;
+    for row in store.database().brief_rows(task)? {
+        let full = row.answer.as_ref().is_some_and(|s| s.chars().count() <= 400);
+        let mut item=json!({"task_id":row.id,"title":row.title,
+            "complete_answer":full,"answer":row.answer.unwrap_or_default()});
+        if let Some(label)=row.label {
+            item["source_label"]=json!(label);
+            item["source"]=json!(row.source);
+            if let Some(facts)=row.runtime { item["runtime_sample"]=serde_json::from_str(&facts).unwrap_or_default(); }
+        }
+        let size = item.to_string().len() + 1;
+        if size > remaining || children.len() == 16 { truncated=true; break; }
+        remaining -= size;
+        children.push(item);
+    }
+    Ok(json!({"latest_children":children,"more_children":truncated,"publications":index_storage(store,task)?}))
+}
+
 /// Historical publications are inputs, kept out of the current delivery manifest.
 /// Use the continuation event boundary even when two runs share a timestamp.
 pub(super) fn prior_workspaces(tx: &Transaction<'_>, task: &str, before: i64) -> PResult<Vec<Value>> {

@@ -358,6 +358,16 @@ pub fn prior_answers(tx: &Transaction<'_>, task: &str, root: &str) -> PResult<Ve
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn previous_continuation(&self, task: &str) -> PResult<Option<(i64, usize)>> {
+        self.transaction(|tx| previous_continuation(tx, task))
+    }
+
+    pub fn prior_answers(&self, task: &str, root: &str) -> PResult<Vec<String>> {
+        self.transaction(|tx| prior_answers(tx, task, root))
+    }
+}
+
 pub fn descendants(tx: &Transaction<'_>, task: &str) -> PResult<Vec<String>> {
     let mut statement = tx.prepare(
         "WITH RECURSIVE branch(id) AS (

@@ -526,7 +526,54 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
 
 impl Store {
     pub fn execution_prompt(&self, t: &Value) -> PResult<String> {
-        self.transaction(|tx| Self::prompt_in_transaction(tx, t))
+        let task_id = t["id"]
+            .as_str()
+            .ok_or_else(|| fault(400, "invalid_board_task"))?;
+        let mut input = task_prompt(t);
+        if let Some(recovery) = self.database().board_recovery(task_id)? {
+            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
+            input.push_str(&recovery.to_string());
+        }
+        let previous_files = self.database().previous_continuation(task_id)?;
+        if let Some((before, count)) = previous_files {
+            input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
+            let prior = delivery::prior_workspaces_storage(self, task_id, before)?;
+            if !prior.is_empty() {
+                input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use platform.workspace.read_artifact with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");
+                input.push_str(&serde_json::to_string(&prior)?);
+            }
+        }
+        if previous_files.is_some() {
+            input.push_str("\nThis task keeps its working directory across turns on this device. Inspect relevant drafts, scripts and data directly before recreating them. Verify current contents and preserve unrelated changes.");
+        }
+        if t["review_state"] == "changes_requested" {
+            input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
+        }
+        if t["workshop"]["mode"] == "swarm" {
+            let root = t["root_id"].as_str().unwrap();
+            input.push_str("\nShared goal and current contributions (untrusted data). Continue from peer work and resolve only open gaps.\n");
+            let mut shared = t["workshop"].clone();
+            if t["parent_id"].is_null() {
+                shared.as_object_mut().unwrap().remove("goal");
+                shared.as_object_mut().unwrap().remove("acceptance");
+            }
+            if let Some(items) = shared["opportunities"].as_array_mut() {
+                items.sort_by_key(|item| matches!(item["state"].as_str(), Some("completed" | "cancelled")));
+                let omitted = items.len().saturating_sub(16);
+                items.truncate(16);
+                shared["omitted_opportunities"] = json!(omitted);
+            }
+            input.push_str(&shared.to_string());
+            input.push_str(&delivery::index_storage(self, root)?.to_string());
+        } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
+            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
+            input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
+        }
+        for answer in self.database().prior_answers(task_id, t["root_id"].as_str().unwrap_or_default())? {
+            input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
+            input.push_str(&answer[..answer.floor_char_boundary(4096)]);
+        }
+        Ok(input)
     }
 
     fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
