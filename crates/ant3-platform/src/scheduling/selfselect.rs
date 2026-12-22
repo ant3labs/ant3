@@ -304,7 +304,10 @@ fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
 impl Store {
     /// Run one self-selection sweep with an explicit mode flag.
     pub fn self_select_sweep(&self, on: bool) -> PResult<()> {
-        self.board_transaction(|tx| sweep_with(tx, on))
+        if !on {
+            return self.database().disable_self_selection(now());
+        }
+        self.board_transaction(|tx| sweep_with(tx, true))
     }
     /// Operator view of the wandering pool and colony energy.
     pub fn swarm_pool(&self) -> PResult<Value> {

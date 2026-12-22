@@ -149,4 +149,13 @@ impl crate::Database {
     pub fn swarm_pool(&self) -> PResult<Vec<Value>> {
         self.transaction(swarm_pool)
     }
+
+    pub fn disable_self_selection(&self, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            for (instance, _) in idle_wandering(tx)? {
+                crate::repositories::lifecycle::drain_tx(tx, &instance, false, at)?;
+            }
+            Ok(())
+        })
+    }
 }
