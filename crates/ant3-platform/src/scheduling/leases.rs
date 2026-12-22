@@ -12,7 +12,18 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-pub use ant3_execution_api::{ClaimedRun, RunLease};
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct RunLease {
+    pub run_id: String,
+    worker_id: String,
+    generation: i64,
+    token: String,
+}
+
+pub struct ClaimedRun {
+    pub lease: RunLease,
+    pub payload: Value,
+}
 
 impl Store {
     pub fn claim_run_lease(
@@ -209,6 +220,12 @@ impl Store {
 
     pub fn recover_expired_run_leases(&self) -> PResult<()> {
         self.board_transaction(|tx| recover_leases(tx, now(), false))
+    }
+}
+
+impl RunLease {
+    pub fn belongs_to(&self, worker_id: &str) -> bool {
+        self.worker_id == worker_id
     }
 }
 

@@ -1,6 +1,6 @@
 use super::runner::execute;
 use super::*;
-use ant3_execution_api::{ClaimedRun, RunLease};
+use ant3_platform::scheduling::leases::{ClaimedRun, RunLease};
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);

@@ -20,7 +20,6 @@ base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 ant3-telemetry = { path = "../../plugins/observers/ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
-ant3-execution-api = { path = "../ant3-execution-api" }
 anyhow = "1"
 ant3-link = { path = "../ant3-link" }
 ant3-platform = { path = "../ant3-platform" }

@@ -188,7 +188,7 @@ Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调�
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
 | 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **已完成**。Remote execution、Workshop sync、dispatch/relay 的 HTTP 反向调用已收口 |
 | 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick | Worker 只保留 claim、execute、heartbeat、recovery | **进行中**。Platform `ControlPlaneTick` 已建立，待完成运行验收和调度器残余清理 |
-| 4 | Platform facade 建立 | 建立 sessions、executions、profiles、approvals、artifacts、events 的公开类型化入口 | Server 和 Worker 通过 facade 访问 Platform | **基础已开始**。`ant3-execution-api` 已建立并承载 RunLease 契约 |
+| 4 | Platform facade 建立 | 建立 sessions、executions、profiles、approvals、artifacts、events 的公开类型化入口 | Server 和 Worker 通过 facade 访问 Platform | 待开始 |
 | 5 | Plugin Host 装配收口 | 把 Worker 直接枚举的工具工厂迁入宿主级插件目录和启动装配 | Worker 只请求能力，不知道具体插件清单 | 待开始 |
 | 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | 待开始 |
 | 7 | Storage 边界完成 | 按域清理 Platform 的 SQL、SQLite 类型和裸事务 | Platform 只调用 typed Repository | 由另一工作线推进 |
@@ -247,10 +247,6 @@ crates/ant3-server/src/api/workshop/sync.rs
 - Router 初始化、根任务派发和待处理任务路由
 
 `ant3-worker/src/scheduler.rs` 现在只启动 `ControlPlaneTick`，并保留 cancellation、Run lease claim、Run dispatch、Harness 执行、heartbeat、结算和 drain。ACP reviewer 可用性也由 Platform 根据 Worker 注入的 executor ID 快照计算，具体控制面决策位于 Platform。
-
-## 4 / 5 / 6 的合并基础
-
-新增 `crates/ant3-execution-api` 作为执行契约包，当前包含 `RunLease` 和 `ClaimedRun`。Platform 继续提供租约实现，Worker 和 Server 直接引用契约类型。这个包是最终依赖方向的基础层，Worker 其余的 Store 业务调用、具体工具工厂和 Workshop 业务规则仍需按后续切片迁移。
 
 ## 5. 每阶段暂停点
 

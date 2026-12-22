@@ -13,7 +13,6 @@ desktop = ["dep:ant3-computer-use", "ant3-computer-use/native"]
 [dependencies]
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-storage = { path = "../ant3-storage" }
-ant3-execution-api = { path = "../ant3-execution-api" }
 ant3-filesystem = { path = "../../plugins/tools/ant3-filesystem" }
 ant3-shell = { path = "../../plugins/tools/ant3-shell" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
