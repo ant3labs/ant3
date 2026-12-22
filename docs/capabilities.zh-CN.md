@@ -388,8 +388,6 @@ crates/
 │   └── Cargo.toml
 └── ant3-worker/
     ├── src/
-    │   ├── actions/
-    │   │   └── web/
     │   ├── interaction/
     │   │   └── mod.rs
     │   ├── skills/
