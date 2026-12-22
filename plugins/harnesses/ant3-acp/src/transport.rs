@@ -144,6 +144,10 @@ fn enabled_model<'a>(
 }
 
 impl Session {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
     pub async fn open(
         executor: &Executor,
         workspace: &Path,

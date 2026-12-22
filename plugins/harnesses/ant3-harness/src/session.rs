@@ -74,6 +74,15 @@ pub struct RequestRecord {
     #[serde(default)]
     pub compaction: Option<Compaction>,
 }
+
+/// Bounded conversational evidence retained for an external Harness that
+/// cannot load its protocol session after a daemon restart.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ExternalTurn {
+    pub prompt: String,
+    pub output: String,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
@@ -100,6 +109,8 @@ pub struct Session {
     /// the external provider supports loading a saved session.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external_sessions: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub external_history: BTreeMap<String, Vec<ExternalTurn>>,
 }
 #[derive(Default)]
 pub struct OperatorInput {
@@ -172,6 +183,7 @@ impl Session {
         let mut out = Self {
             format_version: FORMAT_VERSION,
             external_sessions: self.external_sessions.clone(),
+            external_history: self.external_history.clone(),
             ..Self::default()
         };
         for event in events {

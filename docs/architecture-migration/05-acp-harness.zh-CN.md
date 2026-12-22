@@ -73,7 +73,7 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 `task()` 投影问题已经在当前 `main` 基线关闭。阶段 5 的 Board ACP 执行、权限审批、Timeline 游标、取消和启动失败结算现在都有真实 daemon 证据。
 
-本轮在 `/tmp/ant3-stage5-acp` 的真实 daemon 上又验证了 direct ACP session。Run `ae2c9560d366484b90dfc6fbd59f3aee` 首次创建 session `02b03f55-562c-4757-9d74-25a796f90444` 并返回 `ACP_SESSION_ONE`，同一 daemon 的 Run `80ad387a976c4353ab19efe401793f70` 复用相同 session 句柄并返回 `ACP_SESSION_TWO`。daemon 重启后，Run `f5dd0939396746f39538925d168e250f` 通过 `session/load` 恢复失败，最终错误为 `acp_session_resume_failed`。当前 Codex ACP 进程池已经支持同一 daemon 的跨 Run 续接，跨 daemon 重启的外部执行器兼容性仍未通过。
+本轮在 `/tmp/ant3-stage5-acp` 的真实 daemon 上又验证了 direct ACP session。Run `59ee371fc1e94fca80b8afe3fccbdafc` 首次创建 session 并返回 `FALLBACK_ONE`，同一 daemon 的 Run `1d9a51aa0b044dcbbb03753f4cea168c` 复用相同 session 句柄并返回 `FALLBACK_TWO`。daemon 重启后，Run `259f658427be4c6b9c7c7300874a65dd` 在 `session/load` 不兼容时创建新 session，使用 checkpoint 中的历史摘要继续执行并返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。当前 Codex ACP 已通过同 daemon 跨 Run 和重启后的可审计恢复回退。
 
 ## 当前阶段 5 剩余问题
 
@@ -85,7 +85,7 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 {"session_resume":true}
 ```
 
-ACP session 句柄现在按 executor 写入通用 Harness Session checkpoint。下一次 Run 会从 checkpoint 读取句柄，同一 daemon 优先复用保持存活的 ACP 子进程，daemon 重启后再启动新进程并调用 `session/load`。Worker 在 `resume_count > 0` 时继续使用原先选择的 ACP 后端。当前 Codex ACP 已通过同一 daemon 的跨 Run 续接，重启后的 `session/load` 返回不兼容错误，系统保留明确的 `acp_session_resume_failed` 结算。
+ACP session 句柄和最近 16 轮 prompt/response 摘要现在按 executor 写入通用 Harness Session checkpoint。下一次 Run 会从 checkpoint 读取句柄，同一 daemon 优先复用保持存活的 ACP 子进程。daemon 重启后先尝试 `session/load`，外部执行器不支持时新建 session，并把已保存摘要作为恢复上下文注入。报告保留 `session_recreated=true`，新协议 session ID 也会回写 checkpoint。Worker 在 `resume_count > 0` 时继续使用原先选择的 ACP 后端。
 
 ### 2. 权限拒绝分支
 

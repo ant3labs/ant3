@@ -76,7 +76,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ### 当前结论
 
-阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP session 恢复代码已接入但尚无新的真实 daemon 证据，SSH 写入型 MCP、多设备运行矩阵也仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
+阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run 和 daemon 重启后的可审计恢复回退已经有真实证据，独立暂停恢复、SSH 写入型 MCP、多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
 ## 2026-12-23 增量（事务收口前记录）
 

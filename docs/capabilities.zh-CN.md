@@ -31,7 +31,7 @@
 | SQLite 与恢复 | 部分实现 | 本机运行验收 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
 | 三类模型协议 | 部分实现 | 本机运行验收 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。ant3-models 已迁为 ModelBackend 插件，协议分别维护请求、响应和流式解码；模型服务设置可持久化，实际供应商兼容性见阶段 7 报告。 |
 | 内置工具与提示词包 | 已实现 | 本机运行验收 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
-| ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 作为可选 Harness 后端执行整次 Run。显式清单可加载，macOS daemon 可读取桌面设置更新。官方 Codex ACP 的 Board Run、权限审批、取消、失败结算和 Timeline 事件已用独立 daemon 真实验收。session 句柄已写入通用 Harness Session checkpoint，并通过 session/load 支持跨 Run、暂停恢复和 daemon 重启后的恢复，外部执行器兼容性仍待真实运行矩阵验收。[注册与调用](acp-executors.zh-CN.md)。 |
+| ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 作为可选 Harness 后端执行整次 Run。显式清单可加载，macOS daemon 可读取桌面设置更新。官方 Codex ACP 的 Board Run、权限审批、取消、失败结算和 Timeline 事件已用独立 daemon 真实验收。session 句柄及最近 prompt/response 摘要已写入通用 Harness Session checkpoint，同一 daemon 跨 Run 复用 session，daemon 重启时先尝试 session/load，执行器不支持时通过历史摘要新建 session 并标记 session_recreated。[注册与调用](acp-executors.zh-CN.md)。 |
 
 ## 支撑能力
 

@@ -13,7 +13,7 @@
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
 | ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `ae2c9560d366484b90dfc6fbd59f3aee` 与 `80ad387a976c4353ab19efe401793f70` 返回 `ACP_SESSION_ONE`、`ACP_SESSION_TWO`，两次报告复用 `session_id=02b03f55-562c-4757-9d74-25a796f90444` |
-| ACP daemon 重启恢复 | 重启后 Direct Run | 未通过，已结算 | Run `f5dd0939396746f39538925d168e250f` 记录 `execution.acp_failed(acp_session_resume_failed)`。Codex ACP 当前不接受 `session/load` |
+| ACP daemon 重启恢复 | 重启后 Direct Run | 通过回退恢复 | Run `259f658427be4c6b9c7c7300874a65dd` 返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。Codex ACP 不接受 `session/load`，宿主使用 checkpoint 历史摘要新建 session 继续执行 |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
 | MCP 写权限 | `--allow-write` | 已实现 | 工具目录按 `allow_write` 过滤，默认只暴露查询工具。独立写入任务的最新 daemon 记录尚需补充 |
