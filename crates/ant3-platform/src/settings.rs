@@ -26,7 +26,20 @@ impl Store {
     }
 
     pub fn apply_workshop_section(&self, key: &str, value: &Value) -> PResult<bool> {
-        self.transaction(|tx| Settings::apply_workshop_section(tx, key, value))
+        if !Settings::SHARED.contains(&key) {
+            return Ok(false);
+        }
+        let mut settings = self.settings_config()?.to_json();
+        settings[key] = value.clone();
+        let Ok(candidate) = serde_json::from_value::<Settings>(settings) else {
+            return Ok(false);
+        };
+        if candidate.validate().is_err() {
+            return Ok(false);
+        }
+        self.database()
+            .upsert_setting_value(key, &value.to_string(), now())?;
+        Ok(true)
     }
 
     /// Stable per workshop database. Never derive routing hints from user text or paths.

@@ -27,6 +27,17 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+
+    pub fn upsert_setting_value(&self, key: &str, value: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![key, value, at],
+            )?;
+            Ok(())
+        })
+    }
 }
 
 pub fn workshop_ceiling_values(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<String>> {
