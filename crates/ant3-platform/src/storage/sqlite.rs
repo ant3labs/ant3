@@ -8,11 +8,11 @@ use ant3::{
     Result as HResult,
     session::{Session, SessionStore},
 };
-use rusqlite::{Connection, Transaction};
+use rusqlite::Transaction;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone)]
@@ -552,10 +552,6 @@ impl Store {
     pub fn memory() -> PResult<Self> {
         Self::open(Path::new(":memory:"))
     }
-    pub(crate) fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
-        self.database.lock()
-    }
-
     pub(crate) fn board_registry(&self) -> &ant3_storage::registry::board::BoardRegistry {
         &self.board_registry
     }

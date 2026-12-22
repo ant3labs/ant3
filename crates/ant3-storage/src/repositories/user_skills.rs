@@ -1,6 +1,6 @@
 //! User-authored skill definitions shared by Board and direct Runs.
-use crate::{PResult, fault};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use crate::{Database, PResult, fault};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 pub struct SkillRecord {
@@ -10,8 +10,16 @@ pub struct SkillRecord {
     pub revision: i64,
 }
 
-pub fn names(db: &Connection) -> PResult<Vec<String>> {
-    let mut statement = db.prepare("SELECT name FROM user_skills ORDER BY name")?;
+pub fn names(db: &Database) -> PResult<Vec<String>> {
+    let connection = db.lock()?;
+    let mut statement = connection.prepare("SELECT name FROM user_skills ORDER BY name")?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn names_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare("SELECT name FROM user_skills ORDER BY name")?;
     Ok(statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)

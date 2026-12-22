@@ -111,7 +111,7 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 的 SQL 字符串已经迁入 Storage Repository。Platform 仍未完成的主要是事务类型收口，涉及 Board 主编排、Attachments、Schedules、Workshop、Conversation、Delivery、Demand、Assists、Coverage、Fleets、Interaction、Audit、Messaging、Colony Environment、Workspace 和 Knowledge。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。
+Platform 的 SQL 字符串已经迁入 Storage Repository。Platform 仍未完成的主要是事务类型收口，涉及 Board 主编排、Attachments、Schedules、Workshop、Conversation、Delivery、Demand、Assists、Coverage、Fleets、Interaction、Audit、Messaging、Colony Environment、Workspace 和 Knowledge。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
 
 ## 本次暂停的提交与验证
 

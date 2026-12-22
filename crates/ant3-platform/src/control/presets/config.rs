@@ -158,7 +158,7 @@ pub(super) fn save_configuration(
         return Err(fault(400, "invalid_preset_tools"));
     }
     let options = ant3_core::roles::skill_options(AntKind::from_preset(name, version));
-    let custom = crate::board::management::names(tx)?;
+    let custom = crate::board::management::names_tx(tx)?;
     if configuration.skills.as_ref().is_some_and(|skills| {
         skills.len() > options.len() + custom.len()
             || skills

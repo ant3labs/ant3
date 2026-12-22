@@ -37,8 +37,8 @@ impl Skill for UserSkill {
     }
 }
 
-pub(crate) fn names(db: &rusqlite::Connection) -> PResult<Vec<String>> {
-    Ok(persistence::names(db)?
+pub(crate) fn names_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    Ok(persistence::names_tx(tx)?
         .into_iter()
         .filter(|name| !reserved(name))
         .collect())
@@ -51,8 +51,10 @@ fn reserved(name: &str) -> bool {
 
 impl Store {
     pub fn user_skill_names(&self) -> PResult<Vec<String>> {
-        let db = self.lock()?;
-        names(&db)
+        Ok(persistence::names(self.database())?
+            .into_iter()
+            .filter(|name| !reserved(name))
+            .collect())
     }
     pub fn user_skills(&self, config: &Configuration) -> PResult<Vec<Arc<dyn Skill>>> {
         let records = self.transaction(persistence::records)?;
@@ -124,7 +126,7 @@ fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     if current != expected_revision {
         return Err(fault(409, "skill_revision_conflict"));
     }
-    if current == 0 && names(tx)?.len() >= MAX_SKILLS {
+    if current == 0 && names_tx(tx)?.len() >= MAX_SKILLS {
         return Err(fault(409, "user_skill_limit"));
     }
     let revision = current + 1;

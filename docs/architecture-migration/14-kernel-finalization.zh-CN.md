@@ -61,7 +61,7 @@ crates/ant3-platform/src/workspaces/
 crates/ant3-platform/src/storage/
 ```
 
-这些代码包含 Board、Runs、Fleet、Preset、能量、痕迹、工作区历史、知识和协作消息等域。SQL 已按 Repository 域下沉到 `crates/ant3-storage/src/repositories/`，下一步必须继续移除上层的裸事务参数、`Store::transaction`、`Store::board_transaction` 和 `Store::lock`，DDL 与迁移继续只放在 `crates/ant3-storage/migrations/sqlite/`。业务规则仍保留在 Platform，不把事务收口误写成业务规则迁移。
+这些代码包含 Board、Runs、Fleet、Preset、能量、痕迹、工作区历史、知识和协作消息等域。SQL 已按 Repository 域下沉到 `crates/ant3-storage/src/repositories/`，下一步必须继续移除上层的裸事务参数、`Store::transaction` 和 `Store::board_transaction`。`Store::lock` 与上层 `Connection` 入口已在本批移除。DDL 与迁移继续只放在 `crates/ant3-storage/migrations/sqlite/`。业务规则仍保留在 Platform，不把事务收口误写成业务规则迁移。
 
 #### 2. ACP 遗留运行验收尚未清零
 
@@ -91,4 +91,4 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer，以及本批 Board 主编排和 Conversation 的剩余 SQL。对应提交包括 `c034a64`、`99b2887`、`53038f1`、`40f5895`、`a52a3c7`、`f85480b`、`7caa0ba`、`82db5c7`、`92e4a63`、`3dd10f1`，本批改动当前仍在工作区。
 
-Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::transaction`、`Store::board_transaction`、`Store::lock` 以及 Board、Runs、Fleets、Workspace、Knowledge、Messaging 和 Preset 模块的 `Transaction` 参数。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。
+Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::transaction`、`Store::board_transaction` 以及 Board、Runs、Fleets、Workspace、Knowledge、Messaging 和 Preset 模块的 `Transaction` 参数。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。
