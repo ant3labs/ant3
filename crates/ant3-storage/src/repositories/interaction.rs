@@ -377,6 +377,16 @@ pub fn operator_input_rows(
 }
 
 impl crate::Database {
+    pub fn operator_input_snapshot(
+        &self,
+        run: &str,
+    ) -> PResult<(i64, Vec<OperatorInputRow>)> {
+        self.transaction(|tx| {
+            let cursor = input_cursor(tx, run)?;
+            Ok((cursor, operator_input_rows(tx, run, cursor)?))
+        })
+    }
+
     pub fn approval_decision(
         &self,
         run: &str,

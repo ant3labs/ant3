@@ -272,29 +272,26 @@ impl Store {
     }
 
     pub fn operator_input_with_files(&self, run: &str) -> PResult<(ant3::session::OperatorInput, InputFiles)> {
-        self.transaction(|tx| {
-            let cursor = ant3_storage::repositories::interaction::input_cursor(tx, run)?;
-            let rows = ant3_storage::repositories::interaction::operator_input_rows(tx, run, cursor)?;
-            let latest = rows.last().map_or(cursor, |row| row.0);
-            let mut files = Vec::new();
-            for (index, (_, _, _, range)) in rows.iter().enumerate() {
-                if let Some(range) = range {
-                    let [start, end]: [usize; 2] = serde_json::from_str(range)?;
-                    files.push((index, start..end));
-                }
+        let (cursor, rows) = self.database().operator_input_snapshot(run)?;
+        let latest = rows.last().map_or(cursor, |row| row.0);
+        let mut files = Vec::new();
+        for (index, (_, _, _, range)) in rows.iter().enumerate() {
+            if let Some(range) = range {
+                let [start, end]: [usize; 2] = serde_json::from_str(range)?;
+                files.push((index, start..end));
             }
-            let messages = rows
-                .into_iter()
-                .map(|(_, text, question, _)| {
-                    if question.is_some() {
-                        format!("User answer to your question:\n{text}")
-                    } else {
-                        format!("User update for this task:\n{text}")
-                    }
-                })
-                .collect();
-            Ok((ant3::session::OperatorInput { cursor: latest, messages }, files))
-        })
+        }
+        let messages = rows
+            .into_iter()
+            .map(|(_, text, question, _)| {
+                if question.is_some() {
+                    format!("User answer to your question:\n{text}")
+                } else {
+                    format!("User update for this task:\n{text}")
+                }
+            })
+            .collect();
+        Ok((ant3::session::OperatorInput { cursor: latest, messages }, files))
     }
 
     pub fn checkpoint_operator_input(
