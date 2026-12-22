@@ -838,20 +838,22 @@ impl Store {
     }
     /// Page completed tasks independently of the bounded active board.
     pub fn completed_work(&self, before: Option<i64>) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let rows = board_read_models::completed_task_rows(tx, before)?;
-            let next_before = rows.get(50).map(|_| rows[49].0);
-            let items = rows.iter().take(50).map(|(_, id)| {
-                let task = task(tx, id)?;
+        let rows = self.database().completed_task_rows(before)?;
+        let next_before = rows.get(50).map(|_| rows[49].0);
+        let items = rows
+            .iter()
+            .take(50)
+            .map(|(_, id)| {
+                let task = self.board_task(id)?;
                 Ok(json!({
                     "id": task["id"], "root_id": task["root_id"], "title": task["title"],
                     "preset_name": task["preset_name"], "review_state": task["review_state"],
                     "reuse_count": task["reuse_count"], "finished_at": task["finished_at"],
                     "audit_state": task["audits"].as_array().and_then(|audits| audits.last()).map(|audit| &audit["state"]),
                 }))
-            }).collect::<PResult<Vec<_>>>()?;
-            Ok(json!({"items": items, "next_before": next_before}))
-        })
+            })
+            .collect::<PResult<Vec<_>>>()?;
+        Ok(json!({"items": items, "next_before": next_before}))
     }
 
     pub fn board_snapshot(&self) -> PResult<Value> {

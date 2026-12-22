@@ -433,6 +433,12 @@ pub fn completed_task_rows(
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn completed_task_rows(&self, before: Option<i64>) -> PResult<Vec<(i64, String)>> {
+        self.transaction(|tx| completed_task_rows(tx, before))
+    }
+}
+
 pub fn snapshot_root_ids(tx: &Transaction<'_>, limit: usize) -> PResult<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY
