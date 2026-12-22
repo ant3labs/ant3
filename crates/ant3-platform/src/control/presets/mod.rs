@@ -43,22 +43,6 @@ struct Draft {
 }
 
 /// Read legacy single bindings and current ordered multi-bindings uniformly.
-pub fn bindings(snapshot: &Value) -> Vec<Value> {
-    snapshot
-        .get("plugin_snapshots")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| {
-            snapshot
-                .get("plugin_snapshot")
-                .cloned()
-                .into_iter()
-                .collect()
-        })
-        .into_iter()
-        .filter(|p| !(p["kind"] == "organization" && matches!(p["id"].as_str(), Some("text" | "web.fetch" | "web.search"))))
-        .collect()
-}
 
 pub(crate) fn is_retired(snapshot: &Value) -> bool {
     (snapshot["name"].as_str(), snapshot["version"].as_str())
@@ -66,7 +50,7 @@ pub(crate) fn is_retired(snapshot: &Value) -> bool {
         || snapshot["protocol"] == "codex-cli"
         || snapshot["codex_cli"] == true
         || snapshot["plugin"]["id"] == "external.codex"
-        || bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
+        || ant3_plugin_api::execution::bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
         || snapshot["configuration"]["plugins"]
             .as_array()
             .is_some_and(|plugins| plugins.iter().any(|plugin| plugin["id"] == "external.codex"))
@@ -447,7 +431,7 @@ impl Store {
             if input.get("plugin").is_some() && draft.plugins.is_some() {return Err(fault(400,"ambiguous_plugin_bindings"));}
             let replacing=input.get("plugin").is_some() || draft.plugins.is_some();
             let references:Vec<PluginRef>=if let Some(plugins)=draft.plugins {plugins} else if replacing {draft.plugin.into_iter().collect()} else {
-                bindings(&snapshot).into_iter().map(|p|serde_json::from_value(json!({"id":p["id"],"version":p["version"]}))).collect::<Result<_,_>>()?
+                ant3_plugin_api::execution::bindings(&snapshot).into_iter().map(|p|serde_json::from_value(json!({"id":p["id"],"version":p["version"]}))).collect::<Result<_,_>>()?
             };
             if references.len()>crate::limits::PRESET_PLUGIN_COUNT {return Err(fault(400,"too_many_plugin_bindings"));}
             let mut ids=BTreeSet::new();let mut locks=Vec::new();let mut tool_names=BTreeSet::new();let mut instruction_bytes=0;

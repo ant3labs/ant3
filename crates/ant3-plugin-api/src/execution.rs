@@ -104,3 +104,24 @@ impl Configuration {
         else { Err(fault(400, "invalid_plugin_reference")) }
     }
 }
+
+/// Read legacy and current ordered plugin bindings from a preset snapshot.
+pub fn bindings(snapshot: &Value) -> Vec<Value> {
+    snapshot
+        .get("plugin_snapshots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_else(|| {
+            snapshot
+                .get("plugin_snapshot")
+                .cloned()
+                .into_iter()
+                .collect()
+        })
+        .into_iter()
+        .filter(|plugin| {
+            !(plugin["kind"] == "organization"
+                && matches!(plugin["id"].as_str(), Some("text" | "web.fetch" | "web.search")))
+        })
+        .collect()
+}

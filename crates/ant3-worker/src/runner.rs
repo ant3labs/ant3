@@ -377,7 +377,7 @@ pub(super) async fn execute(
     let bound = if queen && configuration.plugins.is_none() {
         Vec::new()
     } else {
-        ant3_platform::presets::bindings(snapshot)
+        ant3_plugin_api::execution::bindings(snapshot)
     };
     let audit = store.board_audit_job(run)?;
     let board = store.board_run(run)?;
