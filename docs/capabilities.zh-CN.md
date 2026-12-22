@@ -339,6 +339,7 @@ crates/
 │   │   │   ├── audit.rs
 │   │   │   ├── board.rs
 │   │   │   ├── board_provision.rs
+│   │   │   ├── board_publish.rs
 │   │   │   ├── board_titles.rs
 │   │   │   ├── board_transitions.rs
 │   │   │   ├── board_workshop.rs

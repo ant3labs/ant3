@@ -705,6 +705,49 @@ impl Store {
         } else {
             fingerprint
         };
+        let simple_root = matches!(&attachments, PublicationFiles::Inline(files) if files.is_empty())
+            && reply_to.is_none()
+            && participation.is_none()
+            && lineage.is_none()
+            && ant3_core::board::task_reference(&input.instructions).is_none();
+        if simple_root {
+            let settings = self.settings_config()?;
+            let review_level = ant3_core::scheduling::board::root_review_level(
+                settings.collaboration,
+                settings.review_level,
+                input,
+            )?;
+            let review_level = serde_json::to_value(review_level)?;
+            let review_level = review_level
+                .as_str()
+                .ok_or_else(|| fault(500, "invalid_review_level"))?;
+            let id = new_id();
+            let verification = input
+                .verification
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            return self.database().publish_simple_board_task(
+                ant3_storage::repositories::board_publish::PublishSimpleBoardTaskCommand {
+                    key,
+                    fingerprint: &fingerprint,
+                    id: &id,
+                    title: &publication.title,
+                    instructions: &publication.instructions,
+                    acceptance: &publication.acceptance,
+                    state: ant3_core::scheduling::board::initial_state(None),
+                    collaboration: settings.collaboration,
+                    review_level,
+                    verification: verification.as_deref(),
+                    energy_budget: input
+                        .energy_budget
+                        .unwrap_or(settings.energy.default_budget),
+                    automatic_title: automatic,
+                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                    at: now(),
+                },
+            );
+        }
         self.board_transaction(|tx| {
             if let Some(value) = replay(tx, "publish", key, &fingerprint)? {
                 return Ok(value);

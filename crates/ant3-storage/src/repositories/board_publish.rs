@@ -1,0 +1,121 @@
+//! Atomic persistence for the ordinary user-created root Board task.
+
+use crate::{PResult, fault};
+use rusqlite::Transaction;
+use serde_json::{Value, json};
+
+pub struct PublishSimpleBoardTaskCommand<'a> {
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub id: &'a str,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
+    pub state: &'a str,
+    pub collaboration: bool,
+    pub review_level: &'a str,
+    pub verification: Option<&'a str>,
+    pub energy_budget: i64,
+    pub automatic_title: bool,
+    pub max_active_roots: usize,
+    pub at: i64,
+}
+
+fn task_receipt(
+    tx: &Transaction<'_>,
+    task: &str,
+    collaboration: bool,
+    energy_budget: i64,
+) -> PResult<Value> {
+    let mut value = crate::repositories::board::task_base(tx, task)?
+        .ok_or_else(|| fault(404, "board_task_not_found"))?;
+    value["review_state"] = Value::Null;
+    value["reviews"] = json!([]);
+    value["verification"] = Value::Null;
+    value["audits"] = json!([]);
+    value["notes"] = json!([]);
+    value["progress"] = Value::Null;
+    value["can_continue"] = json!(false);
+    value["trace"] = Value::Null;
+    value["reuse_count"] = json!(0);
+    value["energy"] = json!({
+        "budget": energy_budget,
+        "spent": 0,
+        "refunded": 0,
+        "available": energy_budget
+    });
+    if collaboration {
+        value["workshop"] = crate::repositories::board_workshop::goal_view(tx, task)?;
+    }
+    Ok(value)
+}
+
+fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) -> PResult<Value> {
+    if let Some(value) = crate::repositories::board_transitions::replay(
+        tx,
+        "publish",
+        command.key,
+        command.fingerprint,
+    )? {
+        return Ok(value);
+    }
+    crate::repositories::plugin_state::require_enabled(tx)?;
+    if crate::repositories::board::active_root_count(tx)? >= command.max_active_roots {
+        return Err(fault(409, "board_root_limit"));
+    }
+    crate::repositories::board_transitions::insert_task(
+        tx,
+        crate::repositories::board_transitions::TaskInsert {
+            id: command.id,
+            root: command.id,
+            parent: None,
+            title: command.title,
+            instructions: command.instructions,
+            acceptance: command.acceptance,
+            depth: 0,
+            source: None,
+            state: command.state,
+            created_at: command.at,
+        },
+    )?;
+    crate::repositories::board_transitions::set_root_policy(
+        tx,
+        command.id,
+        command.collaboration,
+        command.review_level,
+        command.verification,
+    )?;
+    crate::repositories::energy::init(tx, command.id, command.energy_budget)?;
+    crate::repositories::events::append_tx(
+        tx,
+        "board.task_published",
+        command.id,
+        &json!({
+            "root_id": command.id,
+            "parent_id": null,
+            "source_run_id": null,
+            "state": command.state
+        }),
+        command.at,
+    )?;
+    if command.automatic_title {
+        crate::repositories::board_titles::insert_title_job(tx, command.id, command.title)?;
+    }
+    let response = task_receipt(tx, command.id, command.collaboration, command.energy_budget)?;
+    crate::repositories::board_transitions::receipt(
+        tx,
+        "publish",
+        command.key,
+        command.fingerprint,
+        response,
+    )
+}
+
+impl crate::Database {
+    pub fn publish_simple_board_task(
+        &self,
+        command: PublishSimpleBoardTaskCommand<'_>,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| publish(tx, &command))
+    }
+}
