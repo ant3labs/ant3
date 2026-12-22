@@ -248,19 +248,7 @@ impl Store {
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
         if !self.core_enabled()? {return Ok(0);}
-        let samples = {
-            let connection = self.lock()?;
-            let mut stmt=connection.prepare(
-                "SELECT w.task_id,w.path FROM board_file_watches w
-                 JOIN board_schedules s ON s.task_id=w.task_id
-                 JOIN colony_environment_folders f ON f.id=w.folder_id
-                 LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
-                 WHERE coalesce(o.paused,0)=0 AND w.checked_at<=? AND s.due_at<=? ORDER BY w.checked_at LIMIT 16")?;
-            stmt.query_map(params![at - 1000, at], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
+        let samples = self.transaction(|tx| ant3_storage::repositories::schedules::watched_samples(tx, at))?;
         let versions: Vec<_> = samples
             .into_iter()
             .map(|(id, path)| (id, version(&path)))
@@ -268,31 +256,13 @@ impl Store {
         self.board_transaction(|tx| {
             if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(0);}
             for (id, stamp) in &versions {
-                tx.execute("UPDATE board_file_watches SET checked_at=?1,
-                    changed_at=CASE WHEN ?2 IS NULL OR version=?2 THEN NULL
-                                    WHEN candidate IS ?2 THEN changed_at ELSE ?1 END,
-                    candidate=CASE WHEN version=?2 THEN NULL ELSE ?2 END
-                    WHERE task_id=?3 AND checked_at<?1",params![at,stamp,id])?;
+                ant3_storage::repositories::schedules::update_watch_check(tx, id, at, stamp.as_deref())?;
             }
             let room = ant3_core::limits::BOARD_ACTIVE_ROOTS.saturating_sub(active_root_count(tx)?);
             if room == 0 {
                 return Ok(0);
             }
-            let mut statement = tx.prepare(
-                "SELECT s.task_id,s.due_at,s.interval_ms,s.publication,o.calendar,coalesce(o.reminder,0) FROM board_schedules s
-                 LEFT JOIN board_tasks last ON last.id=s.last_task_id
-                 LEFT JOIN board_file_watches w ON w.task_id=s.task_id
-                 LEFT JOIN colony_environment_folders f ON f.id=w.folder_id
-                 LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
-                 WHERE coalesce(o.paused,0)=0 AND s.due_at<=? AND (w.task_id IS NULL OR
-                    (w.checked_at=?1 AND w.changed_at<=?1-1000 AND f.id IS NOT NULL))
-                   AND (last.id IS NULL OR last.state NOT IN ('pending','running','waiting'))
-                 ORDER BY s.due_at,s.task_id LIMIT ?",
-            )?;
-            let rows = statement.query_map(params![at, room.min(8)], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<i64>>(2)?, row.get::<_, String>(3)?,row.get::<_, Option<String>>(4)?,row.get::<_,bool>(5)?))
-            })?.collect::<Result<Vec<_>, _>>()?;
-            drop(statement);
+            let rows = ant3_storage::repositories::schedules::due_schedules(tx, at, room.min(8))?;
             for (schedule_id, due_at, interval, publication, calendar, reminder) in &rows {
                 let next=match (calendar,interval) {
                     (Some(rule),_)=>Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
@@ -304,23 +274,18 @@ impl Store {
                     let task_id = new_id();
                     insert_task(tx, &task_id, &task_id, None, &publication, 0, None)?;
                     conversation::freeze(tx, &task_id, &publication.instructions)?;
-                    tx.execute("UPDATE board_file_watches SET version=candidate,candidate=NULL,changed_at=NULL
-                        WHERE task_id=? AND candidate IS NOT NULL",[schedule_id])?;
-                    tx.execute(
-                        "UPDATE board_schedules SET due_at=?,last_task_id=? WHERE task_id=?",
-                        params![next_due, task_id, schedule_id],
-                    )?;
+                    ant3_storage::repositories::schedules::promote_watch(tx, schedule_id)?;
+                    ant3_storage::repositories::schedules::update_schedule_next(tx, schedule_id, next_due, &task_id)?;
                     task_id
                 } else {
-                    tx.execute("UPDATE board_tasks SET state='pending' WHERE id=? AND state='scheduled'", [schedule_id])?;
-                    tx.execute("DELETE FROM board_schedules WHERE task_id=?", [schedule_id])?;
+                    ant3_storage::repositories::schedules::mark_task_pending_if_scheduled(tx, schedule_id)?;
+                    ant3_storage::repositories::schedules::delete_schedule(tx, schedule_id)?;
                     schedule_id.clone()
                 };
-                tx.execute("INSERT INTO board_schedule_fires(task_id,schedule_id,due_at,fired_at,reminder) VALUES(?,?,?,?,?)",
-                    params![fired,schedule_id,due_at,at,reminder])?;
+                ant3_storage::repositories::schedules::insert_fire(tx, &fired, schedule_id, *due_at, at, *reminder)?;
                 if *reminder {
                     // Delivery is deterministic. Do not send a personal reminder to a model.
-                    tx.execute("UPDATE board_tasks SET result=json_object('output',instructions,'completion_kind','reply') WHERE id=?", [&fired])?;
+                    ant3_storage::repositories::schedules::complete_reminder_result(tx, &fired)?;
                     settle(tx,&fired,"completed",None)?;
                 }
                 event(tx, "board.schedule_fired", &fired, json!({"schedule_id":schedule_id,"due_at":due_at}))?;
