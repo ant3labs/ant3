@@ -119,9 +119,9 @@ impl Store {
     ) -> PResult<Value> {
         // Only replays of this command must wait for its filesystem callback.
         let _write = WriteGuard::wait(WriteKey::Receipt(run.into(),key.into()));
-        let (instance, saved) = self.transaction(|tx| {
-            Ok((scope(tx, run)?, prior(tx, run, key, fingerprint)?))
-        })?;
+        let (instance, saved) = self
+            .database()
+            .workspace_write_preflight(run, key, fingerprint)?;
         if let Some(saved) = saved {
             return Ok(saved);
         }
@@ -133,17 +133,10 @@ impl Store {
             "digest": digest(bytes),
             "saved": true,
         });
-        self.transaction(|tx| {
-            scope(tx, run)?;
-            receipt(tx, run, key, fingerprint, &value)?;
-            event(
-                tx,
-                "workspace.file_written",
-                &instance,
-                json!({"run_id":run,"path":path,"bytes":bytes.len()}),
-            )?;
-            Ok(value)
-        })
+        self.database().commit_workspace_file(
+            run, &instance, path, key, fingerprint, &value, bytes.len(),
+        )?;
+        Ok(value)
     }
     pub fn publish_workspace_artifact(
         &self,

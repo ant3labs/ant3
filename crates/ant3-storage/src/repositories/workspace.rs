@@ -168,4 +168,62 @@ impl crate::Database {
             )
             .optional()?)
     }
+
+    pub fn workspace_write_preflight(
+        &self,
+        run: &str,
+        key: &str,
+        fingerprint: &str,
+    ) -> PResult<(String, Option<serde_json::Value>)> {
+        self.transaction(|tx| {
+            let instance = instance_for_run(tx, run)
+                .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
+            let saved = crate::repositories::commands::workspace_command_response(tx, run, key)?;
+            let saved = saved
+                .map(|(old, body)| {
+                    if old == fingerprint {
+                        Ok(serde_json::from_str(&body)?)
+                    } else {
+                        Err(crate::fault(409, "idempotency_conflict"))
+                    }
+                })
+                .transpose()?;
+            Ok((instance, saved))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_workspace_file(
+        &self,
+        run: &str,
+        instance: &str,
+        path: &str,
+        key: &str,
+        fingerprint: &str,
+        value: &Value,
+        bytes: usize,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let authorized = instance_for_run(tx, run)
+                .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
+            if authorized != instance {
+                return Err(crate::fault(403, "workspace_run_not_authorized"));
+            }
+            crate::repositories::commands::insert_workspace_command(
+                tx,
+                run,
+                key,
+                fingerprint,
+                &value.to_string(),
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "workspace.file_written",
+                instance,
+                &serde_json::json!({"run_id":run,"path":path,"bytes":bytes}),
+                crate::now(),
+            )?;
+            Ok(())
+        })
+    }
 }
