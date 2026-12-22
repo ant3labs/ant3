@@ -89,6 +89,18 @@ Board ACP 的暂停和恢复也已在隔离 daemon 上完成。Task `53b76a4e6a7
 
 隔离 daemon 已停止，`/tmp/ant3-stage5-acp` 已在验收结束后删除。
 
+## 2026-12-23 再验收（独立端口 7471）
+
+按同一数据目录重新创建 `/tmp/ant3-stage5-acp`，启动隔离 daemon 监听 `127.0.0.1:7471`，注册临时 stdio ACP executor `fake-acp`，完成后停止 daemon 并删除目录。`GET /health` 返回 `200`、`status=ok`、`product=Ant³`、`stage=kernel-preview`。
+
+| 场景 | 证据 |
+| --- | --- |
+| 同一实例跨 Run | 实例 `dea037ab477645c994da8f513729b1c9` 的 Direct Run `bd7d844389f74ee5a7f58b8181748a29` 返回 `CROSS_RUN_ONE`，Run `cfc5fb85f8e04c02ad32676cb0d279bb` 返回 `CROSS_RUN_TWO`，两次报告共用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044`，均为 `session_recreated=false`。 |
+| daemon 重启后的 `session/load` | 停止并重新启动同一数据目录两次后，Run `b9d533cccdc64062a1e0b4fd0e4867ec` 返回 `RESTART_THREE`，仍复用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044`，`session_recreated=false`。 |
+| Board ACP 暂停恢复 | Task `16ba0f2677794a199445cd52ddf25546`、Run `48c997699f954fb0bf90d25628bbc9e6` 记录 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`，第二轮返回 `PAUSE_RESUME_OK`，最终 `run.settled(state=completed)`。 |
+
+本轮验收使用隔离 fake ACP executor 验证宿主的协议和持久化路径，不能替代官方供应商 ACP 的模型质量验收。跨 Run、daemon 重启 `session/load` 和 Board 暂停恢复的宿主闭环已再次通过，临时 daemon 和数据目录均已清理。
+
 ## 当前阶段 5 剩余问题
 
 ### 1. 跨 Run ACP session 恢复
