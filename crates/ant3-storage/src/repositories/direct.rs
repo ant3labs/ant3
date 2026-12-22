@@ -130,3 +130,9 @@ pub fn active_run_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
         |row| row.get(0),
     )?)
 }
+
+impl crate::Database {
+    pub fn direct_run_active(&self, run: &str) -> PResult<bool> {
+        self.transaction(|tx| active_run_tx(tx, run))
+    }
+}

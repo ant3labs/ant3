@@ -93,3 +93,99 @@ pub fn save(
         params![name,description,instructions,revision])?;
     Ok(())
 }
+
+pub struct UserSkillCommand<'a> {
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub name: &'a str,
+    pub description: &'a str,
+    pub instructions: &'a str,
+    pub expected_revision: i64,
+    pub max_skills: usize,
+    pub at: i64,
+}
+
+impl Database {
+    pub fn user_skill_detail(&self, name: &str) -> PResult<Value> {
+        let connection = self.lock()?;
+        connection
+            .query_row(
+                "SELECT description,instructions,revision FROM user_skills WHERE name=?",
+                [name],
+                |row| {
+                    Ok(json!({
+                        "name":name,
+                        "description":row.get::<_,String>(0)?,
+                        "instructions":row.get::<_,String>(1)?,
+                        "revision":row.get::<_,i64>(2)?
+                    }))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| fault(404, "user_skill_not_found"))
+    }
+
+    pub fn user_skill_summaries(&self) -> PResult<Vec<Value>> {
+        let connection = self.lock()?;
+        let mut statement =
+            connection.prepare("SELECT name,description,revision FROM user_skills ORDER BY name")?;
+        statement
+            .query_map([], |row| {
+                Ok(json!({
+                    "name":row.get::<_,String>(0)?,
+                    "description":row.get::<_,String>(1)?,
+                    "revision":row.get::<_,i64>(2)?
+                }))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn save_user_skill_command(&self, command: UserSkillCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let current = revision(tx, command.name)?;
+            if current != command.expected_revision {
+                return Err(fault(409, "skill_revision_conflict"));
+            }
+            if current == 0 && names_tx(tx)?.len() >= command.max_skills {
+                return Err(fault(409, "user_skill_limit"));
+            }
+            let revision = current + 1;
+            save(
+                tx,
+                command.name,
+                command.description,
+                command.instructions,
+                revision,
+            )?;
+            let result = json!({
+                "name":command.name,
+                "revision":revision,
+                "available_from":"next_run"
+            });
+            crate::repositories::events::append_tx(
+                tx,
+                "skill.saved",
+                command.name,
+                &result,
+                command.at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                result,
+            )
+        })
+    }
+}

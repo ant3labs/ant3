@@ -91,6 +91,16 @@ fn skill_list(tx: &Transaction<'_>, name: Option<&str>) -> PResult<Value> {
     )
 }
 
+fn skill_list_storage(store: &Store, name: Option<&str>) -> PResult<Value> {
+    if let Some(name) = name {
+        return store.database().user_skill_detail(name);
+    }
+    Ok(json!({
+        "items":store.database().user_skill_summaries()?,
+        "reserved":ant3_core::roles::skill_options(BUILTINS)
+    }))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Save {
@@ -136,6 +146,52 @@ fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     Ok(result)
 }
 
+fn save_direct(store: &Store, args: Value, run: &str) -> PResult<Value> {
+    let invalid = || fault(400, "invalid_user_skill");
+    let mut fields = args.as_object().cloned().ok_or_else(invalid)?;
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields.clone()).to_string();
+    let Save {
+        name,
+        description,
+        instructions,
+        expected_revision,
+    } = serde_json::from_value(Value::Object(fields)).map_err(|_| invalid())?;
+    if name.len() > 64
+        || !name.starts_with(|c: char| c.is_ascii_lowercase())
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+        || reserved(&name)
+        || description.trim().is_empty()
+        || description.chars().count() > 160
+        || description.chars().any(char::is_control)
+        || instructions.trim().is_empty()
+        || instructions.len() > 16384
+        || expected_revision < 0
+    {
+        return Err(invalid());
+    }
+    let scope = format!("platform.skill.save:{run}:0");
+    store.database().save_user_skill_command(
+        ant3_storage::repositories::user_skills::UserSkillCommand {
+            scope: &scope,
+            key: &key,
+            fingerprint: &fingerprint,
+            name: &name,
+            description: description.trim(),
+            instructions: instructions.trim(),
+            expected_revision,
+            max_skills: MAX_SKILLS,
+            at: now(),
+        },
+    )
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -177,6 +233,15 @@ fn manage(
 
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        if self.database().direct_run_active(run)? {
+            return match name {
+                "platform.skill.list" => {
+                    skill_list_storage(self, args["name"].as_str())
+                }
+                "platform.skill.save" => save_direct(self, args, run),
+                _ => Err(fault(403, "board_claim_required")),
+            };
+        }
         self.board_transaction(|tx| {
         if ant3_storage::repositories::direct::active_run_tx(tx, run)? {
             if matches!(name, "platform.skill.list" | "platform.skill.save") {
