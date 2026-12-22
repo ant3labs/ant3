@@ -316,7 +316,7 @@ fn settle(
         ant3_storage::repositories::audit::complete_fleet_if_active(tx, fleet)?;
     }
     if let Some(instance) = job["instance_id"].as_str() {
-        crate::lifecycle::drain(tx, instance, false)?;
+        ant3_storage::repositories::lifecycle::drain_tx(tx, instance, false, now())?;
     }
     event(
         tx,

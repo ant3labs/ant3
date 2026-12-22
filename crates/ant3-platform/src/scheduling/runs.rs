@@ -27,7 +27,7 @@ impl Store {
             ant3_storage::repositories::runs::set_run_cancelled_tx(tx, run)?;
             }
             event(tx,"run.cancel_requested",run,json!({"previous_state":state}))?;
-            crate::lifecycle::reconcile(tx)?;
+            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
             Ok(json!({"id":run,"state":if cancelled {"cancelled"} else {&state},"cancel_requested":cancelled || state=="running"}))
         })
     }
@@ -137,7 +137,7 @@ fn board_checkpoint(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
 }
 
 pub(super) fn claim_for_worker(tx: &Transaction<'_>, at: i64, remote: bool, replacement:Option<&str>, workspace:bool) -> PResult<Option<(String, Value)>> {
-    crate::lifecycle::reconcile(tx)?;
+    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
     // A missing source must never silently turn into a local observation.
     // Fail bounded waits explicitly so the parent cannot wait indefinitely.
     let expired = ant3_storage::repositories::runs::expired_evidence_run_tx(tx, at)?;

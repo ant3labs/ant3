@@ -197,13 +197,13 @@ impl Store {
 fn retire(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
     let retirees = fleet_storage::retiree_ids(tx, fleet)?;
     for agent in retirees {
-        crate::lifecycle::drain(tx, &agent, false)?;
+        ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
     }
     Ok(())
 }
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    crate::lifecycle::reconcile(tx)?;
+    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
     let rows = fleet_storage::reconcile_fleets(tx)?;
     let mut remaining = 8;
     for (fleet, mode, state, snapshot, name, version, ttl, desired) in rows {
@@ -314,7 +314,7 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
         }
         return Ok(serde_json::from_str(&response)?);
     }
-    crate::lifecycle::reconcile(tx)?;
+    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
     if quota_used(tx)? + plan.count > crate::limits::INSTANCES {
         return Err(fault(409, "instance_quota_exceeded"));
     }
@@ -379,7 +379,7 @@ impl Store {
                 if old != fingerprint { return Err(fault(409,"idempotency_conflict")); }
                 return Ok(serde_json::from_str(&response)?);
             }
-            crate::lifecycle::reconcile(tx)?;
+            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
             let current = crate::fleets::quota_used(tx)?;
             if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
             let template = fleet_storage::fleet_template(tx, &input.preset_name, &input.preset_version)?

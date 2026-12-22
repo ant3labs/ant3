@@ -160,7 +160,7 @@ impl Store {
             }
             finish_run(tx, &lease.run_id, &agent, state, report)?;
             release(tx, &lease.run_id)?;
-            crate::lifecycle::reconcile(tx)
+            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())
         })
     }
 
@@ -200,7 +200,7 @@ impl Store {
             ant3_storage::repositories::leases::save_remote_settle_tx(
                 tx, &key, &fingerprint, &lease.run_id,
             )?;
-            crate::lifecycle::reconcile(tx)
+            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())
         })
     }
 

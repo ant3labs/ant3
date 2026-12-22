@@ -60,7 +60,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
             .unwrap_or(0);
         let standing = ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, false)?;
         if standing > target {
-            crate::lifecycle::drain(tx, agent, false)?;
+            ant3_storage::repositories::lifecycle::drain_tx(tx, agent, false, now())?;
             event(
                 tx,
                 "swarm.peer_retired",
@@ -136,7 +136,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         let idle = ant3_storage::repositories::selfselect::idle_wandering(tx)?
             .into_iter().map(|(id, _)| id).collect::<Vec<_>>();
         for agent in idle {
-            crate::lifecycle::drain(tx, &agent, false)?;
+            ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
         }
         return Ok(());
     }
