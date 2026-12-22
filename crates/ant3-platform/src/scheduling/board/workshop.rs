@@ -7,11 +7,7 @@ pub use ant3_core::protocol::board::SwarmAction;
 
 // Events are monotonically ordered even if review and re-dispatch share a millisecond.
 pub(crate) fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
-    Ok(tx.query_row(
-        "SELECT coalesce(max(seq),0) FROM events WHERE subject=? AND kind IN
-         ('board.task_reviewed','task.input_received') AND
-         ((kind='board.task_reviewed' AND json_extract(body,'$.decision')='changes_requested') OR (kind='task.input_received' AND json_extract(body,'$.mode')='continuation'))",
-        [root], |r| r.get(0))?)
+    ant3_storage::repositories::board_workshop::cycle(tx, root)
 }
 
 pub(crate) fn signal(
@@ -53,13 +49,7 @@ pub(crate) fn signal(
                 .collect::<String>()
         )),
         "note" | "conflict" | "artifact" if active(tx, root)? => {
-            let (notes, files): (usize, usize) = tx.query_row(
-                "SELECT count(*) FILTER(WHERE json_extract(body,'$.change')='note'),
-                        count(*) FILTER(WHERE json_extract(body,'$.change')='artifact')
-                 FROM events WHERE subject=? AND kind='board.workshop' AND seq>?",
-                params![root, cycle(tx, root)?],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
+            let (notes, files) = ant3_storage::repositories::board_workshop::change_counts(tx, root, cycle(tx, root)?)?;
             if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
                 throttle = 10_000;
             }
@@ -79,10 +69,7 @@ pub(crate) fn signal(
     if let Some(message) = milestone {
         let at = now();
 
-        let owner:Option<String>=tx.query_row("UPDATE board_tasks SET progress_message=?1,
-            progress_run_id=run_id,progress_updated_at=?2 WHERE id=?3 AND state IN ('running','waiting')
-            AND run_id IS NOT NULL AND progress_message IS NOT ?1 AND coalesce(progress_updated_at,0)<=?4
-            RETURNING run_id", params![message,at,root,at-throttle],|r| r.get(0)).optional()?;
+        let owner = ant3_storage::repositories::board_workshop::relay_progress(tx, &message, root, at, at-throttle)?;
         if let Some(owner) = owner {
             event(
                 tx,
@@ -104,67 +91,30 @@ pub(crate) fn signal(
 // Recheck only reopened obligations after this owner's explicit convergence.
 // Ordinary provisional artifacts and peer uploads remain available throughout.
 pub(crate) fn check_publication(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    let root: Option<String> = tx.query_row(
-        "SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id=root_id",
-        [run], |r| r.get(0)).optional()?;
+    let root = ant3_storage::repositories::board_workshop::publication_root(tx, run)?;
     let Some(root) = root else { return Ok(()) };
     let start = cycle(tx, &root)?;
-    let stale: bool = tx.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM events e JOIN board_coverage c ON c.root_id=e.subject
-            AND c.cycle=?2 AND c.gap_key=json_extract(e.body,'$.data.key')
-            WHERE e.subject=?1 AND e.kind='board.workshop' AND c.status='open'
-            AND json_extract(e.body,'$.change')='reopened'
-            AND e.seq > (SELECT max(seq) FROM events WHERE subject=?1 AND seq>?2
-              AND kind='board.workshop' AND json_extract(body,'$.change')='converging'
-              AND json_extract(body,'$.source_run_id')=?3))",
-        params![root, start, run], |r| r.get(0))?;
+    let stale = ant3_storage::repositories::board_workshop::stale_publication(tx, &root, start, run)?;
     if stale { return Err(fault(409, "peer_evidence_requires_review")); }
     Ok(())
 }
 
 fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
-    Ok(tx.query_row(
-        "SELECT coalesce((SELECT json_extract(body,'$.change')='converging' FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
-        AND json_extract(body,'$.change') IN ('converging','reopened') ORDER BY seq DESC LIMIT 1),0)",
-        params![root, start],
-        |r| r.get(0),
-    )?)
+    ant3_storage::repositories::board_workshop::closing(tx, root, start)
 }
 
 pub(super) fn active(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM board_opportunities WHERE root_id=? AND cycle=?)",
-        params![root, cycle(tx, root)?],
-        |r| r.get(0),
-    )?)
+    ant3_storage::repositories::board_workshop::opportunities_active(tx, root, cycle(tx, root)?)
 }
 
 fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
-    let mut stmt = tx.prepare(
-        "SELECT o.task_id,o.gap_key,substr(b.title,1,80),b.state,b.error,b.run_id
-        FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id
-        WHERE o.root_id=? AND o.cycle=? ORDER BY b.created_at,b.rowid",
-    )?;
-    Ok(stmt
-        .query_map(params![root, start], |r| {
-            Ok(json!({"task_id":r.get::<_,String>(0)?,
-        "key":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"state":r.get::<_,String>(3)?,
-        "error":r.get::<_,Option<String>>(4)?,"run_id":r.get::<_,Option<String>>(5)?}))
-        })?
-        .collect::<Result<Vec<_>, _>>()?)
+    Ok(ant3_storage::repositories::board_workshop::gaps(tx, root, start)?.into_iter().map(|(task_id,key,title,state,error,run_id)| json!({"task_id":task_id,"key":key,"title":title,"state":state,"error":error,"run_id":run_id})).collect())
 }
 
 pub(crate) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
     let start = cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let (instructions, acceptance, enabled, split): (String, String, bool, bool) = tx.query_row(
-        "SELECT substr(instructions,1,1200),substr(acceptance,1,600),collaboration,
-         EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2)
-         FROM board_tasks WHERE id=?1",
-        params![root, start],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
+    let (instructions, acceptance, enabled, split) = ant3_storage::repositories::board_workshop::root_details(tx, root, start)?;
     let mode = if !items.is_empty() {
         "swarm"
     } else if split {
@@ -212,13 +162,9 @@ pub(super) fn open(
             let budget=Store::split_budget(tx,root,0)?;
             swarm::open_allowed(&gap,&ledger,&offers,items.len(),&budget)?;
             let id = new_id();
-            tx.execute(
-                "DELETE FROM board_assists WHERE root_id=? AND cycle=? AND gap_key=?",
-                params![root, start, gap],
-            )?;
+            ant3_storage::repositories::board_workshop::delete_assist(tx, root, start, &gap)?;
             insert_task(tx, &id, root, Some(root), &input, 1, None)?;
-            tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)",
-                            params![id,root,start,gap,run])?;
+            ant3_storage::repositories::board_workshop::insert_opportunity(tx, &id, root, start, &gap, run)?;
             let opened =
                 json!({"task_id":id,"key":gap,"title":title,"created":true,"state":"pending"});
             signal(tx, root, run, "opened", opened.clone())?;
@@ -251,12 +197,7 @@ impl Store {
         if let Some(old) = replay(tx, &command, key, fingerprint)? {
             return Ok(old);
         }
-        let owned: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM board_tasks b JOIN board_tasks g ON g.id=b.root_id
-                WHERE b.id=? AND b.state='running' AND b.run_id=? AND g.collaboration=1)",
-            params![claimed, run],
-            |r| r.get(0),
-        )?;
+        let owned = ant3_storage::repositories::board_workshop::task_owned(tx, claimed, run)?;
         if !owned {
             return Err(fault(409, "swarm_requires_active_collaboration"));
         }
@@ -301,7 +242,7 @@ impl Store {
                     return Err(fault(409,"board_requirements_conflict"));
                 }
                 if *portable==Some(true) && contribution["created"]==true{
-                    tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)",[contribution["task_id"].as_str()])?;
+                    ant3_storage::repositories::board_workshop::mark_portable(tx, contribution["task_id"].as_str().unwrap())?;
                 }
                 contribution
             }
@@ -316,7 +257,7 @@ impl Store {
                 let mut retired = 0;
                 for item in items {
                     let id = item["task_id"].as_str().unwrap();
-                    let unassigned:bool=tx.query_row("SELECT state='pending' AND route_state='unassigned' FROM board_tasks WHERE id=?",[id], |r|r.get(0))?;
+                    let unassigned = ant3_storage::repositories::board_workshop::pending_unassigned(tx, id)?;
                     if unassigned {
                         settle(tx, id, "cancelled", Some("goal_covered"))?;
                         retired += 1;
@@ -337,28 +278,15 @@ impl Store {
     }
 
     fn changes_in(tx: &Transaction<'_>, run: &str, after: i64) -> PResult<Option<Value>> {
-        let root: Option<String> = tx
-            .query_row(
-                "SELECT m.root_id FROM board_members m JOIN board_tasks g ON g.id=m.root_id
-                WHERE m.run_id=? AND m.claimed_task_id IS NOT NULL AND g.collaboration=1",
-                [run],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let root = ant3_storage::repositories::board_workshop::member_root(tx, run)?;
         let Some(root) = root else { return Ok(None) };
         let start = cycle(tx, &root)?;
-        let mut stmt = tx.prepare(
-            "SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop'
-                AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9",
-        )?;
+        let rows = ant3_storage::repositories::board_workshop::workshop_events(tx, &root, after.max(start), run)?;
         let mut changes = Vec::new();
         let mut cursor = after;
         let mut remaining = 4096;
         let mut truncated = false;
-        for row in stmt.query_map(params![root, after.max(start), run], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })? {
-            let (seq, body) = row?;
+        for (seq, body) in rows {
             cursor = cursor.max(seq);
             if changes.len() == 8 || body.len() > remaining {
                 truncated = true;
@@ -437,20 +365,10 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
         return Ok(false);
     }
     let start = cycle(tx, root)?;
-    let (seq, previous): (i64, usize) = tx.query_row(
-        "SELECT seq,json_extract(body,'$.settled') FROM events
-        WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1",
-        [root],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (seq, previous) = ant3_storage::repositories::board_workshop::swarm_wait(tx, root)?;
     let items = gaps(tx, root, start)?;
     let done=swarm::settled_count(&items);
-    let changed: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
-        AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))",
-        params![root, seq],
-        |r| r.get(0),
-    )?;
+    let changed = ant3_storage::repositories::board_workshop::workshop_changed(tx, root, seq)?;
     if swarm::should_wake(done,items.len(),previous,closing(tx,root,start)?,changed) {
         ant3_storage::repositories::board_transitions::resume_parent(tx,root)?;
         event(

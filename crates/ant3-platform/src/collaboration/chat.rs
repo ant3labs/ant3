@@ -1,7 +1,6 @@
 //! Workspace messages and task conversations backed by the persistent event ledger.
 use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use crate::language::Language;
@@ -84,40 +83,31 @@ impl Store {
             } else {
                 None
             };
-            let direction = if after.is_some() { "ASC" } else { "DESC" };
-            let mut query = tx.prepare(&format!(
-                "SELECT e.seq,e.at,e.body,e.subject,e.kind FROM events e
-                 WHERE e.seq<?1 AND e.seq>?2 AND (e.kind='chat.message' OR (
-                     e.kind='board.task_published' AND EXISTS(
-                         SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL
-                     )
-                 ))
-                 ORDER BY e.seq {direction} LIMIT ?3"
-            ))?;
-            let mut rows = query.query(params![before.unwrap_or(i64::MAX), after.unwrap_or(0), crate::limits::CHAT_MESSAGE_PAGE + 1])?;
+            let rows = ant3_storage::repositories::chat::conversation_rows(
+                tx, before.unwrap_or(i64::MAX), after.unwrap_or(0),
+                crate::limits::CHAT_MESSAGE_PAGE + 1, after.is_some(),
+            )?;
             let mut messages = Vec::new();
             let mut tasks = Vec::new();
             let mut newest = None;
             let mut oldest = None;
-            let mut count = 0;
             let mut has_more = false;
-            while let Some(row) = rows.next()? {
-                if count == crate::limits::CHAT_MESSAGE_PAGE {
+            for (index, row) in rows.into_iter().enumerate() {
+                if index == crate::limits::CHAT_MESSAGE_PAGE {
                     has_more = true;
                     break;
                 }
-                let seq = row.get::<_, i64>(0)?;
+                let seq = row.0;
                 newest.get_or_insert(seq);
                 oldest = Some(seq);
-                if row.get::<_, String>(4)? == "chat.message" {
+                if row.4 == "chat.message" {
                     messages.push(channel_message_values(
-                        row.get(0)?, row.get(1)?, &row.get::<_, String>(2)?,
+                        row.0, row.1, &row.2,
                     )?);
                 } else {
-                    let id = row.get::<_, String>(3)?;
+                    let id = row.3;
                     tasks.push(crate::board::preview(crate::board::task(tx, &id)?));
                 }
-                count += 1;
             }
             if after.is_some() {
                 std::mem::swap(&mut newest, &mut oldest);
@@ -158,82 +148,15 @@ impl Store {
         milestones: bool,
         language: Language,
     ) -> PResult<Value> {
-        let db = self.lock()?;
-        // Page distinct sequence numbers first. A single event can belong to
-        // multiple roots, all of which must be returned on the same page.
-        let direction = if after.is_some() { "ASC" } else { "DESC" };
-        let sql = format!(
-            "WITH run_links AS (
-                SELECT run_id,root_id,task_id,instance_id FROM board_members WHERE run_id IS NOT NULL
-                UNION
-                SELECT m.inbox_run_id,mr.root_id,NULL,r.instance_id FROM messages m
-                JOIN runs r ON r.id=m.inbox_run_id
-                JOIN board_members mr ON mr.instance_id=m.sender_instance_id
-            ), run_scope AS (
-                SELECT run_id,root_id,max(task_id) AS task_id,instance_id
-                FROM run_links GROUP BY run_id,root_id,instance_id
-            ), page AS MATERIALIZED (
-            SELECT e.seq FROM events e
-            WHERE e.seq > coalesce(?2, 0) AND (?3 IS NULL OR e.seq < ?3)
-                AND e.subject IN (
-                    SELECT id FROM board_tasks WHERE ?1 IS NULL OR root_id=?1
-                    UNION ALL SELECT run_id FROM run_scope WHERE ?1 IS NULL OR root_id=?1
-                )
-                -- Legacy counters were immediately relayed up the task tree in the
-                -- same transaction. Inspect only that chain, before pagination.
-                AND (e.kind != 'board.progress_updated' OR NOT EXISTS (
-                    WITH RECURSIVE origin(seq,body) AS (
-                        SELECT e.seq,e.body UNION ALL
-                        SELECT p.seq,p.body FROM origin o JOIN events p ON p.seq=o.seq-1
-                        WHERE p.kind='board.progress_updated'
-                          AND p.subject=json_extract(o.body,'$.child_task_id')
-                    )
-                    SELECT 1 FROM origin WHERE json_extract(body,'$.generation_seconds') IS NOT NULL
-                        OR json_extract(body,'$.tool_calls') IS NOT NULL
-                        OR json_extract(body,'$.documents_read') IS NOT NULL
-                ))
-                AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
-                    'board.peer_recruited','board.progress_updated','board.task_settled',
-                    'board.task_reviewed','board.audit_settled','board.routing_deferred',
-                    'execution.started','execution.model_started','execution.model_completed',
-                    'execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished',
-                    'execution.model_progress',
-                    'execution.text_delta','execution.text_snapshot','execution.text_end',
-                    'execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification',
-                    'execution.acp_result','execution.acp_error','execution.acp_failed',
-                    'execution.command_started','execution.command_completed',
-                    'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
-                    'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
-                AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split',
-                    'board.peer_recruited','board.progress_updated','board.task_settled',
-                    'board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress',
-                    'execution.tool_completed','execution.model_started','execution.model_progress',
-                    'execution.command_started','execution.command_completed',
-                    'execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled',
-                    'execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification',
-                    'execution.acp_result','execution.acp_error','execution.acp_failed',
-                    'run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
-            ORDER BY e.seq {direction} LIMIT ?5
-            )
-            SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,
-                coalesce(t.root_id,s.root_id) AS root_id,coalesce(t.id,s.task_id) AS task_id,
-                coalesce(s.instance_id,json_extract(e.body,'$.instance_id')) AS instance_id,
-                r.id AS run_id,coalesce(a.preset_name,ta.preset_name) AS preset_name
-            FROM page JOIN events e ON e.seq=page.seq
-            LEFT JOIN board_tasks t ON t.id=e.subject
-            LEFT JOIN run_scope s ON s.run_id=e.subject
-            LEFT JOIN runs r ON r.id=s.run_id
-            LEFT JOIN instances a ON a.id=s.instance_id
-            LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')
-            WHERE coalesce(t.root_id,s.root_id) IS NOT NULL
-                AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
-            ORDER BY e.seq {direction},root_id"
-        );
-        let mut stmt = db.prepare(&sql)?;
-        let mut events = stmt.query_map(params![root,after,before,milestones,crate::limits::CHAT_EVENT_PAGE + 1], |r| {
-            Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?))
-        })?.map(|row| {
-            let (seq,kind,subject,body,at,root,task,instance,run,preset) = row?;
+        self.transaction(|tx| {
+        let rows = ant3_storage::repositories::chat::activity_rows(
+            tx, root, after, before, milestones, crate::limits::CHAT_EVENT_PAGE + 1,
+        )?;
+        let mut events = rows.into_iter().map(|row| {
+            let (seq,kind,subject,body,at,root,task,instance,run,preset) = (
+                row.seq, row.kind, row.subject, row.body, row.at, row.root,
+                row.task, row.instance, row.run, row.preset,
+            );
             let body: Value = serde_json::from_str(&body)?;
             if kind=="workshop.activity" {
                 return Ok(json!({"seq":seq,"kind":body["kind"],"subject":body["task_id"],"at":at,"root_id":root,
@@ -287,19 +210,12 @@ impl Store {
             events
                 .last()
                 .and_then(|e| e["seq"].as_i64())
-                .unwrap_or(db.query_row(
-                    "SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0",
-                    [],
-                    |r| r.get(0),
-                )?)
+                .unwrap_or(ant3_storage::repositories::chat::latest_public_seq(tx)?)
         } else {
-            db.query_row(
-                "SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0",
-                [],
-                |r| r.get(0),
-            )?
+            ant3_storage::repositories::chat::latest_public_seq(tx)?
         };
         Ok(json!({"events":events,"cursor":cursor,"has_more":has_more}))
+        })
     }
 }
 

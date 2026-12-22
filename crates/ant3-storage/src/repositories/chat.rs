@@ -30,6 +30,82 @@ pub fn latest_seq(tx: &Transaction<'_>) -> PResult<i64> {
     Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM events", [], |row| row.get(0))?)
 }
 
+pub type ConversationRow = (i64,i64,String,String,String);
+
+pub fn conversation_rows(
+    tx: &Transaction<'_>,
+    before: i64,
+    after: i64,
+    limit: usize,
+    ascending: bool,
+) -> PResult<Vec<ConversationRow>> {
+    let direction = if ascending { "ASC" } else { "DESC" };
+    let sql = format!(
+        "SELECT e.seq,e.at,e.body,e.subject,e.kind FROM events e
+         WHERE e.seq<?1 AND e.seq>?2 AND (e.kind='chat.message' OR
+           (e.kind='board.task_published' AND EXISTS(SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL)))
+         ORDER BY e.seq {direction} LIMIT ?3"
+    );
+    let mut statement = tx.prepare(&sql)?;
+    statement.query_map(params![before,after,limit], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
 pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
     Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0", [], |row| row.get(0))?)
+}
+
+#[derive(Clone, Debug)]
+pub struct ActivityRow {
+    pub seq: i64,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub at: i64,
+    pub root: String,
+    pub task: Option<String>,
+    pub instance: Option<String>,
+    pub run: Option<String>,
+    pub preset: Option<String>,
+}
+
+pub fn activity_rows(
+    tx: &Transaction<'_>,
+    root: Option<&str>,
+    after: Option<i64>,
+    before: Option<i64>,
+    milestones: bool,
+    limit: usize,
+) -> PResult<Vec<ActivityRow>> {
+    let direction = if after.is_some() { "ASC" } else { "DESC" };
+    let sql = format!(
+        "WITH run_links AS (
+            SELECT run_id,root_id,task_id,instance_id FROM board_members WHERE run_id IS NOT NULL
+            UNION
+            SELECT m.inbox_run_id,mr.root_id,NULL,r.instance_id FROM messages m
+            JOIN runs r ON r.id=m.inbox_run_id JOIN board_members mr ON mr.instance_id=m.sender_instance_id
+        ), run_scope AS (
+            SELECT run_id,root_id,max(task_id) AS task_id,instance_id FROM run_links GROUP BY run_id,root_id,instance_id
+        ), page AS MATERIALIZED (
+            SELECT e.seq FROM events e
+            WHERE e.seq>coalesce(?2,0) AND (?3 IS NULL OR e.seq<?3)
+              AND e.subject IN (SELECT id FROM board_tasks WHERE ?1 IS NULL OR root_id=?1 UNION ALL SELECT run_id FROM run_scope WHERE ?1 IS NULL OR root_id=?1)
+              AND (e.kind!='board.progress_updated' OR NOT EXISTS (
+                WITH RECURSIVE origin(seq,body) AS (
+                    SELECT e.seq,e.body UNION ALL SELECT p.seq,p.body FROM origin o JOIN events p ON p.seq=o.seq-1
+                    WHERE p.kind='board.progress_updated' AND p.subject=json_extract(o.body,'$.child_task_id'))
+                SELECT 1 FROM origin WHERE json_extract(body,'$.generation_seconds') IS NOT NULL OR json_extract(body,'$.tool_calls') IS NOT NULL OR json_extract(body,'$.documents_read') IS NOT NULL))
+              AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.audit_settled','board.routing_deferred','execution.started','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished','execution.model_progress','execution.text_delta','execution.text_snapshot','execution.text_end','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
+              AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.model_started','execution.model_progress','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
+            ORDER BY e.seq {direction} LIMIT ?5)
+        SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,coalesce(t.root_id,s.root_id),coalesce(t.id,s.task_id),coalesce(s.instance_id,json_extract(e.body,'$.instance_id')),r.id,coalesce(a.preset_name,ta.preset_name)
+        FROM page JOIN events e ON e.seq=page.seq LEFT JOIN board_tasks t ON t.id=e.subject LEFT JOIN run_scope s ON s.run_id=e.subject LEFT JOIN runs r ON r.id=s.run_id LEFT JOIN instances a ON a.id=s.instance_id LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')
+        WHERE coalesce(t.root_id,s.root_id) IS NOT NULL AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
+        ORDER BY e.seq {direction},root_id"
+    );
+    let mut statement = tx.prepare(&sql)?;
+    statement.query_map(params![root,after,before,milestones,limit], |row| Ok(ActivityRow {
+        seq: row.get(0)?, kind: row.get(1)?, subject: row.get(2)?, body: row.get(3)?, at: row.get(4)?,
+        root: row.get(5)?, task: row.get(6)?, instance: row.get(7)?, run: row.get(8)?, preset: row.get(9)?,
+    }))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
