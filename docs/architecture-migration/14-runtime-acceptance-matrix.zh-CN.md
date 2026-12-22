@@ -11,10 +11,12 @@
 | ACP Board Run | Board HTTP + 官方 Codex ACP | 通过 | Task `b95e5f412c414897ac16eb0161527fa5`，Run `6395a81a72ca402fac0eb6601a6c7003`，输出 `ACP_BOARD_OK`，`stop_reason=end_turn` |
 | ACP 权限审批 | Board approval callback | 通过 | Run `494402503c274dc88f15a936847f4c26` 的事件含 `execution.acp_request`、`run.question`、`run.approval_decided` 和 ACP 回执 |
 | ACP 权限拒绝 | Direct Run + 临时 ACP executor | 通过 | Run `1343f31b3d914f5ebde5f88205afd4d7` 记录 `execution.acp_request(session/request_permission)`、`execution.acp_result(stopReason=end_turn)`、输出 `REJECTED_PERMISSION` 并正常 completed |
+| ACP Board 权限拒绝 | Board Run + `ApprovalMode::Ask` | 通过拒绝分支 | Task `90f3c6ce838a4de28aa9cf4202cbc6bf`、Run `00aa4fc4cf61440988d6342e33f5661b` 记录 `execution.acp_request`、`run.question`、`run.approval_closed`、`execution.acp_result` 和 `run.settled`，输出 `REJECTED_PERMISSION`。本次策略自动关闭拒绝选项，没有生成 `run.approval_decided(allowed=false)` |
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
 | ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `59ee371fc1e94fca80b8afe3fccbdafc` 与 `1d9a51aa0b044dcbbb03753f4cea168c` 返回 `FALLBACK_ONE`、`FALLBACK_TWO`，两次报告复用同一 ACP session 句柄 |
 | ACP daemon 重启恢复 | 重启后 Direct Run | 通过回退恢复 | Run `259f658427be4c6b9c7c7300874a65dd` 返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。Codex ACP 不接受 `session/load`，宿主使用 checkpoint 历史摘要新建 session 继续执行 |
+| ACP Board 暂停恢复 | Board control pause/resume | 通过 | Task `53b76a4e6a7648a1af02a856b7d82da2`、Run `baa029a850444fcdbe2d1b5e9802c8b2` 事件依次包含 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`、第二轮 `execution.acp_started` 和 `run.settled(state=completed)`，最终输出 `PAUSE_RESUME_OK` |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
 | MCP 写权限 | `--allow-write` | 写入通过，执行未验收 | 隔离 daemon `7455` 上 `tools/call(board_publish)` 返回结构化任务回执，Task `3dd4c8c5d8ac49fb939eec359541721d`，`/health` 返回 `200`。该 daemon 未配置模型，随后产生 `board.routing_deferred(model_not_configured)`，任务保持 `pending`，因此只证明 MCP 写入和宿主错误回执 |
@@ -26,5 +28,5 @@
 
 - MCP 的只读 stdio 入口和 `--allow-write` 的 Board 发布写入已经在当前 `main` 复核。写入后的模型执行仍需配置模型的独立 daemon 记录，外部 MCP Server 导入也需要独立运行记录。
 - 设备连接的 HTTP Gateway、配对、撤销和 Worker Connector 已有真实证据。SSH 隧道、多设备网络切换和跨设备 Workshop 仍未完成。
-- ACP 跨 Run 和 daemon 重启后的 session 恢复已有阶段 5 的真实记录。独立暂停恢复以及恢复失败后的完整 Board 结算证据仍待补入本矩阵。
+- ACP 跨 Run、daemon 重启、Board 暂停恢复和 Board 权限拒绝已有阶段 5 的真实记录。恢复失败后的完整 Board 结算证据仍需在执行器不支持 `session/load` 的 Board 场景中补充。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。

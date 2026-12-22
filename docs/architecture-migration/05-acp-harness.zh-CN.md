@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**主要运行验收完成，session 恢复代码已接入，暂停恢复与矩阵收口待补**
+状态：**主要运行验收完成，session 恢复和 Board 交互控制已有真实证据，运行矩阵收口待补**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -75,6 +75,8 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 本轮在 `/tmp/ant3-stage5-acp` 的真实 daemon 上又验证了 direct ACP session。Run `59ee371fc1e94fca80b8afe3fccbdafc` 首次创建 session 并返回 `FALLBACK_ONE`，同一 daemon 的 Run `1d9a51aa0b044dcbbb03753f4cea168c` 复用相同 session 句柄并返回 `FALLBACK_TWO`。daemon 重启后，Run `259f658427be4c6b9c7c7300874a65dd` 在 `session/load` 不兼容时创建新 session，使用 checkpoint 中的历史摘要继续执行并返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。当前 Codex ACP 已通过同 daemon 跨 Run 和重启后的可审计恢复回退。
 
+Board ACP 的暂停和恢复也已在隔离 daemon 上完成。Task `53b76a4e6a7648a1af02a856b7d82da2`、Run `baa029a850444fcdbe2d1b5e9802c8b2` 先收到 `run.pause_requested`，第一轮 ACP 返回 `stopReason=cancelled` 后产生 `run.paused`，随后 `run.resume_requested`、`run.resumed(resume_count=1)` 和第二轮 `execution.acp_started` 依次出现，最终返回 `PAUSE_RESUME_OK` 并写入 `run.settled(state=completed)`。
+
 ## 当前阶段 5 剩余问题
 
 ### 1. 跨 Run ACP session 恢复
@@ -90,6 +92,8 @@ ACP session 句柄和最近 16 轮 prompt/response 摘要现在按 executor 写�
 ### 2. 权限拒绝分支
 
 本轮已用临时 ACP executor 真实触发 `session/request_permission` 的拒绝路径。Run `1343f31b3d914f5ebde5f88205afd4d7` 保留 `execution.acp_request` 和 `execution.acp_result`，输出为 `REJECTED_PERMISSION`，最终 Run 正常 completed。Board approval callback 的 `allow_once` 证据仍见阶段 5 上方记录。
+
+Board 权限拒绝使用 Task `90f3c6ce838a4de28aa9cf4202cbc6bf`、Run `00aa4fc4cf61440988d6342e33f5661b` 复验。事件包含 `execution.acp_request`、`run.question`、`run.approval_closed`、`execution.acp_result` 和 `run.settled`，最终输出为 `REJECTED_PERMISSION`。本次 Worker 权限策略为 `ask`，ACP 拒绝选项由宿主自动关闭，因而没有单独的 `run.approval_decided(allowed=false)` 事件。
 
 ## 已通过的检查
 
@@ -113,6 +117,5 @@ Workspace dependency boundaries PASS
 
 ## 下一步
 
-1. 使用延迟响应的 ACP executor 补跑 Board 暂停、恢复和最终结算，记录 `run.paused`、恢复后的 ACP 事件及最终状态。
-2. 在 Board Run 中补跑权限拒绝场景，记录 `execution.acp_request`、`run.question`、`run.approval_decided(allowed=false)`、`execution.acp_result` 和 `run.settled`。
-3. 将跨 Run、daemon 重启和不支持 `session/load` 的回退证据同步到阶段 14 Runtime 矩阵。
+1. 将跨 Run、daemon 重启、Board 暂停恢复和权限拒绝证据同步到阶段 14 Runtime 矩阵。
+2. 继续补齐外部 MCP Server 导入、写入型 MCP 实际执行和设备连接矩阵。

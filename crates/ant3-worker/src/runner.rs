@@ -373,6 +373,12 @@ pub(super) async fn execute(
     };
     let audit = store.board_audit_job(run)?;
     let board = store.board_run(run)?;
+    // Every Board Run needs an open input cursor for operator control. ACP
+    // Harnesses may decline interactive user input while still supporting
+    // pause, resume, follow-up and cancellation at the Run boundary.
+    if board.is_some() {
+        store.enable_operator_input(run)?;
+    }
     // Bind ownership before preparing the prompt. A parked run already owns
     // its task, which can differ from the initial target on older runs.
     let target = board
@@ -1022,7 +1028,6 @@ pub(super) async fn execute(
         .map_err(core_error)?;
     let interactive_store = InteractiveStore { store: store.clone(), run: run.to_owned(), research, can_coordinate };
     let session_store: Arc<dyn SessionStore> = if interactive {
-        store.enable_operator_input(run)?;
         Arc::new(interactive_store)
     } else {
         Arc::new(store.clone())

@@ -56,7 +56,7 @@ Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行�
 
 #### 2. ACP 遗留运行验收尚未清零
 
-阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消和启动失败结算已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run 和 daemon 重启后的 ACP session 恢复代码已经接入通用 Session checkpoint 与 ACP `session/load`，最新真实记录见阶段 5 和 Runtime 矩阵。独立暂停恢复及恢复失败后的完整 Board 结算证据仍待补齐。
+阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消、启动失败结算、暂停恢复和权限拒绝已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、daemon 重启、Board 暂停恢复和 Board 权限拒绝的最新真实记录见阶段 5 和 Runtime 矩阵。恢复失败后的完整 Board 结算证据仍待补齐。
 
 #### 3. 配置来源已形成公开 precedence 契约
 
@@ -64,19 +64,19 @@ Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行�
 
 #### 4. 真实 daemon 验收矩阵已建立
 
-Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH provider 的现有真实验收已经汇总到[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。MCP stdio 已在当前 `main` 复核到 `2026-07-28` 协议协商。多设备分布式协作继续按阶段 13 标记为开发中，SSH 正反向隧道、写入型 MCP 和独立暂停恢复仍是矩阵缺口。
+Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH provider 的现有真实验收已经汇总到[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。MCP stdio 已在当前 `main` 复核到 `2026-07-28` 协议协商。多设备分布式协作继续按阶段 13 标记为开发中，SSH 正反向隧道和写入型 MCP 实际执行仍是矩阵缺口。
 
 ### 阶段 14 的收口顺序
 
 1. Storage 代码边界已经收口。后续只对 `ant3-storage` Repository API 做回归核对，禁止在 Platform、Server、Worker、CLI、Link、Telemetry 或插件中新增 SQLite 类型、SQL 字符串和事务入口。
-2. 阶段 5 的 Board ACP、审批、取消、时间线、失败结算、跨 Run 和 daemon 重启后的 session 恢复已经有记录。后续需要用真实 daemon 验证暂停恢复、Board 权限拒绝和恢复失败后的完整结算，并把不支持 `session/load` 的回退证据固定到运行矩阵。
+2. 阶段 5 的 Board ACP、审批、取消、时间线、失败结算、跨 Run、daemon 重启、暂停恢复和权限拒绝已经有记录。后续只需补执行器不支持 `session/load` 时的 Board 恢复失败结算，并把该证据固定到运行矩阵。
 3. 按配置 precedence 文档收口新增配置键，新增入口必须加入配置表和对应服务 API。
 4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
 5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。
 
 ### 当前结论
 
-阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run 和 daemon 重启后的可审计恢复回退已经有真实证据，独立暂停恢复、SSH 写入型 MCP、多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
+阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run、daemon 重启、Board 暂停恢复和权限拒绝已经有真实证据，SSH 写入型 MCP、多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
 ## 2026-12-23 增量（事务收口前记录）
 
@@ -117,4 +117,4 @@ Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务�
 | Storage 之外独立 `.sql` 文件 | 0 |
 | `Store::board_transaction` 调用点 | 0 |
 
-验证已通过 `/opt/homebrew/bin/cargo check --locked --workspace --all-targets`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`python3 .github/scripts/check-boundaries.py` 和 `python3 .github/scripts/render-progress.py --check`。阶段 14 仍需补齐暂停恢复、写入型 MCP、真实 SSH 隧道及设备连接矩阵，不能因为代码检查通过就关闭阶段。
+验证已通过 `/opt/homebrew/bin/cargo check --locked --workspace --all-targets`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`python3 .github/scripts/check-boundaries.py` 和 `python3 .github/scripts/render-progress.py --check`。阶段 14 仍需补齐写入型 MCP 实际执行、真实 SSH 隧道及设备连接矩阵，不能因为代码检查通过就关闭阶段。
