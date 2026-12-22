@@ -112,6 +112,19 @@ pub fn schedule_publication(tx: &Transaction<'_>, task: &str) -> PResult<String>
     Ok(tx.query_row("SELECT publication FROM board_schedules WHERE task_id=?", [task], |row| row.get(0))?)
 }
 
+pub struct UpdateScheduleFieldsCommand<'a> {
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub task: &'a str,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
+    pub publication: &'a str,
+    pub reminder: Option<bool>,
+    pub at: i64,
+}
+
 pub fn set_schedule_publication(tx: &Transaction<'_>, task: &str, publication: &str) -> PResult<()> {
     tx.execute("UPDATE board_schedules SET publication=? WHERE task_id=?", params![publication, task])?;
     Ok(())
@@ -427,6 +440,10 @@ impl crate::Database {
         })
     }
 
+    pub fn schedule_publication(&self, task: &str) -> PResult<String> {
+        self.transaction(|tx| schedule_publication(tx, task))
+    }
+
     pub fn pause_schedule_command(
         &self,
         scope: &str,
@@ -541,6 +558,50 @@ impl crate::Database {
                 scope,
                 key,
                 fingerprint,
+                response,
+            )
+        })
+    }
+
+    pub fn update_schedule_fields_command(
+        &self,
+        command: UpdateScheduleFieldsCommand<'_>,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            schedule_record(tx, command.task)?
+                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            set_task_publication_fields(
+                tx,
+                command.task,
+                command.title,
+                command.instructions,
+                command.acceptance,
+            )?;
+            set_schedule_publication(tx, command.task, command.publication)?;
+            if let Some(reminder) = command.reminder {
+                set_schedule_reminder(tx, command.task, reminder)?;
+            }
+            let response = serde_json::json!({"id":command.task});
+            crate::repositories::events::append_tx(
+                tx,
+                "board.schedule_changed",
+                command.task,
+                &serde_json::json!({"action":"update","schedule":response}),
+                command.at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
                 response,
             )
         })

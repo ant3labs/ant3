@@ -252,6 +252,80 @@ fn update_schedule_reminder_storage(
     schedules::list_storage(store, Some(&id))
 }
 
+fn update_schedule_fields_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("update")
+        || fields
+            .keys()
+            .any(|key| !matches!(
+                key.as_str(),
+                "action" | "id" | "title" | "acceptance" | "reminder" | "command_key"
+            ))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let title = fields
+        .remove("title")
+        .map(serde_json::from_value::<String>)
+        .transpose()?;
+    let acceptance = fields
+        .remove("acceptance")
+        .map(serde_json::from_value::<String>)
+        .transpose()?;
+    let reminder = fields
+        .remove("reminder")
+        .map(serde_json::from_value::<bool>)
+        .transpose()?;
+    if title.is_none() && acceptance.is_none() && reminder.is_none() {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields).to_string();
+    let current = store.database().schedule_publication(&id)?;
+    let mut input: PublishInput = serde_json::from_str(&current)?;
+    if let Some(title) = title {
+        input.title = title;
+    }
+    if let Some(acceptance) = acceptance {
+        input.acceptance = acceptance;
+    }
+    input.validate()?;
+    let publication = serde_json::to_string(&input)?;
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().update_schedule_fields_command(
+        ant3_storage::repositories::schedules::UpdateScheduleFieldsCommand {
+            scope: &scope,
+            key: &key,
+            fingerprint: &fingerprint,
+            task: &id,
+            title: &input.title,
+            instructions: &input.instructions,
+            acceptance: &input.acceptance,
+            publication: &publication,
+            reminder,
+            at: now(),
+        },
+    )?;
+    schedules::list_storage(store, Some(&id))
+}
+
 fn cancel_schedule_storage(
     store: &Store,
     args: Value,
@@ -366,6 +440,16 @@ impl Store {
                         && args["rule"].is_null() =>
                 {
                     update_schedule_reminder_storage(self, args, &root, turn)
+                }
+                "platform.schedule.change"
+                    if args["action"].as_str() == Some("update")
+                        && args["instructions"].is_null()
+                        && args["rule"].is_null()
+                        && (args["title"].is_string()
+                            || args["acceptance"].is_string()
+                            || args["reminder"].is_boolean()) =>
+                {
+                    update_schedule_fields_storage(self, args, &root, turn)
                 }
                 "platform.schedule.change" if args["action"].as_str() == Some("cancel") => {
                     cancel_schedule_storage(self, args, &root, turn)
