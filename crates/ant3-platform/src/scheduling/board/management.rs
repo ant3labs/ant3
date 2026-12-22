@@ -268,6 +268,43 @@ fn resume_schedule_storage(
     schedules::list_storage(store, Some(&id))
 }
 
+fn update_schedule_reminder_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("update")
+        || fields.get("reminder").and_then(Value::as_bool).is_none()
+        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "reminder" | "command_key"))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let reminder = fields["reminder"].as_bool().unwrap();
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields).to_string();
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().update_schedule_reminder_command(
+        &scope,
+        &key,
+        &fingerprint,
+        &id,
+        reminder,
+        now(),
+    )?;
+    schedules::list_storage(store, Some(&id))
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -331,6 +368,16 @@ impl Store {
                 }
                 "platform.schedule.change" if args["action"].as_str() == Some("resume") => {
                     resume_schedule_storage(self, args, &root, turn)
+                }
+                "platform.schedule.change"
+                    if args["action"].as_str() == Some("update")
+                        && args["reminder"].is_boolean()
+                        && args["title"].is_null()
+                        && args["instructions"].is_null()
+                        && args["acceptance"].is_null()
+                        && args["rule"].is_null() =>
+                {
+                    update_schedule_reminder_storage(self, args, &root, turn)
                 }
                 _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };
