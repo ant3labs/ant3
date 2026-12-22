@@ -297,3 +297,94 @@ pub fn enable_operator_input(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     )?;
     Ok(())
 }
+
+pub fn input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
+    Ok(tx
+        .query_row("SELECT seq FROM run_input_cursors WHERE run_id=?", [run], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+pub fn operator_input_rows(
+    tx: &Transaction<'_>,
+    run: &str,
+    cursor: i64,
+) -> PResult<Vec<(i64, String, Option<String>, Option<String>)>> {
+    let mut statement = tx.prepare(
+        "SELECT i.seq,i.text,i.question_id,c.response FROM task_inputs i
+         LEFT JOIN commands c ON c.scope='board:input-files:' || i.root_id AND c.key=i.command_key
+         WHERE i.root_id=(SELECT root_id FROM board_members WHERE run_id=?)
+           AND (i.run_id IS NULL OR i.run_id=?) AND i.seq>? ORDER BY i.seq",
+    )?;
+    statement
+        .query_map(params![run, run, cursor], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn paused(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
+        [run],
+        |row| row.get(0),
+    )?)
+}
+
+pub type PendingFollowup = (i64, String, String, Option<String>);
+
+pub fn pending_followup(tx: &Transaction<'_>, run: &str) -> PResult<Option<PendingFollowup>> {
+    Ok(tx
+        .query_row(
+            "SELECT f.seq,f.root_id,f.text,c.key FROM run_followups f
+             LEFT JOIN commands c ON c.scope='board:input-files:' || f.root_id AND c.key=f.command_key
+             WHERE f.run_id=? AND f.delivered=0 ORDER BY f.seq LIMIT 1",
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?)
+}
+
+pub fn insert_delivered_input(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    key: &str,
+    text: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO task_inputs(root_id,run_id,command_key,text,created_at) VALUES(?,?,?,?,?)",
+        params![root, run, key, text, at],
+    )?;
+    Ok(())
+}
+
+pub fn mark_followup_delivered(tx: &Transaction<'_>, seq: i64) -> PResult<()> {
+    tx.execute("UPDATE run_followups SET delivered=1 WHERE seq=?", [seq])?;
+    Ok(())
+}
+
+pub fn cursor_value(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
+    Ok(tx
+        .query_row("SELECT seq FROM run_input_cursors WHERE run_id=?", [run], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn upsert_cursor(tx: &Transaction<'_>, run: &str, seq: i64, closed: bool) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO run_input_cursors(run_id,seq,closed) VALUES(?,?,?)
+         ON CONFLICT(run_id) DO UPDATE SET seq=excluded.seq,closed=excluded.closed",
+        params![run, seq, closed],
+    )?;
+    Ok(())
+}
+
+pub fn latest_input(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
+    Ok(tx.query_row(
+        "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=(SELECT root_id FROM board_members WHERE run_id=?) AND (run_id IS NULL OR run_id=?)",
+        params![run, run],
+        |row| row.get(0),
+    )?)
+}

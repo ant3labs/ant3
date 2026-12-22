@@ -285,30 +285,8 @@ impl Store {
 
     pub fn operator_input_with_files(&self, run: &str) -> PResult<(ant3::session::OperatorInput, InputFiles)> {
         self.transaction(|tx| {
-            let cursor: i64 = tx
-                .query_row(
-                    "SELECT seq FROM run_input_cursors WHERE run_id=?",
-                    [run],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .unwrap_or(0);
-            let mut stmt = tx.prepare(
-                "SELECT i.seq,i.text,i.question_id,c.response FROM task_inputs i
-                 LEFT JOIN commands c ON c.scope='board:input-files:' || i.root_id AND c.key=i.command_key
-                 WHERE i.root_id=(SELECT root_id FROM board_members WHERE run_id=?)
-                   AND (i.run_id IS NULL OR i.run_id=?) AND i.seq>? ORDER BY i.seq",
-            )?;
-            let rows = stmt
-                .query_map(params![run, run, cursor], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
+            let cursor = ant3_storage::repositories::interaction::input_cursor(tx, run)?;
+            let rows = ant3_storage::repositories::interaction::operator_input_rows(tx, run, cursor)?;
             let latest = rows.last().map_or(cursor, |row| row.0);
             let mut files = Vec::new();
             for (index, (_, _, _, range)) in rows.iter().enumerate() {
@@ -343,10 +321,7 @@ impl Store {
         // Reserve the writer before reading the input cursor. A deferred WAL
         // snapshot cannot be upgraded if another connection commits meanwhile.
         self.board_transaction(|tx| {
-            let paused: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
-                [run], |row| row.get(0),
-            )?;
+            let paused = ant3_storage::repositories::interaction::paused(tx, run)?;
             if paused {
                 return Err(fault(409, "cancelled"));
             }
@@ -356,26 +331,14 @@ impl Store {
             ant3_storage::Database::save_session(tx, agent, revision, session)
                 .map_err(|error| fault(409, &error.code))?;
             let mut closed = closed;
-            if closed && let Some((seq,root,text,key)) = tx.query_row(
-                "SELECT f.seq,f.root_id,f.text,c.key FROM run_followups f
-                 LEFT JOIN commands c ON c.scope='board:input-files:' || f.root_id AND c.key=f.command_key
-                 WHERE f.run_id=? AND f.delivered=0 ORDER BY f.seq LIMIT 1",
-                [run], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?))
-            ).optional()? {
-                tx.execute("INSERT INTO task_inputs(root_id,run_id,command_key,text,created_at) VALUES(?,?,?,?,?)",params![root,run,key.unwrap_or_else(new_id),text,now()])?;
-                tx.execute("UPDATE run_followups SET delivered=1 WHERE seq=?",[seq])?;
+            if closed && let Some((seq,root,text,key)) = ant3_storage::repositories::interaction::pending_followup(tx, run)? {
+                let command_key = key.unwrap_or_else(new_id);
+                ant3_storage::repositories::interaction::insert_delivered_input(tx, &root, run, &command_key, &text, now())?;
+                ant3_storage::repositories::interaction::mark_followup_delivered(tx, seq)?;
                 closed=false;
             }
-            let previous: Option<i64> = tx.query_row(
-                "SELECT seq FROM run_input_cursors WHERE run_id=?",
-                [run],
-                |r| r.get(0),
-            ).optional()?;
-            tx.execute(
-                "INSERT INTO run_input_cursors(run_id,seq,closed) VALUES(?,?,?)
-                 ON CONFLICT(run_id) DO UPDATE SET seq=excluded.seq,closed=excluded.closed",
-                params![run, cursor, closed],
-            )?;
+            let previous = ant3_storage::repositories::interaction::cursor_value(tx, run)?;
+            ant3_storage::repositories::interaction::upsert_cursor(tx, run, cursor, closed)?;
             if cursor > previous.unwrap_or(0) {
                 event(tx, "run.input_applied", run, json!({"through_input":cursor}))?;
             }
@@ -425,11 +388,8 @@ impl Store {
 }
 
 fn latest_input(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<i64> {
-    tx.query_row(
-        "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=(SELECT root_id FROM board_members WHERE run_id=?)
-         AND (run_id IS NULL OR run_id=?)",
-        params![run,run], |r| r.get(0),
-    )
+    ant3_storage::repositories::interaction::latest_input(tx, run)
+        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String {
