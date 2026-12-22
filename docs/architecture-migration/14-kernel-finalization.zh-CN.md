@@ -36,7 +36,7 @@
 
 ## 2026-12-22 首轮复核
 
-本轮以提交 `4e6507b853c55760dee2de8651bbdc6d34b0489e` 为审计基线。工作区没有未提交修改。审计脚本使用当前源码重新计算，报告中的行数是源码行数，不等同于 SQL 语句数，也没有把 `tests/` 目录计入。
+本轮以提交 `2c4629d` 为审计基线。工作区没有未提交修改。审计脚本使用当前源码重新计算，报告中的行数是源码行数，不等同于 SQL 语句数，也没有把 `tests/` 目录计入。
 
 ### 已通过的项目
 
@@ -50,7 +50,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 200 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 31 个文件，另有 171 行裸 `Transaction` 类型引用，事务封装调用点为 61 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads、Preset deletion commands、Workshop knowledge projection reads、private learning writes、approval request commands 和 Note CAS persistence 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
+阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 169 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 28 个文件，事务封装调用点为 50 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads、Preset deletion commands、Workshop knowledge projection reads、private learning writes、approval request commands、Note CAS persistence、Interaction commands、Delivery preflight、Chat conversation、Preset model reads 和 Reminder completion 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
 
 ```text
 crates/ant3-platform/src/control/
@@ -89,6 +89,6 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ## Platform SQL 迁移进度
 
-迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer，以及本批 Board 主编排和 Conversation 的剩余 SQL。对应提交包括 `c034a64`、`99b2887`、`53038f1`、`40f5895`、`a52a3c7`、`f85480b`、`7caa0ba`、`82db5c7`、`92e4a63`、`3dd10f1`，本批改动当前仍在工作区。
+迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads 和 Reminder completion。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`。所有这些批次均已推送到 `main`。
 
 Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::transaction`、`Store::board_transaction` 以及 Board、Runs、Fleets、Workspace、Knowledge、Messaging 和 Preset 模块的 `Transaction` 参数。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。
