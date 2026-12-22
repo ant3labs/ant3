@@ -6,6 +6,19 @@ When handling a request about an Apple platform app, use the platform convention
 
 For every line of code and every architecture decision, ask whether the least capable AI model that we support could understand its purpose, data flow, constraints, and failure behavior from the local context. Prefer explicit names, small single-purpose functions, visible data flow, typed boundaries, and declarative manifests. Keep important decisions close to the data and capability declarations that explain them. Avoid hidden conventions, magic strings, language-specific keyword matching, long condition chains, and abstractions that require repository-wide archaeology. When complexity is necessary, make it legible through types, schemas, manifests, focused comments, and nearby documentation. Before committing, review the change as a cold reader and simplify or document anything that cannot be inferred reliably from the surrounding code.
 
+Do not infer system behavior from a small set of natural-language features,
+keywords, character ranges, or ad hoc phrase lists. Represent user intent,
+capabilities, permissions, state, evidence, language preference, and delivery
+requirements with explicit structured fields and validated runtime data.
+
+Do not hard-code the Agent's intelligence as a growing collection of rules,
+branch chains, keyword tables, or special cases. Let the model reason over the
+authorized tool and skill catalog, while code enforces typed contracts,
+permission boundaries, resource limits, durable state transitions, and
+observable safety checks. Add deterministic logic when it protects a clear
+invariant or protocol boundary, and keep that boundary explicit instead of
+using it to imitate task understanding.
+
 # Directory stability
 
 Treat the repository tree as a public architecture surface. Keep a module in
