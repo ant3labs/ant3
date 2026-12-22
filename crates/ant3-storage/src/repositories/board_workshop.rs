@@ -244,7 +244,7 @@ pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<b
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?)
 }
 
-pub(crate) fn signal_tx(
+pub fn signal_tx(
     tx: &Transaction<'_>,
     root: &str,
     run: &str,
