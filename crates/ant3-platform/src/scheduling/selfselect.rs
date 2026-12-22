@@ -15,27 +15,13 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 pub use ant3_core::algorithms::division::{pool_targets, responds};
+use ant3_core::scheduling::selfselect::{Claim,Draw,accepts_check};
 
 fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
-    // Only presets whose model protocol can actually run are eligible; the
-    // demo protocol is test-only and handled by the caller's fixture path.
-    let mut stmt = tx.prepare(
-        "SELECT p.name,p.version,coalesce(e.successes,0),coalesce(e.failures,0) FROM presets p LEFT JOIN swarm_experience e ON e.preset_name=p.name AND e.preset_version=p.version WHERE p.retired=0 ORDER BY p.name,p.version",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, u32>(2)?,
-                r.get::<_, u32>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows
+    Ok(ant3_storage::repositories::experience::active_presets(tx)?
         .into_iter()
-        .filter(|(name, version, _, _)| AntKind::takes_ordinary_work(name, version))
-        .map(|(name, _, successes, failures)| (name, successes, failures))
+        .filter(|row| AntKind::takes_ordinary_work(&row.name,&row.version))
+        .map(|row| (row.name,row.successes,row.failures))
         .collect())
 }
 
@@ -221,16 +207,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    let seed = now() as u64;
-    let mut rng = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut draw = || {
-        rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        z as f64 / u64::MAX as f64
-    };
+    let mut draw=Draw::new(now() as u64);
     for (task_id, root) in &open {
         if crate::energy::available(tx, root)? <= 0 {
             continue;
@@ -268,7 +245,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
             let threshold = crate::division::evidence(tx, preset, version)?["response_threshold"]
                 .as_f64()
                 .unwrap_or(0.5);
-            if !responds(stim.max(0.2), threshold, draw()) {
+            if !draw.accepts(stim,threshold) {
                 continue;
             }
             match claim_open(
@@ -300,7 +277,6 @@ fn respond_to_checks(
     idle: &[(String, String, String)],
 ) -> PResult<()> {
     use crate::board::{demand, workshop};
-    use std::hash::{DefaultHasher, Hash, Hasher};
     if idle.is_empty() || !demand::allowed(settings) {
         return Ok(());
     }
@@ -360,12 +336,10 @@ fn respond_to_checks(
             if config.agent_only || !config.allows_tool(kind, permissions, "web_fetch") {
                 continue;
             }
-            let mut hash = DefaultHasher::new();
-            (&root, &trail, trace["deposits"].as_i64(), agent).hash(&mut hash);
             let threshold = crate::division::evidence(tx, preset, version)?["response_threshold"]
                 .as_f64()
                 .unwrap_or(0.5);
-            if !responds(stimulus, threshold, hash.finish() as f64 / u64::MAX as f64) {
+            if !accepts_check(&root,&trail,trace["deposits"].as_i64(),agent,stimulus,threshold) {
                 continue;
             }
             let work = match demand::recruit(tx, &root, start, &owner, &key) {
@@ -393,44 +367,15 @@ fn respond_to_checks(
     Ok(())
 }
 
-struct Claim<'a> {
-    task_id: &'a str,
-    root: &'a str,
-    agent: &'a str,
-    preset: &'a str,
-    version: &'a str,
-    stimulus: f64,
-    threshold: f64,
-}
 fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
-    let Claim {
-        task_id,
-        root,
-        agent,
-        preset,
-        version,
-        stimulus,
-        threshold,
-    } = c;
-    let run = new_id();
-    let input = format!(
-        "Execute self-selected task {task_id}. Use the board to inspect its scope and any completed contributions."
-    );
-    // Insert the Run first: board_tasks.run_id references it. The task UPDATE
-    // below is the atomic claim gate; a lost race rolls the Run back.
-    tx.execute(
-        "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
-        params![run, agent, input, now()],
-    )?;
-    let changed = tx.execute(
-        "UPDATE board_tasks SET state='running',route_state='self-selected',instance_id=?,run_id=?,preset_name=?,preset_version=?,route_reason=? WHERE id=? AND state='pending' AND route_state='unassigned'",
-        params![agent, run, preset, version, format!("self-selected: stimulus {stimulus:.3} vs threshold {threshold:.3}"), task_id],
-    )?;
-    if changed != 1 {
-        tx.execute("DELETE FROM runs WHERE id=?", [&run])?;
-        return Err(fault(409, "board_task_already_claimed"));
-    }
-    tx.execute("UPDATE instances SET state='busy' WHERE id=?", [agent])?;
+    let input=c.input();
+    let reason=c.reason();
+    let Claim{task_id,root,agent,preset,version,stimulus,threshold}=c;
+    let run=new_id();
+    ant3_storage::repositories::board_transitions::claim_self_selected(tx,
+        ant3_storage::repositories::board_transitions::SelfSelection{
+            task:task_id,agent,run:&run,preset,version,input:&input,reason:&reason,at:now(),
+        })?;
     crate::board::invite_member(tx, agent, root, task_id, &run)?;
     crate::energy::reserve(tx, root, &run)?;
     event(

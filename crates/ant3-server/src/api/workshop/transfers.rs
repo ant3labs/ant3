@@ -1,10 +1,9 @@
 //! Opt-in preservation and task handoff for published artifacts. Each verified
 //! chunk is committed separately so a retry only requests missing pieces.
 use super::*;
-use ant3_platform::{board::PreservedAttachment, workspaces::digest as checksum};
+use ant3_core::workshop::transfers::{self, CHUNK, Chunk, TransferHost, checksum};
+use ant3_platform::board::PreservedAttachment;
 use axum::body::Bytes;
-use sha2::{Digest, Sha256};
-const CHUNK: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(in crate::api) struct Part {
@@ -17,11 +16,7 @@ pub(super) async fn part(
     Path(id): Path<String>,
     Query(query): Query<Part>,
 ) -> PResult<Response> {
-    if !query.offset.is_multiple_of(CHUNK)
-        || query.offset >= ant3_domain::limits::WORKSPACE_ARTIFACT_BYTES
-    {
-        return Err(fault(400, "invalid_artifact_offset"));
-    }
+    transfers::validate_offset(query.offset)?;
     let data = app
         .store
         .workspace_artifact_chunk(&id, &query.digest, query.offset, CHUNK)?;
@@ -42,12 +37,14 @@ fn cached(
     digest: &str,
     offset: usize,
 ) -> PResult<Option<Vec<u8>>> {
-    Ok(store.cached_workshop_chunk(&ant3_storage::repositories::workshop::WorkshopChunkKey {
-        workshop: &g.workshop,
-        artifact: id,
-        digest,
-        offset,
-    })?)
+    Ok(
+        store.cached_workshop_chunk(&ant3_storage::repositories::workshop::WorkshopChunkKey {
+            workshop: &g.workshop,
+            artifact: id,
+            digest,
+            offset,
+        })?,
+    )
 }
 
 fn manifest(g: &Group, id: &str) -> PResult<Value> {
@@ -62,80 +59,119 @@ fn manifest(g: &Group, id: &str) -> PResult<Value> {
     Ok(file.clone())
 }
 
+struct ArtifactHost<'a> {
+    store: &'a Store,
+    group: &'a Group,
+    peer: &'a Peer,
+    id: &'a str,
+}
+
+#[async_trait::async_trait]
+impl TransferHost for ArtifactHost<'_> {
+    fn cached(
+        &self,
+        digest: &str,
+        offset: usize,
+    ) -> ant3_domain::PResult<Option<Vec<u8>>> {
+        self.store
+            .cached_workshop_chunk(&ant3_storage::repositories::workshop::WorkshopChunkKey {
+                workshop: &self.group.workshop,
+                artifact: self.id,
+                digest,
+                offset,
+            }).map_err(Into::into)
+    }
+
+    async fn fetch(
+        &self,
+        digest: &str,
+        offset: usize,
+        size: usize,
+    ) -> ant3_domain::PResult<Chunk> {
+        use ant3_domain::fault;
+        let response = self
+            .peer
+            .request(reqwest::Method::GET, &format!("/part/{}", self.id))
+            .query(&[
+                ("offset", offset.to_string()),
+                ("digest", digest.to_owned()),
+            ])
+            .send()
+            .await
+            .and_then(|response| response.error_for_status())
+            .map_err(|_| fault(503, "workshop_source_unreachable"))?;
+        let expected = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        if response.content_length() != Some(size as u64) {
+            return Err(fault(409, "invalid_chunk_size"));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| fault(503, "workshop_chunk_interrupted"))?;
+        Ok(Chunk {
+            bytes: bytes.to_vec(),
+            digest: expected,
+        })
+    }
+
+    fn save(
+        &self,
+        digest: &str,
+        offset: usize,
+        chunk: &Chunk,
+    ) -> ant3_domain::PResult<()> {
+        self.store.save_workshop_chunk(
+            &ant3_storage::repositories::workshop::WorkshopChunkKey {
+                workshop: &self.group.workshop,
+                artifact: self.id,
+                digest,
+                offset,
+            },
+            &chunk.bytes,
+            &chunk.digest,
+        ).map_err(Into::into)
+    }
+
+    fn discard(&self, digest: &str) -> ant3_domain::PResult<()> {
+        self.store.discard_workshop_artifact(
+            &ant3_storage::repositories::workshop::WorkshopChunkKey {
+                workshop: &self.group.workshop,
+                artifact: self.id,
+                digest,
+                offset: 0,
+            },
+        ).map_err(Into::into)
+    }
+
+    fn complete(&self, digest: &str, size: usize) -> ant3_domain::PResult<()> {
+        self.store.save_workshop_replica(
+            &self.group.workshop,
+            &self.peer.member.id,
+            self.id,
+            digest,
+            size,
+            now(),
+        ).map_err(Into::into)
+    }
+}
+
 async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)> {
     let metadata = manifest(g, id)?;
     let peer = g
         .owner(id)
         .ok_or_else(|| fault(404, "unknown_workshop_artifact"))?;
-    let digest = metadata["digest"]
-        .as_str()
-        .ok_or_else(|| fault(409, "missing_digest"))?;
-    let size = metadata["bytes"]
-        .as_u64()
-        .filter(|n| *n <= ant3_domain::limits::WORKSPACE_ARTIFACT_BYTES as u64)
-        .ok_or_else(|| fault(413, "file_too_large"))? as usize;
-    let mut hash = Sha256::new();
-    let mut reused = 0;
-    for offset in (0..size).step_by(CHUNK) {
-        let data = if let Some(bytes) = cached(store, g, id, digest, offset)? {
-            reused += bytes.len();
-            bytes
-        } else {
-            let response = peer
-                .request(reqwest::Method::GET, &format!("/part/{id}"))
-                .query(&[
-                    ("offset", offset.to_string()),
-                    ("digest", digest.to_owned()),
-                ])
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(|_| fault(503, "workshop_source_unreachable"))?;
-            let expected = response
-                .headers()
-                .get(header::ETAG)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
-            if response.content_length() != Some((size - offset).min(CHUNK) as u64) {
-                return Err(fault(409, "invalid_chunk_size"));
-            }
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|_| fault(503, "workshop_chunk_interrupted"))?;
-            if checksum(&bytes) != expected {
-                return Err(fault(409, "invalid_chunk_digest"));
-            }
-            store.save_workshop_chunk(
-                &ant3_storage::repositories::workshop::WorkshopChunkKey {
-                    workshop: &g.workshop,
-                    artifact: id,
-                    digest,
-                    offset,
-                },
-                bytes.as_ref(),
-                &expected,
-            )?;
-            bytes.to_vec()
-        };
-        hash.update(&data);
-    }
-    let actual = hash
-        .finalize()
-        .iter()
-        .map(|v| format!("{v:02x}"))
-        .collect::<String>();
-    if format!("sha256:{actual}") != digest {
-        store.discard_workshop_artifact(&ant3_storage::repositories::workshop::WorkshopChunkKey {
-            workshop: &g.workshop,
-            artifact: id,
-            digest,
-            offset: 0,
-        })?;
-        return Err(fault(409, "workspace_artifact_integrity"));
-    }
-    store.save_workshop_replica(&g.workshop, &peer.member.id, id, digest, size, now())?;
+    let host = ArtifactHost {
+        store,
+        group: g,
+        peer,
+        id,
+    };
+    let reused = transfers::preserve(&host, &metadata).await?;
     Ok((metadata, reused))
 }
 
@@ -176,39 +212,16 @@ pub(in crate::api) async fn handoff(
 
 pub(super) fn offline(store: &Store, g: &Group, id: &str) -> Option<Response> {
     let meta = manifest(g, id).ok()?;
-    let size = meta["bytes"].as_u64()? as usize;
-    if size > ant3_domain::limits::WORKSPACE_ARTIFACT_BYTES {
-        return None;
-    }
-    let digest = meta["digest"].as_str()?;
-    // Verify the entire object before exposing any bytes. Retain only
-    // a hash per chunk and check each one again as the client consumes it.
-    let mut hash = Sha256::new();
-    let mut parts = Vec::new();
-    for offset in (0..size).step_by(CHUNK) {
-        let data = cached(store, g, id, digest, offset).ok()??;
-        if data.len() != CHUNK.min(size - offset) {
-            return None;
-        }
-        hash.update(&data);
-        parts.push((offset, Sha256::digest(&data)));
-    }
-    if format!(
-        "sha256:{}",
-        hash.finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    ) != digest
-    {
-        return None;
-    }
+    let (digest, size) = transfers::metadata(&meta).ok()?;
+    let parts = transfers::offline_plan(&meta, |digest, offset| {
+        cached(store, g, id, digest, offset).ok().flatten()
+    })?;
     let (store, group, id, digest) = (store.clone(), g.clone(), id.to_owned(), digest.to_owned());
     let stream = futures_util::stream::iter(parts.into_iter().map(move |(offset, expected)| {
         let data = cached(&store, &group, &id, &digest, offset)
             .ok()
             .flatten()
-            .filter(|data| Sha256::digest(data) == expected)
+            .filter(|data| transfers::verified_chunk(data, expected))
             .ok_or_else(|| std::io::Error::other("workspace_artifact_integrity"))?;
         Ok::<_, std::io::Error>(Bytes::from(data))
     }));

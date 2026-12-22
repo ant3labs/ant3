@@ -305,6 +305,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "uuid",
 ]
 
 [[package]]
@@ -501,6 +502,7 @@ dependencies = [
  "ant3-telemetry",
  "ant3-worker",
  "anyhow",
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "fs2",

@@ -1,13 +1,18 @@
 //! Ant³ colony rules, collaboration protocol and optional orchestration plugin.
 pub mod algorithms;
 pub mod protocol;
+pub mod scheduling;
 pub mod tools;
 pub mod workshop;
 
 use ant3_domain::limits;
 use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
-    orchestrator::{DeviceCandidate, Orchestrator},
+    model::ModelReply,
+    orchestrator::{
+        DeviceCandidate, ExecutionRequest, OrchestrationResult, Orchestrator, RoutePlan,
+        RunDisposition,
+    },
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -27,6 +32,38 @@ impl Orchestrator for ColonyOrchestrator {
         key: &str,
     ) -> Option<String> {
         workshop::dispatch::select_device(candidates, requirements, key)
+    }
+    fn plan_preset(
+        &self,
+        task: &Value,
+        catalog: &[Value],
+        model_available: bool,
+    ) -> OrchestrationResult<RoutePlan> {
+        scheduling::routing::plan_preset(task, catalog, model_available)
+    }
+
+    fn resolve_preset(
+        &self,
+        task_id: &str,
+        reply: ModelReply,
+        catalog: &[Value],
+    ) -> OrchestrationResult<ExecutionRequest> {
+        scheduling::routing::resolve_preset(task_id, reply, catalog)
+    }
+
+    fn default_execution(
+        &self,
+        task_id: &str,
+        name: &str,
+        version: &str,
+        catalog: &[Value],
+        model_available: bool,
+    ) -> OrchestrationResult<ExecutionRequest> {
+        scheduling::routing::default_execution(task_id, name, version, catalog, model_available)
+    }
+
+    fn settle_run(&self, state: &str, report: Option<&Value>) -> RunDisposition {
+        scheduling::settlement::settle_run(state, report)
     }
 }
 

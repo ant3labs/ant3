@@ -31,17 +31,21 @@ pub fn state(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<(f64
         .optional()?)
 }
 
-pub fn view(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-) -> PResult<Option<TraceView>> {
+pub fn view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<TraceView>> {
     Ok(tx
         .query_row(
             "SELECT kind,strength,deposits,created_at,updated_at
              FROM board_traces WHERE root_id=? AND key=?",
             params![root, key],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?)
 }
@@ -102,9 +106,12 @@ pub fn list(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
     Ok(statement
         .query_map([root], |row| {
             Ok((
-                row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                row.get::<_, f64>(2)?, row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?, row.get::<_, i64>(5)?,
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, f64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })?
         .map(|row| {
@@ -113,5 +120,22 @@ pub fn list(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
                 "raw_strength":strength,"deposits":deposits,
                 "created_at":created_at,"updated_at":updated_at}))
         })
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn reuse_count(tx: &Transaction<'_>, key: &str) -> PResult<i64> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM trace_entries WHERE key=? AND reason='reuse'",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn agent_keys(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "SELECT DISTINCT key FROM trace_entries WHERE source_run_id=? AND reason='agent'",
+    )?;
+    Ok(statement
+        .query_map([run], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
 }

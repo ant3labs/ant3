@@ -23,6 +23,7 @@ use crate::{
     store::{Store, event},
 };
 use attachments::PublicationFiles;
+use ant3_storage::repositories::board_transitions as persistence;
 pub use attachments::{AttachmentInput, AttachmentSource, PreservedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -79,57 +80,10 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-pub(crate) fn replay(
-    tx: &Transaction<'_>,
-    scope: &str,
-    key: &str,
-    fingerprint: &str,
-) -> PResult<Option<Value>> {
-    let row: Option<(String, String)> = tx
-        .query_row(
-            "SELECT fingerprint,response FROM commands WHERE scope='board:' || ? AND key=?",
-            params![scope, key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    match row {
-        Some((old, body)) if old == fingerprint => Ok(Some(serde_json::from_str(&body)?)),
-        Some(_) => Err(fault(409, "idempotency_conflict")),
-        None => Ok(None),
-    }
-}
-pub(crate) fn receipt(
-    tx: &Transaction<'_>,
-    scope: &str,
-    key: &str,
-    fingerprint: &str,
-    response: Value,
-) -> PResult<Value> {
-    tx.execute(
-        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('board:' || ?,?,?,?)",
-        params![scope, key, fingerprint, response.to_string()],
-    )?;
-    Ok(response)
-}
-pub(crate) fn invite_member(
-    tx: &Transaction<'_>,
-    instance: &str,
-    root: &str,
-    task: &str,
-    run: &str,
-) -> PResult<()> {
-    let changed = tx.execute(
-        "INSERT INTO board_members(instance_id,root_id,task_id,run_id,created_at,invitation_order)
-         VALUES(?,?,?,?,?,(SELECT coalesce(max(invitation_order),0)+1 FROM board_members WHERE invitation_order IS NOT NULL))
-         ON CONFLICT(instance_id,root_id) DO UPDATE SET task_id=excluded.task_id,run_id=excluded.run_id,
-            created_at=excluded.created_at,invitation_order=excluded.invitation_order
-         WHERE board_members.run_id IS NULL",
-        params![instance, root, task, run, now()],
-    )?;
-    if changed != 1 {
-        return Err(fault(409, "board_agent_already_invited"));
-    }
-    Ok(())
+pub(crate) use ant3_storage::repositories::board_transitions::{replay, receipt};
+
+pub(crate) fn invite_member(tx: &Transaction<'_>, instance: &str, root: &str, task: &str, run: &str) -> PResult<()> {
+    persistence::invite_member(tx,instance,root,task,run,now())
 }
 
 pub(crate) fn record_review(
@@ -141,19 +95,7 @@ pub(crate) fn record_review(
     result: &Value,
     author: &str,
 ) -> PResult<()> {
-    let changed = tx.execute(
-        "UPDATE runs SET review_task_id=?1,review_decision=?2,review_feedback=?3,review_result=?4,
-            review_split_count=(SELECT count(*) FROM board_tasks WHERE parent_id=?1),
-            review_author_kind=?5,review_created_at=?6,
-            review_order=(SELECT coalesce(max(review_order),0)+1 FROM runs WHERE review_order IS NOT NULL)
-         WHERE id=?7 AND (review_task_id IS NULL
-            OR (review_task_id=?1 AND ?5='operator' AND review_decision<>?2))",
-        params![task, decision, feedback, result.to_string(), author, now(), run],
-    )?;
-    if changed != 1 {
-        return Err(fault(409, "board_result_already_reviewed"));
-    }
-    Ok(())
+    persistence::record_review(tx,persistence::ReviewRecord{task,run,decision,feedback,result,author,at:now()})
 }
 
 pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
@@ -429,11 +371,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     value["trace"] = crate::traces::trace_view(tx, value["root_id"].as_str().unwrap(), id)?
         .unwrap_or(Value::Null);
     // Human-facing observation: how many peers built on this result.
-    value["reuse_count"] = json!(tx.query_row(
-        "SELECT count(*) FROM trace_entries WHERE key=? AND reason='reuse'",
-        [id],
-        |r| r.get::<_, i64>(0),
-    )?);
+    value["reuse_count"] = json!(ant3_storage::repositories::traces::reuse_count(tx, id)?);
     Ok(value)
 }
 fn task_ids(tx: &Transaction<'_>, root: Option<&str>) -> PResult<Vec<String>> {
@@ -514,50 +452,27 @@ fn insert_task(
     depth: usize,
     source: Option<&str>,
 ) -> PResult<()> {
-    tx.execute("INSERT INTO board_tasks(id,root_id,parent_id,title,instructions,acceptance,state,depth,source_run_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",params![id,root,parent,input.title,input.instructions,input.acceptance,if source.is_some(){"staged"}else{"pending"},depth,source,now()])?;
+    persistence::insert_task(tx,persistence::TaskInsert{
+        id,root,parent,input,depth,source,state:ant3_core::scheduling::board::initial_state(source),created_at:now(),
+    })?;
     if parent.is_none() {
-        let settings = Settings::load(tx)?;
-        let collaboration = settings.collaboration;
-        let level = if collaboration { settings.review_level } else { ant3_domain::collaboration::ReviewLevel::L1 };
-        if !collaboration && input.verification.is_some() {
-            return Err(fault(409, "verification_requires_collaboration"));
-        }
-        tx.execute(
-            "UPDATE board_tasks SET collaboration=?,review_level=? WHERE id=?",
-            params![collaboration, json!(level).as_str(), id],
-        )?;
-    }
-    if parent.is_none()
-        && let Some(v) = &input.verification
-    {
-        tx.execute(
-            "UPDATE board_tasks SET verification=? WHERE id=?",
-            params![serde_json::to_string(v)?, id],
-        )?;
-    }
-    if parent.is_none() {
-        crate::energy::init(
-            tx,
-            id,
-            input
-                .energy_budget
-                .unwrap_or(Settings::load(tx)?.energy.default_budget),
-        )?;
+        let settings=Settings::load(tx)?;
+        let level=ant3_core::scheduling::board::root_review_level(settings.collaboration,settings.review_level,input)?;
+        let verification=input.verification.as_ref().map(serde_json::to_string).transpose()?;
+        persistence::set_root_policy(tx,id,settings.collaboration,json!(level).as_str().unwrap(),verification.as_deref())?;
+        crate::energy::init(tx,id,input.energy_budget.unwrap_or(settings.energy.default_budget))?;
     }
     event(
         tx,
         "board.task_published",
         id,
-        json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":if source.is_some(){"staged"}else{"pending"}}),
+        json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":ant3_core::scheduling::board::initial_state(source)}),
     )
 }
 pub use ant3_core::protocol::execution::{needs_public_lookup, task_prompt};
 
 pub(crate) fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<&str>) -> PResult<()> {
-    tx.execute(
-        "UPDATE board_tasks SET state=?,error=?,finished_at=? WHERE id=?",
-        params![state, error, now(), id],
-    )?;
+    persistence::settle(tx,id,state,error,now())?;
     event(
         tx,
         "board.task_settled",
@@ -573,7 +488,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
     drop(stmt);
     for id in ids {
         let t = task(tx, &id)?;
-        if ["scheduled", "staged", "pending", "running", "waiting"].contains(&t["state"].as_str().unwrap()) {
+        if ant3_core::scheduling::board::cancellable(&t) {
             tx.execute("DELETE FROM board_schedules WHERE task_id=?", [&id])?;
             settle(tx, &id, "cancelled", Some(reason))?;
         }
@@ -643,14 +558,11 @@ fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
 
 pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PResult<Value> {
     let s=active_scope(tx,run)?;
-    if s["handoff"] == true {return Err(fault(403,"handoff_cannot_claim_task"));}
-    if let Some(claimed)=s["claimed_task_id"].as_str() {
-        if claimed==task_id {return task(tx,task_id);}
-        return Err(fault(409,"board_run_already_claimed"));
+    if ant3_core::scheduling::board::existing_claim(&s,task_id)? {
+        return task(tx,task_id);
     }
     let t=task(tx,task_id)?;
-    if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
-    if t["preset_name"]!=s["preset_name"]||t["preset_version"]!=s["preset_version"] {return Err(fault(403,"board_preset_mismatch"));}
+    ant3_core::scheduling::board::validate_claim(&s,&t)?;
     if t["required_tools"].is_array() {
         let raw:String=tx.query_row("SELECT snapshot FROM instances WHERE id=?",[s["instance_id"].as_str()],|r|r.get(0))?;
         let kind=AntKind::from_preset(s["preset_name"].as_str().unwrap(),s["preset_version"].as_str().unwrap());
@@ -658,15 +570,11 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
             return Err(fault(403,"board_capability_mismatch"));
         }
     }
-    if t["state"]=="running"&&t["run_id"]==run&&t["route_state"]=="self-selected" {
-        tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
-        event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run,"self_selected":true}))?;
-        return task(tx,task_id).map(preview);
-    }
-    let changed=tx.execute("UPDATE board_tasks SET state='running',instance_id=?,run_id=? WHERE id=? AND state='pending' AND route_state='provisioned'",params![s["instance_id"].as_str().unwrap(),run,task_id])?;
-    if changed!=1 {return Err(fault(409,"board_task_already_claimed"));}
-    tx.execute("UPDATE board_members SET claimed_task_id=? WHERE run_id=?",params![task_id,run])?;
-    event(tx,"board.task_claimed",task_id,json!({"instance_id":s["instance_id"],"run_id":run}))?;
+    let self_selected=ant3_core::scheduling::board::self_selected(&t,run);
+    persistence::claim(tx,task_id,s["instance_id"].as_str().unwrap(),run,self_selected)?;
+    let mut body=json!({"instance_id":s["instance_id"],"run_id":run});
+    if self_selected { body["self_selected"]=json!(true); }
+    event(tx,"board.task_claimed",task_id,body)?;
     task(tx,task_id).map(preview)
 }
 
@@ -771,13 +679,7 @@ impl Store {
         self.publish_with_members(input,key,PublicationFiles::Preserved(file),None,None,None)
     }
     fn publish_with_members(&self,input:&PublishInput,key:&str,attachments:PublicationFiles<'_>,reply_to:Option<&str>,participation:Option<(&str,&str,Option<&str>,&[String])>,lineage:Option<(&str,&str)>)->PResult<Value>{
-        let mut publication = input.clone();
-        let automatic = input.uses_automatic_title()
-            && input.title.len() <= ant3_domain::limits::TASK_TITLE_BYTES;
-        if automatic {
-            publication.title = input.automatic_title(None);
-        }
-        publication.validate()?;
+        let (publication, automatic) = ant3_core::scheduling::board::publication(input)?;
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
         let fingerprint = attachments.fingerprint(input)?;
@@ -998,50 +900,25 @@ impl Store {
             let fingerprint = serde_json::to_string(input)?;
             if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
             let t = task(tx, id)?;
-            if !t["parent_id"].is_null() {return Err(fault(409, "board_review_root_required"));}
-            let accepting = input.decision == ReviewDecision::Accepted;
-            if accepting && t["state"] == "completed" && t["review_state"].is_null() {
-                return Err(fault(409, "board_review_not_requested"));
-            }
-            let withdrawing_rejection = accepting && t["review_state"] == "changes_requested"
-                && t["previous_run_id"] == input.run_id && t["state"] == "pending"
-                && t["route_state"] == "unassigned";
-            let current_result = t["state"] == "completed" && t["run_id"] == input.run_id;
-            let result = if withdrawing_rejection {
-                &t["previous_result"]
-            } else if current_result {
-                &t["result"]
-            } else {
-                return Err(fault(409, "board_review_result_changed"));
-            };
-            let decision = if accepting { "accepted" } else { "changes_requested" };
+            let ant3_core::scheduling::board::ReviewPlan { accepting, withdrawing_rejection, result, decision } =
+                ant3_core::scheduling::board::review(&t,input)?;
             record_review(tx, id, &input.run_id, decision, &input.feedback, result, "operator")?;
             if accepting {
                 // The Event history retains the original deposit if an operator changes their
                 // mind twice. Credit each result once, even across decision changes.
-                let credited: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM events WHERE kind='board.trace_deposited'
-                     AND ledger_run_id=? AND json_extract(body,'$.reason')='accepted')",
-                    [&input.run_id],
-                    |row| row.get(0),
-                )?;
+                let credited=persistence::trace_credited(tx,&input.run_id)?;
                 if t["collaboration"] == true && !credited {
                     crate::traces::deposit(tx,id,id,ant3_core::algorithms::traces::RESULT_TRACE_KIND,ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
                 }
                 if withdrawing_rejection {
-                    tx.execute(
-                        "UPDATE board_tasks SET state='completed',route_state='provisioned',run_id=?1,result=?2,
-                             (instance_id,finished_at)=(SELECT instance_id,finished_at FROM runs WHERE id=?1)
-                         WHERE id=?3",
-                        params![input.run_id, result.to_string(), id],
-                    )?;
+                    persistence::restore_reviewed_result(tx,id,&input.run_id,result)?;
                 }
-                tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [id])?;
+                persistence::clear_rework(tx,id)?;
             } else {
                 if rework_round(tx, id)? {
                     return Err(fault(409, "rework_chain_exhausted"));
                 }
-                tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?", [id])?;
+                persistence::reset_for_review(tx,id)?;
             }
             event(tx, "board.task_reviewed", id, json!({"run_id":input.run_id,"decision":decision,"feedback":input.feedback,"author_kind":"operator"}))?;
             receipt(tx, &command_scope, key, &fingerprint, task(tx, id)?)
@@ -1104,22 +981,8 @@ impl Store {
     // Account for open branches and one integration per level before expanding.
     fn split_budget(tx: &Transaction<'_>, root: &str, depth: i64) -> PResult<Value> {
         let available = crate::energy::available(tx, root)?;
-        let (average, pending): (Option<i64>,i64) = tx.query_row(
-            "SELECT (SELECT CAST(avg(e.amount) AS INTEGER) FROM energy_entries e
-                JOIN board_members m ON m.run_id=e.run_id
-                WHERE e.root_id=?1 AND e.kind='settle' AND e.amount>0
-                AND e.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)),
-                (SELECT count(*) FROM board_tasks WHERE root_id=?1 AND state IN ('running','pending','staged'))",
-            [root], |r|Ok((r.get(0)?,r.get(1)?)))?;
-        // The first planner has no settled sibling yet. Use the same fallback
-        // as energy settlement without pretending it is a measured average.
-        let cost = match average {
-            Some(n) if n > 0 => n,
-            _ => Settings::load(tx)?.energy.unknown_cost.max(1),
-        };
-        let headroom = (available.max(0)/cost - pending - depth - 1)
-            .clamp(0,crate::limits::BOARD_SPLIT_CHILDREN as i64);
-        Ok(json!({"remaining_energy":available,"mean_run_energy":average,"estimated_child_capacity":headroom}))
+        let (average, pending) = ant3_storage::repositories::energy::split_usage(tx, root)?;
+        Ok(ant3_core::scheduling::board::split_budget(available,average,pending,depth,Settings::load(tx)?.energy.unknown_cost))
     }
     /// Diagnostic profiles describe individual runs, including peers and old
     /// attempts. Only the runner can describe the current model's authority.
@@ -1337,9 +1200,7 @@ impl Store {
             return Err(fault(400, "invalid_board_route"));
         }
         let t = task(tx, task_id)?;
-        if t["state"] != "pending" || t["route_state"] != "unassigned" {
-            return Err(fault(409, "board_task_not_routable"));
-        }
+        ant3_core::scheduling::board::routable(&t)?;
         crate::lifecycle::reconcile(tx)?;
         let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
         if active >= crate::limits::WORKERS {
@@ -1451,15 +1312,7 @@ impl Store {
         portable: &[usize], sources: &[(usize, String)], requirements: &[(usize,Vec<String>)],
     ) -> PResult<Value> {
         key_valid(key)?;
-        if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
-            return Err(fault(400, "invalid_board_split"));
-        }
-        if portable.iter().any(|index| *index >= input.tasks.len()) || requirements.iter().any(|(idx,_)| *idx>=input.tasks.len() || sources.iter().any(|(source,_)|source==idx)) {
-            return Err(fault(400, "invalid_portable_task_index"));
-        }
-        for task in &input.tasks {
-            task.validate()?;
-        }
+        ant3_core::scheduling::board::validate_split(input,portable,sources,requirements)?;
         self.board_transaction(|tx| {
             let s=active_scope(tx,run)?;
             if task(tx, s["root_id"].as_str().unwrap())?["collaboration"] == false {
@@ -1478,10 +1331,7 @@ impl Store {
             if let Some(value)=replay(tx,run,key,&fingerprint)? {return Ok(value);}
             let parent=s["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
             let t=task(tx,parent)?;
-            if t["state"]!="running"||t["run_id"]!=run {return Err(fault(409,"board_claim_not_owned"));}
-            if t["workshop"]["mode"]=="swarm" {return Err(fault(409,"swarm_already_active"));}
-            let depth=t["depth"].as_u64().unwrap() as usize;
-            if depth>=crate::limits::BOARD_SPLIT_DEPTH {return Err(fault(409,"board_depth_limit"));}
+            let depth=ant3_core::scheduling::board::split_depth(&t,run)?;
             let existing:bool=tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1 AND created_at>=?2)
                     AND (SELECT count(*) FROM board_tasks WHERE parent_id=?1) >
@@ -1561,53 +1411,37 @@ impl Store {
             for (run,agent,target,claimed,state,report,preset_name,preset_version) in rows {
                 // Model requests own their retry budget. A new Run would reset it
                 // and could replay tools that have already changed the workspace.
-                let failure = report.as_deref().filter(|_| state == "failed")
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
-                let code = failure.as_ref().and_then(|r| r["error"]["code"].as_str());
-                let model_failure = code.filter(|c| c.starts_with("provider_")
-                    || matches!(*c, "empty_response" | "malformed_tool_json" | "invalid_tool_json"
-                        | "invalid_provider" | "invalid_model_configuration" | "unsupported_provider_output"));
+                let report_value = report.as_deref().and_then(|body|serde_json::from_str::<Value>(body).ok());
+                let disposition = crate::core_host::orchestrator(&run)?.settle_run(&state, report_value.as_ref());
                 if let Some(claimed)=&claimed {
                     let t=task(tx,claimed)?;
                     if t["state"]=="running"&&t["run_id"]==run {
-                        tx.execute("UPDATE board_tasks SET result=? WHERE id=?",params![report,claimed])?;
+                        persistence::set_result(tx,claimed,report.as_deref())?;
                         if state=="completed" {
-                            let cost:Option<i64>=tx.query_row("SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",[&run],|r|r.get(0)).optional()?;
+                            let cost=ant3_storage::repositories::energy::settled_cost(tx, &run)?;
                             // Bill energy immediately. Audited deliveries earn credit only at settlement.
                             let mut awaiting_review=false;
                             if t["collaboration"] == true {
                                 let root = t["root_id"].as_str().unwrap();
                                 crate::traces::deposit(tx, root, claimed, ant3_core::algorithms::traces::RESULT_TRACE_KIND, ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT, "completion", Some(&run))?;
                                 // Amplify the trails signposted by this successful Run.
-                                let mut stmt = tx.prepare("SELECT DISTINCT key FROM trace_entries WHERE source_run_id=? AND reason='agent'")?;
-                                let keys = stmt.query_map([&run], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-                                drop(stmt);
+                                let keys = ant3_storage::repositories::traces::agent_keys(tx, &run)?;
                                 for key in keys {
                                     crate::traces::deposit_recruitment_once(tx, root, &key, &run)?;
                                 }
                             }
-                            let staged:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE source_run_id=?",[&run],|r|r.get(0))?;
+                            let staged=persistence::staged_count(tx,&run)?;
                             if staged>0 {
-                                let activated=tx.execute("UPDATE board_tasks SET state='pending' WHERE source_run_id=? AND state='staged'",[&run])?;
-                                tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?",[claimed])?;
+                                let activated=persistence::activate_children(tx,claimed,&run)?;
                                 event(tx,"board.children_activated",claimed,json!({"source_run_id":run,"count":activated}))?;
                             } else if t["parent_id"].is_null() && workshop::park(tx,claimed,&run)? {
                                 // Re-offer on new evidence or a single terminal contribution.
                             } else {
-                                if t["parent_id"].is_null() {
-                                    // Older reports keep their original review contract. A model cannot
-                                    // downgrade explicit verification or an operator's rework request.
-                                    tx.execute(
-                                        "UPDATE board_tasks SET result=json_set(result,'$.completion_kind',
-                                          CASE WHEN verification IS NOT NULL OR ?2 THEN 'review'
-                                               WHEN json_extract(result,'$.completion_kind')='review' THEN 'review'
-                                               WHEN json_extract(result,'$.completion_kind')='delivery'
-                                                 OR EXISTS(SELECT 1 FROM workspace_artifacts WHERE run_id=?3)
-                                                 OR EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1)
-                                               THEN 'delivery' ELSE 'reply' END)
-                                         WHERE id=?1 AND json_extract(result,'$.completion_kind') IN ('reply','delivery','review')",
-                                        params![claimed,t["review_state"]=="changes_requested",run],
-                                    )?;
+                                if t["parent_id"].is_null() && let Some(report)=report_value.as_ref() {
+                                    let (artifacts,children)=persistence::delivery_facts(tx,claimed,&run)?;
+                                    if let Some(kind)=ant3_core::scheduling::settlement::completion_kind(&t,report,artifacts,children) {
+                                        persistence::set_completion_kind(tx,claimed,kind)?;
+                                    }
                                 }
                                 settle(tx,claimed,"completed",None)?;
                                 if let Some(parent) = t["parent_id"].as_str() {
@@ -1628,15 +1462,15 @@ impl Store {
                             crate::division::record_outcome(tx,&preset_name,&preset_version,
                                 (!awaiting_review).then_some(true),cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
                         } else {
-                            let failed_state=if state=="cancelled"{"cancelled"}else if state=="interrupted"{"interrupted"}else{"failed"};
-                            let session_failure = code == Some("session_storage");
-                            let error=if state=="interrupted"{"interrupted_outcome_unknown"}else if session_failure {"session_storage"} else {model_failure.unwrap_or("board_run_failed")};
+                            let failed_state=disposition.state;
+                            let session_failure=disposition.session_failure;
+                            let error=disposition.error.as_str();
                             let root=t["root_id"].as_str().unwrap();
                             // Negative feedback: a definite failure penalizes the
                             // path. Outcome-unknown Runs are not definite failures.
-                            let provider_unavailable=failure.as_ref().is_some_and(crate::division::provider_unavailable);
+                            let provider_unavailable=disposition.provider_unavailable;
                             if failed_state=="failed" && !session_failure {
-                                let cost:Option<i64>=tx.query_row("SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",[&run],|r|r.get(0)).optional()?;
+                                let cost=ant3_storage::repositories::energy::settled_cost(tx, &run)?;
                                 crate::division::record_outcome(tx,&preset_name,&preset_version,if provider_unavailable {None} else {Some(false)},cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
                                 if t["collaboration"] == true && !provider_unavailable {
                                     crate::traces::penalize_failure(tx,root,claimed,Some(&run))?;
@@ -1647,12 +1481,8 @@ impl Store {
                             // the swarm reroutes instead of blocking the root.
                             // Interrupted (outcome-unknown) Runs never auto-retry:
                             // the external effect is unproven and needs recovery.
-                            if failed_state=="failed" && !session_failure && model_failure.is_none() && t["collaboration"] == true
-                                && !(claimed!=root && t["workshop"]["mode"]=="swarm" && t["workshop"]["can_recruit"]==false) {
-                                let attempts:usize=tx.query_row(
-                                    "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,error=NULL,finished_at=NULL,retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
-                                    [claimed], |r|r.get(0),
-                                )?;
+                            if ant3_core::scheduling::settlement::retry_claimed(&disposition,&t) {
+                                let attempts=persistence::requeue_failed(tx,claimed)?;
                                 event(tx,"board.task_requeued",claimed,json!({"attempt":attempts,"previous_run_id":run,"reason":error}))?;
                             } else {
                                 if root==claimed && workshop::active(tx,root)? {
@@ -1663,48 +1493,41 @@ impl Store {
                                 }
                                 settle(tx,claimed,if failed_state=="interrupted"{"failed"}else{failed_state},Some(error))?;
                             }
-                            tx.execute("UPDATE board_tasks SET state='cancelled',error='source_run_failed',finished_at=? WHERE source_run_id=? AND state='staged'",params![now(),run])?;
+                            persistence::cancel_staged(tx,&run,now())?;
                         }
                     }
                 }
                 let target_task=task(tx,&target)?;
-                let latest_invitation:bool=tx.query_row("SELECT run_id=? FROM board_members WHERE task_id=? ORDER BY created_at DESC,invitation_order DESC LIMIT 1",params![run,target],|r|r.get(0))?;
-                if latest_invitation&&target_task["state"]=="pending"&&target_task["route_state"]=="provisioned" {
-                    if claimed.is_some() {
-                        tx.execute("UPDATE board_tasks SET route_state='unassigned' WHERE id=?",[&target])?;
-                    } else if let Some(error) = model_failure {
-                        settle(tx, &target, "failed", Some(error))?;
-                    } else {
-                        // The invited peer never claimed: requeue under the same
-                        // bounded retry budget before settling the task failed.
-                        if target_task["collaboration"] == true && (state=="completed" || state=="failed") {
-                            let attempts:usize=tx.query_row(
-                                "UPDATE board_tasks SET route_state='unassigned',retry_attempts=retry_attempts+1 WHERE id=? RETURNING retry_attempts",
-                                [&target], |r|r.get(0),
-                            )?;
-                            event(tx,"board.task_requeued",&target,json!({"attempt":attempts,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
-                        } else {
-                            settle(tx,&target,"failed",Some("board_agent_did_not_claim"))?;
-                        }
+                let latest=persistence::latest_invitation(tx,&target,&run)?;
+                use ant3_core::scheduling::settlement::InvitationAction;
+                match ant3_core::scheduling::settlement::invitation_action(&disposition,&state,&target_task,latest,claimed.is_some()) {
+                    InvitationAction::Ignore=>{},
+                    InvitationAction::Release=>persistence::release_invitation(tx,&target)?,
+                    InvitationAction::Fail(error)=>settle(tx,&target,"failed",Some(error))?,
+                    InvitationAction::Retry=>{
+                        let attempts=persistence::retry_invitation(tx,&target)?;
+                        event(tx,"board.task_requeued",&target,json!({"attempt":attempts,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
                     }
                 }
                 crate::lifecycle::drain(tx,&agent,false)?;
-                tx.execute("UPDATE fleets SET state='completed' WHERE id=(SELECT fleet_id FROM instances WHERE id=?)",[&agent])?;
-                tx.execute("UPDATE board_members SET processed=1 WHERE run_id=?",[&run])?;
+                persistence::finish_member(tx,&agent,&run)?;
             }
             // A deepest-first pass propagates a failed leaf through every waiting ancestor.
-            let mut stmt=tx.prepare("SELECT id FROM board_tasks WHERE state='waiting' ORDER BY depth DESC")?;
-            let waiting=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-            drop(stmt);
+            let waiting=persistence::waiting_parents(tx)?;
             for parent in waiting {
                 if workshop::wake(tx,&parent)? {continue;}
-                let (count,done,failed):(usize,usize,usize)=tx.query_row("SELECT count(*),coalesce(sum(state='completed'),0),coalesce(sum(state IN ('failed','blocked','cancelled')),0) FROM board_tasks WHERE parent_id=?1 AND source_run_id=(SELECT run_id FROM board_tasks WHERE id=?1)",[&parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-                if failed>0 {
+                let (count,done,failed)=persistence::child_counts(tx,&parent)?;
+                use ant3_core::scheduling::settlement::ParentAction;
+                match ant3_core::scheduling::settlement::parent_action(count,done,failed) {
+                    ParentAction::Block => {
                     settle(tx,&parent,"blocked",Some("board_child_failed"))?;
                     cancel_descendants(tx,&parent,"board_ancestor_blocked")?;
-                } else if count>0&&count==done {
-                    tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?",[&parent])?;
+                    }
+                    ParentAction::Resume => {
+                    persistence::resume_parent(tx,&parent)?;
                     event(tx,"board.continuation_ready",&parent,json!({"completed_children":done}))?;
+                    }
+                    ParentAction::Wait => {}
                 }
             }
             crate::selfselect::sweep(tx)?;

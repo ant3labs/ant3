@@ -24,7 +24,7 @@
 | 5 | [ACP 统一接入](05-acp-harness.zh-CN.md) | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | **当前代码批次完成，遗留验收延期** |
 | 6 | [工具插件化](06-tool-plugins.zh-CN.md) | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | **代码迁移完成，运行验收见阶段报告** |
 | 7 | [ModelBackend](07-model-backend.zh-CN.md) | `ant3-models` 成为模型后端插件并完成文件拆分 | **代码迁移完成，运行验收见阶段报告** |
-| 8 | [ant3-core 编排插件](08-core-orchestrator.zh-CN.md) | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | **进行中，第一批迁移** |
+| 8 | [ant3-core 编排插件](08-core-orchestrator.zh-CN.md) | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | **代码迁移完成，单设备编排验收通过** |
 | 9 | Core 可停用 | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | 待开始 |
 | 10 | Link 收窄 | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector | 待开始 |
 | 11 | 移除 ant3-domain | 按实际所有者迁移剩余共享类型和规则，删除独立 crate | 待开始 |

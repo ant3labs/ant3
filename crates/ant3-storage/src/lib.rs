@@ -73,6 +73,7 @@ impl Database {
                     tx.execute_batch(script)?;
                 }
             }
+            tx.execute_batch(include_str!("../migrations/sqlite/post_schema.sql"))?;
             tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())

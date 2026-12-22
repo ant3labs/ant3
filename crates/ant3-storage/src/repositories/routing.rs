@@ -1,24 +1,15 @@
 //! SQL operations for board routing state.
 
 use crate::PResult;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 pub fn pending_route_tx(tx: &Transaction<'_>, task: &str) -> PResult<Option<Option<i64>>> {
-    let eligible: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM board_tasks
-            WHERE id=? AND state='pending' AND route_state='unassigned')",
+    Ok(tx.query_row(
+        "SELECT routing_retry_at FROM board_tasks WHERE id=? AND state='pending' AND route_state='unassigned'",
         [task],
         |row| row.get(0),
-    )?;
-    if !eligible {
-        return Ok(None);
-    }
-    Ok(Some(tx.query_row(
-        "SELECT routing_retry_at FROM board_tasks WHERE id=? AND routing_order IS NOT NULL",
-        [task],
-        |row| row.get(0),
-    )?))
+    ).optional()?)
 }
 
 pub fn active_runs_tx(tx: &Transaction<'_>) -> PResult<usize> {

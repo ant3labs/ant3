@@ -31,7 +31,7 @@
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
 
-Core 的设备选择通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API 和 Domain。阶段 8 仍有事务编排与网络同步待迁移，见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
+Core 的设备选择、Preset 选型、执行申请与 Run 回执决策通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API 和 Domain。Core 提供 Workshop 镜像、分块、交接和同步策略；Platform 执行事务，Server 适配网络。迁移进度见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
 
 Worker 使用 Plugin API 和 Plugin Host 装配能力。Worker 装配 Run 权限及资源，Harness 与 ACP 会话通过各自适配层调用。MCP 只作为入口适配器暴露已经授权的只读能力。[内部工具扩展](plugins.zh-CN.md)
 

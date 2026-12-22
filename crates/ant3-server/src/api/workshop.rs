@@ -52,12 +52,7 @@ struct Mirror {
 }
 impl Mirror {
     fn replace(&mut self, version: i64, board: Value) {
-        self.hashes = board["tasks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|task| Some((task["id"].as_str()?.to_owned(), digest(task))))
-            .collect();
+        self.hashes=ant3_core::workshop::mirrors::task_hashes(&board);
         self.board = board;
         self.version = version;
     }
@@ -337,14 +332,7 @@ impl Peer {
     }
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-struct Record {
-    generation: i64,
-    author: String,
-    value: Value,
-}
-
-type Records = HashMap<String, Record>;
+use ant3_core::workshop::records::{Record, Records, Mutation};
 fn records(
     store: &Store,
     group: &Group,
@@ -362,150 +350,36 @@ fn records(
         let value = serde_json::from_str::<Value>(&body)?;
         local.insert(key, value);
     }
-    for key in stored.keys() {
-        if key.starts_with("doc/") || key.starts_with("pref/") || key.starts_with("project/") {
-            local.entry(key.clone()).or_insert(Value::Null);
-        }
-    }
     let save = |key: &str, record: &Record| -> ant3_platform::domain::PResult<()> {
         store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
     };
     let defaults = ant3_platform::settings::Settings::default().to_json();
-    for (key, value) in local {
-        let old = stored.get(&key);
-        if old.map_or(value.is_null(), |r| r.value == value) {
-            continue;
-        }
-        let rec = Record {
-            generation: old.map_or_else(
-                || {
-                    if key
-                        .strip_prefix("policy/")
-                        .is_some_and(|section| defaults[section] == value)
-                    {
-                        0
-                    } else {
-                        1
-                    }
-                },
-                |r| r.generation.saturating_add(1),
-            ),
-            author: group.device.clone(),
-            value,
-        };
-        save(&key, &rec)?;
-        stored.insert(key, rec);
+    for (key,rec) in ant3_core::workshop::records::local_changes(&stored,local,&defaults,&group.device) {
+        save(&key,&rec)?;
+        stored.insert(key,rec);
     }
-    for (key, rec) in incoming {
-        let v = &rec.value;
-        if let Some(project) = key.strip_prefix("project/") {
-            let Some((scope, _)) = project.split_once('/') else {
-                continue;
-            };
-            if scope.is_empty()
-                || scope == "*"
-                || (!v.is_null()
-                    && (!matches!(v["kind"].as_str(), Some("procedure" | "failure"))
-                        || v["scope"]
-                            .as_str()
-                            .is_none_or(|s| s.to_lowercase() != scope)
-                        || v["text"].as_str().is_none_or(|s| s.contains('/'))))
-            {
-                continue;
+    for (key,rec) in incoming {
+        let Some(mutation)=ant3_core::workshop::records::incoming(&key,&rec,stored.get(&key)) else {continue;};
+        match mutation {
+            Mutation::Policy(section) => {
+                if !store.apply_workshop_section(section,&rec.value)? {continue;}
             }
+            Mutation::DeleteDocument(id) => {store.delete_colony_memory_document(id)?;}
+            Mutation::SaveDocument{id,name,text} => {
+                if !store.colony_memory_document_fits(id,name,text.len()+name.len())? {continue;}
+                store.upsert_colony_memory_document(id,name,text)?;
+            }
+            Mutation::DeleteMemory{id,user,scope} => {store.clear_learned_memory(id,user,scope)?;}
+            Mutation::SaveMemory{id,kind,scope,name,text,observed,expires,corrected} => {
+                if !store.upsert_learned_memory(id,kind,scope,name,text,observed,expires,corrected)? {continue;}
+            }
+            Mutation::Preset{preset,body} => {
+                if !store.save_preset_configuration(&key,body,preset,now())? {continue;}
+            }
+            Mutation::Tombstone => {}
         }
-        let rank = |r: &Record| {
-            (
-                r.generation,
-                r.value.is_null(),
-                r.value["corrected"] == 1,
-                r.author.clone(),
-            )
-        };
-        if stored.get(&key).is_some_and(|old| rank(old) >= rank(&rec)) {
-            continue;
-        }
-        let name = v["name"].as_str().unwrap_or_default();
-        let text = v["text"].as_str().unwrap_or_default();
-        if let Some(section) = key.strip_prefix("policy/") {
-            if !store.apply_workshop_section(section, v)? {
-                continue;
-            }
-        } else if let Some(id) = key.strip_prefix("doc/") {
-            if id != "legacy" && Uuid::parse_str(id).is_err() {
-                continue;
-            }
-            if v.is_null() {
-                store.delete_colony_memory_document(id)?;
-            } else if !name.is_empty() && name.len() <= 160 && text.len() <= 8192 {
-                let fits = store.colony_memory_document_fits(id, name, text.len() + name.len())?;
-                if !fits {
-                    continue;
-                }
-                store.upsert_colony_memory_document(id, name, text)?;
-            } else {
-                continue;
-            }
-        } else if let Some(id) = key
-            .strip_prefix("pref/")
-            .or_else(|| key.strip_prefix("project/")?.split_once('/').map(|x| x.1))
-        {
-            let kind = if key.starts_with("pref/") {
-                "user"
-            } else {
-                v["kind"].as_str().unwrap_or("")
-            };
-            if !id.starts_with("learned-") {
-                continue;
-            }
-            if v.is_null() {
-                if let std::collections::hash_map::Entry::Vacant(e) = stored.entry(key.clone()) {
-                    save(&key, &rec)?;
-                    e.insert(rec);
-                    continue;
-                }
-                store.clear_learned_memory(id, kind == "user", key.split('/').nth(1).unwrap_or_default())?;
-            } else {
-                if name.is_empty()
-                    || text.len() > 8192
-                    || !matches!(kind, "user" | "procedure" | "failure")
-                    || v["observed"].as_i64().is_none()
-                    || v["scope"].as_str().is_none()
-                {
-                    continue;
-                }
-                let changed = store.upsert_learned_memory(
-                    id,
-                    kind,
-                    v["scope"].as_str().unwrap_or_default(),
-                    name,
-                    text,
-                    v["observed"].as_i64().unwrap_or_default(),
-                    v["expires"].as_i64(),
-                    v["corrected"].as_i64().unwrap_or(0),
-                )?;
-                if !changed {
-                    continue;
-                }
-            }
-        } else if let Some(preset) = key.strip_prefix("preset-configuration:") {
-            if !v.is_null() && v.as_str().is_none_or(|s| s.len() > 8192) {
-                continue;
-            }
-            let changed = store.save_preset_configuration(
-                &key,
-                v.as_str().unwrap_or_default(),
-                preset,
-                now(),
-            )?;
-            if !changed {
-                continue;
-            }
-        } else {
-            continue;
-        }
-        save(&key, &rec)?;
-        stored.insert(key, rec);
+        save(&key,&rec)?;
+        stored.insert(key,rec);
     }
     Ok(stored)
 }
@@ -559,17 +433,9 @@ async fn snapshot(
         let mut board = app.store.board_snapshot()?;
         participation::annotate(&app.store, &group, &mut board)?;
         board["swarm_pool"] = app.store.swarm_pool()?;
-        board["artifacts"] = Value::Array(Library::Files.local(&app.store)?);
-        board["completed_work"] = Value::Array(Library::Work.local(&app.store)?);
-        if let Some(tasks) = board["tasks"].as_array_mut() {
-            for t in tasks {
-                t.as_object_mut().unwrap().remove("trace");
-                let hash = digest(t);
-                if cursor.tasks.get(t["id"].as_str().unwrap_or("")) == Some(&hash) {
-                    *t = json!({"cached":t["id"]});
-                }
-            }
-        }
+        board["artifacts"] = Value::Array(deliveries::local(Library::Files,&app.store)?);
+        board["completed_work"] = Value::Array(deliveries::local(Library::Work,&app.store)?);
+        ant3_core::workshop::mirrors::compress(&mut board,&cursor.tasks);
         Some(board)
     } else {
         None
@@ -666,23 +532,9 @@ impl Peer {
                 let _ = store.publish_definition(definition);
             }
         }
-        if let Some(tasks) = snapshot
-            .board
-            .as_mut()
-            .and_then(|b| b["tasks"].as_array_mut())
-        {
-            let mirror = self.mirror.read().unwrap();
-            let cached: HashMap<_, _> = mirror.board["tasks"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| Some((t["id"].as_str()?, t)))
-                .collect();
-            for task in tasks {
-                if let Some(id) = task["cached"].as_str() {
-                    *task = (*cached.get(id).ok_or("Unknown workshop delta")?).clone();
-                }
-            }
+        if let Some(board)=snapshot.board.as_mut() {
+            let mirror=self.mirror.read().unwrap();
+            ant3_core::workshop::mirrors::expand(board,&mirror.board)?;
         }
         let body = snapshot
             .board
@@ -737,113 +589,32 @@ impl Peer {
     }
 }
 
-use ant3_core::workshop::projection::number_members;
 
 impl Group {
     // Pool entries are ants. A runtime contributes a roster and a connectivity
     // observation, never a participant of its own. Keep disconnected ants
     // visible but unavailable, including after restoring a cached mirror.
-    pub(super) fn pool(&self, mut local: Value) -> Value {
-        let mut ants = std::collections::BTreeMap::new();
-        let mut missing = Vec::new();
-        let mut add = |pool: &Value, host: &str, online: bool| {
-            let Some(rows) = pool["peers"].as_array() else {
-                missing.push(host.to_owned());
-                return;
-            };
-            for row in rows {
-                let Some(agent) = row["agent_id"]
-                    .as_str()
-                    .or_else(|| row["instance_id"].as_str())
-                else {
-                    continue;
-                };
-                let mut item = row.clone();
-                item["agent_id"] = json!(agent);
-                item["runtime"] = json!(host);
-                item["online"] = json!(online);
-                item["available"] =
-                    json!(online && pool["enabled"] == true && row["state"] == "ready");
-                let rank = (online, row["state"] == "busy", host.to_owned());
-                let entry = ants
-                    .entry(agent.to_owned())
-                    .or_insert_with(|| (rank.clone(), item.clone()));
-                if entry.0 < rank {
-                    *entry = (rank, item);
-                }
-            }
-        };
-        add(&local, &self.device, true);
-        for p in &self.peers {
-            let online = p.online();
-            add(
-                &p.mirror.read().unwrap().board["swarm_pool"],
-                &p.member.id,
-                online,
-            );
-        }
-        let mut items = ants.into_values().map(|(_, v)| v).collect::<Vec<_>>();
-        number_members(&mut items);
-        local["workshop_id"] = json!(self.workshop);
-        local["available"] = json!(items.iter().filter(|a| a["available"] == true).count());
-        local["missing_rosters"] = json!(missing);
-        local["peers"] = Value::Array(items);
-        local
+    fn with_mirrors<T>(&self, project: impl FnOnce(&[ant3_core::workshop::mirrors::MirrorView<'_>])->T) -> T {
+        let mirrors:Vec<_>=self.peers.iter().map(|peer| {
+            let online=peer.online();
+            (peer,online,peer.mirror.read().unwrap())
+        }).collect();
+        let views:Vec<_>=mirrors.iter().map(|(peer,online,mirror)| ant3_core::workshop::mirrors::MirrorView{
+            id:&peer.member.id,name:&peer.member.name,online:*online,version:mirror.version,
+            capabilities:&mirror.capabilities,board:&mirror.board,
+        }).collect();
+        project(&views)
+    }
+
+    pub(super) fn pool(&self, local: Value) -> Value {
+        self.with_mirrors(|peers|ant3_core::workshop::mirrors::pool(&self.workshop,&self.device,local,peers))
     }
 
     pub(super) fn merge(&self, board: &mut Value) {
-        let mut devices = vec![];
-        let mut seen = std::collections::HashSet::new();
-        if let Some(tasks) = board["tasks"].as_array_mut() {
-            for t in tasks {
-                t["source_device"] = json!(self.device);
-                seen.insert(t["id"].clone());
-            }
-        }
-        for p in &self.peers {
-            let online = p.online();
-            let m = p.mirror.read().unwrap();
-            devices.push(
-                json!({"id":p.member.id,"name":p.member.name,"online":online,"version":m.version,"capabilities":m.capabilities}),
-            );
-            if let (Some(all), Some(tasks)) =
-                (board["tasks"].as_array_mut(), m.board["tasks"].as_array())
-            {
-                for task in tasks {
-                    if !seen.insert(task["id"].clone()) {
-                        continue;
-                    }
-                    let mut task = task.clone();
-                    task["source_device"] = json!(p.member.id);
-                    all.push(task);
-                }
-            }
-            if let (Some(all), Some(agents)) =
-                (board["agents"].as_array_mut(), m.board["agents"].as_array())
-            {
-                all.extend_from_slice(agents)
-            }
-            for key in ["roots_total", "roots_included"] {
-                board[key] =
-                    json!(board[key].as_u64().unwrap_or(0) + m.board[key].as_u64().unwrap_or(0));
-            }
-            if m.board["history_truncated"] == true {
-                board["history_truncated"] = json!(true)
-            }
-        }
-        if let Some(tasks) = board["tasks"].as_array_mut() {
-            tasks.sort_by_key(|t| std::cmp::Reverse(t["created_at"].as_i64()));
-        }
-        if let Some(agents) = board["agents"].as_array_mut() {
-            number_members(agents);
-        }
-        participation::project(self, board);
-        board["workshop_protocol"] = json!(2);
-        board["attachment_routing"] = json!(true);
-        board["workshop_id"] = json!(self.workshop);
-        board["device_id"] = json!(self.device);
-        board["peers"] = json!(devices);
+        self.with_mirrors(|peers|ant3_core::workshop::mirrors::merge(&self.workshop,&self.device,board,peers));
+        participation::project(self,board);
     }
+
     fn owner(&self, id: &str) -> Option<&Peer> {
         self.peers.iter().find(|p| {
             let m = p.mirror.read().unwrap();

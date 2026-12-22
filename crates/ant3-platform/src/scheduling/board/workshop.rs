@@ -1,6 +1,7 @@
 //! A goal has one live, flat set of contributions. The hierarchy is retained
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
+use ant3_core::workshop::swarm;
 
 pub use ant3_core::protocol::board::SwarmAction;
 
@@ -198,10 +199,7 @@ pub(super) fn open(
     gap_key: &str,
     input: PublishInput,
 ) -> PResult<Value> {
-    let gap = gap_key.trim().to_lowercase();
-    if gap.is_empty() || gap.len() > crate::limits::IDENTIFIER_BYTES {
-        return Err(fault(400, "invalid_gap_key"));
-    }
+    let gap=swarm::gap_key(gap_key)?;
     input.validate()?;
     let items = gaps(tx, root, start)?;
     let title = &input.title;
@@ -210,27 +208,9 @@ pub(super) fn open(
             json!({"existing":existing,"created":false})
         } else {
             let ledger = coverage::view(tx, root, start)?;
-            let areas = ledger["areas"].as_array().unwrap();
-            if let Some(area) = areas.iter().find(|a| a["key"] == gap) {
-                if matches!(area["status"].as_str(), Some("limited" | "supported")) {
-                    return Err(fault(409, "coverage_reopen_required"));
-                }
-            } else if areas.len() >= crate::limits::BOARD_SPLIT_CHILDREN {
-                return Err(fault(409, "coverage_capacity_exhausted"));
-            }
-            if assists::list(tx, root, start)?
-                .iter()
-                .any(|a| a["key"] == gap && a["taken_by"].is_string())
-            {
-                return Err(fault(409, "assist_in_progress"));
-            }
-            let budget = Store::split_budget(tx, root, 0)?;
-            if items.len() >= crate::limits::BOARD_SPLIT_CHILDREN
-                || budget["remaining_energy"].as_i64().unwrap_or(0) <= 0
-                || budget["estimated_child_capacity"] == 0
-            {
-                return Err(fault(409, "swarm_budget_exhausted"));
-            }
+            let offers=assists::list(tx,root,start)?;
+            let budget=Store::split_budget(tx,root,0)?;
+            swarm::open_allowed(&gap,&ledger,&offers,items.len(),&budget)?;
             let id = new_id();
             tx.execute(
                 "DELETE FROM board_assists WHERE root_id=? AND cycle=? AND gap_key=?",
@@ -286,9 +266,7 @@ impl Store {
             let response = assists::revisit(tx, root, run, Some(gap_key), reason)?;
             return receipt(tx, &command, key, fingerprint, response);
         }
-        if view["can_recruit"] != true {
-            return Err(fault(409, "swarm_closed_or_split"));
-        }
+        swarm::validate_action(action,claimed==root,&view)?;
         let items = view["opportunities"]
             .as_array()
             .map(Vec::as_slice)
@@ -314,13 +292,7 @@ impl Store {
                 start,
                 run,
                 gap_key,
-                PublishInput {
-                    title: title.clone(),
-                    instructions: instructions.clone(),
-                    acceptance: acceptance.clone(),
-                    verification: None,
-                    energy_budget: None,
-                },
+                swarm::contribution(title,instructions,acceptance),
             )?;
                 let id=contribution["task_id"].as_str().or_else(||contribution["existing"]["task_id"].as_str()).ok_or_else(||fault(409,"missing_contribution"))?;
                 if contribution["created"]==true {
@@ -334,32 +306,11 @@ impl Store {
                 contribution
             }
             SwarmAction::Assess { areas } => {
-                if claimed != root {
-                    return Err(fault(409, "coverage_goal_owner_required"));
-                }
                 coverage::assess(tx, root, start, run, areas)?
             }
             SwarmAction::Converge { reason } => {
-                if claimed != root
-                    || view["coverage"].is_null()
-                    || reason.trim().is_empty()
-                    || reason.len() > crate::limits::TASK_PROGRESS_BYTES
-                {
-                    return Err(fault(409, "swarm_goal_owner_and_reason_required"));
-                }
-                if !view["coverage"]["unresolved"]
-                    .as_array()
-                    .unwrap()
-                    .is_empty()
-                {
-                    return receipt(
-                        tx,
-                        &command,
-                        key,
-                        fingerprint,
-                        json!({"converged":false,"coverage":view["coverage"],
-                       "next_action":"Assess unresolved keys with specific evidence or documented limits before converging."}),
-                    );
+                if let Some(response)=swarm::unresolved_convergence(&view) {
+                    return receipt(tx,&command,key,fingerprint,response);
                 }
                 // Only retire unassigned work. Never abort a side effect or an active lease.
                 let mut retired = 0;
@@ -454,24 +405,15 @@ impl Store {
 pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
     let start = cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let open = items
-        .iter()
-        .filter(|i| matches!(i["state"].as_str(), Some("running" | "pending" | "waiting")))
-        .count();
+    let open=items.len()-swarm::settled_count(&items);
     if open == 0 {
         // One bounded recovery for an owner that skipped the delivery preflight.
         // Keep the draft as a handoff and never spin on a non-compliant model.
         let ledger = coverage::view(tx, root, start)?;
-        if ledger["unresolved"].as_array().unwrap().is_empty()
-            || crate::energy::available(tx, root)? <= 0
-        {
-            return Ok(false);
-        }
-        let retried:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.coverage_retry')",params![root,start],|r|r.get(0))?;
-        if retried {
-            return Ok(false);
-        }
-        tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?",[root])?;
+        let energy=crate::energy::available(tx,root)?;
+        let retried=ant3_storage::repositories::board_transitions::coverage_retried(tx,root,start)?;
+        if !swarm::should_retry_coverage(&ledger,energy,retried) {return Ok(false);}
+        ant3_storage::repositories::board_transitions::resume_parent(tx,root)?;
         event(
             tx,
             "board.coverage_retry",
@@ -480,7 +422,7 @@ pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool>
         )?;
         return Ok(true);
     }
-    tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?", [root])?;
+    ant3_storage::repositories::board_transitions::park_parent(tx,root)?;
     event(
         tx,
         "board.swarm_wait",
@@ -502,18 +444,15 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let items = gaps(tx, root, start)?;
-    let done = items
-        .iter()
-        .filter(|i| !matches!(i["state"].as_str(), Some("running" | "pending" | "waiting")))
-        .count();
+    let done=swarm::settled_count(&items);
     let changed: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop'
         AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))",
         params![root, seq],
         |r| r.get(0),
     )?;
-    if done == items.len() || (!closing(tx, root, start)? && (done > previous || changed)) {
-        tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?",[root])?;
+    if swarm::should_wake(done,items.len(),previous,closing(tx,root,start)?,changed) {
+        ant3_storage::repositories::board_transitions::resume_parent(tx,root)?;
         event(
             tx,
             "board.swarm_ready",

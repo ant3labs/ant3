@@ -25,7 +25,11 @@ pub fn balance(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, i64, i64)
 
 pub fn root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
     if let Some(root) = tx
-        .query_row("SELECT root_id FROM board_members WHERE run_id=?", [run], |row| row.get(0))
+        .query_row(
+            "SELECT root_id FROM board_members WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
         .optional()?
     {
         return Ok(Some(root));
@@ -90,7 +94,10 @@ pub fn add_refunded(tx: &Transaction<'_>, root: &str, amount: i64) -> PResult<()
 }
 
 pub fn update_budget(tx: &Transaction<'_>, root: &str, budget: i64) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET energy_budget=? WHERE id=?", params![budget, root])?;
+    tx.execute(
+        "UPDATE board_tasks SET energy_budget=? WHERE id=?",
+        params![budget, root],
+    )?;
     Ok(())
 }
 
@@ -104,7 +111,12 @@ pub fn command(tx: &Transaction<'_>, key: &str) -> PResult<Option<(String, Strin
         .optional()?)
 }
 
-pub fn save_command(tx: &Transaction<'_>, key: &str, fingerprint: &str, response: &Value) -> PResult<()> {
+pub fn save_command(
+    tx: &Transaction<'_>,
+    key: &str,
+    fingerprint: &str,
+    response: &Value,
+) -> PResult<()> {
     tx.execute(
         "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
         params![key, fingerprint, response.to_string()],
@@ -122,4 +134,22 @@ pub fn ledger_entries(tx: &Transaction<'_>, root: &str) -> PResult<Vec<String>> 
     Ok(statement
         .query_map([root], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn settled_cost(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
+    Ok(tx.query_row(
+        "SELECT amount FROM energy_entries WHERE run_id=? AND kind IN ('settle','settle_unknown')",
+        [run], |row| row.get(0),
+    ).optional()?)
+}
+
+pub fn split_usage(tx: &Transaction<'_>, root: &str) -> PResult<(Option<i64>, i64)> {
+    Ok(tx.query_row(
+        "SELECT (SELECT CAST(avg(e.amount) AS INTEGER) FROM energy_entries e
+            JOIN board_members m ON m.run_id=e.run_id
+            WHERE e.root_id=?1 AND e.kind='settle' AND e.amount>0
+            AND e.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)),
+            (SELECT count(*) FROM board_tasks WHERE root_id=?1 AND state IN ('running','pending','staged'))",
+        [root], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
 }

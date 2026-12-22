@@ -59,11 +59,7 @@ fn turn_counts(tx: &Transaction<'_>, task: &str) -> PResult<(i64,i64)> {
     ).map_err(Into::into)
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct Reviewers {
-    pub worker: bool,
-    pub soldier: bool,
-}
+pub use ant3_core::scheduling::audit::Reviewers;
 
 /// The explicit policy owns acceptance and its own budget. Automatic reviews
 /// are advisory and never transfer final approval away from the operator.
@@ -72,39 +68,15 @@ pub(crate) fn maybe_start(
     task: &Value,
     reviewers: Option<Reviewers>,
 ) -> PResult<bool> {
-    use ant3_domain::collaboration::ReviewLevel;
-    let mut unavailable = None;
-    let policy = if !task["verification"].is_null() {
-        serde_json::from_value::<BoardVerification>(task["verification"].clone())?
-    } else {
-        let Some(reviewers) = reviewers else { return Ok(false) };
-        let level: ReviewLevel = serde_json::from_value(task["review_level"].clone())?;
-        let available = |kind: AntKind, enabled: bool| -> PResult<bool> {
-            if !enabled { return Ok(false); }
-            let (name, version) = kind.preset();
-            Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
-                params![name, version], |row| row.get::<_, bool>(0))?)
+    let reviewers=if !task["verification"].is_null() {None} else if let Some(reviewers)=reviewers {
+        let available=|kind:AntKind,enabled:bool|->PResult<bool> {
+            if !enabled {return Ok(false);}
+            let (name,version)=kind.preset();
+            ant3_storage::repositories::board_transitions::reviewer_exists(tx,name,version)
         };
-        let soldier = matches!(level, ReviewLevel::L3 | ReviewLevel::L4)
-            && available(AntKind::Soldier, reviewers.soldier)?;
-        let kind = match level {
-            ReviewLevel::L2 => AntKind::Worker,
-            ReviewLevel::L3 if !soldier => AntKind::Worker,
-            ReviewLevel::L3 | ReviewLevel::L4 => AntKind::Soldier,
-            ReviewLevel::L1 => return Ok(false),
-        };
-        if kind == AntKind::Soldier && !soldier {
-            unavailable = Some(("soldier_unavailable", "兵蚁不可用，未完成 L4 专业审计。"));
-        } else if kind == AntKind::Worker && !available(kind, reviewers.worker)? {
-            unavailable = Some(("reviewer_unavailable", "没有可用的核验者，请人工复核。"));
-        }
-        let (name, version) = kind.preset();
-        BoardVerification {
-            preset_name: name.into(),
-            preset_version: version.into(),
-            max_auto_reworks: 1,
-        }
-    };
+        Some(Reviewers{worker:available(AntKind::Worker,reviewers.worker)?,soldier:available(AntKind::Soldier,reviewers.soldier)?})
+    } else {None};
+    let Some(ant3_core::scheduling::audit::AuditPlan{policy,unavailable})=ant3_core::scheduling::audit::plan(task,reviewers)? else {return Ok(false)};
     let task_id = task["id"].as_str().unwrap();
     let attempt: i64 = tx.query_row(
         "SELECT count(*)+1 FROM board_verifications WHERE task_id=?",

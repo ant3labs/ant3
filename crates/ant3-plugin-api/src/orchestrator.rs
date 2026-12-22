@@ -1,4 +1,6 @@
 //! Host-independent collaboration dispatch contract.
+use crate::model::{ModelInput, ModelReply};
+use serde::Deserialize;
 use serde_json::Value;
 
 pub struct DeviceCandidate {
@@ -6,8 +8,46 @@ pub struct DeviceCandidate {
     pub capabilities: Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetSelection {
+    pub preset_name: String,
+    pub preset_version: String,
+    pub reason: String,
+    #[serde(skip)]
+    pub evidence: Value,
+}
+
+pub struct ExecutionRequest {
+    pub task_id: String,
+    pub selection: PresetSelection,
+}
+
+pub enum RoutePlan {
+    Execute(ExecutionRequest),
+    Classify(ModelInput),
+}
+
+#[derive(Debug)]
+pub struct OrchestrationError {
+    pub status: u16,
+    pub code: String,
+}
+
+impl OrchestrationError {
+    pub fn new(status: u16, code: &str) -> Self {
+        Self {
+            status,
+            code: code.into(),
+        }
+    }
+}
+
+pub type OrchestrationResult<T> = std::result::Result<T, OrchestrationError>;
+
 /// A host collects live device facts and enforces authorization. An
-/// orchestrator ranks eligible devices using its own coordination policy.
+/// orchestrator ranks eligible devices and submits execution requests using
+/// its own coordination policy. The host owns execution and durable leases.
 pub trait Orchestrator: Send + Sync {
     fn select_device(
         &self,
@@ -15,4 +55,40 @@ pub trait Orchestrator: Send + Sync {
         requirements: &Value,
         key: &str,
     ) -> Option<String>;
+
+    fn plan_preset(
+        &self,
+        task: &Value,
+        catalog: &[Value],
+        model_available: bool,
+    ) -> OrchestrationResult<RoutePlan>;
+
+    fn resolve_preset(
+        &self,
+        task_id: &str,
+        reply: ModelReply,
+        catalog: &[Value],
+    ) -> OrchestrationResult<ExecutionRequest>;
+
+    fn default_execution(
+        &self,
+        task_id: &str,
+        name: &str,
+        version: &str,
+        catalog: &[Value],
+        model_available: bool,
+    ) -> OrchestrationResult<ExecutionRequest>;
+
+    fn settle_run(&self, state: &str, report: Option<&Value>) -> RunDisposition;
+}
+
+/// A terminal Run's disposition. Unknown effects and provider failures are
+/// explicitly distinguished from failures eligible for a fresh attempt.
+pub struct RunDisposition {
+    pub state: &'static str,
+    pub error: String,
+    pub model_failure: Option<String>,
+    pub session_failure: bool,
+    pub provider_unavailable: bool,
+    pub retryable: bool,
 }

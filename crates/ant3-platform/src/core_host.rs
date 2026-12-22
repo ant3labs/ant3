@@ -76,3 +76,33 @@ pub fn plugin(store: Store, run: &str) -> Arc<dyn Plugin> {
         crate::colony_knowledge::schema(),
     )
 }
+
+pub(crate) fn orchestrator(
+    scope: &str,
+) -> crate::domain::PResult<Arc<dyn ant3_plugin_api::orchestrator::Orchestrator>> {
+    ant3_plugin_host::PluginHost::default()
+        .activate_orchestrator(ant3_core::orchestrator_plugin(), scope)
+        .map_err(|error| crate::domain::fault(500, &error))
+}
+
+impl Store {
+    pub(crate) fn submit_core_execution(
+        &self,
+        request: ant3_plugin_api::orchestrator::ExecutionRequest,
+    ) -> crate::domain::PResult<Value> {
+        let selection = request.selection;
+        if !selection.evidence.is_null() {
+            self.record(
+                "board.routing_decided",
+                &request.task_id,
+                selection.evidence,
+            )?;
+        }
+        self.provision_board_task(
+            &request.task_id,
+            &selection.preset_name,
+            &selection.preset_version,
+            &selection.reason,
+        )
+    }
+}

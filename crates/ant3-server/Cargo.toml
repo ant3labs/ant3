@@ -11,6 +11,7 @@ default = ["desktop"]
 desktop = ["ant3-worker/desktop"]
 
 [dependencies]
+async-trait = "0.1"
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }

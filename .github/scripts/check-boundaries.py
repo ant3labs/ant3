@@ -41,6 +41,11 @@ assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
 assert not (closure('ant3-models') - {'ant3-domain', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not (closure('ant3-core') - {'ant3-domain', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-storage') & {'ant3-core'}
+# Core policies use host operations; no persistent SQL belongs in the plugin.
+core_sources = Path(packages['ant3-core']['manifest_path']).parent / 'src'
+for source in core_sources.rglob('*.rs'):
+    assert not re.search(r'\brusqlite\b|\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b',
+                         source.read_text(), re.MULTILINE), source
 assert not closure('ant3-plugin-api') & (packages.keys() | {'rusqlite'})
 assert not (closure('ant3-plugin-host') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-mcp') & {'ant3', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'}
