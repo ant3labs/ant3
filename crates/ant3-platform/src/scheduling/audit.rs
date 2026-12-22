@@ -152,6 +152,124 @@ pub(crate) fn reconcile_terminal_storage(store: &Store) -> PResult<()> {
     Ok(())
 }
 
+pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
+    for job in store.database().audit_active_details()? {
+        if job["state"] != "pending" {
+            continue;
+        }
+        let id = job["id"].as_str().unwrap_or_default();
+        let task_id = job["task_id"].as_str().unwrap_or_default();
+        let task = store.board_task(task_id)?;
+        if task["state"] != "completed" || job["fleet_id"].is_string() {
+            continue;
+        }
+        let name = job["preset_name"].as_str().unwrap_or_default();
+        let version = job["preset_version"].as_str().unwrap_or_default();
+        let template = store
+            .database()
+            .fleet_template(name, version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let snapshot = crate::presets::instantiate_configured_storage(
+            store,
+            serde_json::from_str(&template)?,
+            &serde_json::Map::new(),
+        )?
+        .to_string();
+        let key = format!("audit-{id}");
+        let fingerprint = serde_json::json!({"audit":id,"preset_name":name,"preset_version":version}).to_string();
+        let fleet = store.database().create_fleet(
+            ant3_storage::repositories::fleets::FleetCreateCommand {
+                preset_name: name,
+                preset_version: version,
+                count: 1,
+                mode: "finite",
+                ttl_seconds: Some(300),
+                snapshot: &snapshot,
+                key: &key,
+                fingerprint: &fingerprint,
+                max_instances: crate::limits::INSTANCES,
+                wandering: false,
+                wandering_target: None,
+                at: now(),
+            },
+        )?;
+        let fleet_id = fleet["fleet_id"]
+            .as_str()
+            .ok_or_else(|| fault(500, "audit_fleet_missing"))?;
+        store.database().audit_assign_fleet(id, fleet_id)?;
+    }
+
+    for job in store.database().audit_active_details()? {
+        if job["state"] != "pending" {
+            continue;
+        }
+        let id = job["id"].as_str().unwrap_or_default();
+        let Some(fleet) = job["fleet_id"].as_str() else {
+            continue;
+        };
+        let Some((instance, state)) = store.database().audit_fleet_member(fleet)? else {
+            if store.database().audit_fleet_terminal(fleet)? {
+                store.database().settle_audit(
+                    ant3_storage::repositories::audit::AuditSettleCommand {
+                        id: id.to_owned(),
+                        task_id: job["task_id"].as_str().unwrap_or_default().to_owned(),
+                        state: "failed".into(),
+                        error: Some("audit_instance_unavailable".into()),
+                        fleet_id: Some(fleet.to_owned()),
+                        instance_id: None,
+                    },
+                )?;
+            }
+            continue;
+        };
+        if ["terminated", "draining"].contains(&state.as_str()) {
+            store.database().settle_audit(
+                ant3_storage::repositories::audit::AuditSettleCommand {
+                    id: id.to_owned(),
+                    task_id: job["task_id"].as_str().unwrap_or_default().to_owned(),
+                    state: "failed".into(),
+                    error: Some("audit_instance_unavailable".into()),
+                    fleet_id: Some(fleet.to_owned()),
+                    instance_id: Some(instance),
+                },
+            )?;
+            continue;
+        }
+        if state != "ready" || store.database().audit_instance_used(&instance)? {
+            continue;
+        }
+        let task = store.board_task(job["task_id"].as_str().unwrap_or_default())?;
+        let input = format!(
+            "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
+            json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
+        );
+        if input.len() > ant3_core::limits::AUDIT_INPUT_BYTES {
+            store.database().settle_audit(
+                ant3_storage::repositories::audit::AuditSettleCommand {
+                    id: id.to_owned(),
+                    task_id: job["task_id"].as_str().unwrap_or_default().to_owned(),
+                    state: "failed".into(),
+                    error: Some("audit_context_too_large".into()),
+                    fleet_id: Some(fleet.to_owned()),
+                    instance_id: Some(instance),
+                },
+            )?;
+            continue;
+        }
+        store.database().dispatch_audit(
+            ant3_storage::repositories::audit::AuditDispatchCommand {
+                run: crate::identity::new_id(),
+                instance,
+                input,
+                verification: id.to_owned(),
+                task_id: job["task_id"].as_str().unwrap_or_default().to_owned(),
+                root: task["root_id"].as_str().unwrap_or_default().to_owned(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
     let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];

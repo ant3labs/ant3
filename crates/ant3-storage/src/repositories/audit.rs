@@ -67,6 +67,15 @@ pub struct AuditSettleCommand {
     pub instance_id: Option<String>,
 }
 
+pub struct AuditDispatchCommand {
+    pub run: String,
+    pub instance: String,
+    pub input: String,
+    pub verification: String,
+    pub task_id: String,
+    pub root: String,
+}
+
 pub fn insert_verification(tx: &Transaction<'_>, input: VerificationInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
@@ -381,6 +390,57 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_assign_fleet(&self, verification: &str, fleet: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| assign_fleet(tx, verification, fleet))
+    }
+
+    pub fn audit_fleet_member(&self, fleet: &str) -> PResult<Option<(String, String)>> {
+        self.transaction(|tx| fleet_member(tx, fleet))
+    }
+
+    pub fn audit_fleet_terminal(&self, fleet: &str) -> PResult<bool> {
+        self.transaction(|tx| fleet_terminal(tx, fleet))
+    }
+
+    pub fn audit_instance_used(&self, instance: &str) -> PResult<bool> {
+        self.transaction(|tx| instance_used(tx, instance))
+    }
+
+    pub fn dispatch_audit(&self, command: AuditDispatchCommand) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(
+                tx,
+                &command.root,
+            )?;
+            if budget + refunded - spent - reserved <= 0 {
+                return Err(crate::fault(409, "energy_exhausted"));
+            }
+            dispatch_run(
+                tx,
+                &command.run,
+                &command.instance,
+                &command.input,
+                &command.verification,
+                crate::now(),
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.audit_dispatched",
+                &command.task_id,
+                &serde_json::json!({"id":command.verification,"run_id":command.run,"instance_id":command.instance}),
+                crate::now(),
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.queued",
+                &command.run,
+                &serde_json::json!({"audit_id":command.verification,"instance_id":command.instance}),
+                crate::now(),
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn audit_active_details(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
             active_ids(tx)?

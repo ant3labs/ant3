@@ -97,6 +97,8 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 随后新增了 `reconcile_terminal_storage` 和 `Database::settle_audit`。审计任务被取消、结果过期、结果摘要变更或 reviewer Run 已确认失败时，verification 结算、Fleet 完成、instance drain 和 `board.audit_settled` 事件现在先走 Storage typed command。reviewer dispatch、verdict/rework 和剩余的 audit coordinator 事务仍待迁移。
 
+Pending audit 的 Fleet 创建、reviewer instance 检查和 reviewer Run dispatch 也已接入 `reconcile_pending_storage` 与 `Database::dispatch_audit`。剩余事务主要集中在已 dispatch reviewer 的 verdict、auto-rework 和 knowledge settlement。
+
 ## Platform SQL 迁移进度
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit 和 Knowledge 用户编辑写入。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`、`a27a9e8`、`f91dfc6`、`40c928b`、`b25017a`、`a963cca`、`fd46fe2`、`b02aa93`、`fb13827`、`355e557`。所有这些批次均已推送到 `main`。
