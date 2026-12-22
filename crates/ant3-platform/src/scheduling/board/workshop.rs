@@ -203,7 +203,126 @@ impl Store {
                 },
             );
         }
+        if let SwarmAction::Recruit { gap_key } = action {
+            return self.swarm_recruit(run, gap_key, key, &fingerprint);
+        }
         self.board_transaction(|tx| self.apply_swarm_action(tx, run, action, key, &fingerprint))
+    }
+
+    fn swarm_recruit(
+        &self,
+        run: &str,
+        gap_key: &str,
+        key: &str,
+        fingerprint: &str,
+    ) -> PResult<Value> {
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"]
+            .as_str()
+            .ok_or_else(|| fault(403, "board_claim_required"))?;
+        let cycle = self.database().workshop_cycle(root)?;
+        let trail = demand::trail(cycle, gap_key);
+        let context = self
+            .database()
+            .demand_recruit_context(run, gap_key, &trail)?;
+        let settings = self.settings_config()?;
+        if !demand::allowed(&settings) {
+            return Err(fault(409, "collaboration_unavailable"));
+        }
+        let budget = ant3_core::scheduling::board::split_budget(
+            context.available_energy,
+            context.average_energy,
+            context.pending_tasks,
+            0,
+            settings.energy.unknown_cost,
+        );
+        let ledger = ant3_core::workshop::coverage::summary(context.areas.clone());
+        let assists = context
+            .assists
+            .iter()
+            .map(|(key, objective, taken_by)| {
+                json!({"key":key,"objective":objective,"taken_by":taken_by})
+            })
+            .collect::<Vec<_>>();
+        ant3_core::workshop::swarm::open_allowed(
+            &gap_key.trim().to_lowercase(),
+            &ledger,
+            &assists,
+            context.opportunity_count,
+            &budget,
+        )?;
+        ant3_core::workshop::demand::validate_budget(
+            &settings.collaboration_preferences,
+            context.crowd as i64,
+            &budget,
+            settings.energy.unknown_cost,
+        )?;
+        let gap = gap_key.trim().to_lowercase();
+        let area = if ledger["areas"].as_array().is_some_and(Vec::is_empty) {
+            let objective = context
+                .probe_objective
+                .as_ref()
+                .ok_or_else(|| fault(409, "open_check_required"))?;
+            let strength = context
+                .trace
+                .map(|(raw, updated)| {
+                    ant3_core::algorithms::traces::effective_strength_with(
+                        raw,
+                        updated,
+                        now(),
+                        settings.traces.half_life_ms(),
+                    )
+                })
+                .unwrap_or_default();
+            if strength <= 0.0 || strength < settings.traces.perception_threshold {
+                return Err(fault(409, "open_check_required"));
+            }
+            json!({"objective":objective})
+        } else {
+            ledger["areas"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|area| area["key"] == gap && area["status"] == "open")
+                .cloned()
+                .ok_or_else(|| fault(409, "open_check_required"))?
+        };
+        let contribution = ant3_core::workshop::demand::contribution(&area);
+        let current = context
+            .trace
+            .map(|(raw, updated)| {
+                ant3_core::algorithms::traces::effective_strength_with(
+                    raw,
+                    updated,
+                    now(),
+                    settings.traces.half_life_ms(),
+                )
+            })
+            .unwrap_or_default();
+        let trace_strength = ant3_core::algorithms::traces::reinforce_with(
+            current,
+            current,
+            settings.traces.max_strength,
+        );
+        let scope = format!("swarm:{run}");
+        self.database().workshop_recruit_command(
+            ant3_storage::repositories::board_workshop::WorkshopRecruitCommand {
+                run,
+                root,
+                cycle: context.cycle,
+                gap: &gap,
+                title: &contribution.title,
+                instructions: &contribution.instructions,
+                acceptance: &contribution.acceptance,
+                probe_objective: context.probe_objective.as_deref(),
+                trace_amount: current,
+                trace_strength,
+                scope: &scope,
+                key,
+                fingerprint,
+                at: now(),
+            },
+        )
     }
 
     fn apply_swarm_action(
