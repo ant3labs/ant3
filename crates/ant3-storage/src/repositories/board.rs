@@ -806,6 +806,24 @@ pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl Database {
+    pub fn board_run_scope(&self, run: &str) -> PResult<Option<Value>> {
+        self.transaction(|tx| {
+            Ok(scope(tx, run)?.map(|scope| {
+                serde_json::json!({
+                    "handoff": scope.handoff,
+                    "root_id": scope.root,
+                    "task_id": scope.task,
+                    "target_task_id": scope.task,
+                    "instance_id": scope.agent,
+                    "claimed_task_id": scope.claimed,
+                    "preset_name": scope.preset_name,
+                    "preset_version": scope.preset_version,
+                    "run_id": run,
+                })
+            }))
+        })
+    }
+
     pub fn pending_root_tasks(
         &self,
         self_select: bool,

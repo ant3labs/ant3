@@ -115,6 +115,16 @@ pub fn evidence_sources(tx: &Transaction<'_>, at: i64) -> PResult<Vec<Value>> {
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn offer_source(&self, worker: &str, label: &str, available_until: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| offer_source(tx, worker, label, available_until))
+    }
+
+    pub fn evidence_sources(&self, at: i64) -> PResult<Vec<Value>> {
+        self.transaction(|tx| evidence_sources(tx, at))
+    }
+}
+
 pub struct PreservedAttachmentRecord<'a> {
     pub task: &'a str,
     pub workshop: &'a str,

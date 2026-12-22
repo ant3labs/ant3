@@ -42,13 +42,11 @@ pub use ant3_core::board::{
 pub use ant3_core::traces::TraceInput;
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
-        self.transaction(|tx| {
-            ant3_storage::registry::board::offer_source(tx, worker, label, now() + 15_000)
-        })
+        self.database().offer_source(worker, label, now() + 15_000)
     }
 
     pub fn evidence_sources(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| ant3_storage::registry::board::evidence_sources(tx, now()))
+        self.database().evidence_sources(now())
     }
 }
 
@@ -958,7 +956,7 @@ impl Store {
         })
     }
     pub fn board_run(&self, run: &str) -> PResult<Option<Value>> {
-        self.board_transaction(|tx| scope(tx, run, false))
+        self.database().board_run_scope(run)
     }
 
     /// Only look up an already approved URL. Never share a browser session,
