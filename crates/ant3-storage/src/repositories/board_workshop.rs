@@ -9,16 +9,28 @@ pub fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
         [root], |row| row.get(0))?)
 }
 
-pub fn change_counts(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<(usize,usize)> {
+pub fn change_counts(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<(usize, usize)> {
     Ok(tx.query_row("SELECT count(*) FILTER(WHERE json_extract(body,'$.change')='note'),count(*) FILTER(WHERE json_extract(body,'$.change')='artifact') FROM events WHERE subject=? AND kind='board.workshop' AND seq>?", params![root,start], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }
 
-pub fn relay_progress(tx: &Transaction<'_>, message: &str, task: &str, at: i64, before: i64) -> PResult<Option<String>> {
+pub fn relay_progress(
+    tx: &Transaction<'_>,
+    message: &str,
+    task: &str,
+    at: i64,
+    before: i64,
+) -> PResult<Option<String>> {
     Ok(tx.query_row("UPDATE board_tasks SET progress_message=?1,progress_run_id=run_id,progress_updated_at=?2 WHERE id=?3 AND state IN ('running','waiting') AND run_id IS NOT NULL AND progress_message IS NOT ?1 AND coalesce(progress_updated_at,0)<=?4 RETURNING run_id", params![message,at,task,before], |row| row.get(0)).optional()?)
 }
 
 pub fn publication_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id=root_id", [run], |row| row.get(0)).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id=root_id",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub fn stale_publication(tx: &Transaction<'_>, root: &str, start: i64, run: &str) -> PResult<bool> {
@@ -30,30 +42,112 @@ pub fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
 }
 
 pub fn opportunities_active(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_opportunities WHERE root_id=? AND cycle=?)", params![root,cycle], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_opportunities WHERE root_id=? AND cycle=?)",
+        params![root, cycle],
+        |row| row.get(0),
+    )?)
 }
 
-pub type GapRow = (String,String,String,String,Option<String>,Option<String>);
+pub type GapRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
 pub fn gaps(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<GapRow>> {
     let mut statement=tx.prepare("SELECT o.task_id,o.gap_key,substr(b.title,1,80),b.state,b.error,b.run_id FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? ORDER BY b.created_at,b.rowid")?;
-    statement.query_map(params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+    statement
+        .query_map(params![root, cycle], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
-pub fn root_details(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<(String,String,bool,bool)> {
+pub fn root_details(
+    tx: &Transaction<'_>,
+    root: &str,
+    cycle: i64,
+) -> PResult<(String, String, bool, bool)> {
     Ok(tx.query_row("SELECT substr(instructions,1,1200),substr(acceptance,1,600),collaboration,EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?)
 }
 
-pub fn delete_assist(tx: &Transaction<'_>, root: &str, cycle: i64, gap: &str) -> PResult<()> { tx.execute("DELETE FROM board_assists WHERE root_id=? AND cycle=? AND gap_key=?", params![root,cycle,gap])?; Ok(()) }
-pub fn insert_opportunity(tx: &Transaction<'_>, task: &str, root: &str, cycle: i64, gap: &str, run: &str) -> PResult<()> { tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)", params![task,root,cycle,gap,run])?; Ok(()) }
-pub fn task_owned(tx: &Transaction<'_>, task: &str, run: &str) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks b JOIN board_tasks g ON g.id=b.root_id WHERE b.id=? AND b.state='running' AND b.run_id=? AND g.collaboration=1)", params![task,run], |row| row.get(0))?) }
-pub fn mark_portable(tx: &Transaction<'_>, task: &str) -> PResult<()> { tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [task])?; Ok(()) }
-pub fn pending_unassigned(tx: &Transaction<'_>, task: &str) -> PResult<bool> { Ok(tx.query_row("SELECT state='pending' AND route_state='unassigned' FROM board_tasks WHERE id=?", [task], |row| row.get(0))?) }
-pub fn member_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> { Ok(tx.query_row("SELECT m.root_id FROM board_members m JOIN board_tasks g ON g.id=m.root_id WHERE m.run_id=? AND m.claimed_task_id IS NOT NULL AND g.collaboration=1", [run], |row| row.get(0)).optional()?) }
-pub fn workshop_events(tx: &Transaction<'_>, root: &str, start: i64, run: &str) -> PResult<Vec<(i64,String)>> { let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9")?; s.query_map(params![root,start,run], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into) }
-pub fn swarm_wait(tx: &Transaction<'_>, root: &str) -> PResult<(i64,usize)> { Ok(tx.query_row("SELECT seq,json_extract(body,'$.settled') FROM events WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1", [root], |row| Ok((row.get(0)?,row.get(1)?)))?) }
-pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?) }
+pub fn delete_assist(tx: &Transaction<'_>, root: &str, cycle: i64, gap: &str) -> PResult<()> {
+    tx.execute(
+        "DELETE FROM board_assists WHERE root_id=? AND cycle=? AND gap_key=?",
+        params![root, cycle, gap],
+    )?;
+    Ok(())
+}
+pub fn insert_opportunity(
+    tx: &Transaction<'_>,
+    task: &str,
+    root: &str,
+    cycle: i64,
+    gap: &str,
+    run: &str,
+) -> PResult<()> {
+    tx.execute("INSERT INTO board_opportunities(task_id,root_id,cycle,gap_key,opened_by) VALUES(?,?,?,?,?)", params![task,root,cycle,gap,run])?;
+    Ok(())
+}
+pub fn task_owned(tx: &Transaction<'_>, task: &str, run: &str) -> PResult<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks b JOIN board_tasks g ON g.id=b.root_id WHERE b.id=? AND b.state='running' AND b.run_id=? AND g.collaboration=1)", params![task,run], |row| row.get(0))?)
+}
+pub fn mark_portable(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO board_portable_tasks(task_id) VALUES(?)",
+        [task],
+    )?;
+    Ok(())
+}
+pub fn pending_unassigned(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT state='pending' AND route_state='unassigned' FROM board_tasks WHERE id=?",
+        [task],
+        |row| row.get(0),
+    )?)
+}
+pub fn member_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row("SELECT m.root_id FROM board_members m JOIN board_tasks g ON g.id=m.root_id WHERE m.run_id=? AND m.claimed_task_id IS NOT NULL AND g.collaboration=1", [run], |row| row.get(0)).optional()?)
+}
+pub fn workshop_events(
+    tx: &Transaction<'_>,
+    root: &str,
+    start: i64,
+    run: &str,
+) -> PResult<Vec<(i64, String)>> {
+    let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9")?;
+    s.query_map(params![root, start, run], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(Into::into)
+}
+pub fn swarm_wait(tx: &Transaction<'_>, root: &str) -> PResult<(i64, usize)> {
+    Ok(tx.query_row("SELECT seq,json_extract(body,'$.settled') FROM events WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1", [root], |row| Ok((row.get(0)?,row.get(1)?)))?)
+}
+pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?)
+}
 
-fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Value, at: i64) -> PResult<()> {
+pub(crate) fn signal_tx(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    kind: &str,
+    data: &Value,
+    at: i64,
+) -> PResult<()> {
     if matches!(kind, "note" | "conflict" | "artifact" | "progress")
         && opportunities_active(tx, root, cycle(tx, root)?)?
     {
@@ -61,7 +155,10 @@ fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Val
             .as_str()
             .or_else(|| data["name"].as_str())
             .unwrap_or_default();
-        let reason = format!("New peer {kind}: {}", detail.chars().take(200).collect::<String>());
+        let reason = format!(
+            "New peer {kind}: {}",
+            detail.chars().take(200).collect::<String>()
+        );
         reopen_signal(tx, root, run, None, &reason, at)?;
         if matches!(kind, "note" | "conflict")
             && let Some(key) = data["key"].as_str()
@@ -75,12 +172,15 @@ fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Val
         "reopened" => Some("收到新证据，正在复核相关结论。".to_owned()),
         "opened" => Some(format!(
             "已开放协作任务「{}」。",
-            data["title"].as_str().unwrap_or_default().chars()
-                .filter(|c| !c.is_control()).take(64).collect::<String>()
+            data["title"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect::<String>()
         )),
-        "note" | "conflict" | "artifact"
-            if opportunities_active(tx, root, cycle(tx, root)?)? =>
-        {
+        "note" | "conflict" | "artifact" if opportunities_active(tx, root, cycle(tx, root)?)? => {
             let (notes, files) = change_counts(tx, root, cycle(tx, root)?)?;
             if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
                 throttle = 10_000;
@@ -91,20 +191,23 @@ fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Val
                 _ => "共享记录存在分歧，待核对。".to_owned(),
             })
         }
-        "coverage" => Some(format!("已核实 {} 项，{} 项待核实，{} 项有局限。", data["supported"], data["remaining"], data["limited"])),
+        "coverage" => Some(format!(
+            "已核实 {} 项，{} 项待核实，{} 项有局限。",
+            data["supported"], data["remaining"], data["limited"]
+        )),
         "converging" => Some("已检查目标覆盖情况，正在整理交付内容。".to_owned()),
         _ => None,
     };
     if let Some(message) = milestone
         && let Some(owner) = relay_progress(tx, &message, root, at, at - throttle)?
     {
-            crate::repositories::events::append_tx(
-                tx,
-                "board.progress_updated",
-                root,
-                &json!({"run_id":owner,"message":message,"updated_at":at,"milestone":kind}),
-                at,
-            )?;
+        crate::repositories::events::append_tx(
+            tx,
+            "board.progress_updated",
+            root,
+            &json!({"run_id":owner,"message":message,"updated_at":at,"milestone":kind}),
+            at,
+        )?;
     }
     crate::repositories::events::append_tx(
         tx,
@@ -113,6 +216,116 @@ fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Val
         &json!({"source_run_id":run,"change":kind,"data":data}),
         at,
     )
+}
+
+pub struct WorkshopAssistCommand<'a> {
+    pub run: &'a str,
+    pub kind: &'a str,
+    pub gap: &'a str,
+    pub title: Option<&'a str>,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub max_areas: usize,
+    pub max_title_bytes: usize,
+    pub at: i64,
+}
+
+impl crate::Database {
+    pub fn workshop_assist_command(&self, command: WorkshopAssistCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if !task_owned(tx, claimed, command.run)? {
+                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+            }
+            let start = cycle(tx, &scope.root)?;
+            let (_, _, enabled, split) = root_details(tx, &scope.root, start)?;
+            if !enabled || split || closing(tx, &scope.root, start)? {
+                return Err(crate::fault(409, "swarm_closed_or_split"));
+            }
+            let gap = command.gap.trim().to_lowercase();
+            if gap.is_empty() || gap.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES {
+                return Err(crate::fault(400, "invalid_gap_key"));
+            }
+            let response = match command.kind {
+                "offer" => {
+                    let title = command.title.unwrap_or_default().trim();
+                    if title.is_empty() || title.len() > command.max_title_bytes {
+                        return Err(crate::fault(400, "invalid_assist_title"));
+                    }
+                    let areas = crate::repositories::coverage::view_rows(tx, &scope.root, start)?;
+                    if areas.len() >= command.max_areas
+                        || areas.iter().any(|(key, _, _, _)| key == &gap)
+                    {
+                        return Err(crate::fault(409, "assist_requires_new_gap"));
+                    }
+                    crate::repositories::coverage::offer_assist(
+                        tx,
+                        &scope.root,
+                        start,
+                        &gap,
+                        title,
+                        command.run,
+                    )?;
+                    let data = serde_json::json!({"key":gap,"objective":title,"read_only":true});
+                    signal_tx(tx, &scope.root, command.run, "offered", &data, command.at)?;
+                    data
+                }
+                "take" | "release" => {
+                    let release = command.kind == "release";
+                    if crate::repositories::coverage::take_assist(
+                        tx,
+                        &scope.root,
+                        start,
+                        &gap,
+                        command.run,
+                        release,
+                    )? == 0
+                    {
+                        return Err(crate::fault(409, "assist_not_available"));
+                    }
+                    let data = serde_json::json!({
+                        "key":gap,
+                        "read_only":true,
+                        "claimed":!release
+                    });
+                    signal_tx(
+                        tx,
+                        &scope.root,
+                        command.run,
+                        if release { "released" } else { "taken" },
+                        &data,
+                        command.at,
+                    )?;
+                    data
+                }
+                _ => return Err(crate::fault(400, "unknown_workshop_assist_action")),
+            };
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                response,
+            )
+        })
+    }
 }
 
 fn reopen_signal(
@@ -140,7 +353,14 @@ fn reopen_signal(
     }
     let changed = crate::repositories::coverage::reopen(tx, root, start, &gap, reason)?;
     if changed != 0 {
-        signal_tx(tx, root, run, "reopened", &json!({"key":gap,"reopened":true,"reason":reason}), at)?;
+        signal_tx(
+            tx,
+            root,
+            run,
+            "reopened",
+            &json!({"key":gap,"reopened":true,"reason":reason}),
+            at,
+        )?;
     }
     Ok(())
 }

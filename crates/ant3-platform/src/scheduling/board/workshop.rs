@@ -49,7 +49,11 @@ pub(crate) fn signal(
                 .collect::<String>()
         )),
         "note" | "conflict" | "artifact" if active(tx, root)? => {
-            let (notes, files) = ant3_storage::repositories::board_workshop::change_counts(tx, root, cycle(tx, root)?)?;
+            let (notes, files) = ant3_storage::repositories::board_workshop::change_counts(
+                tx,
+                root,
+                cycle(tx, root)?,
+            )?;
             if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
                 throttle = 10_000;
             }
@@ -69,7 +73,13 @@ pub(crate) fn signal(
     if let Some(message) = milestone {
         let at = now();
 
-        let owner = ant3_storage::repositories::board_workshop::relay_progress(tx, &message, root, at, at-throttle)?;
+        let owner = ant3_storage::repositories::board_workshop::relay_progress(
+            tx,
+            &message,
+            root,
+            at,
+            at - throttle,
+        )?;
         if let Some(owner) = owner {
             event(
                 tx,
@@ -102,7 +112,8 @@ fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
 pub(crate) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
     let start = cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let (instructions, acceptance, enabled, split) = ant3_storage::repositories::board_workshop::root_details(tx, root, start)?;
+    let (instructions, acceptance, enabled, split) =
+        ant3_storage::repositories::board_workshop::root_details(tx, root, start)?;
     let mode = if !items.is_empty() {
         "swarm"
     } else if split {
@@ -137,7 +148,7 @@ pub(super) fn open(
     gap_key: &str,
     input: PublishInput,
 ) -> PResult<Value> {
-    let gap=swarm::gap_key(gap_key)?;
+    let gap = swarm::gap_key(gap_key)?;
     input.validate()?;
     let items = gaps(tx, root, start)?;
     let title = &input.title;
@@ -146,13 +157,15 @@ pub(super) fn open(
             json!({"existing":existing,"created":false})
         } else {
             let ledger = coverage::view(tx, root, start)?;
-            let offers=assists::list(tx,root,start)?;
-            let budget=Store::split_budget(tx,root,0)?;
-            swarm::open_allowed(&gap,&ledger,&offers,items.len(),&budget)?;
+            let offers = assists::list(tx, root, start)?;
+            let budget = Store::split_budget(tx, root, 0)?;
+            swarm::open_allowed(&gap, &ledger, &offers, items.len(), &budget)?;
             let id = new_id();
             ant3_storage::repositories::board_workshop::delete_assist(tx, root, start, &gap)?;
             insert_task(tx, &id, root, Some(root), &input, 1, None)?;
-            ant3_storage::repositories::board_workshop::insert_opportunity(tx, &id, root, start, &gap, run)?;
+            ant3_storage::repositories::board_workshop::insert_opportunity(
+                tx, &id, root, start, &gap, run,
+            )?;
             let opened =
                 json!({"task_id":id,"key":gap,"title":title,"created":true,"state":"pending"});
             signal(tx, root, run, "opened", opened.clone())?;
@@ -165,6 +178,31 @@ impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
         key_valid(key)?;
         let fingerprint = serde_json::to_string(action)?;
+        let assist = match action {
+            SwarmAction::Offer { gap_key, title } => {
+                Some(("offer", gap_key.as_str(), Some(title.as_str())))
+            }
+            SwarmAction::Take { gap_key } => Some(("take", gap_key.as_str(), None)),
+            SwarmAction::Release { gap_key } => Some(("release", gap_key.as_str(), None)),
+            _ => None,
+        };
+        if let Some((kind, gap, title)) = assist {
+            let scope = format!("swarm:{run}");
+            return self.database().workshop_assist_command(
+                ant3_storage::repositories::board_workshop::WorkshopAssistCommand {
+                    run,
+                    kind,
+                    gap,
+                    title,
+                    scope: &scope,
+                    key,
+                    fingerprint: &fingerprint,
+                    max_areas: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                    max_title_bytes: ant3_core::limits::TASK_TITLE_BYTES,
+                    at: now(),
+                },
+            );
+        }
         self.board_transaction(|tx| self.apply_swarm_action(tx, run, action, key, &fingerprint))
     }
 
@@ -195,7 +233,7 @@ impl Store {
             let response = assists::revisit(tx, root, run, Some(gap_key), reason)?;
             return receipt(tx, &command, key, fingerprint, response);
         }
-        swarm::validate_action(action,claimed==root,&view)?;
+        swarm::validate_action(action, claimed == root, &view)?;
         let items = view["opportunities"]
             .as_array()
             .map(Vec::as_slice)
@@ -205,7 +243,7 @@ impl Store {
             SwarmAction::Offer { gap_key, title } => {
                 assists::offer(tx, root, start, run, gap_key, title)?
             }
-            SwarmAction::Recruit { gap_key } => demand::recruit(tx,root,start,run,gap_key)?,
+            SwarmAction::Recruit { gap_key } => demand::recruit(tx, root, start, run, gap_key)?,
             SwarmAction::Take { gap_key } => assists::take(tx, root, start, run, gap_key, false)?,
             SwarmAction::Release { gap_key } => assists::take(tx, root, start, run, gap_key, true)?,
             SwarmAction::Open {
@@ -215,37 +253,43 @@ impl Store {
                 title,
                 instructions,
                 acceptance,
-            } => { let contribution=open(
-                tx,
-                root,
-                start,
-                run,
-                gap_key,
-                swarm::contribution(title,instructions,acceptance),
-            )?;
-                let id=contribution["task_id"].as_str().or_else(||contribution["existing"]["task_id"].as_str()).ok_or_else(||fault(409,"missing_contribution"))?;
-                if contribution["created"]==true {
-                    require_tools(tx,id,required_tools,*portable==Some(true))?;
-                } else if task_tools(tx,id)? != *required_tools {
-                    return Err(fault(409,"board_requirements_conflict"));
+            } => {
+                let contribution = open(
+                    tx,
+                    root,
+                    start,
+                    run,
+                    gap_key,
+                    swarm::contribution(title, instructions, acceptance),
+                )?;
+                let id = contribution["task_id"]
+                    .as_str()
+                    .or_else(|| contribution["existing"]["task_id"].as_str())
+                    .ok_or_else(|| fault(409, "missing_contribution"))?;
+                if contribution["created"] == true {
+                    require_tools(tx, id, required_tools, *portable == Some(true))?;
+                } else if task_tools(tx, id)? != *required_tools {
+                    return Err(fault(409, "board_requirements_conflict"));
                 }
-                if *portable==Some(true) && contribution["created"]==true{
-                    ant3_storage::repositories::board_workshop::mark_portable(tx, contribution["task_id"].as_str().unwrap())?;
+                if *portable == Some(true) && contribution["created"] == true {
+                    ant3_storage::repositories::board_workshop::mark_portable(
+                        tx,
+                        contribution["task_id"].as_str().unwrap(),
+                    )?;
                 }
                 contribution
             }
-            SwarmAction::Assess { areas } => {
-                coverage::assess(tx, root, start, run, areas)?
-            }
+            SwarmAction::Assess { areas } => coverage::assess(tx, root, start, run, areas)?,
             SwarmAction::Converge { reason } => {
-                if let Some(response)=swarm::unresolved_convergence(&view) {
-                    return receipt(tx,&command,key,fingerprint,response);
+                if let Some(response) = swarm::unresolved_convergence(&view) {
+                    return receipt(tx, &command, key, fingerprint, response);
                 }
                 // Only retire unassigned work. Never abort a side effect or an active lease.
                 let mut retired = 0;
                 for item in items {
                     let id = item["task_id"].as_str().unwrap();
-                    let unassigned = ant3_storage::repositories::board_workshop::pending_unassigned(tx, id)?;
+                    let unassigned =
+                        ant3_storage::repositories::board_workshop::pending_unassigned(tx, id)?;
                     if unassigned {
                         settle(tx, id, "cancelled", Some("goal_covered"))?;
                         retired += 1;
@@ -284,20 +328,34 @@ impl Store {
             let mut pending = Vec::new();
             for (task_id, key, title, state, _, _) in data.gaps {
                 if state == "completed"
-                    && ledger["unresolved"].as_array().unwrap().contains(&json!(key))
+                    && ledger["unresolved"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(key))
                 {
                     pending.push(json!({"gap_key":key,"task_id":task_id,"title":title}));
                 }
             }
             if !pending.is_empty() {
-                delta["untrusted_pending_results"] = json!(pending.iter().take(6).collect::<Vec<_>>());
+                delta["untrusted_pending_results"] =
+                    json!(pending.iter().take(6).collect::<Vec<_>>());
                 delta["review_before_publish"] = true.into();
-                delta["next_action"] = json!("Review these contributions now. Read missing detail with platform.board.result. Reuse supported findings, check only conflicts and gaps, then use platform.board.swarm assess with the exact keys and supporting evidence or limits before delivery.");
+                delta["next_action"] = json!(
+                    "Review these contributions now. Read missing detail with platform.board.result. Reuse supported findings, check only conflicts and gaps, then use platform.board.swarm assess with the exact keys and supporting evidence or limits before delivery."
+                );
             }
         }
-        if delta["untrusted_peer_changes"].as_array().is_some_and(|items| {
-            items.iter().any(|item| matches!(item["change"].as_str(), Some("offered"|"released"|"note"|"conflict"|"reopened")))
-        }) {
+        if delta["untrusted_peer_changes"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    matches!(
+                        item["change"].as_str(),
+                        Some("offered" | "released" | "note" | "conflict" | "reopened")
+                    )
+                })
+            })
+        {
             let available: Vec<_> = data
                 .assists
                 .into_iter()
@@ -308,13 +366,17 @@ impl Store {
             if !available.is_empty() {
                 delta["untrusted_open_checks"] = json!(available);
             }
-            if delta["untrusted_peer_changes"].as_array().unwrap().iter().any(|item| item["change"] == "reopened") {
+            if delta["untrusted_peer_changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["change"] == "reopened")
+            {
                 delta["review_before_publish"] = true.into();
             }
         }
         Ok(Some(delta))
     }
-
 }
 
 /// A live owner may yield capacity without requesting a join. Coalesce
@@ -322,15 +384,18 @@ impl Store {
 pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
     let start = cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let open=items.len()-swarm::settled_count(&items);
+    let open = items.len() - swarm::settled_count(&items);
     if open == 0 {
         // One bounded recovery for an owner that skipped the delivery preflight.
         // Keep the draft as a handoff and never spin on a non-compliant model.
         let ledger = coverage::view(tx, root, start)?;
-        let energy=crate::energy::available(tx,root)?;
-        let retried=ant3_storage::repositories::board_transitions::coverage_retried(tx,root,start)?;
-        if !swarm::should_retry_coverage(&ledger,energy,retried) {return Ok(false);}
-        ant3_storage::repositories::board_transitions::resume_parent(tx,root)?;
+        let energy = crate::energy::available(tx, root)?;
+        let retried =
+            ant3_storage::repositories::board_transitions::coverage_retried(tx, root, start)?;
+        if !swarm::should_retry_coverage(&ledger, energy, retried) {
+            return Ok(false);
+        }
+        ant3_storage::repositories::board_transitions::resume_parent(tx, root)?;
         event(
             tx,
             "board.coverage_retry",
@@ -339,7 +404,7 @@ pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool>
         )?;
         return Ok(true);
     }
-    ant3_storage::repositories::board_transitions::park_parent(tx,root)?;
+    ant3_storage::repositories::board_transitions::park_parent(tx, root)?;
     event(
         tx,
         "board.swarm_wait",
@@ -356,10 +421,16 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
     let start = cycle(tx, root)?;
     let (seq, previous) = ant3_storage::repositories::board_workshop::swarm_wait(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let done=swarm::settled_count(&items);
+    let done = swarm::settled_count(&items);
     let changed = ant3_storage::repositories::board_workshop::workshop_changed(tx, root, seq)?;
-    if swarm::should_wake(done,items.len(),previous,closing(tx,root,start)?,changed) {
-        ant3_storage::repositories::board_transitions::resume_parent(tx,root)?;
+    if swarm::should_wake(
+        done,
+        items.len(),
+        previous,
+        closing(tx, root, start)?,
+        changed,
+    ) {
+        ant3_storage::repositories::board_transitions::resume_parent(tx, root)?;
         event(
             tx,
             "board.swarm_ready",
