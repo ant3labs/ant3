@@ -75,3 +75,97 @@ pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run
     tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,content,digest,bytes,at])?;
     Ok(())
 }
+
+impl crate::Database {
+    pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
+        let connection = self.lock()?;
+        let task: Option<String> = connection
+            .query_row(
+                "SELECT claimed_task_id FROM board_members WHERE instance_id=? AND claimed_task_id IS NOT NULL",
+                [instance],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(task) = task else { return Ok(None) };
+        let mut statement = connection.prepare(
+            "SELECT instance_id FROM board_members WHERE claimed_task_id=? ORDER BY invitation_order DESC,rowid DESC",
+        )?;
+        let peers = statement
+            .query_map([&task], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(Some((task, peers)))
+    }
+
+    pub fn workspace_catalog(&self) -> PResult<Vec<Value>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT json_object('id',i.id,'preset_name',i.preset_name,'state',i.state,'artifact_count',(SELECT count(*) FROM workspace_artifacts a WHERE a.instance_id=i.id)) FROM instances i ORDER BY i.created_at DESC LIMIT 200",
+        )?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect()
+    }
+
+    pub fn workspace_instance_for_run(&self, run: &str) -> PResult<String> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'",
+            [run],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn workspace_artifacts(
+        &self,
+        instance: Option<&str>,
+        limit: usize,
+    ) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = if instance.is_some() {
+            connection.prepare(&format!(
+                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC LIMIT {limit}"
+            ))?
+        } else {
+            connection.prepare(&format!(
+                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id LIMIT {limit}"
+            ))?
+        };
+        if let Some(instance) = instance {
+            statement
+                .query_map([instance], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(Into::into)
+        } else {
+            statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(Into::into)
+        }
+    }
+
+    pub fn workspace_published_rows(
+        &self,
+        before: Option<i64>,
+    ) -> PResult<Vec<(i64, String, Option<String>)>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT a.rowid,{META},coalesce((SELECT m.root_id FROM board_members m WHERE m.run_id=r.id LIMIT 1),(SELECT t.root_id FROM board_tasks t WHERE t.run_id=r.id LIMIT 1)) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.rowid<coalesce(?,9223372036854775807) ORDER BY a.rowid DESC LIMIT 51"
+        ))?;
+        statement
+            .query_map([before], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn workspace_artifact_data(&self, id: &str) -> PResult<Option<(String, Vec<u8>)>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                &format!("SELECT {META},CAST(a.content AS BLOB) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+}

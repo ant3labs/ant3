@@ -59,23 +59,20 @@ fn receipt(
 impl Store {
     /// Resolve the task that owns this instance's private scratch files.
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
-        self.transaction(|tx| {
-            let task = ant3_storage::repositories::workspace::owner_task(tx, instance)?;
-            let Some(task) = task else { return Ok(None) };
-            let legacy = ant3_storage::repositories::workspace::task_peers(tx, &task)?;
-            Ok(Some((task, legacy)))
-        })
+        self.database().workspace_owner(instance)
     }
 
     pub fn workspace_catalog(&self) -> PResult<Value> {
-        let instances=self.transaction(ant3_storage::repositories::workspace::catalog)?;
+        let instances = self.database().workspace_catalog()?;
         let configured = self.workspace_root().is_ok();
         Ok(
             json!({"configured":configured,"instances":instances,"file_limit_bytes":MAX_BYTES,"text_only":true}),
         )
     }
     pub fn workspace_instance_for_run(&self, run: &str) -> PResult<String> {
-        self.transaction(|tx| scope(tx, run))
+        self.database()
+            .workspace_instance_for_run(run)
+            .map_err(|_| fault(403, "workspace_run_not_authorized"))
     }
 
     /// Apply a local write only after authorizing the Run and checking its receipt.
@@ -248,34 +245,38 @@ impl Store {
         })
     }
     pub fn workspace_artifacts(&self) -> PResult<Value> {
-        self.transaction(|tx|{
-        let items=ant3_storage::repositories::workspace::artifacts(tx,None,200)?.into_iter().map(|r|Ok(serde_json::from_str::<Value>(&r)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items}))
-    })
+        let items = self
+            .database()
+            .workspace_artifacts(None, 200)?
+            .into_iter()
+            .map(|r| Ok(serde_json::from_str::<Value>(&r)?))
+            .collect::<PResult<Vec<_>>>()?;
+        Ok(json!({"artifacts":items}))
     }
     pub fn published_files(&self, before: Option<i64>) -> PResult<Value> {
-        self.transaction(|tx| {
-            let rows = ant3_storage::repositories::workspace::published_rows(tx, before)?;
+        let rows = self.database().workspace_published_rows(before)?;
             let next_before = rows.get(50).map(|_| rows[49].0);
             let items = rows.iter().take(50).map(|(_, metadata, root)| {
                 let mut metadata: Value = serde_json::from_str(metadata)?;
                 metadata["root_id"] = json!(root);
                 Ok(metadata)
             }).collect::<PResult<Vec<_>>>()?;
-            Ok(json!({"items": items, "next_before": next_before}))
-        })
+        Ok(json!({"items": items, "next_before": next_before}))
     }
 
     pub fn workspace_artifact(&self, id: &str) -> PResult<Value> {
         self.transaction(|tx| artifact_in(tx, id, true))
     }
     pub fn workspace_artifact_bytes(&self, id: &str) -> PResult<Vec<u8>> {
-        self.transaction(|tx| {
-            let (metadata, bytes) = artifact_data(tx, id)?;
-            if metadata["digest"] != digest(&bytes) {
-                return Err(fault(409, "workspace_artifact_integrity"));
-            }
-            Ok(bytes)
-        })
+        let (metadata, bytes) = self
+            .database()
+            .workspace_artifact_data(id)?
+            .ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
+        let metadata: Value = serde_json::from_str(&metadata)?;
+        if metadata["digest"] != digest(&bytes) {
+            return Err(fault(409, "workspace_artifact_integrity"));
+        }
+        Ok(bytes)
     }
     pub fn run_workspace_artifacts(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx|{
