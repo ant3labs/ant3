@@ -50,6 +50,26 @@ pub fn recent(tx: &Transaction<'_>, limit: usize) -> PResult<Vec<Value>> {
         .collect()
 }
 
+impl crate::Database {
+    pub fn message(&self, id: &str) -> PResult<Value> {
+        self.transaction(|tx| detail(tx, id))
+    }
+
+    pub fn messages(
+        &self,
+        after: i64,
+        limit: usize,
+        instance: Option<&str>,
+        direction: &str,
+    ) -> PResult<(Vec<Value>, i64, bool)> {
+        self.transaction(|tx| list(tx, after, limit, instance, direction))
+    }
+
+    pub fn recent_messages(&self, limit: usize) -> PResult<Vec<Value>> {
+        self.transaction(|tx| recent(tx, limit))
+    }
+}
+
 pub fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let old = tx
         .query_row(

@@ -133,7 +133,7 @@ impl Store {
         })
     }
     pub fn message(&self, id: &str) -> PResult<Value> {
-        self.transaction(|tx| detail(tx, id))
+        self.database().message(id)
     }
     pub fn messages(&self, query: &MessageQuery) -> PResult<Value> {
         let limit = query.limit.unwrap_or(ant3_core::limits::MESSAGE_DEFAULT_PAGE);
@@ -148,22 +148,14 @@ impl Store {
         {
             return Err(fault(400, "invalid_message_query"));
         }
-        self.transaction(|tx| {
-            let direction=query.direction.as_deref().unwrap_or("inbox");
-            let (rows, next, more) = ant3_storage::repositories::messages::list(
-                tx,
-                query.after,
-                limit,
-                query.instance_id.as_deref(),
-                direction,
-            )?;
-            Ok(json!({"messages":rows,"next_cursor":next,"has_more":more}))
-        })
+        let direction=query.direction.as_deref().unwrap_or("inbox");
+        let (rows, next, more) = self.database().messages(
+            query.after, limit, query.instance_id.as_deref(), direction,
+        )?;
+        Ok(json!({"messages":rows,"next_cursor":next,"has_more":more}))
     }
     pub fn recent_messages(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            ant3_storage::repositories::messages::recent(tx, ant3_core::limits::MESSAGE_MAX_PAGE)
-        })
+        self.database().recent_messages(ant3_core::limits::MESSAGE_MAX_PAGE)
     }
     pub fn message_action(&self, id: &str, action: &MessageAction, key: &str) -> PResult<Value> {
         valid_key(key)?;
