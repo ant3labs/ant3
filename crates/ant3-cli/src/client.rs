@@ -40,7 +40,7 @@ pub enum Command {
         id: String,
     },
     BoardPublish {
-        input: ant3_server::contracts::board::PublishInput,
+        input: ant3_server::contracts::board::TaskRequest,
         key: String,
     },
     BoardStatus {
@@ -345,7 +345,7 @@ impl PlatformClient {
 
     pub async fn publish_with_attachments(
         &self,
-        input: &ant3_server::contracts::board::PublishInput,
+        input: &ant3_server::contracts::board::TaskRequest,
         key: &str,
         attachments: &[std::path::PathBuf],
     ) -> ClientResult<Value> {

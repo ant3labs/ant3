@@ -262,7 +262,7 @@ pub(super) struct BoardPublication {
     pub(super) continue_task_id: Option<String>,
     pub(super) reply_to_instance_id: Option<String>,
     #[serde(flatten)]
-    pub(super) task: ant3_platform::board::PublishInput,
+    pub(super) request: crate::contracts::board::TaskRequest,
 }
 
 pub(super) async fn board_create(
@@ -273,7 +273,10 @@ pub(super) async fn board_create(
 ) -> PResult<(StatusCode, Json<Value>)> {
     require_worker(shutdown)?;
     let key = key(&headers)?;
-    let input = publication.task;
+    if publication.request.text.trim().is_empty() {
+        return Err(fault(400, "invalid_task_input"));
+    }
+    let input = publication.request.publication();
     if let Some(id) = publication.continue_task_id {
         let id = app.store.canonical_id(ResourceId::Task, id)?;
         return Ok((StatusCode::CREATED, Json(app.store.continue_board_task(
@@ -394,15 +397,19 @@ pub(super) async fn board_create_with_attachments(
     }
     require_worker(shutdown)?;
     let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
-    if input.continue_task_id.is_none() && ant3_platform::board::Schedule::from_message(&input.task.instructions)?.is_some() {
+    if input.request.text.trim().is_empty() {
+        return Err(fault(400, "invalid_task_input"));
+    }
+    let publication = input.request.publication();
+    if input.continue_task_id.is_none() && ant3_platform::board::Schedule::from_message(&publication.instructions)?.is_some() {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));
     }
     let task = tokio::task::spawn_blocking(move || {
         if let Some(id) = input.continue_task_id {
             let id = app.store.canonical_id(ResourceId::Task, id)?;
-            return app.store.continue_board_task(&id, &input.task, &key, &attachments, input.reply_to_instance_id.as_deref());
+            return app.store.continue_board_task(&id, &publication, &key, &attachments, input.reply_to_instance_id.as_deref());
         }
-        app.store.publish_board_request(&input.task, &key, &attachments, input.reply_to_instance_id.as_deref())
+        app.store.publish_board_request(&publication, &key, &attachments, input.reply_to_instance_id.as_deref())
     }).await.map_err(|_| fault(500, "task_publish_failed"))??;
     Ok((StatusCode::CREATED, Json(task)))
 }

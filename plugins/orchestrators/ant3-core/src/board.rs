@@ -18,6 +18,30 @@ pub fn task_reference(instructions: &str) -> Option<(&str, &str)> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TaskRequest {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_budget: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<BoardVerification>,
+}
+
+impl TaskRequest {
+    pub fn publication(self) -> PublishInput {
+        let mut publication = PublishInput {
+            title: String::new(),
+            instructions: self.text.trim().to_owned(),
+            acceptance: "完成用户请求并报告结果及未完成项".into(),
+            verification: self.verification,
+            energy_budget: self.energy_budget,
+        };
+        publication.title = publication.automatic_title(None);
+        publication
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PublishInput {
     #[serde(default)]
     pub title: String,

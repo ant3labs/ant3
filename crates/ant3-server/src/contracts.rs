@@ -1,7 +1,7 @@
 //! Request types exposed through the daemon's public HTTP interface.
 pub mod board {
     pub use ant3_core::board::{
-        BoardVerification, PublishInput, ReviewDecision, ReviewInput, task_id_suffix,
+        BoardVerification, PublishInput, ReviewDecision, ReviewInput, TaskRequest, task_id_suffix,
         task_reference,
     };
 }

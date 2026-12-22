@@ -113,9 +113,9 @@ pub fn tools(allow_write: bool) -> Vec<Value> {
         ),
         (
             "board_publish",
-            "Publish work and acceptance criteria on the shared task board.",
+            "Publish one user request on the shared task board. The host derives the title and completion context.",
             false,
-            json!({"input":{"type":"object","properties":{"title":text,"instructions":text,"acceptance":text,"energy_budget":{"type":"integer"},"verification":{"type":"object"}},"required":["title","instructions","acceptance"],"additionalProperties":false},"key":key}),
+            json!({"input":{"type":"object","properties":{"text":text,"energy_budget":{"type":"integer"},"verification":{"type":"object"}},"required":["text"],"additionalProperties":false},"key":key}),
             vec!["input", "key"],
         ),
         (

@@ -41,6 +41,10 @@ flowchart TB
 
 ant3-domain 已从 workspace、Cargo.lock 和所有生产 Rust 依赖中删除。Platform 的旧 domain 通配导出模块也删除，Server 使用 contracts 对外暴露稳定请求类型，避免 CLI 重新依赖内部实现。
 
+## 一句话任务入口
+
+用户发布任务的外部契约现在只有 text，可选 energy_budget 和 verification。Server 将其归一化为内部任务对象，自动生成标题，并填入默认完成上下文。旧的 title、instructions、acceptance 三字段 JSON 在请求边界被拒绝。Core 内部拆分、定时任务和继续任务仍使用完整的 PublishInput，它不再暴露给用户发布入口。CLI board publish 和 MCP board_publish 已同步为 text。
+
 ## 真实验收
 
 使用隔离 daemon 和 gpt-6.1-terra。
