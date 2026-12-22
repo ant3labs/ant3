@@ -40,6 +40,7 @@ pub mod web_pages;
 pub mod board_titles;
 pub mod leases;
 pub mod board;
+pub mod board_provision;
 pub mod fleets;
 pub mod board_transitions;
 mod cli;

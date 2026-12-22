@@ -1340,9 +1340,62 @@ impl Store {
         version: &str,
         reason: &str,
     ) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            Self::provision_in_transaction(tx, task_id, name, version, reason)
-        })
+        if !valid_name(name)
+            || !valid_name(version)
+            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
+        {
+            return Err(fault(400, "invalid_board_route"));
+        }
+        let task = self.board_task(task_id)?;
+        ant3_core::scheduling::board::routable(&task)?;
+        let settings = self.settings_config()?;
+        let template = self
+            .database()
+            .active_definition(name, version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let snapshot = crate::presets::instantiate_configured_storage(
+            self,
+            serde_json::from_str(&template)?,
+            &serde_json::Map::new(),
+        )?;
+        let kind = AntKind::from_preset(name, version);
+        if task["required_tools"].is_array() {
+            let config = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
+            let permissions = settings.effective_permissions_from_storage(
+                self.database(),
+                kind.unwrap_or(AntKind::Worker),
+            )?;
+            let required = task["required_tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            if config.agent_only
+                || !required
+                    .iter()
+                    .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool))
+            {
+                return Err(fault(403, "board_capability_mismatch"));
+            }
+        }
+        let prompt = self.execution_prompt(&task)?;
+        let snapshot = snapshot.to_string();
+        self.database().provision_board_task(
+            ant3_storage::repositories::board_provision::ProvisionBoardTaskCommand {
+                task: task_id,
+                expected_created_at: task["created_at"].as_i64().unwrap_or_default(),
+                preset_name: name,
+                preset_version: version,
+                reason,
+                snapshot: &snapshot,
+                prompt: &prompt,
+                max_workers: crate::limits::WORKERS,
+                max_instances: crate::limits::INSTANCES,
+                at: now(),
+            },
+        )
     }
 
     // A direct reply to a finished task reuses the identity, session and workspace.
