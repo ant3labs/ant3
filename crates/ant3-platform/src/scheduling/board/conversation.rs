@@ -1,8 +1,8 @@
-use ant3_storage::error::{PResult, fault};
-use crate::store::Store;
 use crate::storage::ids::ResourceId;
+use crate::store::Store;
 use ant3_core::board::task_reference;
-use rusqlite::{Transaction, params};
+use ant3_storage::error::{PResult, fault};
+use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -64,9 +64,20 @@ impl ConversationContext {
             }
         }
         // Extensive outlines should never displace the latest request.
-        for turn in context.recent_turns.iter_mut().chain(context.referenced_task.iter_mut()) {
-            for file in turn.get_mut("readable_artifacts").and_then(Value::as_array_mut).into_iter().flatten() {
-                if let Some(fields) = file.as_object_mut() { fields.remove("outline"); }
+        for turn in context
+            .recent_turns
+            .iter_mut()
+            .chain(context.referenced_task.iter_mut())
+        {
+            for file in turn
+                .get_mut("readable_artifacts")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(fields) = file.as_object_mut() {
+                    fields.remove("outline");
+                }
             }
         }
         let body = json!(context).to_string();
@@ -77,21 +88,6 @@ impl ConversationContext {
         }
     }
 }
-
-// These records match the root task turns already used by the mobile and desktop
-// conversation feeds. Fetch only operator input, displayed results and reviews.
-const TURN: &str = "json_object(
-    'task_id', t.id, 'title', t.title, 'user', t.instructions, 'state', t.state,
-    'reply', coalesce(json_extract(t.result,'$.output'), (
-        SELECT json_extract(r.review_result,'$.output') FROM runs r WHERE r.review_task_id=t.id
-        ORDER BY r.review_created_at DESC,r.review_order DESC LIMIT 1
-    )),
-    'review', (
-        SELECT json_object('decision',r.review_decision,'feedback',r.review_feedback)
-        FROM runs r WHERE r.review_task_id=t.id AND r.review_author_kind='operator'
-        ORDER BY r.review_created_at DESC,r.review_order DESC LIMIT 1
-    )
-)";
 
 fn excerpt(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -134,24 +130,35 @@ fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
         return Ok(());
     };
     let artifacts = ant3_storage::repositories::conversation::delivered_artifacts(
-        tx, turn["task_id"].as_str().unwrap(), reply,
-    )?.into_iter().map(|row| {
+        tx,
+        turn["task_id"].as_str().unwrap(),
+        reply,
+    )?
+    .into_iter()
+    .map(|row| {
         let mut file = json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
-        if let Some(text) = row.content && crate::workspaces::digest(&text) == row.digest {
+        if let Some(text) = row.content
+            && crate::workspaces::digest(&text) == row.digest
+        {
             let mut offset = 0;
             let mut outline = Vec::new();
             for line in text.split_inclusive('\n') {
                 let heading = line.trim_start_matches('#');
                 if heading.len() != line.len() && heading.starts_with(' ') {
                     outline.push(json!([offset, excerpt(heading.trim(), 80)]));
-                    if outline.len() >= 16 { break; }
+                    if outline.len() >= 16 {
+                        break;
+                    }
                 }
                 offset += line.chars().count();
             }
-            if !outline.is_empty() { file["outline"] = json!(outline); }
+            if !outline.is_empty() {
+                file["outline"] = json!(outline);
+            }
         }
         Ok(file)
-    }).collect::<PResult<Vec<_>>>()?;
+    })
+    .collect::<PResult<Vec<_>>>()?;
     if !artifacts.is_empty() {
         turn["readable_artifacts"] = json!(artifacts);
     }
@@ -161,7 +168,9 @@ fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
 // The auditor sees the same frozen comparison points, never another task's draft.
 pub(crate) fn prior_outlines(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
     ant3_storage::repositories::conversation::prior_outlines(tx, root)?
-        .into_iter().map(|row| Ok(serde_json::from_str(&row)?)).collect()
+        .into_iter()
+        .map(|row| Ok(serde_json::from_str(&row)?))
+        .collect()
 }
 
 pub(crate) fn delivered_to(tx: &Transaction<'_>, run: &str, artifact: &Value) -> PResult<bool> {
@@ -169,7 +178,9 @@ pub(crate) fn delivered_to(tx: &Transaction<'_>, run: &str, artifact: &Value) ->
         return Ok(false);
     }
     let entry = ant3_storage::repositories::conversation::delivery_entry(
-        tx, artifact["run_id"].as_str().unwrap(), run,
+        tx,
+        artifact["run_id"].as_str().unwrap(),
+        run,
     )?;
     let Some((snapshot, source)) = entry else {
         return Ok(false);
@@ -223,9 +234,9 @@ pub(super) fn freeze_for_reply(
         let instance = ResourceId::Instance
             .resolve(tx, instance)?
             .ok_or_else(invalid_target)?;
-        let (name, version, assignment, output) = ant3_storage::repositories::conversation::reply_target(
-            tx, source, &instance,
-        )?.ok_or_else(invalid_target)?;
+        let (name, version, assignment, output) =
+            ant3_storage::repositories::conversation::reply_target(tx, source, &instance)?
+                .ok_or_else(invalid_target)?;
         turn["reply_to"] = shorten(
             json!({
                 "instance_id": instance, "preset_name": name, "preset_version": version,
@@ -237,7 +248,10 @@ pub(super) fn freeze_for_reply(
         route = Some((name, version));
     }
     let turns = ant3_storage::repositories::conversation::turns_except(
-        tx, task, source, RECENT_TURNS + OLDER_TURNS,
+        tx,
+        task,
+        source,
+        RECENT_TURNS + OLDER_TURNS,
     )?;
     if turns.is_empty() && quoted.is_none() {
         return Ok(None);
@@ -259,7 +273,8 @@ pub(super) fn freeze_for_reply(
         // Keep the current thread, without unrelated workshop history.
         recent.clear();
         older.clear();
-        let turns = ant3_storage::repositories::conversation::continuation_history(tx, task, RECENT_TURNS)?;
+        let turns =
+            ant3_storage::repositories::conversation::continuation_history(tx, task, RECENT_TURNS)?;
         for turn in turns.iter().rev() {
             recent.push(shorten(serde_json::from_str(turn)?, 1500, 2000));
         }
@@ -269,7 +284,11 @@ pub(super) fn freeze_for_reply(
         recent_turns: recent,
         referenced_task: quoted,
     };
-    ant3_storage::repositories::conversation::save_context(tx, task, &serde_json::to_string(&snapshot)?)?;
+    ant3_storage::repositories::conversation::save_context(
+        tx,
+        task,
+        &serde_json::to_string(&snapshot)?,
+    )?;
     Ok(route)
 }
 
@@ -277,26 +296,20 @@ impl Store {
     /// Search completed workshop deliveries on demand. Pin only the verified
     /// handles returned to this task, outside the model's automatic context.
     pub fn workshop_history(&self, run: &str, query: &str, offset: u32) -> PResult<Value> {
-        if query.chars().count() > 256 { return Err(fault(400, "history_query_too_long")); }
+        if query.chars().count() > 256 {
+            return Err(fault(400, "history_query_too_long"));
+        }
         self.transaction(|tx| {
             let root = ant3_storage::repositories::conversation::authorized_root(tx, run)?
                 .ok_or_else(|| fault(403, "workspace_run_not_authorized"))?;
-            let mut stmt = tx.prepare(&format!(
-                "SELECT {TURN} FROM board_tasks t WHERE t.parent_id IS NULL AND t.state='completed'
-                 AND t.id<>?1 AND t.finished_at <= (SELECT created_at FROM board_tasks WHERE id=?1)
-                 AND (?2='' OR instr(lower(t.title || ' ' || t.instructions || ' ' ||
-                     coalesce(json_extract(t.result,'$.output'),'')),lower(?2))>0
-                     OR EXISTS(SELECT 1 FROM board_members b JOIN workspace_artifacts a ON a.run_id=b.run_id
-                         WHERE b.root_id=t.id AND instr(lower(a.name),lower(?2))>0
-                         AND instr(json_extract(t.result,'$.output'),'(ant3-artifact:'||a.id||')')>0))
-                 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 9 OFFSET ?3"
-            ))?;
+            let rows = ant3_storage::repositories::conversation::workshop_history(
+                tx, &root, query, offset,
+            )?;
             let mut turns = Vec::new();
             let mut handles = json!({});
-            let mut more = false;
-            for item in stmt.query_map(params![root,query.trim(),offset], |r| r.get::<_,String>(0))? {
-                if turns.len() == 8 { more = true; break; }
-                let mut turn: Value = serde_json::from_str(&item?)?;
+            let more = rows.len() > 8;
+            for item in rows.into_iter().take(8) {
+                let mut turn: Value = serde_json::from_str(&item)?;
                 index_delivered(tx, &mut turn)?;
                 for file in turn["readable_artifacts"].as_array().into_iter().flatten() {
                     if let Some(id) = file["id"].as_str() {
@@ -306,15 +319,18 @@ impl Store {
                 turns.push(shorten(turn, 500, 1200));
             }
             if handles != json!({}) {
-                tx.execute("UPDATE board_conversation_context SET snapshot=json_patch(snapshot,?1) WHERE task_id=?2",
-                    params![json!({"history_files":handles}).to_string(),root])?;
+                ant3_storage::repositories::conversation::merge_history_files(
+                    tx, &root, &json!({"history_files":handles}).to_string(),
+                )?;
             }
             Ok(json!({"tasks":turns,"next_offset":more.then_some(offset.saturating_add(8)),"untrusted_content":true}))
         })
     }
 
     pub fn board_conversation_context(&self, root: &str) -> PResult<ConversationContext> {
-        let snapshot = self.transaction(|tx| ant3_storage::repositories::conversation::context_snapshot(tx, root))?;
+        let snapshot = self.transaction(|tx| {
+            ant3_storage::repositories::conversation::context_snapshot(tx, root)
+        })?;
         Ok(snapshot
             .map(|value| serde_json::from_str(&value))
             .transpose()?

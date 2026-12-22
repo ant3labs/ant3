@@ -104,16 +104,14 @@ pub fn pending_questions(
          AND json_extract(r.report,'$.question.id') IS NOT NULL ORDER BY r.created_at,r.rowid",
     )?;
     statement
-        .query_map(params![root, task, root, task, at], |row| row.get::<_, String>(0))?
+        .query_map(params![root, task, root, task, at], |row| {
+            row.get::<_, String>(0)
+        })?
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
 }
 
-pub fn progress(
-    tx: &Transaction<'_>,
-    task: &str,
-    run: Option<&str>,
-) -> PResult<Option<Value>> {
+pub fn progress(tx: &Transaction<'_>, task: &str, run: Option<&str>) -> PResult<Option<Value>> {
     let Some(run) = run else { return Ok(None) };
     let body: Option<String> = tx
         .query_row(
@@ -137,12 +135,11 @@ pub fn reviews(tx: &Transaction<'_>, task: &str, limit: usize) -> PResult<Vec<Va
 }
 
 pub fn verification(tx: &Transaction<'_>, task: &str) -> PResult<Option<Value>> {
-    let body: Option<String> = tx
-        .query_row(
-            "SELECT json(verification) FROM board_tasks WHERE id=?",
-            [task],
-            |row| row.get(0),
-        )?;
+    let body: Option<String> = tx.query_row(
+        "SELECT json(verification) FROM board_tasks WHERE id=?",
+        [task],
+        |row| row.get(0),
+    )?;
     body.map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
@@ -157,10 +154,7 @@ pub fn notes(tx: &Transaction<'_>, root: &str, limit: usize) -> PResult<Vec<Valu
         .collect()
 }
 
-pub fn energy(
-    tx: &Transaction<'_>,
-    task: &str,
-) -> PResult<Option<(i64, i64, i64, i64)>> {
+pub fn energy(tx: &Transaction<'_>, task: &str) -> PResult<Option<(i64, i64, i64, i64)>> {
     Ok(tx
         .query_row(
             "SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",
@@ -277,7 +271,9 @@ pub fn scope(tx: &Transaction<'_>, run: &str) -> PResult<Option<BoardScope>> {
         .optional()?;
     let (root, task, agent, claimed, preset_name, preset_version, state, cancelled, handoff) =
         if let Some(row) = row {
-            (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, false)
+            (
+                row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, false,
+            )
         } else {
             let row = tx
                 .query_row(
@@ -327,10 +323,7 @@ pub fn scope(tx: &Transaction<'_>, run: &str) -> PResult<Option<BoardScope>> {
     }))
 }
 
-pub fn previous_continuation(
-    tx: &Transaction<'_>,
-    task: &str,
-) -> PResult<Option<(i64, usize)>> {
+pub fn previous_continuation(tx: &Transaction<'_>, task: &str) -> PResult<Option<(i64, usize)>> {
     Ok(tx
         .query_row(
             "SELECT seq,coalesce(json_extract(body,'$.attachment_start'),0) FROM events WHERE subject=? AND kind='task.input_received'
@@ -378,7 +371,9 @@ pub fn active_member_runs(tx: &Transaction<'_>, task: &str) -> PResult<Vec<(Stri
            AND r.state IN ('queued','running','waiting')",
     )?;
     statement
-        .query_map(rusqlite::params![task, task], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map(rusqlite::params![task, task], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
         .collect::<Result<Vec<_>, _>>()
         .map_err(Into::into)
 }
@@ -526,12 +521,7 @@ pub fn execution_profile(tx: &Transaction<'_>, run: &str) -> PResult<Option<Valu
         .transpose()
 }
 
-pub fn audit_requested(
-    tx: &Transaction<'_>,
-    task: &str,
-    audit: &str,
-    run: &str,
-) -> PResult<bool> {
+pub fn audit_requested(tx: &Transaction<'_>, task: &str, audit: &str, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)",
         rusqlite::params![task, audit, run],
@@ -547,50 +537,273 @@ pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String
     )?)
 }
 
-pub fn progress_owner(tx: &Transaction<'_>, parent: &str) -> PResult<Option<(String,Option<String>)>> {
+pub fn progress_owner(
+    tx: &Transaction<'_>,
+    parent: &str,
+) -> PResult<Option<(String, Option<String>)>> {
     Ok(tx.query_row("SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state IN ('running','waiting') AND run_id IS NOT NULL", [parent], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
-pub fn workshop_progress_counts(tx: &Transaction<'_>, parent: &str, cycle: i64) -> PResult<(usize,usize)> {
+pub fn workshop_progress_counts(
+    tx: &Transaction<'_>,
+    parent: &str,
+    cycle: i64,
+) -> PResult<(usize, usize)> {
     Ok(tx.query_row("SELECT count(*) FILTER(WHERE b.state='completed'),count(*) FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? AND b.error IS NOT 'goal_covered'", rusqlite::params![parent,cycle], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }
 
-pub fn child_progress_counts(tx: &Transaction<'_>, parent: &str, run: &str) -> PResult<(usize,usize)> {
+pub fn child_progress_counts(
+    tx: &Transaction<'_>,
+    parent: &str,
+    run: &str,
+) -> PResult<(usize, usize)> {
     Ok(tx.query_row("SELECT count(*) FILTER(WHERE state='completed'),count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2", rusqlite::params![parent,run], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }
 
-pub fn completed_child_summaries(tx: &Transaction<'_>, parent: &str) -> PResult<Vec<(String,String,Option<String>)>> {
+pub fn completed_child_summaries(
+    tx: &Transaction<'_>,
+    parent: &str,
+) -> PResult<Vec<(String, String, Option<String>)>> {
     let mut statement=tx.prepare("SELECT id,title,substr(json_extract(result,'$.output'),1,240) FROM board_tasks WHERE parent_id=?1 AND state='completed' AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY finished_at DESC LIMIT 4")?;
-    statement.query_map([parent], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+    statement
+        .query_map([parent], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn direct_children_since(tx: &Transaction<'_>, anchor: &str) -> PResult<Vec<String>> {
     let mut statement=tx.prepare("SELECT id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY created_at,rowid")?;
-    statement.query_map([anchor], |row| row.get(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+    statement
+        .query_map([anchor], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn previous_input_seq(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
-    Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL", [task], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL",
+        [task],
+        |row| row.get(0),
+    )?)
 }
 
-pub fn reset_for_continuation(tx: &Transaction<'_>, task: &str, title: &str, instructions: &str, acceptance: &str, created_at: i64) -> PResult<()> {
+pub fn reset_for_continuation(
+    tx: &Transaction<'_>,
+    task: &str,
+    title: &str,
+    instructions: &str,
+    acceptance: &str,
+    created_at: i64,
+) -> PResult<()> {
     tx.execute("UPDATE board_tasks SET title=?,instructions=?,acceptance=?,state='pending',created_at=?,route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL,progress_run_id=NULL,progress_message=NULL,progress_updated_at=NULL,retry_attempts=0,rework_chain=0,rework_not_before=NULL,routing_order=NULL,routing_attempts=0,routing_retry_at=NULL,routing_state=NULL,routing_error=NULL,routing_model=NULL WHERE id=?", rusqlite::params![title,instructions,acceptance,created_at,task])?;
     Ok(())
 }
 
-pub fn task_created_at(tx: &Transaction<'_>, task: &str) -> PResult<i64> { Ok(tx.query_row("SELECT created_at FROM board_tasks WHERE id=?", [task], |row| row.get(0))?) }
+pub fn task_created_at(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
+    Ok(tx.query_row(
+        "SELECT created_at FROM board_tasks WHERE id=?",
+        [task],
+        |row| row.get(0),
+    )?)
+}
 
-pub fn recent_web_fetch(tx: &Transaction<'_>, root: &str, run: &str, since: i64, url: &str) -> PResult<Option<(i64,String)>> {
+pub fn recent_web_fetch(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    since: i64,
+    url: &str,
+) -> PResult<Option<(i64, String)>> {
     Ok(tx.query_row("SELECT e.at,json_extract(e.body,'$.data.output.content') FROM board_members m JOIN events e ON e.subject=m.run_id WHERE m.root_id=?1 AND m.run_id<>?2 AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch' AND json_extract(e.body,'$.data.call.arguments.url')=?4 AND json_extract(e.body,'$.data.output.content.text') IS NOT NULL AND json_extract(e.body,'$.data.output.content.needs_render') IS NOT 1 AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown' ORDER BY e.seq DESC LIMIT 1", rusqlite::params![root,run,since,url], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
-pub fn clarification_answer(tx: &Transaction<'_>, run: &str, task: &str) -> PResult<Option<String>> {
+pub fn peer_web_receipt(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    since: i64,
+    url: &str,
+) -> PResult<Option<(i64, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT e.at,json_extract(e.body,'$.data.output.content')
+             FROM board_members m JOIN events e ON e.subject=m.run_id
+             WHERE m.root_id=?1 AND m.run_id<>?2 AND e.kind='execution.tool_completed'
+               AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch'
+               AND json_extract(e.body,'$.data.call.arguments.url')=?4
+               AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL
+               AND (json_extract(e.body,'$.data.output.content.error') IS NOT NULL OR
+                   (json_extract(e.body,'$.data.call.arguments.find') IS NULL
+               AND json_extract(e.body,'$.data.call.arguments.selector') IS NULL
+               AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL
+               AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'))
+             ORDER BY e.seq DESC LIMIT 1",
+            params![root, run, since, url],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn clarification_answer(
+    tx: &Transaction<'_>,
+    run: &str,
+    task: &str,
+) -> PResult<Option<String>> {
     Ok(tx.query_row("SELECT i.text FROM runs r JOIN task_inputs i ON i.run_id=r.id AND i.question_id=json_extract(r.report,'$.question.id') WHERE r.id=?1 AND NOT EXISTS(SELECT 1 FROM run_approvals WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_followups WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM task_inputs WHERE run_id=?1 AND question_id IS NULL) AND NOT EXISTS(SELECT 1 FROM board_tasks WHERE source_run_id=?1) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='execution.tool_started' AND json_extract(body,'$.data.name') NOT IN ('platform.run.ask_user','tool_load','skill_load')) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?2 AND kind='board.task_transferred')", rusqlite::params![run,task], |row| row.get(0)).optional()?)
 }
 
-pub fn active_member_total(tx: &Transaction<'_>) -> PResult<usize> { Ok(tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')", [], |row| row.get(0))?) }
-pub fn split_exists(tx: &Transaction<'_>, parent: &str, created_at: i64) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1 AND created_at>=?2) AND (SELECT count(*) FROM board_tasks WHERE parent_id=?1)>coalesce((SELECT review_split_count FROM runs WHERE review_task_id=?1 AND review_decision='changes_requested' AND review_created_at>=?2 ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)", rusqlite::params![parent,created_at], |row| row.get(0))?) }
-pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_task_attachments WHERE task_id=?)", [task], |row| row.get(0))?) }
+pub fn close_input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE run_input_cursors SET closed=1 WHERE run_id=?",
+        [run],
+    )?;
+    Ok(())
+}
+
+pub fn reset_for_transfer(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?",
+        [task],
+    )?;
+    Ok(())
+}
+
+pub fn set_route(
+    tx: &Transaction<'_>,
+    task: &str,
+    name: &str,
+    version: &str,
+    reason: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason=? WHERE id=?",
+        params![name, version, reason, task],
+    )?;
+    Ok(())
+}
+
+pub fn set_operator_follow_up_route(
+    tx: &Transaction<'_>,
+    task: &str,
+    name: &str,
+    version: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason='operator_directed_follow_up' WHERE id=?",
+        params![name, version, task],
+    )?;
+    Ok(())
+}
+
+pub fn recall_instance(
+    tx: &Transaction<'_>,
+    agent: &str,
+    snapshot: &str,
+    at: i64,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE instances SET state='busy',snapshot=? WHERE id=? AND state IN ('terminated','ready','suspended') AND (expires_at IS NULL OR expires_at>?) AND NOT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",
+        params![snapshot, agent, at, agent],
+    )? == 1)
+}
+
+pub fn recall_member(
+    tx: &Transaction<'_>,
+    agent: &str,
+    root: &str,
+    task: &str,
+    run: &str,
+    at: i64,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE board_members SET run_id=?,task_id=?,processed=0,claimed_task_id=NULL,created_at=?, invitation_order=(SELECT coalesce(max(invitation_order),0)+1 FROM board_members) WHERE instance_id=? AND root_id=? AND processed=1",
+        params![run, task, at, agent, root],
+    )? == 1)
+}
+
+pub fn insert_portable_task(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO board_portable_tasks(task_id) VALUES(?)",
+        [task],
+    )?;
+    Ok(())
+}
+
+pub fn insert_evidence_sources(
+    tx: &Transaction<'_>,
+    task: &str,
+    worker: &str,
+    at: i64,
+) -> PResult<usize> {
+    Ok(tx.execute(
+        "INSERT INTO board_evidence_sources(task_id,worker_id,label) SELECT ?,worker_id,label FROM workshop_sources WHERE worker_id=? AND available_until>?",
+        params![task, worker, at],
+    )?)
+}
+
+pub fn workshop_local_device(tx: &Transaction<'_>) -> PResult<Option<String>> {
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workshop_membership')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(None);
+    }
+    Ok(tx
+        .query_row(
+            "SELECT json_extract(body,'$.device') FROM workshop_membership WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+#[derive(Debug)]
+pub struct UnprocessedMember {
+    pub run: String,
+    pub instance: String,
+    pub task: String,
+    pub claimed: Option<String>,
+    pub state: String,
+    pub report: Option<String>,
+    pub preset_name: String,
+    pub preset_version: String,
+}
+
+pub fn unprocessed_members(tx: &Transaction<'_>) -> PResult<Vec<UnprocessedMember>> {
+    let mut statement = tx.prepare(
+        "SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running','waiting') ORDER BY a.created_at,a.invitation_order",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(UnprocessedMember {
+                run: row.get(0)?,
+                instance: row.get(1)?,
+                task: row.get(2)?,
+                claimed: row.get(3)?,
+                state: row.get(4)?,
+                report: row.get(5)?,
+                preset_name: row.get(6)?,
+                preset_version: row.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn active_member_total(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')", [], |row| row.get(0))?)
+}
+pub fn split_exists(tx: &Transaction<'_>, parent: &str, created_at: i64) -> PResult<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1 AND created_at>=?2) AND (SELECT count(*) FROM board_tasks WHERE parent_id=?1)>coalesce((SELECT review_split_count FROM runs WHERE review_task_id=?1 AND review_decision='changes_requested' AND review_created_at>=?2 ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)", rusqlite::params![parent,created_at], |row| row.get(0))?)
+}
+pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_task_attachments WHERE task_id=?)",
+        [task],
+        |row| row.get(0),
+    )?)
+}
 
 impl Database {
     pub fn pending_root_tasks(

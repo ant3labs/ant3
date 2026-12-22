@@ -1,38 +1,40 @@
 //! Shared work is published before any Agent identity or Preset is selected.
 mod assists;
-pub(crate) mod demand;
 pub(crate) mod attachments;
 mod conversation;
+pub(crate) mod demand;
 pub(crate) use conversation::{delivered_to, prior_outlines, user_turn};
 pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
 pub(crate) mod handoff;
-mod schedules;
 pub mod management;
+mod schedules;
 mod titles;
 mod web_pages;
 pub(crate) mod workshop;
-pub use workshop::SwarmAction;
-pub use web_pages::PublicPage;
-pub(crate) use web_pages::PageCache;
-use ant3_storage::error::{PResult, fault};
-use ant3_storage::now;
-use ant3_core::roles::AntKind;
-use ant3_plugin_api::identity::valid_name;
 use crate::identity::new_id;
 use crate::{
     settings::Settings,
     store::{Store, event},
 };
-use attachments::PublicationFiles;
-use ant3_storage::repositories::board_transitions as persistence;
+use ant3_core::roles::AntKind;
+use ant3_plugin_api::identity::valid_name;
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use ant3_storage::repositories::board as board_read_models;
-pub use attachments::{AttachmentInput, AttachmentSource, PreservedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
-use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::{Value, json};
+use ant3_storage::repositories::board_transitions as persistence;
+use attachments::PublicationFiles;
+pub use attachments::{
+    AttachmentInput, AttachmentSource, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PreservedAttachment,
+};
+use rusqlite::Transaction;
 pub use schedules::Schedule;
+use serde_json::{Value, json};
 pub use titles::BoardTitle;
+pub(crate) use web_pages::PageCache;
+pub use web_pages::PublicPage;
+pub use workshop::SwarmAction;
 
 pub use ant3_core::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
@@ -57,10 +59,16 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-pub(crate) use ant3_storage::repositories::board_transitions::{replay, receipt};
+pub(crate) use ant3_storage::repositories::board_transitions::{receipt, replay};
 
-pub(crate) fn invite_member(tx: &Transaction<'_>, instance: &str, root: &str, task: &str, run: &str) -> PResult<()> {
-    persistence::invite_member(tx,instance,root,task,run,now())
+pub(crate) fn invite_member(
+    tx: &Transaction<'_>,
+    instance: &str,
+    root: &str,
+    task: &str,
+    run: &str,
+) -> PResult<()> {
+    persistence::invite_member(tx, instance, root, task, run, now())
 }
 
 pub(crate) fn record_review(
@@ -72,7 +80,18 @@ pub(crate) fn record_review(
     result: &Value,
     author: &str,
 ) -> PResult<()> {
-    persistence::record_review(tx,persistence::ReviewRecord{task,run,decision,feedback,result,author,at:now()})
+    persistence::record_review(
+        tx,
+        persistence::ReviewRecord {
+            task,
+            run,
+            decision,
+            feedback,
+            result,
+            author,
+            at: now(),
+        },
+    )
 }
 
 pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
@@ -84,18 +103,24 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
 
 fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
     let owner = ant3_storage::repositories::board::progress_owner(tx, parent)?;
-    let Some((run, ancestor)) = owner else { return Ok(()) };
+    let Some((run, ancestor)) = owner else {
+        return Ok(());
+    };
     let mut summary = if workshop::active(tx, parent)? {
-        let (done,total) = ant3_storage::repositories::board::workshop_progress_counts(tx, parent, workshop::cycle(tx,parent)?)?;
+        let (done, total) = ant3_storage::repositories::board::workshop_progress_counts(
+            tx,
+            parent,
+            workshop::cycle(tx, parent)?,
+        )?;
         format!("集群已完成 {done}/{total} · {message}")
     } else {
-        let (done,total) = ant3_storage::repositories::board::child_progress_counts(tx, parent, &run)?;
+        let (done, total) =
+            ant3_storage::repositories::board::child_progress_counts(tx, parent, &run)?;
         format!("子任务已完成 {done}/{total} · {message}")
     };
     summary.truncate(summary.floor_char_boundary(ant3_core::limits::TASK_PROGRESS_BYTES));
     let at = now();
-    if board_read_models::update_progress(tx, parent, &run, &summary, at)?
-    {
+    if board_read_models::update_progress(tx, parent, &run, &summary, at)? {
         event(
             tx,
             "board.progress_updated",
@@ -115,40 +140,63 @@ pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>>
     board_read_models::task_tools(tx, id)
 }
 
-pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<AntKind>,
-    snapshot: &Value, required: &[String]) -> PResult<bool> {
-    if required.is_empty() { return Ok(true); }
+pub(super) fn capable(
+    tx: &Transaction<'_>,
+    settings: &Settings,
+    kind: Option<AntKind>,
+    snapshot: &Value,
+    required: &[String],
+) -> PResult<bool> {
+    if required.is_empty() {
+        return Ok(true);
+    }
     let config = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
-    let permissions = settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?;
-    Ok(!config.agent_only && required.iter().all(|tool| config.allows_tool(kind == Some(AntKind::Queen),permissions,tool)))
+    let permissions = settings.effective_permissions(tx, kind.unwrap_or(AntKind::Worker))?;
+    Ok(!config.agent_only
+        && required
+            .iter()
+            .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool)))
 }
 
 pub use ant3_core::protocol::board::portable_tools;
 
-fn require_tools(tx: &Transaction<'_>, id: &str, required: &[String], portable: bool) -> PResult<()> {
-    if required.is_empty() {return Ok(());}
-    if (portable && !portable_tools(required)) || required.len() > REQUIRED_TOOLS.len()
-        || required.iter().any(|name| !REQUIRED_TOOLS.contains(&name.as_str())) {
-        return Err(fault(400,"invalid_required_tools"));
+fn require_tools(
+    tx: &Transaction<'_>,
+    id: &str,
+    required: &[String],
+    portable: bool,
+) -> PResult<()> {
+    if required.is_empty() {
+        return Ok(());
+    }
+    if (portable && !portable_tools(required))
+        || required.len() > REQUIRED_TOOLS.len()
+        || required
+            .iter()
+            .any(|name| !REQUIRED_TOOLS.contains(&name.as_str()))
+    {
+        return Err(fault(400, "invalid_required_tools"));
     }
     board_read_models::set_required_tools(tx, id, required)?;
     Ok(())
 }
 
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let mut value = board_read_models::task_base(tx, id)?
-        .ok_or_else(|| fault(404, "board_task_not_found"))?;
-    let required = task_tools(tx,id)?;
-    if !required.is_empty() {value["required_tools"]=json!(required);}
-    schedules::project(tx,id,&mut value)?;
+    let mut value =
+        board_read_models::task_base(tx, id)?.ok_or_else(|| fault(404, "board_task_not_found"))?;
+    let required = task_tools(tx, id)?;
+    if !required.is_empty() {
+        value["required_tools"] = json!(required);
+    }
+    schedules::project(tx, id, &mut value)?;
     if value["parent_id"].is_null() {
-        let (members,done,total) = board_read_models::colony_progress(
+        let (members, done, total) = board_read_models::colony_progress(
             tx,
             id,
             value["created_at"].as_i64().unwrap_or_default(),
         )?;
-        if total>0 {
-            value["colony_progress"]=json!({"ants":members,"completed":done,"total":total});
+        if total > 0 {
+            value["colony_progress"] = json!({"ants":members,"completed":done,"total":total});
         }
     }
     if let Some(run) = value["run_id"].as_str() {
@@ -163,7 +211,10 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     {
         value["run_wait"] = wait;
     }
-    if matches!(value["state"].as_str(), Some("pending" | "running" | "waiting")) {
+    if matches!(
+        value["state"].as_str(),
+        Some("pending" | "running" | "waiting")
+    ) {
         let root = value["root_id"].as_str().unwrap_or_default();
         let can_continue = board_read_models::can_continue(tx, root)?;
         let mut questions = pending_questions(tx, root, id)?;
@@ -177,11 +228,16 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     if !attachments.is_empty() {
         value["attachments"] = json!(attachments);
     }
-    value["progress"] = board_read_models::progress(tx, id, value["run_id"].as_str())?
-        .unwrap_or(Value::Null);
+    value["progress"] =
+        board_read_models::progress(tx, id, value["run_id"].as_str())?.unwrap_or(Value::Null);
     let reviews = board_read_models::reviews(tx, id, ant3_core::limits::BOARD_RECENT_REVIEWS)?;
-    if value["collaboration"] == true && matches!(value["state"].as_str(),Some("pending"|"running"|"waiting")) {
-        value["workshop"] = workshop::goal(tx,value["root_id"].as_str().unwrap())?;
+    if value["collaboration"] == true
+        && matches!(
+            value["state"].as_str(),
+            Some("pending" | "running" | "waiting")
+        )
+    {
+        value["workshop"] = workshop::goal(tx, value["root_id"].as_str().unwrap())?;
     }
     let completion = value["result"]["completion_kind"].clone();
     if value["state"] == "completed" && value["parent_id"].is_null() {
@@ -199,10 +255,10 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             } else {
                 json!("pending")
             }
-        } else if reviews
-            .first()
-            .is_some_and(|r| r["decision"] == "changes_requested" && r["created_at"].as_i64() >= value["created_at"].as_i64())
-        {
+        } else if reviews.first().is_some_and(|r| {
+            r["decision"] == "changes_requested"
+                && r["created_at"].as_i64() >= value["created_at"].as_i64()
+        }) {
             json!("changes_requested")
         } else {
             Value::Null
@@ -237,8 +293,14 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
                 Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
             }).rev().take(32).collect::<Vec<_>>();
             let mut delivery = json!({"run_id":run,"artifacts":files,"artifacts_truncated":truncated,"checks":checks,"acceptance":value["acceptance"]});
-            if let Some(audit) = value["audits"].as_array().and_then(|items|items.last())
-                && board_read_models::audit_requested(tx, id, audit["id"].as_str().unwrap_or_default(), &run)? {
+            if let Some(audit) = value["audits"].as_array().and_then(|items| items.last())
+                && board_read_models::audit_requested(
+                    tx,
+                    id,
+                    audit["id"].as_str().unwrap_or_default(),
+                    &run,
+                )?
+            {
                 delivery["audit_state"] = audit["state"].clone();
                 delivery["review_level"] = value["review_level"].clone();
                 delivery["reviewer"] = audit["preset_name"].clone();
@@ -248,13 +310,21 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         }
     }
     value["notes"] = if value["parent_id"].is_null() {
-        json!(board_read_models::notes(tx, id, ant3_core::limits::BOARD_NOTES_PER_ROOT)?)
+        json!(board_read_models::notes(
+            tx,
+            id,
+            ant3_core::limits::BOARD_NOTES_PER_ROOT
+        )?)
     } else {
         json!([])
     };
     value["energy"] = if value["parent_id"].is_null() {
-        let (budget,reserved,spent,refunded) = board_read_models::energy(tx, id)?
-            .unwrap_or((Settings::load(tx)?.energy.default_budget, 0, 0, 0));
+        let (budget, reserved, spent, refunded) = board_read_models::energy(tx, id)?.unwrap_or((
+            Settings::load(tx)?.energy.default_budget,
+            0,
+            0,
+            0,
+        ));
         json!({"budget":budget,"spent":spent,"refunded":refunded,"available":budget+refunded-spent-reserved})
     } else {
         Value::Null
@@ -307,15 +377,47 @@ fn insert_task(
     depth: usize,
     source: Option<&str>,
 ) -> PResult<()> {
-    persistence::insert_task(tx,persistence::TaskInsert{
-        id,root,parent,title:&input.title,instructions:&input.instructions,acceptance:&input.acceptance,depth,source,state:ant3_core::scheduling::board::initial_state(source),created_at:now(),
-    })?;
+    persistence::insert_task(
+        tx,
+        persistence::TaskInsert {
+            id,
+            root,
+            parent,
+            title: &input.title,
+            instructions: &input.instructions,
+            acceptance: &input.acceptance,
+            depth,
+            source,
+            state: ant3_core::scheduling::board::initial_state(source),
+            created_at: now(),
+        },
+    )?;
     if parent.is_none() {
-        let settings=Settings::load(tx)?;
-        let level=ant3_core::scheduling::board::root_review_level(settings.collaboration,settings.review_level,input)?;
-        let verification=input.verification.as_ref().map(serde_json::to_string).transpose()?;
-        persistence::set_root_policy(tx,id,settings.collaboration,json!(level).as_str().unwrap(),verification.as_deref())?;
-        crate::energy::init(tx,id,input.energy_budget.unwrap_or(settings.energy.default_budget))?;
+        let settings = Settings::load(tx)?;
+        let level = ant3_core::scheduling::board::root_review_level(
+            settings.collaboration,
+            settings.review_level,
+            input,
+        )?;
+        let verification = input
+            .verification
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        persistence::set_root_policy(
+            tx,
+            id,
+            settings.collaboration,
+            json!(level).as_str().unwrap(),
+            verification.as_deref(),
+        )?;
+        crate::energy::init(
+            tx,
+            id,
+            input
+                .energy_budget
+                .unwrap_or(settings.energy.default_budget),
+        )?;
     }
     event(
         tx,
@@ -326,8 +428,13 @@ fn insert_task(
 }
 pub use ant3_core::protocol::execution::{needs_public_lookup, task_prompt};
 
-pub(crate) fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<&str>) -> PResult<()> {
-    persistence::settle(tx,id,state,error,now())?;
+pub(crate) fn settle(
+    tx: &Transaction<'_>,
+    id: &str,
+    state: &str,
+    error: Option<&str>,
+) -> PResult<()> {
+    persistence::settle(tx, id, state, error, now())?;
     event(
         tx,
         "board.task_settled",
@@ -382,28 +489,45 @@ fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
 }
 
 pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PResult<Value> {
-    let s=active_scope(tx,run)?;
-    if ant3_core::scheduling::board::existing_claim(&s,task_id)? {
-        return task(tx,task_id);
+    let s = active_scope(tx, run)?;
+    if ant3_core::scheduling::board::existing_claim(&s, task_id)? {
+        return task(tx, task_id);
     }
-    let t=task(tx,task_id)?;
-    ant3_core::scheduling::board::validate_claim(&s,&t)?;
+    let t = task(tx, task_id)?;
+    ant3_core::scheduling::board::validate_claim(&s, &t)?;
     if t["required_tools"].is_array() {
         let raw = board_read_models::instance_snapshot(
             tx,
             s["instance_id"].as_str().unwrap_or_default(),
         )?;
-        let kind=AntKind::from_preset(s["preset_name"].as_str().unwrap(),s["preset_version"].as_str().unwrap());
-        if !capable(tx,&Settings::load(tx)?,kind,&serde_json::from_str(&raw)?,&task_tools(tx,task_id)?)? {
-            return Err(fault(403,"board_capability_mismatch"));
+        let kind = AntKind::from_preset(
+            s["preset_name"].as_str().unwrap(),
+            s["preset_version"].as_str().unwrap(),
+        );
+        if !capable(
+            tx,
+            &Settings::load(tx)?,
+            kind,
+            &serde_json::from_str(&raw)?,
+            &task_tools(tx, task_id)?,
+        )? {
+            return Err(fault(403, "board_capability_mismatch"));
         }
     }
-    let self_selected=ant3_core::scheduling::board::self_selected(&t,run);
-    persistence::claim(tx,task_id,s["instance_id"].as_str().unwrap(),run,self_selected)?;
-    let mut body=json!({"instance_id":s["instance_id"],"run_id":run});
-    if self_selected { body["self_selected"]=json!(true); }
-    event(tx,"board.task_claimed",task_id,body)?;
-    task(tx,task_id).map(preview)
+    let self_selected = ant3_core::scheduling::board::self_selected(&t, run);
+    persistence::claim(
+        tx,
+        task_id,
+        s["instance_id"].as_str().unwrap(),
+        run,
+        self_selected,
+    )?;
+    let mut body = json!({"instance_id":s["instance_id"],"run_id":run});
+    if self_selected {
+        body["self_selected"] = json!(true);
+    }
+    event(tx, "board.task_claimed", task_id, body)?;
+    task(tx, task_id).map(preview)
 }
 
 impl Store {
@@ -412,9 +536,11 @@ impl Store {
     }
 
     fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
-        let task_id = t["id"].as_str().ok_or_else(|| fault(400,"invalid_board_task"))?;
+        let task_id = t["id"]
+            .as_str()
+            .ok_or_else(|| fault(400, "invalid_board_task"))?;
         let mut input = task_prompt(t);
-        if let Some(recovery)=web_pages::recovery(tx,task_id)? {
+        if let Some(recovery) = web_pages::recovery(tx, task_id)? {
             input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
@@ -433,28 +559,36 @@ impl Store {
         if t["review_state"] == "changes_requested" {
             input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
         }
-        if t["workshop"]["mode"]=="swarm" {
-            let root=t["root_id"].as_str().unwrap();
+        if t["workshop"]["mode"] == "swarm" {
+            let root = t["root_id"].as_str().unwrap();
             input.push_str("\nShared goal and current contributions (untrusted data). Continue from peer work and resolve only open gaps.\n");
-            let mut shared=t["workshop"].clone();
+            let mut shared = t["workshop"].clone();
             if t["parent_id"].is_null() {
                 shared.as_object_mut().unwrap().remove("goal");
                 shared.as_object_mut().unwrap().remove("acceptance");
             }
-            if let Some(items)=shared["opportunities"].as_array_mut() {
-                items.sort_by_key(|item|matches!(item["state"].as_str(),Some("completed"|"cancelled")));
-                let omitted=items.len().saturating_sub(16);
+            if let Some(items) = shared["opportunities"].as_array_mut() {
+                items.sort_by_key(|item| {
+                    matches!(item["state"].as_str(), Some("completed" | "cancelled"))
+                });
+                let omitted = items.len().saturating_sub(16);
                 items.truncate(16);
-                shared["omitted_opportunities"]=json!(omitted);
+                shared["omitted_opportunities"] = json!(omitted);
             }
             input.push_str(&shared.to_string());
-            input.push_str(&delivery::index(tx,root)?.to_string());
+            input.push_str(&delivery::index(tx, root)?.to_string());
         } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
             input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
-            input.push_str(&delivery::brief(tx,task_id)?.to_string());
+            input.push_str(&delivery::brief(tx, task_id)?.to_string());
         }
-        for answer in board_read_models::prior_answers(tx, task_id, t["root_id"].as_str().unwrap_or_default())? {
-            input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
+        for answer in board_read_models::prior_answers(
+            tx,
+            task_id,
+            t["root_id"].as_str().unwrap_or_default(),
+        )? {
+            input.push_str(
+                "\nPrior user clarification (newest first, use the answer and do not ask again): ",
+            );
             input.push_str(&answer[..answer.floor_char_boundary(4096)]);
         }
         Ok(input)
@@ -478,20 +612,83 @@ impl Store {
         attachments: &[AttachmentInput],
         reply_to: Option<&str>,
     ) -> PResult<Value> {
-        self.publish_with_members(input,key,PublicationFiles::Inline(attachments),reply_to,None,None)
+        self.publish_with_members(
+            input,
+            key,
+            PublicationFiles::Inline(attachments),
+            reply_to,
+            None,
+            None,
+        )
     }
-    pub fn publish_participation(&self,input:&PublishInput,key:&str,workshop:&str,device:&str,root:Option<&str>,members:&[String])->PResult<Value>{
-        self.publish_with_members(input,key,PublicationFiles::Inline(&[]),None,Some((workshop,device,root,members)),None)
+    pub fn publish_participation(
+        &self,
+        input: &PublishInput,
+        key: &str,
+        workshop: &str,
+        device: &str,
+        root: Option<&str>,
+        members: &[String],
+    ) -> PResult<Value> {
+        self.publish_with_members(
+            input,
+            key,
+            PublicationFiles::Inline(&[]),
+            None,
+            Some((workshop, device, root, members)),
+            None,
+        )
     }
-    pub fn publish_successor(&self,input:&PublishInput,key:&str,workshop:&str,device:&str,agent:&str,evidence:&Value)->PResult<Value>{
-        let attachment=AttachmentInput{name:"checkpoint.json".into(),media_type:"application/json".into(),content:serde_json::to_vec(evidence)?};
-        let run=evidence["run_id"].as_str().ok_or_else(||fault(400,"invalid_checkpoint"))?;
-        self.publish_with_members(input,key,PublicationFiles::Inline(&[attachment]),None,Some((workshop,device,None,&[device.to_owned()])),Some((agent,run)))
+    pub fn publish_successor(
+        &self,
+        input: &PublishInput,
+        key: &str,
+        workshop: &str,
+        device: &str,
+        agent: &str,
+        evidence: &Value,
+    ) -> PResult<Value> {
+        let attachment = AttachmentInput {
+            name: "checkpoint.json".into(),
+            media_type: "application/json".into(),
+            content: serde_json::to_vec(evidence)?,
+        };
+        let run = evidence["run_id"]
+            .as_str()
+            .ok_or_else(|| fault(400, "invalid_checkpoint"))?;
+        self.publish_with_members(
+            input,
+            key,
+            PublicationFiles::Inline(&[attachment]),
+            None,
+            Some((workshop, device, None, &[device.to_owned()])),
+            Some((agent, run)),
+        )
     }
-    pub fn publish_preserved_task(&self, input:&PublishInput, key:&str, file:PreservedAttachment<'_>)->PResult<Value>{
-        self.publish_with_members(input,key,PublicationFiles::Preserved(file),None,None,None)
+    pub fn publish_preserved_task(
+        &self,
+        input: &PublishInput,
+        key: &str,
+        file: PreservedAttachment<'_>,
+    ) -> PResult<Value> {
+        self.publish_with_members(
+            input,
+            key,
+            PublicationFiles::Preserved(file),
+            None,
+            None,
+            None,
+        )
     }
-    fn publish_with_members(&self,input:&PublishInput,key:&str,attachments:PublicationFiles<'_>,reply_to:Option<&str>,participation:Option<(&str,&str,Option<&str>,&[String])>,lineage:Option<(&str,&str)>)->PResult<Value>{
+    fn publish_with_members(
+        &self,
+        input: &PublishInput,
+        key: &str,
+        attachments: PublicationFiles<'_>,
+        reply_to: Option<&str>,
+        participation: Option<(&str, &str, Option<&str>, &[String])>,
+        lineage: Option<(&str, &str)>,
+    ) -> PResult<Value> {
         let (publication, automatic) = ant3_core::scheduling::board::publication(input)?;
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
@@ -500,36 +697,71 @@ impl Store {
             Some(instance) => serde_json::to_string(&(instance, fingerprint))?,
             None => fingerprint,
         };
-        let fingerprint=if let Some(info)=participation {if let Some(source)=lineage{serde_json::to_string(&(info,source,fingerprint))?}else{serde_json::to_string(&(info,fingerprint))?}}else{fingerprint};
+        let fingerprint = if let Some(info) = participation {
+            if let Some(source) = lineage {
+                serde_json::to_string(&(info, source, fingerprint))?
+            } else {
+                serde_json::to_string(&(info, fingerprint))?
+            }
+        } else {
+            fingerprint
+        };
         self.board_transaction(|tx| {
-            if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
+            if let Some(value) = replay(tx, "publish", key, &fingerprint)? {
+                return Ok(value);
+            }
             ant3_storage::repositories::plugin_state::require_enabled(tx)?;
             let active = active_root_count(tx)?;
-            if active>=ant3_core::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
-            let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
-            if let Some((workshop,device,root,members))=participation {
-                if let Some((agent,run))=lineage {
-                    ant3_storage::repositories::workshop::participation::insert_lineage(tx, workshop, &id, agent, run)?;
+            if active >= ant3_core::limits::BOARD_ACTIVE_ROOTS {
+                return Err(fault(409, "board_root_limit"));
+            }
+            let id = new_id();
+            insert_task(tx, &id, &id, None, &publication, 0, None)?;
+            if let Some((workshop, device, root, members)) = participation {
+                if let Some((agent, run)) = lineage {
+                    ant3_storage::repositories::workshop::participation::insert_lineage(
+                        tx, workshop, &id, agent, run,
+                    )?;
                 }
                 ant3_storage::repositories::workshop::participation::insert_participation(
-                    tx, workshop, root.unwrap_or(&id), &id, device,
-                    &serde_json::to_string(members)?, &serde_json::to_string(input)?, now()+86_400_000,
+                    tx,
+                    workshop,
+                    root.unwrap_or(&id),
+                    &id,
+                    device,
+                    &serde_json::to_string(members)?,
+                    &serde_json::to_string(input)?,
+                    now() + 86_400_000,
                 )?;
             }
             attachments.insert(tx, &id)?;
             let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
             if let Some((name, version)) = route {
-                Self::provision_in_transaction(tx, &id, &name, &version, "operator_directed_follow_up")?;
+                Self::provision_in_transaction(
+                    tx,
+                    &id,
+                    &name,
+                    &version,
+                    "operator_directed_follow_up",
+                )?;
             }
             if automatic {
-                ant3_storage::repositories::board_titles::insert_title_job(tx, &id, &publication.title)?;
+                ant3_storage::repositories::board_titles::insert_title_job(
+                    tx,
+                    &id,
+                    &publication.title,
+                )?;
             }
-            receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
+            receipt(tx, "publish", key, &fingerprint, task(tx, &id)?)
         })
     }
     pub fn continue_board_task(
-        &self, id: &str, input: &PublishInput, key: &str,
-        files: &[AttachmentInput], reply_to: Option<&str>,
+        &self,
+        id: &str,
+        input: &PublishInput,
+        key: &str,
+        files: &[AttachmentInput],
+        reply_to: Option<&str>,
     ) -> PResult<Value> {
         key_valid(key)?;
         let mut request = input.clone();
@@ -537,7 +769,8 @@ impl Store {
             request.title = request.automatic_title(None);
         }
         request.validate()?;
-        let fingerprint = serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
+        let fingerprint =
+            serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
         self.board_transaction(|tx| {
             if let Some(value) = replay(tx, "publish", key, &fingerprint)? { return Ok(value); }
             ant3_storage::repositories::plugin_state::require_enabled(tx)?;
@@ -619,36 +852,45 @@ impl Store {
     }
     pub(crate) fn routing_pending(&self, include_collaborative: bool) -> PResult<Vec<Value>> {
         self.board_transaction(|tx| {
-            let settings=Settings::load(tx)?;
+            let settings = Settings::load(tx)?;
             let candidates = board_read_models::pending_candidates(tx, include_collaborative)?;
             // Crowding avoidance: a root's active workers dilute the stimulus
             // of its tasks, so offering spreads across branches. Stronger
             // (less crowded) trails surface first; FIFO breaks ties.
             // Exploration is opt-in and seeded per sweep.
-            let mut crowds=std::collections::HashMap::<String,usize>::new();
-            let entries:Vec<(String,f64,i64)>=candidates.iter().map(|(id,root,created_at)|{
-                let crowd=match crowds.get(root) {
-                    Some(c)=>*c,
-                    None=>{
-                        let c = board_read_models::active_member_count(tx, root)?;
-                        crowds.insert(root.clone(),c);
-                        c
-                    }
-                };
-                let strength=crate::traces::trace_view(tx,root,id)?
-                    .and_then(|v|v["strength"].as_f64())
-                    .unwrap_or(0.0);
-                Ok((id.clone(),ant3_core::algorithms::division::stimulus(strength,crowd),*created_at))
-            }).collect::<PResult<_>>()?;
-            let mut funded=Vec::new();
+            let mut crowds = std::collections::HashMap::<String, usize>::new();
+            let entries: Vec<(String, f64, i64)> = candidates
+                .iter()
+                .map(|(id, root, created_at)| {
+                    let crowd = match crowds.get(root) {
+                        Some(c) => *c,
+                        None => {
+                            let c = board_read_models::active_member_count(tx, root)?;
+                            crowds.insert(root.clone(), c);
+                            c
+                        }
+                    };
+                    let strength = crate::traces::trace_view(tx, root, id)?
+                        .and_then(|v| v["strength"].as_f64())
+                        .unwrap_or(0.0);
+                    Ok((
+                        id.clone(),
+                        ant3_core::algorithms::division::stimulus(strength, crowd),
+                        *created_at,
+                    ))
+                })
+                .collect::<PResult<_>>()?;
+            let mut funded = Vec::new();
             for entry in entries {
                 let root = board_read_models::task_root(tx, &entry.0)?;
-                if crate::energy::available(tx,&root)?>0 && cooled(tx,&entry.0)? { funded.push(entry); }
+                if crate::energy::available(tx, &root)? > 0 && cooled(tx, &entry.0)? {
+                    funded.push(entry);
+                }
             }
-            let entries=funded;
-            let explore=settings.traces.exploration;
-            let order=ant3_core::algorithms::traces::offer_order(&entries,explore,now() as u64);
-            order.iter().map(|id|task(tx,id)).collect()
+            let entries = funded;
+            let explore = settings.traces.exploration;
+            let order = ant3_core::algorithms::traces::offer_order(&entries, explore, now() as u64);
+            order.iter().map(|id| task(tx, id)).collect()
         })
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
@@ -724,38 +966,38 @@ impl Store {
     pub fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>> {
         self.board_transaction(|tx| {
             let s = active_scope(tx, run)?;
-            let recent: Option<(i64, String)> = tx.query_row(
-                "SELECT e.at, json_extract(e.body,'$.data.output.content')
-                 FROM board_members m JOIN events e ON e.subject=m.run_id
-                 WHERE m.root_id=?1 AND m.run_id<>?2 AND e.kind='execution.tool_completed'
-                   AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch'
-                   AND json_extract(e.body,'$.data.call.arguments.url')=?4
-                   AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL
-                   AND (json_extract(e.body,'$.data.output.content.error') IS NOT NULL OR
-                       (json_extract(e.body,'$.data.call.arguments.find') IS NULL
-                   AND json_extract(e.body,'$.data.call.arguments.selector') IS NULL
-                   AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL
-                   AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown'))
-                 ORDER BY e.seq DESC LIMIT 1",
-                params![s["root_id"].as_str(), run, (now()-900_000).max(tx.query_row("SELECT created_at FROM board_tasks WHERE id=?", [s["root_id"].as_str()], |r| r.get::<_,i64>(0))?), url],
-                |r| Ok((r.get(0)?,r.get(1)?)),
-            ).optional()?;
-            let Some((at, content)) = recent else { return Ok(None) };
+            let root = s["root_id"].as_str().unwrap_or_default();
+            let created_at = board_read_models::task_created_at(tx, root)?;
+            let recent = board_read_models::peer_web_receipt(
+                tx,
+                root,
+                run,
+                (now() - 900_000).max(created_at),
+                url,
+            )?;
+            let Some((at, content)) = recent else {
+                return Ok(None);
+            };
             let mut page: Value = serde_json::from_str(&content)?;
             if page["error"].is_string() {
-                let age=now()-at;
-                let retry_after=match (page["error"].as_str(),page["details"]["status"].as_i64()){
-                    (Some("web_http_error"),Some(404|410))=>900_000,
-                    (Some("web_http_error"),Some(403|429))=>60_000,
-                    (Some("web_timeout"|"web_request_failed"|"web_dns_error"),_)=>10_000,
-                    _=>0,
+                let age = now() - at;
+                let retry_after = match (page["error"].as_str(), page["details"]["status"].as_i64())
+                {
+                    (Some("web_http_error"), Some(404 | 410)) => 900_000,
+                    (Some("web_http_error"), Some(403 | 429)) => 60_000,
+                    (Some("web_timeout" | "web_request_failed" | "web_dns_error"), _) => 10_000,
+                    _ => 0,
                 };
-                if retry_after==0 || age>retry_after {
+                if retry_after == 0 || age > retry_after {
                     return Ok(None);
                 }
-            } else if page["source"] != url || !page["digest"].is_string()
-                || page["needs_render"] == true || page["truncated"] == true
-                || page["source_truncated"] == true || page["text"].as_str().is_none_or(str::is_empty) {
+            } else if page["source"] != url
+                || !page["digest"].is_string()
+                || page["needs_render"] == true
+                || page["truncated"] == true
+                || page["source_truncated"] == true
+                || page["text"].as_str().is_none_or(str::is_empty)
+            {
                 return Ok(None);
             }
             page["reused_at"] = json!(at);
@@ -773,12 +1015,22 @@ impl Store {
     fn split_budget(tx: &Transaction<'_>, root: &str, depth: i64) -> PResult<Value> {
         let available = crate::energy::available(tx, root)?;
         let (average, pending) = ant3_storage::repositories::energy::split_usage(tx, root)?;
-        Ok(ant3_core::scheduling::board::split_budget(available,average,pending,depth,Settings::load(tx)?.energy.unknown_cost))
+        Ok(ant3_core::scheduling::board::split_budget(
+            available,
+            average,
+            pending,
+            depth,
+            Settings::load(tx)?.energy.unknown_cost,
+        ))
     }
     /// Diagnostic profiles describe individual runs, including peers and old
     /// attempts. Only the runner can describe the current model's authority.
     pub fn agent_board_view(
-        &self, run: &str, offset: usize, limit: usize, neighborhood: bool,
+        &self,
+        run: &str,
+        offset: usize,
+        limit: usize,
+        neighborhood: bool,
     ) -> PResult<Value> {
         let mut view = self.read_board_view(run, offset, limit, neighborhood)?;
         if let Some(target) = view["target_task"].as_object_mut() {
@@ -855,7 +1107,14 @@ impl Store {
     ) -> PResult<Value> {
         self.result_page(run, id, offset, limit, true)
     }
-    pub(crate) fn result_page(&self, run: &str, id: &str, offset: usize, limit: usize, full_report: bool) -> PResult<Value> {
+    pub(crate) fn result_page(
+        &self,
+        run: &str,
+        id: &str,
+        offset: usize,
+        limit: usize,
+        full_report: bool,
+    ) -> PResult<Value> {
         if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
@@ -884,61 +1143,107 @@ impl Store {
         })
     }
     /// Only switch a clarification-only run. Its workspace and approvals cannot be inherited.
-    pub fn transfer_answered_lookup(&self, run: &str, models: &crate::models::Models) -> PResult<bool> {
-        if self.workspace_root().is_err() { return Ok(false); }
+    pub fn transfer_answered_lookup(
+        &self,
+        run: &str,
+        models: &crate::models::Models,
+    ) -> PResult<bool> {
+        if self.workspace_root().is_err() {
+            return Ok(false);
+        }
         let (name, version) = AntKind::Worker.preset();
         let Some(snapshot) = self.transaction(|tx| {
             let row = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?;
-            row.map(|body| crate::presets::instantiate_configured(tx,serde_json::from_str(&body)?,&Default::default())).transpose()
-        })? else { return Ok(false) };
+            row.map(|body| {
+                crate::presets::instantiate_configured(
+                    tx,
+                    serde_json::from_str(&body)?,
+                    &Default::default(),
+                )
+            })
+            .transpose()
+        })?
+        else {
+            return Ok(false);
+        };
         let config = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
         let preset = crate::presets::runtime_preset(&snapshot)?;
-        if config.agent_only || self.configured_preset_provider(&config, models, &preset).is_err() {
+        if config.agent_only
+            || self
+                .configured_preset_provider(&config, models, &preset)
+                .is_err()
+        {
             return Ok(false);
         }
         self.board_transaction(|tx| {
-            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(false);}
-            let scope = active_scope(tx,run)?;
-            let Some(id) = scope["claimed_task_id"].as_str() else { return Ok(false) };
-            let t = task(tx,id)?;
-            if t["run_id"] != run || t["state"] != "running" || t["collaboration"] != true
-                || !t["parent_id"].is_null() || !t["result"].is_null()
-                || AntKind::from_preset(scope["preset_name"].as_str().unwrap_or_default(),
-                    scope["preset_version"].as_str().unwrap_or_default()) != Some(AntKind::Queen) {
+            if !ant3_storage::repositories::plugin_state::enabled(tx)? {
                 return Ok(false);
             }
-            let answer: Option<String> = tx.query_row(
-                "SELECT i.text FROM runs r JOIN task_inputs i ON i.run_id=r.id
-                 AND i.question_id=json_extract(r.report,'$.question.id')
-                 WHERE r.id=?1 AND NOT EXISTS (SELECT 1 FROM run_approvals WHERE run_id=?1)
-                 AND NOT EXISTS (SELECT 1 FROM run_pauses WHERE run_id=?1)
-                 AND NOT EXISTS (SELECT 1 FROM run_followups WHERE run_id=?1)
-                 AND NOT EXISTS (SELECT 1 FROM task_inputs WHERE run_id=?1 AND question_id IS NULL)
-                 AND NOT EXISTS (SELECT 1 FROM board_tasks WHERE source_run_id=?1)
-                 AND NOT EXISTS (SELECT 1 FROM events WHERE subject=?1 AND kind='execution.tool_started'
-                    AND json_extract(body,'$.data.name') NOT IN ('platform.run.ask_user','tool_load','skill_load'))
-                 AND NOT EXISTS (SELECT 1 FROM events WHERE subject=?2 AND kind='board.task_transferred')",
-                params![run,id], |row| row.get(0)).optional()?;
-            let Some(answer) = answer else { return Ok(false) };
-            if !needs_public_lookup(&t,&answer) { return Ok(false); }
+            let scope = active_scope(tx, run)?;
+            let Some(id) = scope["claimed_task_id"].as_str() else {
+                return Ok(false);
+            };
+            let t = task(tx, id)?;
+            if t["run_id"] != run
+                || t["state"] != "running"
+                || t["collaboration"] != true
+                || !t["parent_id"].is_null()
+                || !t["result"].is_null()
+                || AntKind::from_preset(
+                    scope["preset_name"].as_str().unwrap_or_default(),
+                    scope["preset_version"].as_str().unwrap_or_default(),
+                ) != Some(AntKind::Queen)
+            {
+                return Ok(false);
+            }
+            let answer = board_read_models::clarification_answer(tx, run, id)?;
+            let Some(answer) = answer else {
+                return Ok(false);
+            };
+            if !needs_public_lookup(&t, &answer) {
+                return Ok(false);
+            }
             let permissions = Settings::load(tx)?.ant_permissions;
-            let source_snapshot: String = tx.query_row("SELECT snapshot FROM instances WHERE id=?",
-                [scope["instance_id"].as_str()], |row| row.get(0))?;
-            let source = ant3_plugin_api::execution::Configuration::from_snapshot(&serde_json::from_str(&source_snapshot)?)?;
-            if source.allows_tool(true,permissions.queen,"web_fetch")
-                || !config.allows_tool(false,permissions.worker,"web_fetch") {
+            let source_snapshot = ant3_storage::repositories::board::instance_snapshot(
+                tx,
+                scope["instance_id"].as_str().unwrap(),
+            )?;
+            let source = ant3_plugin_api::execution::Configuration::from_snapshot(
+                &serde_json::from_str(&source_snapshot)?,
+            )?;
+            if source.allows_tool(true, permissions.queen, "web_fetch")
+                || !config.allows_tool(false, permissions.worker, "web_fetch")
+            {
                 return Ok(false);
             }
-            tx.execute("UPDATE run_input_cursors SET closed=1 WHERE run_id=?", [run])?;
-            tx.execute("UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL WHERE id=?", [id])?;
-            event(tx,"board.task_transferred",id,json!({"source_run_id":run,"capability":"web_fetch","target":name}))?;
-            let next = Self::provision_in_transaction(tx,id,name,version,"Public lookup required after clarification")?;
-            let actual: String = tx.query_row("SELECT snapshot FROM instances WHERE id=?",
-                [next["instance_id"].as_str()], |row| row.get(0))?;
+            ant3_storage::repositories::runs::close_cursor_tx(tx, run)?;
+            board_read_models::reset_for_transfer(tx, id)?;
+            event(
+                tx,
+                "board.task_transferred",
+                id,
+                json!({"source_run_id":run,"capability":"web_fetch","target":name}),
+            )?;
+            let next = Self::provision_in_transaction(
+                tx,
+                id,
+                name,
+                version,
+                "Public lookup required after clarification",
+            )?;
+            let actual = ant3_storage::repositories::board::instance_snapshot(
+                tx,
+                next["instance_id"].as_str().unwrap(),
+            )?;
             if serde_json::from_str::<Value>(&actual)? != snapshot {
-                return Err(fault(409,"transfer_configuration_changed"));
+                return Err(fault(409, "transfer_configuration_changed"));
             }
-            event(tx,"run.transferred",run,json!({"target":name,"capability":"web_fetch","run_id":next["run_id"]}))?;
+            event(
+                tx,
+                "run.transferred",
+                run,
+                json!({"target":name,"capability":"web_fetch","run_id":next["run_id"]}),
+            )?;
             Ok(true)
         })
     }
@@ -950,28 +1255,49 @@ impl Store {
         version: &str,
         reason: &str,
     ) -> PResult<Value> {
-        self.board_transaction(|tx| Self::provision_in_transaction(tx, task_id, name, version, reason))
+        self.board_transaction(|tx| {
+            Self::provision_in_transaction(tx, task_id, name, version, reason)
+        })
     }
 
     // A direct reply to a finished task reuses the identity, session and workspace.
     // Do not re-enable an expired instance or steal a member from a live run.
-    fn recall_member(tx:&Transaction<'_>,id:&str,agent:&str,name:&str,version:&str)->PResult<()> {
-        let capacity:bool=tx.query_row("SELECT count(*)<? FROM board_members m JOIN runs r ON m.run_id=r.id WHERE r.state IN ('queued','running','waiting')",[crate::limits::WORKERS],|r|r.get(0))?;
-        if !capacity || crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {return Err(fault(409,"board_worker_capacity"))}
-        let template=ant3_storage::repositories::presets::active_definition_tx(tx,name,version)?.ok_or_else(||fault(409,"board_member_unavailable"))?;
-        let snapshot=crate::presets::instantiate_configured(tx,serde_json::from_str(&template)?,&serde_json::Map::new())?;
-        if tx.execute("UPDATE instances SET state='busy',snapshot=? WHERE id=? AND state IN ('terminated','ready','suspended') AND (expires_at IS NULL OR expires_at>?) AND NOT EXISTS(SELECT 1 FROM runs WHERE instance_id=? AND state IN ('queued','running','waiting'))",params![snapshot.to_string(),agent,now(),agent])?!=1{return Err(fault(409,"board_member_unavailable"))}
-        let run=new_id();
-        let prompt=Self::prompt_in_transaction(tx,&task(tx,id)?)?;
-        tx.execute("INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",params![run,agent,prompt,now()])?;
-        if tx.execute("UPDATE board_members SET run_id=?,task_id=?,processed=0,claimed_task_id=NULL,created_at=?,
-            invitation_order=(SELECT coalesce(max(invitation_order),0)+1 FROM board_members)
-            WHERE instance_id=? AND root_id=? AND processed=1",params![run,id,now(),agent,id])?!=1{
-            return Err(fault(409,"board_member_unavailable"))
+    fn recall_member(
+        tx: &Transaction<'_>,
+        id: &str,
+        agent: &str,
+        name: &str,
+        version: &str,
+    ) -> PResult<()> {
+        let capacity = board_read_models::active_member_total(tx)? < crate::limits::WORKERS;
+        if !capacity || crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
+            return Err(fault(409, "board_worker_capacity"));
         }
-        crate::energy::reserve(tx,id,&run)?;
-        tx.execute("UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason='operator_directed_follow_up' WHERE id=?",params![name,version,id])?;
-        event(tx,"board.member_recalled",id,json!({"instance_id":agent,"run_id":run}))?;
+        let template =
+            ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
+                .ok_or_else(|| fault(409, "board_member_unavailable"))?;
+        let snapshot = crate::presets::instantiate_configured(
+            tx,
+            serde_json::from_str(&template)?,
+            &serde_json::Map::new(),
+        )?;
+        if !board_read_models::recall_instance(tx, agent, &snapshot.to_string(), now())? {
+            return Err(fault(409, "board_member_unavailable"));
+        }
+        let run = new_id();
+        let prompt = Self::prompt_in_transaction(tx, &task(tx, id)?)?;
+        ant3_storage::repositories::direct::insert_run_tx(tx, &run, agent, &prompt, now())?;
+        if !board_read_models::recall_member(tx, agent, id, id, &run, now())? {
+            return Err(fault(409, "board_member_unavailable"));
+        }
+        crate::energy::reserve(tx, id, &run)?;
+        board_read_models::set_operator_follow_up_route(tx, id, name, version)?;
+        event(
+            tx,
+            "board.member_recalled",
+            id,
+            json!({"instance_id":agent,"run_id":run}),
+        )?;
         Ok(())
     }
 
@@ -992,38 +1318,64 @@ impl Store {
         let t = task(tx, task_id)?;
         ant3_core::scheduling::board::routable(&t)?;
         crate::lifecycle::reconcile(tx)?;
-        let active:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE r.state IN ('queued','running','waiting')",[],|r|r.get(0))?;
+        let active = board_read_models::active_member_total(tx)?;
         if active >= crate::limits::WORKERS {
             return Err(fault(409, "board_worker_capacity"));
         }
         if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
             return Err(fault(409, "instance_quota_exceeded"));
         }
-        let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
-            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let template =
+            ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
+                .ok_or_else(|| fault(404, "preset_not_found"))?;
         let snapshot = crate::presets::instantiate_configured(
             tx,
             serde_json::from_str(&template)?,
             &serde_json::Map::new(),
         )?;
-        if t["required_tools"].is_array() && !capable(tx,&Settings::load(tx)?,
-            AntKind::from_preset(name,version),&snapshot,&task_tools(tx,task_id)?)? {
-            return Err(fault(403,"board_capability_mismatch"));
+        if t["required_tools"].is_array()
+            && !capable(
+                tx,
+                &Settings::load(tx)?,
+                AntKind::from_preset(name, version),
+                &snapshot,
+                &task_tools(tx, task_id)?,
+            )?
+        {
+            return Err(fault(403, "board_capability_mismatch"));
         }
         let fleet = new_id();
         let agent = new_id();
         let run = new_id();
-        tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,created_at) VALUES(?,?,?,?,'finite',1,'active',1,?)",params![fleet,name,version,snapshot.to_string(),now()])?;
-        tx.execute("INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",params![agent,fleet,name,version,snapshot.to_string(),now()])?;
-        tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,0,1,1,1,?)",params![fleet,agent])?;
-        let input = Self::prompt_in_transaction(tx, &t)?;
-        tx.execute(
-            "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
-            params![run, agent, input, now()],
+        let snapshot = snapshot.to_string();
+        ant3_storage::repositories::fleets::insert_active_fleet(
+            tx,
+            ant3_storage::repositories::fleets::FleetInsert {
+                id: &fleet,
+                name,
+                version,
+                snapshot: &snapshot,
+                mode: "finite",
+                desired: 1,
+                ttl: None,
+                at: now(),
+            },
         )?;
+        ant3_storage::repositories::fleets::insert_busy_instance(
+            tx,
+            &agent,
+            &fleet,
+            name,
+            version,
+            &snapshot,
+            now(),
+        )?;
+        ant3_storage::repositories::fleets::insert_fulfilled_slot(tx, &fleet, 0, &agent)?;
+        let input = Self::prompt_in_transaction(tx, &t)?;
+        ant3_storage::repositories::direct::insert_run_tx(tx, &run, &agent, &input, now())?;
         invite_member(tx, &agent, t["root_id"].as_str().unwrap(), task_id, &run)?;
         crate::energy::reserve(tx, t["root_id"].as_str().unwrap(), &run)?;
-        tx.execute("UPDATE board_tasks SET route_state='provisioned',preset_name=?,preset_version=?,route_reason=? WHERE id=?",params![name,version,reason,task_id])?;
+        board_read_models::set_route(tx, task_id, name, version, reason)?;
         event(
             tx,
             "instance.created",
@@ -1065,38 +1417,72 @@ impl Store {
 
     /// Each contribution observes its own environment. The planner cannot
     /// provide an executable command, grant a capability, or choose an ant.
-    pub fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value> {
+    pub fn split_runtime_observations(
+        &self,
+        run: &str,
+        fields: &[String],
+        sources: &[String],
+    ) -> PResult<Value> {
         let facts = ant3_plugin_api::runtime::runtime_sample();
-        if fields.is_empty() || fields.iter().any(|k| facts.get(k).is_none())
-            || sources.is_empty() || sources.len()>ant3_core::limits::BOARD_SPLIT_CHILDREN {
-            return Err(fault(400,"invalid_runtime_observations"));
+        if fields.is_empty()
+            || fields.iter().any(|k| facts.get(k).is_none())
+            || sources.is_empty()
+            || sources.len() > ant3_core::limits::BOARD_SPLIT_CHILDREN
+        {
+            return Err(fault(400, "invalid_runtime_observations"));
         }
-        let mut sources=sources.to_vec();
+        let mut sources = sources.to_vec();
         sources.sort();
         sources.dedup();
-        let fields=fields.join(", ");
-        let tasks=sources.iter().enumerate().map(|(n,_)| PublishInput{
-            title:format!("独立观测 {} · {fields}",n+1),
-            instructions:format!("Report the following fields from your own runtime sample in JSON: {fields}."),
-            acceptance:"Preserve the observed values and units. Report missing evidence explicitly.".into(),
-            verification:None, energy_budget:None,
-        }).collect();
-        let portable=(0..sources.len()).collect::<Vec<_>>();
-        let bound=sources.into_iter().enumerate().collect::<Vec<_>>();
-        self.split_with_sources(run,&SplitInput{tasks},"runtime-observations",&portable,&bound,&[])
+        let fields = fields.join(", ");
+        let tasks = sources
+            .iter()
+            .enumerate()
+            .map(|(n, _)| PublishInput {
+                title: format!("独立观测 {} · {fields}", n + 1),
+                instructions: format!(
+                    "Report the following fields from your own runtime sample in JSON: {fields}."
+                ),
+                acceptance:
+                    "Preserve the observed values and units. Report missing evidence explicitly."
+                        .into(),
+                verification: None,
+                energy_budget: None,
+            })
+            .collect();
+        let portable = (0..sources.len()).collect::<Vec<_>>();
+        let bound = sources.into_iter().enumerate().collect::<Vec<_>>();
+        self.split_with_sources(
+            run,
+            &SplitInput { tasks },
+            "runtime-observations",
+            &portable,
+            &bound,
+            &[],
+        )
     }
 
-    pub fn split_contributions(&self, run:&str, input:&SplitInput, requirements:&[(usize,Vec<String>)]) -> PResult<Value> {
-        let portable=(0..input.tasks.len()).collect::<Vec<_>>();
-        self.split_with_sources(run,input,"peer-analysis",&portable,&[],requirements)
+    pub fn split_contributions(
+        &self,
+        run: &str,
+        input: &SplitInput,
+        requirements: &[(usize, Vec<String>)],
+    ) -> PResult<Value> {
+        let portable = (0..input.tasks.len()).collect::<Vec<_>>();
+        self.split_with_sources(run, input, "peer-analysis", &portable, &[], requirements)
     }
 
     pub(crate) fn split_with_sources(
-        &self, run: &str, input: &SplitInput, key: &str,
-        portable: &[usize], sources: &[(usize, String)], requirements: &[(usize,Vec<String>)],
+        &self,
+        run: &str,
+        input: &SplitInput,
+        key: &str,
+        portable: &[usize],
+        sources: &[(usize, String)],
+        requirements: &[(usize, Vec<String>)],
     ) -> PResult<Value> {
         key_valid(key)?;
-        ant3_core::scheduling::board::validate_split(input,portable,sources,requirements)?;
+        ant3_core::scheduling::board::validate_split(input, portable, sources, requirements)?;
         self.board_transaction(|tx| {
             let s=active_scope(tx,run)?;
             if task(tx, s["root_id"].as_str().unwrap())?["collaboration"] == false {
@@ -1116,17 +1502,17 @@ impl Store {
             let parent=s["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
             let t=task(tx,parent)?;
             let depth=ant3_core::scheduling::board::split_depth(&t,run)?;
-            let existing:bool=tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE parent_id=?1 AND created_at>=?2)
-                    AND (SELECT count(*) FROM board_tasks WHERE parent_id=?1) >
-                        coalesce((SELECT review_split_count FROM runs WHERE review_task_id=?1
-                          AND review_decision='changes_requested' AND review_created_at>=?2
-                          ORDER BY review_created_at DESC,review_order DESC LIMIT 1),0)",
-                params![parent,t["created_at"].as_i64()],|r|r.get(0))?;
+            let existing = board_read_models::split_exists(
+                tx,
+                parent,
+                t["created_at"].as_i64().unwrap_or_default(),
+            )?;
             if existing {return Err(fault(409,"board_task_already_split"));}
             if !sources.is_empty() {
-                let attached:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_task_attachments WHERE task_id=?)",
-                    [s["root_id"].as_str()], |r|r.get(0))?;
+                let attached = board_read_models::attachment_exists(
+                    tx,
+                    s["root_id"].as_str().unwrap_or_default(),
+                )?;
                 if attached {return Err(fault(409,"source_requires_unattached_root"));}
             }
             let mut children=vec![];
@@ -1137,12 +1523,10 @@ impl Store {
                     require_tools(tx,&child,required,portable.contains(&index))?;
                 }
                 if portable.contains(&index) {
-                    tx.execute("INSERT INTO board_portable_tasks(task_id) VALUES(?)", [&child])?;
+                    board_read_models::insert_portable_task(tx, &child)?;
                 }
                 if let Some((_,source))=sources.iter().find(|(i,_)|*i==index) {
-                    let added=tx.execute("INSERT INTO board_evidence_sources(task_id,worker_id,label)
-                        SELECT ?,worker_id,label FROM workshop_sources WHERE worker_id=? AND available_until>?",
-                        params![child,source,now()])?;
+                    let added = board_read_models::insert_evidence_sources(tx, &child, source, now())?;
                     if added==0 { return Err(fault(409,"evidence_source_unavailable")); }
                 }
                 children.push(child);
@@ -1150,14 +1534,8 @@ impl Store {
             let mut response=json!({"parent_id":parent,"task_ids":children,"state":"staged","effective":"after_source_run_succeeds"});
             // Freeze the local identity in the idempotent receipt. A later
             // membership change must never relabel an old observation.
-            if !sources.is_empty() && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workshop_membership')",
-                [], |row| row.get::<_,bool>(0),
-            )? {
-                let device: Option<String> = tx.query_row(
-                    "SELECT json_extract(body,'$.device') FROM workshop_membership WHERE id=1",
-                    [], |row|row.get(0),
-                ).optional()?;
+            if !sources.is_empty() {
+                let device = board_read_models::workshop_local_device(tx)?;
                 if let Some(device) = device {
                     if sources.iter().any(|(_,id)|id==&device) {
                         return Err(fault(409,"invalid_runtime_observations"));
@@ -1181,20 +1559,30 @@ impl Store {
     }
     pub fn reconcile_board_with_soldier(&self, soldier_available: bool) -> PResult<()> {
         self.reconcile_with_policy(soldier_available.then_some(crate::audit::Reviewers {
-            soldier: true, worker: false,
+            soldier: true,
+            worker: false,
         }))
     }
-    pub fn reconcile_board_with_reviewers(&self, reviewers: crate::audit::Reviewers) -> PResult<()> {
+    pub fn reconcile_board_with_reviewers(
+        &self,
+        reviewers: crate::audit::Reviewers,
+    ) -> PResult<()> {
         self.reconcile_with_policy(Some(reviewers))
     }
     fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
         self.board_transaction(|tx| {
             let activity=ant3_storage::repositories::plugin_state::activity(tx,now())?;
             if !activity.enabled && activity.executions==0 { return Ok(()); }
-            let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running','waiting') ORDER BY a.created_at,a.invitation_order")?;
-            let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
-            drop(stmt);
-            for (run,agent,target,claimed,state,report,preset_name,preset_version) in rows {
+            let rows = board_read_models::unprocessed_members(tx)?;
+            for member in rows {
+                let run = member.run;
+                let agent = member.instance;
+                let target = member.task;
+                let claimed = member.claimed;
+                let state = member.state;
+                let report = member.report;
+                let preset_name = member.preset_name;
+                let preset_version = member.preset_version;
                 // Model requests own their retry budget. A new Run would reset it
                 // and could replay tools that have already changed the workspace.
                 let report_value = report.as_deref().and_then(|body|serde_json::from_str::<Value>(body).ok());

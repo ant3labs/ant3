@@ -50,7 +50,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 的 Platform SQL 下沉已经恢复，当前仍未收口。按 SQL 关键字和 SQLite 类型的统一审计口径重新扫描，`crates/ant3-platform/src` 仍有 694 行匹配。对 Server 使用同一组关键字的粗略扫描会命中 HTTP `Method::DELETE` 路由匹配，它们不是 SQL，Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
+阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有约 205 行 `rusqlite`、`Connection` 或 `Transaction` 引用，分布在 33 个文件。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
 
 ```text
 crates/ant3-platform/src/control/
@@ -61,7 +61,7 @@ crates/ant3-platform/src/workspaces/
 crates/ant3-platform/src/storage/
 ```
 
-这些代码包含 Board、Runs、Fleet、Preset、能量、痕迹、工作区历史、知识和协作消息等域。它们必须按 Repository 域继续下沉到 `crates/ant3-storage/src/repositories/`，DDL 与迁移继续只放在 `crates/ant3-storage/migrations/sqlite/`。本阶段不会把 Platform SQL 伪装成已收口，也不会把业务规则整体搬进 Storage。
+这些代码包含 Board、Runs、Fleet、Preset、能量、痕迹、工作区历史、知识和协作消息等域。SQL 已按 Repository 域下沉到 `crates/ant3-storage/src/repositories/`，下一步必须继续移除上层的裸事务参数、`Store::transaction`、`Store::board_transaction` 和 `Store::lock`，DDL 与迁移继续只放在 `crates/ant3-storage/migrations/sqlite/`。业务规则仍保留在 Platform，不把事务收口误写成业务规则迁移。
 
 #### 2. ACP 遗留运行验收尚未清零
 
@@ -89,6 +89,6 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ## Platform SQL 迁移进度
 
-迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记，以及 Fleet/Preset 的读模型和部分 Fleet slot mutation。对应提交为 `c034a64`、`99b2887`、`53038f1`、`40f5895`、`a52a3c7`、`de6e58e` 和 `f85480b`。
+迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer，以及本批 Board 主编排和 Conversation 的剩余 SQL。对应提交包括 `c034a64`、`99b2887`、`53038f1`、`40f5895`、`a52a3c7`、`f85480b`、`7caa0ba`、`82db5c7`、`92e4a63`、`3dd10f1`，本批改动当前仍在工作区。
 
-Platform 仍保留直接 `rusqlite` 和事务入口。下一批继续处理 Board 发布/拆分/结算原子命令、Fleet 重协调写入、Runs、Workspace、Knowledge、Messaging、Telemetry 和剩余 Preset SQL。阶段 3 和阶段 14 均保持进行中，不能把当前批次描述成 Storage 边界已完成。
+Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::transaction`、`Store::board_transaction`、`Store::lock` 以及 Board、Runs、Fleets、Workspace、Knowledge、Messaging 和 Preset 模块的 `Transaction` 参数。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。

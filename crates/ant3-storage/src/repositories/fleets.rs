@@ -13,34 +13,86 @@ pub fn quota_used(tx: &Transaction<'_>) -> PResult<usize> {
 
 pub fn retiree_ids(tx: &Transaction<'_>, fleet: &str) -> PResult<Vec<String>> {
     let mut statement = tx.prepare("SELECT i.id FROM instances i LEFT JOIN fleet_slots s ON s.instance_id=i.id AND s.fleet_id=i.fleet_id WHERE i.fleet_id=? AND i.state!='terminated' AND (s.enabled=0 OR s.instance_id IS NULL)")?;
-    statement.query_map([fleet], |row| row.get(0))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([fleet], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
-pub type ReconcileFleet = (String,String,String,String,String,String,Option<i64>,i64);
+pub type ReconcileFleet = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    i64,
+);
 pub fn reconcile_fleets(tx: &Transaction<'_>) -> PResult<Vec<ReconcileFleet>> {
     let mut statement = tx.prepare("SELECT id,mode,state,snapshot,preset_name,preset_version,ttl_seconds,desired_count FROM fleets WHERE state!='terminated' ORDER BY created_at,rowid")?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
-pub fn missing_slots(tx: &Transaction<'_>, fleet: &str, mode: &str, limit: usize) -> PResult<Vec<(i64,i64)>> {
+pub fn missing_slots(
+    tx: &Transaction<'_>,
+    fleet: &str,
+    mode: &str,
+    limit: usize,
+) -> PResult<Vec<(i64, i64)>> {
     let mut statement = tx.prepare("SELECT s.slot,s.generation FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? AND s.enabled=1 AND (i.id IS NULL OR i.state='terminated') AND (?='maintain' OR s.fulfilled=0) ORDER BY s.slot LIMIT ?")?;
-    statement.query_map(rusqlite::params![fleet,mode,limit], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(rusqlite::params![fleet, mode, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
-pub fn update_slot(tx: &Transaction<'_>, fleet: &str, slot: i64, generation: i64, instance: &str) -> PResult<()> {
-    tx.execute("UPDATE fleet_slots SET generation=?,instance_id=?,fulfilled=1 WHERE fleet_id=? AND slot=?", rusqlite::params![generation,instance,fleet,slot])?;
+pub fn update_slot(
+    tx: &Transaction<'_>,
+    fleet: &str,
+    slot: i64,
+    generation: i64,
+    instance: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleet_slots SET generation=?,instance_id=?,fulfilled=1 WHERE fleet_id=? AND slot=?",
+        rusqlite::params![generation, instance, fleet, slot],
+    )?;
     Ok(())
 }
 
-pub fn reconcile_counts(tx: &Transaction<'_>, fleet: &str, mode: &str) -> PResult<(i64,i64,i64)> {
-    let live: i64 = tx.query_row("SELECT count(*) FROM instances WHERE fleet_id=? AND state!='terminated'", [fleet], |row| row.get(0))?;
+pub fn reconcile_counts(tx: &Transaction<'_>, fleet: &str, mode: &str) -> PResult<(i64, i64, i64)> {
+    let live: i64 = tx.query_row(
+        "SELECT count(*) FROM instances WHERE fleet_id=? AND state!='terminated'",
+        [fleet],
+        |row| row.get(0),
+    )?;
     let retiring: i64 = tx.query_row("SELECT count(*) FROM instances i LEFT JOIN fleet_slots s ON s.instance_id=i.id WHERE i.fleet_id=? AND i.state!='terminated' AND (s.enabled=0 OR s.instance_id IS NULL OR i.state='draining')", [fleet], |row| row.get(0))?;
     let unmet: i64 = tx.query_row("SELECT count(*) FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? AND s.enabled=1 AND (s.fulfilled=0 OR (?='maintain' AND (i.id IS NULL OR i.state='terminated')))", rusqlite::params![fleet,mode], |row| row.get(0))?;
-    Ok((live,retiring,unmet))
+    Ok((live, retiring, unmet))
 }
 
 pub fn set_fleet_state(tx: &Transaction<'_>, fleet: &str, state: &str) -> PResult<()> {
-    tx.execute("UPDATE fleets SET state=? WHERE id=?", rusqlite::params![state,fleet])?;
+    tx.execute(
+        "UPDATE fleets SET state=? WHERE id=?",
+        rusqlite::params![state, fleet],
+    )?;
     Ok(())
 }
 
@@ -53,9 +105,8 @@ pub fn live_instances(tx: &Transaction<'_>) -> PResult<usize> {
 }
 
 pub fn fleet_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare(
-        "SELECT id FROM fleets ORDER BY created_at DESC,rowid DESC LIMIT 200",
-    )?;
+    let mut statement =
+        tx.prepare("SELECT id FROM fleets ORDER BY created_at DESC,rowid DESC LIMIT 200")?;
     statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()
@@ -176,12 +227,7 @@ pub fn supersede_operations(tx: &Transaction<'_>, fleet: &str, at: i64) -> PResu
     )?)
 }
 
-pub fn set_intent(
-    tx: &Transaction<'_>,
-    fleet: &str,
-    count: usize,
-    state: &str,
-) -> PResult<()> {
+pub fn set_intent(tx: &Transaction<'_>, fleet: &str, count: usize, state: &str) -> PResult<()> {
     tx.execute(
         "UPDATE fleets SET desired_count=?,state=?,revision=revision+1 WHERE id=?",
         rusqlite::params![count, state, fleet],
@@ -227,11 +273,7 @@ pub fn insert_operation_command(tx: &Transaction<'_>, input: OperationCommand<'_
     Ok(())
 }
 
-pub fn fleet_template(
-    tx: &Transaction<'_>,
-    name: &str,
-    version: &str,
-) -> PResult<Option<String>> {
+pub fn fleet_template(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<Option<String>> {
     Ok(tx
         .query_row(
             "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
@@ -256,6 +298,14 @@ pub fn insert_fleet(tx: &Transaction<'_>, input: FleetInsert<'_>) -> PResult<()>
     tx.execute(
         "INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'provisioning',1,?,?)",
         rusqlite::params![input.id, input.name, input.version, input.snapshot, input.mode, input.desired, input.ttl, input.at],
+    )?;
+    Ok(())
+}
+
+pub fn insert_active_fleet(tx: &Transaction<'_>, input: FleetInsert<'_>) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'active',1,?,?)",
+        rusqlite::params![input.id,input.name,input.version,input.snapshot,input.mode,input.desired,input.ttl,input.at],
     )?;
     Ok(())
 }

@@ -1,13 +1,11 @@
 //! Durable fleet intent, bounded reconciliation and operation receipts.
+use crate::identity::new_id;
+use crate::store::{Store, event};
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use ant3_storage::repositories::fleets as fleet_storage;
-use crate::identity::new_id;
-use crate::{
-    store::{Store, event},
-};
-use rusqlite::{Transaction, params};
-use serde::{Serialize, Deserialize};
+use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,7 +40,6 @@ pub struct Spawn {
     pub preset_version: String,
     pub count: usize,
 }
-
 
 fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let row = ant3_storage::repositories::commands::command_response(tx, "platform", command)?;
@@ -123,32 +120,68 @@ impl Store {
             return Err(fault(400, "invalid_fleet_action"));
         }
         self.transaction(|tx| {
-            let command=format!("fleet-action:{fleet}:{key}");let fingerprint=serde_json::to_string(action)?;
-            if let Some(value)=replay(tx,&command,&fingerprint)? {return Ok(value);}
+            let command = format!("fleet-action:{fleet}:{key}");
+            let fingerprint = serde_json::to_string(action)?;
+            if let Some(value) = replay(tx, &command, &fingerprint)? {
+                return Ok(value);
+            }
             let (state, revision) = fleet_storage::fleet_state(tx, fleet)?
                 .ok_or_else(|| fault(404, "fleet_not_found"))?;
             if action.action == "scale" && fleet_storage::preset_retired(tx, fleet)? {
                 return Err(fault(410, "preset_retired"));
             }
-            if revision!=action.expected_revision {return Err(fault(409,"fleet_revision_conflict"));}
-            if ["draining","terminated"].contains(&state.as_str()) {return Err(fault(409,"fleet_terminal"));}
+            if revision != action.expected_revision {
+                return Err(fault(409, "fleet_revision_conflict"));
+            }
+            if ["draining", "terminated"].contains(&state.as_str()) {
+                return Err(fault(409, "fleet_terminal"));
+            }
             let active = fleet_storage::operation_active(tx, fleet)?;
-            if active && action.action!="terminate" {return Err(fault(409,"fleet_operation_in_progress"));}
+            if active && action.action != "terminate" {
+                return Err(fault(409, "fleet_operation_in_progress"));
+            }
             if active {
                 fleet_storage::supersede_operations(tx, fleet, now())?;
-                event(tx,"fleet.operations_superseded",fleet,json!({"reason":"terminate"}))?;
+                event(
+                    tx,
+                    "fleet.operations_superseded",
+                    fleet,
+                    json!({"reason":"terminate"}),
+                )?;
             }
-            let count=if action.action=="terminate" {0} else {action.count.unwrap()};
-            let next=if action.action=="terminate" {"draining"} else {"provisioning"};
+            let count = if action.action == "terminate" {
+                0
+            } else {
+                action.count.unwrap()
+            };
+            let next = if action.action == "terminate" {
+                "draining"
+            } else {
+                "provisioning"
+            };
             fleet_storage::set_intent(tx, fleet, count, next)?;
-            enable_slots(tx,fleet,count)?;
-            if action.action=="scale" {
+            enable_slots(tx, fleet, count)?;
+            if action.action == "scale" {
                 fleet_storage::clear_unfulfilled_slots(tx, fleet)?;
             }
-            retire(tx,fleet)?;
-            if quota_used(tx)?>crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}
-            event(tx,"fleet.intent_changed",fleet,json!({"desired_count":count,"state":next,"revision":revision+1}))?;
-            receipt(tx,fleet,&action.action,revision+1,&command,&fingerprint)
+            retire(tx, fleet)?;
+            if quota_used(tx)? > crate::limits::INSTANCES {
+                return Err(fault(409, "instance_quota_exceeded"));
+            }
+            event(
+                tx,
+                "fleet.intent_changed",
+                fleet,
+                json!({"desired_count":count,"state":next,"revision":revision+1}),
+            )?;
+            receipt(
+                tx,
+                fleet,
+                &action.action,
+                revision + 1,
+                &command,
+                &fingerprint,
+            )
         })
     }
     pub fn fleet(&self, fleet: &str) -> PResult<Value> {
@@ -196,9 +229,18 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
                 let generation = generation + 1;
                 let created_at = now();
                 let expires_at = ttl.map(|seconds| created_at + seconds * 1000);
-                tx.execute(
-                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,?)",
-                    params![agent,fleet,name,version,snapshot,created_at,expires_at,slot,generation],
+                fleet_storage::insert_ready_instance(
+                    tx,
+                    fleet_storage::ReadyInstance {
+                        id: &agent,
+                        fleet: &fleet,
+                        name: &name,
+                        version: &version,
+                        snapshot: &snapshot,
+                        created_at,
+                        expires_at,
+                        slot: slot as usize,
+                    },
                 )?;
                 fleet_storage::update_slot(tx, &fleet, slot, generation, &agent)?;
                 event(
@@ -233,7 +275,8 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             )?;
         }
         if (state == "draining" && live == 0) || (state != "draining" && settled) {
-            let changed = ant3_storage::repositories::commands::complete_fleet_operations(tx, &fleet, now())?;
+            let changed =
+                ant3_storage::repositories::commands::complete_fleet_operations(tx, &fleet, now())?;
             if changed > 0 {
                 event(
                     tx,
@@ -265,7 +308,9 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
         return Ok(value);
     }
     let legacy = ant3_storage::repositories::commands::command_response(
-        tx, "platform", &format!("spawn:{key}"),
+        tx,
+        "platform",
+        &format!("spawn:{key}"),
     )?;
     if let Some((old, response)) = legacy {
         let input = Spawn {
@@ -288,19 +333,26 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     }
     let template = fleet_storage::fleet_template(tx, &plan.preset_name, &plan.preset_version)?
         .ok_or_else(|| fault(404, "preset_not_found"))?;
-    let snapshot = crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &plan.parameters)?
-        .to_string();
+    let snapshot = crate::presets::instantiate_configured(
+        tx,
+        serde_json::from_str(&template)?,
+        &plan.parameters,
+    )?
+    .to_string();
     let fleet = new_id();
-    fleet_storage::insert_fleet(tx, fleet_storage::FleetInsert {
-        id: &fleet,
-        name: &plan.preset_name,
-        version: &plan.preset_version,
-        snapshot: &snapshot,
-        mode: &plan.mode,
-        desired: plan.count,
-        ttl: plan.ttl_seconds,
-        at: now(),
-    })?;
+    fleet_storage::insert_fleet(
+        tx,
+        fleet_storage::FleetInsert {
+            id: &fleet,
+            name: &plan.preset_name,
+            version: &plan.preset_version,
+            snapshot: &snapshot,
+            mode: &plan.mode,
+            desired: plan.count,
+            ttl: plan.ttl_seconds,
+            at: now(),
+        },
+    )?;
     enable_slots(tx, &fleet, plan.count)?;
     event(
         tx,
@@ -348,7 +400,10 @@ impl Store {
             let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
             let fleet = new_id();
             let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
-            tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,'finite',?,'active',1,?,?)",params![fleet,input.preset_name,input.preset_version,snapshot,input.count,ttl_seconds,now()])?;
+            fleet_storage::insert_active_fleet(tx, fleet_storage::FleetInsert {
+                id: &fleet, name: &input.preset_name, version: &input.preset_version, snapshot: &snapshot,
+                mode: "finite", desired: input.count, ttl: ttl_seconds, at: now(),
+            })?;
             let mut ids=vec![];
             for slot in 0..input.count {
                 let agent=new_id();

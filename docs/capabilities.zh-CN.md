@@ -338,11 +338,13 @@ crates/
 │   │   │   ├── board.rs
 │   │   │   ├── board_titles.rs
 │   │   │   ├── board_transitions.rs
+│   │   │   ├── board_workshop.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── cli.rs
 │   │   │   ├── collections.rs
 │   │   │   ├── colony_environment.rs
 │   │   │   ├── commands.rs
+│   │   │   ├── conversation.rs
 │   │   │   ├── coverage.rs
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
@@ -377,6 +379,7 @@ crates/
 │   │   │   ├── types.rs
 │   │   │   ├── user_skills.rs
 │   │   │   ├── web_pages.rs
+│   │   │   ├── workspace.rs
 │   │   │   └── workspace_history.rs
 │   │   ├── database.rs
 │   │   ├── error.rs

@@ -102,15 +102,16 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 
 ### 当前实测状态
 
-以下数字由当前分支工作区重新扫描得到。SQL 扫描口径是 `SELECT`、`INSERT`、`UPDATE`、`DELETE`、DDL 和 `PRAGMA` 关键字所在的源码行，Platform 的数据库 API 扫描包含 `rusqlite`、连接打开和 `Transaction` 引用。
+以下数字由当前工作区重新扫描得到。SQL 扫描只统计源码中作为 SQL 语句出现的 `SELECT`、`INSERT`、`UPDATE`、`DELETE FROM`、DDL 和 `REPLACE INTO` 大写关键字行。数据库 API 扫描统计 Platform 中的 `rusqlite`、连接和 `Transaction` 引用。两项分别表示 SQL 文本位置和事务类型耦合，不能合并成一个完成比例。
 
 | 范围 | 结果 |
 | --- | ---: |
-| `ant3-platform/src` SQL、SQLite 类型和事务关键字扫描行 | 694 |
+| `ant3-platform/src` SQL 语句关键字行 | 0 |
+| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 约 205 行，33 个文件 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 仍未完成的主要域包括 Board 主编排、Attachments、Schedules、Workshop、Conversation、Delivery、Demand、Assists、Coverage、Fleets、Interaction、Audit、Messaging、Colony Environment、Workspace 和 Knowledge。它们保留在后续恢复点，不代表本阶段已完成。
+Platform 的 SQL 字符串已经迁入 Storage Repository。Platform 仍未完成的主要是事务类型收口，涉及 Board 主编排、Attachments、Schedules、Workshop、Conversation、Delivery、Demand、Assists、Coverage、Fleets、Interaction、Audit、Messaging、Colony Environment、Workspace 和 Knowledge。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。
 
 ## 本次暂停的提交与验证
 
