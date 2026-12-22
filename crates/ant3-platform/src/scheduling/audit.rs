@@ -539,19 +539,11 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
 impl Store {
     /// Worker lookup: is this Run an independent board auditor?
     pub fn board_audit_job(&self, run: &str) -> PResult<Option<Value>> {
-        self.transaction(|tx| {
-            let id = ant3_storage::repositories::audit::verification_id_for_run(tx, run)?;
-            id.map(|id| detail(tx, &id)).transpose()
-        })
+        self.database().audit_job(run)
     }
     /// Operator view of a task's audit history.
     pub fn board_audits(&self, task: &str) -> PResult<Value> {
-        self.transaction(|tx| {
-            if !ant3_storage::repositories::audit::task_exists(tx, task)? {
-                return Err(fault(404, "board_task_not_found"));
-            }
-            Ok(json!({"task_id":task,"audits":by_task(tx,task)?}))
-        })
+        Ok(json!({"task_id":task,"audits":self.database().audits_for_task(task)?}))
     }
     pub fn board_audit_evidence(
         &self,

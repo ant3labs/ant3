@@ -356,6 +356,29 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
     )?)
 }
 
+impl crate::Database {
+    pub fn audit_job(&self, run: &str) -> PResult<Option<Value>> {
+        self.transaction(|tx| {
+            let Some(id) = verification_id_for_run(tx, run)? else {
+                return Ok(None);
+            };
+            Ok(Some(detail(tx, &id)?))
+        })
+    }
+
+    pub fn audits_for_task(&self, task: &str) -> PResult<Vec<Value>> {
+        self.transaction(|tx| {
+            if !task_exists(tx, task)? {
+                return Err(crate::fault(404, "board_task_not_found"));
+            }
+            ids_for_task(tx, task)?
+                .into_iter()
+                .map(|id| detail(tx, &id))
+                .collect()
+        })
+    }
+}
+
 pub fn evidence(tx: &Transaction<'_>, verification: &str) -> PResult<String> {
     Ok(tx.query_row(
         "SELECT evidence FROM board_verifications WHERE id=?",
