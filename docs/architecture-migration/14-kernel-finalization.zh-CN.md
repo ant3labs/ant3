@@ -91,7 +91,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 提交 `bad7b3c` 已推送到 `origin/main`。Board root publish、Board reply continuation 和 Demand 的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 1 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 67 行，涉及文件从 19 个降为 17 个。
 
-本轮没有完成最后一个 Board settlement/reconcile 事务的迁移。Demand 已经移除裸事务参数，但 sweep 内多次写入的跨操作原子性需要专门的 Storage aggregate command，不能仅依据“没有上层 Transaction”判定闭环完成。回复续接和全量 root publish 的代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
+本轮没有完成最后一个 Board settlement/reconcile 事务的迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。回复续接、全量 root publish 和 Demand sweep 的代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
 
 ## Platform SQL 迁移进度
 

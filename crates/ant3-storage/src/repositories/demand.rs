@@ -111,7 +111,130 @@ pub fn upsert_probe(
     )? != 0)
 }
 
+pub struct DemandTraceWrite {
+    pub root: String,
+    pub key: String,
+    pub kind: String,
+    pub amount: f64,
+    pub strength: f64,
+    pub reason: String,
+    pub source_run: Option<String>,
+}
+
+pub struct DemandAssistOffer {
+    pub cycle: i64,
+    pub key: String,
+    pub run: String,
+    pub signal: serde_json::Value,
+}
+
+pub struct DemandProbePublication {
+    pub cycle: i64,
+    pub key: String,
+    pub objective: String,
+    pub run: String,
+    pub receipt: i64,
+}
+
+pub struct DemandSweepCommand {
+    pub root: String,
+    pub run: String,
+    pub traces: Vec<DemandTraceWrite>,
+    pub offers: Vec<DemandAssistOffer>,
+    pub probe: Option<DemandProbePublication>,
+    pub event_kind: String,
+    pub event_body: serde_json::Value,
+    pub at: i64,
+}
+
+pub struct DemandSweepResult {
+    pub probe_published: bool,
+    pub offered_keys: Vec<String>,
+}
+
+fn apply_sweep(
+    tx: &Transaction<'_>,
+    command: &DemandSweepCommand,
+) -> PResult<DemandSweepResult> {
+    if let Some(probe) = &command.probe
+        && !upsert_probe(
+            tx,
+            &command.root,
+            probe.cycle,
+            &probe.key,
+            &probe.objective,
+            &probe.run,
+            probe.receipt,
+        )?
+    {
+        return Ok(DemandSweepResult {
+            probe_published: false,
+            offered_keys: Vec::new(),
+        });
+    }
+    for trace in &command.traces {
+        let inserted = crate::repositories::events::append_ledger_tx(
+            tx,
+            "board.trace_deposited",
+            &trace.root,
+            trace.source_run.as_deref(),
+            &serde_json::json!({
+                "key": trace.key,
+                "kind": trace.kind,
+                "amount": trace.amount,
+                "strength": trace.strength,
+                "reason": trace.reason,
+                "source_run_id": trace.source_run,
+            }),
+            command.at,
+        )?;
+        if inserted {
+            crate::repositories::traces::upsert(
+                tx,
+                &trace.root,
+                &trace.key,
+                &trace.kind,
+                trace.strength,
+                command.at,
+            )?;
+        }
+    }
+    let mut offered_keys = Vec::new();
+    for offer in &command.offers {
+        if insert_assist_offer(tx, &command.root, offer.cycle, &offer.key, &offer.run)? {
+            crate::repositories::board_workshop::signal_tx(
+                tx,
+                &command.root,
+                &offer.run,
+                "offered",
+                &offer.signal,
+                command.at,
+            )?;
+            offered_keys.push(offer.key.clone());
+        }
+    }
+    let mut event_body = command.event_body.clone();
+    if command.probe.is_none() {
+        event_body["offers"] = serde_json::json!(offered_keys.len());
+    }
+    crate::repositories::events::append_tx(
+        tx,
+        &command.event_kind,
+        &command.run,
+        &event_body,
+        command.at,
+    )?;
+    Ok(DemandSweepResult {
+        probe_published: command.probe.is_some(),
+        offered_keys,
+    })
+}
+
 impl crate::Database {
+    pub fn apply_demand_sweep(&self, command: DemandSweepCommand) -> PResult<DemandSweepResult> {
+        self.immediate_transaction(|tx| apply_sweep(tx, &command))
+    }
+
     pub fn demand_active_root(&self, run: &str) -> PResult<Option<String>> {
         self.transaction(|tx| active_root_for_run(tx, run))
     }

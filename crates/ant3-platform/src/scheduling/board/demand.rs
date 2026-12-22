@@ -107,6 +107,8 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
     }
     let crowd = store.database().demand_crowd_count(&root)?;
     let mut signals = vec![];
+    let mut traces = vec![];
+    let mut offers = vec![];
     for (a, delta) in open.into_iter().zip(deltas) {
         if delta == 0. {
             continue;
@@ -118,21 +120,37 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
         if change == 0. {
             continue;
         }
-        deposit(store, settings, &root, &id, change, Some(run))?;
-        let current = strength(store, &root, &id)?;
+        let current = strength_after(store, settings, &root, &id, change)?;
+        traces.push(ant3_storage::repositories::demand::DemandTraceWrite {
+            root: root.clone(),
+            key: id.clone(),
+            kind: "blocker".into(),
+            amount: change,
+            strength: current,
+            reason: "research".into(),
+            source_run: Some(run.to_owned()),
+        });
         let stimulus = crate::division::stimulus(current, crowd);
         signals.push(json!({"trail":id,"strength":current,"stimulus":stimulus}));
         if current <= 0. || current < settings.traces.perception_threshold || change < 0. {
             continue;
         }
-        if store.database().demand_insert_assist_offer(&root, start, key, run)? {
+        if current > 0.
+            && current >= settings.traces.perception_threshold
+            && change >= 0.
+        {
             let signal = json!({
                 "key":key,
                 "objective":a["objective"],
                 "read_only":true,
                 "stimulus":stimulus
             });
-            store.database().workshop_signal(&root, run, "offered", &signal, now())?;
+            offers.push(ant3_storage::repositories::demand::DemandAssistOffer {
+                cycle: start,
+                key: key.to_owned(),
+                run: run.to_owned(),
+                signal,
+            });
             visible.push(json!({"gap_key":key,"stimulus":stimulus}));
         }
     }
@@ -142,11 +160,23 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
             .unwrap()
             .total_cmp(&a["stimulus"].as_f64().unwrap())
     });
-    store.database().append_event(
-        "research.demand",
-        run,
-        json!({"cursor":cursor,"blocked":blocked,"progress":progress,"signals":signals,"offers":visible.len()}),
+    let result = store.database().apply_demand_sweep(
+        ant3_storage::repositories::demand::DemandSweepCommand {
+            root: root.clone(),
+            run: run.to_owned(),
+            traces,
+            offers,
+            probe: None,
+            event_kind: "research.demand".into(),
+            event_body: json!({"cursor":cursor,"blocked":blocked,"progress":progress,"signals":signals,"offers":visible.len()}),
+            at: now(),
+        },
     )?;
+    visible.retain(|item| {
+        item["gap_key"].as_str().is_some_and(|key| {
+            result.offered_keys.iter().any(|offered| offered == key)
+        })
+    });
     Ok(visible)
 }
 
@@ -260,18 +290,38 @@ fn probe(
     };
     let key = format!("probe-{}", trail(start, &query.to_lowercase()));
     let id = trail(start, &key);
-    if !store.database().demand_upsert_probe(root, start, &key, query, run, receipt)? {
+    let current = strength_after(store, settings, root, &id, TRACE_AGENT_AMOUNT)?;
+    let stimulus = crate::division::stimulus(current, 1);
+    let result = store.database().apply_demand_sweep(
+        ant3_storage::repositories::demand::DemandSweepCommand {
+            root: root.to_owned(),
+            run: run.to_owned(),
+            traces: vec![ant3_storage::repositories::demand::DemandTraceWrite {
+                root: root.to_owned(),
+                key: id.clone(),
+                kind: "blocker".into(),
+                amount: TRACE_AGENT_AMOUNT,
+                strength: current,
+                reason: "research".into(),
+                source_run: Some(run.to_owned()),
+            }],
+            offers: vec![],
+            probe: Some(ant3_storage::repositories::demand::DemandProbePublication {
+                cycle: start,
+                key: key.clone(),
+                objective: query.clone(),
+                run: run.to_owned(),
+                receipt,
+            }),
+            event_kind: "research.probe".into(),
+            event_body: json!({"trail":id,"receipt":receipt,
+            "goal_affinity":affinity,"blocked":obstacles,"strength":current,"stimulus":stimulus}),
+            at: now(),
+        },
+    )?;
+    if !result.probe_published {
         return Ok(vec![]);
     }
-    deposit(store, settings, root, &id, TRACE_AGENT_AMOUNT, Some(run))?;
-    let current = strength(store, root, &id)?;
-    let stimulus = crate::division::stimulus(current, 1);
-    store.database().append_event(
-        "research.probe",
-        run,
-        json!({"trail":id,"receipt":receipt,
-        "goal_affinity":affinity,"blocked":obstacles,"strength":current,"stimulus":stimulus}),
-    )?;
     if current < settings.traces.perception_threshold {
         return Ok(vec![]);
     }
@@ -291,14 +341,13 @@ fn strength(store: &Store, root: &str, id: &str) -> PResult<f64> {
         .unwrap_or_default())
 }
 
-fn deposit(
+fn strength_after(
     store: &Store,
     settings: &Settings,
     root: &str,
     key: &str,
     amount: f64,
-    source_run: Option<&str>,
-) -> PResult<bool> {
+) -> PResult<f64> {
     let existing = store.database().trace_view(root, key)?;
     let at = now();
     let base = existing
@@ -311,16 +360,5 @@ fn deposit(
     } else {
         reinforce_with(base, amount, settings.traces.max_strength)
     };
-    store.database().write_trace(
-        ant3_storage::repositories::traces::TraceWriteCommand {
-            root,
-            key,
-            kind: "blocker",
-            amount,
-            strength,
-            reason: "research",
-            source_run,
-            at,
-        },
-    )
+    Ok(strength)
 }
