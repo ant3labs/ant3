@@ -972,34 +972,85 @@ impl Store {
     pub fn review_board_task(&self, id: &str, input: &ReviewInput, key: &str) -> PResult<Value> {
         input.validate()?;
         key_valid(key)?;
-        self.board_transaction(|tx| {
-            let command_scope = format!("review:{id}");
-            let fingerprint = serde_json::to_string(input)?;
-            if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
-            let t = task(tx, id)?;
-            let ant3_core::scheduling::board::ReviewPlan { accepting, withdrawing_rejection, result, decision } =
-                ant3_core::scheduling::board::review(&t,input)?;
-            record_review(tx, id, &input.run_id, decision, &input.feedback, result, "operator")?;
-            if accepting {
-                // The Event history retains the original deposit if an operator changes their
-                // mind twice. Credit each result once, even across decision changes.
-                let credited=persistence::trace_credited(tx,&input.run_id)?;
-                if t["collaboration"] == true && !credited {
-                    crate::traces::deposit(tx,id,id,ant3_core::algorithms::traces::RESULT_TRACE_KIND,ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,"accepted",Some(&input.run_id))?;
-                }
-                if withdrawing_rejection {
-                    persistence::restore_reviewed_result(tx,id,&input.run_id,result)?;
-                }
-                persistence::clear_rework(tx,id)?;
-            } else {
-                if rework_round(tx, id)? {
-                    return Err(fault(409, "rework_chain_exhausted"));
-                }
-                persistence::reset_for_review(tx,id)?;
-            }
-            event(tx, "board.task_reviewed", id, json!({"run_id":input.run_id,"decision":decision,"feedback":input.feedback,"author_kind":"operator"}))?;
-            receipt(tx, &command_scope, key, &fingerprint, task(tx, id)?)
-        })
+        let command_scope = format!("review:{id}");
+        let fingerprint = serde_json::to_string(input)?;
+        let t = self.board_task(id)?;
+        let ant3_core::scheduling::board::ReviewPlan {
+            accepting,
+            withdrawing_rejection,
+            result,
+            decision,
+        } = ant3_core::scheduling::board::review(&t, input)?;
+        let at = now();
+        let trace = if accepting
+            && t["collaboration"] == true
+            && !self.database().trace_credited(&input.run_id)?
+        {
+            let settings = self.settings_config()?.traces;
+            let current = self.database().trace_view(id, id)?;
+            let base = current
+                .map(|(_, strength, _, _, updated_at)| {
+                    ant3_core::algorithms::traces::effective_strength_with(
+                        strength,
+                        updated_at,
+                        at,
+                        settings.half_life_ms(),
+                    )
+                })
+                .unwrap_or(0.0);
+            Some(ant3_storage::repositories::reviews::TraceCredit {
+                root: id,
+                key: id,
+                kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
+                amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                reason: "accepted",
+                source_run: &input.run_id,
+                strength: ant3_core::algorithms::traces::reinforce_with(
+                    base,
+                    ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                    settings.max_strength,
+                ),
+            })
+        } else {
+            None
+        };
+        let rework = if accepting {
+            None
+        } else {
+            let expected_chain = self.database().task_rework_state(id)?;
+            let next_chain = expected_chain + 1;
+            Some(ant3_storage::repositories::reviews::Rework {
+                task: id,
+                expected_chain,
+                next_chain,
+                not_before: at
+                    + ant3_core::algorithms::division::rework_cooldown_ms(next_chain),
+                limit: ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+            })
+        };
+        self.database().apply_board_review(
+            ant3_storage::repositories::reviews::BoardReviewCommand {
+                task: id,
+                run: &input.run_id,
+                decision,
+                feedback: &input.feedback,
+                result,
+                author: "operator",
+                accepting,
+                withdrawing_rejection,
+                collaboration: t["collaboration"] == true,
+                trace,
+                rework,
+                expected_state: t["state"].as_str().unwrap_or_default(),
+                expected_run: t["run_id"].as_str(),
+                expected_result: &t["result"],
+                scope: &command_scope,
+                key,
+                fingerprint: &fingerprint,
+                at,
+            },
+        )?;
+        self.board_task(id)
     }
     pub fn board_run(&self, run: &str) -> PResult<Option<Value>> {
         self.database().board_run_scope(run)

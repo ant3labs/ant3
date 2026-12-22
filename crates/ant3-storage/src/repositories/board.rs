@@ -209,6 +209,17 @@ pub fn task_rework_state(tx: &Transaction<'_>, task: &str) -> PResult<usize> {
     )?)
 }
 
+impl crate::Database {
+    pub fn task_rework_state(&self, task: &str) -> PResult<usize> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT rework_chain FROM board_tasks WHERE id=?",
+            [task],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 pub fn set_rework_state(
     tx: &Transaction<'_>,
     task: &str,
