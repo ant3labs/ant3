@@ -100,11 +100,8 @@ fn enable_slots(tx: &Transaction<'_>, fleet: &str, count: usize) -> PResult<()> 
 
 impl Store {
     pub fn capacity(&self) -> PResult<Value> {
-        self.transaction(|tx| {
-            let used = quota_used(tx)?;
-            let live = fleet_storage::live_instances(tx)?;
-            Ok(json!({"limit":crate::limits::INSTANCES,"reserved":used,"active":live,"available":crate::limits::INSTANCES.saturating_sub(used)}))
-        })
+        let (used, live) = self.database().fleet_capacity()?;
+        Ok(json!({"limit":crate::limits::INSTANCES,"reserved":used,"active":live,"available":crate::limits::INSTANCES.saturating_sub(used)}))
     }
     pub fn create_fleet(&self, plan: &FleetPlan, key: &str) -> PResult<Value> {
         self.transaction(|tx| create_in(tx, plan, key))
@@ -185,28 +182,18 @@ impl Store {
         })
     }
     pub fn fleet(&self, fleet: &str) -> PResult<Value> {
-        self.transaction(|tx| fleet_json(tx, fleet, true))
+        self.database().fleet(fleet)
     }
     pub fn fleets(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            let ids = fleet_storage::fleet_ids(tx)?;
-            ids.iter().map(|id| fleet_json(tx, id, false)).collect()
-        })
+        self.database().fleets()
     }
     pub fn operation(&self, id: &str) -> PResult<Value> {
-        self.transaction(|tx| operation_json(tx, id))
+        self.database().operation(id)
     }
     pub fn reconcile_fleets(&self) -> PResult<()> {
         self.board_transaction(reconcile)
     }
 }
-fn operation_json(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    fleet_storage::operation_json(tx, id)
-}
-fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value> {
-    fleet_storage::fleet_json(tx, fleet, details)
-}
-
 fn retire(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
     let retirees = fleet_storage::retiree_ids(tx, fleet)?;
     for agent in retirees {

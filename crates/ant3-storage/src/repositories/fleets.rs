@@ -357,3 +357,35 @@ pub fn insert_fulfilled_slot(
     )?;
     Ok(())
 }
+
+impl crate::Database {
+    pub fn fleet_capacity(&self) -> PResult<(usize, usize)> {
+        let connection = self.lock()?;
+        let reserved: usize = connection.query_row(
+            "SELECT (SELECT count(*) FROM instances WHERE state!='terminated') + (SELECT count(*) FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id LEFT JOIN instances i ON i.id=s.instance_id WHERE s.enabled=1 AND f.state NOT IN ('draining','terminated') AND (f.mode='maintain' OR s.fulfilled=0) AND (i.id IS NULL OR i.state='terminated'))",
+            [],
+            |row| row.get(0),
+        )?;
+        let active: usize = connection.query_row(
+            "SELECT count(*) FROM instances WHERE state!='terminated'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((reserved, active))
+    }
+
+    pub fn fleet(&self, fleet: &str) -> PResult<Value> {
+        self.transaction(|tx| fleet_json(tx, fleet, true))
+    }
+
+    pub fn fleets(&self) -> PResult<Vec<Value>> {
+        self.transaction(|tx| {
+            let ids = fleet_ids(tx)?;
+            ids.iter().map(|id| fleet_json(tx, id, false)).collect()
+        })
+    }
+
+    pub fn operation(&self, id: &str) -> PResult<Value> {
+        self.transaction(|tx| operation_json(tx, id))
+    }
+}
