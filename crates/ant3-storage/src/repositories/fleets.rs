@@ -359,6 +359,82 @@ pub fn insert_fulfilled_slot(
 }
 
 impl crate::Database {
+    pub fn reconcile_fleets(&self, max_new: usize, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            crate::repositories::lifecycle::reconcile_tx(tx, at)?;
+            let rows = reconcile_fleets(tx)?;
+            let mut remaining = max_new;
+            for (fleet, mode, state, snapshot, name, version, ttl, desired) in rows {
+                crate::repositories::commands::set_operation_running(tx, &fleet, at)?;
+                for agent in retiree_ids(tx, &fleet)? {
+                    crate::repositories::lifecycle::drain_tx(tx, &agent, false, at)?;
+                }
+                if state != "draining" {
+                    let missing = missing_slots(tx, &fleet, &mode, remaining)?;
+                    for (slot, generation) in missing {
+                        let agent = uuid::Uuid::new_v4().simple().to_string();
+                        let generation = generation + 1;
+                        let expires_at = ttl.map(|seconds| at + seconds * 1000);
+                        insert_ready_instance(
+                            tx,
+                            ReadyInstance {
+                                id: &agent,
+                                fleet: &fleet,
+                                name: &name,
+                                version: &version,
+                                snapshot: &snapshot,
+                                created_at: at,
+                                expires_at,
+                                slot: slot as usize,
+                            },
+                        )?;
+                        update_slot(tx, &fleet, slot, generation, &agent)?;
+                        crate::repositories::events::append_tx(
+                            tx,
+                            "instance.created",
+                            &agent,
+                            &serde_json::json!({"fleet_id":fleet,"slot":slot,"generation":generation}),
+                            at,
+                        )?;
+                        remaining = remaining.saturating_sub(1);
+                    }
+                }
+                let (live, retiring, unmet) = reconcile_counts(tx, &fleet, &mode)?;
+                let settled = retiring == 0 && unmet == 0 && (mode != "maintain" || live == desired);
+                let next = if state == "draining" {
+                    if live == 0 { "terminated" } else { "draining" }
+                } else if settled {
+                    if mode == "finite" && live == 0 { "completed" } else { "active" }
+                } else {
+                    "provisioning"
+                };
+                if state != next {
+                    set_fleet_state(tx, &fleet, next)?;
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "fleet.reconciled",
+                        &fleet,
+                        &serde_json::json!({"from":state,"to":next,"current_count":live,"desired_count":desired}),
+                        at,
+                    )?;
+                }
+                if (state == "draining" && live == 0) || (state != "draining" && settled) {
+                    let changed = crate::repositories::commands::complete_fleet_operations(tx, &fleet, at)?;
+                    if changed > 0 {
+                        crate::repositories::events::append_tx(
+                            tx,
+                            "fleet.operation_completed",
+                            &fleet,
+                            &serde_json::json!({"state":next}),
+                            at,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn fleet_capacity(&self) -> PResult<(usize, usize)> {
         let connection = self.lock()?;
         let reserved: usize = connection.query_row(

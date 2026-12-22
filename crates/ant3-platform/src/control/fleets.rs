@@ -161,7 +161,9 @@ impl Store {
             if action.action == "scale" {
                 fleet_storage::clear_unfulfilled_slots(tx, fleet)?;
             }
-            retire(tx, fleet)?;
+            for agent in fleet_storage::retiree_ids(tx, fleet)? {
+                ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
+            }
             if quota_used(tx)? > crate::limits::INSTANCES {
                 return Err(fault(409, "instance_quota_exceeded"));
             }
@@ -191,90 +193,8 @@ impl Store {
         self.database().operation(id)
     }
     pub fn reconcile_fleets(&self) -> PResult<()> {
-        self.board_transaction(reconcile)
+        self.database().reconcile_fleets(8, now())
     }
-}
-fn retire(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
-    let retirees = fleet_storage::retiree_ids(tx, fleet)?;
-    for agent in retirees {
-        ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
-    }
-    Ok(())
-}
-
-pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-    let rows = fleet_storage::reconcile_fleets(tx)?;
-    let mut remaining = 8;
-    for (fleet, mode, state, snapshot, name, version, ttl, desired) in rows {
-        ant3_storage::repositories::commands::set_operation_running(tx, &fleet, now())?;
-        retire(tx, &fleet)?;
-        if state != "draining" {
-            let missing = fleet_storage::missing_slots(tx, &fleet, &mode, remaining)?;
-            for (slot, generation) in missing {
-                let agent = new_id();
-                let generation = generation + 1;
-                let created_at = now();
-                let expires_at = ttl.map(|seconds| created_at + seconds * 1000);
-                fleet_storage::insert_ready_instance(
-                    tx,
-                    fleet_storage::ReadyInstance {
-                        id: &agent,
-                        fleet: &fleet,
-                        name: &name,
-                        version: &version,
-                        snapshot: &snapshot,
-                        created_at,
-                        expires_at,
-                        slot: slot as usize,
-                    },
-                )?;
-                fleet_storage::update_slot(tx, &fleet, slot, generation, &agent)?;
-                event(
-                    tx,
-                    "instance.created",
-                    &agent,
-                    json!({"fleet_id":fleet,"slot":slot,"generation":generation}),
-                )?;
-                remaining -= 1;
-            }
-        }
-        let (live, retiring, unmet) = fleet_storage::reconcile_counts(tx, &fleet, &mode)?;
-        let settled = retiring == 0 && unmet == 0 && (mode != "maintain" || live == desired);
-        let next = if state == "draining" {
-            if live == 0 { "terminated" } else { "draining" }
-        } else if settled {
-            if mode == "finite" && live == 0 {
-                "completed"
-            } else {
-                "active"
-            }
-        } else {
-            "provisioning"
-        };
-        if state != next {
-            fleet_storage::set_fleet_state(tx, &fleet, next)?;
-            event(
-                tx,
-                "fleet.reconciled",
-                &fleet,
-                json!({"from":state,"to":next,"current_count":live,"desired_count":desired}),
-            )?;
-        }
-        if (state == "draining" && live == 0) || (state != "draining" && settled) {
-            let changed =
-                ant3_storage::repositories::commands::complete_fleet_operations(tx, &fleet, now())?;
-            if changed > 0 {
-                event(
-                    tx,
-                    "fleet.operation_completed",
-                    &fleet,
-                    json!({"state":next}),
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PResult<Value> {
