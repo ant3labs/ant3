@@ -41,6 +41,11 @@ pub struct SelfSelectedClaim<'a> {
     pub at: i64,
 }
 
+pub struct PoolTarget {
+    pub preset: String,
+    pub target: usize,
+}
+
 pub fn unbound_instances(tx: &Transaction<'_>) -> PResult<Vec<(String, String, String)>> {
     let mut statement = tx.prepare(
         "SELECT i.id,i.preset_name,i.preset_version FROM instances i JOIN fleets f ON f.id=i.fleet_id
@@ -222,6 +227,37 @@ pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
 }
 
 impl crate::Database {
+    pub fn prepare_wandering_pool(&self, targets: &[PoolTarget], at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            crate::repositories::plugin_state::require_enabled(tx)?;
+            for (instance, name, version) in unbound_instances(tx)? {
+                let (agent, epoch) =
+                    reusable_agent(tx, &name, &version)?.unwrap_or_else(|| (instance.clone(), 1));
+                bind_instance(tx, &instance, &agent, epoch)?;
+            }
+            for (agent, preset) in idle_wandering(tx)? {
+                let target = targets
+                    .iter()
+                    .find(|item| item.preset == preset)
+                    .map_or(0, |item| item.target);
+                if standing_for_preset(tx, &preset, false)? > target {
+                    crate::repositories::lifecycle::drain_tx(tx, &agent, false, at)?;
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "swarm.peer_retired",
+                        &agent,
+                        &serde_json::json!({
+                            "preset_name":preset,
+                            "reason":"reproduction_target"
+                        }),
+                        at,
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn swarm_pool(&self) -> PResult<Vec<Value>> {
         self.transaction(swarm_pool)
     }

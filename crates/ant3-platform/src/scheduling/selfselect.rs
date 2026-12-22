@@ -21,59 +21,10 @@ use std::collections::HashSet;
 pub use ant3_core::algorithms::division::{pool_targets, responds};
 use ant3_core::scheduling::selfselect::{Claim, Draw, accepts_check};
 
-fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
-    Ok(ant3_storage::repositories::experience::active_presets(tx)?
-        .into_iter()
-        .filter(|row| AntKind::takes_ordinary_work(&row.name, &row.version))
-        .map(|row| (row.name, row.successes, row.failures))
-        .collect())
-}
-
-// Keep the identity of each active ant on upgrade. A new execution instance
-// may inherit a retired ant of the same preset, never its context or grants.
-// The sweep holds the board write transaction throughout selection and insert.
-fn bind_agents(tx: &Transaction<'_>) -> PResult<()> {
-    let new = ant3_storage::repositories::selfselect::unbound_instances(tx)?;
-    for (id, name, version) in new {
-        let (agent, epoch) =
-            ant3_storage::repositories::selfselect::reusable_agent(tx, &name, &version)?
-                .unwrap_or_else(|| (id.clone(), 1));
-        ant3_storage::repositories::selfselect::bind_instance(tx, &id, &agent, epoch)?;
-    }
-    Ok(())
-}
-
-/// Maintain the wandering pool toward reproduction targets. Returns the
-/// number of standing idle instances after maintenance.
-fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usize> {
-    let exp = experience(tx)?;
-    let targets = ant3_core::algorithms::division::pool_targets_with_limit(
-        &exp,
-        cfg.pool_max as usize,
-        cfg.poor_failures as u32,
-    );
-    // Retire idle instances of presets no longer targeted.
-    let idle = ant3_storage::repositories::selfselect::idle_wandering(tx)?;
-    for (agent, preset) in &idle {
-        let target = targets
-            .iter()
-            .find(|(n, _)| n == preset)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        let standing =
-            ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, false)?;
-        if standing > target {
-            ant3_storage::repositories::lifecycle::drain_tx(tx, agent, false, now())?;
-            event(
-                tx,
-                "swarm.peer_retired",
-                agent,
-                json!({"preset_name":preset,"reason":"reproduction_target"}),
-            )?;
-        }
-    }
+/// Reproduce wandering stock toward the targets selected by Platform.
+fn maintain_pool(tx: &Transaction<'_>, targets: &[(String, usize)]) -> PResult<()> {
     // Reproduce toward targets with fresh instances.
-    for (preset, target) in &targets {
+    for (preset, target) in targets {
         let standing =
             ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, true)?;
         if standing >= *target {
@@ -118,19 +69,33 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
             }
         }
     }
-    let standing = ant3_storage::repositories::selfselect::wandering_ready_count(tx)?;
-    Ok(standing)
+    Ok(())
 }
 
-fn prepare_enabled(tx: &Transaction<'_>, on: bool, settings: &Settings) -> PResult<bool> {
+fn wandering_targets(
+    database: &ant3_storage::Database,
+    cfg: &SelfSelectSettings,
+) -> PResult<Vec<(String, usize)>> {
+    let experience = database
+        .experience_list()?
+        .into_iter()
+        .filter(|row| AntKind::takes_ordinary_work(&row.name, &row.version))
+        .map(|row| (row.name, row.successes, row.failures))
+        .collect::<Vec<_>>();
+    Ok(ant3_core::algorithms::division::pool_targets_with_limit(
+        &experience,
+        cfg.pool_max as usize,
+        cfg.poor_failures as u32,
+    ))
+}
+
+fn prepare_enabled(tx: &Transaction<'_>, on: bool) -> PResult<bool> {
     if !ant3_storage::repositories::plugin_state::enabled(tx)? {
         return Ok(false);
     }
     if !on {
         return Ok(true);
     }
-    maintain_pool(tx, &settings.self_select)?;
-    bind_agents(tx)?;
     Ok(true)
 }
 
@@ -234,10 +199,23 @@ impl Store {
         }
         let at = now();
         let settings = self.settings_config()?;
-        let enabled = self.board_transaction(|tx| prepare_enabled(tx, true, &settings))?;
+        let enabled = self.board_transaction(|tx| prepare_enabled(tx, true))?;
         if !enabled {
             return Ok(());
         }
+        let targets = wandering_targets(self.database(), &settings.self_select)?;
+        let storage_targets = targets
+            .iter()
+            .map(
+                |(preset, target)| ant3_storage::repositories::selfselect::PoolTarget {
+                    preset: preset.clone(),
+                    target: *target,
+                },
+            )
+            .collect::<Vec<_>>();
+        self.database()
+            .prepare_wandering_pool(&storage_targets, at)?;
+        self.board_transaction(|tx| maintain_pool(tx, &targets))?;
         self.claim_open_from_storage(&settings, at)?;
         let idle = self
             .database()
