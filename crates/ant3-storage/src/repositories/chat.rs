@@ -56,6 +56,31 @@ pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
 }
 
 impl crate::Database {
+    pub fn post_channel_message(
+        &self,
+        key: &str,
+        text: &str,
+        reply_to: Option<i64>,
+        at: i64,
+    ) -> PResult<ChatEventRow> {
+        self.immediate_transaction(|tx| {
+            if let Some(row) = message_by_key(tx, key)? {
+                return Ok(row);
+            }
+            let quote = reply_to
+                .map(|seq| message_quote(tx, seq)?.ok_or_else(|| crate::fault(404, "channel_message_missing")))
+                .transpose()?;
+            crate::repositories::events::append_tx(
+                tx,
+                "chat.message",
+                key,
+                &serde_json::json!({"text":text,"reply_to":reply_to,"quote":quote}),
+                at,
+            )?;
+            message_by_key(tx, key)?.ok_or_else(|| crate::fault(500, "channel_message_missing"))
+        })
+    }
+
     pub fn chat_messages_before(&self, before: i64, limit: usize) -> PResult<Vec<ChatEventRow>> {
         self.transaction(|tx| messages_before(tx, before, limit))
     }

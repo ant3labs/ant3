@@ -29,31 +29,16 @@ impl Store {
         if key.is_empty() || key.len() > crate::limits::CHAT_COMMAND_KEY_BYTES || text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
             return Err(fault(400, "invalid_channel_message"));
         }
-        self.transaction(|tx| {
-            let read = || {
-                ant3_storage::repositories::chat::message_by_key(tx, key)?
-                    .map(channel_message).transpose()
-            };
-            if let Some(prior) = read()? {
-                if prior["text"] != text || prior["reply_to"].as_i64() != reply_to {
-                    return Err(fault(409, "idempotency_conflict"));
-                }
-                return Ok(prior);
-            }
-            let quote = if let Some(seq) = reply_to {
-                Some(ant3_storage::repositories::chat::message_quote(tx, seq)?
-                    .ok_or_else(|| fault(404, "channel_message_missing"))?)
-            } else {
-                None
-            };
-            crate::store::event(
-                tx,
-                "chat.message",
-                key,
-                json!({"text":text,"reply_to":reply_to,"quote":quote}),
-            )?;
-            read()?.ok_or_else(|| fault(500, "channel_message_missing"))
-        })
+        let prior = channel_message(self.database().post_channel_message(
+            key,
+            text,
+            reply_to,
+            ant3_storage::now(),
+        )?)?;
+        if prior["text"] != text || prior["reply_to"].as_i64() != reply_to {
+            return Err(fault(409, "idempotency_conflict"));
+        }
+        Ok(prior)
     }
 
     pub fn channel_messages(&self, before: Option<i64>) -> PResult<Value> {
