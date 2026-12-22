@@ -802,8 +802,7 @@ impl Store {
         let simple_root = reply_to.is_none()
             && (simple_participation
                 || simple_successor
-                || (participation.is_none() && lineage.is_none() && (inline_publish || preserved.is_some())))
-            && ant3_core::board::task_reference(&input.instructions).is_none();
+                || (participation.is_none() && lineage.is_none() && (inline_publish || preserved.is_some())));
         if simple_root {
             let settings = self.settings_config()?;
             let review_level = ant3_core::scheduling::board::root_review_level(
@@ -816,6 +815,17 @@ impl Store {
                 .as_str()
                 .ok_or_else(|| fault(500, "invalid_review_level"))?;
             let id = new_id();
+            let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+            let context = if let Some(reference) = reference {
+                self.database().schedule_context(
+                    &id,
+                    Some(reference),
+                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                )?
+            } else {
+                None
+            };
             let inline_attachments = match &attachments {
                 PublicationFiles::Inline(files) => files
                     .iter()
@@ -885,6 +895,7 @@ impl Store {
                         ant3_storage::repositories::board_publish::LineagePublication { agent, run }
                     }),
                     inline_attachments: &inline_attachments,
+                    context: context.as_deref(),
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,

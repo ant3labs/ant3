@@ -21,6 +21,7 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub participation: Option<ParticipationPublication<'a>>,
     pub lineage: Option<LineagePublication<'a>>,
     pub inline_attachments: &'a [InlineAttachment<'a>],
+    pub context: Option<&'a str>,
     pub max_attachments: usize,
     pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
@@ -195,6 +196,9 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
             participation.input_json,
             participation.available_until,
         )?;
+    }
+    if let Some(context) = command.context {
+        crate::repositories::conversation::save_context(tx, command.id, context)?;
     }
     crate::repositories::events::append_tx(
         tx,
