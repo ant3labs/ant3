@@ -90,7 +90,7 @@ flowchart TB
 | `knowledge/` | `KnowledgeProvider` | `ant3-knowledge`、`ant3-indexer` 管理证据及目录索引，Semantica 也可提供此接口 |
 | `integrations/` | `IntegrationProvider` | `ant3-mcp` 管理外部工具连接、会话桥接、名称和参数映射 |
 | `transports/` | `TransportProvider` | `ant3-ssh` 管理正向隧道、反向中继和断线重连，Link 保留基础直连 |
-| `observers/` | `EventSink` | `ant3-telemetry` 从已提交事件生成 OpenTelemetry 数据，按游标导出 |
+| `observers/` | `EventSink` | `ant3-telemetry`（位于 `plugins/observers/ant3-telemetry`）从已提交事件生成 OpenTelemetry 数据，按游标导出 |
 
 一个包可以同时实现多类接口。官方插件随发行版本静态注册，运行时可停用。外部进程只获得协商过的调用接口。插件清单声明 ID、版本、API 范围、支持平台、依赖、所需权限、配置结构和运行方式。**已安装、已启用、已授权、本次可用**是四个独立状态。
 

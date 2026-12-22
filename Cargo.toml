@@ -15,7 +15,7 @@ members = [
     "plugins/tools/ant3-analysis",
     "plugins/tools/ant3-session",
     "plugins/tools/ant3-automation",
-    "crates/ant3-telemetry",
+    "plugins/observers/ant3-telemetry",
     "crates/ant3-platform",
     "crates/ant3-storage",
     "crates/ant3-plugin-api",

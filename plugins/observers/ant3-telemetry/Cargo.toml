@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-ant3-storage = { path = "../ant3-storage" }
+ant3-storage = { path = "../../../crates/ant3-storage" }
 anyhow = "1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }

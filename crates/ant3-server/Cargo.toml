@@ -18,7 +18,7 @@ ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
-ant3-telemetry = { path = "../ant3-telemetry" }
+ant3-telemetry = { path = "../../plugins/observers/ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
 ant3-link = { path = "../ant3-link" }

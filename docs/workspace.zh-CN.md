@@ -24,7 +24,7 @@
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
 | `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
-| `ant3-telemetry` | 遥测事件导出 | storage |
+| `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage |
 | `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |
 | `ant3-ssh` | OpenSSH 正向隧道与反向中继，预制 Connector 插件 | link、plugin-api |
 | `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、platform、models、core、worker、link、ssh（可选）、storage、telemetry、plugin-api、plugin-host |

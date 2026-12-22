@@ -336,10 +336,6 @@ crates/
 │   │   ├── error.rs
 │   │   └── lib.rs
 │   └── Cargo.toml
-├── ant3-telemetry/
-│   ├── src/
-│   │   └── lib.rs
-│   └── Cargo.toml
 └── ant3-worker/
     ├── src/
     │   ├── actions/
@@ -478,6 +474,10 @@ plugins/
 │   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── observers/
+│   ├── ant3-telemetry/
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── orchestrators/
 │   ├── ant3-core/

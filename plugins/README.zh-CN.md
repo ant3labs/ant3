@@ -20,6 +20,6 @@
 | `knowledge/` | 知识库、索引和证据插件 | 后续迁移 |
 | `integrations/` | MCP、外部服务和第三方连接 | MCP 入口已在 `integrations/ant3-mcp` |
 | `transports/` | SSH、远程执行和连接适配器 | Link 收窄阶段迁移 |
-| `observers/` | Telemetry、审计和事件导出 | 后续迁移 |
+| `observers/` | Telemetry、审计和事件导出 | `ant3-telemetry` 已迁入，其他观察器后续迁移 |
 
 空分类目录用本说明文件保留。实现迁移到相应阶段时，包名、Cargo 路径和能力索引一起更新。
