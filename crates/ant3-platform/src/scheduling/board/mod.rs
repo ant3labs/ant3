@@ -710,10 +710,11 @@ impl Store {
             PublicationFiles::Preserved(file) => Some(file),
             _ => None,
         };
+        let simple_participation = participation.is_some() && lineage.is_none();
         let simple_root = (matches!(&attachments, PublicationFiles::Inline([]))
             || preserved.is_some())
             && reply_to.is_none()
-            && participation.is_none()
+            && (participation.is_none() || simple_participation)
             && lineage.is_none()
             && ant3_core::board::task_reference(&input.instructions).is_none();
         if simple_root {
@@ -728,6 +729,29 @@ impl Store {
                 .as_str()
                 .ok_or_else(|| fault(500, "invalid_review_level"))?;
             let id = new_id();
+            let participation_payload = participation
+                .map(|(workshop, device, root, members)| {
+                    Ok::<_, serde_json::Error>((
+                        workshop,
+                        device,
+                        root,
+                        serde_json::to_string(members)?,
+                        serde_json::to_string(input)?,
+                    ))
+                })
+                .transpose()?;
+            let participation = participation_payload.as_ref().map(
+                |(workshop, device, root, members_json, input_json)| {
+                    ant3_storage::repositories::board_publish::ParticipationPublication {
+                        workshop,
+                        device,
+                        root: *root,
+                        members_json,
+                        input_json,
+                        available_until: now() + 86_400_000,
+                    }
+                },
+            );
             let verification = input
                 .verification
                 .as_ref()
@@ -758,6 +782,7 @@ impl Store {
                             media_type: file.media_type,
                         }
                     }),
+                    participation,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                     at: now(),

@@ -18,6 +18,7 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub energy_budget: i64,
     pub automatic_title: bool,
     pub preserved: Option<PreservedPublication<'a>>,
+    pub participation: Option<ParticipationPublication<'a>>,
     pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
     pub at: i64,
@@ -29,6 +30,15 @@ pub struct PreservedPublication<'a> {
     pub digest: &'a str,
     pub name: &'a str,
     pub media_type: &'a str,
+}
+
+pub struct ParticipationPublication<'a> {
+    pub workshop: &'a str,
+    pub device: &'a str,
+    pub root: Option<&'a str>,
+    pub members_json: &'a str,
+    pub input_json: &'a str,
+    pub available_until: i64,
 }
 
 fn task_receipt(
@@ -117,6 +127,18 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 media_type: file.media_type,
                 max_bytes: command.max_attachment_bytes,
             },
+        )?;
+    }
+    if let Some(participation) = &command.participation {
+        crate::repositories::workshop::participation::insert_participation(
+            tx,
+            participation.workshop,
+            participation.root.unwrap_or(command.id),
+            command.id,
+            participation.device,
+            participation.members_json,
+            participation.input_json,
+            participation.available_until,
         )?;
     }
     crate::repositories::events::append_tx(
