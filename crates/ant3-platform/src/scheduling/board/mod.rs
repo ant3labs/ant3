@@ -313,63 +313,32 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
 fn task_ids(tx: &Transaction<'_>, root: Option<&str>) -> PResult<Vec<String>> {
     board_read_models::task_ids(tx, root)
 }
-type RunScopeRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    String,
-    String,
-    String,
-    bool,
-);
 fn scope(tx: &Transaction<'_>, run: &str, active: bool) -> PResult<Option<Value>> {
-    let row:Option<RunScopeRow>=tx.query_row("SELECT a.root_id,a.task_id,a.instance_id,a.claimed_task_id,i.preset_name,i.preset_version,r.state,r.cancel_requested FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.run_id=?",[run],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional()?;
-    // Inbox runs inherit the board of the originating message chain. An
-    // operator message can address a peer with exactly one active root.
-    // Do not treat a handoff as an invitation or a second task claim.
-    let handoff = row.is_none();
-    let row = if handoff {
-        tx.query_row(
-            "WITH RECURSIVE chain(id, source_run_id, causation_id) AS (
-                SELECT id,source_run_id,causation_id FROM messages WHERE inbox_run_id=?1
-                UNION SELECT m.id,m.source_run_id,m.causation_id FROM messages m
-                JOIN chain c ON m.id=c.causation_id
-            ), origin AS (
-                SELECT DISTINCT a.root_id FROM board_members a JOIN chain c ON c.source_run_id=a.run_id
-            ), roots AS (
-                SELECT root_id FROM origin
-                UNION SELECT peers.root_id FROM board_members peers JOIN messages b ON peers.instance_id=b.recipient_id
-                JOIN board_tasks t ON t.id=peers.root_id
-                WHERE b.inbox_run_id=?1 AND NOT EXISTS(SELECT 1 FROM origin) AND t.state IN ('pending','running')
-            )
-            SELECT t.id,t.id,i.id,NULL,i.preset_name,i.preset_version,r.state,r.cancel_requested
-            FROM roots JOIN board_tasks t ON t.id=roots.root_id JOIN messages b ON b.inbox_run_id=?1
-            JOIN runs r ON r.id=b.inbox_run_id JOIN instances i ON i.id=r.instance_id
-            WHERE (SELECT count(*) FROM roots)=1 AND t.state IN ('pending','running')",
-            [run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
-        ).optional()?
-    } else {
-        row
-    };
-    let Some((root, target, agent, claimed, name, version, state, cancelled)) = row else {
+    let Some(scope) = board_read_models::scope(tx, run)? else {
         return Ok(None);
     };
-    if active && (state != "running" || cancelled) {
+    if active && (scope.state != "running" || scope.cancelled) {
         return Err(fault(403, "board_run_not_active"));
     }
     if active {
-        let root_state: String =
-            tx.query_row("SELECT state FROM board_tasks WHERE id=?", [&root], |r| {
-                r.get(0)
-            })?;
+        let root_state = board_read_models::task_base(tx, &scope.root)?
+            .and_then(|task| task["state"].as_str().map(str::to_owned))
+            .ok_or_else(|| fault(404, "board_task_not_found"))?;
         if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
             return Err(fault(403, "board_root_not_active"));
         }
     }
-    Ok(Some(
-        json!({"handoff":handoff,"root_id":root,"task_id":target,"target_task_id":target,"instance_id":agent,"claimed_task_id":claimed,"preset_name":name,"preset_version":version,"run_id":run}),
-    ))
+    Ok(Some(json!({
+        "handoff": scope.handoff,
+        "root_id": scope.root,
+        "task_id": scope.task,
+        "target_task_id": scope.task,
+        "instance_id": scope.agent,
+        "claimed_task_id": scope.claimed,
+        "preset_name": scope.preset_name,
+        "preset_version": scope.preset_version,
+        "run_id": run,
+    })))
 }
 pub(crate) fn active_scope(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
     scope(tx, run, true)?.ok_or_else(|| fault(403, "board_run_not_authorized"))
@@ -501,11 +470,7 @@ impl Store {
             input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
-        let previous_files: Option<(i64, usize)> = tx.query_row(
-            "SELECT seq,coalesce(json_extract(body,'$.attachment_start'),0) FROM events WHERE subject=? AND kind='task.input_received'
-             AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC LIMIT 1",
-            [task_id], |row| Ok((row.get(0)?,row.get(1)?)),
-        ).optional()?;
+        let previous_files = board_read_models::previous_continuation(tx, task_id)?;
         if let Some((before, count)) = previous_files {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
             let prior = delivery::prior_workspaces(tx, task_id, before)?;
@@ -540,18 +505,7 @@ impl Store {
             input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief(tx,task_id)?.to_string());
         }
-        let mut answers = tx.prepare(
-            "SELECT json_object('question',json_extract(e.body,'$.prompt'),'answer',i.text)
-             FROM task_inputs i LEFT JOIN events e ON e.subject=i.run_id AND e.kind='run.question'
-              AND json_extract(e.body,'$.id')=i.question_id
-             WHERE i.root_id=?2 AND i.question_id IS NOT NULL AND i.run_id IN (
-                 SELECT id FROM runs WHERE review_task_id=?1 UNION
-                 SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued' UNION
-                 SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')
-             ORDER BY i.seq DESC LIMIT 8",
-        )?;
-        for answer in answers.query_map(params![task_id, t["root_id"].as_str()], |row| row.get::<_, String>(0))? {
-            let answer = answer?;
+        for answer in board_read_models::prior_answers(tx, task_id, t["root_id"].as_str().unwrap_or_default())? {
             input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
             input.push_str(&answer[..answer.floor_char_boundary(4096)]);
         }

@@ -243,6 +243,121 @@ pub fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
     )?)
 }
 
+#[derive(Clone, Debug)]
+pub struct BoardScope {
+    pub root: String,
+    pub task: String,
+    pub agent: String,
+    pub claimed: Option<String>,
+    pub preset_name: String,
+    pub preset_version: String,
+    pub state: String,
+    pub cancelled: bool,
+    pub handoff: bool,
+}
+
+pub fn scope(tx: &Transaction<'_>, run: &str) -> PResult<Option<BoardScope>> {
+    let row = tx
+        .query_row(
+            "SELECT a.root_id,a.task_id,a.instance_id,a.claimed_task_id,i.preset_name,i.preset_version,r.state,r.cancel_requested FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.run_id=?",
+            [run],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, bool>(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    let (root, task, agent, claimed, preset_name, preset_version, state, cancelled, handoff) =
+        if let Some(row) = row {
+            (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, false)
+        } else {
+            let row = tx
+                .query_row(
+                    "WITH RECURSIVE chain(id, source_run_id, causation_id) AS (
+                        SELECT id,source_run_id,causation_id FROM messages WHERE inbox_run_id=?1
+                        UNION SELECT m.id,m.source_run_id,m.causation_id FROM messages m JOIN chain c ON m.id=c.causation_id
+                    ), origin AS (
+                        SELECT DISTINCT a.root_id FROM board_members a JOIN chain c ON c.source_run_id=a.run_id
+                    ), roots AS (
+                        SELECT root_id FROM origin
+                        UNION SELECT peers.root_id FROM board_members peers JOIN messages b ON peers.instance_id=b.recipient_id
+                        JOIN board_tasks t ON t.id=peers.root_id
+                        WHERE b.inbox_run_id=?1 AND NOT EXISTS(SELECT 1 FROM origin) AND t.state IN ('pending','running')
+                    )
+                    SELECT t.id,t.id,i.id,NULL,i.preset_name,i.preset_version,r.state,r.cancel_requested
+                    FROM roots JOIN board_tasks t ON t.id=roots.root_id JOIN messages b ON b.inbox_run_id=?1
+                    JOIN runs r ON r.id=b.inbox_run_id JOIN instances i ON i.id=r.instance_id
+                    WHERE (SELECT count(*) FROM roots)=1 AND t.state IN ('pending','running')",
+                    [run],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
+                            row.get::<_, bool>(7)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some(row) = row else { return Ok(None) };
+            (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, true)
+        };
+    Ok(Some(BoardScope {
+        root,
+        task,
+        agent,
+        claimed,
+        preset_name,
+        preset_version,
+        state,
+        cancelled,
+        handoff,
+    }))
+}
+
+pub fn previous_continuation(
+    tx: &Transaction<'_>,
+    task: &str,
+) -> PResult<Option<(i64, usize)>> {
+    Ok(tx
+        .query_row(
+            "SELECT seq,coalesce(json_extract(body,'$.attachment_start'),0) FROM events WHERE subject=? AND kind='task.input_received'
+             AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC LIMIT 1",
+            [task],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn prior_answers(tx: &Transaction<'_>, task: &str, root: &str) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "SELECT json_object('question',json_extract(e.body,'$.prompt'),'answer',i.text)
+         FROM task_inputs i LEFT JOIN events e ON e.subject=i.run_id AND e.kind='run.question'
+          AND json_extract(e.body,'$.id')=i.question_id
+         WHERE i.root_id=?2 AND i.question_id IS NOT NULL AND i.run_id IN (
+             SELECT id FROM runs WHERE review_task_id=?1 UNION
+             SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued' UNION
+             SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')
+         ORDER BY i.seq DESC LIMIT 8",
+    )?;
+    statement
+        .query_map(params![task, root], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,
