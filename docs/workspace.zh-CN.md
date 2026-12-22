@@ -1,6 +1,6 @@
 # Workspace 边界
 
-仓库根清单定义 workspace 成员。包名 `ant3` 对应独立执行内核；同名命令行二进制由 `ant3-cli` 提供。
+仓库根清单定义 workspace 成员。包名 `ant3-harness` 对应原生执行内核；同名命令行二进制由 `ant3-cli` 提供。
 
 | Crate | 职责 | 项目内直接依赖 |
 | --- | --- | --- |
@@ -12,7 +12,10 @@
 | `ant3-mcp` | MCP 协议入口适配 | `ant3-plugin-host` |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | core、domain |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | core、domain、storage、models |
-| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | core、platform、models、plugins |
+| `ant3-browser` | Obscura 浏览器工具插件 | `ant3-plugin-api` |
+| `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
+| `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
+| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、models、plugin-api、plugin-host、mcp、acp、browser、computer-use |
 | `ant3-link` | 跨设备配对、授权存储、共享网关和多路径连接 | domain、storage |
 | `ant3-server` | HTTP、认证、工作坊活动流与 daemon 装配 | core、domain、platform、models、worker、link、storage |
 | `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | domain、server、link |
@@ -51,6 +54,6 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 
-Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `acp/`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。
+Worker 的主要入口为 `runner.rs`、`recovery.rs` 和 `scheduler.rs`，ACP 会话与时间线位于 `plugins/harnesses/ant3-acp/`。Server 的 `api/` 负责路由、认证、任务及工作坊活动。
 
 对外 HTTP `GET /api/v1/diagnostics/capabilities` 提供开发能力索引，供 `ant3 debug capabilities` 按需查询。Run 的生产执行入口使用租约领取、续租和结算。

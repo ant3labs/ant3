@@ -770,12 +770,18 @@ pub(super) async fn execute(
         if let Some(root) = workspace {
             {
                 for tool in super::actions::tools(store, run, root.clone())
-                    .into_iter().chain(super::interaction::tools(frames,store,root.clone())) {
+                    .into_iter().chain(super::interaction::tools(frames.clone(),store,root.clone())) {
                     let name = tool.spec().name;
                     if allows(&name) {
                         tools.push(name);
                         registry.tool(work_tool(tool)).map_err(core_error)?;
                     }
+                }
+            }
+            for plugin in super::interaction::plugins(frames, store, root.clone()) {
+                for tool in super::plugins::register_tools(&mut plugin_host, run, plugin, allows)? {
+                    tools.push(tool.spec().name);
+                    registry.tool(work_tool(tool)).map_err(core_error)?;
                 }
             }
             for name in ["read", "write", "edit", "apply_patch", "bash"]

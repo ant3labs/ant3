@@ -31,13 +31,13 @@
 | SQLite 与恢复 | 部分实现 | 本机运行验收 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
 | 三类模型协议 | 部分实现 | 本机运行验收 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。 |
 | 内置工具与提示词包 | 已实现 | 本机运行验收 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
-| ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 支持直接执行和按配置在 Run 内委派。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。 |
+| ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 作为可选 Harness 后端执行整次 Run。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。 |
 
 ## 支撑能力
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 内部工具扩展 | 已实现 | 本机运行验收 | Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。 |
+| 内部工具扩展 | 已实现 | 本机运行验收 | Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，Browser 与 Computer Use 已迁入工具插件并接入按 Run 授权，实际交互仍待验收。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。 |
 | 命令行运行诊断 | 已实现 | 本机运行验收 | ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
 | API / CLI / MCP 入口 | 部分实现 | 本机运行验收 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。ant3-mcp 使用官方 rmcp SDK 支持 MCP 2026-07-28 的 Streamable HTTP、stdio、server/discover、按请求 _meta 和工具 resultType，当前只提供按 Run 授权的只读 Tools。MCP resources、Prompts、Tasks、OAuth 业务能力和 CLI --wait 仍待扩展。 |
 | 实时事件与查询 | 部分实现 | 本机运行验收 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
@@ -71,7 +71,7 @@
 | 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
-| 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/` |
+| 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
 | 信息素痕迹场 | `crates/ant3-domain/src/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/` |
 | 根任务黑板与冲突裁决 | `crates/ant3-domain/src/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -119,15 +119,6 @@ crates/
 │   │   ├── output.rs
 │   │   ├── sharing.rs
 │   │   └── task_output.rs
-│   ├── Cargo.toml
-│   └── build.rs
-├── ant3-computer-use/
-│   ├── src/
-│   │   ├── native/
-│   │   │   └── exploration.rs
-│   │   ├── guarded.rs
-│   │   ├── lib.rs
-│   │   └── native.rs
 │   ├── Cargo.toml
 │   └── build.rs
 ├── ant3-domain/
@@ -356,13 +347,9 @@ crates/
     │   │       ├── mod.rs
     │   │       └── search.rs
     │   ├── interaction/
-    │   │   ├── action.js
-    │   │   ├── browser.rs
-    │   │   ├── desktop.rs
     │   │   ├── files.py
     │   │   ├── files.rs
-    │   │   ├── mod.rs
-    │   │   └── snapshot.js
+    │   │   └── mod.rs
     │   ├── skills/
     │   │   ├── guides/
     │   │   │   ├── acceptance.md
@@ -473,6 +460,22 @@ plugins/
 ├── orchestrators/
 │   └── README.zh-CN.md
 ├── tools/
+│   ├── ant3-browser/
+│   │   ├── src/
+│   │   │   ├── action.js
+│   │   │   ├── lib.rs
+│   │   │   └── snapshot.js
+│   │   └── Cargo.toml
+│   ├── ant3-computer-use/
+│   │   ├── src/
+│   │   │   ├── native/
+│   │   │   │   └── exploration.rs
+│   │   │   ├── guarded.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── native.rs
+│   │   │   └── tool.rs
+│   │   ├── Cargo.toml
+│   │   └── build.rs
 │   └── README.zh-CN.md
 ├── transports/
 │   └── README.zh-CN.md

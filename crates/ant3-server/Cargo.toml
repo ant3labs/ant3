@@ -1,5 +1,5 @@
 [package]
-build = "../ant3-computer-use/build.rs"
+build = "../../plugins/tools/ant3-computer-use/build.rs"
 name = "ant3-server"
 version.workspace = true
 edition = "2024"

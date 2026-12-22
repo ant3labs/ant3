@@ -14,7 +14,7 @@ const PARALLEL_ROUTING_DECISIONS: usize = 8;
 #[derive(Clone)]
 pub struct Router {
     model: Option<Arc<dyn Model>>,
-    shared_tool: Option<ToolSpec>,
+    acp_executors: std::collections::BTreeSet<String>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +48,7 @@ impl Router {
                     .parse()
                     .map_err(|_| fault(400, "invalid_router_confidence"))?;
                 return Ok(Self {
-                    shared_tool: None,
+                    acp_executors: Default::default(),
                     model: Some(Arc::new(crate::decision::DecisionProvider::new(
                         base, model, key, confidence,
                     )?)),
@@ -65,7 +65,7 @@ impl Router {
                 .map_err(|_| fault(400, "router_base_url_required"))?;
             let key = std::env::var("ANT3_ROUTER_API_KEY").unwrap_or_default();
             return Ok(Self {
-                shared_tool: None,
+                acp_executors: Default::default(),
                 model: Some(Arc::new(Provider::new(protocol, model, base, key)?)),
             });
         }
@@ -73,7 +73,7 @@ impl Router {
             .default_provider()
             .map(|model| model as Arc<dyn Model>);
         Ok(Self {
-            shared_tool: None,
+            acp_executors: Default::default(),
             model,
         })
     }
@@ -92,12 +92,12 @@ impl Router {
     pub fn with_model(model: Arc<dyn Model>) -> Self {
         Self {
             model: Some(model),
-            shared_tool: None,
+            acp_executors: Default::default(),
         }
     }
 
-    pub fn with_shared_tool(mut self, tool: Option<ToolSpec>) -> Self {
-        self.shared_tool = tool;
+    pub fn with_acp_executors<'a>(mut self, executors: impl Iterator<Item = &'a str>) -> Self {
+        self.acp_executors = executors.map(str::to_owned).collect();
         self
     }
 
@@ -120,17 +120,13 @@ impl Router {
             let configuration = crate::presets::Configuration::from_snapshot(&snapshot)?;
             let agent = kind.is_none_or(|kind| permissions.for_kind(kind).allows_external())
                 && configuration.agent.as_ref().is_some_and(|agent| {
-                    self.shared_tool
-                        .as_ref()
-                        .and_then(|tool| tool.parameters["properties"]["executor"]["enum"].as_array())
-                        .is_some_and(|executors| executors.iter().any(|id| id == &agent.executor))
+                    self.acp_executors.contains(&agent.executor)
                 });
             let harness = store.configured_preset_provider(&configuration, models, &preset).is_ok();
             let use_external_agent = configuration.use_external_agent(harness, agent);
             if (configuration.agent_only || !harness) && !use_external_agent {
                 continue;
             }
-            let queen = kind == Some(AntKind::Queen);
             let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
             let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind, execution, name);
             let mut capabilities = Vec::new();
@@ -151,12 +147,6 @@ impl Router {
                 }),
             );
             if store.workspace_root().is_ok() {
-                if let Some(tool) = &self.shared_tool
-                    && execution.allows_external() && !use_external_agent
-                    && (agent || (snapshot.get("configuration").is_none() && !queen))
-                {
-                    capabilities.push(json!({"name":tool.name,"description":tool.description}));
-                }
                 for (name, description) in [
                     ("read", "Read workspace files"),
                     ("write", "Write workspace files"),

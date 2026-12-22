@@ -1,6 +1,6 @@
 # 浏览器与电脑操作
 
-内置模型使用 [Worker 交互工具](../crates/ant3-worker/src/interaction/)，按任务目标自行选择方法。搜索时模型可在 `web_search` 内置搜索源、DeepSeek Search（`web_search` 传 `engine="deepseek"`）和 `browser` 之间自行选择。公开文本优先使用已有的 `web_fetch`，需要 JavaScript、交互或渲染验证时使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
+内置模型使用 [Browser 插件](../plugins/tools/ant3-browser/) 和由 Worker 装配的 [Computer Use 插件](../plugins/tools/ant3-computer-use/)，按任务目标自行选择方法。搜索时模型可在 `web_search` 内置搜索源、DeepSeek Search（`web_search` 传 `engine="deepseek"`）和 `browser` 之间自行选择。公开文本优先使用已有的 `web_fetch`，需要 JavaScript、交互或渲染验证时使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
 
 两项工具沿用命令工具白名单和外部执行权限，受任务认领与审批约束。改变审批档位会保留已有工具限制。“自动”允许读取已有浏览器页面（snapshot、extract、screenshot）以及查询桌面权限和工具说明（permissions、describe）。打开新页面、操作控件或读取本机窗口仍需审批。“完全访问”对已启用工具免除应用内审批，系统授权仍独立生效。公开搜索和网页读取使用 web_search 和 web_fetch，在“自动”和“完全访问”下无需审批。
 
@@ -45,6 +45,6 @@
 
 ## 代码来源和验证
 
-[CUA 适配](../crates/ant3-computer-use/)和 [Obscura](../third_party/obscura/LICENSE) 来自 RRadar 修订 `79f4a69`。CUA SDK 固定为 `2b7bd1b`。只引入 Obscura 的 browser、dom、js、net、render 和两个渲染依赖补丁，render 通过相对路径引用补丁以便外部工作区使用。未引入原项目的业务流程、账号或持久化数据。
+[CUA 适配](../plugins/tools/ant3-computer-use/)和 [Obscura](../third_party/obscura/LICENSE) 来自 RRadar 修订 `79f4a69`。CUA SDK 固定为 `2b7bd1b`。只引入 Obscura 的 browser、dom、js、net、render 和两个渲染依赖补丁，render 通过相对路径引用补丁以便外部工作区使用。未引入原项目的业务流程、账号或持久化数据。
 
 离线交互在本机真实页面上验收：读取、点击后回读状态。原生输入、跨应用授权和真实视觉模型判断需另行验收。

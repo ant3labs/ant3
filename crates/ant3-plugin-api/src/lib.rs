@@ -11,6 +11,10 @@ pub use tokio_util::sync::CancellationToken;
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
 
+/// Attach a transient image to a tool response. The host owns the frame
+/// storage and decides how the opaque handle is projected into model input.
+pub type FrameSink = Arc<dyn Fn(&mut Value, String, String) + Send + Sync>;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {

@@ -82,6 +82,7 @@ async fn run_workers(
     let route_models = models.clone();
     let route_stop = shutdown.clone();
     let route_gate = work_gate.clone();
+    let route_acp = acp.clone();
     let direct = router.clone();
     let routing = tokio::spawn(async move {
         let _stop_worker_on_exit = route_stop.clone().drop_guard();
@@ -110,6 +111,7 @@ async fn run_workers(
                     Err(error) => eprintln!("Router configuration: {error}"),
                 }
             }
+            router = router.with_acp_executors(route_acp.snapshot().ids());
             if let Err(error) = router
                 .route_pending(&route_store, &active_models, route_stop.clone())
                 .await
@@ -154,7 +156,7 @@ async fn run_workers(
                 if shutdown.is_cancelled() || routing.is_finished() {
                     break;
                 }
-                if let Err(error) = direct.clone().dispatch_roots(&store, &active_models)
+                if let Err(error) = direct.clone().with_acp_executors(executors.ids()).dispatch_roots(&store, &active_models)
                 {
                     eprintln!("Default task dispatch failed: {error}");
                 }

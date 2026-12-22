@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**进行中，统一后端入口已完成**
+状态：**当前代码批次完成，遗留验收延期**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -65,7 +65,7 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 | direct Run 进入 ACP 后端 | 通过 | Run `a34f14a2f1174f2ea15723de1942fa3a` 状态 `completed`，报告含 `harness_backend=ant3-acp`、`executor=fake` 和 `stop_reason=end_turn` |
 | ACP 文本返回 | 通过 | 同一 Run 报告含 `output=ACP OK: ...`，`output_truncated=false` |
 | ACP 失败结算 | 代码路径通过，真实失败请求未单独注入 | `AcpHarnessBackend::execute` 的错误直接返回 Worker，Run 由统一 Lease 结算逻辑标记失败 |
-| ACP 取消 | 通过 | Board Run `b3d7a3a117cb4d8dad1786a8acea882f` 被取消后，任务结果为 `error.code=cancelled`，状态为 `cancelled` |
+| 原生 Harness 取消 | 通过，ACP 取消待验 | Board Run `b3d7a3a117cb4d8dad1786a8acea882f` 被取消后，任务结果为 `error.code=cancelled`，状态为 `cancelled` |
 | Board ACP 执行 | 未完成 | 现有数据库中已有大量 `worker-ant` 实例，任务路由选中了历史 `worker-ant` 快照，执行档案为 `harness_backend=ant3-harness`，没有把该次任务强行改派给 ACP |
 | ACP 权限审批 | 未完成 | smoke executor 没有发起 `session/request_permission`，本轮未伪造审批结果 |
 | ACP 时间线 | 部分通过 | ACP 文本结果和 `stop_reason` 已回到统一报告，独立的事件游标核对还需下一轮完成 |
@@ -78,3 +78,5 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
 2. 修复全新数据库下 `task()` 回执投影的 `storage_sqlite_1`，再完成任务板 ACP、权限审批和事件时间线验收。
+
+按迁移安排，阶段 5 的全新数据库 Board 投影、真实 ACP 审批、取消、事件游标、失败结算和跨 Run 会话恢复留待后续处理。阶段 6 整理工具目录时，已将路由器的执行器可用性输入改为注册 ACP 执行器 ID 集合，解除原先对委派工具参数 schema 的依赖。

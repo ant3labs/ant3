@@ -1,7 +1,8 @@
 [workspace]
 exclude = ["third_party/obscura"]
 members = [
-    "crates/ant3-computer-use",
+    "plugins/tools/ant3-computer-use",
+    "plugins/tools/ant3-browser",
     "crates/ant3-domain",
     "crates/ant3-telemetry",
     "crates/ant3-platform",

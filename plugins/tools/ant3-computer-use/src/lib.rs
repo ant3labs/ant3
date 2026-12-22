@@ -7,6 +7,11 @@ pub use guarded::GuardedDriver;
 #[cfg(all(feature = "native", target_os = "macos"))]
 pub mod native;
 
+#[cfg(all(feature = "native", target_os = "macos"))]
+mod tool;
+#[cfg(all(feature = "native", target_os = "macos"))]
+pub use tool::plugin;
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct Error(pub &'static str);

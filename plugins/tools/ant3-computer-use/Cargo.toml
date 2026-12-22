@@ -9,6 +9,7 @@ description = "Application-neutral computer-use driver contract and Cua adapter"
 native = ["dep:cua-driver-sdk", "dep:platform-macos"]
 
 [dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 async-trait = "0.1"
 base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

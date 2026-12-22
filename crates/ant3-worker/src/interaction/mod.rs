@@ -1,20 +1,55 @@
 use super::*;
-use ant3_computer_use::Image;
-mod browser;
+use ant3_plugin_api::{FrameSink, StaticPlugin};
 mod files;
-#[cfg(all(target_os = "macos", feature = "desktop"))]
-mod desktop;
 
 pub fn file_runtime_available() -> bool {
     files::runtime().is_some()
 }
 
-pub(super) fn tools(frames: Frames,store:&Store, root: std::path::PathBuf) -> Vec<Arc<dyn Tool>> {
-    let mut tools = files::tools(frames.clone(), store,root.clone());
-    tools.push(Arc::new(browser::Browser::new(frames.clone()).with_store(store.clone(),root)));
+pub(super) fn tools(frames: Frames, store: &Store, root: std::path::PathBuf) -> Vec<Arc<dyn Tool>> {
+    files::tools(frames, store, root)
+}
+
+pub(super) fn plugins(
+    frames: Frames,
+    store: &Store,
+    root: std::path::PathBuf,
+) -> Vec<StaticPlugin> {
+    let sink: FrameSink = Arc::new(move |content, mime_type, data_base64| {
+        frames.put(content, Image { mime_type, data_base64 });
+    });
+    let browser = ant3_browser::plugin(
+        Arc::new(BrowserHost { store: store.clone(), root }),
+        sink.clone(),
+    );
     #[cfg(all(target_os = "macos", feature = "desktop"))]
-    tools.push(Arc::new(desktop::Desktop::new(frames)));
-    tools
+    return vec![browser, ant3_computer_use::plugin(sink)];
+    #[cfg(not(all(target_os = "macos", feature = "desktop")))]
+    vec![browser]
+}
+
+struct BrowserHost {
+    store: Store,
+    root: std::path::PathBuf,
+}
+
+impl ant3_browser::BrowserHost for BrowserHost {
+    fn resolve(&self, path: &str) -> ant3_plugin_api::Result<std::path::PathBuf> {
+        crate::workspaces::resolved(&self.root, path).map_err(|error| error.1)
+    }
+
+    fn proxy(&self) -> ant3_plugin_api::Result<Option<String>> {
+        crate::actions::web::proxy().map_err(|error| error.code)
+    }
+
+    fn observe(&self, content: &Value) {
+        crate::actions::web::observe_browser(&self.store, content);
+    }
+}
+
+struct Image {
+    mime_type: String,
+    data_base64: String,
 }
 
 pub(super) fn approval(name: &str, args: &Value) -> String {

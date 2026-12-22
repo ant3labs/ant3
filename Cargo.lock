@@ -224,6 +224,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-browser"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "base64 0.23.1",
+ "obscura-browser",
+ "reqwest 0.13.5",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ant3-cli"
 version = "0.1.1"
 dependencies = [
@@ -249,6 +262,7 @@ dependencies = [
 name = "ant3-computer-use"
 version = "0.1.0"
 dependencies = [
+ "ant3-plugin-api",
  "async-trait",
  "base64 0.22.1",
  "cua-driver-sdk",
@@ -437,6 +451,7 @@ name = "ant3-worker"
 version = "0.1.0"
 dependencies = [
  "ant3-acp",
+ "ant3-browser",
  "ant3-computer-use",
  "ant3-harness",
  "ant3-mcp",
@@ -448,7 +463,6 @@ dependencies = [
  "base64 0.23.1",
  "encoding_rs",
  "libc",
- "obscura-browser",
  "obscura-dom",
  "pdf-extract",
  "quick-xml",

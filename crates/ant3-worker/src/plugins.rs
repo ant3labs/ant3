@@ -1,10 +1,41 @@
 use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
-use ant3_plugin_api::Capability;
+use ant3_platform::domain::{PResult, fault};
+use ant3_plugin_api::{Capability, Plugin, StaticPlugin};
+use ant3_plugin_host::{PluginGrant, PluginHost};
 use serde_json::Value;
 use std::sync::Arc;
 
 pub(super) fn tool(capability: Capability) -> Arc<dyn Tool> {
     Arc::new(HarnessTool(capability))
+}
+
+/// Register one run-scoped tool plugin and return its authorized capabilities.
+pub(super) fn register_tools(
+    host: &mut PluginHost,
+    run: &str,
+    plugin: StaticPlugin,
+    allows: impl Fn(&str) -> bool,
+) -> PResult<Vec<Arc<dyn Tool>>> {
+    let id = plugin.manifest().id.clone();
+    let names: Vec<_> = plugin
+        .manifest()
+        .capabilities
+        .iter()
+        .filter(|name| allows(name))
+        .cloned()
+        .collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    host.register(Arc::new(plugin))
+        .map_err(|error| fault(500, &error))?;
+    host.start(&id).map_err(|error| fault(500, &error))?;
+    let mut grant = PluginGrant::for_run(run).plugin(id);
+    for name in names {
+        grant = grant.capability(name);
+    }
+    let authorized = host.authorize(&grant).map_err(|error| fault(403, &error))?;
+    Ok(authorized.iter().cloned().map(tool).collect())
 }
 
 struct HarnessTool(Capability);

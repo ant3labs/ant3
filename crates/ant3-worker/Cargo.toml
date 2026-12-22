@@ -1,5 +1,5 @@
 [package]
-build = "../ant3-computer-use/build.rs"
+build = "../../plugins/tools/ant3-computer-use/build.rs"
 name = "ant3-worker"
 version = "0.1.0"
 edition = "2024"
@@ -8,13 +8,13 @@ license = "MIT"
 
 [features]
 default = ["desktop"]
-desktop = ["ant3-computer-use/native"]
+desktop = ["dep:ant3-computer-use", "ant3-computer-use/native"]
 
 [dependencies]
 tempfile = "3"
 obscura-dom = { path = "../../third_party/obscura/crates/obscura-dom" }
-ant3-computer-use = { path = "../ant3-computer-use" }
-obscura-browser = { path = "../../third_party/obscura/crates/obscura-browser", features = ["render"] }
+ant3-computer-use = { path = "../../plugins/tools/ant3-computer-use", optional = true }
+ant3-browser = { path = "../../plugins/tools/ant3-browser" }
 ant3-platform = { path = "../ant3-platform" }
 ant3-models = { path = "../ant3-models" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
