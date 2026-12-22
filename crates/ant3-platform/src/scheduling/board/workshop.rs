@@ -206,6 +206,21 @@ impl Store {
         if let SwarmAction::Recruit { gap_key } = action {
             return self.swarm_recruit(run, gap_key, key, &fingerprint);
         }
+        if let SwarmAction::Challenge { gap_key, reason } = action {
+            let gap = ant3_core::workshop::swarm::gap_key(gap_key)?;
+            let scope = format!("swarm:{run}");
+            return self.database().workshop_challenge_command(
+                ant3_storage::repositories::board_workshop::WorkshopChallengeCommand {
+                    run,
+                    gap: &gap,
+                    reason: reason.trim(),
+                    scope: &scope,
+                    key,
+                    fingerprint: &fingerprint,
+                    at: now(),
+                },
+            );
+        }
         self.board_transaction(|tx| self.apply_swarm_action(tx, run, action, key, &fingerprint))
     }
 

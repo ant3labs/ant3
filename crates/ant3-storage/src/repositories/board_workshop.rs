@@ -248,6 +248,16 @@ pub struct WorkshopRecruitCommand<'a> {
     pub at: i64,
 }
 
+pub struct WorkshopChallengeCommand<'a> {
+    pub run: &'a str,
+    pub gap: &'a str,
+    pub reason: &'a str,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub at: i64,
+}
+
 impl crate::Database {
     pub fn workshop_cycle(&self, root: &str) -> PResult<i64> {
         self.transaction(|tx| cycle(tx, root))
@@ -265,6 +275,15 @@ impl crate::Database {
             }
             let scope = crate::repositories::board::scope(tx, command.run)?
                 .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = crate::repositories::board::task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
             let claimed = scope
                 .claimed
                 .as_deref()
@@ -392,6 +411,72 @@ impl crate::Database {
                 command.key,
                 command.fingerprint,
                 opened,
+            )
+        })
+    }
+
+    pub fn workshop_challenge_command(
+        &self,
+        command: WorkshopChallengeCommand<'_>,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = crate::repositories::board::task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if !task_owned(tx, claimed, command.run)? {
+                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+            }
+            if command.gap.is_empty()
+                || command.gap.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES
+            {
+                return Err(crate::fault(400, "invalid_gap_key"));
+            }
+            if command.reason.is_empty() || command.reason.len() > 1024 {
+                return Err(crate::fault(400, "invalid_recheck_reason"));
+            }
+            let root = scope.root;
+            let cycle = cycle(tx, &root)?;
+            let changed = crate::repositories::coverage::reopen(
+                tx,
+                &root,
+                cycle,
+                command.gap,
+                command.reason,
+            )?;
+            let response = if changed == 0 {
+                serde_json::json!({"reopened":false,"key":command.gap})
+            } else {
+                serde_json::json!({"key":command.gap,"reopened":true,"reason":command.reason})
+            };
+            if changed != 0 {
+                signal_tx(tx, &root, command.run, "reopened", &response, command.at)?;
+            }
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                response,
             )
         })
     }
