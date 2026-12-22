@@ -165,9 +165,9 @@ impl Store {
         }
         let fingerprint = format!("publish:{}", serde_json::to_string(input)?);
         // Prior receipt wins even if the live file was subsequently edited.
-        let (instance, saved) = self.transaction(|tx| {
-            Ok((scope(tx, run)?, prior(tx, run, key, &fingerprint)?))
-        })?;
+        let (instance, saved) = self
+            .database()
+            .workspace_write_preflight(run, key, &fingerprint)?;
         if let Some(old) = saved {
             return Ok(old);
         }
