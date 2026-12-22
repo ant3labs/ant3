@@ -77,6 +77,25 @@ pub struct CreateBoardSchedule<'a> {
     pub max_schedules: usize,
 }
 
+pub struct DueScheduleAction {
+    pub schedule_id: String,
+    pub due_at: i64,
+    pub next_due: Option<i64>,
+    pub task_id: String,
+    pub reminder: bool,
+    pub publication: String,
+    pub title: String,
+    pub instructions: String,
+    pub acceptance: String,
+    pub collaboration: bool,
+    pub review_level: String,
+    pub verification: Option<String>,
+    pub energy_budget: i64,
+    pub reference_task: Option<String>,
+    pub recent_turns: usize,
+    pub older_turns: usize,
+}
+
 pub fn mark_scheduled(tx: &Transaction<'_>, task: &str) -> PResult<()> {
     tx.execute("UPDATE board_tasks SET state='scheduled' WHERE id=?", [task])?;
     Ok(())
@@ -157,6 +176,121 @@ pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<Sched
 }
 
 impl crate::Database {
+    pub fn active_root_count(&self) -> PResult<usize> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND
+             (state IN ('pending','running','waiting') OR (state='completed'
+              AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(
+                SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn due_schedule_rows(&self, at: i64, limit: usize) -> PResult<Vec<DueSchedule>> {
+        self.transaction(|tx| due_schedules(tx, at, limit))
+    }
+
+    pub fn release_due_schedules(
+        &self,
+        checks: Vec<(String, Option<String>)>,
+        actions: Vec<DueScheduleAction>,
+        at: i64,
+    ) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            crate::repositories::plugin_state::require_enabled(tx)?;
+            for (id, stamp) in &checks {
+                update_watch_check(tx, id, at, stamp.as_deref())?;
+            }
+            for action in &actions {
+                if let Some(next_due) = action.next_due {
+                    crate::repositories::board_transitions::insert_task(
+                        tx,
+                        crate::repositories::board_transitions::TaskInsert {
+                            id: &action.task_id,
+                            root: &action.task_id,
+                            parent: None,
+                            title: &action.title,
+                            instructions: &action.instructions,
+                            acceptance: &action.acceptance,
+                            depth: 0,
+                            source: None,
+                            state: "pending",
+                            created_at: at,
+                        },
+                    )?;
+                    crate::repositories::board_transitions::set_root_policy(
+                        tx,
+                        &action.task_id,
+                        action.collaboration,
+                        &action.review_level,
+                        action.verification.as_deref(),
+                    )?;
+                    crate::repositories::energy::init(tx, &action.task_id, action.energy_budget)?;
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "board.task_published",
+                        &action.task_id,
+                        &json!({"root_id":action.task_id,"parent_id":null,"source_run_id":null,"state":"pending"}),
+                        at,
+                    )?;
+                    if let Some(snapshot) = crate::repositories::conversation::schedule_context(
+                        tx,
+                        &action.task_id,
+                        action.reference_task.as_deref(),
+                        action.recent_turns,
+                        action.older_turns,
+                    )? {
+                        crate::repositories::conversation::save_context(
+                            tx,
+                            &action.task_id,
+                            &snapshot,
+                        )?;
+                    }
+                    promote_watch(tx, &action.schedule_id)?;
+                    update_schedule_next(tx, &action.schedule_id, next_due, &action.task_id)?;
+                } else {
+                    mark_task_pending_if_scheduled(tx, &action.schedule_id)?;
+                    delete_schedule(tx, &action.schedule_id)?;
+                }
+                insert_fire(
+                    tx,
+                    &action.task_id,
+                    &action.schedule_id,
+                    action.due_at,
+                    at,
+                    action.reminder,
+                )?;
+                if action.reminder {
+                    complete_reminder_result(tx, &action.task_id)?;
+                    crate::repositories::board_transitions::settle(
+                        tx,
+                        &action.task_id,
+                        "completed",
+                        None,
+                        at,
+                    )?;
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "board.task_settled",
+                        &action.task_id,
+                        &json!({"state":"completed","error":null}),
+                        at,
+                    )?;
+                }
+                crate::repositories::events::append_tx(
+                    tx,
+                    "board.schedule_fired",
+                    &action.task_id,
+                    &json!({"schedule_id":action.schedule_id,"due_at":action.due_at}),
+                    at,
+                )?;
+            }
+            Ok(actions.len())
+        })
+    }
+
     pub fn schedule_folder_for_path(&self, path: &str) -> PResult<Option<String>> {
         self.transaction(|tx| folder_for_path(tx, path))
     }

@@ -298,49 +298,89 @@ impl Store {
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
         if !self.core_enabled()? {return Ok(0);}
         let samples = self.database().watched_schedule_samples(at)?;
-        let versions: Vec<_> = samples
+        let checks: Vec<_> = samples
             .into_iter()
             .map(|(id, path)| (id, version(&path)))
             .collect();
-        self.board_transaction(|tx| {
-            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(0);}
-            for (id, stamp) in &versions {
-                ant3_storage::repositories::schedules::update_watch_check(tx, id, at, stamp.as_deref())?;
-            }
-            let room = ant3_core::limits::BOARD_ACTIVE_ROOTS.saturating_sub(active_root_count(tx)?);
-            if room == 0 {
-                return Ok(0);
-            }
-            let rows = ant3_storage::repositories::schedules::due_schedules(tx, at, room.min(8))?;
-            for (schedule_id, due_at, interval, publication, calendar, reminder) in &rows {
-                let next=match (calendar,interval) {
-                    (Some(rule),_)=>Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
-                    (_,Some(interval))=>Some(at - (at - due_at) % interval + interval),
-                    _=>None
+        let room = ant3_core::limits::BOARD_ACTIVE_ROOTS
+            .saturating_sub(self.database().active_root_count()?);
+        if room == 0 {
+            return Ok(0);
+        }
+        let rows = self
+            .database()
+            .due_schedule_rows(at, room.min(8))?;
+        let settings = self.settings_config()?;
+        let actions = rows
+            .into_iter()
+            .map(|(schedule_id, due_at, interval, publication, calendar, reminder)| {
+                let next_due = match (calendar.as_ref(), interval) {
+                    (Some(rule), _) => Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
+                    (_, Some(interval)) => Some(at - (at - due_at) % interval + interval),
+                    _ => None,
                 };
-                let fired = if let Some(next_due) = next {
-                    let publication: PublishInput = serde_json::from_str(publication)?;
-                    let task_id = new_id();
-                    insert_task(tx, &task_id, &task_id, None, &publication, 0, None)?;
-                    conversation::freeze(tx, &task_id, &publication.instructions)?;
-                    ant3_storage::repositories::schedules::promote_watch(tx, schedule_id)?;
-                    ant3_storage::repositories::schedules::update_schedule_next(tx, schedule_id, next_due, &task_id)?;
-                    task_id
+                let (task_id, fields) = if next_due.is_some() {
+                    let publication: PublishInput = serde_json::from_str(&publication)?;
+                    let review_level = ant3_core::scheduling::board::root_review_level(
+                        settings.collaboration,
+                        settings.review_level,
+                        &publication,
+                    )?;
+                    let verification = publication
+                        .verification
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()?;
+                    let reference_task = ant3_core::board::task_reference(&publication.instructions)
+                        .map(|(id, _)| id.to_owned());
+                    let publication_body = serde_json::to_string(&publication)?;
+                    let title = publication.title;
+                    let instructions = publication.instructions;
+                    let acceptance = publication.acceptance;
+                    (
+                        new_id(),
+                        (
+                            title,
+                            instructions,
+                            acceptance,
+                            settings.collaboration,
+                            json!(review_level)
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned(),
+                            verification,
+                            publication.energy_budget.unwrap_or(settings.energy.default_budget),
+                            reference_task,
+                            publication_body,
+                        ),
+                    )
                 } else {
-                    ant3_storage::repositories::schedules::mark_task_pending_if_scheduled(tx, schedule_id)?;
-                    ant3_storage::repositories::schedules::delete_schedule(tx, schedule_id)?;
-                    schedule_id.clone()
+                    (
+                        schedule_id.clone(),
+                        (String::new(), String::new(), String::new(), false, String::new(), None, 0, None, String::new()),
+                    )
                 };
-                ant3_storage::repositories::schedules::insert_fire(tx, &fired, schedule_id, *due_at, at, *reminder)?;
-                if *reminder {
-                    // Delivery is deterministic. Do not send a personal reminder to a model.
-                    ant3_storage::repositories::schedules::complete_reminder_result(tx, &fired)?;
-                    settle(tx,&fired,"completed",None)?;
-                }
-                event(tx, "board.schedule_fired", &fired, json!({"schedule_id":schedule_id,"due_at":due_at}))?;
-            }
-            Ok(rows.len())
-        })
+                Ok(ant3_storage::repositories::schedules::DueScheduleAction {
+                    schedule_id,
+                    due_at,
+                    next_due,
+                    task_id,
+                    reminder,
+                    publication: fields.8,
+                    title: fields.0,
+                    instructions: fields.1,
+                    acceptance: fields.2,
+                    collaboration: fields.3,
+                    review_level: fields.4,
+                    verification: fields.5,
+                    energy_budget: fields.6,
+                    reference_task: fields.7,
+                    recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                    older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                })
+            })
+            .collect::<PResult<Vec<_>>>()?;
+        self.database().release_due_schedules(checks, actions, at)
     }
 }
 
