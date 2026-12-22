@@ -493,44 +493,6 @@ fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
     board_read_models::active_root_count(tx)
 }
 
-pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PResult<Value> {
-    let s = active_scope(tx, run)?;
-    if ant3_core::scheduling::board::existing_claim(&s, task_id)? {
-        return task(tx, task_id);
-    }
-    let t = task(tx, task_id)?;
-    ant3_core::scheduling::board::validate_claim(&s, &t)?;
-    if t["required_tools"].is_array() {
-        let raw = board_read_models::instance_snapshot(
-            tx,
-            s["instance_id"].as_str().unwrap_or_default(),
-        )?;
-        let kind = AntKind::from_preset(
-            s["preset_name"].as_str().unwrap(),
-            s["preset_version"].as_str().unwrap(),
-        );
-        if !capable(
-            tx,
-            &Settings::load(tx)?,
-            kind,
-            &serde_json::from_str(&raw)?,
-            &board_read_models::task_tools(tx, task_id)?,
-        )? {
-            return Err(fault(403, "board_capability_mismatch"));
-        }
-    }
-    let self_selected = ant3_core::scheduling::board::self_selected(&t, run);
-    persistence::claim_with_event(
-        tx,
-        task_id,
-        s["instance_id"].as_str().unwrap(),
-        run,
-        self_selected,
-        now(),
-    )?;
-    task(tx, task_id).map(preview)
-}
-
 impl Store {
     pub fn execution_prompt(&self, t: &Value) -> PResult<String> {
         let task_id = t["id"]
@@ -1479,7 +1441,54 @@ impl Store {
         )
     }
     pub fn claim_board_task(&self, run: &str, task_id: &str) -> PResult<Value> {
-        self.board_transaction(|tx| claim_task(tx, run, task_id))
+        let scope = self.database().active_board_scope(run)?;
+        if ant3_core::scheduling::board::existing_claim(&scope, task_id)? {
+            return self.board_task(task_id).map(preview);
+        }
+        let task = self.board_task(task_id)?;
+        ant3_core::scheduling::board::validate_claim(&scope, &task)?;
+        if task["required_tools"].is_array() {
+            let raw = self.database().instance_snapshot(
+                scope["instance_id"].as_str().unwrap_or_default(),
+            )?;
+            let kind = AntKind::from_preset(
+                scope["preset_name"].as_str().unwrap_or_default(),
+                scope["preset_version"].as_str().unwrap_or_default(),
+            );
+            let settings = self.settings_config()?;
+            let config = ant3_plugin_api::execution::Configuration::from_snapshot(
+                &serde_json::from_str(&raw)?,
+            )?;
+            let permissions = settings.effective_permissions_from_storage(
+                self.database(),
+                kind.unwrap_or(AntKind::Worker),
+            )?;
+            let required = task["required_tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            if config.agent_only
+                || !required
+                    .iter()
+                    .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool))
+            {
+                return Err(fault(403, "board_capability_mismatch"));
+            }
+        }
+        let self_selected = ant3_core::scheduling::board::self_selected(&task, run);
+        self.database().claim_board_task(
+            ant3_storage::repositories::claims::ClaimBoardTaskCommand {
+                task: task_id,
+                run,
+                instance: scope["instance_id"].as_str().unwrap_or_default(),
+                self_selected,
+                at: now(),
+            },
+        )?;
+        self.board_task(task_id).map(preview)
     }
     pub fn split_board_task(&self, run: &str, input: &SplitInput, key: &str) -> PResult<Value> {
         self.split_board_task_with_portability(run, input, key, &[])

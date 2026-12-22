@@ -342,6 +342,7 @@ crates/
 │   │   │   ├── board_transitions.rs
 │   │   │   ├── board_workshop.rs
 │   │   │   ├── chat.rs
+│   │   │   ├── claims.rs
 │   │   │   ├── cli.rs
 │   │   │   ├── collections.rs
 │   │   │   ├── colony_environment.rs

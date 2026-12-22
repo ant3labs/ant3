@@ -565,6 +565,17 @@ pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String
     )?)
 }
 
+impl crate::Database {
+    pub fn instance_snapshot(&self, instance: &str) -> PResult<String> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT snapshot FROM instances WHERE id=?",
+            [instance],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 pub fn progress_owner(
     tx: &Transaction<'_>,
     parent: &str,
