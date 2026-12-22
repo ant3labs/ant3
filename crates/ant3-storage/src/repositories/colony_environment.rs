@@ -48,6 +48,78 @@ pub fn memory_documents(tx: &Transaction<'_>, now: i64) -> PResult<Vec<MemoryDoc
 }
 
 impl crate::Database {
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_memory_document(
+        &self,
+        id: &str,
+        name: &str,
+        text: &str,
+        revision: Option<i64>,
+        legacy: bool,
+        max_documents: usize,
+        total_bytes: usize,
+        at: i64,
+    ) -> PResult<Vec<MemoryDocumentRecord>> {
+        self.immediate_transaction(|tx| {
+            if id.starts_with("learned-") {
+                if update_learned_memory(tx, id, name, text, revision)? != 1 {
+                    return Err(crate::fault(409, "colony_memory_changed"));
+                }
+                return memory_documents(tx, at);
+            }
+            let documents = manual_memory_documents(tx)?;
+            let existing = documents.iter().find(|document| document.id == id);
+            if existing.is_some_and(|document| document.name == name && document.text == text) {
+                return memory_documents(tx, at);
+            }
+            if !legacy && existing.map(|document| document.revision) != revision {
+                return Err(crate::fault(409, "colony_memory_changed"));
+            }
+            if documents
+                .iter()
+                .any(|document| document.id != id && document.name.eq_ignore_ascii_case(name))
+            {
+                return Err(crate::fault(409, "colony_memory_name_taken"));
+            }
+            let remaining = documents.iter().filter(|document| document.id != id);
+            if remaining.clone().count() >= max_documents
+                || remaining
+                    .map(|document| document.name.len() + document.text.len())
+                    .sum::<usize>()
+                    + name.len()
+                    + text.len()
+                    > total_bytes
+            {
+                return Err(crate::fault(400, "colony_memory_limit"));
+            }
+            insert_memory_document(tx, id, name, text)?;
+            memory_documents(tx, at)
+        })
+    }
+
+    pub fn remove_memory_document(
+        &self,
+        id: &str,
+        revision: i64,
+        at: i64,
+    ) -> PResult<Vec<MemoryDocumentRecord>> {
+        self.immediate_transaction(|tx| {
+            if id.starts_with("learned-") {
+                let changed = clear_learned_memory(tx, id, revision)?;
+                if changed == 0 && learned_memory_exists(tx, id)? {
+                    return Err(crate::fault(409, "colony_memory_changed"));
+                }
+                return memory_documents(tx, at);
+            }
+            let current = memory_revision(tx, id)?;
+            if current.is_some_and(|current| current != revision) {
+                return Err(crate::fault(409, "colony_memory_changed"));
+            }
+            delete_memory_document(tx, id)?;
+            memory_documents(tx, at)
+        })
+    }
+
     pub fn manual_memory_documents(&self) -> PResult<Vec<MemoryDocumentRecord>> {
         self.transaction(manual_memory_documents)
     }

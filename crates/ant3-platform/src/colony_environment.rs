@@ -29,26 +29,7 @@ pub struct MemoryUpdate {
     pub revision: Option<i64>,
 }
 
-fn manual_documents(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<MemoryDocument>> {
-    Ok(ant3_storage::repositories::colony_environment::manual_memory_documents(tx)?
-        .into_iter()
-        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
-        .collect())
-}
-
-fn memory_documents(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<MemoryDocument>> {
-    Ok(ant3_storage::repositories::colony_environment::memory_documents(tx, now())?
-        .into_iter()
-        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
-        .collect())
-}
-
-fn write_memory(
-    tx: &rusqlite::Transaction<'_>,
-    id: &str,
-    input: MemoryUpdate,
-    legacy: bool,
-) -> PResult<Vec<MemoryDocument>> {
+fn validate_memory(input: MemoryUpdate) -> PResult<(String, String)> {
     let name = input.name.trim();
     if name.is_empty() || name.len() > 160 || name.chars().any(char::is_control) {
         return Err(fault(400, "invalid_colony_memory_name"));
@@ -56,52 +37,22 @@ fn write_memory(
     if input.text.len() > MEMORY_BYTES {
         return Err(fault(400, "colony_memory_too_large"));
     }
-    if id.starts_with("learned-") {
-        if input.text.trim().is_empty()
-            || ant3_storage::repositories::colony_environment::update_learned_memory(
-                tx, id, name, &input.text, input.revision,
-            )? != 1
-        {
-            return Err(fault(409, "colony_memory_changed"));
-        }
-        return memory_documents(tx);
-    }
-    let documents = manual_documents(tx)?;
-    let existing = documents.iter().find(|document| document.id == id);
-    if existing.is_some_and(|document| document.name == name && document.text == input.text) {
-        return memory_documents(tx);
-    }
-    if !legacy && existing.map(|document| document.revision) != input.revision {
-        return Err(fault(409, "colony_memory_changed"));
-    }
-    if documents
-        .iter()
-        .any(|document| document.id != id && document.name.eq_ignore_ascii_case(name))
-    {
-        return Err(fault(409, "colony_memory_name_taken"));
-    }
-    let remaining = documents.iter().filter(|document| document.id != id);
-    if remaining.clone().count() >= MEMORY_DOCUMENT_LIMIT
-        || remaining
-            .map(|document| document.name.len() + document.text.len())
-            .sum::<usize>()
-            + name.len()
-            + input.text.len()
-            > TOTAL_MEMORY_BYTES
-    {
-        return Err(fault(400, "colony_memory_limit"));
-    }
-    ant3_storage::repositories::colony_environment::insert_memory_document(tx, id, name, &input.text)?;
-    memory_documents(tx)
+    Ok((name.to_owned(), input.text))
+}
+
+fn documents(rows: Vec<ant3_storage::repositories::colony_environment::MemoryDocumentRecord>) -> Vec<MemoryDocument> {
+    rows.into_iter()
+        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
+        .collect()
 }
 
 impl Store {
     pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
-        Ok(self.database().manual_memory_documents()?.into_iter().map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision }).collect())
+        Ok(documents(self.database().manual_memory_documents()?))
     }
 
     pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
-        Ok(self.database().memory_documents(now())?.into_iter().map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision }).collect())
+        Ok(documents(self.database().memory_documents(now())?))
     }
 
     pub fn update_colony_memory(
@@ -112,25 +63,25 @@ impl Store {
         if id != LEGACY_MEMORY_ID && !id.starts_with("learned-") && Uuid::parse_str(id).is_err() {
             return Err(fault(400, "invalid_colony_memory_id"));
         }
-        self.transaction(|tx| write_memory(tx, id, input, false))
+        if id.starts_with("learned-") && input.text.trim().is_empty() {
+            return Err(fault(409, "colony_memory_changed"));
+        }
+        let revision = input.revision;
+        let (name, text) = validate_memory(input)?;
+        Ok(documents(self.database().write_memory_document(
+            id,
+            &name,
+            &text,
+            revision,
+            false,
+            MEMORY_DOCUMENT_LIMIT,
+            TOTAL_MEMORY_BYTES,
+            now(),
+        )?))
     }
 
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
-        self.transaction(|tx| {
-            if id.starts_with("learned-") {
-                let changed = ant3_storage::repositories::colony_environment::clear_learned_memory(tx, id, revision)?;
-                if changed == 0 && ant3_storage::repositories::colony_environment::learned_memory_exists(tx, id)? {
-                    return Err(fault(409,"colony_memory_changed"));
-                }
-                return memory_documents(tx);
-            }
-            let current = ant3_storage::repositories::colony_environment::memory_revision(tx, id)?;
-            if current.is_some_and(|current| current != revision) {
-                return Err(fault(409, "colony_memory_changed"));
-            }
-            ant3_storage::repositories::colony_environment::delete_memory_document(tx, id)?;
-            memory_documents(tx)
-        })
+        Ok(documents(self.database().remove_memory_document(id, revision, now())?))
     }
 
     pub fn colony_memory(&self) -> PResult<String> {
@@ -138,30 +89,29 @@ impl Store {
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
-        self.transaction(|tx| {
-            let documents = memory_documents(tx)?;
-            let name = documents
+        let docs = self.colony_memory_documents()?;
+        let name = docs
                 .iter()
                 .find(|document| document.id == LEGACY_MEMORY_ID)
                 .map(|document| document.name.clone())
                 .unwrap_or_else(|| {
                     std::iter::once("记忆".to_owned())
                         .chain((2..).map(|index| format!("记忆 {index}")))
-                        .find(|name| !documents.iter().any(|document| document.name == *name))
+                    .find(|name| !docs.iter().any(|document| document.name == *name))
                         .unwrap()
                 });
-            write_memory(
-                tx,
-                LEGACY_MEMORY_ID,
-                MemoryUpdate {
-                    name,
-                    text: text.into(),
-                    revision: None,
-                },
-                true,
-            )?;
-            Ok(())
-        })
+        let (name, text) = validate_memory(MemoryUpdate { name, text: text.into(), revision: None })?;
+        self.database().write_memory_document(
+            LEGACY_MEMORY_ID,
+            &name,
+            &text,
+            None,
+            true,
+            MEMORY_DOCUMENT_LIMIT,
+            TOTAL_MEMORY_BYTES,
+            now(),
+        )?;
+        Ok(())
     }
 }
 
