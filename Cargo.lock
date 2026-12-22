@@ -347,6 +347,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-execution-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ant3-filesystem"
 version = "0.1.0"
 dependencies = [
@@ -451,6 +459,7 @@ name = "ant3-platform"
 version = "0.1.0"
 dependencies = [
  "ant3-core",
+ "ant3-execution-api",
  "ant3-harness",
  "ant3-models",
  "ant3-plugin-api",
@@ -515,6 +524,7 @@ name = "ant3-server"
 version = "0.1.1"
 dependencies = [
  "ant3-core",
+ "ant3-execution-api",
  "ant3-harness",
  "ant3-link",
  "ant3-models",
@@ -618,6 +628,7 @@ dependencies = [
  "ant3-computer-use",
  "ant3-core",
  "ant3-documents",
+ "ant3-execution-api",
  "ant3-filesystem",
  "ant3-harness",
  "ant3-image",

@@ -5,7 +5,8 @@
 
 use crate::Scratch;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
-use ant3_platform::{board::runtime_sample, scheduling::leases::RunLease, store::Store};
+use ant3_execution_api::RunLease;
+use ant3_platform::{board::runtime_sample, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};

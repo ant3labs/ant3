@@ -1,6 +1,6 @@
 use super::*;
 use ant3_link::WORKER_ID_HEADER;
-use ant3_platform::scheduling::leases::RunLease;
+use ant3_execution_api::RunLease;
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) const OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;

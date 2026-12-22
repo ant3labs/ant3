@@ -12,6 +12,7 @@ ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-storage = { path = "../ant3-storage" }
+ant3-execution-api = { path = "../ant3-execution-api" }
 ant3-models = { path = "../../plugins/models/ant3-models" }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 async-trait = "0.1"
