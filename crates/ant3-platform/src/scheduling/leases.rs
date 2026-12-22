@@ -190,10 +190,6 @@ impl Store {
     }
 }
 
-fn dispatch_stopping(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
-    ant3_storage::repositories::leases::dispatch_stopping_tx(tx, run)
-}
-
 // Never replay a command whose side effects may have escaped the scratch directory.
 fn deadline(at: i64, duration: Duration) -> PResult<i64> {
     let milliseconds = i64::try_from(duration.as_millis())
@@ -272,27 +268,44 @@ impl Store {
     // Reserve the side effect before the executor runs it. A lost response
     // cannot grant a second permission for the same invocation.
     pub fn remote_tool_permit(&self,lease:&RunLease,tool:&str,id:&str,digest:&str)->PResult<()> {
-        self.for_execution(lease.clone()).board_transaction(|tx|{
-            let run=&lease.run_id;
-            let denied=||fault(403,"remote_tool_denied");
-            if dispatch_stopping(tx,run)? || id.is_empty() || id.len()>256 || digest.len()!=71 {return Err(denied());}
-            let (task, raw) = ant3_storage::repositories::leases::portable_snapshot_tx(tx, run)?
-                .ok_or_else(denied)?;
-            let required=crate::board::task_tools(tx,&task)?;
-            let snapshot:Value=serde_json::from_str(&raw)?;
-            let preset=crate::presets::runtime_preset(&snapshot)?;
-            let kind=AntKind::from_preset(&preset.name,&preset.version);
-            let settings=crate::settings::Settings::load(tx)?;
-            if required.is_empty() || !crate::board::portable_tools(&required)
-                || (tool!="publish_file" && !required.iter().any(|t|t==tool))
-                || !crate::board::capable(tx,&settings,kind,&snapshot,&required)?
-                || settings.effective_permissions(tx,kind.unwrap_or(AntKind::Worker))?.mode!=Some(permissions::ApprovalMode::FullAccess)
-            {return Err(denied());}
-            let key=crate::workspaces::digest(serde_json::to_vec(&(run,id))?);
-            if tool=="bash" && !ant3_storage::repositories::leases::reserve_remote_shell_tx(tx, &key, digest, run)? {
-                return Err(fault(409,"shell_already_reserved"));
-            }
-            event(tx,"execution.tool_started",run,json!({"worker_id":lease.worker_id,"generation":lease.generation,"data":{"call":{"id":key,"name":tool,"digest":digest}}}))
-        })
+        let denied = || fault(403,"remote_tool_denied");
+        if id.is_empty() || id.len()>256 || digest.len()!=71 {
+            return Err(denied());
+        }
+        let task = self
+            .database()
+            .portable_task(&lease.run_id)?
+            .ok_or_else(denied)?;
+        let context = self.database().remote_claim_context(&lease.run_id, &task)?;
+        if context.scope["claimed_task_id"] != task {
+            return Err(denied());
+        }
+        let required = context.required_tools;
+        let kind = AntKind::from_preset(
+            context.scope["preset_name"].as_str().unwrap_or_default(),
+            context.scope["preset_version"].as_str().unwrap_or_default(),
+        );
+        let settings = self.settings_config()?;
+        let config = ant3_plugin_api::execution::Configuration::from_snapshot(
+            &serde_json::from_str(&context.instance_snapshot)?,
+        )?;
+        let permissions = settings.effective_permissions_from_storage(
+            self.database(),
+            kind.unwrap_or(AntKind::Worker),
+        )?;
+        if required.is_empty()
+            || !crate::board::portable_tools(&required)
+            || (tool!="publish_file" && !required.iter().any(|name| name==tool))
+            || config.agent_only
+            || !required.iter().all(|name| {
+                config.allows_tool(kind == Some(AntKind::Queen), permissions, name)
+            })
+            || permissions.mode != Some(permissions::ApprovalMode::FullAccess)
+        {
+            return Err(denied());
+        }
+        let key = crate::workspaces::digest(serde_json::to_vec(&(&lease.run_id,id))?);
+        self.database()
+            .reserve_remote_tool(lease, tool, &key, digest, now())
     }
 }

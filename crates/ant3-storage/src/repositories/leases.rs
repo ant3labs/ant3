@@ -446,6 +446,56 @@ pub fn reserve_remote_shell_tx(
     )? == 1)
 }
 
+impl crate::Database {
+    pub fn reserve_remote_tool(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        tool: &str,
+        key: &str,
+        digest: &str,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let (_, dispatched) = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if !dispatched || dispatch_stopping_tx(tx, &lease.run_id)? {
+                return Err(crate::fault(403, "remote_tool_denied"));
+            }
+            if tool == "bash" && !reserve_remote_shell_tx(tx, key, digest, &lease.run_id)? {
+                return Err(crate::fault(409, "shell_already_reserved"));
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "execution.tool_started",
+                &lease.run_id,
+                &serde_json::json!({
+                    "worker_id":lease.worker_id,
+                    "generation":lease.generation,
+                    "data":{"call":{"id":key,"name":tool,"digest":digest}}
+                }),
+                at,
+            )?;
+            lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            Ok(())
+        })
+    }
+}
+
 pub fn expired_lease_rows_tx(
     tx: &Transaction<'_>, at: i64, unstarted_only: bool,
 ) -> PResult<Vec<ExpiredLeaseRow>> {
