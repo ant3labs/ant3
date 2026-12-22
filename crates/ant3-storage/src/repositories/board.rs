@@ -504,6 +504,47 @@ pub fn pending_candidates(
         .map_err(Into::into)
 }
 
+pub struct RoutingCandidate {
+    pub id: String,
+    pub root: String,
+    pub created_at: i64,
+    pub crowd: usize,
+    pub trace_strength: f64,
+    pub trace_updated_at: Option<i64>,
+    pub available_energy: i64,
+    pub cooled_at: Option<i64>,
+}
+
+impl crate::Database {
+    pub fn routing_candidates(&self, include_collaborative: bool) -> PResult<Vec<RoutingCandidate>> {
+        self.transaction(|tx| {
+            pending_candidates(tx, include_collaborative)?
+                .into_iter()
+                .map(|(id, root, created_at)| {
+                    let crowd = active_member_count(tx, &root)?;
+                    let trace = crate::repositories::traces::view(tx, &root, &id)?;
+                    let (trace_strength, trace_updated_at) = trace
+                        .map(|(_, strength, _, _, updated_at)| (strength, Some(updated_at)))
+                        .unwrap_or((0.0, None));
+                    let (budget, reserved, spent, refunded) =
+                        crate::repositories::energy::balance(tx, &root)?;
+                    let cooled_at = cooled_at(tx, &id)?;
+                    Ok(RoutingCandidate {
+                        id,
+                        root,
+                        created_at,
+                        crowd,
+                        trace_strength,
+                        trace_updated_at,
+                        available_energy: budget + refunded - spent - reserved,
+                        cooled_at,
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
 pub fn active_member_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
     Ok(tx.query_row(
         "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",

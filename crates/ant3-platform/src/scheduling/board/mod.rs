@@ -485,10 +485,6 @@ pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
     )?;
     Ok(chain > ant3_core::algorithms::division::REWORK_CHAIN_LIMIT)
 }
-pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let not_before = board_read_models::cooled_at(tx, task)?;
-    Ok(not_before.is_none_or(|at| at <= now()))
-}
 fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
     board_read_models::active_root_count(tx)
 }
@@ -875,47 +871,42 @@ impl Store {
         self.routing_pending(true)
     }
     pub(crate) fn routing_pending(&self, include_collaborative: bool) -> PResult<Vec<Value>> {
-        self.board_transaction(|tx| {
-            let settings = Settings::load(tx)?;
-            let candidates = board_read_models::pending_candidates(tx, include_collaborative)?;
-            // Crowding avoidance: a root's active workers dilute the stimulus
-            // of its tasks, so offering spreads across branches. Stronger
-            // (less crowded) trails surface first; FIFO breaks ties.
-            // Exploration is opt-in and seeded per sweep.
-            let mut crowds = std::collections::HashMap::<String, usize>::new();
-            let entries: Vec<(String, f64, i64)> = candidates
-                .iter()
-                .map(|(id, root, created_at)| {
-                    let crowd = match crowds.get(root) {
-                        Some(c) => *c,
-                        None => {
-                            let c = board_read_models::active_member_count(tx, root)?;
-                            crowds.insert(root.clone(), c);
-                            c
-                        }
-                    };
-                    let strength = crate::traces::trace_view(tx, root, id)?
-                        .and_then(|v| v["strength"].as_f64())
-                        .unwrap_or(0.0);
-                    Ok((
-                        id.clone(),
-                        ant3_core::algorithms::division::stimulus(strength, crowd),
-                        *created_at,
-                    ))
-                })
-                .collect::<PResult<_>>()?;
-            let mut funded = Vec::new();
-            for entry in entries {
-                let root = board_read_models::task_root(tx, &entry.0)?;
-                if crate::energy::available(tx, &root)? > 0 && cooled(tx, &entry.0)? {
-                    funded.push(entry);
-                }
-            }
-            let entries = funded;
-            let explore = settings.traces.exploration;
-            let order = ant3_core::algorithms::traces::offer_order(&entries, explore, now() as u64);
-            order.iter().map(|id| task(tx, id)).collect()
-        })
+        let settings = self.settings_config()?;
+        let candidates = self.database().routing_candidates(include_collaborative)?;
+        let entries = candidates
+            .into_iter()
+            .filter(|candidate| {
+                candidate.available_energy > 0
+                    && candidate.cooled_at.is_none_or(|at| at <= now())
+            })
+            .map(|candidate| {
+                let strength = candidate
+                    .trace_updated_at
+                    .map(|updated_at| {
+                        ant3_core::algorithms::traces::effective_strength_with(
+                            candidate.trace_strength,
+                            updated_at,
+                            now(),
+                            settings.traces.half_life_ms(),
+                        )
+                    })
+                    .unwrap_or(0.0);
+                (
+                    candidate.id,
+                    ant3_core::algorithms::division::stimulus(strength, candidate.crowd),
+                    candidate.created_at,
+                )
+            })
+            .collect::<Vec<_>>();
+        let order = ant3_core::algorithms::traces::offer_order(
+            &entries,
+            settings.traces.exploration,
+            now() as u64,
+        );
+        order
+            .iter()
+            .map(|id| self.board_task(id))
+            .collect()
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
