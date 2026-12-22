@@ -1,7 +1,6 @@
 //! A goal has one live, flat set of contributions. The hierarchy is retained
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
-use ant3_core::workshop::swarm;
 
 pub use ant3_core::protocol::board::SwarmAction;
 
@@ -450,72 +449,4 @@ impl Store {
         }
         Ok(Some(delta))
     }
-}
-
-/// A live owner may yield capacity without requesting a join. Coalesce
-/// completed contributions and wake once on the next useful change.
-pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
-    let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
-    let items = ant3_storage::repositories::board_workshop::gap_views(tx, root, start)?;
-    let open = items.len() - swarm::settled_count(&items);
-    if open == 0 {
-        // One bounded recovery for an owner that skipped the delivery preflight.
-        // Keep the draft as a handoff and never spin on a non-compliant model.
-        let ledger = ant3_core::workshop::coverage::summary(
-            ant3_storage::repositories::coverage::view_rows(tx, root, start)?,
-        );
-        let energy = crate::energy::available(tx, root)?;
-        let retried =
-            ant3_storage::repositories::board_transitions::coverage_retried(tx, root, start)?;
-        if !swarm::should_retry_coverage(&ledger, energy, retried) {
-            return Ok(false);
-        }
-        ant3_storage::repositories::board_transitions::resume_parent(tx, root)?;
-        event(
-            tx,
-            "board.coverage_retry",
-            root,
-            json!({"source_run_id":run,"unresolved":ledger["unresolved"]}),
-        )?;
-        return Ok(true);
-    }
-    ant3_storage::repositories::board_transitions::park_parent(tx, root)?;
-    event(
-        tx,
-        "board.swarm_wait",
-        root,
-        json!({"source_run_id":run,"settled":items.len()-open}),
-    )?;
-    Ok(true)
-}
-
-pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
-    if !ant3_storage::repositories::board_workshop::opportunities_active(
-        tx,
-        root,
-        ant3_storage::repositories::board_workshop::cycle(tx, root)?,
-    )? {
-        return Ok(false);
-    }
-    let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
-    let (seq, previous) = ant3_storage::repositories::board_workshop::swarm_wait(tx, root)?;
-    let items = ant3_storage::repositories::board_workshop::gap_views(tx, root, start)?;
-    let done = swarm::settled_count(&items);
-    let changed = ant3_storage::repositories::board_workshop::workshop_changed(tx, root, seq)?;
-    if swarm::should_wake(
-        done,
-        items.len(),
-        previous,
-        ant3_storage::repositories::board_workshop::closing(tx, root, start)?,
-        changed,
-    ) {
-        ant3_storage::repositories::board_transitions::resume_parent(tx, root)?;
-        event(
-            tx,
-            "board.swarm_ready",
-            root,
-            json!({"settled":done,"open":items.len()-done}),
-        )?;
-    }
-    Ok(true)
 }

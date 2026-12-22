@@ -341,6 +341,7 @@ crates/
 │   │   │   ├── board_continuation.rs
 │   │   │   ├── board_provision.rs
 │   │   │   ├── board_publish.rs
+│   │   │   ├── board_reconcile.rs
 │   │   │   ├── board_titles.rs
 │   │   │   ├── board_transfer.rs
 │   │   │   ├── board_transitions.rs

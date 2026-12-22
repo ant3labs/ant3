@@ -83,43 +83,6 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
     board_read_models::pending_questions(tx, root, task, now())
 }
 
-fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
-    let owner = ant3_storage::repositories::board::progress_owner(tx, parent)?;
-    let Some((run, ancestor)) = owner else {
-        return Ok(());
-    };
-    let mut summary = if ant3_storage::repositories::board_workshop::opportunities_active(
-        tx,
-        parent,
-        ant3_storage::repositories::board_workshop::cycle(tx, parent)?,
-    )? {
-        let (done, total) = ant3_storage::repositories::board::workshop_progress_counts(
-            tx,
-            parent,
-            ant3_storage::repositories::board_workshop::cycle(tx, parent)?,
-        )?;
-        format!("集群已完成 {done}/{total} · {message}")
-    } else {
-        let (done, total) =
-            ant3_storage::repositories::board::child_progress_counts(tx, parent, &run)?;
-        format!("子任务已完成 {done}/{total} · {message}")
-    };
-    summary.truncate(summary.floor_char_boundary(ant3_core::limits::TASK_PROGRESS_BYTES));
-    let at = now();
-    if board_read_models::update_progress(tx, parent, &run, &summary, at)? {
-        event(
-            tx,
-            "board.progress_updated",
-            parent,
-            json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
-        )?;
-        if let Some(ancestor) = ancestor {
-            relay_progress(tx, &ancestor, parent, &summary)?;
-        }
-    }
-    Ok(())
-}
-
 use ant3_core::protocol::board::REQUIRED_TOOLS;
 
 pub use ant3_core::protocol::board::portable_tools;
@@ -410,48 +373,6 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
 
 pub use ant3_core::protocol::execution::{requires_public_lookup, task_prompt};
 
-pub(crate) fn settle(
-    tx: &Transaction<'_>,
-    id: &str,
-    state: &str,
-    error: Option<&str>,
-) -> PResult<()> {
-    persistence::settle(tx, id, state, error, now())?;
-    event(
-        tx,
-        "board.task_settled",
-        id,
-        json!({"state":state,"error":error}),
-    )
-}
-fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<()> {
-    let ids = board_read_models::descendants(tx, id)?;
-    for id in ids {
-        let t = task(tx, &id)?;
-        if ant3_core::scheduling::board::cancellable(&t) {
-            ant3_storage::repositories::schedules::delete_schedule(tx, &id)?;
-            settle(tx, &id, "cancelled", Some(reason))?;
-        }
-        let runs = board_read_models::active_member_runs(tx, &id)?;
-        for (run, agent) in runs {
-            let state = board_read_models::run_state(tx, &run)?
-                .ok_or_else(|| fault(404, "run_not_found"))?;
-            if state == "running" {
-                board_read_models::request_run_cancel(tx, &run)?;
-            } else {
-                ant3_storage::repositories::lifecycle::cancel_parked_run_tx(
-                    tx,
-                    &run,
-                    &agent,
-                    now(),
-                    ant3_storage::repositories::lifecycle::energy_unknown_cost_tx(tx)?,
-                )?;
-            }
-            ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
-        }
-    }
-    Ok(())
-}
 pub(crate) use ant3_core::protocol::execution::preview;
 /// Oscillation suppression: record a rework round, cool the task down, and
 /// report whether the chain exceeded its bound (caller then stops rework).
@@ -1703,165 +1624,452 @@ impl Store {
     ) -> PResult<()> {
         self.reconcile_with_policy(Some(reviewers))
     }
+
+    fn reconcile_trace(
+        &self,
+        settings: &Settings,
+        root: &str,
+        key: &str,
+        amount: f64,
+        reason: &str,
+        run: Option<&str>,
+    ) -> PResult<ant3_storage::repositories::board_reconcile::BoardMutation> {
+        let at = now();
+        let base = self
+            .database()
+            .trace_view(root, key)?
+            .map(|(_, value, _, _, updated_at)| {
+                ant3_core::algorithms::traces::effective_strength_with(
+                    value,
+                    updated_at,
+                    at,
+                    settings.traces.half_life_ms(),
+                )
+            })
+            .unwrap_or_default();
+        let strength = if amount < 0.0 {
+            ant3_core::algorithms::traces::penalize(base, -amount)
+        } else {
+            ant3_core::algorithms::traces::reinforce_with(
+                base,
+                amount,
+                settings.traces.max_strength,
+            )
+        };
+        Ok(ant3_storage::repositories::board_reconcile::BoardMutation::Trace {
+            root: root.to_owned(),
+            key: key.to_owned(),
+            kind: if reason == "recruitment" {
+                "recruitment".into()
+            } else {
+                ant3_core::algorithms::traces::RESULT_TRACE_KIND.into()
+            },
+            amount,
+            strength,
+            reason: reason.to_owned(),
+            run: run.map(str::to_owned),
+        })
+    }
+
+    fn park_mutations(
+        &self,
+        root: &str,
+        run: &str,
+    ) -> PResult<Option<Vec<ant3_storage::repositories::board_reconcile::BoardMutation>>> {
+        let cycle = self.database().workshop_cycle(root)?;
+        let items = self.database().board_gap_views(root, cycle)?;
+        let settled = items.len() - ant3_core::workshop::swarm::settled_count(&items);
+        let open = items.len() - settled;
+        if open == 0 {
+            let ledger = ant3_core::workshop::coverage::summary(
+                self.database().coverage_rows(root, cycle)?,
+            );
+            let retried = self.database().board_coverage_retried(root, cycle)?;
+            if !ant3_core::workshop::swarm::should_retry_coverage(
+                &ledger,
+                self.database().energy_available(root)?,
+                retried,
+            ) {
+                return Ok(None);
+            }
+            return Ok(Some(vec![
+                ant3_storage::repositories::board_reconcile::BoardMutation::ResumeParent {
+                    parent: root.to_owned(),
+                    completed_children: settled,
+                },
+                ant3_storage::repositories::board_reconcile::BoardMutation::Event {
+                    kind: "board.coverage_retry".into(),
+                    subject: root.to_owned(),
+                    body: json!({"source_run_id":run,"unresolved":ledger["unresolved"]}),
+                },
+            ]));
+        }
+        Ok(Some(vec![
+            ant3_storage::repositories::board_reconcile::BoardMutation::ParkParent {
+                root: root.to_owned(),
+                run: run.to_owned(),
+                settled,
+            },
+        ]))
+    }
+
+    fn wake_mutations(
+        &self,
+        root: &str,
+    ) -> PResult<Option<Vec<ant3_storage::repositories::board_reconcile::BoardMutation>>> {
+        let cycle = self.database().workshop_cycle(root)?;
+        if !self.database().board_opportunities_active(root, cycle)? {
+            return Ok(None);
+        }
+        let (seq, previous) = self.database().board_swarm_wait(root)?;
+        let items = self.database().board_gap_views(root, cycle)?;
+        let done = ant3_core::workshop::swarm::settled_count(&items);
+        let changed = self.database().board_workshop_changed(root, seq)?;
+        if !ant3_core::workshop::swarm::should_wake(
+            done,
+            items.len(),
+            previous,
+            self.database().board_workshop_closing(root, cycle)?,
+            changed,
+        ) {
+            return Ok(Some(Vec::new()));
+        }
+        Ok(Some(vec![
+            ant3_storage::repositories::board_reconcile::BoardMutation::ResumeParent {
+                parent: root.to_owned(),
+                completed_children: done,
+            },
+            ant3_storage::repositories::board_reconcile::BoardMutation::Event {
+                kind: "board.swarm_ready".into(),
+                subject: root.to_owned(),
+                body: json!({"settled":done,"open":items.len().saturating_sub(done)}),
+            },
+        ]))
+    }
+
     fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
-        let self_select = self.board_transaction(|tx| {
-            let activity=ant3_storage::repositories::plugin_state::activity(tx,now())?;
-            if !activity.enabled && activity.executions==0 { return Ok(false); }
-            let rows = board_read_models::unprocessed_members(tx)?;
-            for member in rows {
-                let run = member.run;
-                let agent = member.instance;
-                let target = member.task;
-                let claimed = member.claimed;
-                let state = member.state;
-                let report = member.report;
-                let preset_name = member.preset_name;
-                let preset_version = member.preset_version;
-                // Model requests own their retry budget. A new Run would reset it
-                // and could replay tools that have already changed the workspace.
-                let report_value = report.as_deref().and_then(|body|serde_json::from_str::<Value>(body).ok());
-                let disposition = self.core_orchestrator(&run)?.settle_run(&state, report_value.as_ref());
-                if let Some(claimed)=&claimed {
-                    let t=task(tx,claimed)?;
-                    if t["state"]=="running"&&t["run_id"]==run {
-                        persistence::set_result(tx,claimed,report.as_deref())?;
-                        if state=="completed" {
-                            let cost=ant3_storage::repositories::energy::settled_cost(tx, &run)?;
-                            // Bill energy immediately. Audited deliveries earn credit only at settlement.
-                            let mut awaiting_review=false;
-                            if t["collaboration"] == true {
-                                let root = t["root_id"].as_str().unwrap();
-                                crate::traces::deposit(tx, root, claimed, ant3_core::algorithms::traces::RESULT_TRACE_KIND, ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT, "completion", Some(&run))?;
-                                // Amplify the trails signposted by this successful Run.
-                                let keys = ant3_storage::repositories::traces::agent_keys(tx, &run)?;
-                                for key in keys {
-                                    crate::traces::deposit_recruitment_once(tx, root, &key, &run)?;
-                                }
+        use ant3_core::scheduling::settlement::InvitationAction;
+        use ant3_storage::repositories::board_reconcile::BoardMutation;
+
+        let activity = self.database().core_activity(now())?;
+        if !activity.enabled && activity.executions == 0 {
+            return Ok(());
+        }
+        let settings = self.settings_config()?;
+        let self_select = activity.enabled;
+        for member in self.database().board_unprocessed_members()? {
+            let report_value = member
+                .report
+                .as_deref()
+                .and_then(|body| serde_json::from_str::<Value>(body).ok());
+            let disposition = self
+                .core_orchestrator(&member.run)?
+                .settle_run(&member.state, report_value.as_ref());
+            let mut mutations = Vec::new();
+            let mut relay = None;
+            let mut audit_task = None;
+            let mut outcome = None;
+
+            if let Some(claimed) = &member.claimed {
+                let task = self.board_task(claimed)?;
+                if task["state"] == "running" && task["run_id"] == member.run {
+                    mutations.push(BoardMutation::SetResult {
+                        task: claimed.clone(),
+                        report: member.report.clone(),
+                    });
+                    if member.state == "completed" {
+                        let cost = self
+                            .database()
+                            .board_settled_cost(&member.run)?
+                            .unwrap_or(settings.energy.unknown_cost);
+                        if task["collaboration"] == true {
+                            mutations.push(
+                                self.reconcile_trace(
+                                    &settings,
+                                    task["root_id"].as_str().unwrap_or_default(),
+                                    claimed,
+                                    ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT,
+                                    "completion",
+                                    Some(&member.run),
+                                )?,
+                            );
+                            for key in self.database().board_trace_agent_keys(&member.run)? {
+                                mutations.push(self.reconcile_trace(
+                                    &settings,
+                                    task["root_id"].as_str().unwrap_or_default(),
+                                    &key,
+                                    ant3_core::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
+                                    "recruitment",
+                                    Some(&member.run),
+                                )?);
                             }
-                            let staged=persistence::staged_count(tx,&run)?;
-                            if staged>0 {
-                                let activated=persistence::activate_children(tx,claimed,&run)?;
-                                event(tx,"board.children_activated",claimed,json!({"source_run_id":run,"count":activated}))?;
-                            } else if t["parent_id"].is_null() && workshop::park(tx,claimed,&run)? {
-                                // Re-offer on new evidence or a single terminal contribution.
-                            } else {
-                                if t["parent_id"].is_null() && let Some(report)=report_value.as_ref() {
-                                    let (artifacts,children)=persistence::delivery_facts(tx,claimed,&run)?;
-                                    if let Some(kind)=ant3_core::scheduling::settlement::completion_kind(&t,report,artifacts,children) {
-                                        persistence::set_completion_kind(tx,claimed,kind)?;
-                                    }
-                                }
-                                settle(tx,claimed,"completed",None)?;
-                                if let Some(parent) = t["parent_id"].as_str() {
-                                    let title = t["title"].as_str().unwrap_or_default();
-                                    let answer=report.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
-                                    let excerpt=answer.as_ref().and_then(|a|a["output"].as_str()).unwrap_or_default().chars().take(320).collect::<String>();
-                                    let signal = json!({"task_id":claimed,"title":title,"excerpt":excerpt});
-                                    ant3_storage::repositories::board_workshop::signal_tx(
-                                        tx,
-                                        t["root_id"].as_str().unwrap(),
-                                        &run,
-                                        "result",
-                                        &signal,
-                                        now(),
-                                    )?;
-                                    relay_progress(tx,parent,claimed,&format!("已收到「{title}」的结果。"))?;
-                                }
-                                crate::energy::refund(tx,t["root_id"].as_str().unwrap(),Some(&run),"complete_refund",Settings::load(tx)?.energy.complete_refund)?;
-                                if t["parent_id"].is_null() && t["collaboration"] == true {
-                                    let fresh=task(tx,claimed)?;
-                                    if fresh["completion_kind"] != "reply" {
-                                        awaiting_review=crate::audit::maybe_start(tx, &fresh, reviewers)?;
-                                    }
-                                }
-                            }
-                            crate::division::record_outcome(tx,&preset_name,&preset_version,
-                                (!awaiting_review).then_some(true),cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
-                        } else {
-                            let failed_state=disposition.state;
-                            let session_failure=disposition.session_failure;
-                            let error=disposition.error.as_str();
-                            let root=t["root_id"].as_str().unwrap();
-                            // Negative feedback: a definite failure penalizes the
-                            // path. Outcome-unknown Runs are not definite failures.
-                            let provider_unavailable=disposition.provider_unavailable;
-                            if failed_state=="failed" && !session_failure {
-                                let cost=ant3_storage::repositories::energy::settled_cost(tx, &run)?;
-                                crate::division::record_outcome(tx,&preset_name,&preset_version,if provider_unavailable {None} else {Some(false)},cost.unwrap_or(Settings::load(tx)?.energy.unknown_cost))?;
-                                if t["collaboration"] == true && !provider_unavailable {
-                                    crate::traces::penalize_failure(tx,root,claimed,Some(&run))?;
-                                }
-                            }
-                            // Individual-loss robustness: a definitely-failed task
-                            // returns to the pool under a bounded retry budget;
-                            // the swarm reroutes instead of blocking the root.
-                            // Interrupted (outcome-unknown) Runs never auto-retry:
-                            // the external effect is unproven and needs recovery.
-                            if ant3_core::scheduling::settlement::retry_claimed(&disposition,&t) {
-                                let attempts=persistence::requeue_failed(tx,claimed)?;
-                                event(tx,"board.task_requeued",claimed,json!({"attempt":attempts,"previous_run_id":run,"reason":error}))?;
-                            } else {
-                                if root == claimed
-                                    && ant3_storage::repositories::board_workshop::opportunities_active(
-                                        tx,
-                                        root,
-                                        ant3_storage::repositories::board_workshop::cycle(tx, root)?,
-                                    )?
-                                {
-                                    cancel_descendants(tx,root,"goal_owner_stopped")?;
-                                }
-                                if claimed!=root && t["workshop"]["mode"]=="swarm" {
-                                    let signal = json!({"task_id":claimed,"error":error});
-                                    ant3_storage::repositories::board_workshop::signal_tx(
-                                        tx, root, &run, "unresolved", &signal, now(),
-                                    )?;
-                                }
-                                settle(tx,claimed,if failed_state=="interrupted"{"failed"}else{failed_state},Some(error))?;
-                            }
-                            persistence::cancel_staged(tx,&run,now())?;
                         }
+                        if self.database().board_staged_count(&member.run)? > 0 {
+                            mutations.push(BoardMutation::ActivateChildren {
+                                task: claimed.clone(),
+                                run: member.run.clone(),
+                            });
+                        } else {
+                            let parked = if task["parent_id"].is_null() {
+                                self.park_mutations(claimed, &member.run)?
+                            } else {
+                                None
+                            };
+                            if let Some(parked) = parked {
+                                mutations.extend(parked);
+                            } else {
+                                if task["parent_id"].is_null()
+                                    && let Some(report) = report_value.as_ref()
+                                {
+                                    let (artifacts, children) = self
+                                        .database()
+                                        .board_delivery_facts(claimed, &member.run)?;
+                                    if let Some(kind) =
+                                        ant3_core::scheduling::settlement::completion_kind(
+                                            &task, report, artifacts, children,
+                                        )
+                                    {
+                                        mutations.push(BoardMutation::SetCompletionKind {
+                                            task: claimed.clone(),
+                                            kind: kind.into(),
+                                        });
+                                    }
+                                }
+                                mutations.push(BoardMutation::Settle {
+                                    task: claimed.clone(),
+                                    state: "completed".into(),
+                                    error: None,
+                                });
+                                if let Some(parent) = task["parent_id"].as_str() {
+                                    let title = task["title"].as_str().unwrap_or_default();
+                                    let answer = member
+                                        .report
+                                        .as_deref()
+                                        .and_then(|body| serde_json::from_str::<Value>(body).ok());
+                                    let excerpt = answer
+                                        .as_ref()
+                                        .and_then(|value| value["output"].as_str())
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(320)
+                                        .collect::<String>();
+                                    mutations.push(BoardMutation::WorkshopSignal {
+                                        root: task["root_id"].as_str().unwrap_or_default().into(),
+                                        run: member.run.clone(),
+                                        kind: "result".into(),
+                                        data: json!({"task_id":claimed,"title":title,"excerpt":excerpt}),
+                                    });
+                                    relay = Some((
+                                        parent.to_owned(),
+                                        claimed.clone(),
+                                        format!("已收到「{title}」的结果。"),
+                                    ));
+                                }
+                                mutations.push(BoardMutation::RefundEnergy {
+                                    root: task["root_id"].as_str().unwrap_or_default().into(),
+                                    run: member.run.clone(),
+                                    kind: "complete_refund".into(),
+                                    amount: settings.energy.complete_refund,
+                                });
+                                if task["parent_id"].is_null()
+                                    && task["collaboration"] == true
+                                    && task["completion_kind"] != "reply"
+                                {
+                                    audit_task = Some(claimed.clone());
+                                }
+                            }
+                        }
+                        // The audit decision can be known only after the task writes commit.
+                        // Record a provisional success for parked and ordinary completions.
+                        outcome = Some((
+                            member.preset_name.clone(),
+                            member.preset_version.clone(),
+                            cost,
+                        ));
+                    } else {
+                        let failed_state = disposition.state;
+                        let error = disposition.error.as_str();
+                        let root = task["root_id"].as_str().unwrap_or_default();
+                        if failed_state == "failed" && !disposition.session_failure {
+                            let cost = self
+                                .database()
+                                .board_settled_cost(&member.run)?
+                                .unwrap_or(settings.energy.unknown_cost);
+                            mutations.push(BoardMutation::RecordOutcome {
+                                preset_name: member.preset_name.clone(),
+                                preset_version: member.preset_version.clone(),
+                                success: (!disposition.provider_unavailable).then_some(false),
+                                energy: cost,
+                            });
+                            if task["collaboration"] == true && !disposition.provider_unavailable {
+                                mutations.push(self.reconcile_trace(
+                                    &settings,
+                                    root,
+                                    claimed,
+                                    -ant3_core::algorithms::traces::TRACE_FAILURE_PENALTY,
+                                    "failure",
+                                    Some(&member.run),
+                                )?);
+                            }
+                        }
+                        if ant3_core::scheduling::settlement::retry_claimed(&disposition, &task) {
+                            mutations.push(BoardMutation::RequeueFailed {
+                                task: claimed.clone(),
+                                run: member.run.clone(),
+                                reason: error.into(),
+                            });
+                        } else {
+                            if root == claimed
+                                && self.database().board_opportunities_active(
+                                    root,
+                                    self.database().workshop_cycle(root)?,
+                                )?
+                            {
+                                mutations.push(BoardMutation::CancelDescendants {
+                                    root: root.into(),
+                                    reason: "goal_owner_stopped".into(),
+                                    unknown_cost: settings.energy.unknown_cost,
+                                });
+                            }
+                            if claimed != root && task["workshop"]["mode"] == "swarm" {
+                                mutations.push(BoardMutation::WorkshopSignal {
+                                    root: root.into(),
+                                    run: member.run.clone(),
+                                    kind: "unresolved".into(),
+                                    data: json!({"task_id":claimed,"error":error}),
+                                });
+                            }
+                            mutations.push(BoardMutation::Settle {
+                                task: claimed.clone(),
+                                state: if failed_state == "interrupted" {
+                                    "failed".into()
+                                } else {
+                                    failed_state.into()
+                                },
+                                error: Some(error.into()),
+                            });
+                        }
+                        mutations.push(BoardMutation::CancelStaged {
+                            run: member.run.clone(),
+                        });
                     }
                 }
-                let target_task=task(tx,&target)?;
-                let latest=persistence::latest_invitation(tx,&target,&run)?;
-                use ant3_core::scheduling::settlement::InvitationAction;
-                match ant3_core::scheduling::settlement::invitation_action(&disposition,&state,&target_task,latest,claimed.is_some()) {
-                    InvitationAction::Ignore=>{},
-                    InvitationAction::Release=>persistence::release_invitation(tx,&target)?,
-                    InvitationAction::Fail(error)=>settle(tx,&target,"failed",Some(error))?,
-                    InvitationAction::Retry=>{
-                        let attempts=persistence::retry_invitation(tx,&target)?;
-                        event(tx,"board.task_requeued",&target,json!({"attempt":attempts,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
-                    }
-                }
-                ant3_storage::repositories::lifecycle::drain_tx(tx,&agent,false,now())?;
-                persistence::finish_member(tx,&agent,&run)?;
             }
-            // A deepest-first pass propagates a failed leaf through every waiting ancestor.
-            let waiting=persistence::waiting_parents(tx)?;
-            for parent in waiting {
-                if workshop::wake(tx,&parent)? {continue;}
-                let (count,done,failed)=persistence::child_counts(tx,&parent)?;
-                use ant3_core::scheduling::settlement::ParentAction;
-                match ant3_core::scheduling::settlement::parent_action(count,done,failed) {
-                    ParentAction::Block => {
-                    settle(tx,&parent,"blocked",Some("board_child_failed"))?;
-                    cancel_descendants(tx,&parent,"board_ancestor_blocked")?;
-                    }
-                    ParentAction::Resume => {
-                    persistence::resume_parent(tx,&parent)?;
-                    event(tx,"board.continuation_ready",&parent,json!({"completed_children":done}))?;
-                    }
-                    ParentAction::Wait => {}
-                }
+
+            let target_task = self.board_task(&member.task)?;
+            let latest = self
+                .database()
+                .board_latest_invitation(&member.task, &member.run)?;
+            match ant3_core::scheduling::settlement::invitation_action(
+                &disposition,
+                &member.state,
+                &target_task,
+                latest,
+                member.claimed.is_some(),
+            ) {
+                InvitationAction::Ignore => {}
+                InvitationAction::Release => mutations.push(BoardMutation::ReleaseInvitation {
+                    task: member.task.clone(),
+                }),
+                InvitationAction::Fail(error) => mutations.push(BoardMutation::Settle {
+                    task: member.task.clone(),
+                    state: "failed".into(),
+                    error: Some(error.into()),
+                }),
+                InvitationAction::Retry => mutations.push(BoardMutation::RetryInvitation {
+                    task: member.task.clone(),
+                    run: member.run.clone(),
+                }),
             }
-            crate::audit::reconcile(tx)?;
-            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-            Ok(activity.enabled)
-        })?;
+            mutations.push(BoardMutation::DrainInstance {
+                agent: member.instance.clone(),
+            });
+            mutations.push(BoardMutation::FinishMember {
+                agent: member.instance.clone(),
+                run: member.run.clone(),
+            });
+            self.database().board_reconcile_mutations(mutations)?;
+            if let Some((parent, child, message)) = relay {
+                self.database().relay_board_progress(
+                    &parent,
+                    &child,
+                    &message,
+                    ant3_core::limits::TASK_PROGRESS_BYTES,
+                    now(),
+                )?;
+            }
+            let awaiting_review = if let Some(task_id) = audit_task {
+                let fresh = self.board_task(&task_id)?;
+                if fresh["completion_kind"] != "reply"
+                    && let Some(reviewers) = reviewers
+                {
+                    // Audit allocation still uses the legacy transactional service. It is
+                    // isolated from Board settlement and is the next migration slice.
+                    self.board_transaction(|tx| {
+                        crate::audit::maybe_start(tx, &fresh, Some(reviewers))
+                    })?
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if let Some((preset_name, preset_version, energy)) = outcome {
+                self.database().board_reconcile_mutations(vec![
+                    BoardMutation::RecordOutcome {
+                        preset_name,
+                        preset_version,
+                        success: (!awaiting_review).then_some(true),
+                        energy,
+                    },
+                ])?;
+            }
+        }
+
+        for parent in self.database().board_waiting_parents()? {
+            if let Some(wake) = self.wake_mutations(&parent)?
+                && !wake.is_empty()
+            {
+                self.database().board_reconcile_mutations(wake)?;
+                continue;
+            }
+            let (count, done, failed) = self.database().board_child_counts(&parent)?;
+            match ant3_core::scheduling::settlement::parent_action(count, done, failed) {
+                ant3_core::scheduling::settlement::ParentAction::Block => {
+                    self.database().board_reconcile_mutations(vec![
+                        BoardMutation::Settle {
+                            task: parent.clone(),
+                            state: "blocked".into(),
+                            error: Some("board_child_failed".into()),
+                        },
+                        BoardMutation::CancelDescendants {
+                            root: parent,
+                            reason: "board_ancestor_blocked".into(),
+                            unknown_cost: settings.energy.unknown_cost,
+                        },
+                    ])?;
+                }
+                ant3_core::scheduling::settlement::ParentAction::Resume => {
+                    self.database().board_reconcile_mutations(vec![
+                        BoardMutation::ResumeParent {
+                            parent,
+                            completed_children: done,
+                        },
+                    ])?;
+                }
+                ant3_core::scheduling::settlement::ParentAction::Wait => {}
+            }
+        }
+
+        // Audit execution remains isolated until its repository-specific allocation
+        // command is migrated. Lifecycle reconciliation is already Storage-owned.
+        self.board_transaction(crate::audit::reconcile)?;
+        self.database()
+            .reconcile_lifecycle(now(), settings.energy.unknown_cost)?;
         if self_select {
             self.self_select_sweep(true)?;
         }
         Ok(())
     }
+
 }

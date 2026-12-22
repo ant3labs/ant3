@@ -143,7 +143,7 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 - Demand 的读取、Trace 写入、Assist offer、Workshop signal 和事件写入改为 Database API，Platform 不再把 `Transaction` 传入 Demand 计算。
 - 删除迁移后已无调用方的事务辅助函数，并重新统计 Platform 的持久化耦合。
 
-当前实测为 Platform 只剩 1 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 67 行，分布在 17 个文件。Demand sweep 的 Trace、Assist、Workshop signal 和事件已经由 `DemandSweepCommand` 在 Storage 的单一事务中提交，阶段 3 和阶段 14 继续保持进行中。
+当前实测为 Platform 只剩 2 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 59 行，分布在 16 个文件。Demand sweep 的 Trace、Assist、Workshop signal 和事件已经由 `DemandSweepCommand` 在 Storage 的单一事务中提交。Board settlement 的成员结算、Trace、Workshop signal、能量、邀请、生命周期和父任务状态转换已经由 `board_reconcile` Repository 的 typed mutation 承担，剩余两个事务入口只服务于审计启动和审计 reconcile。
 
 本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
 

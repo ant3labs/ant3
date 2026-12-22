@@ -60,47 +60,11 @@ fn apply(
     Ok(true)
 }
 
-/// Reuse and recruitment are deduplicated by the event store's partial unique index.
-fn deposit_once(
+pub(crate) fn trace_view(
     tx: &Transaction<'_>,
     root: &str,
     key: &str,
-    run: &str,
-    reason: &str,
-    amount: f64,
-    kind: Option<&str>,
-) -> PResult<bool> {
-    let kind = match kind {
-        Some(kind) => kind.to_owned(),
-        None => ant3_storage::repositories::traces::kind(tx, root, key)?,
-    };
-    apply(tx, root, key, &kind, amount, reason, Some(run))
-}
-
-/// Recruitment deposit: a successful Run amplifies the signals it left
-/// behind, once per trail per Run.
-pub(crate) fn deposit_recruitment_once(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    run: &str,
-) -> PResult<bool> {
-    deposit_once(tx, root, key, run, "recruitment", TRACE_RECRUITMENT_AMOUNT, None)
-}
-
-/// Negative feedback: a definite failure penalizes the task's trail so peers
-/// and the offering order avoid the dead end. Floors at zero; interrupted
-/// (outcome-unknown) Runs must not call this.
-pub(crate) fn penalize_failure(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    source_run: Option<&str>,
-) -> PResult<()> {
-    deposit(tx, root, key, RESULT_TRACE_KIND, -TRACE_FAILURE_PENALTY, "failure", source_run)
-}
-
-pub(crate) fn trace_view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
+) -> PResult<Option<Value>> {
     let row = ant3_storage::repositories::traces::view(tx, root, key)?;
     let half_life = Settings::load(tx)?.traces.half_life_ms();
     Ok(row.map(|(kind, strength, deposits, created_at, updated_at)| {

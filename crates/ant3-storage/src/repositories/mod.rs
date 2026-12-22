@@ -45,6 +45,7 @@ pub mod board_publish;
 pub mod board_transfer;
 pub mod board_view;
 pub mod board_continuation;
+pub mod board_reconcile;
 pub mod fleets;
 pub mod board_transitions;
 mod cli;
