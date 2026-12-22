@@ -103,3 +103,36 @@ pub fn set_rework_reset(tx: &Transaction<'_>, task: &str) -> PResult<()> {
     tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [task])?;
     Ok(())
 }
+
+pub fn fleet_member(tx: &Transaction<'_>, fleet: &str) -> PResult<Option<(String, String)>> {
+    Ok(tx.query_row(
+        "SELECT i.id,i.state FROM fleet_slots s JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=?",
+        [fleet], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?)
+}
+
+pub fn fleet_terminal(tx: &Transaction<'_>, fleet: &str) -> PResult<bool> {
+    Ok(tx.query_row("SELECT state IN ('draining','terminated','completed') FROM fleets WHERE id=?", [fleet], |row| row.get(0))?)
+}
+
+pub fn instance_used(tx: &Transaction<'_>, instance: &str) -> PResult<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=?)", [instance], |row| row.get(0))?)
+}
+
+pub fn dispatch_run(
+    tx: &Transaction<'_>,
+    run: &str,
+    instance: &str,
+    input: &str,
+    verification: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute("INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)", params![run, instance, input, at])?;
+    tx.execute("UPDATE instances SET state='busy' WHERE id=?", [instance])?;
+    tx.execute("UPDATE board_verifications SET instance_id=?,run_id=?,state='running' WHERE id=?", params![instance, run, verification])?;
+    Ok(())
+}
+
+pub fn run_state_cancel(tx: &Transaction<'_>, run: &str) -> PResult<(String, bool)> {
+    Ok(tx.query_row("SELECT state,cancel_requested FROM runs WHERE id=?", [run], |row| Ok((row.get(0)?, row.get(1)?)))?)
+}

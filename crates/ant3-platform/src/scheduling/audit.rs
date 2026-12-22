@@ -452,17 +452,9 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                 }
             }
         }
-        let member: Option<(String, String)> = tx.query_row(
-            "SELECT i.id,i.state FROM fleet_slots s JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=?",
-            [job["fleet_id"].as_str().unwrap()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()?;
+        let member = ant3_storage::repositories::audit::fleet_member(tx, job["fleet_id"].as_str().unwrap())?;
         let Some((member, state)) = member else {
-            let terminal: bool = tx.query_row(
-                "SELECT state IN ('draining','terminated','completed') FROM fleets WHERE id=?",
-                [job["fleet_id"].as_str().unwrap()],
-                |r| r.get(0),
-            )?;
+            let terminal = ant3_storage::repositories::audit::fleet_terminal(tx, job["fleet_id"].as_str().unwrap())?;
             if terminal {
                 return settle(tx, &job, "failed", Some("audit_instance_unavailable"));
             }
@@ -475,11 +467,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             return Ok(());
         }
         // The reviewer must be fresh: no prior Run on this instance.
-        let used: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=?)",
-            [&member],
-            |r| r.get(0),
-        )?;
+        let used = ant3_storage::repositories::audit::instance_used(tx, &member)?;
         if used {
             return settle(tx, &job, "failed", Some("audit_instance_not_fresh"));
         }
@@ -491,15 +479,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             return settle(tx, &job, "failed", Some("audit_context_too_large"));
         }
         let run = crate::identity::new_id();
-        tx.execute(
-            "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
-            params![run, member, input, now()],
-        )?;
-        tx.execute("UPDATE instances SET state='busy' WHERE id=?", [&member])?;
-        tx.execute(
-            "UPDATE board_verifications SET instance_id=?,run_id=?,state='running' WHERE id=?",
-            params![member, run, id],
-        )?;
+        ant3_storage::repositories::audit::dispatch_run(tx, &run, &member, &input, id, now())?;
         event(
             tx,
             "board.audit_dispatched",
@@ -511,11 +491,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
         return Ok(());
     }
     // running: wait for the reviewer Run to settle.
-    let (state, cancel): (String, bool) = tx.query_row(
-        "SELECT state,cancel_requested FROM runs WHERE id=?",
-        [job["run_id"].as_str().unwrap()],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (state, cancel) = ant3_storage::repositories::audit::run_state_cancel(tx, job["run_id"].as_str().unwrap())?;
     if ["queued", "running"].contains(&state.as_str()) {
         return Ok(());
     }
