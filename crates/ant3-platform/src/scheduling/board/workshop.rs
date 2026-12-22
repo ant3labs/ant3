@@ -461,7 +461,9 @@ pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool>
     if open == 0 {
         // One bounded recovery for an owner that skipped the delivery preflight.
         // Keep the draft as a handoff and never spin on a non-compliant model.
-        let ledger = coverage::view(tx, root, start)?;
+        let ledger = ant3_core::workshop::coverage::summary(
+            ant3_storage::repositories::coverage::view_rows(tx, root, start)?,
+        );
         let energy = crate::energy::available(tx, root)?;
         let retried =
             ant3_storage::repositories::board_transitions::coverage_retried(tx, root, start)?;

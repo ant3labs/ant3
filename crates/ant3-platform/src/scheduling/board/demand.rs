@@ -36,7 +36,9 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
     if goal["can_recruit"] != true {
         return Ok(visible);
     }
-    let ledger = coverage::view(tx, &root, start)?;
+    let ledger = ant3_core::workshop::coverage::summary(
+        ant3_storage::repositories::coverage::view_rows(tx, &root, start)?,
+    );
     if ledger["areas"].as_array().unwrap().is_empty() {
         return probe(tx, &root, start, run, settings);
     }
