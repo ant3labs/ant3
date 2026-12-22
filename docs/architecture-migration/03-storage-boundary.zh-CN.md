@@ -116,14 +116,14 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit、Knowledge 用户编辑写入，以及本批本地和远程 Lease 结算、Runs startup recovery、Board execution prompt 只读装配、Preset publish、remote tool permit、Lease claim recovery、Lease candidate claim、standalone self-select candidate read / claim、Board settlement 后置 self-select 调用、assistance claim plan、wandering pool preparation、wandering fleet creation、typed Core enabled read、Workshop Offer / Take / Release、Schedule list/pause/resume 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 23 个 `Store::board_transaction` 调用点，另有 138 行 SQLite/`Transaction` 相关引用，涉及 26 个文件。剩余入口集中在 Board 主编排、Fleets 创建和 Spawn、Schedules、Workshop Recruit / Open / Assess / Converge、Demand、Coverage、Colony Environment、Knowledge harvest、Learning 和 Preset 写入。它们仍通过 `Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
+Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit、Knowledge 用户编辑写入，以及本批本地和远程 Lease 结算、Runs startup recovery、Board execution prompt 只读装配、Preset publish、remote tool permit、Lease claim recovery、Lease candidate claim、standalone self-select candidate read / claim、Board settlement 后置 self-select 调用、assistance claim plan、wandering pool preparation、wandering fleet creation、typed Core enabled read、Workshop Offer / Take / Release、Workshop Recruit、Schedule list/pause/resume 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 23 个 `Store::board_transaction` 调用点，另有 138 行 SQLite/`Transaction` 相关引用，涉及 26 个文件。剩余入口集中在 Board 主编排、Fleets 创建和 Spawn、Schedules、Workshop Open / Assess / Converge、Demand、Coverage、Colony Environment、Knowledge harvest、Learning 和 Preset 写入。它们仍通过 `Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
 
 Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read model、typed self-selected claim、assistance claim plan、wandering pool preparation 和 wandering fleet creation 已接入 standalone `Store::self_select_sweep`，Storage 现在负责候选任务/实例快照、Trace 原始强度、Crowd、Required tools、经验统计、Agent 绑定、闲置实例淘汰、Fleet 创建及 wandering 标记、Fleet / operation / `swarm.peer_spawned` 事件的同一事务写入，以及 Run、Board member、实例状态和能量可用性。Board settlement 已在自身事务提交后调用 standalone 入口。Platform 继续负责概率抽样、Capability 判断、经验阈值、reproduction target 和 Demand / Workshop 机会决策。其他 Fleet / Spawn 业务仍按独立域继续迁移。
 
 ## 本次暂停的提交与验证
 
 - 当前分支：`main`
-- 最新迁移提交：`355e557 refactor: move fleet actions to storage`
+- 最新迁移提交：`3229549 refactor: move workshop recruit command into storage`
 - 远端已推送：`origin/main`
 - 原生工作区检查：`/opt/homebrew/bin/cargo check --locked --workspace --all-targets` 通过
 - 严格 Clippy：`cargo clippy --locked --workspace --all-targets -- -D warnings` 通过
@@ -131,7 +131,7 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 - 能力索引检查：`python3 .github/scripts/render-progress.py --check` 通过
 - 本次未运行 quickstart 或独立 daemon 验收。恢复阶段完成全部 SQL 收口后再按阶段验收口径执行。
 
-恢复迁移时，优先处理 Board Attachments 的 typed Storage API，再按剩余域拆分 Repository。不得把 Platform 的业务编排整体搬进 Storage，也不得把实现重新集中到 `repositories/mod.rs`。
+恢复迁移时，优先处理 Workshop Open / Assess / Converge 以及 Board 主编排的 typed Storage API，再按剩余域拆分 Repository。不得把 Platform 的业务编排整体搬进 Storage，也不得把实现重新集中到 `repositories/mod.rs`。
 
 ## 后续 Repository 收口
 
