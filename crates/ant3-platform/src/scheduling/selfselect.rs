@@ -308,14 +308,12 @@ impl Store {
     }
     /// Operator view of the wandering pool and colony energy.
     pub fn swarm_pool(&self) -> PResult<Value> {
-        self.transaction(|tx| {
-            let peers = ant3_storage::repositories::selfselect::swarm_pool(tx)?;
-            let settings = Settings::load(tx)?;
-            Ok(json!({
-                "enabled": settings.self_select.enabled,
-                "peers": peers,
-                "pool_max": settings.self_select.pool_max,
-            }))
-        })
+        let peers = self.database().swarm_pool()?;
+        let settings = self.settings_config()?;
+        Ok(json!({
+            "enabled": settings.self_select.enabled,
+            "peers": peers,
+            "pool_max": settings.self_select.pool_max,
+        }))
     }
 }

@@ -144,3 +144,9 @@ pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
 }
+
+impl crate::Database {
+    pub fn swarm_pool(&self) -> PResult<Vec<Value>> {
+        self.transaction(swarm_pool)
+    }
+}
