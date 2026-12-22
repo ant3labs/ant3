@@ -1,6 +1,6 @@
 # 阶段 14 · 内核最终收口与迁移复核
 
-状态为待开始。该阶段完成后才进入阶段 15 的 macOS App 和 iOS App 接入。
+状态为进行中。该阶段完成后才进入阶段 15 的 macOS App 和 iOS App 接入。
 
 ## 目标
 
@@ -31,3 +31,56 @@
 - App 接入所需的 import、HTTP route、配置和设备协议清单已经固定。
 
 阶段 15 只接入阶段 14 固定后的宿主接口，不再追随内核迁移中的临时模块。
+
+## 2026-12-22 首轮复核
+
+本轮以提交 `4e6507b853c55760dee2de8651bbdc6d34b0489e` 为审计基线。工作区没有未提交修改。审计脚本使用当前源码重新计算，报告中的行数是源码行数，不等同于 SQL 语句数，也没有把 `tests/` 目录计入。
+
+### 已通过的项目
+
+- Workspace 元数据中的插件路径与目标架构一致。`ant3-core` 位于 `plugins/orchestrators/ant3-core`，`ant3-harness` 与 `ant3-acp` 位于 `plugins/harnesses/`，`ant3-models` 位于 `plugins/models/`，`ant3-mcp` 位于 `plugins/integrations/`，`ant3-telemetry` 位于 `plugins/observers/`，工具插件位于 `plugins/tools/`。
+- `ant3-domain` 已从 workspace 和源码目录删除。依赖边界脚本通过，没有发现 workspace 依赖环，`ant3-distributed` 没有被 Core、Platform、Worker、Server 或 Link 的生产依赖闭包带入。
+- `ant3-plugin-api` 提供 `API_VERSION = "1"`，`PluginManifest` 携带插件版本、API 版本和种类，Plugin Host 会拒绝不兼容的 API 版本。原生 Harness 另有 `HARNESS_API_VERSION = "1.0.0"`。
+- HTTP 路由和 Link 的公开入口继续使用 `/api/v1`。MCP 仍是 `plugins/integrations/ant3-mcp` 的外部 MCP Server 适配器，CLI 的 MCP stdio 入口经本机 HTTP 访问宿主。
+- `python3 .github/scripts/check-boundaries.py` 通过。`python3 .github/scripts/render-progress.py --check` 通过。
+
+### 阻塞项
+
+#### 1. Storage 仍不是全部生产 SQL 的唯一所有者
+
+阶段 3 曾明确暂停 Platform SQL 下沉，本次复核确认该暂停状态仍然存在。按 `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`REPLACE`、`CREATE TABLE` 和 `ALTER TABLE` 关键字统计，`crates/ant3-platform/src` 仍有 561 行，`crates/ant3-server/src` 仍有 5 行。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接操作数据库：
+
+```text
+crates/ant3-platform/src/control/
+crates/ant3-platform/src/collaboration/
+crates/ant3-platform/src/colony_knowledge/
+crates/ant3-platform/src/scheduling/
+crates/ant3-platform/src/workspaces/
+crates/ant3-platform/src/storage/
+```
+
+这些代码包含 Board、Runs、Fleet、Preset、能量、痕迹、工作区历史、知识和协作消息等域。它们必须按 Repository 域继续下沉到 `crates/ant3-storage/src/repositories/`，DDL 与迁移继续只放在 `crates/ant3-storage/migrations/sqlite/`。本阶段不会把 Platform SQL 伪装成已收口，也不会把业务规则整体搬进 Storage。
+
+#### 2. ACP 遗留运行验收尚未清零
+
+阶段 5 报告仍记录全新数据库下 Board `task()` 回执投影的 `storage_sqlite_1` 问题。Board ACP 尚未通过真实 `AcpHarnessBackend` 执行、权限审批、Timeline 游标、失败结算、跨 Run、暂停恢复和 daemon 重启恢复的完整验收。阶段 14 只能引用阶段 5 的已知结果，不能把统一入口的代码完成等同于运行闭环完成。
+
+#### 3. 配置来源尚未完全收口
+
+`ANT3_*` 环境变量仍分布在 Platform、Worker、CLI、Search、Documents、Server 和工具插件中，同时存在 DB settings 与文件配置。当前源码没有覆盖所有配置项的统一 precedence 证明。阶段 15 前需要固定并公开 `env > DB settings > file` 的适用范围、密钥读取方式和缺省行为，或者明确逐项例外。
+
+#### 4. 真实 daemon 验收矩阵仍不完整
+
+当前文档没有一份以同一基线记录 Direct Run、Core Run、ACP Run、CLI、MCP 和设备连接的完整端到端响应、回执、`/health` 和产物清单。分布式 crate 的隔离检查通过，只能证明它没有进入默认依赖，不能证明多设备协作已经可用。该能力按照阶段 13 的决定继续标记为开发中。
+
+### 阶段 14 的收口顺序
+
+1. 先保持本报告中的 SQL 阻塞项为未完成，按 Board、Runs、Fleets、Presets、Workspace、Knowledge、Telemetry 和协作消息的 Repository 域继续迁移。每个域都必须移除上层 `rusqlite` 类型、连接和 SQL 字符串，再进入下一个域。
+2. 复现并修复阶段 5 的全新数据库回执投影问题，随后用独立 daemon 记录 ACP direct run、Board run、审批、取消、时间线、失败结算和重启恢复的真实结果。
+3. 列出配置键、来源和优先级的机器可读清单，确保 CLI、Server、Worker 和插件不各自解释同一键。
+4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
+5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。
+
+### 当前结论
+
+阶段 14 已开始，依赖图、插件目录和版本标识的审计通过。Storage SQL 边界、ACP 真实运行验收、配置 precedence 和统一 daemon 验收矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
