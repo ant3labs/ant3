@@ -195,7 +195,7 @@
 <text x="1688" y="1186" font-size="17" font-weight="600" fill="#086858" text-anchor="end">外部执行器适配</text>
 <text x="1218" y="1220" font-size="19" font-weight="450" fill="#1F2A2C" text-anchor="start">ACP Client · stdio · 协商版本与能力</text>
 <text x="1218" y="1247" font-size="19" font-weight="450" fill="#506064" text-anchor="start">会话映射 · 增量输出 · 权限回调 · 取消</text>
-<text x="1218" y="1274" font-size="19" font-weight="450" fill="#506064" text-anchor="start">外部委派工具 external.acp 需单独授权</text>
+<text x="1218" y="1274" font-size="19" font-weight="450" fill="#506064" text-anchor="start">外部 ACP 由 HarnessBackend 统一接入</text>
 <text x="1218" y="1301" font-size="19" font-weight="450" fill="#506064" text-anchor="start">可接入 Codex / Claude Code / Gemini CLI</text>
 <text x="1218" y="1328" font-size="19" font-weight="450" fill="#506064" text-anchor="start">通过兼容适配器连接，按实际能力开放</text>
 </g>

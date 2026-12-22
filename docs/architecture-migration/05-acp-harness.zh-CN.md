@@ -25,7 +25,7 @@ plugins/harnesses/
 | 工作区变更跟踪 | `crates/ant3-worker/src/acp_host.rs` + `crates/ant3-worker/src/workspaces/changes.rs` | Host 注入 ACP 会话声明的文件变更和临时目录 |
 | 子进程组回收 | `plugins/harnesses/ant3-acp/src/process.rs` | Unix process group 与 Windows Job Object 的生命周期 |
 
-Worker 现在通过 `ant3_acp::AcpHarnessBackend` 实现统一的 `HarnessBackend`。`AcpExecutors`、`AcpSource` 和 `approve` 仍由 Worker 用于注册、路由和授权。原 `crates/ant3-worker/src/acp/` 已删除，ACP 专用常量也从 Worker limits 移除。
+Worker 现在通过 `ant3_acp::AcpHarnessBackend` 实现统一的 `HarnessBackend`。`AcpExecutors`、`AcpSource` 和 `approve` 仍由 Worker 用于注册、路由和授权。原 `crates/ant3-worker/src/acp/` 已删除，ACP 专用常量也从 Worker limits 移除。原生 Harness 主动委派外部 ACP 的工具已移除，外部 ACP 只作为用户选择的整次 Run Harness 后端存在。
 
 ## 统一执行路径
 
@@ -46,7 +46,7 @@ flowchart LR
     style P fill:#eef4f8,stroke:#366489
 ```
 
-`ant3-acp` 同时覆盖两个方向。Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执行器提供已授权的只读宿主能力时，插件启动 MCP Bridge 并把 Bridge 地址交给 ACP Agent。MCP 仍是能力暴露和服务集成协议，ACP 仍是 Agent 会话协议。
+Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执行器提供已授权的只读宿主能力时，插件启动 MCP Bridge 并把 Bridge 地址交给 ACP Agent。MCP 仍是能力暴露和服务集成协议，ACP 仍是 Agent 会话协议。
 
 ## 当前边界
 

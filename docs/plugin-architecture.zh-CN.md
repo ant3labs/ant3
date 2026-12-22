@@ -196,7 +196,7 @@ flowchart TB
 | `ant3-acp` | `client` 和 `agent` 两端适配、`transport` stdio、`session` 句柄映射、`capabilities` 协商、`permissions` 权限回调、`executor` 外部命令 | 协商会话恢复、审批、模型切换、取消和 MCP 支持。外部 Agent 自带工具的访问范围还受进程隔离和自身权限约束 |
 | `ant3-models` | `lib.rs` 仅声明与重导出。`config`、`catalog`、`discovery`、`provider`、`transport`、`errors` 共享。`openai_responses/`、`openai_compatible/`、`anthropic/` 各含 `request`、`response`、`streaming` | 处理推理等级映射、图片、工具别名、续接内容、SSE、用量和脱敏错误。读取 Codex 配置连接 Responses 属于模型调用，启动 Codex 自行执行属于 Harness |
 
-**三条容易混淆的路径**　用户直接选 Codex 时由 Worker 调用 ACP 后端。已运行的 Agent 主动委派一次工作时使用另行授权的 `external.acp` 工具。向外部 Agent 提供工具时由 MCP Bridge 导出允许的子集，默认只读，会话结束即撤销。CLI 的 `ant3 mcp serve` 另行面向外部客户端提供平台管理命令，其调用经本地 HTTP 和服务端鉴权。
+**三条容易混淆的路径**　用户直接选 Codex 时由 Worker 调用 ACP 后端。向外部 Agent 提供工具时由 MCP Bridge 导出允许的子集，默认只读，会话结束即撤销。CLI 的 `ant3 mcp serve` 另行面向外部客户端提供平台管理命令，其调用经本地 HTTP 和服务端鉴权。
 
 <a id="core"></a>
 ## 5. Core 内部协作

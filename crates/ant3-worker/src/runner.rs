@@ -37,12 +37,11 @@ fn effective_permissions(tools: &[String], mode: permissions::ApprovalMode) -> V
         "web_search": has("web_search"),
         "browser": has("browser"),
         "computer_use": has("computer_use"),
-        "external_agent": has("external.acp"),
     })
 }
 
 fn capability_guidance(instructions: &mut String, capabilities: &Value) {
-    instructions.push_str("\nCurrent run capabilities (external_agent means ACP delegation only): ");
+    instructions.push_str("\nCurrent run capabilities: ");
     instructions.push_str(&capabilities.to_string());
     instructions.push_str("\nUse the current tool catalog to recheck earlier claims about access. Respect user scope and denials. For authorized work call the tool directly and let the runtime handle approval_checks per action. Report a permission block only with an explicit restriction or denial.");
     if capabilities["shell"] == true {
@@ -778,15 +777,6 @@ pub(super) async fn execute(
                         registry.tool(work_tool(tool)).map_err(core_error)?;
                     }
                 }
-            }
-            if permissions.allows_external() && (configuration.agent.is_some()
-                || (snapshot.get("configuration").is_none() && !solo && !queen))
-                && let Some(tool) =
-                    acp.tool(store.clone(), root.clone(), configuration.agent.clone(), permissions.mode,
-                        super::acp_host::host(store, run, &root))
-            {
-                tools.push(tool.spec().name);
-                registry.tool(scope_tool(tool, true)).map_err(core_error)?;
             }
             for name in ["read", "write", "edit", "apply_patch", "bash"]
                 .into_iter()

@@ -14,10 +14,7 @@ mod process;
 pub use transport::approve;
 
 use tokio::sync::Mutex;
-use ant3::{
-    CancellationToken, Context, Error, HarnessBackend, HarnessCapabilities, HarnessRequest,
-    Report, Result, Tool, ToolOutput, ToolSpec,
-};
+use ant3::{CancellationToken, Context, Error, HarnessBackend, HarnessCapabilities, HarnessRequest, Report, Result};
 use ant3_platform::{domain::permissions::ApprovalMode, presets::AgentChoice, store::Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,12 +31,6 @@ use transport::Session;
 use limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
 pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
 use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
-
-fn tracking_schema() -> Value {
-    json!({"type":"array","maxItems":32,
-        "items":{"type":"string","minLength":1,"maxLength":512},
-        "description":"Optional regular files this call intends to change, relative to ANT3_WORKSPACE."})
-}
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
@@ -169,13 +160,13 @@ impl HarnessBackend for AcpHarnessBackend {
             wait: None,
             question: None,
             run_id: request.event.id,
-            output: output.content["output"].as_str().map(str::to_owned),
+            output: output["output"].as_str().map(str::to_owned),
             error: None,
             observations: Vec::new(),
             usage: None,
             generation_ms: 0,
             execution_ms: None,
-            metadata: output.content,
+            metadata: output,
         })
     }
 }
@@ -283,76 +274,6 @@ impl AcpExecutors {
         &self.1
     }
 
-    pub fn capability(&self) -> Option<ToolSpec> {
-        (!self.0.is_empty()).then(|| self.tool_spec(None))
-    }
-
-    fn tool_spec(&self, choice: Option<&AgentChoice>) -> ToolSpec {
-        let executors: Vec<_> = self
-            .0
-            .keys()
-            .filter(|id| choice.is_none_or(|c| c.executor == **id))
-            .map(String::as_str)
-            .collect();
-        ToolSpec {
-            name: "external.acp".into(),
-            description: format!(
-                "Send work to a registered ACP executor in this workspace. Executors: {}. \
-                 Omit session_id to start; reuse the returned session_id with the same executor \
-                 to send a follow-up during this Run. Review the returned text and stop reason.",
-                executors.join(", ")
-            ),
-            parameters: json!({
-                "type":"object",
-                "additionalProperties":false,
-                "required":["executor","prompt"],
-                "properties":{
-                    "executor":{"type":"string","enum":executors},
-                    "track_paths":tracking_schema(),
-                    "prompt":{"type":"string","minLength":1,"maxLength":MAX_PROMPT},
-                    "session_id":{"type":"string","description":"Handle returned earlier in this Run"}
-                }
-            }),
-            mutates: true,
-        }
-    }
-
-    pub fn tool(
-        &self,
-        store: Store,
-        workspace: PathBuf,
-        choice: Option<AgentChoice>,
-        mode: Option<ApprovalMode>,
-        host: AcpHost,
-    ) -> Option<Arc<dyn Tool>> {
-        self.executor_tool(store, workspace, choice, host)
-            .map(|mut tool| {
-                tool.mode = mode;
-                Arc::new(tool) as Arc<dyn Tool>
-            })
-    }
-
-    fn executor_tool(
-        &self,
-        store: Store,
-        workspace: PathBuf,
-        choice: Option<AgentChoice>,
-        host: AcpHost,
-    ) -> Option<AcpTool> {
-        (!self.0.is_empty()
-            && choice
-                .as_ref()
-                .is_none_or(|c| self.0.contains_key(&c.executor)))
-        .then(|| AcpTool {
-            executors: self.clone(),
-            store,
-            workspace,
-            sessions: Mutex::default(),
-            mode: None,
-            choice,
-            host,
-        })
-    }
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
@@ -369,14 +290,22 @@ impl AcpExecutors {
         request: SelectedRequest,
         cancel: CancellationToken,
         host: AcpHost,
-    ) -> Result<ToolOutput> {
+    ) -> Result<Value> {
         let SelectedRequest { choice, mode, prompt } = request;
         let executor = choice.executor.clone();
-        let mut tool = self
-            .executor_tool(store, workspace, Some(choice), host)
-            .ok_or_else(|| Error::new("acp_executor_not_registered"))?;
-        tool.mode = mode;
-        tool.execute(
+        if !self.0.contains_key(&executor) {
+            return Err(Error::new("acp_executor_not_registered"));
+        }
+        let runner = AcpSessionRunner {
+            executors: self.clone(),
+            store,
+            workspace,
+            mode,
+            choice: Some(choice),
+            sessions: Mutex::default(),
+            host,
+        };
+        runner.run(
             &Context {
                 run_id: run.into(),
                 event_id: run.into(),
@@ -405,7 +334,7 @@ struct ActiveSession {
     session: Session,
 }
 
-struct AcpTool {
+struct AcpSessionRunner {
     mode: Option<ApprovalMode>,
     executors: AcpExecutors,
     store: Store,
@@ -425,18 +354,13 @@ struct Prompt {
     track_paths: Value,
 }
 
-#[async_trait::async_trait]
-impl Tool for AcpTool {
-    fn spec(&self) -> ToolSpec {
-        self.executors.tool_spec(self.choice.as_ref())
-    }
-
-    async fn execute(
+impl AcpSessionRunner {
+    async fn run(
         &self,
         context: &Context,
         args: Value,
         cancel: CancellationToken,
-    ) -> Result<ToolOutput> {
+    ) -> Result<Value> {
         let input: Prompt =
             serde_json::from_value(args).map_err(|_| Error::new("invalid_acp_input"))?;
         if input.prompt.trim().is_empty() || input.prompt.len() > MAX_PROMPT {
@@ -531,13 +455,10 @@ impl Tool for AcpTool {
         match turn {
             Ok(reply) => {
                 sessions.insert(handle.clone(), ActiveSession { executor: input.executor.clone(), session });
-                Ok(ToolOutput {
-                    content: json!({
+                Ok(json!({
                         "executor":input.executor,"session_id":handle,
                         "output":reply.text,"output_truncated":reply.truncated,"stop_reason":reply.reason
-                    }),
-                    changed: true,
-                })
+                    }))
             }
             Err(transport::TurnError::BeforePrompt(code)) => Err(Error::new(code)),
             Err(transport::TurnError::Unknown(code)) => Err(Error::new("acp_outcome_unknown")

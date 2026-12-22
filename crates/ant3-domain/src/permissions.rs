@@ -42,7 +42,7 @@ impl ApprovalMode {
             "write" | "edit" | "apply_patch" | "platform.workspace.write" | "media_export" | "image_create" | "document_export" | "information_source_record" => self == Self::Ask,
             "platform.schedule.change" | "platform.skill.save" | "platform.workspace.publish" => matches!(self, Self::Ask | Self::AcceptEdits),
             "web_fetch" | "web_search" => matches!(self, Self::Ask | Self::AcceptEdits),
-            "bash" | "exec_command" | "write_stdin" | "external.acp" | "browser"
+            "bash" | "exec_command" | "write_stdin" | "browser"
             | "computer_use" => self != Self::FullAccess,
             _ => false,
         }

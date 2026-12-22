@@ -9,7 +9,7 @@ Ant³ 的共享任务板负责多 Agent 协作。缺省由控制面选择 Preset
 | 任务发布与执行 | 发布时无需绑定实例。Agent 认领、拆分、上报阻塞与结果。子任务完成后，原任务可重新被认领以整合结果。 |
 | 人工验收与独立验证 | `completed` 表示 Run 已知成功，根任务通过评审后才归档。独立验证通过可自动归档，失败触发有界返工，证据不足交回人类。 |
 | 原生工作坊与诊断 | 本机和配对客户端读取任务、会话与执行动态。Mac 成果库读取已完成工作和已发布文件。服务器使用 `ant3 board` 操作任务，使用 `ant3 debug` 查看 JSON 诊断。 |
-| 内置 Harness 与 ACP | 内置 Harness 支持 Chat Completions、Responses 和 Anthropic。ACP v1 stdio 可直接执行任务或由 Run 委派。活动时间线保留文本、工具动作和来源 Run。 |
+| 内置 Harness 与 ACP | 内置 Harness 支持 Chat Completions、Responses 和 Anthropic。ACP v1 stdio 可作为可选 Harness 后端直接执行任务。活动时间线保留文本、工具动作和来源 Run。 |
 | 跨设备访问 | 配对后的客户端使用现有设备授权读取可用路径，可通过备用路径重连同一工作坊。任务和 Worker 仍由该工作坊宿主执行。 |
 | 群体机制 | 信息素增强、蒸发与局部感知，黑板按证据裁决，支持同根消息和不可变文件快照。能量按根任务计算，余额不足时暂停后续请求。 |
 
