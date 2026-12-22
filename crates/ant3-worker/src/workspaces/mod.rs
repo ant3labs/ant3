@@ -1,79 +1,6 @@
 //! Files on the execution device and the tools that access them.
 mod tools;
 pub(crate) mod changes;
-pub(crate) mod text;
-mod documents;
-
-pub(crate) async fn public_pdf_text(data: std::sync::Arc<[u8]>) -> ant3::Result<String> {
-    let bytes = data.clone();
-    let extracted = tokio::task::spawn_blocking(move || {
-        documents::extract(
-            std::path::Path::new("public.pdf"),
-            &bytes,
-            &ant3::CancellationToken::new(),
-        )
-        .map(|doc| doc.text)
-    })
-    .await
-    .map_err(|_| ant3::Error::new("pdf_text_unavailable"))?;
-    #[cfg(target_os = "macos")]
-    if extracted.as_ref().map_or(true, |text| text.len() < 2048)
-        && let Some(text) = pdfkit_text(&data).await
-        && !text.trim().is_empty()
-        && text.len() > extracted.as_ref().map_or(0, String::len)
-    {
-        return Ok(text);
-    }
-    extracted
-}
-
-// Some embedded fonts produce only a few characters with the portable reader.
-// Send bytes through stdin only. The program is fixed and never opens a URL.
-#[cfg(target_os = "macos")]
-async fn pdfkit_text(bytes: &[u8]) -> Option<String> {
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-    use tokio::process::Command;
-    if !Command::new("/usr/bin/xcode-select")
-        .arg("-p")
-        .output()
-        .await
-        .ok()?
-        .status
-        .success()
-    {
-        return None;
-    }
-    const READER: &str = r#"import PDFKit
-import Foundation
-let input = FileHandle.standardInput.readDataToEndOfFile()
-guard let doc = PDFDocument(data: input), !doc.isLocked else { exit(1) }
-var data = Data()
-for index in 0..<doc.pageCount {
-    guard let text = doc.page(at: index)?.string else { continue }
-    data.append(Data(("\n"+text+"\n").utf8))
-    if data.count > 16777216 { exit(1) }
-}
-FileHandle.standardOutput.write(data)
-"#;
-    let mut child = Command::new("/usr/bin/swift")
-        .args(["-e", READER])
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let mut input = child.stdin.take()?;
-    input.write_all(bytes).await.ok()?;
-    drop(input);
-    let result = child.wait_with_output().await.ok()?;
-    if !result.status.success() {
-        return None;
-    }
-    String::from_utf8(result.stdout).ok()
-}
 
 use ant3_platform::{
     domain::{Fault, PResult, fault, id, valid_name},
@@ -89,7 +16,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub(crate) use tools::tools;
+pub(crate) use tools::plugin;
 
 fn io(_: std::io::Error) -> Fault {
     fault(500, "workspace_io_error")
@@ -228,7 +155,7 @@ pub(crate) fn read_file(path: &Path) -> PResult<String> {
     }
     Ok(content)
 }
-fn read_publication(path: &Path) -> PResult<Vec<u8>> {
+pub(super) fn read_publication(path: &Path) -> PResult<Vec<u8>> {
     let meta = std::fs::metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             fault(404, "workspace_file_not_found")
@@ -328,7 +255,7 @@ impl<'a> LocalWorkspace<'a> {
                     Some(version)=>json!({"path":input.path,"content":input.content,"expected_digest":version}),
                     None=>json!({"path":input.path,"content":input.content,"create_only":true}),
                 };
-                text::run(&root,"write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
+                ant3_filesystem::text::run(&crate::tool_hosts::ToolHost {store:self.store.clone(),run:run.into()}, &root,"write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
                 return change.finish(&digest(&input.content));
             }
             std::fs::create_dir_all(path.parent().unwrap()).map_err(io)?;

@@ -22,7 +22,7 @@
 | 3 | [Storage 数据库边界](03-storage-boundary.zh-CN.md) | SQL、DDL、迁移和 CLI/Link 状态统一归 Storage | **暂停，当前批次完成** |
 | 4 | [HarnessBackend](04-harness-backend.zh-CN.md) | 将单 Agent 执行循环收敛为可替换 Harness 后端 | **已完成** |
 | 5 | [ACP 统一接入](05-acp-harness.zh-CN.md) | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | **当前代码批次完成，遗留验收延期** |
-| 6 | [工具插件化](06-tool-plugins.zh-CN.md) | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | **进行中** |
+| 6 | [工具插件化](06-tool-plugins.zh-CN.md) | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | **代码迁移完成，运行验收见阶段报告** |
 | 7 | ModelBackend | `ant3-models` 成为模型后端插件并完成文件拆分 | 待开始 |
 | 8 | ant3-core 编排插件 | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | 待开始 |
 | 9 | Core 可停用 | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | 待开始 |

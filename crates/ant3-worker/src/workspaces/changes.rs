@@ -77,12 +77,6 @@ impl FileChange {
 // Inspect only the files a command explicitly declares. Never enumerate the
 // workspace, hold a write lock during a process, or write back command output.
 const MAX_TRACKED_FILES: usize = 32;
-pub(crate) fn tracking_schema() -> Value {
-    json!({"type":"array","maxItems":MAX_TRACKED_FILES,
-        "items":{"type":"string","minLength":1,"maxLength":512},
-        "description":"Optional regular files this call intends to change, relative to ANT3_WORKSPACE. Track history only, no locking or rollback. Omit for read-only commands, scratch and external projects."})
-}
-
 pub(crate) struct CommandChange {
     temporary: PathBuf,
     store: Store,

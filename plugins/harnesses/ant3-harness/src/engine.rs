@@ -325,34 +325,21 @@ impl Ant {
                 mutates: false,
             });
         }
+        let wait_tool = self.registry.tools.get(WAIT_TOOL).cloned()
+            .unwrap_or_else(|| ant3_session::control_tool(WAIT_TOOL));
+        let ask_tool = self.registry.tools.get(ASK_TOOL).cloned()
+            .unwrap_or_else(|| ant3_session::control_tool(ASK_TOOL));
         if self.timer_wait {
             if available_tools.iter().any(|tool| tool.name == WAIT_TOOL) {
                 return Err(Error::new("reserved_tool_name"));
             }
-            tools.push(ToolSpec {
-                name: WAIT_TOOL.into(),
-                description: "Suspend this run until a timer elapses. Use for an external operation that is still pending. Call alone after receiving prior tool results. The same task resumes with its history and can recheck the existing operation. Include a short user-visible reason without credentials.".into(),
-                parameters: json!({"type":"object","properties":{
-                    "seconds":{"type":"integer","minimum":crate::limits::RUN_WAIT_MIN_SECONDS,"maximum":crate::limits::RUN_WAIT_MAX_SECONDS},
-                    "reason":{"type":"string","minLength":1,"maxLength":240}
-                },"required":["seconds","reason"],"additionalProperties":false}),
-                mutates: false,
-            });
+            tools.push(wait_tool.spec());
         }
         if self.user_input {
             if available_tools.iter().any(|tool| tool.name == ASK_TOOL) {
                 return Err(Error::new("reserved_tool_name"));
             }
-            tools.push(ToolSpec {
-                name: ASK_TOOL.into(),
-                description: "Ask only for a blocking decision, alone after independent work. Use a short localized prompt. Set input_type: text for free input (e.g. city), number for a quantity, date for YYYY-MM-DD, single or multiple with 2-5 distinct choices (multiple returns a JSON array), secure_confirm for a personal yes/no confirmation only. Never request passwords, codes or secrets. Confirmation is not tool permission or proof of identity. After 15 minutes without an answer, continue safely without assuming consent or report what is missing.".into(),
-                parameters: json!({"type":"object","properties":{
-                    "prompt":{"type":"string","minLength":1,"maxLength":2000},
-                    "input_type":{"type":"string","enum":["text","number","date","single","multiple","secure_confirm"]},
-                    "choices":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":240}}
-                },"required":["prompt"],"additionalProperties":false}),
-                mutates: false,
-            });
+            tools.push(ask_tool.spec());
         }
         if task
             .required_tool
@@ -889,8 +876,10 @@ impl Ant {
                                     &observation.call.name == name && observation.output.changed
                                 })
                             });
-                            let question = serde_json::from_value::<UserQuestion>(call.arguments.clone()).ok()
-                                .filter(|question| single_call && ready && original_call.name == ASK_TOOL && question.valid());
+                            let question = if single_call && ready && original_call.name == ASK_TOOL {
+                                ask_tool.execute(&ctx, call.arguments.clone(), cancel.clone()).await.ok()
+                                    .and_then(|output| serde_json::from_value::<UserQuestion>(output.content["question"].clone()).ok())
+                            } else { None };
                             let content = match &question {
                                 Some(question) => json!({"state":"waiting_for_user","question":question}),
                                 None => json!({"error":"invalid_arguments","message":"Call ask_user alone with a valid question after completing any required tool."}),
@@ -903,8 +892,10 @@ impl Ant {
                                     &observation.call.name == name && observation.output.changed
                                 })
                             });
-                            let wait = (single_call && ready && original_call.name == WAIT_TOOL)
-                                .then(|| timer_wait(&call.arguments)).flatten();
+                            let wait = if single_call && ready && original_call.name == WAIT_TOOL {
+                                wait_tool.execute(&ctx, call.arguments.clone(), cancel.clone()).await.ok()
+                                    .and_then(|output| serde_json::from_value::<TimerWait>(output.content).ok())
+                            } else { None };
                             let content = match &wait {
                                 Some(timer) => json!({"state":"waiting","wake_at_ms":timer.wake_at_ms,"reason":timer.reason}),
                                 None => json!({"error":"invalid_arguments","message":"Call wait alone with valid arguments after completing any required tool."}),
@@ -1454,26 +1445,4 @@ fn skipped_for_user_input(
     }).collect();
     report.observations.extend(observations.iter().cloned());
     session.turns.push(Turn::Tools(observations));
-}
-
-fn timer_wait(arguments: &Value) -> Option<TimerWait> {
-    if arguments.as_object()?.len() != 2 {
-        return None;
-    }
-    let seconds = arguments.get("seconds")?.as_i64()?;
-    let reason = arguments.get("reason")?.as_str()?.trim();
-    if !(crate::limits::RUN_WAIT_MIN_SECONDS..=crate::limits::RUN_WAIT_MAX_SECONDS)
-        .contains(&seconds)
-        || reason.is_empty()
-        || reason.chars().count() > crate::limits::RUN_WAIT_REASON_CHARS
-    {
-        return None;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    Some(TimerWait {
-        wake_at_ms: i64::try_from(now.as_millis()).ok()? + seconds * 1000,
-        reason: reason.to_owned(),
-    })
 }

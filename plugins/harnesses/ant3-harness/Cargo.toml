@@ -12,6 +12,8 @@ keywords = ["agent", "harness", "multi-agent", "llm", "runtime"]
 categories = ["asynchronous"]
 
 [dependencies]
+ant3-session = { path = "../../tools/ant3-session" }
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 serde_yaml_ng = "0.10"
 sha2 = "0.11"
 async-trait = "0.1"

@@ -210,7 +210,7 @@ pub(crate) async fn execute(
     let result = async {
         let scratch=if required_tools.is_empty(){None}else{
             let Transport::Workshop(_,Some(store))=transport else {return Err("workspace not offered".into());};
-            let work=ant3_worker::Scratch::new(store,&required_tools)?;
+            let work=ant3_worker::Scratch::new(store,&lease.run_id,&required_tools)?;
             tools.extend(work.specs());
             Some(work)
         };
@@ -262,13 +262,10 @@ pub(crate) async fn execute(
                     return Err("unavailable workshop tool".into());
                 }
                 let value=if let Some(work)=&scratch && call.name=="publish_file" {
-                    use base64::{Engine as _,engine::general_purpose::STANDARD};
-                    let path=call.arguments["path"].as_str().unwrap_or_default();
-                    match work.artifact(path) {
-                        Ok(bytes)=>{
-                            let name=Path::new(path).file_name().and_then(|s|s.to_str()).ok_or("invalid artifact path")?.to_string();
-                            let digest=ant3_platform::workspaces::digest(&bytes);
-                            let receipt=transport.call(&Operation::PublishFile{lease:lease.clone(),name,data:STANDARD.encode(bytes),digest}).await?;
+                    match work.run(&lease.run_id,call,cancel.clone()).await {
+                        Ok(output)=>{
+                            let field=|name:&str|output.content[name].as_str().map(str::to_owned).ok_or("invalid artifact publication");
+                            let receipt=transport.call(&Operation::PublishFile{lease:lease.clone(),name:field("name")?,data:field("data")?,digest:field("digest")?}).await?;
                             serde_json::json!({"content":receipt,"changed":true})
                         }
                         Err(e)=>serde_json::json!({"content":{"error":e.to_string()},"changed":false}),

@@ -43,10 +43,18 @@ assert not (closure('ant3-plugin-host') - {'ant3-plugin-api'}) & (packages.keys(
 assert not closure('ant3-mcp') & {'ant3', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'}
 for name in ['ant3-browser', 'ant3-computer-use']:
     assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'}), name
+tool_packages = {name for name, package in packages.items()
+                 if Path(package['manifest_path']).is_relative_to(root / 'plugins/tools')}
+for name in tool_packages:
+    assert not (closure(name) - (tool_packages | {'ant3-plugin-api'})) & (packages.keys() | {'rusqlite'}), name
 assert not closure('ant3-link') & {'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli'}
 assert not closure('ant3-platform') & {'ant3-worker', 'ant3-server', 'ant3-cli', 'walkdir'}
 assert not closure('ant3-server') & {'ant3-cli'}
-assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugin-api', 'ant3-plugin-host'}
+assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugin-host'}
+# Storage still implements Harness SessionStore. Only contracts and the session
+# control provider are transitively reachable through that existing dependency.
+assert not graph['ant3-storage'] & (tool_packages | {'ant3-plugin-api'})
+assert not closure('ant3-storage') & (tool_packages - {'ant3-session'})
 assert any(t['name'] == 'ant3' and 'bin' in t['kind']
            for t in packages['ant3-cli']['targets'])
 print('Workspace dependency boundaries PASS')

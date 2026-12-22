@@ -1,6 +1,6 @@
 # 阶段 6 · 工具插件化
 
-状态：**进行中，Browser 与 Computer Use 已完成代码迁移及首轮运行验收**
+状态：**12 个通用工具族已完成代码迁移，运行验收按本报告记录**
 
 阶段 6 逐个工具族迁入 `plugins/tools/`。执行权限、作用域、租约检查、审批、工具结果与会话事件仍由宿主处理。插件声明工具规格并提供具体的操作实现。沿用阶段 2 的 Plugin API、Plugin Host 和 Harness 适配器，在现有 Worker 执行入口装配实际授权的工具。
 
@@ -58,26 +58,38 @@ flowchart TB
 
 任务路由的 ACP 可用性输入也已从原委派工具 schema 改为实际注册的执行器 ID，避免删除委派工具后外部 Harness 从候选目录消失。
 
-## 后续工具族
+## 第二批 · 其余十个通用工具插件
 
-| 目标插件 | 当前实现 | 状态 |
+| 插件 | 对外工具 | 迁移后的职责及宿主边界 |
 | --- | --- | --- |
-| ant3-browser | 本目录第一批 | 代码已迁入 |
-| ant3-computer-use | 本目录第一批 | 代码已迁入 |
-| ant3-filesystem | Worker local.rs、actions.rs、workspaces/text.rs | 待迁移 |
-| ant3-shell | Worker local.rs、actions.rs、process.rs | 待迁移 |
-| ant3-workspace | Worker workspaces/、Platform 工作区服务 | 待迁移，Storage 数据访问继续由已有仓储边界处理 |
-| ant3-web | Worker actions/web/ 与 HTTP 抓取逻辑 | 待迁移 |
-| ant3-documents | Worker interaction/files.rs、files.py、workspaces/documents.rs | 待迁移 |
-| ant3-media | Worker interaction/files.rs、files.py | 待迁移 |
-| ant3-image | Worker interaction/files.rs、files.py | 待迁移 |
-| ant3-analysis | Worker interaction/files.rs、files.py | 待迁移 |
-| ant3-session | Worker actions.rs、Harness 询问与等待机制 | 待迁移 |
-| ant3-automation | Platform scheduling/board/management.rs | 待迁移 |
+| [ant3-filesystem](../../plugins/tools/ant3-filesystem/) | read、write、edit、apply_patch、find、grep | 原子文件修改、摘要、补丁、分页、目录检索；宿主注入路径解析、文件读取、写锁与变更记录 |
+| [ant3-shell](../../plugins/tools/ant3-shell/) | bash、exec_command、write_stdin | 命令预算、输出截断、进程组、后台会话、输入输出与取消；宿主注入工作区和命令文件变更跟踪 |
+| [ant3-workspace](../../plugins/tools/ant3-workspace/) | platform.workspace.list/read/write/publish/artifacts/read_artifact、publish_file | 规格、参数校验、类型化操作请求、交付回执投影、Scratch 文件发布准备；宿主管理授权、事务、交付物及远端租约传输 |
+| [ant3-web](../../plugins/tools/ant3-web/) | web_fetch、web_search、information_sources、information_source_record | HTTPS 抓取、DNS/重定向限制、检索 Provider、HTML/PDF 提取、来源质量和 Run 内缓存；宿主注入来源登记、API 配置和同任务公共证据 |
+| [ant3-documents](../../plugins/tools/ant3-documents/) | document_read、document_export、render_preview | Office/PDF/ZIP 提取、导出、渲染预览；共享受控 Python 运行时、图片回传与新文件写入 |
+| [ant3-media](../../plugins/tools/ant3-media/) | media_inspect、media_export | 媒体检查、转码、音频与字幕 |
+| [ant3-image](../../plugins/tools/ant3-image/) | visual_inspect、image_create | 图像检查、OCR、裁剪、生成和编辑 |
+| [ant3-analysis](../../plugins/tools/ant3-analysis/) | data_analysis | CSV/JSON/用户 SQLite 快照分析与图表；SQLite 只读查询由 Storage 实现 |
+| [ant3-session](../../plugins/tools/ant3-session/) | update_plan、platform.run.ask_user、platform.run.wait | 计划参数校验、用户问题和等待请求；Harness 负责停车、检查点、恢复和回执 |
+| [ant3-automation](../../plugins/tools/ant3-automation/) | platform.schedule.list/change、platform.skill.list/save | 日程与技能工具规格及调用；Platform 保留用户根任务校验与业务事务 |
 
-蚁群任务板和协作工具随阶段 8 的 Core 插件迁移。记忆、知识、索引能力沿用目标架构的对应插件域。
+全部 12 个预制通用工具插件均进入 workspace。Worker 原 actions.rs、actions/web、interaction/files、workspaces/text、workspaces/documents、process.rs、limits.rs 的具体工具实现已迁出；local.rs 缩为宿主装配与 Scratch 生命周期管理。Worker 的 tool_hosts.rs 负责服务注入，workspaces/tools.rs 负责工作区类型化操作到宿主业务服务的适配。
 
-## 验证与遗留事项
+工具调用的 Context、结构化 Error、ToolSpec、ToolOutput、ToolProgress、Tool trait 从 Harness 提炼到 Plugin API 的 tool 模块，Harness 重导出这些类型。StaticPlugin::from_tools 复用原插件清单与授权体系，保留原来的实时进度、错误细节和回执。在 MCP Bridge 中保留 AuthorizedRegistry 的 Run 上下文。Session 控制工具通过插件注册后仍由 Harness 的状态机执行暂停和恢复。
+
+通用工具插件只允许依赖 Plugin API、其他工具插件及其外部库。文件处理族复用 Documents 的进程调用与 Python 公共运行时，各自持有操作脚本；Web 和 Filesystem 复用文档提取能力，Shell 提供受控子进程实现。运行时各能力仍按 Run 权限独立注册。Storage 原有 Harness SessionStore 依赖传递引入 Plugin API 和 Session 控制工具，后续将随公共契约收口继续调整。数据分析只读 SQLite 快照的连接及查询已经迁入 Storage 的 repositories/snapshot.rs。
+
+蚁群任务板、协作工具随阶段 8 的 Core 插件迁移。记忆、知识、索引能力仍由目标架构中的对应插件域提供。Harness 内部的 tool_load 和 skill_load 保留其运行循环职责。
+
+## 插件系统后续优化（本阶段记录，后续执行）
+
+1. **类型化插件契约**：现有 Capability 偏向 JSON 工具调用，PluginKind 已声明 Harness、Model、Core 等类别。逐步将各类类型化契约归入 Plugin API，作为统一能力注册的一部分。
+2. **宿主级注册与生命周期**：Plugin Host 当前按 Run 临时实例化。后续建立全局插件注册、启停、配置和生命周期状态管理，再按 Run 生成授权能力目录。
+3. **统一插件目录与装配**：Worker 仍显式依赖和实例化具体工具插件工厂。将具体插件装配收口至发行入口/宿主目录，Worker 只取得授权后的能力。
+4. **调用时授权和撤销**：已授权 Capability 当前被复制进 Harness 适配器。完善调用时的授权校验，明确插件停用或授权撤销后如何处理已获取的能力与正在运行的调用。
+5. **HarnessBackend 归入 Plugin API**：目前接口仍定义在原生 ant3-harness 中。后续将统一 Harness 契约归 Plugin API，并由 Plugin Host 管理 Native/ACP 后端注册及选择。
+
+## 第一批验收记录
 
 - 原生 workspace check、严格 Clippy、依赖边界与新插件 SQL 扫描通过。
 - 离线 quickstart 与无 desktop 特性的 CLI 编译均通过。
@@ -86,5 +98,12 @@ flowchart TB
 - Browser 截图 Run `e95d58a598944d0ca43fbcb03e952f41` 结算为 `completed`，真实模型调用 `browser open` 和 `browser screenshot`，截图成功经 `FrameSink` 回传至宿主，获得 `frame_id=333bcb5f-a5de-4d31-aa19-1e14d93e7c6b`。
 - Computer Use 权限查询 Run `80d0bf5fd63e43dda79dc3655e4c55bd` 结算为 `completed`，真实模型调用 `computer_use` 的 `permissions` action，返回 `accessibility=true`、`screen_recording=true`。窗口操作及桌面截图仍待验收。
 - desktop 版 CLI 构建通过，链接器报告 `__eh_frame` 超出 compact unwind table 大小限制的警告。两个独立 daemon 均已停止，临时运行数据已清理。
-- 阶段 5 的运行验收欠项已经延期，详见[阶段 5](05-acp-harness.zh-CN.md)。
-- 客户端路径依赖指向当前内核，但 `ant3-app/Cargo.lock` 需要同步。客户端源码和锁文件的修改留到阶段 13。
+
+## 第二批验收记录
+
+- 原生 `cargo check --locked --workspace --all-targets`、严格 `cargo clippy --locked --workspace --all-targets -- -D warnings`、无 desktop 特性的 CLI check 均通过。
+- 原生 CLI 构建、离线 quickstart、产品既有 `ant3 doctor --harness` 通过。Quickstart 输出 `Ant³: 4 characters.`、`Duplicate delivery reused the settled run: true`。
+- Workspace 依赖边界、工具插件源码 SQLite 访问扫描、Python 操作脚本语法和进度索引检查均通过。
+- 真实隔离 daemon 使用 `/tmp/ant3-stage6-tools.nc130r17` 和端口 51088，`/health` 返回 HTTP 200。临时 Run `3cfcde7c5cc24f9d82d5c17e71e542b5`（worker-ant、原生 Harness、gpt-6.3-astra）结算为 `completed`，八条工具调用回执均无错误。实际调用 update_plan、write、bash、information_sources、platform.workspace.list、read、grep、find。write/read 持有相同摘要，读取 21 字节文本 `Ant3 plugin migration`；bash exit_code=0、stdout=`stage6 shell ok`；workspace.list 返回新文件；grep 命中第 1 行；find 命中文件名；update_plan 返回 updated=true；来源查询返回空列表。模型最终报告与实际工具回执一致。
+- 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端 Scratch 发布未逐项执行真实请求。
+- 阶段 5 的运行验收欠项已经延期，详见[阶段 5](05-acp-harness.zh-CN.md)。客户端改造及本地安装按已确定顺序留到阶段 13。

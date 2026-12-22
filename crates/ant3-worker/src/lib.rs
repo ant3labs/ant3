@@ -7,19 +7,17 @@ use tokio::sync::Mutex;
 
 pub type Cancellations = Arc<Mutex<HashMap<String, CancellationToken>>>;
 
-mod limits;
 mod acp_host;
 mod colony_memory;
 mod learning;
 pub mod colony_index;
 mod local;
 pub use local::Scratch;
-mod process;
 mod harness;
-mod actions;
 mod interaction;
 pub use interaction::file_runtime_available;
 mod plugins;
+mod tool_hosts;
 mod recovery;
 mod runner;
 mod observations;

@@ -3,16 +3,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 // Raw public responses stay in memory. Each reader extracts its own passage.
-pub struct PublicPage {
-    pub pdf: Option<Arc<[u8]>>,
-    pub resolved_url: Option<String>,
-    pub markdown: Arc<std::sync::OnceLock<String>>,
-    pub url: String,
-    pub media: String,
-    pub text: String,
-    pub digest: String,
-    pub incomplete: bool,
-}
+pub use ant3_plugin_api::tool::PublicPage;
 
 struct Entry {
     scope: (String, i64),

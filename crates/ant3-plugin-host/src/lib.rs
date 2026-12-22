@@ -256,6 +256,7 @@ impl PluginGrant {
     }
 }
 
+#[derive(Clone)]
 pub struct AuthorizedRegistry {
     run_id: String,
     registry: CapabilityRegistry,
@@ -279,7 +280,18 @@ impl AuthorizedRegistry {
     }
 
     pub async fn invoke(&self, name: &str, arguments: Value, cancel: CancellationToken) -> Result<Output> {
-        self.registry.invoke(name, arguments, cancel).await
+        let context = ant3_plugin_api::tool::Context {
+            run_id: self.run_id.clone(),
+            source: "plugin".into(),
+            event_id: self.run_id.clone(),
+            task: String::new(),
+            original_text: String::new(),
+            metadata: Value::Null,
+        };
+        let output = self.get(name).ok_or_else(|| "unknown_capability".to_owned())?
+            .invoke_tool(&context, arguments, cancel, &Default::default()).await
+            .map_err(|error| error.code)?;
+        Ok(Output {content: output.content, changed: output.changed})
     }
 }
 

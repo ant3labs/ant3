@@ -1,5 +1,4 @@
-use super::{MAX_BYTES, digest, read_file, resolved};
-use ant3::{CancellationToken, Error, Result, ToolOutput, ToolSpec};
+use super::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
@@ -222,15 +221,17 @@ fn replace(original: &str, mut replacements: Vec<Replacement>) -> Result<(String
 
 // PDF layout adds runs of whitespace. Search a folded copy but return
 // byte offsets into the original extraction, including for the next match.
-fn phrase(text: &str, needle: &str, pdf: bool) -> Option<(usize,usize)> {
+fn phrase(text: &str, needle: &str, pdf: bool) -> Option<(usize, usize)> {
     if !pdf || !needle.contains(char::is_whitespace) || needle.trim() != needle {
-        return text.find(needle).map(|i| (i,i+needle.len()));
+        return text.find(needle).map(|i| (i, i + needle.len()));
     }
     let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let query = words(needle);
     let mut folded = String::with_capacity(text.len());
     for word in text.split_whitespace() {
-        if !folded.is_empty() { folded.push(' '); }
+        if !folded.is_empty() {
+            folded.push(' ');
+        }
         folded.push_str(word);
     }
     let start = folded.find(&query)?;
@@ -239,22 +240,22 @@ fn phrase(text: &str, needle: &str, pdf: bool) -> Option<(usize,usize)> {
     let mut original = 0;
     for word in text.split_whitespace() {
         let offset = word.as_ptr() as usize - text.as_ptr() as usize;
-        if (cursor..cursor+word.len()).contains(&start) {
-            original = offset + (start-cursor);
+        if (cursor..cursor + word.len()).contains(&start) {
+            original = offset + (start - cursor);
         }
-        if end <= cursor+word.len() {
-            return Some((original, offset + (end-cursor)));
+        if end <= cursor + word.len() {
+            return Some((original, offset + (end - cursor)));
         }
-        cursor += word.len()+1;
+        cursor += word.len() + 1;
     }
     None
 }
 
-pub(crate) fn passage(text: &str, args: &Value) -> Result<Value> {
-    document_passage(text,args,false)
+pub fn passage(text: &str, args: &Value) -> Result<Value> {
+    document_passage(text, args, false)
 }
 
-pub(crate) fn document_passage(text: &str, args: &Value, pdf: bool) -> Result<Value> {
+pub fn document_passage(text: &str, args: &Value, pdf: bool) -> Result<Value> {
     let number = |key: &str, default| match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -274,14 +275,14 @@ pub(crate) fn document_passage(text: &str, args: &Value, pdf: bool) -> Result<Va
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= limit)
             .ok_or_else(invalid)?;
-        let Some((index, end)) = phrase(&text[offset..],query,pdf) else {
+        let Some((index, end)) = phrase(&text[offset..], query, pdf) else {
             return Ok(
                 json!({"bytes":text.len(),"found":false,"text":"","truncated":false,"next_byte":null}),
             );
         };
         let pos = offset + index;
-        start = text.ceil_char_boundary(pos.saturating_sub(limit.saturating_sub(end-index) / 2));
-        if text[pos..offset+end] != *query {
+        start = text.ceil_char_boundary(pos.saturating_sub(limit.saturating_sub(end - index) / 2));
+        if text[pos..offset + end] != *query {
             result["whitespace_normalized"] = json!(true);
         }
         result["found"] = json!(true);
@@ -360,7 +361,8 @@ fn io(error: std::io::Error) -> Error {
     Error::new("workspace_io_error").explain(error.to_string(), Value::Null)
 }
 
-pub(crate) fn run(
+pub fn run(
+    host: &dyn FilesystemHost,
     root: &Path,
     name: &str,
     mut args: Value,
@@ -374,11 +376,11 @@ pub(crate) fn run(
         return Err(Error::new("workspace_symlink_not_supported"));
     }
     let relative = args["path"].as_str().ok_or_else(invalid)?.to_owned();
-    let path = resolved(root, &relative).map_err(|error| Error::new(error.1))?;
+    let path = host.resolve(root, &relative)?;
     if path == root {
         return Err(invalid());
     }
-    let read = || read_file(&path).map_err(|error| Error::new(error.1));
+    let read = || host.read_file(&path);
     let expected = args
         .as_object_mut()
         .ok_or_else(invalid)?
@@ -395,18 +397,18 @@ pub(crate) fn run(
         Ok(version)
     };
     if name == "read" {
-        if super::documents::supported(&path) {
+        if ant3_documents::extract::supported(&path) {
             if fs::metadata(&path).map_err(io)?.len() > 32 * 1024 * 1024 {
                 return Err(Error::new("document_too_large"));
             }
-            let bytes = super::read_publication(&path).map_err(|error| Error::new(error.1))?;
+            let bytes = host.read_publication(&path)?;
             let version = digest(&bytes);
             if expected.is_some_and(|v| v != version) {
                 return Err(conflict(&relative));
             }
             let extracted = match args.get("entry") {
-                None => super::documents::extract(&path, &bytes, &cancel)?,
-                Some(entry) => super::documents::extract_entry(
+                None => ant3_documents::extract::extract(&path, &bytes, &cancel)?,
+                Some(entry) => ant3_documents::extract::extract_entry(
                     &path,
                     &bytes,
                     Some(entry.as_str().ok_or_else(invalid)?),
@@ -439,7 +441,7 @@ pub(crate) fn run(
                 content
             }
             Err(error) if error.code == "workspace_utf8_required" && expected.is_none() => {
-                let data = super::read_publication(&path).map_err(|error| Error::new(error.1))?;
+                let data = host.read_publication(&path)?;
                 let media = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
                     "image/png"
                 } else if data.starts_with(b"\xff\xd8\xff") {
@@ -527,12 +529,14 @@ pub(crate) fn run(
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.write(true).create_new(true).open(&temporary)
+    let mut file = options
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
         .map_err(io)?;
     let mut commit = || -> Result<()> {
         file.write_all(text.as_bytes()).map_err(io)?;
-        use ant3_platform::workspaces::{WriteGuard, WriteKey};
-        let _guard = WriteGuard::wait(WriteKey::TextCommit(path.clone()));
+        let _guard = host.commit_guard(&path);
         if let Some(original) = &before
             && read().as_ref().ok() != Some(original)
         {

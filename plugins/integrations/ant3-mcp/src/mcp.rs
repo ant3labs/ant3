@@ -5,7 +5,7 @@
 //! as a transport proxy. Plugin discovery and authorization remain owned by
 //! `ant3-plugin-host`.
 
-use ant3_plugin_host::{AuthorizedRegistry, CapabilityRegistry as Registry};
+use ant3_plugin_host::AuthorizedRegistry;
 use axum::{Router, extract::DefaultBodyLimit, routing::any};
 use rmcp::{
     ClientServiceExt, ErrorData as McpError, Peer, ServerHandler, ServiceExt,
@@ -31,7 +31,7 @@ const MAX_FRAME: usize = 32 * 1024;
 #[derive(Clone)]
 struct McpServer {
     name: String,
-    tools: Registry,
+    tools: AuthorizedRegistry,
 }
 
 impl McpServer {
@@ -119,7 +119,7 @@ impl Bridge {
         let stop = CancellationToken::new();
         let handler = McpServer {
             name: name.into(),
-            tools: tools.into_registry(),
+            tools,
         };
         let config = StreamableHttpServerConfig::default().with_json_response(true);
         let service = StreamableHttpService::new(

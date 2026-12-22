@@ -224,6 +224,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-analysis"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ant3-automation"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ant3-browser"
 version = "0.1.0"
 dependencies = [
@@ -275,6 +296,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-documents"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "ant3-shell",
+ "async-trait",
+ "base64 0.23.1",
+ "pdf-extract",
+ "quick-xml",
+ "serde_json",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "ant3-domain"
 version = "0.1.0"
 dependencies = [
@@ -284,9 +320,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-filesystem"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-plugin-api",
+ "async-trait",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
 name = "ant3-harness"
 version = "0.2.7"
 dependencies = [
+ "ant3-plugin-api",
+ "ant3-session",
  "async-trait",
  "serde",
  "serde_json",
@@ -296,6 +350,17 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "ant3-image"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -335,6 +400,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-media"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ant3-models"
 version = "0.1.0"
 dependencies = [
@@ -356,7 +432,9 @@ dependencies = [
  "ant3-domain",
  "ant3-harness",
  "ant3-models",
+ "ant3-plugin-api",
  "ant3-storage",
+ "ant3-workspace",
  "async-trait",
  "chrono",
  "chrono-tz",
@@ -375,8 +453,10 @@ dependencies = [
 name = "ant3-plugin-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
 ]
@@ -417,6 +497,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-session"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ant3-shell"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "libc",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ant3-storage"
 version = "0.1.0"
 dependencies = [
@@ -427,6 +531,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sha2 0.10.9",
+ "url",
  "uuid",
 ]
 
@@ -447,25 +552,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-web"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-filesystem",
+ "ant3-plugin-api",
+ "async-trait",
+ "base64 0.23.1",
+ "encoding_rs",
+ "obscura-dom",
+ "reqwest 0.13.5",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ant3-worker"
 version = "0.1.0"
 dependencies = [
  "ant3-acp",
+ "ant3-analysis",
+ "ant3-automation",
  "ant3-browser",
  "ant3-computer-use",
+ "ant3-documents",
+ "ant3-filesystem",
  "ant3-harness",
+ "ant3-image",
  "ant3-mcp",
+ "ant3-media",
  "ant3-models",
  "ant3-platform",
  "ant3-plugin-api",
  "ant3-plugin-host",
+ "ant3-session",
+ "ant3-shell",
+ "ant3-storage",
+ "ant3-web",
+ "ant3-workspace",
  "async-trait",
  "base64 0.23.1",
- "encoding_rs",
- "libc",
- "obscura-dom",
- "pdf-extract",
- "quick-xml",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -473,8 +600,19 @@ dependencies = [
  "tokio",
  "uuid",
  "walkdir",
- "windows-sys 0.61.2",
- "zip",
+]
+
+[[package]]
+name = "ant3-workspace"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
 ]
 
 [[package]]

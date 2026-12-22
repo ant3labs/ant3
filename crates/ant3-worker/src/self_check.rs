@@ -1,4 +1,4 @@
-use super::{local::LocalTool, runner::InputSource, *};
+use super::{runner::InputSource, *};
 use std::path::{Path, PathBuf};
 
 const MARKER: &str = "ant3-harness-check";
@@ -75,13 +75,11 @@ pub async fn check_harness(
     let mut registry = Registry::default();
     registry.source(Arc::new(InputSource))?;
     registry.model("self-check", Arc::new(CheckModel))?;
-    for name in ["bash", "read"] {
-        registry.tool(Arc::new(LocalTool {
-            name,
-            store: store.clone(),
-            workspace: scratch.0.clone(),
-            shell_cwd: workspace.map(|_| cwd.clone()),
-        }))?;
+    let mut plugin_host = ant3_plugin_host::PluginHost::default();
+    for tool in crate::local::local_tools(&mut plugin_host, &store, "self-check", scratch.0.clone(),
+        workspace.map(|_| cwd.clone()), |name| matches!(name, "bash" | "read"))
+        .map_err(|e| Error::new(e.1))? {
+        registry.tool(tool)?;
     }
     registry.task(AgentProfile {
         name: "agent".into(),

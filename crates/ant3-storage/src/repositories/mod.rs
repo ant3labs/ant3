@@ -5,6 +5,7 @@ pub mod workshop;
 pub mod telemetry_export;
 pub mod models;
 pub mod sources;
+pub mod snapshot;
 pub mod traces;
 pub mod commands;
 pub mod energy;

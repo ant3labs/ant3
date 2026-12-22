@@ -26,7 +26,7 @@
 
 ### DeepSeek Search（原 API 引擎）
 
-宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，模型可按任务需要传 `engine="deepseek"` 使用该搜索入口；旧的 `engine="api"` 仍被接受。普通 `web_search` 失败不会自动回退到 DeepSeek Search，是否使用由模型依据工具说明、技能指引和任务需要自行决定。未设置搜索 API 入口 `ANT3_SEARCH_API_URL` 时，如已保存指向 `https://api.deepseek.com` 且带密钥的模型服务，[适配器](../crates/ant3-worker/src/actions/web/api.rs)会调用 DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先，否则使用该模型服务密钥，且模型服务密钥只发送给 DeepSeek 官方端点。DeepSeek 请求使用 POST JSON `{"query":"…","count":12,"need_content":false}` 和 Bearer 认证，解析 `results`，每项取 title、url 以及 snippet、summary、description、content 中首个非空文本作为摘要。其他供应商继续兼容 `{"query":"…"}` 及 results、data.results、webPages.value、web.results 数组。该路径通常按成功请求计费；未验证 DeepSeek 之外供应商的生产接口。
+宿主进程同时配置 `ANT3_SEARCH_API_URL`（公开 HTTPS 地址，无查询参数）和 `ANT3_SEARCH_API_KEY` 后，模型可按任务需要传 `engine="deepseek"` 使用该搜索入口；旧的 `engine="api"` 仍被接受。普通 `web_search` 失败不会自动回退到 DeepSeek Search，是否使用由模型依据工具说明、技能指引和任务需要自行决定。未设置搜索 API 入口 `ANT3_SEARCH_API_URL` 时，如已保存指向 `https://api.deepseek.com` 且带密钥的模型服务，[适配器](../plugins/tools/ant3-web/src/web/api.rs)会调用 DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先，否则使用该模型服务密钥，且模型服务密钥只发送给 DeepSeek 官方端点。DeepSeek 请求使用 POST JSON `{"query":"…","count":12,"need_content":false}` 和 Bearer 认证，解析 `results`，每项取 title、url 以及 snippet、summary、description、content 中首个非空文本作为摘要。其他供应商继续兼容 `{"query":"…"}` 及 results、data.results、webPages.value、web.results 数组。该路径通常按成功请求计费；未验证 DeepSeek 之外供应商的生产接口。
 
 ## browser
 

@@ -211,7 +211,7 @@
     "name": "内部工具扩展",
     "phase": "P2",
     "status": "implemented",
-    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配，Browser 与 Computer Use 已迁入工具插件并接入按 Run 授权，实际交互仍待验收。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
+    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
     "source": [
       "crates/ant3-plugin-api/src/lib.rs",
       "crates/ant3-plugin-host/src/lib.rs",
@@ -220,12 +220,25 @@
       "crates/ant3-worker/src/plugins.rs",
       "crates/ant3-worker/src/colony_memory.rs",
       "plugins/tools/ant3-browser/src/lib.rs",
-      "plugins/tools/ant3-computer-use/src/tool.rs"
+      "plugins/tools/ant3-computer-use/src/tool.rs",
+      "crates/ant3-plugin-api/src/tool.rs",
+      "crates/ant3-worker/src/tool_hosts.rs",
+      "plugins/tools/ant3-filesystem/src/lib.rs",
+      "plugins/tools/ant3-shell/src/lib.rs",
+      "plugins/tools/ant3-workspace/src/lib.rs",
+      "plugins/tools/ant3-web/src/lib.rs",
+      "plugins/tools/ant3-documents/src/lib.rs",
+      "plugins/tools/ant3-media/src/lib.rs",
+      "plugins/tools/ant3-image/src/lib.rs",
+      "plugins/tools/ant3-analysis/src/lib.rs",
+      "plugins/tools/ant3-session/src/lib.rs",
+      "plugins/tools/ant3-automation/src/lib.rs"
     ],
     "target": [
       "crates/ant3-plugin-api/",
       "crates/ant3-plugin-host/",
-      "plugins/integrations/ant3-mcp/"
+      "plugins/integrations/ant3-mcp/",
+      "plugins/tools/"
     ],
     "verification": "native-run",
     "scope": "current",
@@ -370,7 +383,8 @@
       "crates/ant3-platform/src/workspaces/mod.rs",
       "crates/ant3-platform/src/workspaces/specs.rs",
       "crates/ant3-worker/src/workspaces/mod.rs",
-      "crates/ant3-worker/src/workspaces/tools.rs"
+      "crates/ant3-worker/src/workspaces/tools.rs",
+      "plugins/tools/ant3-workspace/src/lib.rs"
     ],
     "target": [
       "crates/ant3-platform/src/workspaces/",
@@ -571,7 +585,8 @@
     "status": "planned",
     "detail": "本机工具与 ACP 执行器按宿主用户权限执行。按平台接入操作系统级沙箱为后续工作。",
     "source": [
-      "crates/ant3-worker/src/local.rs"
+      "crates/ant3-worker/src/local.rs",
+      "plugins/tools/ant3-shell/src/process.rs"
     ],
     "target": [
       "crates/ant3-worker/src/"

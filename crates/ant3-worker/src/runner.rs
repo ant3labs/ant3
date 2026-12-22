@@ -116,7 +116,7 @@ impl Tool for ClaimedTool {
             } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
             } else if name == "web_search" {
-                let hosts = super::actions::web::approval(&self.store,&args)?;
+                let hosts = ant3_web::web::approval(&super::tool_hosts::ToolHost {store:self.store.clone(),run:self.run.clone()}, &args)?;
                 let prompt=format!("{name} · {} · {detail}",hosts.join(", "));
                 args["_approved_hosts"]=json!(hosts);
                 prompt
@@ -767,38 +767,39 @@ pub(super) async fn execute(
                 registry.tool(tool).map_err(core_error)?;
             }
         }
-        if let Some(root) = workspace {
-            {
-                for tool in super::actions::tools(store, run, root.clone())
-                    .into_iter().chain(super::interaction::tools(frames.clone(),store,root.clone())) {
-                    let name = tool.spec().name;
-                    if allows(&name) {
-                        tools.push(name);
-                        registry.tool(work_tool(tool)).map_err(core_error)?;
-                    }
-                }
+        let interactive_session = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
+        let session_host = Arc::new(super::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
+        for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_session::plugin(session_host), |name| {
+            match name {
+                ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive_session,
+                _ => workspace.is_some() && allows(name),
             }
-            for plugin in super::interaction::plugins(frames, store, root.clone()) {
+        })? {
+            let name = tool.spec().name;
+            if matches!(name.as_str(), ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL) {
+                registry.tool(tool).map_err(core_error)?;
+            } else {
+                tools.push(name);
+                registry.tool(work_tool(tool)).map_err(core_error)?;
+            }
+        }
+        if let Some(root) = workspace {
+            let host = Arc::new(super::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
+            for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_web::plugin(host,run), allows)? {
+                tools.push(tool.spec().name);
+                registry.tool(work_tool(tool)).map_err(core_error)?;
+            }
+            for plugin in super::interaction::plugins(frames, store, run, root.clone()) {
                 for tool in super::plugins::register_tools(&mut plugin_host, run, plugin, allows)? {
                     tools.push(tool.spec().name);
                     registry.tool(work_tool(tool)).map_err(core_error)?;
                 }
             }
-            for name in ["read", "write", "edit", "apply_patch", "bash"]
-                .into_iter()
-                .filter(|name| allows(name))
-            {
-                let tool = scope_tool(
-                    Arc::new(super::local::LocalTool {
-                        name,
-                        store: store.clone(),
-                        workspace: root.clone(),
-                        shell_cwd: store.shell_cwd().map(std::path::Path::to_path_buf),
-                    }),
-                    queen && matches!(name, "read" | "write" | "edit"),
-                );
-                tools.push(tool.spec().name);
-                registry.tool(tool).map_err(core_error)?;
+            for tool in super::local::local_tools(&mut plugin_host, store, run, root.clone(), store.shell_cwd().map(std::path::Path::to_path_buf), allows)? {
+                let name = tool.spec().name;
+                let allow_handoff = queen && matches!(name.as_str(), "read" | "write" | "edit");
+                tools.push(name);
+                registry.tool(scope_tool(tool, allow_handoff)).map_err(core_error)?;
             }
         }
         if board.is_some() {
@@ -819,13 +820,14 @@ pub(super) async fn execute(
             }
         }
         if root {
-            for tool in ant3_platform::board::management::tools(store, run) {
-                let name = tool.spec().name;
+            let host = Arc::new(super::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
+            let allowed = |name: &str| {
                 let skill = if name.starts_with("platform.schedule.") { "task_scheduling" } else { "skill_creator" };
-                if allows(&name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill)) {
-                    tools.push(name);
-                    registry.tool(work_tool(tool)).map_err(core_error)?;
-                }
+                allows(name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill))
+            };
+            for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_automation::plugin(host), allowed)? {
+                tools.push(tool.spec().name);
+                registry.tool(work_tool(tool)).map_err(core_error)?;
             }
         }
         for skill in store.user_skills(&configuration)? {
@@ -837,7 +839,7 @@ pub(super) async fn execute(
                 registry.tool(tool).map_err(core_error)?;
             }
         }
-        let mut organization_tools = crate::workspaces::tools(store.clone(), run);
+        let mut organization_tools = super::plugins::register_tools(&mut plugin_host, run, crate::workspaces::plugin(store.clone(), run), allows)?;
         if !solo && !queen {
             organization_tools.push(ant3_platform::messaging::tool(store.clone(), run));
         }
@@ -873,7 +875,7 @@ pub(super) async fn execute(
     if web_sources {
         instructions.push_str(&web_research_guidance(
             &tools,
-            super::actions::web::deepseek_search_ready(store),
+            ant3_web::web::deepseek_search_ready(&super::tool_hosts::ToolHost {store:store.clone(),run:run.into()}),
         ));
         if !solo && board.is_some() {
             instructions.push_str(" Share verified milestones early via platform.board.progress. Include dated sources, supporting passages and gaps in handoffs. Reuse peer evidence and check missing support or conflicts with focused passages. Set refresh=true when an independent or up-to-date check is needed.");

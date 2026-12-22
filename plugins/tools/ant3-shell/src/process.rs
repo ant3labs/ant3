@@ -3,7 +3,7 @@ use std::io;
 use tokio::process::{Child, Command};
 
 #[cfg(unix)]
-pub(crate) struct Group(i32);
+pub struct Group(i32);
 
 #[cfg(unix)]
 impl Drop for Group {
@@ -16,7 +16,7 @@ impl Drop for Group {
 }
 
 #[cfg(unix)]
-pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
+pub fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
     let child = command.process_group(0).kill_on_drop(true).spawn()?;
     let group = Group(
         child
@@ -27,10 +27,10 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
 }
 
 #[cfg(windows)]
-pub(crate) type Group = std::os::windows::io::OwnedHandle;
+pub type Group = std::os::windows::io::OwnedHandle;
 
 #[cfg(windows)]
-pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
+pub fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use windows_sys::Win32::{
         Foundation::INVALID_HANDLE_VALUE,
@@ -93,7 +93,7 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Group)> {
     }
 }
 
-pub(crate) fn shell(script: &str) -> Command {
+pub fn shell(script: &str) -> Command {
     #[cfg(unix)]
     {
         let mut command = Command::new("/bin/bash");

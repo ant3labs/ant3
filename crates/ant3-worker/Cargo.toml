@@ -11,8 +11,19 @@ default = ["desktop"]
 desktop = ["dep:ant3-computer-use", "ant3-computer-use/native"]
 
 [dependencies]
+ant3-storage = { path = "../ant3-storage" }
+ant3-filesystem = { path = "../../plugins/tools/ant3-filesystem" }
+ant3-shell = { path = "../../plugins/tools/ant3-shell" }
+ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
+ant3-web = { path = "../../plugins/tools/ant3-web" }
+ant3-documents = { path = "../../plugins/tools/ant3-documents" }
+ant3-media = { path = "../../plugins/tools/ant3-media" }
+ant3-image = { path = "../../plugins/tools/ant3-image" }
+ant3-analysis = { path = "../../plugins/tools/ant3-analysis" }
+ant3-session = { path = "../../plugins/tools/ant3-session" }
+ant3-automation = { path = "../../plugins/tools/ant3-automation" }
+
 tempfile = "3"
-obscura-dom = { path = "../../third_party/obscura/crates/obscura-dom" }
 ant3-computer-use = { path = "../../plugins/tools/ant3-computer-use", optional = true }
 ant3-browser = { path = "../../plugins/tools/ant3-browser" }
 ant3-platform = { path = "../ant3-platform" }
@@ -28,14 +39,6 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time", "io-util", 
 async-trait = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
-libc = "0.2"
 walkdir = "2"
-zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-quick-xml = "0.41"
-pdf-extract = "0.12"
-encoding_rs = "0.8"
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }

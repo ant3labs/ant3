@@ -28,30 +28,26 @@ fn validated_endpoint(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub(crate) fn endpoint(store: &Store) -> Result<Url> {
+pub(crate) fn endpoint(store: &dyn WebHost) -> Result<Url> {
     resolve_endpoint(store, std::env::var("ANT3_SEARCH_API_URL").ok())
 }
 
-pub(super) fn resolve_endpoint(store: &Store, configured: Option<String>) -> Result<Url> {
+pub(super) fn resolve_endpoint(store: &dyn WebHost, configured: Option<String>) -> Result<Url> {
     if let Some(raw) = configured {
         return validated_endpoint(&raw);
     }
-    if store
-        .deepseek_search_api_key()
-        .map_err(super::core_error)?
-        .is_some()
-    {
+    if store.deepseek_search_api_key()?.is_some() {
         return validated_endpoint(DEEPSEEK_SEARCH_URL);
     }
     Err(Error::new("search_api_not_configured"))
 }
 
-pub(crate) fn token(store: &Store, endpoint: &Url) -> Result<String> {
+pub(crate) fn token(store: &dyn WebHost, endpoint: &Url) -> Result<String> {
     resolve_token(store, endpoint, std::env::var("ANT3_SEARCH_API_KEY").ok())
 }
 
 pub(super) fn resolve_token(
-    store: &Store,
+    store: &dyn WebHost,
     endpoint: &Url,
     configured: Option<String>,
 ) -> Result<String> {
@@ -60,8 +56,7 @@ pub(super) fn resolve_token(
     }
     if is_deepseek(endpoint)
         && let Some(key) = store
-            .deepseek_search_api_key()
-            .map_err(super::core_error)?
+            .deepseek_search_api_key()?
             .filter(|key| !key.trim().is_empty())
     {
         return Ok(key);

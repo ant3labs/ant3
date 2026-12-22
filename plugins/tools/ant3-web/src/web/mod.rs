@@ -3,7 +3,7 @@ pub(super) mod api;
 mod extract;
 mod search;
 
-pub(crate) fn proxy() -> Result<Option<String>> {
+pub fn proxy() -> Result<Option<String>> {
     let Ok(raw) = std::env::var("ANT3_WEB_PROXY") else {
         return Ok(None);
     };
@@ -18,9 +18,6 @@ pub(crate) fn proxy() -> Result<Option<String>> {
     Ok(Some(raw))
 }
 
-fn core_error(e: Fault) -> Error {
-    Error::new(e.1)
-}
 fn configured() -> Option<String> {
     std::env::var("ANT3_SEARCH_URL").ok()
 }
@@ -33,11 +30,11 @@ pub(super) fn deepseek_engine(args: &Value) -> bool {
         .is_some_and(api::is_engine)
 }
 
-pub(crate) fn deepseek_search_ready(store: &Store) -> bool {
+pub fn deepseek_search_ready(store: &dyn WebHost) -> bool {
     api::endpoint(store).is_ok()
 }
 
-pub(crate) fn approval(store: &Store, args: &Value) -> Result<Vec<String>> {
+pub fn approval(store: &dyn WebHost, args: &Value) -> Result<Vec<String>> {
     let targets = search::endpoints(store, args, configured())?;
     Ok(targets
         .iter()
@@ -94,7 +91,7 @@ fn blocked(text: &str) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn observe_browser(store: &Store, content: &Value) {
+pub fn observe_browser(store: &dyn WebHost, content: &Value) {
     let Some(host) = content["url"].as_str().and_then(site) else {
         return;
     };
@@ -128,14 +125,20 @@ pub(super) struct Research {
 
 impl Research {
     fn default_limit(&self, args: &Value) -> usize {
-        let scale = if self.read_bytes >= 64*1024 { 2 } else { 1 };
+        let scale = if self.read_bytes >= 64 * 1024 { 2 } else { 1 };
         if let Some(needle) = args["find"].as_str() {
-            return (3072/scale).max(needle.len().min(3072));
+            return (3072 / scale).max(needle.len().min(3072));
         }
-        if args.get("byte_offset").is_some() { 6144 } else { 6144/scale }
+        if args.get("byte_offset").is_some() {
+            6144
+        } else {
+            6144 / scale
+        }
     }
     fn record_yield(&mut self, useful: bool) {
-        if self.recent.len() == 8 { self.recent.pop_front(); }
+        if self.recent.len() == 8 {
+            self.recent.pop_front();
+        }
         self.recent.push_back(useful);
     }
     fn diminishing(&self) -> bool {
@@ -154,7 +157,9 @@ impl Research {
             && page["needs_render"] != true
             && range.2 > range.1
             && self.passages.insert(range);
-        self.read_bytes = self.read_bytes.saturating_add(page["text"].as_str().map_or(0,str::len));
+        self.read_bytes = self
+            .read_bytes
+            .saturating_add(page["text"].as_str().map_or(0, str::len));
         self.record_yield(useful);
         self.low_yield = if useful { 0 } else { self.low_yield + 1 };
         if self.low_yield >= 2 || self.diminishing() {
@@ -164,22 +169,46 @@ impl Research {
         }
     }
     fn recover_link(&mut self, raw: &str, error: &mut Error) {
-        if !matches!(error.details["status"].as_u64(),Some(404|410)) { return; }
-        let Ok(url) = source_url(raw,None) else { return; };
+        if !matches!(error.details["status"].as_u64(), Some(404 | 410)) {
+            return;
+        }
+        let Ok(url) = source_url(raw, None) else {
+            return;
+        };
         self.missing.insert(url.to_string());
-        let words = |path: &str| path.split(|c:char| !c.is_alphanumeric())
-            .filter(|s| s.len()>=3).map(str::to_lowercase).collect::<std::collections::BTreeSet<_>>();
+        let words = |path: &str| {
+            path.split(|c: char| !c.is_alphanumeric())
+                .filter(|s| s.len() >= 3)
+                .map(str::to_lowercase)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
         let wanted = words(url.path());
-        let mut candidates = self.leads.iter().filter_map(|raw| {
-            if raw.len()>512 {return None;}
-            let candidate = source_url(raw,None).ok()?;
-            if url.origin()!=candidate.origin() || self.missing.contains(candidate.as_str()) {return None;}
-            let overlap = words(candidate.path()).intersection(&wanted).count();
-            (overlap>0).then_some((std::cmp::Reverse(overlap),candidate.to_string()))
-        }).collect::<Vec<_>>();
+        let mut candidates = self
+            .leads
+            .iter()
+            .filter_map(|raw| {
+                if raw.len() > 512 {
+                    return None;
+                }
+                let candidate = source_url(raw, None).ok()?;
+                if url.origin() != candidate.origin() || self.missing.contains(candidate.as_str()) {
+                    return None;
+                }
+                let overlap = words(candidate.path()).intersection(&wanted).count();
+                (overlap > 0).then_some((std::cmp::Reverse(overlap), candidate.to_string()))
+            })
+            .collect::<Vec<_>>();
         candidates.sort();
-        error.details["untrusted_discovered_links"]=json!(candidates.iter().take(3).map(|(_,url)|url).collect::<Vec<_>>());
-        error.details["next_action"]=json!("Check discovered links for relevance or search this site for the missing claim. Avoid guessing another URL. If unresolved report the gap.");
+        error.details["untrusted_discovered_links"] = json!(
+            candidates
+                .iter()
+                .take(3)
+                .map(|(_, url)| url)
+                .collect::<Vec<_>>()
+        );
+        error.details["next_action"] = json!(
+            "Check discovered links for relevance or search this site for the missing claim. Avoid guessing another URL. If unresolved report the gap."
+        );
     }
     fn assess(&mut self, page: &mut Value) {
         let mut new = 0;
@@ -225,17 +254,21 @@ impl Action {
         let mut useful = self.useful.lock().await;
         // Handles are local to this run. Never relax expected_digest for reads.
         let prefix = digest.strip_prefix("sha256:").unwrap_or(&digest);
-        if (16..64).contains(&prefix.len()) && prefix.bytes().all(|c|c.is_ascii_hexdigit()) {
+        if (16..64).contains(&prefix.len()) && prefix.bytes().all(|c| c.is_ascii_hexdigit()) {
             let full = format!("sha256:{}", prefix.to_ascii_lowercase());
             let mut matches = useful.observed.keys().filter(|key| key.starts_with(&full));
             if let Some(key) = matches.next() {
-                if matches.next().is_some() { return Err(Error::new("ambiguous_source_digest")); }
+                if matches.next().is_some() {
+                    return Err(Error::new("ambiguous_source_digest"));
+                }
                 digest = key.clone();
             }
         }
         let source = cache.iter().find(|s| digest == s.digest && s.eligible);
-        if source.is_none() && !useful.observed.contains_key(&digest)
-            && cache.iter().any(|s| s.digest==digest && !s.eligible) {
+        if source.is_none()
+            && !useful.observed.contains_key(&digest)
+            && cache.iter().any(|s| s.digest == digest && !s.eligible)
+        {
             return Err(Error::new("source_not_readable").explain(
                 "This receipt is a lead or has no readable passage. Obtain readable source text before recording it.", Value::Null));
         }
@@ -262,9 +295,7 @@ impl Action {
                     })
             })
             .collect();
-        self.store
-            .mark_useful_site(&host, kind, &topics)
-            .map_err(core_error)?;
+        self.store.mark_useful_site(&host, kind, &topics)?;
         useful.recorded.insert(host.clone());
         Ok(json!({"domain":host,"outcome":"useful"}))
     }
@@ -282,8 +313,8 @@ impl Action {
             args
         };
         let token: Option<Arc<str>> = if self.name == "web_search" && deepseek_engine(args) {
-            let endpoint = api::endpoint(&self.store)?;
-            Some(api::token(&self.store, &endpoint)?.into())
+            let endpoint = api::endpoint(self.store.as_ref())?;
+            Some(api::token(self.store.as_ref(), &endpoint)?.into())
         } else {
             None
         };
@@ -297,14 +328,24 @@ impl Action {
             let mut research = self.useful.lock().await;
             match &mut result {
                 Ok(page) => {
-                    if page["format"] == "links" && let Some(links) = page["text"].as_str() {
-                        research.leads.extend(links.lines().filter(|l|l.len()<=512 && l.starts_with("https://")).take(64).map(str::to_owned));
+                    if page["format"] == "links"
+                        && let Some(links) = page["text"].as_str()
+                    {
+                        research.leads.extend(
+                            links
+                                .lines()
+                                .filter(|l| l.len() <= 512 && l.starts_with("https://"))
+                                .take(64)
+                                .map(str::to_owned),
+                        );
                     }
                     research.passage(page);
                 }
                 Err(e) if e.code != "cancelled" => {
                     research.record_yield(false);
-                    if let Some(url) = args["url"].as_str() { research.recover_link(url,e); }
+                    if let Some(url) = args["url"].as_str() {
+                        research.recover_link(url, e);
+                    }
                 }
                 _ => {}
             }
@@ -319,7 +360,7 @@ impl Action {
     ) -> Result<Value> {
         let searching = self.name == "web_search";
         let mut targets = if searching {
-            search::endpoints(&self.store, args, configured())?
+            search::endpoints(self.store.as_ref(), args, configured())?
         } else {
             let raw = args["url"]
                 .as_str()
@@ -348,9 +389,8 @@ impl Action {
             .map(normalize_digest);
         let expected = normalized.as_deref();
         if let Some(digest) = expected {
-            let key = commercial.then(|| {
-                ant3_platform::workspaces::digest(args["query"].as_str().unwrap().as_bytes())
-            });
+            let key = commercial
+                .then(|| ant3_filesystem::digest(args["query"].as_str().unwrap().as_bytes()));
             let cached = self
                 .sources
                 .lock()
@@ -471,18 +511,25 @@ impl Action {
                     if searching {
                         let mut ledger = self.useful.lock().await;
                         let rows = page["results"].as_array().unwrap();
-                        let relevant = search::relevance(args["query"].as_str().unwrap_or_default(),rows);
-                        let poor = search::weak_match(relevant,rows.len());
-                        let fresh = rows.iter().filter_map(|r|r["url"].as_str()).filter(|u|!ledger.leads.contains(*u)).count();
+                        let relevant =
+                            search::relevance(args["query"].as_str().unwrap_or_default(), rows);
+                        let poor = search::weak_match(relevant, rows.len());
+                        let fresh = rows
+                            .iter()
+                            .filter_map(|r| r["url"].as_str())
+                            .filter(|u| !ledger.leads.contains(*u))
+                            .count();
                         let rank = (!poor, relevant, fresh);
                         page["relevant_results"] = json!(relevant);
                         page["engine"] = json!(host);
-                        if poor { page["weak_match"] = json!(true); }
-                        if expected.is_none() && (poor || fresh==0) {
-                            let reason=if poor {"weak_match"}else{"repeated"};
+                        if poor {
+                            page["weak_match"] = json!(true);
+                        }
+                        if expected.is_none() && (poor || fresh == 0) {
+                            let reason = if poor { "weak_match" } else { "repeated" };
                             attempts.push(json!({"domain":host,"outcome":reason,"ms":started.elapsed().as_millis()}));
-                            if weak.as_ref().is_none_or(|(best,_,_)|rank>*best) {
-                                weak=Some((rank,s,page));
+                            if weak.as_ref().is_none_or(|(best, _, _)| rank > *best) {
+                                weak = Some((rank, s, page));
                             }
                             continue;
                         }
@@ -504,7 +551,7 @@ impl Action {
                     if s.eligible {
                         self.store.remember_public_page(
                             &self.run,
-                            ant3_platform::board::PublicPage {
+                            PublicPage {
                                 pdf: s.pdf.clone(),
                                 resolved_url: s.resolved_url.clone(),
                                 markdown: s.markdown.clone(),
@@ -545,7 +592,7 @@ impl Action {
                 }
             }
         }
-        if let Some((_,s, mut page)) = weak {
+        if let Some((_, s, mut page)) = weak {
             page["attempts"] = json!(attempts);
             self.useful.lock().await.assess(&mut page);
             let mut cache = self.sources.lock().await;
@@ -626,7 +673,7 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
         } else {
             args
         };
-        let mut page = crate::workspaces::text::passage(text, request)?;
+        let mut page = ant3_filesystem::text::passage(text, request)?;
         page["source"] = json!(s.url);
         if s.resolved_url.is_some() {
             page["resolved_url"] = json!(base);

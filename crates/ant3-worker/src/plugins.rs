@@ -1,4 +1,4 @@
-use ant3::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
+use ant3::{CancellationToken, Context, Result, Tool, ToolOutput, ToolProgress, ToolSpec};
 use ant3_platform::domain::{PResult, fault};
 use ant3_plugin_api::{Capability, Plugin, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
@@ -58,14 +58,16 @@ impl Tool for HarnessTool {
 
     async fn execute(
         &self,
-        _: &Context,
+        context: &Context,
         arguments: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
-        let output = self.0.invoke(arguments, cancel).await.map_err(Error::new)?;
-        Ok(ToolOutput {
-            content: output.content,
-            changed: output.changed,
-        })
+        self.execute_with_progress(context, arguments, cancel, &ToolProgress::default()).await
+    }
+
+    async fn execute_with_progress(
+        &self, context: &Context, arguments: Value, cancel: CancellationToken, progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
+        self.0.invoke_tool(context, arguments, cancel, progress).await
     }
 }

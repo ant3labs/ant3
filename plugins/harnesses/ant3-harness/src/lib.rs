@@ -27,33 +27,8 @@ pub use engine::Ant;
 pub use registry::Registry;
 pub(crate) use registry::name;
 pub use tokio_util::sync::CancellationToken;
+pub use ant3_plugin_api::tool::{Call, Context, Error, Observation, Result, Tool, ToolOutput, ToolProgress, ToolSpec};
 
-#[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error, PartialEq, Eq)]
-#[error("{code}")]
-pub struct Error {
-    pub code: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub details: Value,
-}
-impl Error {
-    pub fn new(code: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: None,
-            details: Value::Null,
-        }
-    }
-}
-impl Error {
-    pub fn explain(mut self, message: impl Into<String>, details: Value) -> Self {
-        self.message = Some(message.into());
-        self.details = details;
-        self
-    }
-}
-pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct InboundEvent {
     pub source: String,
@@ -64,28 +39,6 @@ pub struct InboundEvent {
 pub struct Request {
     pub task: String,
     pub text: String,
-}
-#[derive(Clone, Serialize)]
-pub struct Context {
-    pub run_id: String,
-    pub source: String,
-    pub event_id: String,
-    pub task: String,
-    pub original_text: String,
-    pub metadata: Value,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct ToolSpec {
-    pub name: String,
-    pub description: String,
-    pub parameters: Value,
-    pub mutates: bool,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Call {
-    pub id: String,
-    pub name: String,
-    pub arguments: Value,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TokenUsage {
@@ -106,16 +59,6 @@ pub struct ModelReply {
     /// message and never sent back to the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct ToolOutput {
-    pub content: Value,
-    pub changed: bool,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Observation {
-    pub call: Call,
-    pub output: ToolOutput,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Turn {
@@ -241,53 +184,6 @@ impl LiveOutput {
         })
     }
 }
-/// Counts output observed during a tool call without exposing its contents.
-#[derive(Default)]
-pub struct ToolProgress(AtomicU64);
-
-impl ToolProgress {
-    pub fn record_output(&self, bytes: usize) {
-        self.0.fetch_add(bytes as u64, Ordering::Relaxed);
-    }
-
-    fn output_bytes(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-#[async_trait]
-pub trait Tool: Send + Sync {
-    fn spec(&self) -> ToolSpec;
-    /// Optional final text for an accepted required action. Only consulted
-    /// after a single changed receipt and its checkpoint have succeeded.
-    fn completion(&self, _receipt: &Observation) -> Option<String> { None }
-    /// Opt in only when independent calls can overlap safely, including calls
-    /// to this same tool. Shared caches, budgets and other internal state must
-    /// synchronize themselves. Mutating tools remain execution barriers.
-    fn parallel_safe(&self) -> bool {
-        false
-    }
-    /// Validate untrusted arguments before any effect. Mutating tools must be
-    /// idempotent by context.source/event_id and return a committed receipt.
-    /// Once execution begins the harness never drops this future on cancellation.
-    async fn execute(
-        &self,
-        context: &Context,
-        arguments: Value,
-        cancel: CancellationToken,
-    ) -> Result<ToolOutput>;
-
-    /// Override to report output as it arrives. Existing tools still receive heartbeats.
-    async fn execute_with_progress(
-        &self,
-        context: &Context,
-        arguments: Value,
-        cancel: CancellationToken,
-        _progress: &ToolProgress,
-    ) -> Result<ToolOutput> {
-        self.execute(context, arguments, cancel).await
-    }
-}
 pub trait Source: Send + Sync {
     fn name(&self) -> &str;
     fn decode(&self, event: &InboundEvent) -> Result<Request>;
@@ -327,42 +223,7 @@ impl Default for Limits {
         }
     }
 }
-/// A host may park this execution until the UTC epoch deadline and resume
-/// with the same conversation and a fresh delivery ID.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct TimerWait {
-    pub wake_at_ms: i64,
-    pub reason: String,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UserQuestion {
-    pub prompt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_type: Option<String>,
-    #[serde(default)]
-    pub choices: Vec<String>,
-}
-
-impl UserQuestion {
-    pub fn valid(&self) -> bool {
-        let label = |value: &str, limit| !value.trim().is_empty() && value.len() <= limit;
-        label(&self.prompt, 2000)
-            && self.choices.len() <= 5
-            && self.choices.iter().all(|choice| label(choice, 240))
-            && match self.input_type.as_deref() {
-                None => true,
-                Some("single" | "multiple") => {
-                    self.choices.len() >= 2 && self.choices.iter().enumerate().all(|(index, choice)| {
-                        self.choices[..index].iter().all(|other| other.trim() != choice.trim())
-                    })
-                }
-                Some("text" | "number" | "date" | "secure_confirm") => self.choices.is_empty(),
-                _ => false,
-            }
-    }
-}
+pub use ant3_session::{TimerWait, UserQuestion};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Report {

@@ -1,4 +1,5 @@
-use ant3::{CancellationToken, Error, Result};
+use ant3_plugin_api::CancellationToken;
+use ant3_plugin_api::tool::{Error, Result};
 use quick_xml::{Reader, events::Event};
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -12,7 +13,7 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-pub(super) fn supported(path: &Path) -> bool {
+pub fn supported(path: &Path) -> bool {
     matches!(
         extension(path).as_str(),
         "zip" | "docx" | "xlsx" | "pptx" | "pdf"
@@ -58,16 +59,16 @@ fn xml_text(bytes: &[u8], output: &mut String) -> Result<()> {
 }
 
 #[derive(Debug)]
-pub(super) struct Extraction {
+pub struct Extraction {
     pub text: String,
     pub skipped_binary: usize,
 }
 
-pub(super) fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> Result<Extraction> {
+pub fn extract(path: &Path, data: &[u8], cancel: &CancellationToken) -> Result<Extraction> {
     extract_entry(path, data, None, cancel)
 }
 
-pub(super) fn extract_entry(
+pub fn extract_entry(
     path: &Path,
     data: &[u8],
     entry: Option<&str>,

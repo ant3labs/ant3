@@ -6,5 +6,15 @@
 | --- | --- |
 | [ant3-browser](ant3-browser/) | 已迁入 Obscura 工具、脚本和会话生命周期 |
 | [ant3-computer-use](ant3-computer-use/) | 已迁入 CUA 驱动与桌面工具，native 特性按平台启用 |
+| [ant3-filesystem](ant3-filesystem/) | 文件读写、编辑、补丁和检索 |
+| [ant3-shell](ant3-shell/) | 命令、后台进程、输入输出和取消 |
+| [ant3-workspace](ant3-workspace/) | 工作区与文件/JSON交付 |
+| [ant3-web](ant3-web/) | 网页抓取、搜索与来源 |
+| [ant3-documents](ant3-documents/) | 文档提取、渲染与导出 |
+| [ant3-media](ant3-media/) | 媒体检查和转码 |
+| [ant3-image](ant3-image/) | 图像检查、OCR、生成和编辑 |
+| [ant3-analysis](ant3-analysis/) | 数据分析和图表，SQLite 快照经 Storage |
+| [ant3-session](ant3-session/) | 执行计划、用户询问与等待 |
+| [ant3-automation](ant3-automation/) | 日程及技能管理 |
 
-其余工具族见[阶段 6 迁移记录](../../docs/architecture-migration/06-tool-plugins.zh-CN.md)。
+完整迁移记录及后续插件系统优化见[阶段 6 迁移记录](../../docs/architecture-migration/06-tool-plugins.zh-CN.md)。

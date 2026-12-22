@@ -1,31 +1,34 @@
 use super::*;
 use ant3_plugin_api::{FrameSink, StaticPlugin};
-mod files;
 
 pub fn file_runtime_available() -> bool {
-    files::runtime().is_some()
-}
-
-pub(super) fn tools(frames: Frames, store: &Store, root: std::path::PathBuf) -> Vec<Arc<dyn Tool>> {
-    files::tools(frames, store, root)
+    ant3_documents::runtime::runtime().is_some()
 }
 
 pub(super) fn plugins(
     frames: Frames,
     store: &Store,
+    run: &str,
     root: std::path::PathBuf,
 ) -> Vec<StaticPlugin> {
     let sink: FrameSink = Arc::new(move |content, mime_type, data_base64| {
         frames.put(content, Image { mime_type, data_base64 });
     });
     let browser = ant3_browser::plugin(
-        Arc::new(BrowserHost { store: store.clone(), root }),
+        Arc::new(BrowserHost { store: store.clone(), root: root.clone() }),
         sink.clone(),
     );
+    let host = Arc::new(crate::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
+    let plugins = vec![
+        browser,
+        ant3_documents::plugin(sink.clone(),host.clone(),root.clone()),
+        ant3_media::plugin(sink.clone(),host.clone(),root.clone()),
+        ant3_image::plugin(sink.clone(),host.clone(),root.clone()),
+        ant3_analysis::plugin(sink.clone(),host,root),
+    ];
     #[cfg(all(target_os = "macos", feature = "desktop"))]
-    return vec![browser, ant3_computer_use::plugin(sink)];
-    #[cfg(not(all(target_os = "macos", feature = "desktop")))]
-    vec![browser]
+    let plugins = { let mut plugins = plugins; plugins.push(ant3_computer_use::plugin(sink)); plugins };
+    plugins
 }
 
 struct BrowserHost {
@@ -39,11 +42,11 @@ impl ant3_browser::BrowserHost for BrowserHost {
     }
 
     fn proxy(&self) -> ant3_plugin_api::Result<Option<String>> {
-        crate::actions::web::proxy().map_err(|error| error.code)
+        ant3_web::web::proxy().map_err(|error| error.code)
     }
 
     fn observe(&self, content: &Value) {
-        crate::actions::web::observe_browser(&self.store, content);
+        ant3_web::web::observe_browser(&crate::tool_hosts::ToolHost {store:self.store.clone(),run:String::new()}, content);
     }
 }
 

@@ -8,6 +8,8 @@ use serde_json::Value;
 use std::{future::Future, pin::Pin, sync::Arc};
 pub use tokio_util::sync::CancellationToken;
 
+pub mod tool;
+
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -99,9 +101,15 @@ type Call = Pin<Box<dyn Future<Output = Result<Output>> + Send>>;
 type Handler = dyn Fn(Value, CancellationToken) -> Call + Send + Sync;
 
 #[derive(Clone)]
+enum CapabilityHandler {
+    Json(Arc<Handler>),
+    Tool(Arc<dyn tool::Tool>),
+}
+
+#[derive(Clone)]
 pub struct Capability {
     spec: Spec,
-    handler: Arc<Handler>,
+    handler: CapabilityHandler,
 }
 
 impl Capability {
@@ -112,8 +120,37 @@ impl Capability {
     {
         Self {
             spec,
-            handler: Arc::new(move |arguments, cancel| Box::pin(handler(arguments, cancel))),
+            handler: CapabilityHandler::Json(Arc::new(move |arguments, cancel| Box::pin(handler(arguments, cancel)))),
         }
+    }
+
+    /// Preserve a tool's structured errors, execution context and progress.
+    pub fn from_tool(tool: Arc<dyn tool::Tool>) -> Self {
+        let spec = tool.spec();
+        Self {
+            spec: Spec {
+                name: spec.name, description: spec.description, parameters: spec.parameters,
+                mutates: spec.mutates, parallel_safe: tool.parallel_safe(),
+            },
+            handler: CapabilityHandler::Tool(tool),
+        }
+    }
+
+    pub async fn invoke_tool(
+        &self, context: &tool::Context, arguments: Value, cancel: CancellationToken,
+        progress: &tool::ToolProgress,
+    ) -> tool::Result<tool::ToolOutput> {
+        if let CapabilityHandler::Tool(tool) = &self.handler {
+            if !arguments.is_object() { return Err(tool::Error::new("invalid_tool_arguments")); }
+            if cancel.is_cancelled() { return Err(tool::Error::new("cancelled")); }
+            let output = tool.execute_with_progress(context, arguments, cancel, progress).await?;
+            if output.changed && !self.spec.mutates {
+                return Err(tool::Error::new("invalid_read_only_tool_output"));
+            }
+            return Ok(output);
+        }
+        let output = self.invoke(arguments, cancel).await.map_err(tool::Error::new)?;
+        Ok(tool::ToolOutput { content: output.content, changed: output.changed })
     }
 
     pub fn spec(&self) -> &Spec {
@@ -132,7 +169,10 @@ impl Capability {
         if cancel.is_cancelled() {
             return Err("cancelled".into());
         }
-        let call = (self.handler)(arguments, cancel.clone());
+        let CapabilityHandler::Json(handler) = &self.handler else {
+            return Err("tool_context_required".into());
+        };
+        let call = handler(arguments, cancel.clone());
         let output = if self.spec.mutates {
             call.await?
         } else {
@@ -167,6 +207,11 @@ pub struct StaticPlugin {
 }
 
 impl StaticPlugin {
+    pub fn from_tools(id: &str, tools: Vec<Arc<dyn tool::Tool>>) -> Self {
+        Self::new(PluginManifest::new(id, "1.0.0", PluginKind::Tool),
+            tools.into_iter().map(Capability::from_tool).collect())
+    }
+
     pub fn new(mut manifest: PluginManifest, capabilities: Vec<Capability>) -> Self {
         manifest.capabilities = capabilities
             .iter()
