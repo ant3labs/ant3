@@ -187,12 +187,11 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             value["run_control"] = json!(control);
         }
     }
-    if value["state"] == "running" {
-        if let Some(run) = value["run_id"].as_str()
-            && let Some(wait) = board_read_models::run_wait(tx, run)?
-        {
-            value["run_wait"] = wait;
-        }
+    if value["state"] == "running"
+        && let Some(run) = value["run_id"].as_str()
+        && let Some(wait) = board_read_models::run_wait(tx, run)?
+    {
+        value["run_wait"] = wait;
     }
     if matches!(value["state"].as_str(), Some("pending" | "running" | "waiting")) {
         let root = value["root_id"].as_str().unwrap_or_default();

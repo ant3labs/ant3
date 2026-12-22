@@ -187,13 +187,15 @@ impl PublicationFiles<'_> {
         };
         ant3_storage::registry::board::insert_preserved_attachment(
             tx,
-            task,
-            file.workshop,
-            file.artifact,
-            file.digest,
-            file.name,
-            file.media_type,
-            MAX_ATTACHMENT_BYTES,
+            ant3_storage::registry::board::PreservedAttachmentRecord {
+                task,
+                workshop: file.workshop,
+                artifact: file.artifact,
+                digest: file.digest,
+                name: file.name,
+                media_type: file.media_type,
+                max_bytes: MAX_ATTACHMENT_BYTES,
+            },
         )
     }
 }

@@ -115,16 +115,29 @@ pub fn evidence_sources(tx: &Transaction<'_>, at: i64) -> PResult<Vec<Value>> {
         .map_err(Into::into)
 }
 
+pub struct PreservedAttachmentRecord<'a> {
+    pub task: &'a str,
+    pub workshop: &'a str,
+    pub artifact: &'a str,
+    pub digest: &'a str,
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub max_bytes: usize,
+}
+
 pub fn insert_preserved_attachment(
     tx: &Transaction<'_>,
-    task: &str,
-    workshop: &str,
-    artifact: &str,
-    digest: &str,
-    name: &str,
-    media_type: &str,
-    max_bytes: usize,
+    record: PreservedAttachmentRecord<'_>,
 ) -> PResult<()> {
+    let PreservedAttachmentRecord {
+        task,
+        workshop,
+        artifact,
+        digest,
+        name,
+        media_type,
+        max_bytes,
+    } = record;
     let size: usize = tx
         .query_row(
             "SELECT bytes FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
