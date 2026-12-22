@@ -70,6 +70,25 @@ pub fn goal_view(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
     Ok(view)
 }
 
+fn compact_coverage(mut view: Value) -> Value {
+    let Some(areas) = view["areas"].as_array_mut() else {
+        return view;
+    };
+    areas.sort_by_key(|area| matches!(area["status"].as_str(), Some("supported" | "limited")));
+    let total = areas.len();
+    let mut room = 4096usize;
+    areas.retain(|area| {
+        let size = area.to_string().len();
+        if size > room {
+            return false;
+        }
+        room -= size;
+        true
+    });
+    view["omitted_areas"] = serde_json::json!(total - areas.len());
+    view
+}
+
 pub fn budget_inputs(tx: &Transaction<'_>, root: &str) -> PResult<(i64, Option<i64>, i64)> {
     let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(tx, root)?;
     let (average, pending) = crate::repositories::energy::split_usage(tx, root)?;
@@ -353,6 +372,107 @@ pub struct WorkshopConvergeCommand<'a> {
     pub key: &'a str,
     pub fingerprint: &'a str,
     pub at: i64,
+}
+
+pub struct WorkshopAssessArea {
+    pub key: String,
+    pub objective: String,
+    pub status: String,
+    pub evidence: String,
+}
+
+pub struct WorkshopAssessCommand<'a> {
+    pub run: &'a str,
+    pub root: &'a str,
+    pub cycle: i64,
+    pub areas: Vec<WorkshopAssessArea>,
+    pub budget: Value,
+    pub collaboration_allowed: bool,
+    pub max_children: usize,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub at: i64,
+}
+
+fn open_assess_opportunity(
+    tx: &Transaction<'_>,
+    command: &WorkshopAssessCommand<'_>,
+    area: &WorkshopAssessArea,
+) -> PResult<Value> {
+    let existing = gaps(tx, command.root, command.cycle)?
+        .into_iter()
+        .find(|(_, gap, _, _, _, _)| gap == &area.key);
+    if let Some((task_id, gap, title, state, error, run_id)) = existing {
+        return Ok(serde_json::json!({
+            "existing": {"task_id":task_id,"key":gap,"title":title,"state":state,"error":error,"run_id":run_id},
+            "created": false
+        }));
+    }
+    let areas = crate::repositories::coverage::view_rows(tx, command.root, command.cycle)?;
+    if areas.iter().any(|(key, _, status, _)| {
+        key == &area.key && matches!(status.as_str(), "supported" | "limited")
+    }) {
+        return Err(crate::fault(409, "coverage_reopen_required"));
+    }
+    if !areas.iter().any(|(key, _, _, _)| key == &area.key) && areas.len() >= command.max_children {
+        return Err(crate::fault(409, "coverage_capacity_exhausted"));
+    }
+    if gaps(tx, command.root, command.cycle)?.len() >= command.max_children {
+        return Err(crate::fault(409, "swarm_budget_exhausted"));
+    }
+    if crate::repositories::coverage::assist_rows(tx, command.root, command.cycle)?
+        .iter()
+        .any(|(key, _, taken_by)| key == &area.key && taken_by.is_some())
+    {
+        return Err(crate::fault(409, "assist_in_progress"));
+    }
+    if command.budget["remaining_energy"]
+        .as_i64()
+        .unwrap_or_default()
+        <= 0
+        || command.budget["estimated_child_capacity"]
+            .as_i64()
+            .unwrap_or_default()
+            == 0
+    {
+        return Err(crate::fault(409, "swarm_budget_exhausted"));
+    }
+    let task = uuid::Uuid::new_v4().simple().to_string();
+    let instructions = format!("{}\n{}", area.objective, area.evidence);
+    crate::repositories::board_transitions::insert_task(
+        tx,
+        crate::repositories::board_transitions::TaskInsert {
+            id: &task,
+            root: command.root,
+            parent: Some(command.root),
+            title: &area.objective,
+            instructions: &instructions,
+            acceptance: &area.evidence,
+            depth: 1,
+            source: None,
+            state: "pending",
+            created_at: command.at,
+        },
+    )?;
+    insert_opportunity(
+        tx,
+        &task,
+        command.root,
+        command.cycle,
+        &area.key,
+        command.run,
+    )?;
+    delete_assist(tx, command.root, command.cycle, &area.key)?;
+    let opened = serde_json::json!({
+        "task_id":task,
+        "key":area.key,
+        "title":area.objective,
+        "created":true,
+        "state":"pending"
+    });
+    signal_tx(tx, command.root, command.run, "opened", &opened, command.at)?;
+    Ok(opened)
 }
 
 impl crate::Database {
@@ -796,6 +916,125 @@ impl crate::Database {
                 command.key,
                 command.fingerprint,
                 result,
+            )
+        })
+    }
+
+    pub fn workshop_assess_command(&self, command: WorkshopAssessCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if !task_owned(tx, claimed, command.run)? {
+                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+            }
+            if scope.root != command.root
+                || cycle(tx, command.root)? != command.cycle
+                || closing(tx, command.root, command.cycle)?
+            {
+                return Err(crate::fault(409, "swarm_closed_or_split"));
+            }
+            let mut recruited = Vec::new();
+            for area in &command.areas {
+                if !crate::repositories::coverage::upsert_coverage(
+                    tx,
+                    command.root,
+                    command.cycle,
+                    &area.key,
+                    &area.objective,
+                    &area.status,
+                    &area.evidence,
+                )? {
+                    return Err(crate::fault(409, "coverage_objective_changed"));
+                }
+                if area.status == "delegate" {
+                    recruited.push(open_assess_opportunity(tx, &command, area)?);
+                }
+            }
+            let rows = crate::repositories::coverage::view_rows(tx, command.root, command.cycle)?;
+            if rows.len() > command.max_children {
+                return Err(crate::fault(409, "coverage_capacity_exhausted"));
+            }
+            let mut supported = 0;
+            let mut limited = 0;
+            let mut unresolved = Vec::new();
+            let areas = rows
+                .iter()
+                .map(|(key, objective, status, evidence)| {
+                    match status.as_str() {
+                        "supported" => supported += 1,
+                        "limited" => limited += 1,
+                        _ => unresolved.push(key.clone()),
+                    }
+                    serde_json::json!({
+                        "key":key,
+                        "objective":objective,
+                        "status":status,
+                        "evidence":evidence,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let coverage = serde_json::json!({
+                "supported": supported,
+                "limited": limited,
+                "unresolved": unresolved,
+                "areas": areas,
+            });
+            let changes = command
+                .areas
+                .iter()
+                .take(8)
+                .map(|area| serde_json::json!({"key":area.key,"status":area.status}))
+                .collect::<Vec<_>>();
+            signal_tx(
+                tx,
+                command.root,
+                command.run,
+                "coverage",
+                &serde_json::json!({
+                    "changes": changes,
+                    "more": command.areas.len() > 8,
+                    "supported": coverage["supported"],
+                    "limited": coverage["limited"],
+                    "remaining": coverage["unresolved"].as_array().map_or(0, Vec::len),
+                }),
+                command.at,
+            )?;
+            let mut response = serde_json::json!({
+                "coverage": compact_coverage(coverage),
+                "recruited": recruited,
+            });
+            if response["coverage"]["unresolved"].as_array().is_some_and(|items| !items.is_empty())
+                && command.collaboration_allowed
+                && !opportunities_active(tx, command.root, command.cycle)?
+                && command.budget["estimated_child_capacity"].as_i64().unwrap_or_default() != 0
+                && command.budget["remaining_energy"].as_i64().unwrap_or_default() > 0
+            {
+                response["parallel_review"] = serde_json::json!({
+                    "budget": command.budget,
+                    "decision": "Independent read-only checks can attract peers. To request help, use recruit with gap_key and command_key if the expected gain justifies the cost. Keep coupled work local."
+                });
+            }
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                response,
             )
         })
     }

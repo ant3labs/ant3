@@ -11,7 +11,10 @@ fn terms(s: &str) -> BTreeSet<String> {
 }
 
 pub(crate) fn allowed(settings: &Settings) -> bool {
-    ant3_core::workshop::demand::allowed(settings.collaboration,&settings.collaboration_preferences)
+    ant3_core::workshop::demand::allowed(
+        settings.collaboration,
+        &settings.collaboration_preferences,
+    )
 }
 
 impl Store {
@@ -72,7 +75,9 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
             ))
         })
         .collect::<Vec<_>>();
-    for (seq, query, text, obstacle) in ant3_storage::repositories::demand::observations(tx, run, start)? {
+    for (seq, query, text, obstacle) in
+        ant3_storage::repositories::demand::observations(tx, run, start)?
+    {
         cursor = seq;
         let amount = if obstacle {
             blocked += 1;
@@ -118,8 +123,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
         if current <= 0. || current < settings.traces.perception_threshold || change < 0. {
             continue;
         }
-        if ant3_storage::repositories::demand::insert_assist_offer(tx, &root, start, key, run)?
-        {
+        if ant3_storage::repositories::demand::insert_assist_offer(tx, &root, start, key, run)? {
             workshop::signal(
                 tx,
                 &root,
@@ -170,16 +174,28 @@ fn probe(
     for (seq, query, url, blocked, raw_links, has_text, tool) in
         ant3_storage::repositories::demand::probe_observations(tx, run, start)?
     {
-        if tool == "platform.board.delivery" { break; }
-        if tool == "web_search" && let Some(query) = query {
+        if tool == "platform.board.delivery" {
+            break;
+        }
+        if tool == "web_search"
+            && let Some(query) = query
+        {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES { continue; }
+            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES {
+                continue;
+            }
             let topic = topics.entry(query.clone()).or_insert_with(|| Topic {
-                words: terms(&query), weak: blocked, receipt: seq, ..Default::default()
+                words: terms(&query),
+                weak: blocked,
+                receipt: seq,
+                ..Default::default()
             });
-            let links: Vec<Option<String>> = serde_json::from_str(&raw_links.unwrap_or_else(|| "[]".into()))?;
+            let links: Vec<Option<String>> =
+                serde_json::from_str(&raw_links.unwrap_or_else(|| "[]".into()))?;
             topic.links.extend(links.into_iter().flatten());
-        } else if let Some(url) = url && (blocked || has_text == Some(true)) {
+        } else if let Some(url) = url
+            && (blocked || has_text == Some(true))
+        {
             reads.entry(url).or_insert((seq, blocked));
         }
     }
@@ -191,15 +207,20 @@ fn probe(
     if !overlaps(&anchors) {
         for prior in user_turn(tx, root)?.2.iter().rev() {
             anchors = terms(prior);
-            if overlaps(&anchors) { break; }
+            if overlaps(&anchors) {
+                break;
+            }
         }
     }
     let relevance = |topic: &Topic| {
         let shared = topic.words.intersection(&anchors).count();
         // Normalize for verbose searches. Independent terms that occur only
         // in one direction matter more than a shared subject or site name.
-        let distinctive = topic.words.intersection(&anchors)
-            .filter(|w| topics.values().any(|other| !other.words.contains(*w))).count();
+        let distinctive = topic
+            .words
+            .intersection(&anchors)
+            .filter(|w| topics.values().any(|other| !other.words.contains(*w)))
+            .count();
         (shared + distinctive) * 100 / topic.words.len().max(1)
     };
     let best = topics.values().map(relevance).max().unwrap_or_default();
@@ -207,7 +228,9 @@ fn probe(
         .iter()
         .filter_map(|(query, topic)| {
             let affinity = relevance(topic);
-            if affinity == 0 || affinity * 2 < best || topic.words.is_empty()
+            if affinity == 0
+                || affinity * 2 < best
+                || topic.words.is_empty()
                 || !topics.values().any(|other| {
                     let shared = topic.words.intersection(&other.words).count();
                     // Distinct directions need novel terms on both sides. A longer
@@ -236,7 +259,9 @@ fn probe(
     };
     let key = format!("probe-{}", trail(start, &query.to_lowercase()));
     let id = trail(start, &key);
-    if !ant3_storage::repositories::demand::upsert_probe(tx, root, start, &key, query, run, receipt)? {
+    if !ant3_storage::repositories::demand::upsert_probe(
+        tx, root, start, &key, query, run, receipt,
+    )? {
         return Ok(vec![]);
     }
     crate::traces::deposit(
@@ -269,51 +294,4 @@ fn strength(tx: &Transaction<'_>, root: &str, id: &str) -> PResult<f64> {
     Ok(crate::traces::trace_view(tx, root, id)?
         .and_then(|v| v["strength"].as_f64())
         .unwrap_or_default())
-}
-
-pub(crate) fn recruit(
-    tx: &Transaction<'_>,
-    root: &str,
-    start: i64,
-    run: &str,
-    key: &str,
-) -> PResult<Value> {
-    let key = key.trim().to_lowercase();
-    let settings = Settings::load(tx)?;
-    if !allowed(&settings) {
-        return Err(fault(409, "collaboration_unavailable"));
-    }
-    let crowd=ant3_storage::repositories::board_transitions::open_crowd(tx,root)?;
-    let budget=Store::split_budget(tx,root,0)?;
-    ant3_core::workshop::demand::validate_budget(&settings.collaboration_preferences,crowd,&budget,settings.energy.unknown_cost)?;
-    let ledger = coverage::view(tx, root, start)?;
-    let areas = ledger["areas"].as_array().unwrap();
-    let area = if areas.is_empty() {
-        let objective = ant3_storage::repositories::demand::probe_objective(tx, root, start, &key, run)?;
-        let current = strength(tx, root, &trail(start, &key))?;
-        if current <= 0. || current < settings.traces.perception_threshold {
-            return Err(fault(409, "open_check_required"));
-        }
-        json!({"objective":objective.ok_or_else(|| fault(409, "open_check_required"))?})
-    } else {
-        areas
-            .iter()
-            .find(|a| a["key"] == key && a["status"] == "open")
-            .cloned()
-            .ok_or_else(|| fault(409, "open_check_required"))?
-    };
-    let result=workshop::open(tx,root,start,run,&key,ant3_core::workshop::demand::contribution(&area))?;
-    let current = strength(tx, root, &trail(start, &key))?;
-    if result["created"] == true && current > 0. {
-        crate::traces::deposit(
-            tx,
-            root,
-            result["task_id"].as_str().unwrap(),
-            "blocker",
-            current,
-            "research",
-            Some(run),
-        )?;
-    }
-    Ok(result)
 }

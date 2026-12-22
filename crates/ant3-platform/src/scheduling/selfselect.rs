@@ -48,13 +48,26 @@ struct AssistanceClaimPlan {
     threshold: f64,
 }
 
+struct AssistanceRecruitPlan {
+    owner: String,
+    root: String,
+    gap: String,
+    command_key: String,
+    fingerprint: String,
+    agent: String,
+    preset: String,
+    version: String,
+    stimulus: f64,
+    threshold: f64,
+}
+
 // Sample each peer once per signal revision. Repeated scheduler ticks do not
 // increase a faint trail's probability of attracting help.
 fn respond_to_checks(
     tx: &Transaction<'_>,
     settings: &Settings,
     idle: &[(String, String, String)],
-) -> PResult<Vec<AssistanceClaimPlan>> {
+) -> PResult<Vec<AssistanceRecruitPlan>> {
     use crate::board::{demand, workshop};
     if idle.is_empty() || !demand::allowed(settings) {
         return Ok(Vec::new());
@@ -108,22 +121,21 @@ fn respond_to_checks(
             ) {
                 continue;
             }
-            let work = match demand::recruit(tx, &root, start, &owner, &key) {
-                Ok(work) => work,
-                Err(e) if e.0 == 409 => break,
-                Err(e) => return Err(e),
+            let action = crate::board::SwarmAction::Recruit {
+                gap_key: key.clone(),
             };
-            if work["created"] == true {
-                plans.push(AssistanceClaimPlan {
-                    task: work["task_id"].as_str().unwrap().to_owned(),
-                    root: root.clone(),
-                    agent: agent.clone(),
-                    preset: preset.clone(),
-                    version: version.clone(),
-                    stimulus,
-                    threshold,
-                });
-            }
+            plans.push(AssistanceRecruitPlan {
+                owner: owner.clone(),
+                root: root.clone(),
+                gap: key.clone(),
+                command_key: format!("selfselect:{start}:{key}"),
+                fingerprint: serde_json::to_string(&action)?,
+                agent: agent.clone(),
+                preset: preset.clone(),
+                version: version.clone(),
+                stimulus,
+                threshold,
+            });
             break;
         }
     }
@@ -184,8 +196,24 @@ impl Store {
             .map(|agent| (agent.instance, agent.preset, agent.version))
             .collect::<Vec<_>>();
         let plans = self.board_transaction(|tx| respond_to_checks(tx, &settings, &idle))?;
-        for plan in plans {
-            self.apply_assistance_claim(plan)?;
+        for candidate in plans {
+            let work = self.recruit_for_run(
+                &candidate.owner,
+                &candidate.gap,
+                &candidate.command_key,
+                &candidate.fingerprint,
+            )?;
+            if work["created"] == true {
+                self.apply_assistance_claim(AssistanceClaimPlan {
+                    task: work["task_id"].as_str().unwrap().to_owned(),
+                    root: candidate.root,
+                    agent: candidate.agent,
+                    preset: candidate.preset,
+                    version: candidate.version,
+                    stimulus: candidate.stimulus,
+                    threshold: candidate.threshold,
+                })?;
+            }
         }
         Ok(())
     }
