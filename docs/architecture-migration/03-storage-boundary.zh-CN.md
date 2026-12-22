@@ -153,6 +153,8 @@ Pending audit 的 Fleet allocation、reviewer instance 检查和 Run dispatch �
 
 Completed reviewer Run 的 verdict 预处理已经迁入 `reconcile_verdict_storage`，`AuditVerdictCommand` 负责 verification settle、review record、rework state、energy 和 Trace。旧事务链目前主要剩 knowledge settlement 和兼容收尾。
 
+Accepted verdict 的 refund 和 accepted Trace 已经由 `AuditVerdictCommand` 提交，剩余知识提炼仍在 Platform 的旧 harvest 事务中。
+
 本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
 
 数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。

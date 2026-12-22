@@ -311,6 +311,11 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                 "failed" => "changes-requested",
                 _ => "inconclusive",
             };
+            let (refund_root, refund_amount, trace) = if status == "passed" {
+                accepted_effects(store, &task, run)?
+            } else {
+                (None, 0, None)
+            };
             store.database().apply_audit_verdict(
                 ant3_storage::repositories::audit::AuditVerdictCommand {
                     id: job["id"].as_str().unwrap_or_default().to_owned(),
@@ -325,9 +330,9 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     author: "verifier".into(),
                     reset_rework: status == "passed",
                     auto_rework: false,
-                    refund_root: None,
-                    refund_amount: 0,
-                    trace: None,
+                    refund_root,
+                    refund_amount,
+                    trace,
                 },
             )?;
             continue;
@@ -339,6 +344,7 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     job["id"].as_str().unwrap_or_default(),
                     verdict["reason"].as_str().unwrap_or_default()
                 );
+                let (refund_root, refund_amount, trace) = accepted_effects(store, &task, run)?;
                 store.database().apply_audit_verdict(
                     ant3_storage::repositories::audit::AuditVerdictCommand {
                         id: job["id"].as_str().unwrap_or_default().to_owned(),
@@ -353,9 +359,9 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                         author: "verifier".into(),
                         reset_rework: true,
                         auto_rework: false,
-                        refund_root: None,
-                        refund_amount: 0,
-                        trace: None,
+                        refund_root,
+                        refund_amount,
+                        trace,
                     },
                 )?;
             }
@@ -419,6 +425,50 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
         }
     }
     Ok(())
+}
+
+fn accepted_effects(
+    store: &Store,
+    task: &Value,
+    audit_run: &str,
+) -> PResult<(
+    Option<String>,
+    i64,
+    Option<ant3_storage::repositories::audit::AuditTraceWrite>,
+)> {
+    let root = task["root_id"].as_str().unwrap_or_default().to_owned();
+    let amount = store.settings_config()?.energy.accept_refund;
+    let settings = store.settings_config()?.traces;
+    let at = now();
+    let base = store
+        .database()
+        .trace_view(&root, task["id"].as_str().unwrap_or_default())?
+        .map(|(_, value, _, _, updated_at)| {
+            ant3_core::algorithms::traces::effective_strength_with(
+                value,
+                updated_at,
+                at,
+                settings.half_life_ms(),
+            )
+        })
+        .unwrap_or_default();
+    Ok((
+        Some(root.clone()),
+        amount,
+        Some(ant3_storage::repositories::audit::AuditTraceWrite {
+            root,
+            key: task["id"].as_str().unwrap_or_default().to_owned(),
+            kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND.into(),
+            amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+            strength: ant3_core::algorithms::traces::reinforce_with(
+                base,
+                ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                settings.max_strength,
+            ),
+            reason: "accepted".into(),
+            run: audit_run.to_owned(),
+        }),
+    ))
 }
 
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
