@@ -16,6 +16,48 @@ pub fn enabled(tx: &Transaction<'_>) -> PResult<bool> {
         .unwrap_or(true))
 }
 
+impl crate::Database {
+    pub fn core_enabled(&self) -> PResult<bool> {
+        let connection = self.lock()?;
+        let value: Option<String> = connection
+            .query_row("SELECT value FROM settings WHERE key=?", [KEY], |row| row.get(0))
+            .optional()?;
+        Ok(value
+            .map(|value| serde_json::from_str::<bool>(&value))
+            .transpose()?
+            .unwrap_or(true))
+    }
+
+    pub fn core_activity(&self, at: i64) -> PResult<Activity> {
+        let connection = self.lock()?;
+        let executions = connection.query_row(
+            "SELECT count(*) FROM (
+                SELECT run_id FROM board_members WHERE processed=0 AND run_id IS NOT NULL
+                UNION SELECT run_id FROM board_verifications WHERE state='running' AND run_id IS NOT NULL
+                UNION SELECT inbox_run_id FROM messages WHERE inbox_state IN ('queued','running') AND inbox_run_id IS NOT NULL
+            )",
+            [],
+            |row| row.get(0),
+        )?;
+        let routing = connection.query_row(
+            "SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",
+            [at],
+            |row| row.get(0),
+        )?;
+        let pending_tasks = connection.query_row(
+            "SELECT count(*) FROM board_tasks WHERE state IN ('scheduled','staged','pending','waiting')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(Activity {
+            enabled: self.core_enabled()?,
+            executions,
+            routing,
+            pending_tasks,
+        })
+    }
+}
+
 pub fn require_enabled(tx: &Transaction<'_>) -> PResult<()> {
     if !enabled(tx)? {
         return Err(fault(409, "core_plugin_disabled"));

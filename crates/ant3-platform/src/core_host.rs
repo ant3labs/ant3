@@ -143,14 +143,12 @@ impl CoreRuntime {
 
 impl Store {
     pub fn core_enabled(&self) -> PResult<bool> {
-        self.transaction(plugin_state::enabled)
+        self.database().core_enabled()
     }
 
     pub fn core_status(&self) -> PResult<Value> {
-        self.transaction(|tx| {
-            self.core_runtime
-                .sync(&plugin_state::activity(tx, ant3_storage::now())?)
-        })
+        self.core_runtime
+            .sync(&self.database().core_activity(ant3_storage::now())?)
     }
 
     pub fn begin_core_operation(&self) -> PResult<Option<CoreOperation>> {
