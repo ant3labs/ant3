@@ -513,18 +513,14 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
         }
     }
     let self_selected = ant3_core::scheduling::board::self_selected(&t, run);
-    persistence::claim(
+    persistence::claim_with_event(
         tx,
         task_id,
         s["instance_id"].as_str().unwrap(),
         run,
         self_selected,
+        now(),
     )?;
-    let mut body = json!({"instance_id":s["instance_id"],"run_id":run});
-    if self_selected {
-        body["self_selected"] = json!(true);
-    }
-    event(tx, "board.task_claimed", task_id, body)?;
     task(tx, task_id).map(preview)
 }
 

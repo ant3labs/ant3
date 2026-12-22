@@ -73,6 +73,22 @@ pub fn claim(
     Ok(())
 }
 
+pub fn claim_with_event(
+    tx: &Transaction<'_>,
+    task: &str,
+    instance: &str,
+    run: &str,
+    self_selected: bool,
+    at: i64,
+) -> PResult<()> {
+    claim(tx, task, instance, run, self_selected)?;
+    let mut body = serde_json::json!({"instance_id":instance,"run_id":run});
+    if self_selected {
+        body["self_selected"] = serde_json::json!(true);
+    }
+    crate::repositories::events::append_tx(tx, "board.task_claimed", task, &body, at)
+}
+
 pub fn invite_member(
     tx: &Transaction<'_>,
     instance: &str,
