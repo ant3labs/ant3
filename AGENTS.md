@@ -16,6 +16,16 @@ ownership changes or the current location prevents a clear dependency
 boundary. A move must update imports, manifests, generated capability
 documentation, and the owning prompt or plugin catalog in the same change.
 
+# Delivery change map
+
+At the end of every task, report the repository-relative paths that were
+added, modified, deleted, or renamed. Group the paths by requirement and give
+each group a short mapping from the implementation change to the user request
+it satisfies. State when a category is empty, distinguish completed work from
+remaining work, and call out unrelated pre-existing changes that were left
+untouched. Do not replace this inventory with a commit summary or a general
+statement that the task is done.
+
 # Committing and Pushing
 
 After completing and validating changes in this repository, commit them by default, push to the current branch's upstream, and verify that the remote contains the commit. Follow any explicit request to keep the commit local or skip the push.
