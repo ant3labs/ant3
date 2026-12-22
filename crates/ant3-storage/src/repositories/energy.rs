@@ -45,6 +45,14 @@ pub fn root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> 
 }
 
 impl crate::Database {
+    pub fn energy_view(&self, root: &str) -> PResult<(i64, i64, i64, i64, Vec<String>)> {
+        self.transaction(|tx| {
+            let (budget, reserved, spent, refunded) = balance(tx, root)?;
+            let entries = ledger_entries(tx, root)?;
+            Ok((budget, reserved, spent, refunded, entries))
+        })
+    }
+
     pub fn energy_root_for_run(&self, run: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         if let Some(root) = connection

@@ -126,22 +126,20 @@ impl Store {
     }
     /// Operator view of a root's energy pool and ledger.
     pub fn board_energy(&self, root: &str) -> PResult<Value> {
-        self.transaction(|tx| {
-            let (budget, reserved, spent, refunded) = balance(tx, root)?;
-            let entries = ant3_storage::repositories::energy::ledger_entries(tx, root)?
-                .into_iter()
-                .map(|body| serde_json::from_str::<Value>(&body))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({
-                "root_id": root,
-                "budget": budget,
-                "reserved": reserved,
-                "spent": spent,
-                "refunded": refunded,
-                "available": budget + refunded - spent - reserved,
-                "reserve_per_run": ENERGY_RESERVE,
-                "ledger": entries,
-            }))
-        })
+        let (budget, reserved, spent, refunded, raw_entries) = self.database().energy_view(root)?;
+        let entries = raw_entries
+            .into_iter()
+            .map(|body| serde_json::from_str::<Value>(&body))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({
+            "root_id": root,
+            "budget": budget,
+            "reserved": reserved,
+            "spent": spent,
+            "refunded": refunded,
+            "available": budget + refunded - spent - reserved,
+            "reserve_per_run": ENERGY_RESERVE,
+            "ledger": entries,
+        }))
     }
 }
