@@ -48,7 +48,15 @@ impl ResourceId {
 
 impl Store {
     pub fn canonical_id(&self, resource: ResourceId, id: String) -> PResult<String> {
-        let db = self.lock()?;
-        Ok(resource.resolve(&db, &id)?.unwrap_or(id))
+        let kind = match resource {
+            ResourceId::Task => ant3_storage::registry::resources::ResourceKind::Task,
+            ResourceId::Fleet => ant3_storage::registry::resources::ResourceKind::Fleet,
+            ResourceId::Instance => ant3_storage::registry::resources::ResourceKind::Instance,
+            ResourceId::Run => ant3_storage::registry::resources::ResourceKind::Run,
+            ResourceId::Operation => ant3_storage::registry::resources::ResourceKind::Operation,
+            ResourceId::Message => ant3_storage::registry::resources::ResourceKind::Message,
+            ResourceId::Artifact => ant3_storage::registry::resources::ResourceKind::Artifact,
+        };
+        Ok(self.database().resolve_resource(kind, &id)?.unwrap_or(id))
     }
 }

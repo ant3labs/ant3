@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 pub use crate::limits::TASK_ATTACHMENT_COUNT as MAX_ATTACHMENTS;
 pub use crate::limits::TASK_ATTACHMENT_TOTAL_BYTES as MAX_ATTACHMENT_BYTES;
+pub use ant3_storage::registry::board::AttachmentSource;
 
 pub struct AttachmentInput {
     pub name: String,
@@ -99,14 +100,7 @@ pub(super) fn metadata(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Metadata
 
 impl Store {
     pub fn board_attachment(&self, task: &str, position: u32) -> PResult<Vec<u8>> {
-        self.lock()?
-            .query_row(
-                "SELECT content FROM board_task_attachments WHERE task_id=? AND position=?",
-                params![task, position],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| fault(404, "task_attachment_not_found"))
+        self.board_registry().attachment(task, position)
     }
 
     pub fn board_attachment_sources(
@@ -122,20 +116,7 @@ impl Store {
         let instance = scope["instance_id"]
             .as_str()
             .ok_or_else(|| fault(500, "invalid_work"))?;
-        let connection = self.lock()?;
-        let mut stmt=connection.prepare("SELECT rowid,name,media_type,length(content) FROM board_task_attachments WHERE task_id=? ORDER BY position")?;
-        let items = stmt
-            .query_map([root], |r| {
-                Ok(AttachmentSource {
-                    store: self.clone(),
-                    root: root.to_owned(),
-                    rowid: r.get(0)?,
-                    name: r.get(1)?,
-                    media_type: r.get(2)?,
-                    bytes: r.get(3)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let items = self.board_registry().attachment_sources(root)?;
         Ok(Some((instance.to_owned(), items)))
     }
 
@@ -157,49 +138,6 @@ impl Store {
             });
         }
         Ok(Some((instance, items)))
-    }
-}
-
-pub struct AttachmentSource {
-    store: Store,
-    root: String,
-    rowid: i64,
-    pub name: String,
-    pub media_type: String,
-    pub bytes: usize,
-}
-
-impl AttachmentSource {
-    // Board attachments are append-only. Recheck the root on every read and
-    // release the database lock before potentially slow filesystem writes.
-    pub fn copy_to(&self, out: &mut impl std::io::Write) -> PResult<String> {
-        let mut hash = Sha256::new();
-        let mut buf = vec![0; self.bytes.min(1024 * 1024)];
-        let mut offset = 0;
-        while offset < self.bytes {
-            let n = buf.len().min(self.bytes - offset);
-            {
-                let db = self.store.lock()?;
-                let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM board_task_attachments WHERE rowid=? AND task_id=? AND length(content)=?)",
-                    params![self.rowid,self.root,self.bytes],|r|r.get(0))?;
-                if !valid {
-                    return Err(fault(409, "attachment_changed"));
-                }
-                let blob = db.blob_open(
-                    "main",
-                    "board_task_attachments",
-                    "content",
-                    self.rowid,
-                    true,
-                )?;
-                blob.read_at_exact(&mut buf[..n], offset)?;
-            }
-            out.write_all(&buf[..n])
-                .map_err(|_| fault(500, "task_attachment_workspace_error"))?;
-            hash.update(&buf[..n]);
-            offset += n;
-        }
-        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 }
 

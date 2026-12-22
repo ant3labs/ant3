@@ -1,0 +1,99 @@
+use crate::{Database, PResult, error::fault};
+use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+
+#[derive(Clone)]
+pub struct BoardRegistry {
+    database: Database,
+}
+
+impl BoardRegistry {
+    pub fn new(database: Database) -> Self {
+        Self { database }
+    }
+
+    pub fn attachment(&self, task: &str, position: u32) -> PResult<Vec<u8>> {
+        let connection = self.database.lock()?;
+        connection
+            .query_row(
+                "SELECT content FROM board_task_attachments WHERE task_id=? AND position=?",
+                params![task, position],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| fault(404, "task_attachment_not_found"))
+    }
+
+    pub fn attachment_sources(&self, task: &str) -> PResult<Vec<AttachmentSource>> {
+        let connection = self.database.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT rowid,name,media_type,length(content)
+             FROM board_task_attachments WHERE task_id=? ORDER BY position",
+        )?;
+        statement
+            .query_map([task], |row| {
+                Ok(AttachmentSource {
+                    registry: self.clone(),
+                    task: task.to_owned(),
+                    rowid: row.get(0)?,
+                    name: row.get(1)?,
+                    media_type: row.get(2)?,
+                    bytes: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}
+
+pub struct AttachmentSource {
+    registry: BoardRegistry,
+    task: String,
+    rowid: i64,
+    pub name: String,
+    pub media_type: String,
+    pub bytes: usize,
+}
+
+impl AttachmentSource {
+    pub fn copy_to(&self, out: &mut impl Write) -> PResult<String> {
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0; self.bytes.min(1024 * 1024)];
+        let mut offset = 0;
+        while offset < self.bytes {
+            let size = buffer.len().min(self.bytes - offset);
+            {
+                let connection = self.registry.database.lock()?;
+                let valid: bool = connection.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM board_task_attachments
+                        WHERE rowid=? AND task_id=? AND length(content)=?
+                    )",
+                    params![self.rowid, self.task, self.bytes],
+                    |row| row.get(0),
+                )?;
+                if !valid {
+                    return Err(fault(409, "attachment_changed"));
+                }
+                let blob = connection.blob_open(
+                    "main",
+                    "board_task_attachments",
+                    "content",
+                    self.rowid,
+                    true,
+                )?;
+                blob.read_at_exact(&mut buffer[..size], offset)?;
+            }
+            out.write_all(&buffer[..size])
+                .map_err(|_| fault(500, "task_attachment_workspace_error"))?;
+            hash.update(&buffer[..size]);
+            offset += size;
+        }
+        Ok(hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
+    }
+}

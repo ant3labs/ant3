@@ -17,6 +17,7 @@ use std::{
 #[derive(Clone)]
 pub struct Store {
     database: ant3_storage::Database,
+    board_registry: ant3_storage::registry::board::BoardRegistry,
     pub(crate) core_runtime: Arc<crate::core_host::CoreRuntime>,
     execution_lease: Option<Arc<RunLease>>,
     pub(crate) web_pages: Arc<Mutex<crate::board::PageCache>>,
@@ -34,8 +35,10 @@ impl Store {
         database.upgrade()?;
         database.prepare_model_experience_views()?;
         let models = super::model_services::load(database.model_service_records()?)?;
+        let board_registry = ant3_storage::registry::board::BoardRegistry::new(database.clone());
         let store=Self {
             database,
+            board_registry,
             core_runtime: Arc::new(crate::core_host::CoreRuntime::new()?),
             execution_lease: None,
             web_pages: Arc::default(),
@@ -550,6 +553,14 @@ impl Store {
     }
     pub(crate) fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
         self.database.lock()
+    }
+
+    pub(crate) fn board_registry(&self) -> &ant3_storage::registry::board::BoardRegistry {
+        &self.board_registry
+    }
+
+    pub(crate) fn database(&self) -> &ant3_storage::Database {
+        &self.database
     }
     /// Bind the execution's Store and tool clones to its dispatch lease.
     pub fn for_execution(&self, lease: RunLease) -> Self {

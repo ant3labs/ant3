@@ -12,6 +12,7 @@ use std::{
 pub mod database;
 pub mod error;
 pub mod repositories;
+pub mod registry;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 46;
 
