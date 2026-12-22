@@ -265,6 +265,44 @@ pub(super) struct BoardPublication {
     pub(super) request: crate::contracts::board::TaskRequest,
 }
 
+pub(super) fn publish_board(
+    store: &ant3_platform::store::Store,
+    key: &str,
+    publication: BoardPublication,
+) -> PResult<Value> {
+    if publication.request.text.trim().is_empty() {
+        return Err(fault(400, "invalid_task_input"));
+    }
+    let input = publication.request.publication();
+    if let Some(id) = publication.continue_task_id {
+        let id = store.canonical_id(ResourceId::Task, id)?;
+        return Ok(store.continue_board_task(
+            &id,
+            &input,
+            key,
+            &[],
+            publication.reply_to_instance_id.as_deref(),
+        )?);
+    }
+    if let Some((schedule, instructions)) =
+        ant3_platform::board::Schedule::from_message(&input.instructions)?
+    {
+        if publication.reply_to_instance_id.is_some() {
+            return Err(fault(400, "invalid_reply_target"));
+        }
+        let mut publication = input.clone();
+        publication.instructions = instructions.to_owned();
+        publication.title = publication.automatic_title(None);
+        return Ok(store.schedule_board_task(&publication, &schedule, key)?);
+    }
+    Ok(store.publish_board_request(
+        &input,
+        key,
+        &[],
+        publication.reply_to_instance_id.as_deref(),
+    )?)
+}
+
 pub(super) async fn board_create(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
@@ -273,29 +311,7 @@ pub(super) async fn board_create(
 ) -> PResult<(StatusCode, Json<Value>)> {
     require_worker(shutdown)?;
     let key = key(&headers)?;
-    if publication.request.text.trim().is_empty() {
-        return Err(fault(400, "invalid_task_input"));
-    }
-    let input = publication.request.publication();
-    if let Some(id) = publication.continue_task_id {
-        let id = app.store.canonical_id(ResourceId::Task, id)?;
-        return Ok((StatusCode::CREATED, Json(app.store.continue_board_task(
-            &id, &input, key, &[], publication.reply_to_instance_id.as_deref(),
-        )?)));
-    }
-    if let Some((schedule, instructions)) = ant3_platform::board::Schedule::from_message(&input.instructions)? {
-        if publication.reply_to_instance_id.is_some() {
-            return Err(fault(400, "invalid_reply_target"));
-        }
-        let mut publication = input.clone();
-        publication.instructions = instructions.to_owned();
-        publication.title = publication.automatic_title(None);
-        return Ok((StatusCode::CREATED, Json(app.store.schedule_board_task(&publication, &schedule, key)?)));
-    }
-    Ok((
-        StatusCode::CREATED,
-        Json(app.store.publish_board_request(&input, key, &[], publication.reply_to_instance_id.as_deref())?),
-    ))
+    Ok((StatusCode::CREATED, Json(publish_board(&app.store, key, publication)?)))
 }
 
 #[derive(Deserialize)]

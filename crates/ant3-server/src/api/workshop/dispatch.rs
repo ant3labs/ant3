@@ -96,18 +96,9 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
         if !eligible(&capabilities(app)?, &p.requirements) {
             return Err(fault(503, "workshop_capability_unavailable"));
         }
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "idempotency-key",
-            p.key
-                .parse()
-                .map_err(|_| fault(400, "invalid_idempotency_key"))?,
-        );
-        let input =
-            serde_json::from_value(p.task.clone()).map_err(|_| fault(400, "invalid_task_input"))?;
-        handlers::board_create(State(app.clone()), None, headers, Json(input))
-            .await?
-            .into_response()
+        let input = serde_json::from_value(p.task.clone())
+            .map_err(|_| fault(400, "invalid_task_input"))?;
+        Json(handlers::publish_board(&app.store, &p.key, input)?).into_response()
     } else {
         let peer = g
             .peers

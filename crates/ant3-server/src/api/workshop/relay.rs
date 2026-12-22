@@ -136,7 +136,6 @@ pub(super) async fn forward(
 pub(super) async fn receive(
     State(app): State<App>,
     Extension(g): Extension<Group>,
-    Extension(stop): Extension<ant3::CancellationToken>,
     Path(id): Path<String>,
     data: Bytes,
 ) -> Result<Bytes, StatusCode> {
@@ -189,15 +188,11 @@ pub(super) async fn receive(
             .await
             .into_response(),
         Call::Publish { key, task } => {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                "idempotency-key",
-                key.parse().map_err(|_| StatusCode::BAD_REQUEST)?,
-            );
             let input = serde_json::from_value(task).map_err(|_| StatusCode::BAD_REQUEST)?;
-            handlers::board_create(State(app), Some(Extension(stop)), headers, Json(input))
-                .await
-                .into_response()
+            match handlers::publish_board(&app.store, &key, input) {
+                Ok(value) => Json(value).into_response(),
+                Err(error) => error.into_response(),
+            }
         }
     };
     let status = response.status().as_u16();

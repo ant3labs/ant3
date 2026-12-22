@@ -23,6 +23,8 @@ Server 通过 `Transport` 实现 Worker 的 `RemoteTransport`。Gateway 和 Work
 
 Workshop 的能力投影和镜像同步已拆到 `api/workshop/capabilities.rs` 与 `api/workshop/sync.rs`。主文件保留路由、认证、Peer transport、dispatch 和 relay 适配。
 
+阶段 2 已补齐 Board 发布调用边界。Workshop dispatch 和 relay 通过 `handlers::publish_board` 调用无 HTTP 的发布业务入口，避免在 Server 内部再次构造 Axum Request。阶段 2 的 Server transport 收口已完成，Workshop 决策规则后续归入 Core / distributed 收口阶段。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nGateway / pairing / HTTP transport"] --> Adapter["RemoteTransport\nGateway 或 Workshop adapter"]
