@@ -699,6 +699,12 @@ pub fn direct_children_since(tx: &Transaction<'_>, anchor: &str) -> PResult<Vec<
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn direct_children_since(&self, anchor: &str) -> PResult<Vec<String>> {
+        self.transaction(|tx| direct_children_since(tx, anchor))
+    }
+}
+
 pub fn previous_input_seq(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
     Ok(tx.query_row(
         "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=? AND run_id IS NULL",

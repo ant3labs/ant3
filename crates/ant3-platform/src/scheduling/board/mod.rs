@@ -1043,19 +1043,6 @@ impl Store {
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
     }
-    // A recommendation, not a reservation. Past runs have different costs.
-    // Account for open branches and one integration per level before expanding.
-    fn split_budget(tx: &Transaction<'_>, root: &str, depth: i64) -> PResult<Value> {
-        let available = crate::energy::available(tx, root)?;
-        let (average, pending) = ant3_storage::repositories::energy::split_usage(tx, root)?;
-        Ok(ant3_core::scheduling::board::split_budget(
-            available,
-            average,
-            pending,
-            depth,
-            Settings::load(tx)?.energy.unknown_cost,
-        ))
-    }
     /// Diagnostic profiles describe individual runs, including peers and old
     /// attempts. Only the runner can describe the current model's authority.
     pub fn agent_board_view(
@@ -1091,45 +1078,77 @@ impl Store {
         if limit == 0 || limit > ant3_core::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
-        self.board_transaction(|tx| {
-            let s=active_scope(tx,run)?;
-            let root=s["root_id"].as_str().unwrap();
-            let ids=if neighborhood {
-                let mut anchors=vec![s["target_task_id"].as_str().unwrap().to_owned()];
-                if let Some(claimed)=s["claimed_task_id"].as_str() {anchors.push(claimed.to_owned());}
-                let mut visible=std::collections::BTreeSet::new();
-                for anchor in anchors {
-                    // Anchor plus its ancestor chain.
-                    let mut cursor=Some(anchor.clone());
-                    while let Some(id)=cursor {
-                        if !visible.insert(id.clone()) {break;}
-                        cursor=task(tx,&id)?["parent_id"].as_str().map(str::to_owned);
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"].as_str().unwrap_or_default();
+        let ids = if neighborhood {
+            let mut anchors = vec![scope["target_task_id"].as_str().unwrap_or_default().to_owned()];
+            if let Some(claimed) = scope["claimed_task_id"].as_str() {
+                anchors.push(claimed.to_owned());
+            }
+            let mut visible = std::collections::BTreeSet::new();
+            for anchor in anchors {
+                let mut cursor = Some(anchor.clone());
+                while let Some(id) = cursor {
+                    if !visible.insert(id.clone()) {
+                        break;
                     }
-                    // Direct children of the anchor.
-                    let children = ant3_storage::repositories::board::direct_children_since(tx, &anchor)?;
-                    visible.extend(children);
+                    cursor = self.board_task(&id)?["parent_id"].as_str().map(str::to_owned);
                 }
-                // Keep board order (created_at,rowid) within the neighborhood.
-                board_read_models::task_ids(tx,Some(root))?.into_iter().filter(|id|visible.contains(id)).collect::<Vec<_>>()
-            } else {
-                board_read_models::task_ids(tx,Some(root))?
-            };
-            let tasks=ids.iter().skip(offset).take(limit).map(|id|task(tx,id).map(|mut t| {
-                t.as_object_mut().unwrap().remove("workshop");
-                preview(t)
-            })).collect::<PResult<Vec<_>>>()?;
-            let next=offset.saturating_add(tasks.len());
-            let target=preview(task(tx,s["target_task_id"].as_str().unwrap())?);
-            let threshold = crate::settings::Settings::load(tx)?.traces.perception_threshold;
-            let field = crate::traces::traces_in(tx, root)?;
-            let signals: Vec<_> = field["traces"].as_array().unwrap().iter()
-                .take_while(|trail| trail["strength"].as_f64().unwrap_or_default() >= threshold)
-                .take(4)
-                .map(|trail| json!({"key":trail["key"],"kind":trail["kind"],"strength":trail["strength"]}))
-                .collect();
-            let budget = Self::split_budget(tx, root, target["depth"].as_i64().unwrap_or_default())?;
-            Ok(json!({"split_budget":budget,"signals":signals,"scope":s,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
-        })
+                visible.extend(self.database().direct_children_since(&anchor)?);
+            }
+            self.database()
+                .board_task_ids(Some(root))?
+                .into_iter()
+                .filter(|id| visible.contains(id))
+                .collect::<Vec<_>>()
+        } else {
+            self.database().board_task_ids(Some(root))?
+        };
+        let tasks = ids
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|id| {
+                let mut task = self.board_task(id)?;
+                task.as_object_mut().unwrap().remove("workshop");
+                Ok(preview(task))
+            })
+            .collect::<PResult<Vec<_>>>()?;
+        let next = offset.saturating_add(tasks.len());
+        let target = preview(self.board_task(scope["target_task_id"].as_str().unwrap_or_default())?);
+        let settings = self.settings_config()?;
+        let mut field = self.database().board_trace_entries(root)?;
+        let at = now();
+        for trace in &mut field {
+            let strength = trace["strength"].as_f64().unwrap_or_default();
+            let updated = trace["updated_at"].as_i64().unwrap_or_default();
+            trace["strength"] = json!(ant3_core::algorithms::traces::effective_strength_with(
+                strength, updated, at, settings.traces.half_life_ms(),
+            ));
+        }
+        field.sort_by(|a, b| {
+            b["strength"]
+                .as_f64()
+                .unwrap_or_default()
+                .total_cmp(&a["strength"].as_f64().unwrap_or_default())
+        });
+        let threshold = settings.traces.perception_threshold;
+        let signals: Vec<_> = field
+            .iter()
+            .take_while(|trail| trail["strength"].as_f64().unwrap_or_default() >= threshold)
+            .take(4)
+            .map(|trail| json!({"key":trail["key"],"kind":trail["kind"],"strength":trail["strength"]}))
+            .collect();
+        let available = self.database().energy_available(root)?;
+        let (average, pending) = self.database().split_usage(root)?;
+        let budget = ant3_core::scheduling::board::split_budget(
+            available,
+            average,
+            pending,
+            target["depth"].as_i64().unwrap_or_default(),
+            settings.energy.unknown_cost,
+        );
+        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
     }
     pub fn read_board_result(
         &self,

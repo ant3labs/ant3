@@ -116,29 +116,6 @@ pub(crate) fn trace_view(tx: &Transaction<'_>, root: &str, key: &str) -> PResult
     }))
 }
 
-pub(crate) fn traces_in(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    let mut entries = ant3_storage::repositories::traces::list(tx, root)?;
-    let at = now();
-    let cfg = Settings::load(tx)?.traces;
-    for entry in &mut entries {
-        let strength = entry["strength"].as_f64().unwrap_or_default();
-        let updated = entry["updated_at"].as_i64().unwrap_or_default();
-        entry["strength"] = json!(effective_strength_with(strength, updated, at, cfg.half_life_ms()));
-    }
-    entries.sort_by(|a, b| {
-        b["strength"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["strength"].as_f64().unwrap_or(0.0))
-    });
-    Ok(json!({
-        "root_id": root,
-        "traces": entries,
-        "half_life_ms": cfg.half_life_ms(),
-        "max_strength": cfg.max_strength,
-    }))
-}
-
 impl Store {
     /// Operator view of a root task's trace field.
     pub fn board_traces(&self, root: &str) -> PResult<Value> {

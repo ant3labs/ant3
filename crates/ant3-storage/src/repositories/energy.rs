@@ -256,3 +256,9 @@ pub fn split_usage(tx: &Transaction<'_>, root: &str) -> PResult<(Option<i64>, i6
         [root], |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
 }
+
+impl crate::Database {
+    pub fn split_usage(&self, root: &str) -> PResult<(Option<i64>, i64)> {
+        self.transaction(|tx| split_usage(tx, root))
+    }
+}
