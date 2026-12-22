@@ -74,6 +74,124 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 验收过程中创建的 `stage5-acp-smoke` Preset/Fleet 属于现有数据库中的运行态记录。由于数据库中存在一个会在 daemon 恢复时重新出现的同名活动 Fleet，停止 daemon 后保留了这些记录，没有直接修改 SQLite 删除它们。正式验收应使用隔离数据目录并在获得该目录授权后运行，避免污染用户的既有数据库。
 
+## 当前阶段 5 剩余问题
+
+### 1. Board `task()` 回执投影仍报 `storage_sqlite_1`
+
+隔离数据库已经可以：
+
+- 启动 daemon
+- 通过 `/health`
+- 保存模型服务
+- 发布 ACP Preset
+- 配置 ACP Executor
+- 创建 ACP Fleet
+- 创建 ready Instance
+
+发布 Board 任务时，任务写入、附件处理和会话上下文冻结已经完成，但最终 `task()` 回执投影返回：
+
+storage_sqlite_1
+
+这仍然阻塞：
+
+- Board ACP 执行
+- Board ACP 审批
+- ACP Timeline 事件游标核对
+- Board ACP 失败结算
+
+### 2. Board ACP 还没有真正跑到 `AcpHarnessBackend`
+
+此前现有数据库里的 Board 任务被历史 `worker-ant` 实例接走，实际执行档案是：
+
+{
+  "harness_backend": "ant3-harness"
+}
+
+隔离数据库则被 `task()` 投影问题挡住。
+
+### 3. ACP 权限审批还没有真实验收
+
+当前 transport 已实现：
+
+session/request_permission
+
+但还没有用一个会主动请求权限的 ACP Executor 验证：
+
+ACP request
+  -> approval record
+  -> HTTP approval callback
+  -> allow / reject
+  -> ACP response
+
+### 4. ACP Timeline 还没有完成事件游标验收
+
+统一报告已经验证：
+
+output
+stop_reason
+output_truncated
+executor
+harness_backend
+
+还需要从 `/api/v1/events` 独立核对：
+
+execution.acp_started
+execution.acp_update
+execution.acp_request
+execution.acp_result
+execution.text_delta
+execution.text_end
+execution.acp_failed
+
+### 5. ACP 失败结算还缺少真实错误注入
+
+代码路径已经存在，但还没有真实注入：
+
+- ACP 启动失败
+- 初始化协议版本错误
+- `session/new` 失败
+- 子进程断开
+- 未确认取消
+- 非法 `stopReason`
+
+需要确认失败后：
+
+Run = failed
+Lease = released
+Instance = ready
+error.code = preserved
+Timeline = retained
+
+### 6. 跨 Run ACP session 恢复仍未实现
+
+当前能力声明仍然是：
+
+{
+  "session_resume": false
+}
+
+同一个 Run 内可以复用 `session_id`，跨 Run、暂停恢复和 daemon 重启后的 ACP session 尚未持久化。
+
+## 已通过的检查
+
+cargo check --locked --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo run --locked --example quickstart --offline
+python3 .github/scripts/check-boundaries.py
+python3 .github/scripts/render-progress.py --check
+git diff --check
+
+quickstart：
+
+Ant³: 4 characters.
+Duplicate delivery reused the settled run: true
+
+边界检查：
+
+Workspace dependency boundaries PASS
+
+下一步的唯一硬阻塞是先修复全新数据库下的 `task()` 回执投影错误。修复后才能继续 Board ACP、权限审批和 Timeline 的真实 daemon 验收。
+
 ## 下一步
 
 1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
