@@ -855,16 +855,19 @@ impl Store {
     }
 
     pub fn board_snapshot(&self) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            let roots = board_read_models::snapshot_root_ids(tx, ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
-            let mut tasks=vec![];let mut agents=vec![];
-            for root in &roots {
-                for id in board_read_models::task_ids(tx,Some(root))? {tasks.push(preview(task(tx,&id)?));}
-                agents.extend(board_read_models::root_agents(tx, root)?);
+        let roots = self
+            .database()
+            .snapshot_root_ids(ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
+        let mut tasks = vec![];
+        let mut agents = vec![];
+        for root in &roots {
+            for id in self.database().board_task_ids(Some(root))? {
+                tasks.push(preview(self.board_task(&id)?));
             }
-            let count = board_read_models::root_count(tx)?;
-            Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
-        })
+            agents.extend(self.database().root_agents(root)?);
+        }
+        let count = self.database().board_root_count()?;
+        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
         self.routing_pending(true)

@@ -465,6 +465,24 @@ pub fn root_count(tx: &Transaction<'_>) -> PResult<usize> {
     )?)
 }
 
+impl crate::Database {
+    pub fn snapshot_root_ids(&self, limit: usize) -> PResult<Vec<String>> {
+        self.transaction(|tx| snapshot_root_ids(tx, limit))
+    }
+
+    pub fn board_task_ids(&self, root: Option<&str>) -> PResult<Vec<String>> {
+        self.transaction(|tx| task_ids(tx, root))
+    }
+
+    pub fn root_agents(&self, root: &str) -> PResult<Vec<Value>> {
+        self.transaction(|tx| root_agents(tx, root))
+    }
+
+    pub fn board_root_count(&self) -> PResult<usize> {
+        self.transaction(root_count)
+    }
+}
+
 pub fn pending_candidates(
     tx: &Transaction<'_>,
     include_collaborative: bool,
