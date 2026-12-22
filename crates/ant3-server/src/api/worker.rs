@@ -3,66 +3,8 @@ use ant3_link::WORKER_ID_HEADER;
 use ant3_platform::scheduling::leases::RunLease;
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
-pub(crate) const OUTPUT_BYTES: usize = 256 * 1024;
-
-#[derive(serde::Serialize, Deserialize)]
-#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Operation {
-    Claim,
-    Offer,
-    OfferWorkspace,
-    ToolPermit {lease:RunLease, name:String, id:String, digest:String},
-    ToolReceipt {lease:RunLease,name:String,id:String,success:bool,exit_code:Option<i32>,digest:String},
-    PublishFile {lease:RunLease, name:String, data:String, digest:String},
-    Board {
-        lease: RunLease,
-        call: ant3::Call,
-    },
-    Changes { lease: RunLease, after: i64 },
-    Start {
-        lease: RunLease,
-    },
-    Renew {
-        lease: RunLease,
-    },
-    Progress {
-        lease: RunLease,
-        message: String,
-        key: String,
-    },
-    Finish {
-        lease: RunLease,
-        outcome: Outcome,
-    },
-}
-
-#[derive(serde::Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Outcome {
-    Answer { text: String },
-    Observation { text: String, facts: Value },
-    Failed,
-    Cancelled,
-}
-
-#[derive(serde::Serialize, Deserialize)]
-pub struct Assignment {
-    pub lease: RunLease,
-    pub task: String,
-    pub instructions: String,
-    #[serde(default)]
-    pub checkpoint: Option<Value>,
-    #[serde(default)]
-    pub tools: Vec<ant3::ToolSpec>,
-    #[serde(default)]
-    pub required_tools: Vec<String>,
-    #[serde(default)]
-    pub agent_id: Option<String>,
-    #[serde(default)]
-    pub task_id: Option<String>,
-    #[serde(default)]
-    pub root_id: Option<String>,
-}
+pub(crate) const OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
+pub(crate) use ant3_worker::remote::{Assignment, Operation, Outcome};
 
 pub(super) async fn service(
     State(app): State<App>,

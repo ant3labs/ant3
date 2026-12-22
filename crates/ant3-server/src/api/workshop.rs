@@ -280,7 +280,7 @@ pub(crate) fn start(
                         running.spawn(async move {
                             let _permit = permit;
                             let _core=core;
-                            let transport = remote_worker::Transport::Workshop(&peer,store.as_ref());
+                            let transport = remote_worker::Transport::workshop(&peer,store.as_ref());
                             if let Err(err) =
                                 remote_worker::execute(&transport, model.clone(), assignment).await
                             {
