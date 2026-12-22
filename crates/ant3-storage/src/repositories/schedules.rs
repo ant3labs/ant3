@@ -1,6 +1,7 @@
 //! Storage-owned schedule tables and projections.
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::json;
 
 pub fn upsert_schedule(
     tx: &Transaction<'_>,
@@ -49,6 +50,31 @@ pub fn insert_file_watch(tx: &Transaction<'_>, task: &str, folder: &str, path: &
 
 pub fn schedule_count(tx: &Transaction<'_>) -> PResult<usize> {
     Ok(tx.query_row("SELECT count(*) FROM board_schedules", [], |row| row.get(0))?)
+}
+
+pub struct CreateBoardSchedule<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
+    pub collaboration: bool,
+    pub review_level: &'a str,
+    pub verification: Option<&'a str>,
+    pub energy_budget: i64,
+    pub due: i64,
+    pub interval: Option<i64>,
+    pub publication: &'a str,
+    pub calendar: Option<&'a str>,
+    pub file_folder: Option<&'a str>,
+    pub file_path: Option<&'a str>,
+    pub file_version: Option<&'a str>,
+    pub reference_task: Option<&'a str>,
+    pub recent_turns: usize,
+    pub older_turns: usize,
+    pub command_key: &'a str,
+    pub fingerprint: &'a str,
+    pub at: i64,
+    pub max_schedules: usize,
 }
 
 pub fn mark_scheduled(tx: &Transaction<'_>, task: &str) -> PResult<()> {
@@ -131,6 +157,112 @@ pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<Sched
 }
 
 impl crate::Database {
+    pub fn schedule_folder_for_path(&self, path: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| folder_for_path(tx, path))
+    }
+
+    pub fn create_board_schedule(&self, command: CreateBoardSchedule<'_>) -> PResult<String> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                "schedule",
+                command.command_key,
+                command.fingerprint,
+            )? {
+                return value["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| crate::fault(500, "invalid_schedule_receipt"));
+            }
+            crate::repositories::plugin_state::require_enabled(tx)?;
+            if schedule_count(tx)? >= command.max_schedules {
+                return Err(crate::fault(409, "board_schedule_limit"));
+            }
+            if command.file_folder.is_some()
+                != (command.file_path.is_some() && command.file_version.is_some())
+            {
+                return Err(crate::fault(400, "watch_registered_file_required"));
+            }
+            crate::repositories::board_transitions::insert_task(
+                tx,
+                crate::repositories::board_transitions::TaskInsert {
+                    id: command.id,
+                    root: command.id,
+                    parent: None,
+                    title: command.title,
+                    instructions: command.instructions,
+                    acceptance: command.acceptance,
+                    depth: 0,
+                    source: None,
+                    state: "pending",
+                    created_at: command.at,
+                },
+            )?;
+            crate::repositories::board_transitions::set_root_policy(
+                tx,
+                command.id,
+                command.collaboration,
+                command.review_level,
+                command.verification,
+            )?;
+            crate::repositories::energy::init(tx, command.id, command.energy_budget)?;
+            mark_scheduled(tx, command.id)?;
+            upsert_schedule(
+                tx,
+                command.id,
+                command.due,
+                command.interval,
+                command.publication,
+                command.calendar,
+            )?;
+            clear_file_watch(tx, command.id)?;
+            if let (Some(folder), Some(path), Some(version)) = (
+                command.file_folder,
+                command.file_path,
+                command.file_version,
+            ) {
+                insert_file_watch(tx, command.id, folder, path, version)?;
+            }
+            if let Some(snapshot) = crate::repositories::conversation::schedule_context(
+                tx,
+                command.id,
+                command.reference_task,
+                command.recent_turns,
+                command.older_turns,
+            )? {
+                crate::repositories::conversation::save_context(tx, command.id, &snapshot)?;
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "board.task_published",
+                command.id,
+                &json!({
+                    "root_id": command.id,
+                    "parent_id": null,
+                    "source_run_id": null,
+                    "state": "pending"
+                }),
+                command.at,
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.task_scheduled",
+                command.id,
+                &json!({"due_at": command.due, "interval_ms": command.interval}),
+                command.at,
+            )?;
+            let response = json!({"id": command.id});
+            crate::repositories::board_transitions::receipt(
+                tx,
+                "schedule",
+                command.command_key,
+                command.fingerprint,
+                response,
+            )?;
+            Ok(command.id.to_owned())
+        })
+    }
+
     pub fn schedule_records(&self) -> PResult<Vec<(String, ScheduleRecord)>> {
         self.transaction(|tx| {
             scheduled_ids(tx)?

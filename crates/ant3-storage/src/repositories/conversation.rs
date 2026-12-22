@@ -1,6 +1,7 @@
 //! Storage-owned conversation snapshots and history read models.
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::Value;
 
 const TURN: &str = "json_object('task_id',t.id,'title',t.title,'user',t.instructions,'state',t.state,'reply',coalesce(json_extract(t.result,'$.output'),(SELECT json_extract(r.review_result,'$.output') FROM runs r WHERE r.review_task_id=t.id ORDER BY r.review_created_at DESC,r.review_order DESC LIMIT 1)),'review',(SELECT json_object('decision',r.review_decision,'feedback',r.review_feedback) FROM runs r WHERE r.review_task_id=t.id AND r.review_author_kind='operator' ORDER BY r.review_created_at DESC,r.review_order DESC LIMIT 1))";
 
@@ -120,6 +121,150 @@ pub fn merge_history_files(tx: &Transaction<'_>, root: &str, handles: &str) -> P
 pub fn save_context(tx: &Transaction<'_>, task: &str, body: &str) -> PResult<()> {
     tx.execute("INSERT INTO board_conversation_context(task_id,snapshot) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET snapshot=excluded.snapshot", params![task,body])?;
     Ok(())
+}
+
+fn excerpt(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let start = text.floor_char_boundary(limit * 2 / 3);
+    let end = text.ceil_char_boundary(text.len() - limit / 3);
+    format!("{}\n[…]\n{}", &text[..start], &text[end..])
+}
+
+fn shorten(mut turn: Value, user_limit: usize, reply_limit: usize) -> Value {
+    if let Some(user) = turn["user"].as_str() {
+        let user = user
+            .strip_prefix("[原任务时间线](ant3-task:")
+            .and_then(|body| body.split_once(")\n\n").map(|(_, body)| body))
+            .unwrap_or(user);
+        turn["user"] = serde_json::json!(excerpt(user, user_limit));
+    }
+    if let Some(reply) = turn["reply"].as_str() {
+        turn["reply"] = serde_json::json!(excerpt(reply, reply_limit));
+    }
+    if let Some(feedback) = turn["review"]["feedback"].as_str() {
+        turn["review"]["feedback"] = serde_json::json!(excerpt(feedback, user_limit / 2));
+    }
+    turn
+}
+
+fn content_digest(content: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "sha256:{}",
+        Sha256::digest(content.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
+fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
+    if turn["state"] != "completed" {
+        return Ok(());
+    }
+    let Some(reply) = turn["reply"].as_str() else {
+        return Ok(());
+    };
+    let artifacts = delivered_artifacts(tx, turn["task_id"].as_str().unwrap_or_default(), reply)?
+        .into_iter()
+        .map(|row| {
+            let mut file = serde_json::json!({
+                "id": row.id,
+                "name": row.name,
+                "digest": row.digest,
+                "bytes": row.bytes
+            });
+            if let Some(text) = row.content
+                && content_digest(&text) == file["digest"]
+            {
+                let mut offset = 0;
+                let mut outline = Vec::new();
+                for line in text.split_inclusive('\n') {
+                    let heading = line.trim_start_matches('#');
+                    if heading.len() != line.len() && heading.starts_with(' ') {
+                        outline.push(serde_json::json!([offset, excerpt(heading.trim(), 80)]));
+                        if outline.len() >= 16 {
+                            break;
+                        }
+                    }
+                    offset += line.chars().count();
+                }
+                if !outline.is_empty() {
+                    file["outline"] = serde_json::json!(outline);
+                }
+            }
+            Ok(file)
+        })
+        .collect::<PResult<Vec<Value>>>()?;
+    if !artifacts.is_empty() {
+        turn["readable_artifacts"] = serde_json::json!(artifacts);
+    }
+    Ok(())
+}
+
+pub fn schedule_context(
+    tx: &Transaction<'_>,
+    task: &str,
+    reference: Option<&str>,
+    recent_limit: usize,
+    older_limit: usize,
+) -> PResult<Option<String>> {
+    let source = reference
+        .map(|id| {
+            crate::repositories::resource_ids::resolve(
+                tx,
+                crate::repositories::resource_ids::ResourceKind::Task,
+                id,
+            )
+        })
+        .transpose()?
+        .flatten()
+        .unwrap_or_default();
+    let mut referenced = if source.is_empty() {
+        None
+    } else {
+        turn(tx, &source)?
+            .map(|body| -> PResult<Value> { Ok(serde_json::from_str(&body)?) })
+            .transpose()?
+    };
+    if let Some(turn) = referenced.as_mut() {
+        index_delivered(tx, turn)?;
+        *turn = shorten(std::mem::take(turn), 2400, 4800);
+    }
+    let turns = turns_except(tx, task, &source, recent_limit + older_limit)?;
+    if turns.is_empty() && referenced.is_none() {
+        return Ok(None);
+    }
+    let mut recent = Vec::new();
+    let mut older = Vec::new();
+    for (index, body) in turns.iter().enumerate().rev() {
+        let mut turn: Value = serde_json::from_str(body)?;
+        if index < recent_limit && source.is_empty() {
+            index_delivered(tx, &mut turn)?;
+        }
+        if index < recent_limit {
+            recent.push(shorten(turn, 1500, 2000));
+        } else {
+            older.push(shorten(turn, 350, 450));
+        }
+    }
+    if task == source {
+        recent.clear();
+        older.clear();
+        for body in continuation_history(tx, task, recent_limit)?.iter().rev() {
+            recent.push(shorten(serde_json::from_str(body)?, 1500, 2000));
+        }
+    }
+    Ok(Some(
+        serde_json::json!({
+            "older_turn_excerpts": older,
+            "recent_turns": recent,
+            "referenced_task": referenced
+        })
+        .to_string(),
+    ))
 }
 pub fn authorized_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
     Ok(tx.query_row("SELECT b.root_id FROM board_members b JOIN board_tasks t ON t.id=b.claimed_task_id JOIN runs r ON r.id=b.run_id WHERE b.run_id=? AND t.run_id=r.id AND t.state='running' AND r.state='running' AND r.cancel_requested=0", [run], |row| row.get(0)).optional()?)

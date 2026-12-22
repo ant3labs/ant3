@@ -231,19 +231,68 @@ impl Store {
     ) -> PResult<Value> {
         key_valid(key)?;
         let fingerprint = serde_json::to_string(&(publication, schedule))?;
-        self.board_transaction(|tx| {
-            if let Some(prior) = replay(tx, "schedule", key, &fingerprint)? {
-                return task(
-                    tx,
-                    prior["id"]
-                        .as_str()
-                        .ok_or_else(|| fault(500, "invalid_schedule_receipt"))?,
-                );
+        publication.validate()?;
+        let at = now();
+        let (due, interval, calendar) = schedule.timing(at)?;
+        let settings = self.settings_config()?;
+        let review_level = ant3_core::scheduling::board::root_review_level(
+            settings.collaboration,
+            settings.review_level,
+            publication,
+        )?;
+        let review_level = json!(review_level)
+            .as_str()
+            .ok_or_else(|| fault(500, "invalid_review_level"))?
+            .to_owned();
+        let verification = publication
+            .verification
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let publication_body = serde_json::to_string(publication)?;
+        let (file_folder, file_path, file_version) = match schedule {
+            Schedule::File(path) => {
+                let folder = self
+                    .database()
+                    .schedule_folder_for_path(path)?
+                    .ok_or_else(|| fault(400, "watch_registered_file_required"))?;
+                let version = version(path)
+                    .ok_or_else(|| fault(400, "watch_registered_file_required"))?;
+                (Some(folder), Some(path.clone()), Some(version))
             }
-            let id = create(tx, publication, schedule)?;
-            receipt(tx, "schedule", key, &fingerprint, json!({"id":id}))?;
-            task(tx, &id)
-        })
+            _ => (None, None, None),
+        };
+        let id = crate::identity::new_id();
+        let id = self.database().create_board_schedule(
+            ant3_storage::repositories::schedules::CreateBoardSchedule {
+                id: &id,
+                title: &publication.title,
+                instructions: &publication.instructions,
+                acceptance: &publication.acceptance,
+                collaboration: settings.collaboration,
+                review_level: &review_level,
+                verification: verification.as_deref(),
+                energy_budget: publication
+                    .energy_budget
+                    .unwrap_or(settings.energy.default_budget),
+                due,
+                interval,
+                publication: &publication_body,
+                calendar: calendar.as_deref(),
+                file_folder: file_folder.as_deref(),
+                file_path: file_path.as_deref(),
+                file_version: file_version.as_deref(),
+                reference_task: ant3_core::board::task_reference(&publication.instructions)
+                    .map(|(id, _)| id),
+                recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                command_key: key,
+                fingerprint: &fingerprint,
+                at,
+                max_schedules: MAX_SCHEDULES,
+            },
+        )?;
+        self.board_task(&id)
     }
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
