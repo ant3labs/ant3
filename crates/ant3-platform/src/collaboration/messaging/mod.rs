@@ -2,7 +2,6 @@
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use ant3_plugin_api::identity::valid_name;
-use crate::identity::new_id;
 use crate::scheduling::runs::outcome_unknown;
 use crate::{
     store::{Store, event},
@@ -17,17 +16,6 @@ pub use ant3_core::messaging::{MessageAction, MessageInput, MessageQuery};
 pub enum Sender<'a> {
     Operator,
     AgentRun(&'a str),
-}
-fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    ant3_storage::repositories::messages::command(tx, key, fingerprint)
-}
-fn save_command(
-    tx: &Transaction<'_>,
-    key: &str,
-    fingerprint: &str,
-    response: &Value,
-) -> PResult<()> {
-    ant3_storage::repositories::messages::save_command(tx, key, fingerprint, response)
 }
 fn valid_key(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
@@ -55,78 +43,31 @@ impl Store {
         {
             return Err(fault(400, "invalid_message"));
         }
-        self.transaction(|tx| {
-            // Transport retries check the command before mutable lifecycle/capability state.
-            let namespace=match sender {Sender::Operator=>"operator".to_owned(),Sender::AgentRun(run)=>format!("run:{run}")};
-            let command_key=format!("message:{namespace}:{recipient}:{key}");
-            let fingerprint=serde_json::to_string(input)?;
-            if let Some(receipt)=command(tx,&command_key,&fingerprint)? {return Ok(receipt);}
-            if matches!(sender,Sender::Operator) {ant3_storage::repositories::plugin_state::require_enabled(tx)?;}
-            crate::lifecycle::reconcile(tx)?;
-            let (recipient_state, recipient_fleet) = ant3_storage::repositories::messages::recipient_state_fleet(tx, recipient)?
-                .ok_or_else(||fault(404,"instance_not_found"))?;
-            if ["terminated","draining"].contains(&recipient_state.as_str()) {return Err(fault(409,"message_recipient_terminal"));}
-            let mut sender_id=None;let mut source_run=None;let mut cause=input.causation_id.clone();let mut correlation=input.correlation_id.clone();let mut depth=0i64;let mut sender_roots:Vec<String>=Vec::new();
-            if let Sender::AgentRun(run)=sender {
-                if input.correlation_id.is_some()||input.causation_id.is_some() {return Err(fault(400,"agent_message_context_is_host_owned"));}
-                let (agent, fleet, state) = ant3_storage::repositories::messages::sender_run_context(tx, run)?
-                    .ok_or_else(||fault(404,"run_not_found"))?;
-                if state!="running" {return Err(fault(409,"message_source_run_not_running"));}
-                let source_state = ant3_storage::repositories::messages::instance_state(tx, &agent)?;
-                let cancelled = ant3_storage::repositories::messages::run_cancelled(tx, run)?;
-                if source_state!="busy"||cancelled {return Err(fault(409,"message_source_stopping"));}
-                let previous = ant3_storage::repositories::messages::previous_inbox_message(tx, run)?;
-                if let Some((id,root,hops))=previous {cause=Some(id);correlation=Some(root);depth=hops+1;}
-                else {correlation=Some(run.to_owned());}
-                // Stigmergy recruitment: a board-engaged peer may hand off to
-                // any live peer instance; the sender's roots propagate to the
-                // recipient so replies stay in scope. Non-board runs keep the
-                // same-fleet boundary.
-                sender_roots = ant3_storage::repositories::messages::board_roots_for_instance(tx, &agent)?;
-                if fleet!=recipient_fleet && sender_roots.is_empty() {
-                    return Err(fault(403,"message_recipient_out_of_scope"));
-                }
-                let count = ant3_storage::repositories::messages::source_run_message_count(tx, run)?;
-                if count>=ant3_core::limits::MESSAGES_PER_RUN {return Err(fault(409,"message_run_quota_exceeded"));}
-                sender_id=Some(agent);source_run=Some(run.to_owned());
-            } else if let Some(parent)=&cause {
-                let (root, hops) = ant3_storage::repositories::messages::causation_context(tx, parent)?
-                    .ok_or_else(||fault(404,"causation_message_not_found"))?;
-                if correlation.as_ref().is_some_and(|c|c!=&root) {return Err(fault(400,"message_causal_context_conflict"));}
-                correlation=Some(root);depth=hops+1;
-            }
-            if depth>ant3_core::limits::MESSAGE_CAUSAL_DEPTH {return Err(fault(409,"message_hop_limit"));}
-            let (pending, recipient_pending) = ant3_storage::repositories::messages::backlog_counts(tx, recipient)?;
-            if pending>=ant3_core::limits::MESSAGES_PENDING_TOTAL||recipient_pending>=ant3_core::limits::MESSAGES_PENDING_PER_RECIPIENT {return Err(fault(409,"message_backlog_full"));}
-            let message=new_id();let correlation=correlation.unwrap_or_else(||message.clone());
-            let count = ant3_storage::repositories::messages::correlation_count(tx, &correlation)?;
-            if count>=ant3_core::limits::MESSAGES_PER_CORRELATION {return Err(fault(409,"message_correlation_quota_exceeded"));}
-            ant3_storage::repositories::messages::insert_message(tx, ant3_storage::repositories::messages::MessageInsert {
-                id: &message,
-                sender_kind: if sender_id.is_some() { "agent" } else { "operator" },
-                sender_instance: sender_id.as_deref(),
-                source_run: source_run.as_deref(),
-                recipient,
-                text: &input.text,
-                correlation: &correlation,
-                causation: cause.as_deref(),
-                depth,
-                at: now(),
-            })?;
-            event(tx,"message.accepted",&message,json!({"sender_instance_id":sender_id,"source_run_id":source_run,"recipient_id":recipient,"correlation_id":correlation,"causation_id":cause,"depth":depth}))?;
-            if let Some(run)=source_run {
-                // Recruitment carries scope: the recipient joins the sender's
-                // board roots so the handoff and any reply stay in scope.
-                for root in &sender_roots {
-                    let exists = ant3_storage::repositories::messages::recruited_member_exists(tx, recipient, root)?;
-                    if !exists {
-                        ant3_storage::repositories::messages::recruit_member(tx, recipient, root, &message, now())?;
-                        event(tx,"board.peer_recruited",root,json!({"instance_id":recipient,"via_message":message,"source_run_id":run}))?;
-                    }
-                }
-            }
-            let receipt=json!({"id":message,"recipient_id":recipient,"delivery_state":"pending","links":{"message":format!("/api/v1/messages/{message}")}});
-            save_command(tx,&command_key,&fingerprint,&receipt)?;Ok(receipt)
+        self.reconcile_lifecycle()?;
+        let namespace = match sender {
+            Sender::Operator => "operator".to_owned(),
+            Sender::AgentRun(run) => format!("run:{run}"),
+        };
+        let command_key = format!("message:{namespace}:{recipient}:{key}");
+        let fingerprint = serde_json::to_string(input)?;
+        if let Some(receipt) = self.database().message_command(&command_key, &fingerprint)? {
+            return Ok(receipt);
+        }
+        self.database().send_message(&ant3_storage::repositories::messages::SendMessageCommand {
+            command_key: &command_key,
+            fingerprint: &fingerprint,
+            operator: matches!(sender, Sender::Operator),
+            sender_run: match sender { Sender::Operator => None, Sender::AgentRun(run) => Some(run) },
+            recipient,
+            text: &input.text,
+            correlation_id: input.correlation_id.as_deref(),
+            causation_id: input.causation_id.as_deref(),
+            max_run_messages: ant3_core::limits::MESSAGES_PER_RUN,
+            max_pending_total: ant3_core::limits::MESSAGES_PENDING_TOTAL,
+            max_pending_recipient: ant3_core::limits::MESSAGES_PENDING_PER_RECIPIENT,
+            max_correlation_messages: ant3_core::limits::MESSAGES_PER_CORRELATION,
+            max_causal_depth: ant3_core::limits::MESSAGE_CAUSAL_DEPTH,
+            at: now(),
         })
     }
     pub fn message(&self, id: &str) -> PResult<Value> {

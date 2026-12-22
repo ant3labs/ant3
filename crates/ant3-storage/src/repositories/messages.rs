@@ -3,6 +3,23 @@ use crate::{PResult, error::fault};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
+pub struct SendMessageCommand<'a> {
+    pub command_key: &'a str,
+    pub fingerprint: &'a str,
+    pub operator: bool,
+    pub sender_run: Option<&'a str>,
+    pub recipient: &'a str,
+    pub text: &'a str,
+    pub correlation_id: Option<&'a str>,
+    pub causation_id: Option<&'a str>,
+    pub max_run_messages: i64,
+    pub max_pending_total: i64,
+    pub max_pending_recipient: i64,
+    pub max_correlation_messages: i64,
+    pub max_causal_depth: i64,
+    pub at: i64,
+}
+
 const SELECT: &str = "SELECT json_object('seq',m.seq,'id',m.id,'sender_kind',m.sender_kind,'sender_instance_id',m.sender_instance_id,'source_run_id',m.source_run_id,'recipient_id',m.recipient_id,'text_preview',substr(m.text,1,160),'correlation_id',m.correlation_id,'causation_id',m.causation_id,'depth',m.depth,'created_at',m.created_at,'delivery_state',m.delivery_state,'delivery_attempts',m.delivery_attempts,'delivered_at',m.delivered_at,'delivery_error',m.delivery_error,'inbox_state',m.inbox_state,'run_id',m.inbox_run_id,'received_at',m.received_at,'ack_at',m.ack_at,'finished_at',m.finished_at,'error',m.inbox_error,'resolution',coalesce(m.inbox_resolution,m.delivery_resolution),'resolved_at',coalesce(m.inbox_resolved_at,m.delivery_resolved_at)) FROM messages m";
 
 pub fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
@@ -51,6 +68,117 @@ pub fn recent(tx: &Transaction<'_>, limit: usize) -> PResult<Vec<Value>> {
 }
 
 impl crate::Database {
+    pub fn message_command(&self, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
+        self.transaction(|tx| command(tx, key, fingerprint))
+    }
+
+    pub fn send_message(&self, input: &SendMessageCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(receipt) = command(tx, input.command_key, input.fingerprint)? {
+                return Ok(receipt);
+            }
+            if input.operator {
+                crate::repositories::plugin_state::require_enabled(tx)?;
+            }
+            let (recipient_state, recipient_fleet) = recipient_state_fleet(tx, input.recipient)?
+                .ok_or_else(|| crate::fault(404, "instance_not_found"))?;
+            if ["terminated", "draining"].contains(&recipient_state.as_str()) {
+                return Err(crate::fault(409, "message_recipient_terminal"));
+            }
+            let mut sender_id = None;
+            let mut source_run = None;
+            let mut cause = input.causation_id.map(str::to_owned);
+            let mut correlation = input.correlation_id.map(str::to_owned);
+            let mut depth = 0_i64;
+            let mut sender_roots = Vec::new();
+            if let Some(run) = input.sender_run {
+                if input.correlation_id.is_some() || input.causation_id.is_some() {
+                    return Err(crate::fault(400, "agent_message_context_is_host_owned"));
+                }
+                let (agent, fleet, state) = sender_run_context(tx, run)?
+                    .ok_or_else(|| crate::fault(404, "run_not_found"))?;
+                if state != "running" {
+                    return Err(crate::fault(409, "message_source_run_not_running"));
+                }
+                if instance_state(tx, &agent)? != "busy" || run_cancelled(tx, run)? {
+                    return Err(crate::fault(409, "message_source_stopping"));
+                }
+                if let Some((id, root, hops)) = previous_inbox_message(tx, run)? {
+                    cause = Some(id);
+                    correlation = Some(root);
+                    depth = hops + 1;
+                } else {
+                    correlation = Some(run.to_owned());
+                }
+                sender_roots = board_roots_for_instance(tx, &agent)?;
+                if fleet != recipient_fleet && sender_roots.is_empty() {
+                    return Err(crate::fault(403, "message_recipient_out_of_scope"));
+                }
+                if source_run_message_count(tx, run)? >= input.max_run_messages {
+                    return Err(crate::fault(409, "message_run_quota_exceeded"));
+                }
+                sender_id = Some(agent);
+                source_run = Some(run.to_owned());
+            } else if let Some(parent) = &cause {
+                let (root, hops) = causation_context(tx, parent)?
+                    .ok_or_else(|| crate::fault(404, "causation_message_not_found"))?;
+                if correlation.as_ref().is_some_and(|value| value != &root) {
+                    return Err(crate::fault(400, "message_causal_context_conflict"));
+                }
+                correlation = Some(root);
+                depth = hops + 1;
+            }
+            if depth > input.max_causal_depth {
+                return Err(crate::fault(409, "message_hop_limit"));
+            }
+            let (pending, recipient_pending) = backlog_counts(tx, input.recipient)?;
+            if pending >= input.max_pending_total || recipient_pending >= input.max_pending_recipient {
+                return Err(crate::fault(409, "message_backlog_full"));
+            }
+            let message = uuid::Uuid::new_v4().simple().to_string();
+            let correlation = correlation.unwrap_or_else(|| message.clone());
+            if correlation_count(tx, &correlation)? >= input.max_correlation_messages {
+                return Err(crate::fault(409, "message_correlation_quota_exceeded"));
+            }
+            insert_message(tx, MessageInsert {
+                id: &message,
+                sender_kind: if sender_id.is_some() { "agent" } else { "operator" },
+                sender_instance: sender_id.as_deref(),
+                source_run: source_run.as_deref(),
+                recipient: input.recipient,
+                text: input.text,
+                correlation: &correlation,
+                causation: cause.as_deref(),
+                depth,
+                at: input.at,
+            })?;
+            crate::repositories::events::append_tx(
+                tx,
+                "message.accepted",
+                &message,
+                &serde_json::json!({"sender_instance_id":sender_id,"source_run_id":source_run,"recipient_id":input.recipient,"correlation_id":correlation,"causation_id":cause,"depth":depth}),
+                input.at,
+            )?;
+            if let Some(run) = source_run {
+                for root in &sender_roots {
+                    if !recruited_member_exists(tx, input.recipient, root)? {
+                        recruit_member(tx, input.recipient, root, &message, input.at)?;
+                        crate::repositories::events::append_tx(
+                            tx,
+                            "board.peer_recruited",
+                            root,
+                            &serde_json::json!({"instance_id":input.recipient,"via_message":message,"source_run_id":run}),
+                            input.at,
+                        )?;
+                    }
+                }
+            }
+            let receipt = serde_json::json!({"id":message,"recipient_id":input.recipient,"delivery_state":"pending","links":{"message":format!("/api/v1/messages/{message}")}});
+            save_command(tx, input.command_key, input.fingerprint, &receipt)?;
+            Ok(receipt)
+        })
+    }
+
     pub fn message(&self, id: &str) -> PResult<Value> {
         self.transaction(|tx| detail(tx, id))
     }
