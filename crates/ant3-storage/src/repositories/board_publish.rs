@@ -17,8 +17,18 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub verification: Option<&'a str>,
     pub energy_budget: i64,
     pub automatic_title: bool,
+    pub preserved: Option<PreservedPublication<'a>>,
+    pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
     pub at: i64,
+}
+
+pub struct PreservedPublication<'a> {
+    pub workshop: &'a str,
+    pub artifact: &'a str,
+    pub digest: &'a str,
+    pub name: &'a str,
+    pub media_type: &'a str,
 }
 
 fn task_receipt(
@@ -38,6 +48,15 @@ fn task_receipt(
     value["can_continue"] = json!(false);
     value["trace"] = Value::Null;
     value["reuse_count"] = json!(0);
+    let attachments = crate::registry::board::attachment_metadata(tx, task)?;
+    if !attachments.is_empty() {
+        value["attachments"] = json!(attachments
+            .into_iter()
+            .map(|(name, media_type, bytes)| {
+                json!({"name":name,"media_type":media_type,"bytes":bytes})
+            })
+            .collect::<Vec<_>>());
+    }
     value["energy"] = json!({
         "budget": energy_budget,
         "spent": 0,
@@ -86,6 +105,20 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
         command.verification,
     )?;
     crate::repositories::energy::init(tx, command.id, command.energy_budget)?;
+    if let Some(file) = &command.preserved {
+        crate::registry::board::insert_preserved_attachment(
+            tx,
+            crate::registry::board::PreservedAttachmentRecord {
+                task: command.id,
+                workshop: file.workshop,
+                artifact: file.artifact,
+                digest: file.digest,
+                name: file.name,
+                media_type: file.media_type,
+                max_bytes: command.max_attachment_bytes,
+            },
+        )?;
+    }
     crate::repositories::events::append_tx(
         tx,
         "board.task_published",

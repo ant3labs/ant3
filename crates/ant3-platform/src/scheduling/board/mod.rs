@@ -705,7 +705,13 @@ impl Store {
         } else {
             fingerprint
         };
-        let simple_root = matches!(&attachments, PublicationFiles::Inline(files) if files.is_empty())
+        let preserved = match &attachments {
+            PublicationFiles::Inline([]) => None,
+            PublicationFiles::Preserved(file) => Some(file),
+            _ => None,
+        };
+        let simple_root = (matches!(&attachments, PublicationFiles::Inline([]))
+            || preserved.is_some())
             && reply_to.is_none()
             && participation.is_none()
             && lineage.is_none()
@@ -743,6 +749,16 @@ impl Store {
                         .energy_budget
                         .unwrap_or(settings.energy.default_budget),
                     automatic_title: automatic,
+                    preserved: preserved.map(|file| {
+                        ant3_storage::repositories::board_publish::PreservedPublication {
+                            workshop: file.workshop,
+                            artifact: file.artifact,
+                            digest: file.digest,
+                            name: file.name,
+                            media_type: file.media_type,
+                        }
+                    }),
+                    max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                     at: now(),
                 },
