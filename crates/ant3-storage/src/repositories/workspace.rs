@@ -265,4 +265,12 @@ impl crate::Database {
             Ok(())
         })
     }
+
+    pub fn workspace_run_artifacts(&self, run: &str, limit: usize) -> PResult<Vec<String>> {
+        self.transaction(|tx| {
+            let instance = instance_for_run(tx, run)
+                .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
+            artifacts(tx, Some(&instance), limit)
+        })
+    }
 }

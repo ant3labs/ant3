@@ -270,10 +270,13 @@ impl Store {
         Ok(bytes)
     }
     pub fn run_workspace_artifacts(&self, run: &str) -> PResult<Value> {
-        self.transaction(|tx|{
-        let instance=scope(tx,run)?;
-        let items=ant3_storage::repositories::workspace::artifacts(tx,Some(&instance),100)?.into_iter().map(|r|Ok(serde_json::from_str::<Value>(&r)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items,"untrusted_evidence":true}))
-    })
+        let items = self
+            .database()
+            .workspace_run_artifacts(run, 100)?
+            .into_iter()
+            .map(|r| Ok(serde_json::from_str::<Value>(&r)?))
+            .collect::<PResult<Vec<_>>>()?;
+        Ok(json!({"artifacts":items,"untrusted_evidence":true}))
     }
     pub fn read_workspace_artifact(&self, run: &str, id: &str) -> PResult<Value> {
         self.transaction(|tx| {
