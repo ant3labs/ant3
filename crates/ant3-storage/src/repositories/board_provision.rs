@@ -21,7 +21,7 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-fn provision(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand<'_>) -> PResult<Value> {
+pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand<'_>) -> PResult<Value> {
     crate::repositories::plugin_state::require_enabled(tx)?;
     if command.reason.len() > 512 {
         return Err(fault(400, "invalid_board_route"));
@@ -128,7 +128,7 @@ impl crate::Database {
         &self,
         command: ProvisionBoardTaskCommand<'_>,
     ) -> PResult<Value> {
-        self.immediate_transaction(|tx| provision(tx, &command))
+        self.immediate_transaction(|tx| provision_in_tx(tx, &command))
     }
 }
 

@@ -799,7 +799,27 @@ impl Store {
         let inline_publish = matches!(&attachments, PublicationFiles::Inline(_));
         let simple_participation = participation.is_some() && lineage.is_none();
         let simple_successor = participation.is_some() && lineage.is_some() && inline_checkpoint.is_some();
-        let simple_root = reply_to.is_none()
+        let simple_id = new_id();
+        let reply_route = if let Some(instance) = reply_to
+            && participation.is_none()
+            && lineage.is_none()
+            && let Some((source, _)) = ant3_core::board::task_reference(&input.instructions)
+        {
+            let instance = self
+                .database()
+                .resolve_resource(ant3_storage::registry::resources::ResourceKind::Instance, instance)?
+                .ok_or_else(|| fault(400, "invalid_reply_target"))?;
+            Some(self.database().reply_context(
+                &simple_id,
+                source,
+                &instance,
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+            )?)
+        } else {
+            None
+        };
+        let simple_root = (reply_to.is_none() || reply_route.is_some())
             && (simple_participation
                 || simple_successor
                 || (participation.is_none() && lineage.is_none() && (inline_publish || preserved.is_some())));
@@ -814,9 +834,11 @@ impl Store {
             let review_level = review_level
                 .as_str()
                 .ok_or_else(|| fault(500, "invalid_review_level"))?;
-            let id = new_id();
+            let id = simple_id;
             let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
-            let context = if let Some(reference) = reference {
+            let context = if let Some(route) = &reply_route {
+                route.context.clone()
+            } else if let Some(reference) = reference {
                 self.database().schedule_context(
                     &id,
                     Some(reference),
@@ -826,6 +848,40 @@ impl Store {
             } else {
                 None
             };
+            let route_storage = if let Some(route) = &reply_route {
+                let body = self
+                    .database()
+                    .active_definition(&route.preset_name, &route.preset_version)?
+                    .ok_or_else(|| fault(404, "preset_not_found"))?;
+                let target = crate::presets::instantiate_configured_storage(
+                    self,
+                    serde_json::from_str(&body)?,
+                    &serde_json::Map::new(),
+                )?;
+                let target_snapshot = target.to_string();
+                let prompt = ant3_core::protocol::execution::task_prompt(&json!({
+                    "instructions":publication.instructions,
+                    "acceptance":publication.acceptance,
+                    "result":Value::Null,
+                    "previous_result":Value::Null,
+                    "review_state":Value::Null,
+                    "workshop":Value::Null
+                }));
+                Some((route.preset_name.clone(), route.preset_version.clone(), target_snapshot, prompt))
+            } else {
+                None
+            };
+            let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
+                ant3_storage::repositories::board_publish::RoutePublication {
+                    name,
+                    version,
+                    snapshot,
+                    prompt,
+                    reason: "operator_directed_follow_up",
+                    max_workers: crate::limits::WORKERS,
+                    max_instances: crate::limits::INSTANCES,
+                }
+            });
             let inline_attachments = match &attachments {
                 PublicationFiles::Inline(files) => files
                     .iter()
@@ -896,6 +952,7 @@ impl Store {
                     }),
                     inline_attachments: &inline_attachments,
                     context: context.as_deref(),
+                    route,
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,

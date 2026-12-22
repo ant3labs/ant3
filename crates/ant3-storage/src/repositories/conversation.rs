@@ -267,6 +267,49 @@ pub fn schedule_context(
     ))
 }
 
+pub struct ReplyContext {
+    pub preset_name: String,
+    pub preset_version: String,
+    pub context: Option<String>,
+}
+
+impl crate::Database {
+    pub fn reply_context(
+        &self,
+        task: &str,
+        source: &str,
+        instance: &str,
+        recent_limit: usize,
+        older_limit: usize,
+    ) -> PResult<ReplyContext> {
+        self.transaction(|tx| {
+            let (name, version, assignment, output) = reply_target(tx, source, instance)?
+                .ok_or_else(|| crate::fault(400, "invalid_reply_target"))?;
+            let context = schedule_context(tx, task, Some(source), recent_limit, older_limit)?;
+            let context = context
+                .map(|body| -> PResult<String> {
+                    let mut view: Value = serde_json::from_str(&body)?;
+                    if let Some(turn) = view["referenced_task"].as_object_mut() {
+                        turn["reply_to"] = shorten(
+                            serde_json::json!({
+                                "instance_id":instance,
+                                "preset_name":name,
+                                "preset_version":version,
+                                "user":assignment,
+                                "reply":output,
+                            }),
+                            1500,
+                            3200,
+                        );
+                    }
+                    Ok(view.to_string())
+                })
+                .transpose()?;
+            Ok(ReplyContext { preset_name: name, preset_version: version, context })
+        })
+    }
+}
+
 impl crate::Database {
     pub fn schedule_context(
         &self,

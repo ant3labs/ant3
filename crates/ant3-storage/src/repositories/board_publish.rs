@@ -22,6 +22,7 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub lineage: Option<LineagePublication<'a>>,
     pub inline_attachments: &'a [InlineAttachment<'a>],
     pub context: Option<&'a str>,
+    pub route: Option<RoutePublication<'a>>,
     pub max_attachments: usize,
     pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
@@ -54,6 +55,16 @@ pub struct InlineAttachment<'a> {
     pub name: &'a str,
     pub media_type: &'a str,
     pub content: &'a [u8],
+}
+
+pub struct RoutePublication<'a> {
+    pub name: &'a str,
+    pub version: &'a str,
+    pub snapshot: &'a str,
+    pub prompt: &'a str,
+    pub reason: &'a str,
+    pub max_workers: usize,
+    pub max_instances: usize,
 }
 
 fn task_receipt(
@@ -199,6 +210,23 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
     }
     if let Some(context) = command.context {
         crate::repositories::conversation::save_context(tx, command.id, context)?;
+    }
+    if let Some(route) = &command.route {
+        crate::repositories::board_provision::provision_in_tx(
+            tx,
+            &crate::repositories::board_provision::ProvisionBoardTaskCommand {
+                task: command.id,
+                expected_created_at: command.at,
+                preset_name: route.name,
+                preset_version: route.version,
+                reason: route.reason,
+                snapshot: route.snapshot,
+                prompt: route.prompt,
+                max_workers: route.max_workers,
+                max_instances: route.max_instances,
+                at: command.at,
+            },
+        )?;
     }
     crate::repositories::events::append_tx(
         tx,
