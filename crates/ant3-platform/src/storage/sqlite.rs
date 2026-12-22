@@ -578,9 +578,6 @@ impl Store {
         }
     }
 
-    pub fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
-        self.database.transaction(|tx| self.execution_transaction(tx, f))
-    }
     pub(crate) fn board_transaction<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
