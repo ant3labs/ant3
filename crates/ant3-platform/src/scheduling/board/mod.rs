@@ -380,29 +380,19 @@ pub(crate) fn settle(tx: &Transaction<'_>, id: &str, state: &str, error: Option<
     )
 }
 fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<()> {
-    let mut stmt=tx.prepare("WITH RECURSIVE branch(id) AS (SELECT id FROM board_tasks WHERE id=? UNION ALL SELECT t.id FROM board_tasks t JOIN branch b ON t.parent_id=b.id) SELECT id FROM branch")?;
-    let ids = stmt
-        .query_map([id], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let ids = board_read_models::descendants(tx, id)?;
     for id in ids {
         let t = task(tx, &id)?;
         if ant3_core::scheduling::board::cancellable(&t) {
             tx.execute("DELETE FROM board_schedules WHERE task_id=?", [&id])?;
             settle(tx, &id, "cancelled", Some(reason))?;
         }
-        let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id FROM board_members a JOIN runs r ON r.id=a.run_id WHERE ((a.task_id=? AND a.claimed_task_id IS NULL) OR a.claimed_task_id=?) AND r.state IN ('queued','running','waiting')")?;
-        let runs = stmt
-            .query_map(params![id, id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
+        let runs = board_read_models::active_member_runs(tx, &id)?;
         for (run, agent) in runs {
-            let state: String =
-                tx.query_row("SELECT state FROM runs WHERE id=?", [&run], |r| r.get(0))?;
+            let state = board_read_models::run_state(tx, &run)?
+                .ok_or_else(|| fault(404, "run_not_found"))?;
             if state == "running" {
-                tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [&run])?;
+                board_read_models::request_run_cancel(tx, &run)?;
             } else {
                 crate::scheduling::runs::cancel_parked_run(tx, &run, &agent)?;
             }

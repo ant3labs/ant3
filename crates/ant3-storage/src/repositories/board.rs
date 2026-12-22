@@ -358,6 +358,42 @@ pub fn prior_answers(tx: &Transaction<'_>, task: &str, root: &str) -> PResult<Ve
         .map_err(Into::into)
 }
 
+pub fn descendants(tx: &Transaction<'_>, task: &str) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "WITH RECURSIVE branch(id) AS (
+            SELECT id FROM board_tasks WHERE id=?
+            UNION ALL SELECT t.id FROM board_tasks t JOIN branch b ON t.parent_id=b.id
+         ) SELECT id FROM branch",
+    )?;
+    statement
+        .query_map([task], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn active_member_runs(tx: &Transaction<'_>, task: &str) -> PResult<Vec<(String, String)>> {
+    let mut statement = tx.prepare(
+        "SELECT a.run_id,a.instance_id FROM board_members a JOIN runs r ON r.id=a.run_id
+         WHERE ((a.task_id=? AND a.claimed_task_id IS NULL) OR a.claimed_task_id=?)
+           AND r.state IN ('queued','running','waiting')",
+    )?;
+    statement
+        .query_map(rusqlite::params![task, task], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn run_state(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row("SELECT state FROM runs WHERE id=?", [run], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn request_run_cancel(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE runs SET cancel_requested=1 WHERE id=?", [run])?;
+    Ok(())
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,
