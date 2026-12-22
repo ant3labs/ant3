@@ -254,10 +254,7 @@ impl Store {
         run: &str,
         search: &Search,
     ) -> PResult<serde_json::Value> {
-        self.board_transaction(|transaction| {
-            crate::board::active_scope(transaction, run)?;
-            Ok(())
-        })?;
+        self.database().active_board_scope(run)?;
         self.colony_environment_search(search)
     }
 
