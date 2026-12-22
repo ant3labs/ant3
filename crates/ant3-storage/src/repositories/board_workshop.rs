@@ -1,6 +1,7 @@
 //! Storage-owned workshop board projections and state transitions.
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::{Value, json};
 
 pub fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
     Ok(tx.query_row(
@@ -51,6 +52,111 @@ pub fn member_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
 pub fn workshop_events(tx: &Transaction<'_>, root: &str, start: i64, run: &str) -> PResult<Vec<(i64,String)>> { let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9")?; s.query_map(params![root,start,run], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into) }
 pub fn swarm_wait(tx: &Transaction<'_>, root: &str) -> PResult<(i64,usize)> { Ok(tx.query_row("SELECT seq,json_extract(body,'$.settled') FROM events WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1", [root], |row| Ok((row.get(0)?,row.get(1)?)))?) }
 pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?) }
+
+fn signal_tx(tx: &Transaction<'_>, root: &str, run: &str, kind: &str, data: &Value, at: i64) -> PResult<()> {
+    if matches!(kind, "note" | "conflict" | "artifact" | "progress")
+        && opportunities_active(tx, root, cycle(tx, root)?)?
+    {
+        let detail = data["excerpt"]
+            .as_str()
+            .or_else(|| data["name"].as_str())
+            .unwrap_or_default();
+        let reason = format!("New peer {kind}: {}", detail.chars().take(200).collect::<String>());
+        reopen_signal(tx, root, run, None, &reason, at)?;
+        if matches!(kind, "note" | "conflict")
+            && let Some(key) = data["key"].as_str()
+            && !key.trim().is_empty()
+        {
+            reopen_signal(tx, root, run, Some(key), &reason, at)?;
+        }
+    }
+    let mut throttle = 0;
+    let milestone = match kind {
+        "reopened" => Some("收到新证据，正在复核相关结论。".to_owned()),
+        "opened" => Some(format!(
+            "已开放协作任务「{}」。",
+            data["title"].as_str().unwrap_or_default().chars()
+                .filter(|c| !c.is_control()).take(64).collect::<String>()
+        )),
+        "note" | "conflict" | "artifact"
+            if opportunities_active(tx, root, cycle(tx, root)?)? =>
+        {
+            let (notes, files) = change_counts(tx, root, cycle(tx, root)?)?;
+            if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
+                throttle = 10_000;
+            }
+            Some(match kind {
+                "note" => format!("工作坊已收到 {} 次证据更新，待核对。", notes + 1),
+                "artifact" => format!("工作坊已收到 {} 份文件，待核对。", files + 1),
+                _ => "共享记录存在分歧，待核对。".to_owned(),
+            })
+        }
+        "coverage" => Some(format!("已核实 {} 项，{} 项待核实，{} 项有局限。", data["supported"], data["remaining"], data["limited"])),
+        "converging" => Some("已检查目标覆盖情况，正在整理交付内容。".to_owned()),
+        _ => None,
+    };
+    if let Some(message) = milestone
+        && let Some(owner) = relay_progress(tx, &message, root, at, at - throttle)?
+    {
+            crate::repositories::events::append_tx(
+                tx,
+                "board.progress_updated",
+                root,
+                &json!({"run_id":owner,"message":message,"updated_at":at,"milestone":kind}),
+                at,
+            )?;
+    }
+    crate::repositories::events::append_tx(
+        tx,
+        "board.workshop",
+        root,
+        &json!({"source_run_id":run,"change":kind,"data":data}),
+        at,
+    )
+}
+
+fn reopen_signal(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    key: Option<&str>,
+    reason: &str,
+    at: i64,
+) -> PResult<()> {
+    let start = cycle(tx, root)?;
+    let gap = match key {
+        Some(key) => {
+            let key = key.trim().to_lowercase();
+            if key.is_empty() || key.len() > ant3_plugin_api::identity::IDENTIFIER_BYTES {
+                return Err(crate::fault(400, "invalid_gap_key"));
+            }
+            key
+        }
+        None => crate::repositories::coverage::own_opportunity(tx, root, start, run)?
+            .unwrap_or_default(),
+    };
+    if gap.is_empty() {
+        return Ok(());
+    }
+    let changed = crate::repositories::coverage::reopen(tx, root, start, &gap, reason)?;
+    if changed != 0 {
+        signal_tx(tx, root, run, "reopened", &json!({"key":gap,"reopened":true,"reason":reason}), at)?;
+    }
+    Ok(())
+}
+
+impl crate::Database {
+    pub fn workshop_signal(
+        &self,
+        root: &str,
+        run: &str,
+        kind: &str,
+        data: &Value,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| signal_tx(tx, root, run, kind, data, at))
+    }
+}
 
 pub struct WorkshopChangeData {
     pub root: String,

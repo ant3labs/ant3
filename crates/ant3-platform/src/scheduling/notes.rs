@@ -76,11 +76,13 @@ impl Store {
             expected_active_revision, expected_status, revision, status, superseded_by,
             event_kind, &event_body, &response, NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, now(),
         )?;
-        self.board_transaction(|tx| {
-            crate::board::workshop::signal(tx, &root, run,
-                if !matches!(response["adjudication"].as_str(), Some("created"|"cas_update")) { "conflict" } else { "note" },
-                json!({"key":input.key,"revision":response["revision"],"status":response["status"],"excerpt":input.body.chars().take(320).collect::<String>()}))
-        })?;
+        self.database().workshop_signal(
+            &root,
+            run,
+            if !matches!(response["adjudication"].as_str(), Some("created"|"cas_update")) { "conflict" } else { "note" },
+            &json!({"key":input.key,"revision":response["revision"],"status":response["status"],"excerpt":input.body.chars().take(320).collect::<String>()}),
+            now(),
+        )?;
         Ok(response)
     }
     /// Resolve all selected revisions in a single snapshot. Only the run's
