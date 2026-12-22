@@ -262,38 +262,31 @@ impl Store {
     /// Poll the indexed event tail at model boundaries. The cursor travels in
     /// the session checkpoint, so a failed save cannot swallow a peer update.
     pub fn peer_changes(&self, run: &str, after: i64) -> PResult<Option<Value>> {
-        self.transaction(|tx| Self::changes_in(tx, run, after))
-    }
-
-    fn changes_in(tx: &Transaction<'_>, run: &str, after: i64) -> PResult<Option<Value>> {
-        let root = ant3_storage::repositories::board_workshop::member_root(tx, run)?;
-        let Some(root) = root else { return Ok(None) };
-        let start = cycle(tx, &root)?;
-        let rows = ant3_storage::repositories::board_workshop::workshop_events(tx, &root, after.max(start), run)?;
-        let mut changes = Vec::new();
-        let mut cursor = after;
-        let mut remaining = 4096;
-        let mut truncated = false;
-        for (seq, body) in rows {
-            cursor = cursor.max(seq);
-            if changes.len() == 8 || body.len() > remaining {
-                truncated = true;
-                break;
-            }
-            remaining -= body.len();
-            changes.push(serde_json::from_str::<Value>(&body)?);
-        }
-        if cursor == after {
+        let Some(data) = self.database().workshop_change_data(run, after)? else {
             return Ok(None);
-        }
-        changes.reverse();
-        let mut delta = json!({"workshop_cursor":cursor,"untrusted_peer_changes":changes,"read_board_for_more":truncated});
-        if changes.iter().any(|e| e["change"]=="result") {
-            let ledger = coverage::view(tx, &root, start)?;
+        };
+        let changes = data
+            .changes
+            .into_iter()
+            .map(|body| serde_json::from_str::<Value>(&body))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cursor = after.max(data.cycle);
+        let mut delta = json!({
+            "workshop_cursor": cursor,
+            "untrusted_peer_changes": changes,
+            "read_board_for_more": data.truncated,
+        });
+        if delta["untrusted_peer_changes"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["change"] == "result"))
+        {
+            let ledger = ant3_core::workshop::coverage::summary(data.coverage);
             let mut pending = Vec::new();
-            for item in gaps(tx, &root, start)? {
-                if item["state"]=="completed" && ledger["unresolved"].as_array().unwrap().contains(&item["key"]) {
-                    pending.push(json!({"gap_key":item["key"],"task_id":item["task_id"],"title":item["title"]}));
+            for (task_id, key, title, state, _, _) in data.gaps {
+                if state == "completed"
+                    && ledger["unresolved"].as_array().unwrap().contains(&json!(key))
+                {
+                    pending.push(json!({"gap_key":key,"task_id":task_id,"title":title}));
                 }
             }
             if !pending.is_empty() {
@@ -302,18 +295,26 @@ impl Store {
                 delta["next_action"] = json!("Review these contributions now. Read missing detail with platform.board.result. Reuse supported findings, check only conflicts and gaps, then use platform.board.swarm assess with the exact keys and supporting evidence or limits before delivery.");
             }
         }
-        // Events can arrive out of order relative to tool batches. Offer only
-        // currently open, unclaimed checks, never a stale historical invitation.
-        if changes.iter().any(|e| matches!(e["change"].as_str(), Some("offered"|"released"|"note"|"conflict"|"reopened"))) {
-            let available: Vec<_> = assists::list(tx,&root,start)?.into_iter()
-                .filter(|a| a["taken_by"].is_null()).take(3).collect();
-            if !available.is_empty() { delta["untrusted_open_checks"] = json!(available); }
-            if changes.iter().any(|e| e["change"]=="reopened") {
+        if delta["untrusted_peer_changes"].as_array().is_some_and(|items| {
+            items.iter().any(|item| matches!(item["change"].as_str(), Some("offered"|"released"|"note"|"conflict"|"reopened")))
+        }) {
+            let available: Vec<_> = data
+                .assists
+                .into_iter()
+                .filter(|(_, _, taken_by)| taken_by.is_none())
+                .take(3)
+                .map(|(key, objective, taken_by)| json!({"key":key,"objective":objective,"taken_by":taken_by}))
+                .collect();
+            if !available.is_empty() {
+                delta["untrusted_open_checks"] = json!(available);
+            }
+            if delta["untrusted_peer_changes"].as_array().unwrap().iter().any(|item| item["change"] == "reopened") {
                 delta["review_before_publish"] = true.into();
             }
         }
         Ok(Some(delta))
     }
+
 }
 
 /// A live owner may yield capacity without requesting a join. Coalesce

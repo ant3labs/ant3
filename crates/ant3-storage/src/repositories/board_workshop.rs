@@ -51,3 +51,58 @@ pub fn member_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
 pub fn workshop_events(tx: &Transaction<'_>, root: &str, start: i64, run: &str) -> PResult<Vec<(i64,String)>> { let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9")?; s.query_map(params![root,start,run], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into) }
 pub fn swarm_wait(tx: &Transaction<'_>, root: &str) -> PResult<(i64,usize)> { Ok(tx.query_row("SELECT seq,json_extract(body,'$.settled') FROM events WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1", [root], |row| Ok((row.get(0)?,row.get(1)?)))?) }
 pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<bool> { Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?) }
+
+pub struct WorkshopChangeData {
+    pub root: String,
+    pub cycle: i64,
+    pub changes: Vec<String>,
+    pub truncated: bool,
+    pub coverage: Vec<(String, String, String, String)>,
+    pub gaps: Vec<GapRow>,
+    pub assists: Vec<(String, String, Option<String>)>,
+}
+
+impl crate::Database {
+    pub fn workshop_change_data(
+        &self,
+        run: &str,
+        after: i64,
+    ) -> PResult<Option<WorkshopChangeData>> {
+        self.transaction(|tx| {
+            let Some(root) = member_root(tx, run)? else {
+                return Ok(None);
+            };
+            let cycle = cycle(tx, &root)?;
+            let rows = workshop_events(tx, &root, after.max(cycle), run)?;
+            let mut cursor = after;
+            let mut changes = Vec::new();
+            let mut remaining = 4096;
+            let mut truncated = false;
+            for (seq, body) in rows {
+                cursor = cursor.max(seq);
+                if changes.len() == 8 || body.len() > remaining {
+                    truncated = true;
+                    break;
+                }
+                remaining -= body.len();
+                changes.push(body);
+            }
+            if cursor == after {
+                return Ok(None);
+            }
+            changes.reverse();
+            let coverage = crate::repositories::coverage::view_rows(tx, &root, cycle)?;
+            let gaps = gaps(tx, &root, cycle)?;
+            let assists = crate::repositories::coverage::assist_rows(tx, &root, cycle)?;
+            Ok(Some(WorkshopChangeData {
+                root,
+                cycle,
+                changes,
+                truncated,
+                coverage,
+                gaps,
+                assists,
+            }))
+        })
+    }
+}
