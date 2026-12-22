@@ -265,7 +265,7 @@ impl Store {
     }
 
     pub fn workspace_artifact(&self, id: &str) -> PResult<Value> {
-        self.transaction(|tx| artifact_in(tx, id, true))
+        artifact_from_database(self.database(), id, true)
     }
     pub fn workspace_artifact_bytes(&self, id: &str) -> PResult<Vec<u8>> {
         let (metadata, bytes) = self
@@ -340,6 +340,28 @@ fn artifact_in(tx: &Transaction<'_>, id: &str, body: bool) -> PResult<Value> {
     value["untrusted_content"] = json!(true);
     if body && value["kind"] != "binary" {
         let text = std::str::from_utf8(&content).map_err(|_| fault(409, "workspace_artifact_integrity"))?;
+        value["content"] = json!(text);
+        if value["kind"] == "json" {
+            value["value"] = serde_json::from_str(text)?;
+        }
+    }
+    Ok(value)
+}
+
+fn artifact_from_database(
+    database: &ant3_storage::Database,
+    id: &str,
+    body: bool,
+) -> PResult<Value> {
+    let (meta, content) = database
+        .workspace_artifact_data(id)?
+        .ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
+    let mut value: Value = serde_json::from_str(&meta)?;
+    value["integrity_verified"] = json!(value["digest"] == digest(&content));
+    value["untrusted_content"] = json!(true);
+    if body && value["kind"] != "binary" {
+        let text = std::str::from_utf8(&content)
+            .map_err(|_| fault(409, "workspace_artifact_integrity"))?;
         value["content"] = json!(text);
         if value["kind"] == "json" {
             value["value"] = serde_json::from_str(text)?;
