@@ -147,7 +147,7 @@ pub fn authorized_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>
 
 pub fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
     let stored: String = tx.query_row(
-        "SELECT coalesce(json_extract(evidence,'$.read_ranges'),'[]') FROM board_verifications WHERE id=?",
+        "SELECT coalesce(read_ranges,json_extract(evidence,'$.read_ranges'),'[]') FROM board_verifications WHERE id=?",
         [verification], |row| row.get(0),
     )?;
     Ok(serde_json::from_str(&stored)?)
@@ -155,7 +155,7 @@ pub fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usi
 
 pub fn verification_total(tx: &Transaction<'_>, verification: &str) -> PResult<usize> {
     Ok(tx.query_row(
-        "SELECT coalesce(json_array_length(json_extract(evidence,'$.read_ranges')),0) FROM board_verifications WHERE id=?",
+        "SELECT coalesce(json_array_length(read_ranges),json_array_length(json_extract(evidence,'$.read_ranges')),0) FROM board_verifications WHERE id=?",
         [verification], |row| row.get(0),
     )?)
 }

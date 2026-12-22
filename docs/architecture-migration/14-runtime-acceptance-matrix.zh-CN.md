@@ -12,6 +12,7 @@
 | ACP 权限审批 | Board approval callback | 通过 | Run `494402503c274dc88f15a936847f4c26` 的事件含 `execution.acp_request`、`run.question`、`run.approval_decided` 和 ACP 回执 |
 | ACP 权限拒绝 | Direct Run + 临时 ACP executor | 通过 | Run `1343f31b3d914f5ebde5f88205afd4d7` 记录 `execution.acp_request(session/request_permission)`、`execution.acp_result(stopReason=end_turn)`、输出 `REJECTED_PERMISSION` 并正常 completed |
 | ACP Board 权限拒绝 | Board Run + `ApprovalMode::Ask` | 通过拒绝分支 | Task `90f3c6ce838a4de28aa9cf4202cbc6bf`、Run `00aa4fc4cf61440988d6342e33f5661b` 记录 `execution.acp_request`、`run.question`、`run.approval_closed`、`execution.acp_result` 和 `run.settled`，输出 `REJECTED_PERMISSION`。本次策略自动关闭拒绝选项，没有生成 `run.approval_decided(allowed=false)` |
+| ACP Board 结构化审查 | Board Run + ACP audit executor | 通过 | Task `d0172e03603d426f99beb61779498710`、执行 Run `5703169f02d44c02a3632a68098bfa51` 完成，审查 Run `a68400928c5f465dae3277f2e2da2f2c` 返回结构化 verdict `status=passed`，事件包含 `board.audit_verdict_submitted(status=passed)` 和 `board.audit_settled(state=passed)` |
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
 | ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `59ee371fc1e94fca80b8afe3fccbdafc` 与 `1d9a51aa0b044dcbbb03753f4cea168c` 返回 `FALLBACK_ONE`、`FALLBACK_TWO`，两次报告复用同一 ACP session 句柄 |
