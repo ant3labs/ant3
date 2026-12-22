@@ -1137,20 +1137,14 @@ impl Store {
             return Ok(false);
         }
         let (name, version) = AntKind::Worker.preset();
-        let Some(snapshot) = self.transaction(|tx| {
-            let row = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?;
-            row.map(|body| {
-                crate::presets::instantiate_configured(
-                    tx,
-                    serde_json::from_str(&body)?,
-                    &Default::default(),
-                )
-            })
-            .transpose()
-        })?
-        else {
+        let Some(body) = self.database().active_definition(name, version)? else {
             return Ok(false);
         };
+        let snapshot = crate::presets::instantiate_configured_storage(
+            self,
+            serde_json::from_str(&body)?,
+            &Default::default(),
+        )?;
         let config = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
         let preset = crate::presets::runtime_preset(&snapshot)?;
         if config.agent_only
