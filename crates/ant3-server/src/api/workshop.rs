@@ -282,7 +282,7 @@ pub(crate) fn start(
                             let _core=core;
                             let transport = remote_worker::Transport::workshop(&peer,store.as_ref());
                             if let Err(err) =
-                                remote_worker::execute(&transport, model.clone(), assignment).await
+                                ant3_worker::remote::execute(&transport, model.clone(), assignment).await
                             {
                                 eprintln!("Workshop execution: {err}");
                             }

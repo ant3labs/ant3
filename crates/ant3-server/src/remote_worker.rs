@@ -1,13 +1,13 @@
 //! Command-line execution device connected to a colony's sharing gateway.
 use crate::{
     ServerResult,
-    api::worker::{Assignment, Operation},
+    api::worker::Operation,
 };
 use ant3_link::{Connector, Invitation, Routes};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, time::Duration};
 
 #[derive(Serialize, Deserialize)]
 struct Connection {
@@ -64,7 +64,7 @@ pub async fn run_with_ready(
                     Ok(Value::Null) => {}
                     Ok(assignment) => {
                         let assignment = serde_json::from_value(assignment)?;
-                        if let Err(error) = execute(&Transport::gateway(&connector, &connection.token), model.clone(), assignment).await {
+                        if let Err(error) = ant3_worker::remote::execute(&Transport::gateway(&connector, &connection.token), model.clone(), assignment).await {
                             eprintln!("Remote Run: {error}");
                         }
                         continue;
@@ -170,14 +170,6 @@ impl ant3_worker::remote::RemoteTransport for Transport<'_> {
     fn workshop_store(&self) -> Option<&ant3_platform::store::Store> {
         self.workshop.and_then(|(_, store)| store)
     }
-}
-
-pub(crate) async fn execute(
-    transport: &Transport<'_>,
-    model: Arc<ant3_models::Provider>,
-    assignment: Assignment,
-) -> ServerResult<()> {
-    ant3_worker::remote::execute(transport, model, assignment).await
 }
 
 #[derive(Debug)]
