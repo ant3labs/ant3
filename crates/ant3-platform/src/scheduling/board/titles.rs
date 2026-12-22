@@ -8,6 +8,7 @@ pub struct BoardTitle {
 
 impl Store {
     pub fn next_board_title(&self) -> PResult<Option<BoardTitle>> {
+        if !self.core_enabled()? {return Ok(None);}
         let Some(record) = self.storage_next_board_title()? else {
             return Ok(None);
         };

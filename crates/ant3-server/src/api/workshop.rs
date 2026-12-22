@@ -11,7 +11,7 @@ mod relay;
 pub(super) mod transfers;
 use crate::{ServerResult, remote_worker};
 use ant3_domain::now;
-use axum::{Extension, body::Body, extract::ConnectInfo};
+use axum::{Extension, body::Body, extract::ConnectInfo, http::Method};
 use serde::Serialize;
 use std::{
     net::{IpAddr, SocketAddr},
@@ -184,6 +184,7 @@ pub(crate) fn start(
             "/api/v1/workspace-artifacts/{id}",
             get(handlers::workspace_artifact),
         )
+        .layer(middleware::from_fn_with_state(app.clone(),core_requests))
         .layer(middleware::from_fn_with_state(group.clone(), authorize))
         .layer(middleware::from_fn(localize))
         .layer(Extension(group.clone()))
@@ -215,11 +216,11 @@ pub(crate) fn start(
         tokio::spawn(async move {
             let run = async {
                 loop {
-                    if let Err(err) = peer.pull(&group, &state.store).await
-                        && peer.online()
+                    if let Ok(Some(_core))=state.store.begin_core_operation()
+                        && let Err(err)=peer.pull(&group,&state.store).await && peer.online()
                     {
-                        peer.mirror.write().unwrap().last_seen = 0;
-                        eprintln!("Workshop peer {} unavailable: {err}", peer.member.id);
+                        peer.mirror.write().unwrap().last_seen=0;
+                        eprintln!("Workshop peer {} unavailable: {err}",peer.member.id);
                     }
                     tokio::time::sleep(Duration::from_secs(3)).await;
                 }
@@ -240,17 +241,23 @@ pub(crate) fn start(
             let mut running = tokio::task::JoinSet::new();
             loop {
                 while running.try_join_next().is_some() {}
+                if !app.store.core_enabled().unwrap_or(false) {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    continue;
+                }
                 let free = local_capabilities(&app.store, true)
                     .ok()
                     .and_then(|c| c["free"].as_u64())
                     .unwrap_or(0) as usize;
-                if let Err(e) = participation::settle(&app.store, &group_for_settlement) {
+                if let Ok(Some(_core))=app.store.begin_core_operation()
+                    && let Err(e) = participation::settle(&app.store, &group_for_settlement) {
                     eprintln!("Workshop settlement: {e}");
                 }
                 for peer in &workers {
                     if !peer.online() || running.len() >= free {
                         continue;
                     }
+                    let Ok(Some(core))=app.store.begin_core_operation() else {continue;};
                     let Some(model) = app
                         .store
                         .configured_models(&app.models)
@@ -272,6 +279,7 @@ pub(crate) fn start(
                         let store=workspace.then(||app.store.clone());
                         running.spawn(async move {
                             let _permit = permit;
+                            let _core=core;
                             let transport = remote_worker::Transport::Workshop(&peer,store.as_ref());
                             if let Err(err) =
                                 remote_worker::execute(&transport, model.clone(), assignment).await
@@ -287,6 +295,21 @@ pub(crate) fn start(
         tokio::select! {_=stop.cancelled()=>{},_=poll=>{}}
     });
     Ok(Some(group))
+}
+
+async fn core_requests(State(app):State<App>,req:Request,next:Next)->Response {
+    let path=req.uri().path();
+    let new_core_work=matches!(path,"/sync"|"/knowledge"|"/reserve")
+        || path.starts_with("/part/") || path.starts_with("/forward/") || path.starts_with("/receive/")
+        || (req.method()==Method::POST && matches!(path,"/api/v1/board/tasks"|"/api/v1/board/tasks/with-attachments"));
+    if new_core_work {
+        let _core=match app.store.require_core_operation() {
+            Ok(core)=>core,
+            Err(error)=>return ApiError::from(error).into_response(),
+        };
+        return next.run(req).await;
+    }
+    next.run(req).await
 }
 
 async fn authorize(
@@ -637,6 +660,12 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         }
         return next.run(req).await;
     };
+    let _core=if req.method()==Method::POST && matches!(req.uri().path(),"/api/v1/board/tasks"|"/api/v1/board/tasks/with-attachments") {
+        match app.store.require_core_operation() {
+            Ok(core)=>Some(core),
+            Err(error)=>return ApiError::from(error).into_response(),
+        }
+    } else {None};
     let (parts, body) = req.into_parts();
     let path = parts.uri.path();
     let mut id = path

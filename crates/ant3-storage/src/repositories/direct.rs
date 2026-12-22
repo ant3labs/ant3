@@ -4,10 +4,7 @@ use crate::PResult;
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::Value;
 
-pub fn command_tx(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> PResult<Option<(String, String)>> {
+pub fn command_tx(tx: &Transaction<'_>, key: &str) -> PResult<Option<(String, String)>> {
     Ok(tx
         .query_row(
             "SELECT fingerprint,response FROM commands WHERE scope='direct' AND key=?",
@@ -74,4 +71,13 @@ pub fn save_command_tx(
         params![key, fingerprint, response.to_string(), run],
     )?;
     Ok(())
+}
+
+pub fn active_run_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM commands c JOIN runs r ON r.id=c.run_id
+        WHERE c.scope='direct' AND c.run_id=? AND r.state='running' AND r.cancel_requested=0)",
+        [run],
+        |row| row.get(0),
+    )?)
 }

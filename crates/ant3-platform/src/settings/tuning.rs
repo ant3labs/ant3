@@ -11,6 +11,7 @@ macro_rules! fields {
     }
 }
 fields! {
+    "core_enabled","蚁群编排插件","关闭后停止接收新的蚁群工作，在途执行收尾，直接执行保持可用。";
     "collaboration","允许协作","新任务可共享线索和招募同伴。关闭后新任务单独执行。";
     "self_select.enabled","待命蚂蚁自选认领","协作任务由待命蚂蚁竞争认领。关闭时使用默认分派。";
     "self_select.pool_max","待命池上限","1–64 个实例。仅自选模式使用。";

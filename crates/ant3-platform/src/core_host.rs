@@ -1,12 +1,21 @@
 //! Host service adapter for the Core collaboration plugin.
-use crate::store::Store;
+use crate::{
+    domain::{PResult, fault},
+    store::Store,
+};
 use ant3_core::tools::{Command, CoreHost};
+use ant3_plugin_api::orchestrator::Orchestrator;
 use ant3_plugin_api::{
     Plugin,
     tool::{Error, Result},
 };
+use ant3_plugin_host::{PluginGrant, PluginHost};
+use ant3_storage::repositories::plugin_state;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 struct BoardHost {
     store: Store,
@@ -67,22 +76,117 @@ impl CoreHost for BoardHost {
     }
 }
 
-pub fn plugin(store: Store, run: &str) -> Arc<dyn Plugin> {
-    ant3_core::plugin(
-        Arc::new(BoardHost {
-            store,
-            run: run.into(),
-        }),
-        crate::colony_knowledge::schema(),
-    )
+const CORE_ID: &str = "ant3-core";
+
+/// Registered once for the daemon; run-local tools bind to its admitted work.
+pub(crate) struct CoreRuntime {
+    host: Mutex<PluginHost>,
+    operations: AtomicUsize,
 }
 
-pub(crate) fn orchestrator(
-    scope: &str,
-) -> crate::domain::PResult<Arc<dyn ant3_plugin_api::orchestrator::Orchestrator>> {
-    ant3_plugin_host::PluginHost::default()
-        .activate_orchestrator(ant3_core::orchestrator_plugin(), scope)
-        .map_err(|error| crate::domain::fault(500, &error))
+/// An admitted non-Run collaboration operation keeps the plugin ready until it returns.
+pub struct CoreOperation(Arc<CoreRuntime>);
+
+impl Drop for CoreOperation {
+    fn drop(&mut self) {
+        self.0.operations.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl CoreRuntime {
+    pub(crate) fn new() -> PResult<Self> {
+        let mut host = PluginHost::default();
+        host.register(ant3_core::orchestrator_plugin())
+            .map_err(|error| fault(500, &error))?;
+        Ok(Self {
+            host: Mutex::new(host),
+            operations: AtomicUsize::new(0),
+        })
+    }
+
+    fn sync(&self, activity: &plugin_state::Activity) -> PResult<Value> {
+        let mut host = self
+            .host
+            .lock()
+            .map_err(|_| fault(500, "core_host_poisoned"))?;
+        let operations = self.operations.load(Ordering::Acquire);
+        let draining = !activity.enabled
+            && (activity.executions > 0 || activity.routing > 0 || operations > 0);
+        if activity.enabled || draining {
+            host.start(CORE_ID)
+        } else {
+            host.stop(CORE_ID)
+        }
+        .map_err(|error| fault(500, &error))?;
+        let descriptor = host
+            .descriptors()
+            .into_iter()
+            .next()
+            .ok_or_else(|| fault(500, "core_plugin_missing"))?;
+        Ok(serde_json::json!({
+            "id":CORE_ID,"enabled":activity.enabled,
+            "state":if activity.enabled {"ready"} else if draining {"draining"} else {"stopped"},
+            "plugin":descriptor,"active_executions":activity.executions,"active_routing":activity.routing,
+            "pending_tasks":activity.pending_tasks,"active_operations":operations,
+        }))
+    }
+
+    fn orchestrator(&self, scope: &str) -> PResult<Arc<dyn Orchestrator>> {
+        self.host
+            .lock()
+            .map_err(|_| fault(500, "core_host_poisoned"))?
+            .authorize_orchestrator(&PluginGrant::for_run(scope).plugin(CORE_ID), CORE_ID)
+            .map_err(|error| fault(409, &error))
+    }
+}
+
+impl Store {
+    pub fn core_enabled(&self) -> PResult<bool> {
+        self.transaction(plugin_state::enabled)
+    }
+
+    pub fn core_status(&self) -> PResult<Value> {
+        self.transaction(|tx| {
+            self.core_runtime
+                .sync(&plugin_state::activity(tx, crate::domain::now())?)
+        })
+    }
+
+    pub fn begin_core_operation(&self) -> PResult<Option<CoreOperation>> {
+        self.transaction(|tx| {
+            if !plugin_state::enabled(tx)? {
+                return Ok(None);
+            }
+            self.core_runtime
+                .host
+                .lock()
+                .map_err(|_| fault(500, "core_host_poisoned"))?
+                .start(CORE_ID)
+                .map_err(|error| fault(500, &error))?;
+            self.core_runtime.operations.fetch_add(1, Ordering::AcqRel);
+            Ok(Some(CoreOperation(self.core_runtime.clone())))
+        })
+    }
+
+    pub fn require_core_operation(&self) -> PResult<CoreOperation> {
+        self.begin_core_operation()?
+            .ok_or_else(|| fault(409, "core_plugin_disabled"))
+    }
+
+    pub fn core_orchestrator(&self, scope: &str) -> PResult<Arc<dyn Orchestrator>> {
+        self.core_runtime.orchestrator(scope)
+    }
+
+    pub fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>> {
+        self.core_orchestrator(run)?;
+        Ok(ant3_core::plugin(
+            Arc::new(BoardHost {
+                store: self.clone(),
+                run: run.into(),
+            }),
+            crate::colony_knowledge::schema(),
+        ))
+    }
 }
 
 impl Store {

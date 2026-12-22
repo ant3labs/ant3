@@ -337,3 +337,18 @@ pub fn record_review(tx: &Transaction<'_>, record: ReviewRecord<'_>) -> PResult<
 pub fn open_crowd(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
     Ok(tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('pending','running','waiting','staged')",[root],|row|row.get(0))?)
 }
+
+pub fn current_turn(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
+    Ok(tx.query_row(
+        "SELECT coalesce(max(seq),0) FROM events WHERE subject=? AND kind='task.input_received'",
+        [root],
+        |row| row.get(0),
+    )?)
+}
+pub fn was_scheduled(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.schedule_fired')",
+        [root],
+        |row| row.get(0),
+    )?)
+}

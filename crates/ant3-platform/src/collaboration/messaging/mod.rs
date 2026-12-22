@@ -86,6 +86,7 @@ impl Store {
             let command_key=format!("message:{namespace}:{recipient}:{key}");
             let fingerprint=serde_json::to_string(input)?;
             if let Some(receipt)=command(tx,&command_key,&fingerprint)? {return Ok(receipt);}
+            if matches!(sender,Sender::Operator) {ant3_storage::repositories::plugin_state::require_enabled(tx)?;}
             crate::lifecycle::reconcile(tx)?;
             let (recipient_state,recipient_fleet):(String,String)=tx.query_row("SELECT state,fleet_id FROM instances WHERE id=?",[recipient],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"instance_not_found"))?;
             if ["terminated","draining"].contains(&recipient_state.as_str()) {return Err(fault(409,"message_recipient_terminal"));}
@@ -206,6 +207,8 @@ impl Store {
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     crate::lifecycle::reconcile(tx)?;
+    let core_enabled=ant3_storage::repositories::plugin_state::enabled(tx)?;
+    if core_enabled {
     let mut statement=tx.prepare("SELECT m.id,m.recipient_id,i.state FROM messages m JOIN instances i ON i.id=m.recipient_id WHERE m.delivery_state='pending' ORDER BY m.seq LIMIT 32")?;
     let deliveries = statement
         .query_map([], |r| {
@@ -240,6 +243,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             &id,
             json!({"recipient_id":recipient}),
         )?;
+    }
     }
     let mut statement=tx.prepare("SELECT m.id,r.state,r.report FROM messages m JOIN runs r ON r.id=m.inbox_run_id WHERE m.inbox_state IN ('queued','running') AND r.state!='waiting' AND m.inbox_state!=r.state ORDER BY m.received_at,m.id LIMIT 32")?;
     let settlements = statement
@@ -287,6 +291,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             json!({"state":state,"error":error}),
         )?;
     }
+    if !core_enabled {return Ok(());}
     let mut statement=tx.prepare("SELECT m.id,m.recipient_id,m.text,m.correlation_id,m.causation_id,m.sender_kind,m.sender_instance_id,m.source_run_id FROM messages m JOIN instances a ON a.id=m.recipient_id WHERE m.inbox_state='pending' AND (a.state IN ('terminated','draining') OR (a.state='ready' AND NOT EXISTS(SELECT 1 FROM messages blocked WHERE blocked.recipient_id=m.recipient_id AND blocked.inbox_state='unknown' AND blocked.inbox_resolved_at IS NULL))) ORDER BY m.seq LIMIT 32")?;
     let pending = statement
         .query_map([], |r| {

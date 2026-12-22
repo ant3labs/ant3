@@ -690,6 +690,7 @@ impl Store {
         let fingerprint=if let Some(info)=participation {if let Some(source)=lineage{serde_json::to_string(&(info,source,fingerprint))?}else{serde_json::to_string(&(info,fingerprint))?}}else{fingerprint};
         self.board_transaction(|tx| {
             if let Some(value)=replay(tx,"publish",key,&fingerprint)? {return Ok(value);}
+            ant3_storage::repositories::plugin_state::require_enabled(tx)?;
             let active = active_root_count(tx)?;
             if active>=crate::limits::BOARD_ACTIVE_ROOTS {return Err(fault(409,"board_root_limit"));}
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
@@ -727,6 +728,7 @@ impl Store {
         let fingerprint = serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
         self.board_transaction(|tx| {
             if let Some(value) = replay(tx, "publish", key, &fingerprint)? { return Ok(value); }
+            ant3_storage::repositories::plugin_state::require_enabled(tx)?;
             let previous = task(tx, id)?;
             if previous["root_id"] != id || !matches!(previous["state"].as_str(),
                 Some("completed" | "failed" | "cancelled" | "interrupted" | "blocked"))
@@ -1109,6 +1111,7 @@ impl Store {
             return Ok(false);
         }
         self.board_transaction(|tx| {
+            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(false);}
             let scope = active_scope(tx,run)?;
             let Some(id) = scope["claimed_task_id"].as_str() else { return Ok(false) };
             let t = task(tx,id)?;
@@ -1193,6 +1196,7 @@ impl Store {
         version: &str,
         reason: &str,
     ) -> PResult<Value> {
+        ant3_storage::repositories::plugin_state::require_enabled(tx)?;
         if !valid_name(name)
             || !valid_name(version)
             || reason.len() > crate::limits::ROUTING_REASON_BYTES
@@ -1405,6 +1409,8 @@ impl Store {
     }
     fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
         self.board_transaction(|tx| {
+            let activity=ant3_storage::repositories::plugin_state::activity(tx,now())?;
+            if !activity.enabled && activity.executions==0 { return Ok(()); }
             let mut stmt=tx.prepare("SELECT a.run_id,a.instance_id,a.task_id,a.claimed_task_id,r.state,r.report,i.preset_name,i.preset_version FROM board_members a JOIN runs r ON r.id=a.run_id JOIN instances i ON i.id=a.instance_id WHERE a.processed=0 AND r.state NOT IN ('queued','running','waiting') ORDER BY a.created_at,a.invitation_order")?;
             let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
             drop(stmt);
@@ -1412,7 +1418,7 @@ impl Store {
                 // Model requests own their retry budget. A new Run would reset it
                 // and could replay tools that have already changed the workspace.
                 let report_value = report.as_deref().and_then(|body|serde_json::from_str::<Value>(body).ok());
-                let disposition = crate::core_host::orchestrator(&run)?.settle_run(&state, report_value.as_ref());
+                let disposition = self.core_orchestrator(&run)?.settle_run(&state, report_value.as_ref());
                 if let Some(claimed)=&claimed {
                     let t=task(tx,claimed)?;
                     if t["state"]=="running"&&t["run_id"]==run {
@@ -1530,7 +1536,7 @@ impl Store {
                     ParentAction::Wait => {}
                 }
             }
-            crate::selfselect::sweep(tx)?;
+            if activity.enabled {crate::selfselect::sweep(tx)?;}
             crate::audit::reconcile(tx)?;
             crate::lifecycle::reconcile(tx)
         })

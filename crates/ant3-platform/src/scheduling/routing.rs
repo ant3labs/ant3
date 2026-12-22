@@ -198,6 +198,7 @@ impl Router {
         result
     }
     pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
+        if !store.core_enabled()? { return Ok(()); }
         let settings = store.settings_config()?;
         let role = settings.default_work_kind()?;
         let (name, version) = role.preset();
@@ -224,9 +225,8 @@ impl Router {
         let Some(attempt) = store.begin_board_route(id, &route)? else {
             return Ok(());
         };
-        let result = crate::core_host::orchestrator(id)?
-            .default_execution(id, name, version, catalog, self.model.is_some())
-            .map_err(|error| fault(error.status, &error.code))
+        let result = store.core_orchestrator(id)
+            .and_then(|core|core.default_execution(id, name, version, catalog, self.model.is_some()).map_err(|error|fault(error.status,&error.code)))
             .and_then(|request| store.submit_core_execution(request));
         store.finish_board_route(id, attempt, result.err().as_ref())
     }
@@ -237,6 +237,7 @@ impl Router {
         models: &Models,
         cancel: CancellationToken,
     ) -> PResult<()> {
+        if !store.core_enabled()? { return Ok(()); }
         let settings = store.settings_config()?;
         let pending = store.routing_pending(!settings.self_select.enabled)?;
         if pending.is_empty() {
@@ -301,7 +302,10 @@ impl Router {
             let cancel = cancel.clone();
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();
-                let orchestrator = crate::core_host::orchestrator(id)?;
+                let orchestrator = match store.core_orchestrator(id) {
+                    Ok(core)=>core,
+                    Err(error)=>return store.finish_board_route(id,attempt,Some(&error)),
+                };
                 let selection = router.select(orchestrator.as_ref(), &task, &catalog, cancel);
                 tokio::pin!(selection);
                 let choice = loop {
@@ -329,7 +333,8 @@ impl Router {
 }
 impl Store {
     fn begin_board_route(&self, task: &str, model: &Value) -> PResult<Option<u32>> {
-        self.transaction(|tx| {
+        self.board_transaction(|tx| {
+            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(None);}
             let Some(retry) = ant3_storage::repositories::routing::pending_route_tx(tx, task)? else {
                 return Ok(None);
             };

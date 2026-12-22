@@ -10,6 +10,7 @@ pub(in crate::api) async fn publish(
     headers: HeaderMap,
     Json(input): Json<Resume>,
 ) -> PResult<Json<Value>> {
+    let _core=app.store.require_core_operation()?;
     let key = handlers::key(&headers)?;
     input.task.validate()?;
     if !g.peers.iter().any(|p| p.member.id == input.device) {

@@ -214,7 +214,7 @@
     "name": "内部工具扩展",
     "phase": "P2",
     "status": "implemented",
-    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
+    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。Core 的宿主级注册、设备本地启停状态、在途排空与暂停恢复已落实。Core 停用后 Native 和官方 Codex ACP 的直接 Run 及通用技能管理真实验收通过。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
     "source": [
       "crates/ant3-plugin-api/src/lib.rs",
       "crates/ant3-plugin-api/src/orchestrator.rs",
@@ -222,6 +222,9 @@
       "plugins/orchestrators/ant3-core/src/lib.rs",
       "plugins/orchestrators/ant3-core/src/scheduling/routing.rs",
       "plugins/orchestrators/ant3-core/src/scheduling/settlement.rs",
+      "crates/ant3-platform/src/core_host.rs",
+      "crates/ant3-storage/src/repositories/plugin_state.rs",
+      "crates/ant3-storage/src/repositories/user_skills.rs",
       "plugins/integrations/ant3-mcp/src/mcp.rs",
       "plugins/integrations/ant3-mcp/src/external.rs",
       "crates/ant3-worker/src/plugins.rs",

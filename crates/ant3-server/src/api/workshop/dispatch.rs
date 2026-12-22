@@ -22,9 +22,7 @@ fn select(group:&Group,app:&App,requirements:&Value,key:&str)->PResult<String> {
             candidates.push(DeviceCandidate{device_id:p.member.id.clone(),capabilities:p.mirror.read().unwrap().capabilities.clone()});
         }
     }
-    let mut host=ant3_plugin_host::PluginHost::default();
-    let orchestrator=host.activate_orchestrator(ant3_core::orchestrator_plugin(),key)
-        .map_err(|error|fault(500,&error))?;
+    let orchestrator=app.store.core_orchestrator(key)?;
     orchestrator.select_device(&candidates,requirements,key)
         .ok_or_else(||fault(503,"workshop_capability_unavailable"))
 }
@@ -141,6 +139,7 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
             .await
             .map_err(|_| fault(503, "workshop_source_unreachable"))?,
         };
+        if value["error"]["code"]=="core_plugin_disabled" {return Err(fault(409,"core_plugin_disabled"));}
         (status, Json(value)).into_response()
     };
     if response.status().is_success() || response.status().is_client_error() {
@@ -155,6 +154,7 @@ pub(super) async fn automatic(
     headers: &HeaderMap,
     mut task: Value,
 ) -> PResult<Response> {
+    let _core=app.store.require_core_operation()?;
     let key = handlers::key(headers)?.to_owned();
     let mut req = task
         .as_object_mut()
@@ -191,6 +191,7 @@ pub(super) async fn recover(app: App, g: Group, stop: ant3::CancellationToken) {
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(8)).await;
+            let Ok(Some(_core))=app.store.begin_core_operation() else {continue;};
             let rows = app
                 .store
                 .stale_workshop_commands(&g.workshop, now() - 15000, 8)
@@ -201,7 +202,7 @@ pub(super) async fn recover(app: App, g: Group, stop: ant3::CancellationToken) {
                         .store
                         .touch_workshop_command(&p.workshop, &p.key, now());
                     match deliver(&app, &g, &p).await {
-                        Err(e) if (400..500).contains(&e.0) => {
+                        Err(e) if (400..500).contains(&e.0) && e.1!="core_plugin_disabled" => {
                             let _ = finish(&app.store, &p, e.0);
                         }
                         _ => {}

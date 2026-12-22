@@ -102,6 +102,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/settings/model-services/{id}", delete(delete_model_service).post(default_model_service))
         .route("/api/v1/settings/catalog", get(settings_catalog))
         .route("/api/v1/settings", get(settings).post(update_settings))
+        .route("/api/v1/plugins/ant3-core",get(core_plugin).put(set_core_plugin))
         .layer(DefaultBodyLimit::max(ant3_domain::limits::HTTP_JSON_BYTES))
         .route(
             "/api/v1/board/tasks/with-attachments",

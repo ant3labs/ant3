@@ -219,6 +219,7 @@ fn create(
     publication: &PublishInput,
     schedule: &Schedule,
 ) -> PResult<String> {
+    ant3_storage::repositories::plugin_state::require_enabled(tx)?;
     publication.validate()?;
     let count: usize =
         tx.query_row("SELECT count(*) FROM board_schedules", [], |row| row.get(0))?;
@@ -264,6 +265,7 @@ impl Store {
     }
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
+        if !self.core_enabled()? {return Ok(0);}
         let samples = {
             let connection = self.lock()?;
             let mut stmt=connection.prepare(
@@ -282,6 +284,7 @@ impl Store {
             .map(|(id, path)| (id, version(&path)))
             .collect();
         self.board_transaction(|tx| {
+            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(0);}
             for (id, stamp) in &versions {
                 tx.execute("UPDATE board_file_watches SET checked_at=?1,
                     changed_at=CASE WHEN ?2 IS NULL OR version=?2 THEN NULL

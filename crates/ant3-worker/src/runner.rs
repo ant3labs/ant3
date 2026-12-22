@@ -501,7 +501,7 @@ pub(super) async fn execute(
     );
     let native = !use_external_agent && audit.is_none();
     let preset_end = instructions.len();
-    let phase = ant3_core::protocol::execution::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true));
+    let phase = if direct { "execute" } else { ant3_core::protocol::execution::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true)) };
     if audit.is_none() && let Some(path) = &workspace {
         instructions.push_str(&super::workspaces::guidance(store,agent,path)?);
     }
@@ -732,12 +732,14 @@ pub(super) async fn execute(
         .map_err(core_error)?;
     registry.model("selected", model.clone()).map_err(core_error)?;
     let mut tools = Vec::new();
+    let core_tools = if direct { Vec::new() } else {
     let core_access = ant3_core::tools::RunTools {
         audit:audit.is_some(), board:board.is_some(), solo, queen, root, phase,
         can_recruit:target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true || t["workshop"]["mode"]=="swarm"),
     };
-    let core_tools = super::plugins::register_plugin_tools(&mut plugin_host,run,
-        ant3_platform::core_host::plugin(store.clone(),run), |name|core_access.allows(name,allows))?;
+    super::plugins::register_plugin_tools(&mut plugin_host,run,
+        store.core_plugin_for_run(run)?, |name|core_access.allows(name,allows))?
+    };
     if audit.is_some() {
         for tool in core_tools {
             tools.push(tool.spec().name);
@@ -819,7 +821,8 @@ pub(super) async fn execute(
             let host = Arc::new(super::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
             let allowed = |name: &str| {
                 let skill = if name.starts_with("platform.schedule.") { "task_scheduling" } else { "skill_creator" };
-                allows(name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill))
+                ((settings.core_enabled && !direct) || !name.starts_with("platform.schedule."))
+                    && allows(name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill))
             };
             for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_automation::plugin(host), allowed)? {
                 tools.push(tool.spec().name);

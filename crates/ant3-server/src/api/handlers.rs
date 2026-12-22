@@ -34,6 +34,7 @@ pub(super) async fn snapshot(
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":ant3_platform::limits::WORKERS,"runs_displayed":ant3_domain::limits::SNAPSHOT_RUNS,"collection_limit":ant3_domain::limits::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::limits::BOARD_SPLIT_CHILDREN},"settings":app.store.settings()?,"version":env!("CARGO_PKG_VERSION")});
+    value["core_plugin"]=app.store.core_status()?;
     value["tool_options"] = tool_options();
     value["skill_options"] = skill_options(&app.store.user_skill_names()?);
     use ant3_domain::limits;
@@ -79,10 +80,10 @@ fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
     let external_allowed = app.store.settings_config()?.ant_permissions.worker.allows_external();
     let external = worker.agent.filter(|agent| external_allowed && executors.contains(&agent.executor));
     board["worker_external_agent"] = json!(external.map(|agent| agent.executor));
-    board["router"] = match ant3_platform::routing::Router::from_env(&models) {
+    board["router"] = if !app.store.core_enabled()? {json!({"mode":"disabled"})} else {match ant3_platform::routing::Router::from_env(&models) {
         Ok(router) => router.describe(),
         Err(error) => json!({"mode":"unavailable","error":error.1}),
-    };
+    }};
     board["routing"] = json!(app.store.board_routing_status()?);
     Ok(board)
 }
@@ -683,6 +684,7 @@ pub(super) async fn settings_catalog(
         "model_services": managed,
         "effective_model_services": app.store.effective_model_services(&managed),
         "plugins": app.store.list("plugins")?,
+        "core_plugin": app.store.core_status()?,
         "agent_executors": executors.ids().collect::<Vec<_>>(),
         "agents": executors.display(),
         "agent_connections": agent_connections(&app.store, &executors)?,
@@ -702,6 +704,19 @@ fn agent_connections(
 
 pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.settings()?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CoreActivation { enabled: bool }
+
+pub(super) async fn core_plugin(State(app):State<App>) -> PResult<Json<Value>> {
+    Ok(Json(app.store.core_status()?))
+}
+
+pub(super) async fn set_core_plugin(State(app):State<App>,Json(input):Json<CoreActivation>) -> PResult<Json<Value>> {
+    app.store.update_settings(json!({"core_enabled":input.enabled}))?;
+    Ok(Json(app.store.core_status()?))
 }
 
 pub(super) async fn update_settings(

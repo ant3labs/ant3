@@ -25,7 +25,7 @@
 | 6 | [工具插件化](06-tool-plugins.zh-CN.md) | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | **代码迁移完成，运行验收见阶段报告** |
 | 7 | [ModelBackend](07-model-backend.zh-CN.md) | `ant3-models` 成为模型后端插件并完成文件拆分 | **代码迁移完成，运行验收见阶段报告** |
 | 8 | [ant3-core 编排插件](08-core-orchestrator.zh-CN.md) | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | **代码迁移完成，单设备编排验收通过** |
-| 9 | Core 可停用 | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | 待开始 |
+| 9 | [Core 可停用](09-core-activation.zh-CN.md) | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | **代码完成，Native / ACP 及启停恢复验收通过** |
 | 10 | Link 收窄 | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector | 待开始 |
 | 11 | 移除 ant3-domain | 按实际所有者迁移剩余共享类型和规则，删除独立 crate | 待开始 |
 | 12 | 预制插件目录整理 | 将官方实现移动到 `plugins/`，清理兼容导出和旧路径 | 待开始 |
@@ -50,9 +50,9 @@ flowchart LR
     S12 --> S13["13 macOS / iOS 接入"]
     classDef current fill:#fff1e7,stroke:#a8431b,stroke-width:2px;
     classDef future fill:#eef4f8,stroke:#366489;
-    class S8 current;
-    class S0,S1,S2,S3,S4,S5,S6,S7 future;
-    class S9,S10,S11,S12,S13 future;
+    class S9 current;
+    class S0,S1,S2,S3,S4,S5,S6,S7,S8 future;
+    class S10,S11,S12,S13 future;
 ```
 
 ## 阶段完成的共同门槛

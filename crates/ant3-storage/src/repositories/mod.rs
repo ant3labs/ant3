@@ -27,6 +27,9 @@ pub mod events;
 mod link;
 mod remote_worker;
 pub mod settings;
+pub mod plugin_state;
 mod telemetry;
 
 pub use types::{CliServerStatus, PairingAccess, PairingRedemption, TelemetrySettings};
+
+pub mod user_skills;

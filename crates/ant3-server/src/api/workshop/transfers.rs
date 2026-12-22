@@ -161,6 +161,7 @@ impl TransferHost for ArtifactHost<'_> {
 }
 
 async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)> {
+    let _core=store.require_core_operation()?;
     let metadata = manifest(g, id)?;
     let peer = g
         .owner(id)
@@ -253,6 +254,7 @@ pub(super) async fn maintain(store: Store, g: Group, stop: ant3::CancellationTok
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;
+            if !store.core_enabled().unwrap_or(false) {continue;}
             if let Err(e) = preserve_next(&store, &g).await {
                 eprintln!("Workshop preserve: {e:?}");
             }

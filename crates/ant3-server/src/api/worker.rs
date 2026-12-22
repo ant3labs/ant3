@@ -279,7 +279,7 @@ fn workshop_tools(
     lease: &RunLease,
 ) -> PResult<(ant3_plugin_host::PluginHost, ant3_plugin_host::AuthorizedRegistry)> {
     use ant3_plugin_host::{PluginGrant,PluginHost};
-    let plugin=ant3_platform::core_host::plugin(store.for_execution(lease.clone()),&lease.run_id);
+    let plugin=store.for_execution(lease.clone()).core_plugin_for_run(&lease.run_id)?;
     let id=plugin.manifest().id.clone();
     let names: Vec<_> = plugin.manifest().capabilities.iter()
         .filter(|name| ant3_core::tools::remote_allowed(name))

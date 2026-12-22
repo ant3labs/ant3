@@ -5,6 +5,7 @@ use ant3::{
     skills::{LoadedSkill, Skill, SkillInfo},
 };
 use ant3_domain::presets::Configuration;
+use ant3_storage::repositories::user_skills as persistence;
 use std::sync::Arc;
 
 const MAX_SKILLS: usize = 32;
@@ -37,15 +38,10 @@ impl Skill for UserSkill {
 }
 
 pub(crate) fn names(db: &rusqlite::Connection) -> PResult<Vec<String>> {
-    let mut stmt = db.prepare("SELECT name FROM user_skills ORDER BY name")?;
-    let mut result = vec![];
-    for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        let name = row?;
-        if !reserved(&name) {
-            result.push(name)
-        }
-    }
-    Ok(result)
+    Ok(persistence::names(db)?
+        .into_iter()
+        .filter(|name| !reserved(name))
+        .collect())
 }
 
 fn reserved(name: &str) -> bool {
@@ -59,45 +55,38 @@ impl Store {
         names(&db)
     }
     pub fn user_skills(&self, config: &Configuration) -> PResult<Vec<Arc<dyn Skill>>> {
-        let db = self.lock()?;
-        let mut stmt = db.prepare(
-            "SELECT name,description,instructions,revision FROM user_skills ORDER BY name",
-        )?;
-        let mut skills = vec![];
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let name: String = row.get(0)?;
-            if reserved(&name)
-                || config
-                    .skills
-                    .as_ref()
-                    .is_some_and(|enabled| !enabled.contains(&name))
-            {
-                continue;
-            }
-            skills.push(Arc::new(UserSkill {
-                info: SkillInfo {
-                    name,
-                    description: format!("用户技能 · {}", row.get::<_, String>(1)?),
-                },
-                instructions: row.get(2)?,
-                revision: row.get::<_, i64>(3)?.to_string(),
-            }) as Arc<dyn Skill>);
-        }
+        let records = self.transaction(persistence::records)?;
+        let skills = records
+            .into_iter()
+            .filter(|row| {
+                !reserved(&row.name)
+                    && config
+                        .skills
+                        .as_ref()
+                        .is_none_or(|enabled| enabled.contains(&row.name))
+            })
+            .map(|row| {
+                Arc::new(UserSkill {
+                    info: SkillInfo {
+                        name: row.name,
+                        description: format!("用户技能 · {}", row.description),
+                    },
+                    instructions: row.instructions,
+                    revision: row.revision.to_string(),
+                }) as Arc<dyn Skill>
+            })
+            .collect();
         Ok(skills)
     }
 }
 
 fn skill_list(tx: &Transaction<'_>, name: Option<&str>) -> PResult<Value> {
     if let Some(name) = name {
-        return tx.query_row("SELECT description,instructions,revision FROM user_skills WHERE name=?",[name],
-            |r|Ok(json!({"name":name,"description":r.get::<_,String>(0)?,"instructions":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?})))
-            .optional()?.ok_or_else(||fault(404,"user_skill_not_found"));
+        return persistence::detail(tx, name);
     }
-    let mut stmt = tx.prepare("SELECT name,description,revision FROM user_skills ORDER BY name")?;
-    let items=stmt.query_map([],|r|Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?})))?
-        .collect::<Result<Vec<_>,_>>()?;
-    Ok(json!({"items":items,"reserved":Configuration::skill_options(BUILTINS)}))
+    Ok(
+        json!({"items":persistence::summaries(tx)?,"reserved":Configuration::skill_options(BUILTINS)}),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -131,14 +120,7 @@ fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     {
         return Err(invalid());
     }
-    let current = tx
-        .query_row(
-            "SELECT revision FROM user_skills WHERE name=?",
-            [&name],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?
-        .unwrap_or(0);
+    let current = persistence::revision(tx, &name)?;
     if current != expected_revision {
         return Err(fault(409, "skill_revision_conflict"));
     }
@@ -146,15 +128,22 @@ fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
         return Err(fault(409, "user_skill_limit"));
     }
     let revision = current + 1;
-    tx.execute("INSERT INTO user_skills(name,description,instructions,revision) VALUES(?,?,?,?)
-        ON CONFLICT(name) DO UPDATE SET description=excluded.description,instructions=excluded.instructions,revision=excluded.revision",
-        params![name,description.trim(),instructions.trim(),revision])?;
+    persistence::save(tx, &name, description.trim(), instructions.trim(), revision)?;
     let result = json!({"name":name,"revision":revision,"available_from":"next_run"});
     event(tx, "skill.saved", &name, result.clone())?;
     Ok(result)
 }
 
-fn manage(tx: &Transaction<'_>, root: &str, name: &str, mut args: Value) -> PResult<Value> {
+fn manage(
+    tx: &Transaction<'_>,
+    root: &str,
+    name: &str,
+    mut args: Value,
+    direct: bool,
+) -> PResult<Value> {
+    if name.starts_with("platform.schedule.") {
+        ant3_storage::repositories::plugin_state::require_enabled(tx)?;
+    }
     match name {
         "platform.schedule.list" => return schedules::list(tx, args["id"].as_str()),
         "platform.skill.list" => return skill_list(tx, args["name"].as_str()),
@@ -166,11 +155,11 @@ fn manage(tx: &Transaction<'_>, root: &str, name: &str, mut args: Value) -> PRes
         .ok_or_else(|| fault(400, "invalid_command_key"))?;
     let key = key.as_str().unwrap_or_default();
     key_valid(key)?;
-    let turn: i64 = tx.query_row(
-        "SELECT coalesce(max(seq),0) FROM events WHERE subject=? AND kind='task.input_received'",
-        [root],
-        |r| r.get(0),
-    )?;
+    let turn = if direct {
+        0
+    } else {
+        ant3_storage::repositories::board_transitions::current_turn(tx, root)?
+    };
     let scope = format!("{name}:{root}:{turn}");
     let fingerprint = args.to_string();
     if let Some(value) = replay(tx, &scope, key, &fingerprint)? {
@@ -185,13 +174,22 @@ fn manage(tx: &Transaction<'_>, root: &str, name: &str, mut args: Value) -> PRes
 }
 
 pub fn execute(store: &Store, run: &str, name: &str, args: Value) -> PResult<Value> {
-        store.board_transaction(|tx|{
-            let scope=active_scope(tx,run)?;
-            let root=scope["root_id"].as_str().ok_or_else(||fault(403,"board_claim_required"))?;
-            if scope["claimed_task_id"]!=root || tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.schedule_fired')",[root],|r|r.get::<_,bool>(0))?{
-                return Err(fault(403,"user_root_required"))
+    store.board_transaction(|tx| {
+        if ant3_storage::repositories::direct::active_run_tx(tx, run)? {
+            if matches!(name, "platform.skill.list" | "platform.skill.save") {
+                return manage(tx, run, name, args, true);
             }
-            manage(tx,root,name,args)
-        })
+            return Err(fault(403, "board_claim_required"));
+        }
+        let scope = active_scope(tx, run)?;
+        let root = scope["root_id"]
+            .as_str()
+            .ok_or_else(|| fault(403, "board_claim_required"))?;
+        if scope["claimed_task_id"] != root
+            || ant3_storage::repositories::board_transitions::was_scheduled(tx, root)?
+        {
+            return Err(fault(403, "user_root_required"));
+        }
+        manage(tx, root, name, args, false)
+    })
 }

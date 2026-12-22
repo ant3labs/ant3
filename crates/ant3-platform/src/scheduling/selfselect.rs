@@ -165,6 +165,7 @@ pub(crate) fn sweep_with(tx: &Transaction<'_>, on: bool) -> PResult<()> {
 }
 
 fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> PResult<()> {
+    if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(());}
     if !on {
         // Do not hold capacity after the operator leaves self-selection mode.
         // Busy instances keep their leases and settle normally.

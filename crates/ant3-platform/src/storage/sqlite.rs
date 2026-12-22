@@ -16,6 +16,7 @@ use std::{
 #[derive(Clone)]
 pub struct Store {
     database: ant3_storage::Database,
+    pub(crate) core_runtime: Arc<crate::core_host::CoreRuntime>,
     execution_lease: Option<Arc<RunLease>>,
     pub(crate) web_pages: Arc<Mutex<crate::board::PageCache>>,
     pub(crate) startup_models: Arc<std::collections::BTreeMap<String, Arc<ant3_models::Provider>>>,
@@ -32,15 +33,18 @@ impl Store {
         database.upgrade()?;
         database.prepare_model_experience_views()?;
         let models = super::model_services::load(database.model_service_records()?)?;
-        Ok(Self {
+        let store=Self {
             database,
+            core_runtime: Arc::new(crate::core_host::CoreRuntime::new()?),
             execution_lease: None,
             web_pages: Arc::default(),
             startup_models: Arc::default(),
             model_services: Arc::new(Mutex::new((0, models))),
             shell_cwd: None,
             imported_history_path: path.into(),
-        })
+        };
+        store.core_status()?;
+        Ok(store)
     }
     pub fn set_workspace_root(&self, root: &Path) -> PResult<()> {
         self.database.set_workspace_root(root)

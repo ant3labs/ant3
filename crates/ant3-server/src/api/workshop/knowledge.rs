@@ -74,6 +74,7 @@ pub(in crate::api) async fn search(
     Extension(g): Extension<Group>,
     Json(input): Json<Search>,
 ) -> PResult<Json<Value>> {
+    let _core=app.store.require_core_operation()?;
     validate(&input)?;
     let mut sources = vec![json!({"device":g.device,"items":lookup(&app.store,&input)?})];
     let mut calls = FuturesUnordered::new();

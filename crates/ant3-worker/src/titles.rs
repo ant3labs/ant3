@@ -24,6 +24,7 @@ pub async fn generate_board_titles(store: Store, models: Models, shutdown: Cance
 }
 
 async fn update_next_title(store: &Store, models: &Models) -> PResult<bool> {
+    let Some(_core)=store.begin_core_operation()? else {return Ok(false)};
     let Some(job) = store.next_board_title()? else {
         return Ok(false);
     };

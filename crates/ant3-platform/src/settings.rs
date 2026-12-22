@@ -37,6 +37,7 @@ pub use ant3_domain::permissions::{AntPermissions, ExecutionPermissions};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub core_enabled: bool,
     pub collaboration: bool,
     pub review_level: ant3_domain::collaboration::ReviewLevel,
     pub collaboration_preferences: ant3_domain::collaboration::Preferences,
@@ -51,6 +52,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            core_enabled: true,
             collaboration: true,
             review_level: Default::default(),
             collaboration_preferences: Default::default(),
@@ -170,6 +172,7 @@ impl Settings {
         let mut settings = Self::default();
         for (key, body) in ant3_storage::repositories::settings::load_rows(tx)? {
             match key.as_str() {
+                "core_enabled" => settings.core_enabled = serde_json::from_str(&body)?,
                 "review_level" => settings.review_level = serde_json::from_str(&body)?,
                 "collaboration" => settings.collaboration = serde_json::from_str(&body)?,
                 "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(&body)?,
@@ -188,6 +191,9 @@ impl Settings {
     }
     pub(crate) fn save(tx: &Transaction<'_>, settings: &Self) -> PResult<()> {
         settings.validate()?;
+        if ant3_storage::repositories::plugin_state::set_enabled(tx, settings.core_enabled, now())? {
+            crate::store::event(tx,"plugin.activation_changed","ant3-core",json!({"enabled":settings.core_enabled}))?;
+        }
         for (key, section) in [
             ("review_level", json!(settings.review_level)),
             ("collaboration", json!(settings.collaboration)),
@@ -249,6 +255,7 @@ impl Settings {
     }
     pub fn to_json(&self) -> Value {
         json!({
+            "core_enabled": self.core_enabled,
             "collaboration": self.collaboration,
             "review_level": self.review_level,
             "collaboration_preferences": self.collaboration_preferences,
@@ -294,10 +301,12 @@ impl Store {
         Ok(self.settings_config()?.to_json())
     }
     pub fn update_settings(&self, patch: Value) -> PResult<Value> {
-        self.transaction(|tx| {
+        let value = self.board_transaction(|tx| {
             let next = Settings::merged(&Settings::load(tx)?, &patch)?;
             Settings::save(tx, &next)?;
             Ok(next.to_json())
-        })
+        })?;
+        self.core_status()?;
+        Ok(value)
     }
 }
