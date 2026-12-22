@@ -69,6 +69,46 @@ pub fn finish_tx(
 }
 
 impl crate::Database {
+    pub fn begin_board_route(
+        &self,
+        task: &str,
+        model: &Value,
+        now: i64,
+        retry_at: i64,
+        max_workers: usize,
+        max_instances: usize,
+    ) -> PResult<Option<u32>> {
+        self.immediate_transaction(|tx| {
+            if !crate::repositories::plugin_state::enabled(tx)? {
+                return Ok(None);
+            }
+            let Some(retry) = pending_route_tx(tx, task)? else {
+                return Ok(None);
+            };
+            if retry.is_some_and(|at| at > now) {
+                return Ok(None);
+            }
+            if crate::repositories::board::cooled_at(tx, task)?.is_some_and(|at| at > now) {
+                return Ok(None);
+            }
+            let active = active_runs_tx(tx)?;
+            let routing = routing_inflight_tx(tx, now)?;
+            let quota = crate::repositories::fleets::quota_used(tx)?;
+            if active + routing >= max_workers || quota + routing >= max_instances {
+                return Ok(None);
+            }
+            let attempt = begin_tx(tx, task, model, retry_at)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.routing_started",
+                task,
+                model,
+                now,
+            )?;
+            Ok(Some(attempt))
+        })
+    }
+
     pub fn renew_board_route(&self, task: &str, attempt: u32, retry_at: i64) -> PResult<bool> {
         self.immediate_transaction(|tx| renew_tx(tx, task, attempt, retry_at))
     }

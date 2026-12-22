@@ -5,7 +5,7 @@ use ant3_core::roles::AntKind;
 use ant3_models::Protocol;
 use crate::{
     models::{Models, Provider},
-    store::{Store, event},
+    store::Store,
 };
 use ant3::{CancellationToken, LiveOutput, Model};
 use ant3_plugin_api::orchestrator::{ExecutionRequest, Orchestrator, RoutePlan};
@@ -335,21 +335,14 @@ impl Router {
 }
 impl Store {
     fn begin_board_route(&self, task: &str, model: &Value) -> PResult<Option<u32>> {
-        self.board_transaction(|tx| {
-            if !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(None);}
-            let Some(retry) = ant3_storage::repositories::routing::pending_route_tx(tx, task)? else {
-                return Ok(None);
-            };
-            if retry.is_some_and(|at|at>now()) {return Ok(None);}
-            // Oscillation cooldown: reworked tasks wait before re-routing.
-            if !crate::board::cooled(tx,task)? {return Ok(None);}
-            let active = ant3_storage::repositories::routing::active_runs_tx(tx)?;
-            let routing = ant3_storage::repositories::routing::routing_inflight_tx(tx, now())?;
-            if active+routing>=crate::limits::WORKERS || crate::fleets::quota_used(tx)?+routing>=crate::limits::INSTANCES {return Ok(None);}
-            let attempt = ant3_storage::repositories::routing::begin_tx(tx, task, model, now() + 35000)?;
-            event(tx,"board.routing_started",task,model.clone())?;
-            Ok(Some(attempt))
-        })
+        self.database().begin_board_route(
+            task,
+            model,
+            now(),
+            now() + 35000,
+            crate::limits::WORKERS,
+            crate::limits::INSTANCES,
+        )
     }
     fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
         self.database().renew_board_route(task, attempt, now() + 35000)
