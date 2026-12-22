@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | `orchestrators/` | `ant3-core` 蚁群编排插件 | ant3-core 代码迁入，单设备编排验收通过 |
 | `harnesses/` | `ant3-harness`、ACP Harness 适配器 | 阶段 4–5 迁移 |
+| `skills/` | 按领域组织的预制 Skill Bundle | 6 个分类 bundle 已迁入，Worker 按 Run 注入 |
 | `models/` | ModelBackend 与模型协议适配器 | ant3-models 已迁入 |
 | `tools/` | 文件、Shell、浏览器、Computer Use 和平台工具 | 12 个通用工具族已迁入 |
 | `memory/` | 本地记忆和外部记忆连接器 | 后续迁移 |

@@ -1,0 +1,59 @@
+{
+  "id": "ant3.skills.research",
+  "name": "Ant³ Research Skills",
+  "version": "1.3.1",
+  "description": "Research and browser workflows for evidence-based external information work.",
+  "tools": [],
+  "initial_tools": [],
+  "skills": [
+    "skills/deep_research.md",
+    "skills/browser_operation.md"
+  ],
+  "resources": [
+    {
+      "id": "evidence",
+      "path": "guides/evidence.md",
+      "description": "Resolve contradictory sources and hand off evidence"
+    },
+    {
+      "id": "transfers",
+      "path": "guides/transfers.md",
+      "description": "Authenticated forms, upload and verified download"
+    }
+  ],
+  "workflows": {
+    "deep_research": {
+      "initial_tools": [
+        "web_search",
+        "web_fetch",
+        "information_sources",
+        "information_source_record"
+      ],
+      "related_tools": [
+        "browser",
+        "document_read",
+        "platform.board.note",
+        "platform.board.notes",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "evidence"
+      ]
+    },
+    "browser_operation": {
+      "initial_tools": [
+        "browser",
+        "read"
+      ],
+      "related_tools": [
+        "web_fetch",
+        "document_read",
+        "visual_inspect",
+        "platform.workspace.publish"
+      ],
+      "resources": [
+        "transfers"
+      ]
+    }
+  }
+}

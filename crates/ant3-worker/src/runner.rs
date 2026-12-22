@@ -898,7 +898,7 @@ pub(super) async fn execute(
         "harness_capabilities":NativeHarnessBackend.capabilities(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
-        "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":serde_json::from_str::<Value>(super::harness::MANIFEST)?["version"],"solo":solo
+        "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":super::harness::SKILL_VERSION,"solo":solo
     }))?;
     registry.observer(Arc::new(RunObserver {
         store: store.clone(),

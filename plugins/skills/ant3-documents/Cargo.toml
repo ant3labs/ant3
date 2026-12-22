@@ -1,0 +1,9 @@
+[package]
+name = "ant3-skill-documents"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+[dependencies]
+ant3 = { package = "ant3-harness", path = "../../harnesses/ant3-harness" }

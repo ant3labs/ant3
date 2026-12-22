@@ -1,0 +1,92 @@
+{
+  "id": "ant3.skills.visual",
+  "name": "Ant³ Visual Skills",
+  "version": "1.3.1",
+  "description": "Desktop, visual design and animation workflows.",
+  "tools": [],
+  "initial_tools": [],
+  "skills": [
+    "skills/desktop_operation.md",
+    "skills/visual_design.md",
+    "skills/animation.md"
+  ],
+  "resources": [
+    {
+      "id": "windows",
+      "path": "guides/windows.md",
+      "description": "macOS focus, dialogs and multi-app recovery"
+    },
+    {
+      "id": "layout",
+      "path": "guides/layout.md",
+      "description": "Build a layout for the target medium"
+    },
+    {
+      "id": "inspection",
+      "path": "guides/inspection.md",
+      "description": "Measure a requested visual change and check regressions"
+    },
+    {
+      "id": "motion",
+      "path": "guides/motion.md",
+      "description": "Shared timing, articulated limbs and attached objects"
+    },
+    {
+      "id": "frames",
+      "path": "guides/frames.md",
+      "description": "Render sampled frames and verify the published artifact"
+    }
+  ],
+  "workflows": {
+    "desktop_operation": {
+      "initial_tools": [
+        "computer_use"
+      ],
+      "related_tools": [
+        "visual_inspect",
+        "read"
+      ],
+      "resources": [
+        "windows"
+      ]
+    },
+    "visual_design": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "image_create"
+      ],
+      "related_tools": [
+        "read",
+        "write",
+        "edit",
+        "browser",
+        "computer_use"
+      ],
+      "resources": [
+        "layout",
+        "inspection"
+      ]
+    },
+    "animation": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "media_inspect",
+        "media_export"
+      ],
+      "related_tools": [
+        "write",
+        "edit",
+        "read",
+        "browser",
+        "platform.workspace.publish",
+        "platform.workspace.read_artifact"
+      ],
+      "resources": [
+        "motion",
+        "frames"
+      ]
+    }
+  }
+}

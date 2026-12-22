@@ -1,0 +1,102 @@
+{
+  "id": "ant3.skills.development",
+  "name": "Ant³ Development Skills",
+  "version": "1.3.1",
+  "description": "Code, file management and verification workflows.",
+  "tools": [],
+  "initial_tools": [],
+  "skills": [
+    "skills/programming.md",
+    "skills/file_management.md",
+    "skills/verification.md"
+  ],
+  "resources": [
+    {
+      "id": "repair",
+      "path": "guides/repair.md",
+      "description": "Trace a defect, patch the correct checkout and verify rollout"
+    },
+    {
+      "id": "processes",
+      "path": "guides/processes.md",
+      "description": "Long commands, new user input and bounded recovery"
+    },
+    {
+      "id": "inventory",
+      "path": "guides/inventory.md",
+      "description": "Indexed search, partial counts and safe bulk changes"
+    },
+    {
+      "id": "acceptance",
+      "path": "guides/acceptance.md",
+      "description": "Turn requirements into observable regression checks"
+    },
+    {
+      "id": "shipment",
+      "path": "guides/shipment.md",
+      "description": "Published revisions, links and file validation"
+    }
+  ],
+  "workflows": {
+    "programming": {
+      "initial_tools": [
+        "find",
+        "grep",
+        "read",
+        "apply_patch",
+        "exec_command",
+        "write_stdin"
+      ],
+      "related_tools": [
+        "write",
+        "edit",
+        "bash",
+        "platform.colony_environment.search",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "repair",
+        "processes"
+      ]
+    },
+    "file_management": {
+      "initial_tools": [
+        "platform.colony_environment.search",
+        "find",
+        "grep",
+        "read"
+      ],
+      "related_tools": [
+        "exec_command",
+        "write_stdin",
+        "bash",
+        "platform.workspace.list",
+        "platform.board.progress"
+      ],
+      "resources": [
+        "inventory"
+      ]
+    },
+    "verification": {
+      "initial_tools": [
+        "render_preview",
+        "visual_inspect",
+        "document_read",
+        "media_inspect",
+        "platform.workspace.artifacts",
+        "platform.workspace.read_artifact"
+      ],
+      "related_tools": [
+        "browser",
+        "computer_use",
+        "exec_command",
+        "write_stdin",
+        "platform.board.delivery"
+      ],
+      "resources": [
+        "acceptance",
+        "shipment"
+      ]
+    }
+  }
+}

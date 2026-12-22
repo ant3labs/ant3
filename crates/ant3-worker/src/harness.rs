@@ -1,8 +1,9 @@
 use super::*;
 use ant3::skills::FileBundle;
 use ant3_plugin_api::execution::Configuration;
+use std::collections::BTreeSet;
 
-pub(super) const MANIFEST: &str = include_str!("skills/manifest.json");
+pub(super) const SKILL_VERSION: &str = "1.3.1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Start {
@@ -28,43 +29,18 @@ pub(super) fn standalone_query(input: &str) -> bool {
         .iter().any(|term| text.contains(term))
 }
 
-fn skill_bundle() -> Result<FileBundle> {
-    FileBundle::embedded(&[
-        ("manifest.json", MANIFEST),
-        ("deep_research.md", include_str!("skills/deep_research.md")),
-        ("browser_operation.md", include_str!("skills/browser_operation.md")),
-        ("desktop_operation.md", include_str!("skills/desktop_operation.md")),
-        ("programming.md", include_str!("skills/programming.md")),
-        ("visual_design.md", include_str!("skills/visual_design.md")),
-        ("animation.md", include_str!("skills/animation.md")),
-        ("documents.md", include_str!("skills/documents.md")),
-        ("data_analysis.md", include_str!("skills/data_analysis.md")),
-        ("file_management.md", include_str!("skills/file_management.md")),
-        ("verification.md", include_str!("skills/verification.md")),
-        ("task_scheduling.md", include_str!("skills/task_scheduling.md")),
-        ("skill_creator.md", include_str!("skills/skill_creator.md")),
-        ("collaboration.md", include_str!("skills/collaboration.md")),
-        ("review.md", include_str!("skills/review.md")),
-        ("guides/evidence.md", include_str!("skills/guides/evidence.md")),
-        ("guides/transfers.md", include_str!("skills/guides/transfers.md")),
-        ("guides/windows.md", include_str!("skills/guides/windows.md")),
-        ("guides/repair.md", include_str!("skills/guides/repair.md")),
-        ("guides/processes.md", include_str!("skills/guides/processes.md")),
-        ("guides/layout.md", include_str!("skills/guides/layout.md")),
-        ("guides/inspection.md", include_str!("skills/guides/inspection.md")),
-        ("guides/motion.md", include_str!("skills/guides/motion.md")),
-        ("guides/frames.md", include_str!("skills/guides/frames.md")),
-        ("guides/word.md", include_str!("skills/guides/word.md")),
-        ("guides/slides.md", include_str!("skills/guides/slides.md")),
-        ("guides/sheets.md", include_str!("skills/guides/sheets.md")),
-        ("guides/pdf.md", include_str!("skills/guides/pdf.md")),
-        ("guides/metrics.md", include_str!("skills/guides/metrics.md")),
-        ("guides/inventory.md", include_str!("skills/guides/inventory.md")),
-        ("guides/acceptance.md", include_str!("skills/guides/acceptance.md")),
-        ("guides/shipment.md", include_str!("skills/guides/shipment.md")),
-        ("guides/coordination.md", include_str!("skills/guides/coordination.md")),
-        ("guides/verdict.md", include_str!("skills/guides/verdict.md")),
-    ])
+fn skill_bundles() -> Result<Vec<FileBundle>> {
+    [
+        ant3_skill_research::bundle,
+        ant3_skill_development::bundle,
+        ant3_skill_documents::bundle,
+        ant3_skill_visual::bundle,
+        ant3_skill_collaboration::bundle,
+        ant3_skill_automation::bundle,
+    ]
+    .into_iter()
+    .map(|load| load())
+    .collect()
 }
 
 pub(super) fn register(
@@ -74,37 +50,48 @@ pub(super) fn register(
     collaboration: bool,
     audit: bool,
     start: Start,
-) -> Result<Option<String>> {
+) -> Result<Vec<String>> {
     let scheduling = registry.tool_names().iter().any(|name| name == "platform.schedule.change");
-    let mut bundle = skill_bundle()?;
-    for skill in bundle.skills()? {
-        let name = skill.info().name;
-        if (audit && name != "review")
-            || (!collaboration && name == "collaboration")
-            || (!scheduling && name == "task_scheduling")
-            || (!audit && !ant3_core::roles::skill_options(kind).contains(&name.as_str()))
-            || configuration
-                .skills
-                .as_ref()
-                .is_some_and(|enabled| !enabled.contains(&name))
-        {
-            continue;
+    let mut resource_tools = Vec::new();
+    for mut bundle in skill_bundles()? {
+        for skill in bundle.skills()? {
+            let name = skill.info().name;
+            if (audit && name != "review")
+                || (!collaboration && name == "collaboration")
+                || (!scheduling && name == "task_scheduling")
+                || (!audit && !ant3_core::roles::skill_options(kind).contains(&name.as_str()))
+                || configuration
+                    .skills
+                    .as_ref()
+                    .is_some_and(|enabled| !enabled.contains(&name))
+            {
+                continue;
+            }
+            registry.skill(skill)?;
         }
-        registry.skill(skill)?;
+        let enabled = registry.skill_names();
+        let resource_ids: BTreeSet<_> = bundle
+            .manifest
+            .workflows
+            .iter()
+            .filter(|(name, _)| enabled.iter().any(|enabled_name| enabled_name == *name))
+            .flat_map(|(_, workflow)| workflow.resources.iter().cloned())
+            .collect();
+        bundle.manifest.resources.retain(|resource| resource_ids.contains(&resource.id));
+        if !bundle.manifest.resources.is_empty() {
+            let name = bundle.resource_tool_name();
+            registry.tool(bundle.resource_tool())?;
+            resource_tools.push(name);
+        }
     }
-    // Keep the reader out of the initial catalog and restrict even direct
-    // resource requests to the workflows enabled for this run.
-    let enabled = registry.skill_names();
-    let workflows = &bundle.manifest.workflows;
-    bundle.manifest.resources.retain(|resource| {
-        enabled.iter().filter_map(|name| workflows.get(name))
-            .any(|flow| flow.resources.contains(&resource.id))
-    });
     if !audit {
         let initial: Vec<_> = registry
             .tool_names()
             .into_iter()
             .filter(|name| {
+                if resource_tools.iter().any(|resource_name| resource_name == name) {
+                    return false;
+                }
                 if start == Start::Query {
                     return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search" | "platform.colony_environment.search" | "platform.board.split" | "platform.board.progress");
                 }
@@ -136,11 +123,7 @@ pub(super) fn register(
             .collect();
         registry.provide("progressive-tools", Arc::new(initial))?;
     }
-    if bundle.manifest.resources.is_empty() {
-        return Ok(None);
-    }
-    registry.tool(bundle.resource_tool())?;
-    Ok(Some(bundle.resource_tool_name()))
+    Ok(resource_tools)
 }
 
 pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {

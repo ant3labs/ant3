@@ -570,6 +570,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-skill-automation"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
+name = "ant3-skill-collaboration"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
+name = "ant3-skill-development"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
+name = "ant3-skill-documents"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
+name = "ant3-skill-research"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
+name = "ant3-skill-visual"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
 name = "ant3-ssh"
 version = "0.1.1"
 dependencies = [
@@ -633,6 +675,12 @@ dependencies = [
  "ant3-search",
  "ant3-session",
  "ant3-shell",
+ "ant3-skill-automation",
+ "ant3-skill-collaboration",
+ "ant3-skill-development",
+ "ant3-skill-documents",
+ "ant3-skill-research",
+ "ant3-skill-visual",
  "ant3-storage",
  "ant3-workspace",
  "async-trait",

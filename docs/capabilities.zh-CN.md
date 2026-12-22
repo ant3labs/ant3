@@ -390,42 +390,6 @@ crates/
     ├── src/
     │   ├── interaction/
     │   │   └── mod.rs
-    │   ├── skills/
-    │   │   ├── guides/
-    │   │   │   ├── acceptance.md
-    │   │   │   ├── coordination.md
-    │   │   │   ├── evidence.md
-    │   │   │   ├── frames.md
-    │   │   │   ├── inspection.md
-    │   │   │   ├── inventory.md
-    │   │   │   ├── layout.md
-    │   │   │   ├── metrics.md
-    │   │   │   ├── motion.md
-    │   │   │   ├── pdf.md
-    │   │   │   ├── processes.md
-    │   │   │   ├── repair.md
-    │   │   │   ├── sheets.md
-    │   │   │   ├── shipment.md
-    │   │   │   ├── slides.md
-    │   │   │   ├── transfers.md
-    │   │   │   ├── verdict.md
-    │   │   │   ├── windows.md
-    │   │   │   └── word.md
-    │   │   ├── animation.md
-    │   │   ├── browser_operation.md
-    │   │   ├── collaboration.md
-    │   │   ├── data_analysis.md
-    │   │   ├── deep_research.md
-    │   │   ├── desktop_operation.md
-    │   │   ├── documents.md
-    │   │   ├── file_management.md
-    │   │   ├── manifest.json
-    │   │   ├── programming.md
-    │   │   ├── review.md
-    │   │   ├── skill_creator.md
-    │   │   ├── task_scheduling.md
-    │   │   ├── verification.md
-    │   │   └── visual_design.md
     │   ├── workspaces/
     │   │   ├── changes.rs
     │   │   ├── mod.rs
@@ -579,6 +543,89 @@ plugins/
 │   │   │   ├── research.rs
 │   │   │   ├── roles.rs
 │   │   │   └── traces.rs
+│   │   └── Cargo.toml
+│   └── README.zh-CN.md
+├── skills/
+│   ├── ant3-automation/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   ├── skills/
+│   │   │   │   ├── skill_creator.md
+│   │   │   │   └── task_scheduling.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── ant3-collaboration/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   │   ├── coordination.md
+│   │   │   │   └── verdict.md
+│   │   │   ├── skills/
+│   │   │   │   ├── collaboration.md
+│   │   │   │   └── review.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── ant3-development/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   │   ├── acceptance.md
+│   │   │   │   ├── inventory.md
+│   │   │   │   ├── processes.md
+│   │   │   │   ├── repair.md
+│   │   │   │   └── shipment.md
+│   │   │   ├── skills/
+│   │   │   │   ├── file_management.md
+│   │   │   │   ├── programming.md
+│   │   │   │   └── verification.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── ant3-documents/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   │   ├── metrics.md
+│   │   │   │   ├── pdf.md
+│   │   │   │   ├── sheets.md
+│   │   │   │   ├── slides.md
+│   │   │   │   └── word.md
+│   │   │   ├── skills/
+│   │   │   │   ├── data_analysis.md
+│   │   │   │   └── documents.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── ant3-research/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   │   ├── evidence.md
+│   │   │   │   └── transfers.md
+│   │   │   ├── skills/
+│   │   │   │   ├── browser_operation.md
+│   │   │   │   └── deep_research.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
+│   │   └── Cargo.toml
+│   ├── ant3-visual/
+│   │   ├── assets/
+│   │   │   ├── guides/
+│   │   │   │   ├── frames.md
+│   │   │   │   ├── inspection.md
+│   │   │   │   ├── layout.md
+│   │   │   │   ├── motion.md
+│   │   │   │   └── windows.md
+│   │   │   ├── skills/
+│   │   │   │   ├── animation.md
+│   │   │   │   ├── desktop_operation.md
+│   │   │   │   └── visual_design.md
+│   │   │   └── manifest.json
+│   │   ├── src/
+│   │   │   └── lib.rs
 │   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── tools/
