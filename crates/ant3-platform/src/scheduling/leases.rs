@@ -62,10 +62,12 @@ impl Store {
         if !valid_name(worker_id) {
             return Err(fault(400, "invalid_run_worker"));
         }
+        let at = now();
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database()
+            .recover_expired_run_leases(at, false, unknown_cost)?;
+        let expires_at = deadline(at, duration)?;
         self.board_transaction(|tx| {
-            let at = now();
-            let expires_at = deadline(at, duration)?;
-            recover_leases(tx, at, false)?;
             if remote {
                 let busy = ant3_storage::repositories::leases::worker_busy_tx(tx, worker_id, capacity, at)?;
                 if busy {
@@ -197,56 +199,6 @@ fn deadline(at: i64, duration: Duration) -> PResult<i64> {
         .filter(|value| (1..=300_000).contains(value))
         .ok_or_else(|| fault(400, "invalid_run_lease_duration"))?;
     Ok(at + milliseconds)
-}
-
-fn recover_leases(tx: &Transaction<'_>, at: i64, unstarted_only: bool) -> PResult<()> {
-    let rows = ant3_storage::repositories::leases::expired_lease_rows_tx(
-        tx, at, unstarted_only,
-    )?;
-    for (run, agent, cancelled, dispatched, remote, paused) in rows {
-        if dispatched && !remote {
-            ant3_storage::repositories::runs::finish_run_tx(
-                tx,
-                &run,
-                &agent,
-                "interrupted",
-                json!({"error":{"code":"interrupted_outcome_unknown"}}),
-                now(),
-            )?;
-        } else if cancelled || (remote && paused) {
-            ant3_storage::repositories::runs::finish_run_tx(
-                tx,
-                &run,
-                &agent,
-                "cancelled",
-                json!({"error":{"code":"cancelled"}}),
-                now(),
-            )?;
-        } else if remote {
-            if ant3_storage::repositories::leases::has_remote_shell_tx(tx, &run)? {
-                ant3_storage::repositories::runs::finish_run_tx(
-                    tx,
-                    &run,
-                    &agent,
-                    "interrupted",
-                    json!({"error":{"code":"interrupted_outcome_unknown"}}),
-                    now(),
-                )?;
-            } else {
-                ant3_storage::repositories::leases::requeue_tx(tx, &run)?;
-            }
-        } else {
-            ant3_storage::repositories::leases::requeue_tx(tx, &run)?;
-        }
-        ant3_storage::repositories::leases::release_tx(tx, &run)?;
-        event(
-            tx,
-            "run.lease_released",
-            &run,
-            json!({"dispatched":dispatched,"remote":remote}),
-        )?;
-    }
-    Ok(())
 }
 
 fn lease_owner(tx: &Transaction<'_>, lease: &RunLease, at: i64) -> PResult<(String, bool)> {
