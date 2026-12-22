@@ -38,16 +38,6 @@ fn wandering_targets(
     ))
 }
 
-fn prepare_enabled(tx: &Transaction<'_>, on: bool) -> PResult<bool> {
-    if !ant3_storage::repositories::plugin_state::enabled(tx)? {
-        return Ok(false);
-    }
-    if !on {
-        return Ok(true);
-    }
-    Ok(true)
-}
-
 struct AssistanceClaimPlan {
     task: String,
     root: String,
@@ -148,8 +138,7 @@ impl Store {
         }
         let at = now();
         let settings = self.settings_config()?;
-        let enabled = self.board_transaction(|tx| prepare_enabled(tx, true))?;
-        if !enabled {
+        if !self.database().core_enabled()? {
             return Ok(());
         }
         let targets = wandering_targets(self.database(), &settings.self_select)?;
