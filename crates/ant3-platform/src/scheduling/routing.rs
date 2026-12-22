@@ -353,9 +353,7 @@ impl Store {
         })
     }
     fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
-        self.transaction(|tx| {
-            ant3_storage::repositories::routing::renew_tx(tx, task, attempt, now() + 35000)
-        })
+        self.database().renew_board_route(task, attempt, now() + 35000)
     }
     fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
         let detail = error.map(|e| e.1.as_str());
@@ -364,30 +362,21 @@ impl Store {
             Some("routing_selection_not_allowed") => (detail,Some("preset_not_in_catalog")),
             _ => (detail,None),
         };
-        self.transaction(|tx| {
-            let delay = if error.is_some() {
-                (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)
-            } else {
-                0
-            };
-            let updated = ant3_storage::repositories::routing::finish_tx(
-                tx,
-                task,
-                attempt,
-                if error.is_some() { "waiting" } else { "routed" },
-                code,
-                now() + delay,
-            )?;
-            if updated && let Some(code) = code {
-                event(
-                    tx,
-                    "board.routing_deferred",
-                    task,
-                    json!({"error":code,"reason":reason,"retry_after_ms":delay}),
-                )?;
-            }
-            Ok(())
-        })
+        let delay = if error.is_some() {
+            (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)
+        } else {
+            0
+        };
+        self.database().finish_board_route(
+            task,
+            attempt,
+            if error.is_some() { "waiting" } else { "routed" },
+            code,
+            now() + delay,
+            reason,
+            delay,
+            now(),
+        )
     }
     pub fn board_routing_status(&self) -> PResult<Vec<Value>> {
         self.board_routing_status_from_storage()

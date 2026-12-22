@@ -67,3 +67,37 @@ pub fn finish_tx(
         params![state, error, retry_at, task, attempt],
     )? == 1)
 }
+
+impl crate::Database {
+    pub fn renew_board_route(&self, task: &str, attempt: u32, retry_at: i64) -> PResult<bool> {
+        self.immediate_transaction(|tx| renew_tx(tx, task, attempt, retry_at))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_board_route(
+        &self,
+        task: &str,
+        attempt: u32,
+        state: &str,
+        error: Option<&str>,
+        retry_at: i64,
+        reason: Option<&str>,
+        delay: i64,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            if finish_tx(tx, task, attempt, state, error, retry_at)?
+                && let Some(code) = error
+            {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "board.routing_deferred",
+                    task,
+                    &serde_json::json!({"error":code,"reason":reason,"retry_after_ms":delay}),
+                    at,
+                )?;
+            }
+            Ok(())
+        })
+    }
+}
