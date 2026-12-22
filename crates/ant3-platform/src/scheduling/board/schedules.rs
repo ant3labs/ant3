@@ -142,7 +142,7 @@ impl Schedule {
 
 // Only watch existing regular files in explicitly registered folders. Never
 // follow a replacement symlink or interpret an unavailable volume as a change.
-fn version(path: &str) -> Option<String> {
+pub(crate) fn version(path: &str) -> Option<String> {
     let path = std::path::Path::new(path);
     if !path.is_absolute() || path.canonicalize().ok()? != path {
         return None;
@@ -160,7 +160,7 @@ fn version(path: &str) -> Option<String> {
 }
 
 impl Schedule {
-    fn timing(&self, at: i64) -> PResult<(i64, Option<i64>, Option<String>)> {
+    pub(crate) fn timing(&self, at: i64) -> PResult<(i64, Option<i64>, Option<String>)> {
         let invalid = || fault(400, "invalid_task_schedule");
         let (due, interval, calendar) = match self {
             Self::After(ms) | Self::Every(ms) => (
