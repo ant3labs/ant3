@@ -377,6 +377,52 @@ pub fn operator_input_rows(
 }
 
 impl crate::Database {
+    pub fn request_approval(
+        &self,
+        id: &str,
+        run: &str,
+        prompt: &str,
+        mode: &str,
+        expires_at: i64,
+        at: i64,
+    ) -> PResult<String> {
+        self.immediate_transaction(|tx| {
+            let scoped = scoped_approval(tx, run)?;
+            let (root, granted) = match scoped {
+                Some((root, granted)) => (Some(root), granted),
+                None => {
+                    if !direct_approval_available(tx, run)? {
+                        return Err(crate::fault(409, "approval_unavailable"));
+                    }
+                    (None, false)
+                }
+            };
+            insert_approval(tx, id, run, prompt, expires_at, granted)?;
+            if granted {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.approval_decided",
+                    run,
+                    &serde_json::json!({"id":id,"allowed":true,"scope":"task","automatic":true}),
+                    at,
+                )?;
+            } else {
+                let can_allow_task = root.is_some();
+                if let Some(root) = root {
+                    insert_approval_context(tx, id, &root, mode)?;
+                }
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.question",
+                    run,
+                    &serde_json::json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":serde_json::from_str::<serde_json::Value>(mode)?,"can_allow_task":can_allow_task}),
+                    at,
+                )?;
+            }
+            Ok(id.to_owned())
+        })
+    }
+
     pub fn close_approval(&self, run: &str, id: &str, at: i64) -> PResult<()> {
         self.immediate_transaction(|tx| {
             if close_approval(tx, run, id)? {

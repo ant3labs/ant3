@@ -40,43 +40,15 @@ impl Store {
 
     pub fn request_approval_in_mode(&self, run: &str, prompt: &str, mode: permissions::ApprovalMode) -> PResult<String> {
         if prompt.trim().is_empty() || prompt.len()>4096 {return Err(fault(400,"invalid_approval"));}
-        self.transaction(|tx| {
-            let id = format!("approval:{}",new_id());
-            let scoped = ant3_storage::repositories::interaction::scoped_approval(tx, run)?;
-            let (root, granted) = match scoped {
-                Some((root, granted)) => (Some(root), granted),
-                None => {
-                    let direct = ant3_storage::repositories::interaction::direct_approval_available(tx, run)?;
-                    if !direct {
-                        return Err(fault(409, "approval_unavailable"));
-                    }
-                    (None, false)
-                }
-            };
-            ant3_storage::repositories::interaction::insert_approval(
-                tx,
-                &id,
-                run,
-                prompt,
-                now() + super::runs::QUESTION_TIMEOUT_MS,
-                granted,
-            )?;
-            if granted {
-                event(tx,"run.approval_decided",run,json!({"id":id,"allowed":true,"scope":"task","automatic":true}))?;
-            } else {
-                let can_allow_task = root.is_some();
-                if let Some(root) = root {
-                    ant3_storage::repositories::interaction::insert_approval_context(
-                        tx,
-                        &id,
-                        &root,
-                        &serde_json::to_string(&mode)?,
-                    )?;
-                }
-                event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":mode,"can_allow_task":can_allow_task}))?;
-            }
-            Ok(id)
-        })
+        let id = format!("approval:{}",new_id());
+        self.database().request_approval(
+            &id,
+            run,
+            prompt,
+            &serde_json::to_string(&mode)?,
+            now() + super::runs::QUESTION_TIMEOUT_MS,
+            now(),
+        )
     }
 
     pub fn approval_decision(&self, run: &str, id: &str) -> PResult<Option<bool>> {
