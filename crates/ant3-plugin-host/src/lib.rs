@@ -13,6 +13,9 @@ pub use ant3_plugin_api::CancellationToken;
 
 pub use ant3_plugin_api::{Output, StaticPlugin};
 
+mod transport;
+pub use transport::HostedTransport;
+
 #[derive(Clone, Default)]
 pub struct CapabilityRegistry(BTreeMap<String, Capability>);
 
@@ -82,6 +85,9 @@ impl PluginHost {
         }
         if manifest.kind == PluginKind::Core && plugin.orchestrator().is_none() {
             return Err("plugin_orchestrator_manifest_mismatch".into());
+        }
+        if manifest.kind == PluginKind::Connector && plugin.transport_provider().is_none() {
+            return Err("plugin_transport_manifest_mismatch".into());
         }
         let mut registry = CapabilityRegistry::default();
         for capability in plugin.capabilities() {

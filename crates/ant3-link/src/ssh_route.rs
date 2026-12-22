@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use url::Url;
 
-const MAX_ENDPOINT_BYTES: usize = 512;
+use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
 
-pub(crate) struct SshRoute {
+pub struct SshRoute {
     pub url: Url,
     pub host: String,
     pub user: Option<String>,
@@ -62,8 +62,4 @@ impl SshRoute {
             share_port,
         })
     }
-}
-
-pub fn normalize_route(value: &str) -> Result<String> {
-    Ok(SshRoute::parse(value)?.url.into())
 }

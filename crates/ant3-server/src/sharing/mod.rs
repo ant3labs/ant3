@@ -2,14 +2,18 @@
 mod access;
 mod catalog;
 mod gateway;
+mod transports;
 
 pub use access::{AccessEntry, AccessStore, PairingLink};
-use ant3_ssh::OutboundRelay;
+use ant3_plugin_api::transport::{TransportProvider, TransportRelay};
 use anyhow::{Result, ensure};
 pub use catalog::StoredRouteCatalog;
 pub use gateway::Gateway;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use tokio::runtime::Handle;
+use transports::start_relay;
+pub use transports::transport_providers;
 
 pub struct ShareOptions<'a> {
     pub addresses: &'a [SocketAddr],
@@ -21,7 +25,8 @@ pub struct ShareOptions<'a> {
 
 pub struct Sharing {
     gateway: Gateway,
-    relay: Option<OutboundRelay>,
+    relay: Option<Box<dyn TransportRelay>>,
+    transports: Vec<Arc<dyn TransportProvider>>,
     runtime: Handle,
 }
 
@@ -45,19 +50,21 @@ impl Sharing {
             eprintln!("{error}");
         }
         gateway.set_advertised_routes(options.advertised)?;
+        let transports = transport_providers()?;
         let relay = if let Some(address) = options.relay {
             let loopback = gateway
                 .addresses()
                 .iter()
                 .find(|address| address.ip() == Ipv4Addr::LOCALHOST)
                 .ok_or_else(|| anyhow::anyhow!("missing loopback sharing address"))?;
-            Some(OutboundRelay::start(address, loopback.port(), runtime)?)
+            Some(start_relay(&transports, address, loopback.port(), runtime)?)
         } else {
             None
         };
         Ok(Self {
             gateway,
             relay,
+            transports,
             runtime: runtime.clone(),
         })
     }
@@ -91,7 +98,12 @@ impl Sharing {
                     port != 0,
                     "a changed relay requires an explicit loopback port"
                 );
-                Some(Some(OutboundRelay::start(address, port, &self.runtime)?))
+                Some(Some(start_relay(
+                    &self.transports,
+                    address,
+                    port,
+                    &self.runtime,
+                )?))
             }
             Some(None) => Some(None),
             None => None,

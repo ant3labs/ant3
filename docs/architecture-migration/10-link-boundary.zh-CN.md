@@ -18,7 +18,10 @@
 | `crates/ant3-server/src/sharing/catalog.rs` | 路由目录缓存契约的 Storage 适配实现 |
 | `crates/ant3-storage/src/repositories/link.rs` | 设备身份、签名种子、邀请、配对客户端和路由缓存的全部 SQLite 读写 |
 | `plugins/transports/ant3-ssh/src/lib.rs` | OpenSSH 正向隧道、反向中继、SSH 进程和重连生命周期 |
-| `plugins/transports/ant3-ssh/src/route.rs` | SSH URL 解析及参数校验 |
+| `crates/ant3-link/src/ssh_route.rs` | 邀请协议的 SSH URL 解析及参数校验 |
+| `crates/ant3-plugin-api/src/transport.rs` | TransportProvider、TransportConnection、TransportRelay 类型化契约 |
+| `crates/ant3-plugin-host/src/transport.rs` | Connector 插件注册后的授权及宿主生命周期 |
+| `crates/ant3-server/src/sharing/transports.rs` | 预制传输插件装配与中继选择 |
 
 ```mermaid
 flowchart TB
@@ -44,14 +47,24 @@ flowchart TB
         DB[("ant3.db")]
         L --> DB
     end
+    subgraph contracts["Plugin System"]
+        API["Plugin API · TransportProvider"]
+        PH["Plugin Host · 注册 / 授权"]
+        PH --> API
+    end
     subgraph transports["plugins/transports"]
         SSH["ant3-ssh · OpenSSH 隧道与中继"]
     end
     CLI --> C
     CLI --> A
     C -->|设备 HTTP 协议| G
-    C -. SSH 路由 .-> SSH
-    G -. 中继生命周期 .-> SSH
+    C --> API
+    G --> API
+    SSH --> API
+    SSH --> R
+    PH -. 授权并装配 .-> SSH
+    PH -. 注入能力 .-> C
+    PH -. 注入能力 .-> G
     P -. 宿主注入 .-> CAT
     CAT --> L
     A --> L
@@ -59,12 +72,12 @@ flowchart TB
 
 ## 实施边界
 
-- Link 已删除 Storage、Domain、Axum、tower-http 与网关专用依赖。项目内直接依赖只有 ant3-ssh。SSH 传输包独立于所有宿主 crate，其目录属于目标架构中的预制传输插件。
+- Link 已删除 Storage、Domain、Axum、tower-http 与网关专用依赖。项目内直接依赖只有 ant3-plugin-api。SSH 传输插件依赖 Link 的路由协议及 Plugin API 的 TransportProvider，由 Server 负责装配。
 - Server 共享服务持有长生命周期的 Storage Database 实例，配对请求、续查授权和签名种子读取通过类型化方法完成。CLI 保留本机邀请、列表和撤销操作，统一调用 Server 的 AccessStore。
 - Connector 的缓存接口为 `RouteCatalogStore`，由宿主注入。Server 提供 `StoredRouteCatalog`，沿用现有 linked_environments 数据。SQL、schema 与事务全部位于 Storage。
 - Gateway 延续现有设备 HTTP 协议和转发白名单。配对客户端与 Worker-only 凭证分别通过原有权限判定。直接模式面向远程 App 的接口授权范围随阶段 13 客户端接入确认。
 - 修复阶段 3 遗留的 `list_pairing_access` 查询错误。未兑换邀请的 last_seen、device_type 投影为 NULL，与 pairing_links 的实际 schema 一致，已配对客户端仍读取对应字段。
-- SSH 使用现有 OpenSSH 严格主机密钥校验、BatchMode、正反向转发和中继重连实现。当前由 Link 和 Server 静态装配类型接口，通用 Plugin Host Connector 生命周期及动态选择延续阶段 6 的优化安排。
+- SSH 使用现有 OpenSSH 严格主机密钥校验、BatchMode、正反向转发和中继重连实现。Server 通过 Plugin Host 注册并按设备连接作用域授权 Connector 插件，再以 TransportProvider 注入 Link 和 Sharing。CLI、Server 的 ssh feature 默认开启，关闭后仍可使用 HTTP(S) 直连。通用宿主级动态启停与能力撤销遵循阶段 6 的优化安排。
 
 ## 真实运行验收
 
@@ -85,8 +98,18 @@ flowchart TB
 
 原生 workspace check、严格 Clippy、CLI build、离线 quickstart、依赖和 Storage 边界检查通过。验收结束后已停止两个隔离 daemon，确认监听端口关闭并移除临时数据目录及 ACP 安装。真实 SSH 服务器上的正向隧道、反向中继、多设备网络切换尚待实际设备验收。
 
+## 传输依赖反转复核
+
+应用户要求，修正 Link 到预制 SSH 实现的直接依赖。当前 Link 只依赖 Plugin API；SSH 插件反向引用 Link 中的 SSH 路由语法。Server 作为装配入口选择实现并持有 Plugin Host 授权后的 provider。HTTP(S) 直连由 Link 实现，SSH 路由在对应 provider 缺失或连接失败时继续尝试其他候选路径。
+
+- 原生 Cargo workspace check、严格 Clippy、默认 CLI build、关闭默认特性的 CLI build、离线 quickstart 及依赖和 Storage 边界检查通过。
+- `cargo tree --locked -p ant3-cli --no-default-features` 确认依赖图中没有 ant3-ssh。
+- 无 SSH 构建使用独立数据目录 `/var/folders/9c/b7hfm_8n4111hq65659s64yc0000gn/T/ant3-transport-no-ssh-355dnpsf/host`、端口 57751 和共享端口 57752。真实 /health 返回 200。SSH 路由在前、HTTP 路由在后的 Worker 邀请成功兑换，Worker status 为 accepted，撤销后为 revoked_or_expired。
+- 默认构建使用独立数据目录 `/var/folders/9c/b7hfm_8n4111hq65659s64yc0000gn/T/ant3-transport-default-bdxytsqy/host`、端口 57785 和共享端口 57786。已注册 SSH provider 在本机关闭的 SSH 端口连接失败后继续通过 HTTP 完成 Worker 配对，status 为 accepted。
+- 两次验收的隔离 daemon 已停止、端口已关闭、临时目录已移除。真实 SSH 正反向隧道仍待设备验收。
+
 ## 阶段 13 接入事项
 
-macOS App 中原先从 ant3-link 导入的 AccessStore、Sharing、ShareOptions、AccessEntry、Gateway 改用 ant3-server::sharing。Connector 仍由 ant3-link 提供，with_discovery 改为传入宿主的 Arc<dyn RouteCatalogStore>。macOS / iOS App 的修改与安装统一留至阶段 13。
+macOS App 中原先从 ant3-link 导入的 AccessStore、Sharing、ShareOptions、AccessEntry、Gateway 改用 ant3-server::sharing。Connector 仍由 ant3-link 提供，构造和 pair 接口传入 Server 的 transport_providers() 或客户端宿主注册的 TransportProvider 列表，with_discovery 传入宿主的 Arc<dyn RouteCatalogStore>。macOS / iOS App 的修改与安装统一留至阶段 13。
 
 阶段 11 将继续按实际所有者消除 ant3-domain。

@@ -1,7 +1,7 @@
 use crate::discovery::Proof;
 use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
 use crate::{Route, RouteCatalog};
-use ant3_ssh::Tunnel;
+use ant3_plugin_api::transport::{TransportConnection, TransportProvider};
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream};
 use reqwest::{Client, StatusCode, redirect::Policy};
@@ -20,12 +20,13 @@ pub struct Connector {
     http: Client,
     current: Arc<Mutex<ConnectionState>>,
     discovery: Option<Discovery>,
+    transports: Vec<Arc<dyn TransportProvider>>,
 }
 
 #[derive(Default)]
 struct ConnectionState {
     active: Option<ActiveRoute>,
-    tunnel: Option<Tunnel>,
+    tunnel: Option<(String, Box<dyn TransportConnection>)>,
     discovery_checked: Option<Instant>,
     catalog: Option<RouteCatalog>,
 }
@@ -49,7 +50,11 @@ struct ActiveRoute {
 }
 
 impl Connector {
-    pub fn new(routes: Routes, host_id: Option<String>) -> Result<Self> {
+    pub fn new(
+        routes: Routes,
+        host_id: Option<String>,
+        transports: Vec<Arc<dyn TransportProvider>>,
+    ) -> Result<Self> {
         let http = Client::builder()
             .connect_timeout(ROUTE_TIMEOUT)
             .redirect(Policy::none())
@@ -61,6 +66,7 @@ impl Connector {
             http,
             current: Default::default(),
             discovery: None,
+            transports,
         })
     }
 
@@ -204,30 +210,39 @@ impl Connector {
         {
             candidates[..=index].rotate_right(1);
         }
-        // Only race unauthenticated checks. Respect explicit SSH boundaries:
-        // never start a tunnel while a preceding direct route can still win.
-        for batch in
-            candidates.chunk_by(|a, b| !a.0.starts_with("ssh://") && !b.0.starts_with("ssh://"))
-        {
+        // Only race direct checks. A transport may allocate resources, so wait
+        // until earlier direct routes have failed before opening it.
+        for batch in candidates.chunk_by(|a, b| direct_route(a.0) && direct_route(b.0)) {
             let (address, learned) = batch[0];
-            let (address, endpoint) = if address.starts_with("ssh://") {
+            let (address, endpoint) = if !direct_route(address) {
                 if !state
                     .tunnel
                     .as_mut()
-                    .is_some_and(|existing| &existing.address == address && existing.running())
+                    .is_some_and(|(route, connection)| route == address && connection.running())
                 {
-                    state.tunnel = Tunnel::start(address).await.ok();
+                    let Some((scheme, _)) = address.split_once("://") else {
+                        continue;
+                    };
+                    let Some(provider) = self.transports.iter().find(|p| p.scheme() == scheme)
+                    else {
+                        continue;
+                    };
+                    state.tunnel = provider
+                        .connect(address)
+                        .await
+                        .ok()
+                        .map(|connection| (address.clone(), connection));
                 }
-                let Some(tunnel) = &state.tunnel else {
+                let Some((_, connection)) = &state.tunnel else {
                     continue;
                 };
-                if !self
-                    .verified(&tunnel.endpoint, learned, catalog.as_ref())
-                    .await
-                {
+                let Ok(endpoint) = crate::normalize_endpoint(connection.endpoint()) else {
+                    continue;
+                };
+                if !self.verified(&endpoint, learned, catalog.as_ref()).await {
                     continue;
                 }
-                (address, tunnel.endpoint.clone())
+                (address, endpoint)
             } else {
                 let catalog = catalog.as_ref();
                 let checks = stream::iter(0..batch.len())
@@ -367,12 +382,20 @@ impl Connector {
         }
     }
 
-    pub async fn pair(invitation: &Invitation, name: String) -> Result<(PairResponse, String)> {
-        Self::redeem(invitation, name, false).await
+    pub async fn pair(
+        invitation: &Invitation,
+        name: String,
+        transports: Vec<Arc<dyn TransportProvider>>,
+    ) -> Result<(PairResponse, String)> {
+        Self::redeem(invitation, name, false, transports).await
     }
 
-    pub async fn pair_worker(invitation: &Invitation, name: String) -> Result<PairResponse> {
-        let (pair, _) = Self::redeem(invitation, name, true).await?;
+    pub async fn pair_worker(
+        invitation: &Invitation,
+        name: String,
+        transports: Vec<Arc<dyn TransportProvider>>,
+    ) -> Result<PairResponse> {
+        let (pair, _) = Self::redeem(invitation, name, true, transports).await?;
         ensure!(
             pair.permissions == crate::WORKER_PERMISSION,
             "Use an invitation created with ant3 share invite --worker"
@@ -384,8 +407,13 @@ impl Connector {
         invitation: &Invitation,
         name: String,
         worker_only: bool,
+        transports: Vec<Arc<dyn TransportProvider>>,
     ) -> Result<(PairResponse, String)> {
-        let connector = Self::new(invitation.routes.clone(), invitation.host_id.clone())?;
+        let connector = Self::new(
+            invitation.routes.clone(),
+            invitation.host_id.clone(),
+            transports,
+        )?;
         let endpoint = connector.endpoint().await?;
         let response = connector
             .http
@@ -419,6 +447,10 @@ impl Connector {
             connector.active_endpoint().await.unwrap_or(endpoint),
         ))
     }
+}
+
+fn direct_route(address: &str) -> bool {
+    address.starts_with("http://") || address.starts_with("https://")
 }
 
 async fn read_catalog(discovery: &Discovery, expected: Option<&str>) -> Option<RouteCatalog> {

@@ -380,7 +380,7 @@ dependencies = [
 name = "ant3-link"
 version = "0.1.0"
 dependencies = [
- "ant3-ssh",
+ "ant3-plugin-api",
  "anyhow",
  "futures-util",
  "reqwest 0.13.5",
@@ -479,6 +479,7 @@ dependencies = [
  "async-trait",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -542,9 +543,11 @@ dependencies = [
 name = "ant3-ssh"
 version = "0.1.1"
 dependencies = [
+ "ant3-link",
+ "ant3-plugin-api",
  "anyhow",
+ "async-trait",
  "tokio",
- "url",
 ]
 
 [[package]]

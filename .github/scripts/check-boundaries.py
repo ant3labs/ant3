@@ -55,8 +55,8 @@ tool_packages = {name for name, package in packages.items()
                  if Path(package['manifest_path']).is_relative_to(root / 'plugins/tools')}
 for name in tool_packages:
     assert not (closure(name) - (tool_packages | {'ant3-plugin-api'})) & (packages.keys() | {'rusqlite'}), name
-assert not (closure('ant3-link') - {'ant3-ssh'}) & (packages.keys() | {'rusqlite', 'axum'})
-assert not closure('ant3-ssh') & (packages.keys() | {'rusqlite', 'axum'})
+assert not (closure('ant3-link') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})
+assert not (closure('ant3-ssh') - {'ant3-link', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})
 # Sharing uses typed Storage operations; Link and the SSH transport have no database access.
 for directory in ('crates/ant3-link/src', 'plugins/transports/ant3-ssh/src', 'crates/ant3-server/src/sharing'):
     for source in (root / directory).rglob('*.rs'):

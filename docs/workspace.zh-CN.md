@@ -25,9 +25,9 @@
 | `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry` | 遥测事件导出 | domain、storage |
-| `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | ssh |
-| `ant3-ssh` | OpenSSH 正向隧道与反向中继 | 无 |
-| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、ssh、storage、telemetry、plugin-api、plugin-host |
+| `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |
+| `ant3-ssh` | OpenSSH 正向隧道与反向中继，预制 Connector 插件 | link、plugin-api |
+| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、domain、platform、models、core、worker、link、ssh（可选）、storage、telemetry、plugin-api、plugin-host |
 | `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | domain、server、link、storage |
 
 domain 不依赖 SQLite、HTTP、异步执行或平台实现。存储错误由 storage 错误类型转换，HTTP 状态响应由 server 适配；错误代码和响应结构保持不变。需要读取已发布 Preset 的策略校验仍在平台内执行。
@@ -64,7 +64,7 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 
 任务请求、Preset 配置与执行权限定义在 `ant3-domain`，供应用和服务端共用。Harness、设备共享和内部工具扩展各自定义本层的容量限制。
 
-对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备共享 Gateway 位于 `ant3-server/src/sharing/`，协议、路由验证和连接器位于 `ant3-link`，OpenSSH 传输位于 `plugins/transports/ant3-ssh/`。
+对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备共享 Gateway 位于 `ant3-server/src/sharing/`，协议、路由验证和连接器位于 `ant3-link`，OpenSSH 传输位于 `plugins/transports/ant3-ssh/`，由 Server 经 Plugin Host 注册、授权，向 Link 注入 Plugin API 的 TransportProvider。构建时关闭 ssh feature 后，HTTP(S) 直连继续可用。
 
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 

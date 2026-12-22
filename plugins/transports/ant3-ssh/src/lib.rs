@@ -1,8 +1,11 @@
 //! OpenSSH transport for forward tunnels and outbound relays.
-mod route;
+use ant3_link::SshRoute;
+use ant3_plugin_api::{
+    Capability, Plugin, PluginKind, PluginManifest,
+    transport::{TransportConnection, TransportProvider, TransportRelay},
+};
 use anyhow::{Context, Result, bail};
-use route::SshRoute;
-pub use route::normalize_route;
+use std::sync::Arc;
 use std::{
     net::{Ipv4Addr, TcpListener},
     process::Stdio,
@@ -14,14 +17,13 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-pub struct Tunnel {
-    pub endpoint: String,
-    pub address: String,
+struct Tunnel {
+    endpoint: String,
     child: Child,
 }
 
 impl Tunnel {
-    pub async fn start(address: &str) -> Result<Self> {
+    async fn start(address: &str) -> Result<Self> {
         let route = SshRoute::parse(address)?;
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let local = socket.local_addr()?;
@@ -41,7 +43,6 @@ impl Tunnel {
             if TcpStream::connect(local).await.is_ok() {
                 return Ok(Self {
                     endpoint: format!("http://{local}"),
-                    address: address.into(),
                     child,
                 });
             }
@@ -49,8 +50,14 @@ impl Tunnel {
         }
         bail!("SSH 转发连接超时");
     }
+}
 
-    pub fn running(&mut self) -> bool {
+impl TransportConnection for Tunnel {
+    fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    fn running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
 }
@@ -89,10 +96,10 @@ fn ssh_command(route: &SshRoute, flag: &str, mapping: &str) -> Command {
 }
 
 /// Keeps a loopback-only listener on the relay open over an outbound SSH session.
-pub struct OutboundRelay(tokio::task::JoinHandle<()>);
+struct OutboundRelay(tokio::task::JoinHandle<()>);
 
 impl OutboundRelay {
-    pub fn start(address: &str, local_port: u16, runtime: &tokio::runtime::Handle) -> Result<Self> {
+    fn start(address: &str, local_port: u16, runtime: &tokio::runtime::Handle) -> Result<Self> {
         let route = SshRoute::parse(address)?;
         anyhow::ensure!(local_port != 0, "invalid local sharing port");
         let mapping = format!("127.0.0.1:{}:127.0.0.1:{local_port}", route.share_port);
@@ -132,4 +139,58 @@ impl Drop for OutboundRelay {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+impl TransportRelay for OutboundRelay {}
+
+struct SshTransport;
+
+#[async_trait::async_trait]
+impl TransportProvider for SshTransport {
+    fn scheme(&self) -> &str {
+        "ssh"
+    }
+
+    async fn connect(
+        &self,
+        address: &str,
+    ) -> ant3_plugin_api::Result<Box<dyn TransportConnection>> {
+        let tunnel = Tunnel::start(address)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Box::new(tunnel))
+    }
+
+    fn relay(
+        &self,
+        address: &str,
+        local_port: u16,
+        runtime: &tokio::runtime::Handle,
+    ) -> ant3_plugin_api::Result<Box<dyn TransportRelay>> {
+        let relay = OutboundRelay::start(address, local_port, runtime)
+            .map_err(|error| error.to_string())?;
+        Ok(Box::new(relay))
+    }
+}
+
+struct SshPlugin {
+    manifest: PluginManifest,
+}
+
+impl Plugin for SshPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn capabilities(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+    fn transport_provider(&self) -> Option<Arc<dyn TransportProvider>> {
+        Some(Arc::new(SshTransport))
+    }
+}
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(SshPlugin {
+        manifest: PluginManifest::new("ant3-ssh", env!("CARGO_PKG_VERSION"), PluginKind::Connector),
+    })
 }

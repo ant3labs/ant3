@@ -23,7 +23,7 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
         .host_id
         .clone()
         .ok_or("Worker invitations require a colony identity")?;
-    let pair = Connector::pair_worker(&invitation, name).await?;
+    let pair = Connector::pair_worker(&invitation, name, crate::sharing::transport_providers()?).await?;
     let connection = Connection {
         token: pair.token,
         host,
@@ -87,6 +87,7 @@ impl Connection {
         Ok(Connector::new(
             Routes::new(&self.routes)?,
             Some(self.host.clone()),
+            crate::sharing::transport_providers()?,
         )?)
     }
 }

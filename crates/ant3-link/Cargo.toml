@@ -7,7 +7,7 @@ license = "MIT"
 description = "Scoped multi-route access to an Ant³ runtime"
 
 [dependencies]
-ant3-ssh = { path = "../../plugins/transports/ant3-ssh" }
+ant3-plugin-api = { path = "../ant3-plugin-api" }
 anyhow = "1"
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream", "rustls"] }

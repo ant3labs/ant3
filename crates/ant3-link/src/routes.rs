@@ -22,7 +22,7 @@ impl Route {
     pub fn new(endpoint: &str) -> Result<Self> {
         let endpoint = endpoint.trim();
         let endpoint = if endpoint.starts_with("ssh://") {
-            ant3_ssh::normalize_route(endpoint)?
+            crate::SshRoute::parse(endpoint)?.url.into()
         } else {
             normalize_endpoint(endpoint)?
         };

@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 
+[features]
+default = ["ssh"]
+ssh = ["ant3-server/ssh"]
+
 [dependencies]
 ant3-storage = { path = "../ant3-storage" }
 unicode-width = "0.2"

@@ -295,7 +295,10 @@ flowchart TB
 flowchart TB
     subgraph local["发起设备 · 本地身份"]
         U["桌面 / 移动端 / CLI"] --> L["Link · 配对与路由"]
-        L -. 需要隧道 .-> SSH["ant3-ssh"]
+        L --> TP["Plugin API · TransportProvider"]
+        HOST["宿主 · Plugin Host"] -. 注册与授权 .-> SSH["ant3-ssh"]
+        SSH --> TP
+        HOST -. 注入传输 .-> L
     end
     subgraph target["目标设备 · 独立认证与授权"]
         S["Server · 共享网关"] --> A["检查身份和路由权限"]

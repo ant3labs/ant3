@@ -11,6 +11,7 @@ pub use tokio_util::sync::CancellationToken;
 pub mod tool;
 pub mod model;
 pub mod orchestrator;
+pub mod transport;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
@@ -204,6 +205,8 @@ pub trait Plugin: Send + Sync {
     fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> { None }
 
     fn orchestrator(&self) -> Option<Arc<dyn orchestrator::Orchestrator>> { None }
+
+    fn transport_provider(&self) -> Option<Arc<dyn transport::TransportProvider>> { None }
 
     fn start(&self) -> Result<()> {
         Ok(())
