@@ -22,6 +22,7 @@ pub mod schedules;
 pub mod audit;
 pub mod reviews;
 pub mod claims;
+pub mod splits;
 pub mod colony_environment;
 pub mod knowledge;
 pub mod imported_history;

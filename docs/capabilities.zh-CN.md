@@ -377,6 +377,7 @@ crates/
 │   │   │   ├── settings.rs
 │   │   │   ├── snapshot.rs
 │   │   │   ├── sources.rs
+│   │   │   ├── splits.rs
 │   │   │   ├── telemetry.rs
 │   │   │   ├── telemetry_export.rs
 │   │   │   ├── traces.rs

@@ -210,6 +210,22 @@ pub fn task_rework_state(tx: &Transaction<'_>, task: &str) -> PResult<usize> {
 }
 
 impl crate::Database {
+    pub fn board_task_base(&self, task: &str) -> PResult<Option<Value>> {
+        self.transaction(|tx| task_base(tx, task))
+    }
+
+    pub fn split_exists(&self, parent: &str, created_at: i64) -> PResult<bool> {
+        self.transaction(|tx| split_exists(tx, parent, created_at))
+    }
+
+    pub fn attachment_exists(&self, task: &str) -> PResult<bool> {
+        self.transaction(|tx| attachment_exists(tx, task))
+    }
+
+    pub fn workshop_local_device(&self) -> PResult<Option<String>> {
+        self.transaction(workshop_local_device)
+    }
+
     pub fn task_rework_state(&self, task: &str) -> PResult<usize> {
         let connection = self.lock()?;
         Ok(connection.query_row(

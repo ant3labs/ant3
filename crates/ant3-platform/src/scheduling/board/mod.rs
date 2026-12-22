@@ -154,17 +154,6 @@ pub(super) fn capable(
 
 pub use ant3_core::protocol::board::portable_tools;
 
-fn require_tools(
-    tx: &Transaction<'_>,
-    id: &str,
-    required: &[String],
-    portable: bool,
-) -> PResult<()> {
-    validate_required_tools(required, portable)?;
-    board_read_models::set_required_tools(tx, id, required)?;
-    Ok(())
-}
-
 pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {
         return Ok(());
@@ -1607,69 +1596,84 @@ impl Store {
     ) -> PResult<Value> {
         key_valid(key)?;
         ant3_core::scheduling::board::validate_split(input, portable, sources, requirements)?;
-        self.board_transaction(|tx| {
-            let s=active_scope(tx,run)?;
-            if task(tx, s["root_id"].as_str().unwrap())?["collaboration"] == false {
-                return Err(fault(409, "split_requires_collaboration"));
+        let scope = self.database().active_board_scope(run)?;
+        if self
+            .database()
+            .board_task_base(scope["root_id"].as_str().unwrap_or_default())?
+            .is_some_and(|task| task["collaboration"] == false)
+        {
+            return Err(fault(409, "split_requires_collaboration"));
+        }
+        let portable_set: std::collections::BTreeSet<_> = portable.iter().copied().collect();
+        let fingerprint = if !requirements.is_empty() {
+            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources,"requirements":requirements}).to_string()
+        } else if !sources.is_empty() {
+            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources}).to_string()
+        } else if portable_set.is_empty() {
+            serde_json::to_string(input)?
+        } else {
+            json!({"tasks":input.tasks,"portable":portable_set}).to_string()
+        };
+        let parent = scope["claimed_task_id"]
+            .as_str()
+            .ok_or_else(|| fault(409, "board_claim_required"))?;
+        let parent_task = self.board_task(parent)?;
+        let depth = ant3_core::scheduling::board::split_depth(&parent_task, run)?;
+        if self.database().split_exists(parent, parent_task["created_at"].as_i64().unwrap_or_default())? {
+            return Err(fault(409, "board_task_already_split"));
+        }
+        if !sources.is_empty()
+            && self
+                .database()
+                .attachment_exists(scope["root_id"].as_str().unwrap_or_default())?
+        {
+            return Err(fault(409, "source_requires_unattached_root"));
+        }
+        let local_source = if sources.is_empty() {
+            None
+        } else {
+            let device = self.database().workshop_local_device()?;
+            if let Some(device) = &device
+                && sources.iter().any(|(_, id)| id == device)
+            {
+                return Err(fault(409, "invalid_runtime_observations"));
             }
-            let portable: std::collections::BTreeSet<_> = portable.iter().copied().collect();
-            let fingerprint = if !requirements.is_empty() {
-                json!({"tasks":input.tasks,"portable":portable,"sources":sources,"requirements":requirements}).to_string()
-            } else if !sources.is_empty() {
-                json!({"tasks":input.tasks,"portable":portable,"sources":sources}).to_string()
-            } else if portable.is_empty() {
-                serde_json::to_string(input)?
-            } else {
-                json!({"tasks":input.tasks,"portable":portable}).to_string()
-            };
-            if let Some(value)=replay(tx,run,key,&fingerprint)? {return Ok(value);}
-            let parent=s["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
-            let t=task(tx,parent)?;
-            let depth=ant3_core::scheduling::board::split_depth(&t,run)?;
-            let existing = board_read_models::split_exists(
-                tx,
-                parent,
-                t["created_at"].as_i64().unwrap_or_default(),
-            )?;
-            if existing {return Err(fault(409,"board_task_already_split"));}
-            if !sources.is_empty() {
-                let attached = board_read_models::attachment_exists(
-                    tx,
-                    s["root_id"].as_str().unwrap_or_default(),
-                )?;
-                if attached {return Err(fault(409,"source_requires_unattached_root"));}
-            }
-            let mut children=vec![];
-            for (index, input) in input.tasks.iter().enumerate() {
-                let child=new_id();
-                insert_task(tx,&child,s["root_id"].as_str().unwrap(),Some(parent),input,depth+1,Some(run))?;
-                if let Some((_,required))=requirements.iter().find(|(i,_)|*i==index) {
-                    require_tools(tx,&child,required,portable.contains(&index))?;
-                }
-                if portable.contains(&index) {
-                    board_read_models::insert_portable_task(tx, &child)?;
-                }
-                if let Some((_,source))=sources.iter().find(|(i,_)|*i==index) {
-                    let added = board_read_models::insert_evidence_sources(tx, &child, source, now())?;
-                    if added==0 { return Err(fault(409,"evidence_source_unavailable")); }
-                }
-                children.push(child);
-            }
-            let mut response=json!({"parent_id":parent,"task_ids":children,"state":"staged","effective":"after_source_run_succeeds"});
-            // Freeze the local identity in the idempotent receipt. A later
-            // membership change must never relabel an old observation.
-            if !sources.is_empty() {
-                let device = board_read_models::workshop_local_device(tx)?;
-                if let Some(device) = device {
-                    if sources.iter().any(|(_,id)|id==&device) {
-                        return Err(fault(409,"invalid_runtime_observations"));
-                    }
-                    response["local_source"]=json!(device);
-                }
-            }
-            event(tx,"board.task_split",parent,response.clone())?;
-            receipt(tx,run,key,&fingerprint,response)
-        })
+            device
+        };
+        let children = input
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, child)| ant3_storage::repositories::splits::SplitChild {
+                id: new_id(),
+                title: child.title.clone(),
+                instructions: child.instructions.clone(),
+                acceptance: child.acceptance.clone(),
+                required_tools: requirements
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, required)| required.clone()),
+                portable: portable_set.contains(&index),
+                source: sources
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, source)| source.clone()),
+            })
+            .collect();
+        self.database().split_board_task(
+            ant3_storage::repositories::splits::SplitBoardTaskCommand {
+                parent: parent.to_owned(),
+                root: scope["root_id"].as_str().unwrap_or_default().to_owned(),
+                source_run: run.to_owned(),
+                depth: depth + 1,
+                children,
+                scope: run.to_owned(),
+                key: key.to_owned(),
+                fingerprint,
+                local_source,
+                at: now(),
+            },
+        )
     }
     pub fn cancel_board_task(&self, id: &str) -> PResult<Value> {
         self.board_transaction(|tx| {
