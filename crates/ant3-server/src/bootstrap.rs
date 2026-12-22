@@ -3,7 +3,7 @@ use crate::desktop_acp;
 use ant3::CancellationToken;
 use ant3_models::Protocol;
 use ant3_models::Models;
-use ant3_platform::store::Store;
+use ant3_platform::{control_tick::WorkGate, store::Store};
 use ant3_worker as runtime;
 use fs2::FileExt;
 use std::{
@@ -35,7 +35,7 @@ pub struct Daemon {
     task: JoinHandle<crate::ServerResult<()>>,
     shutdown: CancellationToken,
     store: Store,
-    work_gate: runtime::WorkGate,
+    work_gate: WorkGate,
 }
 
 impl Daemon {
@@ -329,7 +329,16 @@ pub async fn start_with_desktop_preferences(
         "daemon",
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
-    let work_gate = runtime::WorkGate::default();
+    let work_gate = WorkGate::default();
+    let control_stop = shutdown.child_token();
+    let control_acp = acp.clone();
+    let control = tokio::spawn(ant3_platform::control_tick::run(
+        store.clone(),
+        models.clone(),
+        control_stop,
+        work_gate.clone(),
+        move || control_acp.snapshot().ids().map(str::to_owned).collect(),
+    ));
     let indexer = tokio::spawn(runtime::colony_index::index_colony_folders(
         store.clone(),
         shutdown.clone(),
@@ -368,6 +377,9 @@ pub async fn start_with_desktop_preferences(
         let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
+        control.await.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+            format!("Control-plane task failed: {error}").into()
+        })?;
         traces.abort();
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;

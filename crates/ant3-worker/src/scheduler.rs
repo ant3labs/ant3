@@ -1,6 +1,9 @@
 use super::runner::execute;
 use super::*;
-use ant3_platform::scheduling::leases::{ClaimedRun, RunLease};
+use ant3_platform::{
+    control_tick::WorkGate,
+    scheduling::leases::{ClaimedRun, RunLease},
+};
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
@@ -27,8 +30,6 @@ fn heartbeat(
     })?;
     Ok(stop)
 }
-
-pub type WorkGate = std::sync::Arc<tokio::sync::RwLock<()>>;
 
 struct WorkerServices {
     acp: AcpSource,
@@ -68,55 +69,8 @@ async fn run_workers(
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let worker_id = new_id();
-    let control_store = store.clone();
-    let control_models = models.clone();
-    let control_stop = shutdown.clone();
-    let control_gate = work_gate.clone();
-    let control_acp = acp.clone();
-    let control = tokio::spawn(async move {
-        let _stop_worker_on_exit = control_stop.clone().drop_guard();
-        let mut tick = ant3_platform::control_tick::ControlPlaneTick::default();
-        loop {
-            let admission = tokio::select! {
-                _ = control_stop.cancelled() => break,
-                admission = control_gate.read() => admission,
-            };
-            if control_stop.is_cancelled() {
-                break;
-            }
-            let acp_snapshot = control_acp.snapshot();
-            let acp_executors = acp_snapshot.ids().map(str::to_owned).collect::<Vec<_>>();
-            let (_, active_models) = control_store.configured_models(&control_models);
-            let reviewers = ant3_platform::control_tick::ControlPlaneTick::reviewers(
-                &control_store,
-                &active_models,
-                &acp_executors,
-            );
-            match control_store.begin_core_operation() {
-                Ok(Some(core)) => {
-                    if let Err(error) = tick
-                        .run_once(
-                            &control_store,
-                            &control_models,
-                            &acp_executors,
-                            reviewers,
-                            control_stop.clone(),
-                        )
-                        .await
-                    {
-                        eprintln!("Control-plane tick failed: {error}");
-                    }
-                    drop(core);
-                }
-                Ok(None) => {}
-                Err(error) => eprintln!("Core control admission failed: {error}"),
-            }
-            drop(admission);
-            tokio::select! {_=control_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
-        }
-    });
     loop {
-        if shutdown.is_cancelled() || control.is_finished() {
+        if shutdown.is_cancelled() {
             break;
         }
         {
@@ -135,7 +89,7 @@ async fn run_workers(
                     _ = shutdown.cancelled() => break,
                     admission = work_gate.read() => admission,
                 };
-                if shutdown.is_cancelled() || control.is_finished() {
+                if shutdown.is_cancelled() {
                     break;
                 }
                 let claim = store.claim_run_lease(&worker_id, RUN_LEASE_DURATION);
@@ -200,9 +154,6 @@ async fn run_workers(
     }
     // Cancellation is cooperative; drain all started Ant calls before releasing the lock.
     shutdown.cancel();
-    if let Err(error) = control.await {
-        eprintln!("Control-plane tick failed: {error}");
-    }
     while let Some(result) = tasks.join_next().await {
         if let Err(error) = result {
             eprintln!("Worker failed: {error}");

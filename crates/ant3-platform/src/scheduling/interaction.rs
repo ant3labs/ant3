@@ -8,7 +8,7 @@ use crate::{
     store::{Store, event},
 };
 use ant3::session::Session;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

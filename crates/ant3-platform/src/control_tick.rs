@@ -8,6 +8,13 @@ use ant3::CancellationToken;
 use ant3_core::roles::AntKind;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
+use std::sync::Arc;
+use tokio::sync::RwLock;
+
+/// Prevents control-plane routing and Worker claims while the daemon applies
+/// an idle-only change. The gate belongs to the local control plane because it
+/// coordinates admission, while Worker only consumes it during execution.
+pub type WorkGate = Arc<RwLock<()>>;
 
 #[derive(Default)]
 pub struct ControlPlaneTick {
@@ -67,6 +74,59 @@ impl ControlPlaneTick {
         store.reconcile_board_with_reviewers(reviewers)?;
         store.core_status()?;
         Ok(())
+    }
+}
+
+/// Run the Platform control loop inside the daemon host.
+///
+/// The executor-id supplier is injected by Server because ACP is an external
+/// transport concern. All scheduling and reconciliation decisions remain in
+/// Platform, while Worker only handles the admitted Run.
+pub async fn run<F>(
+    store: Store,
+    models: Models,
+    shutdown: CancellationToken,
+    work_gate: WorkGate,
+    executor_ids: F,
+) where
+    F: Fn() -> Vec<String> + Send + Sync + 'static,
+{
+    let mut tick = ControlPlaneTick::default();
+    loop {
+        let admission = tokio::select! {
+            _ = shutdown.cancelled() => break,
+            admission = work_gate.read() => admission,
+        };
+        if shutdown.is_cancelled() {
+            break;
+        }
+        let acp_executors = executor_ids();
+        let (_, active_models) = store.configured_models(&models);
+        let reviewers = ControlPlaneTick::reviewers(&store, &active_models, &acp_executors);
+        match store.begin_core_operation() {
+            Ok(Some(core)) => {
+                if let Err(error) = tick
+                    .run_once(
+                        &store,
+                        &models,
+                        &acp_executors,
+                        reviewers,
+                        shutdown.clone(),
+                    )
+                    .await
+                {
+                    eprintln!("Control-plane tick failed: {error}");
+                }
+                drop(core);
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("Core control admission failed: {error}"),
+        }
+        drop(admission);
+        tokio::select! {
+            _ = shutdown.cancelled() => break,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {}
+        }
     }
 }
 

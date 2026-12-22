@@ -36,6 +36,6 @@ pub use recovery::{recover, recover_with_executors, recover_with_models};
 pub use ant3_acp::{AcpExecutors, AcpSource};
 pub use colony_memory::STDIO_FLAG as COLONY_ENVIRONMENT_MCP_FLAG;
 pub use ant3_mcp::mcp::stdio_bridge as colony_environment_mcp;
-pub use scheduler::{WorkGate, worker_loop_with_work_gate};
+pub use scheduler::worker_loop_with_work_gate;
 pub use self_check::check_harness;
 pub use titles::generate_board_titles;

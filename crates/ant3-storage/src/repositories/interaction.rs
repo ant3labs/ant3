@@ -305,11 +305,13 @@ pub fn input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
         .unwrap_or(0))
 }
 
+pub type OperatorInputRow = (i64, String, Option<String>, Option<String>);
+
 pub fn operator_input_rows(
     tx: &Transaction<'_>,
     run: &str,
     cursor: i64,
-) -> PResult<Vec<(i64, String, Option<String>, Option<String>)>> {
+) -> PResult<Vec<OperatorInputRow>> {
     let mut statement = tx.prepare(
         "SELECT i.seq,i.text,i.question_id,c.response FROM task_inputs i
          LEFT JOIN commands c ON c.scope='board:input-files:' || i.root_id AND c.key=i.command_key

@@ -9,7 +9,7 @@ pub(crate) use ant3_worker::remote::{Assignment, Operation, Outcome};
 pub(super) async fn service(
     State(app): State<App>,
     shutdown: Option<axum::Extension<ant3::CancellationToken>>,
-    work_gate: Option<axum::Extension<ant3_worker::WorkGate>>,
+    work_gate: Option<axum::Extension<ant3_platform::control_tick::WorkGate>>,
     member: Option<axum::Extension<std::sync::Arc<super::workshop::Member>>>,
     headers: HeaderMap,
     Json(mut operation): Json<Operation>,

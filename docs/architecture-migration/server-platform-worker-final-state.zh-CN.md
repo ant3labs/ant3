@@ -7,19 +7,18 @@
 ```mermaid
 flowchart TB
     Client["macOS / iOS / CLI / MCP Client"] --> Server["ant3-server\nHTTP daemon / auth / transport"]
-    Server --> Facade["Platform Host Facade\ntyped application operations"]
-    Facade --> Core["ant3-core plugin\noptional swarm orchestration"]
-    Facade --> Storage["ant3-storage\ntyped repositories"]
+    Server --> Platform["ant3-platform\n本机控制面 / 应用编排"]
+    Platform --> Worker["ant3-worker\n执行运行时"]
+    Platform --> Core["ant3-core plugin\noptional swarm orchestration"]
+    Platform --> Storage["ant3-storage\ntyped repositories"]
     Server --> Link["ant3-link\ndevice protocol / connector"]
-    Worker["ant3-worker\nexecution device runtime"] --> Facade
     Worker --> Host["ant3-plugin-host\nrun-scoped capability set"]
     Host --> Plugins["Harness / Model / Tool plugins"]
-    Worker --> Harness["HarnessBackend"]
-    Harness --> Plugins
     Link --> Server
-    Core -. orchestration requests .-> Facade
+    Core -. typed host operations .-> Platform
+    Server -. daemon composition only .-> Worker
     style Server fill:#eaf2f8,stroke:#35627d
-    style Facade fill:#eef6e9,stroke:#537a3c
+    style Platform fill:#eef6e9,stroke:#537a3c
     style Worker fill:#fff1e7,stroke:#a8431b
     style Storage fill:#f1edf8,stroke:#6c4d8e
     style Core fill:#fff7dc,stroke:#a87919,stroke-dasharray:7 5
@@ -27,9 +26,9 @@ flowchart TB
 
 ### `ant3-server`
 
-Server 是 daemon 的适配和装配层。它接收外部请求，完成认证、授权入口、请求解析、响应编码、事件流、设备连接和进程生命周期管理，再调用 Platform 的类型化宿主接口。
+Server 是外部入口和 daemon 装配层。它接收 App、未来 Web、CLI、MCP 等请求，完成认证、授权入口、请求解析、响应编码、事件流、设备连接和进程生命周期管理，然后把应用操作交给 Platform。
 
-Server 不拥有任务板状态转换、Fleet 调度、Run 执行循环、工具实现、Workshop 冲突裁决或 SQLite 查询。
+Server 不拥有任务板状态转换、Fleet 调度、Run 执行循环、工具实现、Workshop 冲突裁决或 SQLite 查询。Server 对 Worker 的引用只用于 daemon 装配和传输适配，业务请求不得绕过 Platform 直接调用 Worker。
 
 目标目录树如下：
 
@@ -64,22 +63,22 @@ crates/ant3-server/
 
 ### `ant3-platform`
 
-Platform 是本机应用控制面。它把用户请求转成执行申请，管理设备配置、Preset、Fleet、审批、Run 投影、工作区授权、交付物引用和应用事件，并向 Core、Worker、Server 提供类型化宿主操作。
+Platform 是本机 daemon 的控制面和应用编排层。它把 Server 传入的用户请求转成执行申请，管理设备配置、Preset、Fleet、审批、Run 投影、工作区授权、交付物引用和应用事件，再调度 Worker 执行已批准的 Run，并向 Core 提供类型化宿主操作。
 
-Platform 不拥有 HTTP 路由、外部 ACP 会话、具体工具实现或设备网络传输。SQLite 访问由 Storage Repository 提供，Platform 只使用 Repository 的类型化方法。
+Platform 不拥有 HTTP 路由、外部 ACP 会话、具体工具实现或设备网络传输。SQLite 访问由 Storage Repository 提供，Platform 只使用 Repository 的类型化方法。Platform 保留控制面业务规则，不能为了切断依赖而退化成空壳 facade。
 
 目标目录树如下：
 
 ```text
 crates/ant3-platform/
 ├── src/
-│   ├── lib.rs                         # 稳定的宿主 facade 导出
-│   ├── facade/
+│   ├── lib.rs                         # 控制面公共入口
+│   ├── application/                   # 现有业务实现按应用域拆分
 │   │   ├── sessions.rs                # 对话与历史投影
 │   │   ├── executions.rs              # ExecutionRequest、Run 提交与回执
 │   │   ├── profiles.rs                # 设备、工作区和 Harness 配置
 │   │   ├── approvals.rs               # 用户审批与权限决定
-│   │   ├── artifacts.rs               # 交付物和不可变引用
+│   │   ├── artifacts.rs                # 交付物和不可变引用
 │   │   ├── events.rs                  # 已提交事件的宿主投影
 │   │   └── settings.rs                # 配置解析和凭据引用
 │   ├── control/
@@ -87,6 +86,7 @@ crates/ant3-platform/
 │   │   ├── fleets.rs                  # Fleet 接纳和资源计划
 │   │   └── lifecycle.rs               # 实例生命周期和排空
 │   ├── execution/
+│   │   ├── dispatch.rs                # 调用 Worker 执行已批准的 Run
 │   │   ├── requests.rs                # 执行申请和能力协商
 │   │   ├── runs.rs                    # Run 状态服务
 │   │   ├── leases.rs                  # 执行租约服务
@@ -104,9 +104,9 @@ crates/ant3-platform/
 
 ### `ant3-worker`
 
-Worker 是执行设备运行时。它领取或接收一个 Run，绑定设备、工作区、权限、租约和 HarnessBackend，装配本次授权的插件，驱动模型循环，处理取消、恢复、超时和回执。
+Worker 是执行设备运行时。它接收 Platform 已批准的 Run，绑定设备、工作区、权限、租约和 HarnessBackend，装配本次授权的插件，驱动模型循环，处理取消、恢复、超时和回执，再把执行结果返回给 Platform。
 
-Worker 不决定任务如何拆分、Fleet 如何扩缩容、Workshop 如何投票、Core 是否启用，也不直接拥有任务板业务规则。
+Worker 不决定任务如何拆分、Fleet 如何扩缩容、Workshop 如何投票、Core 是否启用，也不直接拥有任务板业务规则。Worker 不应反向依赖 Platform 的控制面内部模块。
 
 目标目录树如下：
 
@@ -148,23 +148,24 @@ crates/ant3-worker/
 
 | 调用方 | 允许调用 | 不能直接拥有 |
 | --- | --- | --- |
-| Server | Platform facade、Worker transport、Link、Plugin Host 装配入口 | Board 业务规则、Run 执行循环、工具实现、SQL |
-| Platform | Storage typed repositories、Plugin Host、CoreHost、Models 的类型化服务 | HTTP、Axum、设备传输、裸 SQLite、具体工具工厂 |
-| Worker | Platform execution facade、Plugin Host、HarnessBackend、工作区 Provider | HTTP 路由、Fleet 业务决策、Workshop 投票、裸 SQL |
+| Server | Platform 应用入口、Link、外部协议适配、daemon 装配 | Board 业务规则、Run 执行循环、工具实现、SQL、绕过 Platform 的 Worker 业务调用 |
+| Platform | Storage typed repositories、Worker runtime、CoreHost、Models 的类型化服务 | HTTP、Axum、设备传输、裸 SQLite、具体工具工厂 |
+| Worker | Plugin Host、HarnessBackend、工作区 Provider、Storage 的类型化执行状态接口 | HTTP 路由、Platform 控制面规则、Fleet 业务决策、Workshop 投票、裸 SQL |
 | Core plugin | Plugin API、宿主注入的 CoreHost | SQLite、HTTP、Worker 调度器、具体网络传输 |
 | Storage | SQLite、DDL、Repository、迁移 | HTTP、Harness、工具实现、业务编排 |
 
 依赖方向固定为：
 
 ```text
-Server ──> Platform facade ──> Storage repositories
-   │             │
-   ├────────────> Worker ──> Plugin Host ──> Plugins
-   │             └────────> Core Host / Core plugin
-   └────────────> Link / Transport
+Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
+   │            │
+   ├───────────> Link / external transports
+   │            ├────────> Storage repositories
+   │            └────────> Core Host / Core plugin
+   └── daemon composition only
 ```
 
-Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调用必须经过稳定 facade 或 transport trait，不能从 HTTP handler 直接深入 `scheduling/`、`storage/` 或 Worker 的内部模块。
+这里的 `Platform ──> Worker` 是最终的控制面到执行面的方向。Server 仍可能在装配代码中直接引用 Worker 的启动类型，但 HTTP handler 不得直接深入 Worker 内部。达到最终方向前，必须先搬走 Worker 对 Platform 内部模块的反向引用，不能通过再建一个 `ant3-execution-api` 包把问题隐藏起来。`ant3-plugin-api` 继续只承载插件契约，不充当应用层总线。
 
 ## 3. 当前状态与目标差距
 
@@ -172,11 +173,11 @@ Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调�
 | --- | --- | --- |
 | Server Workshop | `api/workshop.rs` 仍包含提案、投票、同步和交付业务 | Server 只保留 HTTP、SSE、认证和 transport 适配 |
 | Server Remote Worker | 执行循环已移入 `ant3-worker::remote` | 保持 transport 适配，继续缩小 Server 业务调用面 |
-| Worker Scheduler | 直接调用 Router、Fleet、消息、审查和 Core reconciliation | Platform/Core 提供控制面 tick，Worker 只负责执行资源 |
+| Worker Scheduler | 已不再启动控制面 tick，仍负责 claim、dispatch、heartbeat、执行和结算 | Platform 启动并拥有控制面 tick，Worker 只负责执行资源 |
 | Worker Plugin Assembly | `plugins.rs` 直接枚举工具插件 | Host 维护宿主级插件目录，Worker 请求 Run 级授权能力 |
 | Platform Board | Board、Workshop 和协作规则集中在 Platform | Core 拥有协作策略，Platform 提供 typed host operations |
 | Platform Storage | 仍有 Platform SQL 和 `rusqlite` 依赖 | 所有持久化读写经 Storage Repository |
-| Platform API | Server 直接使用大量 Platform 内部模块 | Server 只依赖 facade 和公开 contract |
+| Platform API | Server 仍直接使用部分历史模块 | Server 逐步改为调用 Platform 的应用入口，避免继续新增 facade 套层 |
 | Distributed Workshop | `ant3-distributed` 只有隔离契约 | 作为独立研发线实现，完成后再接入 Core |
 
 ## 4. 串行阶段清单
@@ -187,10 +188,10 @@ Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调�
 | --- | --- | --- | --- | --- |
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
 | 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **已完成**。Remote execution、Workshop sync、dispatch/relay 的 HTTP 反向调用已收口 |
-| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick | Worker 只保留 claim、execute、heartbeat、recovery | **进行中**。Platform `ControlPlaneTick` 已建立，待完成运行验收和调度器残余清理 |
-| 4 | Platform facade 建立 | 建立 sessions、executions、profiles、approvals、artifacts、events 的公开类型化入口 | Server 和 Worker 通过 facade 访问 Platform | 待开始 |
-| 5 | Plugin Host 装配收口 | 把 Worker 直接枚举的工具工厂迁入宿主级插件目录和启动装配 | Worker 只请求能力，不知道具体插件清单 | 待开始 |
-| 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | 待开始 |
+| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick，并收尾 Storage 迁移残留 | Worker 只保留 claim、execute、heartbeat、recovery | **控制面 tick 已搬入 Platform，Storage 平行工作线仍在进行** |
+| 4 | Platform 应用编排收口 | 把现有 Platform 业务入口按 sessions、executions、profiles、approvals、artifacts、events 分域，直接复用现有实现，Server 逐步改调用入口 | Platform 保留控制面规则并调度 Worker | **进行中，先搬代码，不新建 execution-api** |
+| 5 | Worker 反向依赖清理 | 按 Run、workspace、preset、memory、ACP、board tool 分域，把 Worker 对 Platform 内部模块的调用迁到 Worker、Storage 或既有插件契约 | Platform 可以调用 Worker，Worker 不再调用 Platform 内部模块 | **待开始** |
+| 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | **待开始** |
 | 7 | Storage 边界完成 | 按域清理 Platform 的 SQL、SQLite 类型和裸事务 | Platform 只调用 typed Repository | 由另一工作线推进 |
 | 8 | 统一运行验收 | 验证 Direct Run、Core Run、ACP Run、CLI、MCP、设备连接和失败恢复 | daemon 验收矩阵、health、回执和产物记录 | 依赖阶段 2 到 7 |
 
