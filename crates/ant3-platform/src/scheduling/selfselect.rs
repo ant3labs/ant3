@@ -14,7 +14,6 @@ use crate::{
 use ant3_core::roles::AntKind;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -64,61 +63,61 @@ struct AssistanceRecruitPlan {
 // Sample each peer once per signal revision. Repeated scheduler ticks do not
 // increase a faint trail's probability of attracting help.
 fn respond_to_checks(
-    tx: &Transaction<'_>,
+    store: &Store,
     settings: &Settings,
     idle: &[(String, String, String)],
 ) -> PResult<Vec<AssistanceRecruitPlan>> {
-    use crate::board::{demand, workshop};
+    use crate::board::demand;
     if idle.is_empty() || !demand::allowed(settings) {
         return Ok(Vec::new());
     }
     let mut plans = Vec::new();
-    let checks = ant3_storage::repositories::selfselect::assistance_checks(tx)?;
+    let database = store.database();
+    let checks = database.assistance_checks()?;
     for (root, start, key, owner) in checks {
         let trail = demand::trail(start, &key);
-        let Some(trace) = crate::traces::trace_view(tx, &root, &trail)? else {
+        let Some((_, raw_strength, deposits, _, updated_at)) =
+            database.trace_view(&root, &trail)?
+        else {
             continue;
         };
-        let strength = trace["strength"].as_f64().unwrap_or_default();
+        let strength = ant3_core::algorithms::traces::effective_strength_with(
+            raw_strength,
+            updated_at,
+            now(),
+            settings.traces.half_life_ms(),
+        );
         if strength <= 0.
             || strength < settings.traces.perception_threshold
-            || start != workshop::cycle(tx, &root)?
-            || workshop::goal(tx, &root)?["can_recruit"] != true
+            || start != database.workshop_cycle(&root)?
+            || database.workshop_goal(&root)?["can_recruit"] != true
         {
             continue;
         }
-        let crowd = ant3_storage::repositories::selfselect::task_count(tx, &root)?;
+        let crowd = database.self_select_task_count(&root)?;
         let stimulus = crate::division::stimulus(strength, crowd);
         for (agent, preset, version) in idle {
             if !AntKind::takes_ordinary_work(preset, version) {
                 continue;
             }
-            let Some(raw) = ant3_storage::repositories::selfselect::ready_snapshot(tx, agent)?
-            else {
+            let Some(raw) = database.self_select_ready_snapshot(agent)? else {
                 continue;
             };
             let config = ant3_plugin_api::execution::Configuration::from_snapshot(
                 &serde_json::from_str(&raw)?,
             )?;
             let kind = AntKind::from_preset(preset, version);
-            let permissions =
-                settings.effective_permissions(tx, kind.unwrap_or(AntKind::Worker))?;
+            let permissions = settings
+                .effective_permissions_from_storage(database, kind.unwrap_or(AntKind::Worker))?;
             if config.agent_only
                 || !config.allows_tool(kind == Some(AntKind::Queen), permissions, "web_fetch")
             {
                 continue;
             }
-            let threshold = crate::division::evidence(tx, preset, version)?["response_threshold"]
+            let threshold = store.preset_evidence(preset, version)?["response_threshold"]
                 .as_f64()
                 .unwrap_or(0.5);
-            if !accepts_check(
-                &root,
-                &trail,
-                trace["deposits"].as_i64(),
-                agent,
-                stimulus,
-                threshold,
-            ) {
+            if !accepts_check(&root, &trail, Some(deposits), agent, stimulus, threshold) {
                 continue;
             }
             let action = crate::board::SwarmAction::Recruit {
@@ -195,7 +194,7 @@ impl Store {
             .into_iter()
             .map(|agent| (agent.instance, agent.preset, agent.version))
             .collect::<Vec<_>>();
-        let plans = self.board_transaction(|tx| respond_to_checks(tx, &settings, &idle))?;
+        let plans = respond_to_checks(self, &settings, &idle)?;
         for candidate in plans {
             let work = self.recruit_for_run(
                 &candidate.owner,

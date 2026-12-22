@@ -393,4 +393,16 @@ impl crate::Database {
             )
         })
     }
+
+    pub fn assistance_checks(&self) -> PResult<Vec<(String, i64, String, String)>> {
+        self.transaction(assistance_checks)
+    }
+
+    pub fn self_select_task_count(&self, root: &str) -> PResult<usize> {
+        self.transaction(|tx| task_count(tx, root))
+    }
+
+    pub fn self_select_ready_snapshot(&self, agent: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| ready_snapshot(tx, agent))
+    }
 }
