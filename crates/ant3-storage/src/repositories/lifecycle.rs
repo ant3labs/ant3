@@ -71,6 +71,26 @@ pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+pub fn drain_tx(
+    tx: &Transaction<'_>,
+    agent: &str,
+    expired: bool,
+    at: i64,
+) -> PResult<serde_json::Value> {
+    drain_instance_tx(tx, agent, expired, at, energy_unknown_cost_tx(tx)?)
+}
+
+pub fn reconcile_tx(tx: &Transaction<'_>, at: i64) -> PResult<()> {
+    let unknown_cost = energy_unknown_cost_tx(tx)?;
+    for agent in expiring_instances_tx(tx, at)? {
+        drain_instance_tx(tx, &agent, true, at, unknown_cost)?;
+    }
+    for agent in draining_instances_tx(tx)? {
+        drain_instance_tx(tx, &agent, false, at, unknown_cost)?;
+    }
+    Ok(())
+}
+
 impl crate::Database {
     pub fn reconcile_lifecycle(&self, at: i64, unknown_cost: i64) -> PResult<()> {
         self.immediate_transaction(|tx| {
@@ -165,6 +185,18 @@ impl crate::Database {
 
 fn drain_expired_tx(tx: &Transaction<'_>, agent: &str, at: i64, unknown_cost: i64) -> PResult<()> {
     drain_instance_tx(tx, agent, true, at, unknown_cost).map(|_| ())
+}
+
+fn energy_unknown_cost_tx(tx: &Transaction<'_>) -> PResult<i64> {
+    Ok(tx
+        .query_row(
+            "SELECT json_extract(value,'$.unknown_cost') FROM settings WHERE key='energy'",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten()
+        .unwrap_or(1_500))
 }
 
 fn drain_instance_tx(
