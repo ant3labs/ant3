@@ -210,6 +210,14 @@ pub fn task_rework_state(tx: &Transaction<'_>, task: &str) -> PResult<usize> {
 }
 
 impl crate::Database {
+    pub fn board_clarification_answer(
+        &self,
+        run: &str,
+        task: &str,
+    ) -> PResult<Option<String>> {
+        self.transaction(|tx| clarification_answer(tx, run, task))
+    }
+
     pub fn board_task_base(&self, task: &str) -> PResult<Option<Value>> {
         self.transaction(|tx| task_base(tx, task))
     }

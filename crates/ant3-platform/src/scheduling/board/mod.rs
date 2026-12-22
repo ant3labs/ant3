@@ -326,36 +326,6 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     value["reuse_count"] = json!(ant3_storage::repositories::traces::reuse_count(tx, id)?);
     Ok(value)
 }
-fn scope(tx: &Transaction<'_>, run: &str, active: bool) -> PResult<Option<Value>> {
-    let Some(scope) = board_read_models::scope(tx, run)? else {
-        return Ok(None);
-    };
-    if active && (scope.state != "running" || scope.cancelled) {
-        return Err(fault(403, "board_run_not_active"));
-    }
-    if active {
-        let root_state = board_read_models::task_base(tx, &scope.root)?
-            .and_then(|task| task["state"].as_str().map(str::to_owned))
-            .ok_or_else(|| fault(404, "board_task_not_found"))?;
-        if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
-            return Err(fault(403, "board_root_not_active"));
-        }
-    }
-    Ok(Some(json!({
-        "handoff": scope.handoff,
-        "root_id": scope.root,
-        "task_id": scope.task,
-        "target_task_id": scope.task,
-        "instance_id": scope.agent,
-        "claimed_task_id": scope.claimed,
-        "preset_name": scope.preset_name,
-        "preset_version": scope.preset_version,
-        "run_id": run,
-    })))
-}
-pub(crate) fn active_scope(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
-    scope(tx, run, true)?.ok_or_else(|| fault(403, "board_run_not_authorized"))
-}
 fn insert_task(
     tx: &Transaction<'_>,
     id: &str,
@@ -1357,77 +1327,60 @@ impl Store {
         {
             return Ok(false);
         }
-        self.board_transaction(|tx| {
-            if !ant3_storage::repositories::plugin_state::enabled(tx)? {
-                return Ok(false);
-            }
-            let scope = active_scope(tx, run)?;
-            let Some(id) = scope["claimed_task_id"].as_str() else {
-                return Ok(false);
-            };
-            let t = task(tx, id)?;
-            if t["run_id"] != run
-                || t["state"] != "running"
-                || t["collaboration"] != true
-                || !t["parent_id"].is_null()
-                || !t["result"].is_null()
-                || AntKind::from_preset(
-                    scope["preset_name"].as_str().unwrap_or_default(),
-                    scope["preset_version"].as_str().unwrap_or_default(),
-                ) != Some(AntKind::Queen)
-            {
-                return Ok(false);
-            }
-            let answer = board_read_models::clarification_answer(tx, run, id)?;
-            let Some(_answer) = answer else {
-                return Ok(false);
-            };
-            if !requires_public_lookup(&t) {
-                return Ok(false);
-            }
-            let permissions = Settings::load(tx)?.ant_permissions;
-            let source_snapshot = ant3_storage::repositories::board::instance_snapshot(
-                tx,
-                scope["instance_id"].as_str().unwrap(),
-            )?;
-            let source = ant3_plugin_api::execution::Configuration::from_snapshot(
-                &serde_json::from_str(&source_snapshot)?,
-            )?;
-            if source.allows_tool(true, permissions.queen, "web_fetch")
-                || !config.allows_tool(false, permissions.worker, "web_fetch")
-            {
-                return Ok(false);
-            }
-            ant3_storage::repositories::runs::close_cursor_tx(tx, run)?;
-            board_read_models::reset_for_transfer(tx, id)?;
-            event(
-                tx,
-                "board.task_transferred",
-                id,
-                json!({"source_run_id":run,"capability":"web_fetch","target":name}),
-            )?;
-            let next = Self::provision_in_transaction(
-                tx,
-                id,
-                name,
-                version,
-                "Public lookup required after clarification",
-            )?;
-            let actual = ant3_storage::repositories::board::instance_snapshot(
-                tx,
-                next["instance_id"].as_str().unwrap(),
-            )?;
-            if serde_json::from_str::<Value>(&actual)? != snapshot {
-                return Err(fault(409, "transfer_configuration_changed"));
-            }
-            event(
-                tx,
-                "run.transferred",
-                run,
-                json!({"target":name,"capability":"web_fetch","run_id":next["run_id"]}),
-            )?;
-            Ok(true)
-        })
+        let scope = self.database().active_board_scope(run)?;
+        let Some(id) = scope["claimed_task_id"].as_str() else {
+            return Ok(false);
+        };
+        let task = self.board_task(id)?;
+        if task["run_id"] != run
+            || task["state"] != "running"
+            || task["collaboration"] != true
+            || !task["parent_id"].is_null()
+            || !task["result"].is_null()
+            || AntKind::from_preset(
+                scope["preset_name"].as_str().unwrap_or_default(),
+                scope["preset_version"].as_str().unwrap_or_default(),
+            ) != Some(AntKind::Queen)
+        {
+            return Ok(false);
+        }
+        if self.database().board_clarification_answer(run, id)?.is_none()
+            || !requires_public_lookup(&task)
+        {
+            return Ok(false);
+        }
+        let permissions = self.settings_config()?.ant_permissions;
+        let source_instance = scope["instance_id"]
+            .as_str()
+            .ok_or_else(|| fault(500, "invalid_board_scope"))?;
+        let source_snapshot = self.database().instance_snapshot(source_instance)?;
+        let source = ant3_plugin_api::execution::Configuration::from_snapshot(
+            &serde_json::from_str(&source_snapshot)?,
+        )?;
+        if source.allows_tool(true, permissions.queen, "web_fetch")
+            || !config.allows_tool(false, permissions.worker, "web_fetch")
+        {
+            return Ok(false);
+        }
+        let prompt = self.execution_prompt(&task)?;
+        let target_snapshot = snapshot.to_string();
+        self.database().transfer_answered_lookup(
+            ant3_storage::repositories::board_transfer::TransferAnsweredLookupCommand {
+                source_run: run,
+                task: id,
+                source_instance,
+                expected_source_snapshot: &source_snapshot,
+                preset_name: name,
+                preset_version: version,
+                target_snapshot: &target_snapshot,
+                prompt: &prompt,
+                reason: "Public lookup required after clarification",
+                max_workers: crate::limits::WORKERS,
+                max_instances: crate::limits::INSTANCES,
+                at: now(),
+            },
+        )?;
+        Ok(true)
     }
 
     pub fn provision_board_task(

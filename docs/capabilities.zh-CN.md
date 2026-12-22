@@ -341,6 +341,7 @@ crates/
 │   │   │   ├── board_provision.rs
 │   │   │   ├── board_publish.rs
 │   │   │   ├── board_titles.rs
+│   │   │   ├── board_transfer.rs
 │   │   │   ├── board_transitions.rs
 │   │   │   ├── board_workshop.rs
 │   │   │   ├── chat.rs
