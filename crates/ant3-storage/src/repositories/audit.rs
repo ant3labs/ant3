@@ -43,6 +43,21 @@ pub struct VerificationInsert<'a> {
     pub expires_at: i64,
 }
 
+pub struct AuditStartCommand {
+    pub id: String,
+    pub task: String,
+    pub attempt: i64,
+    pub preset_name: String,
+    pub preset_version: String,
+    pub max_auto_reworks: usize,
+    pub evidence: String,
+    pub digest: String,
+    pub acceptance: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub unavailable: Option<(String, String)>,
+}
+
 pub fn insert_verification(tx: &Transaction<'_>, input: VerificationInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
@@ -357,6 +372,83 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_reviewer_exists(&self, name: &str, version: &str) -> PResult<bool> {
+        self.transaction(|tx| super::board_transitions::reviewer_exists(tx, name, version))
+    }
+
+    pub fn audit_next_attempt(&self, task: &str) -> PResult<i64> {
+        self.transaction(|tx| next_attempt(tx, task))
+    }
+
+    pub fn audit_turn_count(&self, task: &str) -> PResult<(i64, i64)> {
+        self.transaction(|tx| {
+            let (start, _, _) = super::conversation::user_turn(tx, task)?;
+            turn_counts(tx, task, start)
+        })
+    }
+
+    pub fn start_audit(&self, command: AuditStartCommand) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            insert_verification(
+                tx,
+                VerificationInsert {
+                    id: &command.id,
+                    task: &command.task,
+                    attempt: command.attempt,
+                    preset_name: &command.preset_name,
+                    preset_version: &command.preset_version,
+                    max_auto_reworks: command.max_auto_reworks,
+                    evidence: &command.evidence,
+                    digest: &command.digest,
+                    acceptance: &command.acceptance,
+                    created_at: command.created_at,
+                    expires_at: command.expires_at,
+                },
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.audit_requested",
+                &command.task,
+                &serde_json::json!({"id":command.id,"attempt":command.attempt,"source_run_id":serde_json::from_str::<Value>(&command.evidence).ok().and_then(|value| value["source_run_id"].clone().as_str().map(str::to_owned))}),
+                command.created_at,
+            )?;
+            if let Some((code, reason)) = command.unavailable {
+                set_verdict(
+                    tx,
+                    &command.id,
+                    &serde_json::json!({"status":"unknown","reason":reason}),
+                )?;
+                settle_verification(tx, &command.id, "inconclusive", Some(&code), command.created_at)?;
+            }
+            Ok(true)
+        })
+    }
+
+    pub fn audit_frozen_updates(
+        &self,
+        root: &str,
+        run: &str,
+        previous_input: i64,
+    ) -> PResult<Vec<FrozenUpdate>> {
+        self.transaction(|tx| frozen_updates(tx, root, run, previous_input))
+    }
+
+    pub fn audit_frozen_children(
+        &self,
+        task: &str,
+        created_at: i64,
+    ) -> PResult<Vec<FrozenChild>> {
+        self.transaction(|tx| frozen_children(tx, task, created_at))
+    }
+
+    pub fn audit_artifact_content(&self, id: &str, limit: usize) -> PResult<Option<String>> {
+        self.transaction(|tx| artifact_content(tx, id, limit))
+    }
+
+    pub fn audit_previous_evidence(&self, task: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| previous_evidence(tx, task))
+    }
+
     pub fn audit_prior_verdict(&self, run: &str) -> PResult<Option<(String, String)>> {
         self.transaction(|tx| prior_verdict(tx, run))
     }

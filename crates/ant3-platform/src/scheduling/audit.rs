@@ -50,54 +50,59 @@ pub use ant3_core::scheduling::audit::Reviewers;
 
 /// The explicit policy owns acceptance and its own budget. Automatic reviews
 /// are advisory and never transfer final approval away from the operator.
-pub(crate) fn maybe_start(
-    tx: &Transaction<'_>,
+pub(crate) fn maybe_start_storage(
+    store: &Store,
     task: &Value,
     reviewers: Option<Reviewers>,
 ) -> PResult<bool> {
-    let reviewers=if !task["verification"].is_null() {None} else if let Some(reviewers)=reviewers {
-        let available=|kind:AntKind,enabled:bool|->PResult<bool> {
-            if !enabled {return Ok(false);}
-            let (name,version)=kind.preset();
-            ant3_storage::repositories::board_transitions::reviewer_exists(tx,name,version)
-        };
-        Some(Reviewers{worker:available(AntKind::Worker,reviewers.worker)?,soldier:available(AntKind::Soldier,reviewers.soldier)?})
-    } else {None};
-    let Some(ant3_core::scheduling::audit::AuditPlan{policy,unavailable})=ant3_core::scheduling::audit::plan(task,reviewers)? else {return Ok(false)};
-    let task_id = task["id"].as_str().unwrap();
-    let attempt = ant3_storage::repositories::audit::next_attempt(tx, task_id)?;
-    if turn_counts(tx, task_id)?.0 >= MAX_ATTEMPTS {
+    let reviewers = if !task["verification"].is_null() {
+        None
+    } else if let Some(reviewers) = reviewers {
+        let (worker_name, worker_version) = AntKind::Worker.preset();
+        let (soldier_name, soldier_version) = AntKind::Soldier.preset();
+        Some(Reviewers {
+            worker: reviewers.worker
+                && store
+                    .database()
+                    .audit_reviewer_exists(worker_name, worker_version)?,
+            soldier: reviewers.soldier
+                && store
+                    .database()
+                    .audit_reviewer_exists(soldier_name, soldier_version)?,
+        })
+    } else {
+        None
+    };
+    let Some(ant3_core::scheduling::audit::AuditPlan { policy, unavailable }) =
+        ant3_core::scheduling::audit::plan(task, reviewers)?
+    else {
+        return Ok(false);
+    };
+    let task_id = task["id"].as_str().unwrap_or_default();
+    if store.database().audit_turn_count(task_id)?.0 >= MAX_ATTEMPTS {
         return Ok(false);
     }
-    let evidence = frozen_evidence(tx, task)?;
+    let evidence = frozen_evidence(store.database(), task)?;
     let id = new_id();
-    ant3_storage::repositories::audit::insert_verification(tx, ant3_storage::repositories::audit::VerificationInsert {
-        id: &id,
-        task: task_id,
-        attempt,
-        preset_name: &policy.preset_name,
-        preset_version: &policy.preset_version,
-        max_auto_reworks: policy.max_auto_reworks,
-        evidence: &evidence,
-        digest: &digest(&evidence),
-        acceptance: task["acceptance"].as_str().unwrap(),
-        created_at: now(),
-        expires_at: now() + REVIEW_DEADLINE_MS,
-    })?;
-    event(
-        tx,
-        "board.audit_requested",
-        task_id,
-        json!({"id":id,"attempt":attempt,"source_run_id":task["run_id"]}),
-    )?;
-    if let Some((code, reason)) = unavailable {
-        ant3_storage::repositories::audit::set_verdict(tx, &id, &json!({"status":"unknown","reason":reason}))?;
-        settle(tx, &detail(tx, &id)?, "inconclusive", Some(code))?;
-    }
-    Ok(true)
+    store.database().start_audit(
+        ant3_storage::repositories::audit::AuditStartCommand {
+            id,
+            task: task_id.to_owned(),
+            attempt: store.database().audit_next_attempt(task_id)?,
+            preset_name: policy.preset_name,
+            preset_version: policy.preset_version,
+            max_auto_reworks: policy.max_auto_reworks,
+            evidence: evidence.clone(),
+            digest: digest(&evidence),
+            acceptance: task["acceptance"].as_str().unwrap_or_default().to_owned(),
+            created_at: now(),
+            expires_at: now() + REVIEW_DEADLINE_MS,
+            unavailable: unavailable.map(|(code, reason)| (code.into(), reason.into())),
+        },
+    )
 }
 
-fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
+fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
     let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];
     let original = result.to_string();
@@ -109,11 +114,11 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     snapshot["task"]["state"] = task["state"].clone();
     let root = task["id"].as_str().unwrap();
-    let (_, previous_input, requests) = crate::board::user_turn(tx, root)?;
+    let (_, previous_input, requests) = database.conversation_user_turn(root)?;
     if !requests.is_empty() {
         snapshot["task"]["prior_requests"] = json!(requests);
     }
-    let outlines = crate::board::prior_outlines(tx, root)?;
+    let outlines = database.conversation_prior_outlines(root)?;
     if !outlines.is_empty() {
         snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
     }
@@ -121,10 +126,9 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         snapshot["research_evidence"]=summary;
     }
     let ledger = ant3_core::workshop::coverage::summary(
-        ant3_storage::repositories::coverage::view_rows(
-            tx,
+        database.coverage_rows(
             root,
-            ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+            database.workshop_cycle(root)?,
         )?,
     );
     if !ledger["areas"].as_array().unwrap().is_empty() {
@@ -144,8 +148,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         snapshot["report"] = summary;
     }
     let mut remaining = limit.saturating_sub(snapshot.to_string().len());
-    for row in ant3_storage::repositories::audit::frozen_children(
-        tx,
+    for row in database.audit_frozen_children(
         task["id"].as_str().unwrap(),
         task["created_at"].as_i64().unwrap_or_default(),
     )? {
@@ -220,9 +223,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         remaining -= size;
         contributions.push(child);
     }
-    for row in ant3_storage::repositories::audit::frozen_updates(
-        tx, task["id"].as_str().unwrap(), run, previous_input,
-    )? {
+    for row in database.audit_frozen_updates(task["id"].as_str().unwrap(), run, previous_input)? {
         let update = if row.question_id.is_some() {
             json!({"question":row.prompt,"answer":row.text,"resumed":row.resumed})
         } else { Value::String(row.text) };
@@ -233,10 +234,19 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     snapshot["updates"].as_array_mut().unwrap().reverse();
     // Reserve the directory first. A large early file must not hide later receipts.
-    let (files, truncated) = crate::board::delivery::manifest(tx, task["id"].as_str().unwrap())?;
+    let rows = database.manifest_rows(
+        task["id"].as_str().unwrap(),
+        crate::board::delivery::MAX_FILES + 1,
+    )?;
+    let truncated = rows.len() > crate::board::delivery::MAX_FILES;
     if truncated {
         snapshot["incomplete"] = true.into();
     }
+    let files = rows.into_iter().take(crate::board::delivery::MAX_FILES).map(|(id,name,bytes,digest,source_run,priority)| json!({
+        "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
+        "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
+        "url":format!("ant3-artifact:{id}")
+    }));
     for mut file in files {
         file["content"] = Value::Null;
         let size = file.to_string().len() + 1;
@@ -249,9 +259,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     let mut incomplete = false;
     for file in snapshot["artifacts"].as_array_mut().unwrap() {
-        let content = ant3_storage::repositories::audit::artifact_content(
-            tx, file["id"].as_str().unwrap(), remaining,
-        )?;
+        let content = database.audit_artifact_content(file["id"].as_str().unwrap(), remaining)?;
         if let Some(text) = content
             && file["digest"] == crate::workspaces::digest(&text)
             && let Some(left) = remaining.checked_sub(json!(&text).to_string().len())
@@ -267,7 +275,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     // Freeze the previous version separately. It cannot satisfy delivery.
     if snapshot["artifacts"].as_array().unwrap().iter().any(|a| a["role"]=="current") {
-        let previous = ant3_storage::repositories::audit::previous_evidence(tx, root)?;
+        let previous = database.audit_previous_evidence(root)?;
         if let Some(previous) = previous {
             let prior:Value = serde_json::from_str(&previous)?;
             let mut baselines = vec![];

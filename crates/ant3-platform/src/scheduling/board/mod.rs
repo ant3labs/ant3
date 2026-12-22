@@ -2,7 +2,7 @@
 pub(crate) mod attachments;
 mod conversation;
 pub(crate) mod demand;
-pub(crate) use conversation::{delivered_to_database, prior_outlines, user_turn};
+pub(crate) use conversation::{delivered_to_database, user_turn};
 pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
@@ -2005,9 +2005,7 @@ impl Store {
                 {
                     // Audit allocation still uses the legacy transactional service. It is
                     // isolated from Board settlement and is the next migration slice.
-                    self.board_transaction(|tx| {
-                        crate::audit::maybe_start(tx, &fresh, Some(reviewers))
-                    })?
+                    crate::audit::maybe_start_storage(self, &fresh, Some(reviewers))?
                 } else {
                     false
                 }

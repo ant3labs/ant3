@@ -274,6 +274,10 @@ pub struct ReplyContext {
 }
 
 impl crate::Database {
+    pub fn conversation_prior_outlines(&self, root: &str) -> PResult<Vec<String>> {
+        self.transaction(|tx| prior_outlines(tx, root))
+    }
+
     pub fn reply_context(
         &self,
         task: &str,

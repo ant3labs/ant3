@@ -147,13 +147,6 @@ fn index_delivered_database(
 }
 
 // The auditor sees the same frozen comparison points, never another task's draft.
-pub(crate) fn prior_outlines(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
-    ant3_storage::repositories::conversation::prior_outlines(tx, root)?
-        .into_iter()
-        .map(|row| Ok(serde_json::from_str(&row)?))
-        .collect()
-}
-
 pub(crate) fn delivered_to_database(
     database: &ant3_storage::Database,
     run: &str,

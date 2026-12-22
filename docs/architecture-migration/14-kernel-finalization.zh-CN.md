@@ -89,9 +89,9 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ## 2026-12-23 增量
 
-提交 `bad7b3c` 之后的迁移仍在 `main` 上继续。Board root publish、Board reply continuation、Demand sweep 和 Board settlement 的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 2 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 59 行，涉及文件从 19 个降为 16 个。
+提交 `bad7b3c` 之后的迁移仍在 `main` 上继续。Board root publish、Board reply continuation、Demand sweep、Board settlement 和审计启动的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 1 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 56 行，涉及文件从 19 个降为 16 个。
 
-本轮仍未完成审计启动和审计 reconcile 的两个事务入口迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。Board settlement 的成员结算已改用 `board_reconcile` Repository 的 typed mutation。回复续接、全量 root publish、Demand sweep 和 settlement 代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
+本轮仍未完成审计 reconcile 的最后事务入口迁移。Demand 已经移除裸事务参数，且 Trace、Assist、Workshop signal 和事件已收进 `DemandSweepCommand` 的单一 Storage 事务。Board settlement 的成员结算和审计启动已改用 Storage Repository command。回复续接、全量 root publish、Demand sweep、settlement 和审计启动代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
 
 ## Platform SQL 迁移进度
 
