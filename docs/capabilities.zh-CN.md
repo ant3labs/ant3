@@ -245,12 +245,14 @@ crates/
 │   ├── src/
 │   │   ├── api/
 │   │   │   ├── workshop/
+│   │   │   │   ├── capabilities.rs
 │   │   │   │   ├── checkpoints.rs
 │   │   │   │   ├── deliveries.rs
 │   │   │   │   ├── dispatch.rs
 │   │   │   │   ├── knowledge.rs
 │   │   │   │   ├── participation.rs
 │   │   │   │   ├── relay.rs
+│   │   │   │   ├── sync.rs
 │   │   │   │   └── transfers.rs
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs

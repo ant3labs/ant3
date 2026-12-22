@@ -186,7 +186,7 @@ Server 对 Platform 和 Worker 的依赖属于 daemon 装配关系。业务调�
 | 阶段 | 名称 | 工作范围 | 产出 | 状态 |
 | --- | --- | --- | --- | --- |
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
-| 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **部分完成**。Remote execution 已移到 Worker |
+| 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **进行中**。Remote execution 已移到 Worker，Workshop 同步域已拆分 |
 | 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick | Worker 只保留 claim、execute、heartbeat、recovery | 待开始 |
 | 4 | Platform facade 建立 | 建立 sessions、executions、profiles、approvals、artifacts、events 的公开类型化入口 | Server 和 Worker 通过 facade 访问 Platform | 待开始 |
 | 5 | Plugin Host 装配收口 | 把 Worker 直接枚举的工具工厂迁入宿主级插件目录和启动装配 | Worker 只请求能力，不知道具体插件清单 | 待开始 |
@@ -209,6 +209,21 @@ crates/ant3-server/src/remote_worker.rs
     Workshop Peer transport
     RPC / authorization adapter
 ```
+
+本轮又完成 Workshop 同步域拆分：
+
+```text
+crates/ant3-server/src/api/workshop/capabilities.rs
+    本机能力快照和能力投影
+
+crates/ant3-server/src/api/workshop/sync.rs
+    records 合并
+    Cursor / Snapshot
+    Peer mirror 拉取
+    增量同步响应
+```
+
+`api/workshop.rs` 从 918 行缩减到约 636 行，路由、认证、Peer transport、Workshop dispatch 和 relay 仍保留在 Server 适配域。下一切片再处理 `dispatch.rs` 与 `relay.rs` 中的业务决策调用，以及 Server 对 Platform 内部模块的直接引用。
 
 下一次推进阶段 2 时，只处理 Server Workshop 业务拆分和 Server 对 Platform 内部模块的直接引用。阶段 3、4、5 不在本文件创建前置代码。
 

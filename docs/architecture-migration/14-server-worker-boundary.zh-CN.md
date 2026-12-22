@@ -21,6 +21,8 @@ Server 继续拥有以下内容：
 
 Server 通过 `Transport` 实现 Worker 的 `RemoteTransport`。Gateway 和 Workshop 只提供传输能力，执行循环不再依赖 Server 的模块路径。
 
+Workshop 的能力投影和镜像同步已拆到 `api/workshop/capabilities.rs` 与 `api/workshop/sync.rs`。主文件保留路由、认证、Peer transport、dispatch 和 relay 适配。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nGateway / pairing / HTTP transport"] --> Adapter["RemoteTransport\nGateway 或 Workshop adapter"]
