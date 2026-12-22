@@ -75,6 +75,7 @@ pub struct CreateBoardSchedule<'a> {
     pub fingerprint: &'a str,
     pub at: i64,
     pub max_schedules: usize,
+    pub reminder: bool,
 }
 
 pub struct DueScheduleAction {
@@ -397,6 +398,9 @@ impl crate::Database {
                 command.publication,
                 command.calendar,
             )?;
+            if command.reminder {
+                set_schedule_reminder(tx, command.id, true)?;
+            }
             clear_file_watch(tx, command.id)?;
             if let (Some(folder), Some(path), Some(version)) = (
                 command.file_folder,

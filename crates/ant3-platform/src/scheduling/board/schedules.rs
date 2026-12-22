@@ -229,6 +229,16 @@ impl Store {
         schedule: &Schedule,
         key: &str,
     ) -> PResult<Value> {
+        self.schedule_board_task_with_reminder(publication, schedule, key, false)
+    }
+
+    pub fn schedule_board_task_with_reminder(
+        &self,
+        publication: &PublishInput,
+        schedule: &Schedule,
+        key: &str,
+        reminder: bool,
+    ) -> PResult<Value> {
         key_valid(key)?;
         let fingerprint = serde_json::to_string(&(publication, schedule))?;
         publication.validate()?;
@@ -290,6 +300,7 @@ impl Store {
                 fingerprint: &fingerprint,
                 at,
                 max_schedules: MAX_SCHEDULES,
+                reminder,
             },
         )?;
         self.board_task(&id)

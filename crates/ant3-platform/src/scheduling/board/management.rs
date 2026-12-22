@@ -587,6 +587,61 @@ fn cancel_schedule_storage(
     )
 }
 
+fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("create")
+        || fields
+            .keys()
+            .any(|key| !matches!(
+                key.as_str(),
+                "action" | "title" | "instructions" | "acceptance" | "rule" | "reminder" | "command_key"
+            ))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let instructions = fields
+        .remove("instructions")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let title = fields
+        .remove("title")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let acceptance = fields
+        .remove("acceptance")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "完成指定任务并报告结果及未完成项".into());
+    let rule = fields
+        .remove("rule")
+        .map(serde_json::from_value::<schedules::Schedule>)
+        .transpose()?
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let reminder = fields
+        .remove("reminder")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let mut publication = PublishInput {
+        title,
+        instructions,
+        acceptance,
+        verification: None,
+        energy_budget: None,
+    };
+    if publication.title.is_empty() {
+        publication.title = publication.automatic_title(None);
+    }
+    publication.validate()?;
+    store.schedule_board_task_with_reminder(&publication, &rule, &key, reminder)
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -640,6 +695,9 @@ impl Store {
         }
         if let Some((root, turn)) = self.database().board_skill_context(run)? {
             return match name {
+                "platform.schedule.change" if args["action"].as_str() == Some("create") => {
+                    create_schedule_storage(self, args)
+                }
                 "platform.schedule.list" => schedules::list_storage(
                     self,
                     args["id"].as_str(),
