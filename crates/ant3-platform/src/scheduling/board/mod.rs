@@ -464,7 +464,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
                     ant3_storage::repositories::lifecycle::energy_unknown_cost_tx(tx)?,
                 )?;
             }
-            crate::lifecycle::drain(tx, &agent, false)?;
+            ant3_storage::repositories::lifecycle::drain_tx(tx, &agent, false, now())?;
         }
     }
     Ok(())
@@ -1346,7 +1346,7 @@ impl Store {
         }
         let t = task(tx, task_id)?;
         ant3_core::scheduling::board::routable(&t)?;
-        crate::lifecycle::reconcile(tx)?;
+        ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
         let active = board_read_models::active_member_total(tx)?;
         if active >= crate::limits::WORKERS {
             return Err(fault(409, "board_worker_capacity"));
@@ -1729,7 +1729,7 @@ impl Store {
                         event(tx,"board.task_requeued",&target,json!({"attempt":attempts,"previous_run_id":run,"reason":"board_agent_did_not_claim"}))?;
                     }
                 }
-                crate::lifecycle::drain(tx,&agent,false)?;
+                ant3_storage::repositories::lifecycle::drain_tx(tx,&agent,false,now())?;
                 persistence::finish_member(tx,&agent,&run)?;
             }
             // A deepest-first pass propagates a failed leaf through every waiting ancestor.
@@ -1751,7 +1751,7 @@ impl Store {
                 }
             }
             crate::audit::reconcile(tx)?;
-            crate::lifecycle::reconcile(tx)?;
+            ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
             Ok(activity.enabled)
         })?;
         if self_select {

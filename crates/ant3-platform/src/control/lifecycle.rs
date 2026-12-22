@@ -2,16 +2,7 @@
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::store::Store;
-use rusqlite::Transaction;
 use serde_json::Value;
-
-pub(crate) fn drain(tx: &Transaction<'_>, agent: &str, expired: bool) -> PResult<Value> {
-    ant3_storage::repositories::lifecycle::drain_tx(tx, agent, expired, now())
-}
-
-pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())
-}
 
 impl Store {
     pub fn reconcile_lifecycle(&self) -> PResult<()> {
