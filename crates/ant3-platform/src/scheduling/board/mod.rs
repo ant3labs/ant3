@@ -456,7 +456,13 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
             if state == "running" {
                 board_read_models::request_run_cancel(tx, &run)?;
             } else {
-                crate::scheduling::runs::cancel_parked_run(tx, &run, &agent)?;
+                ant3_storage::repositories::lifecycle::cancel_parked_run_tx(
+                    tx,
+                    &run,
+                    &agent,
+                    now(),
+                    ant3_storage::repositories::lifecycle::energy_unknown_cost_tx(tx)?,
+                )?;
             }
             crate::lifecycle::drain(tx, &agent, false)?;
         }
