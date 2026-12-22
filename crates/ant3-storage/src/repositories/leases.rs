@@ -471,58 +471,117 @@ impl crate::Database {
         unknown_cost: i64,
     ) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            for (run, agent, cancelled, dispatched, remote, paused) in
-                expired_lease_rows_tx(tx, at, unstarted_only)?
-            {
-                if dispatched && !remote {
-                    settle_recovered_run_tx(
-                        tx,
-                        &run,
-                        &agent,
-                        "interrupted",
-                        serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
-                        at,
-                        unknown_cost,
-                    )?;
-                } else if cancelled || (remote && paused) {
-                    settle_recovered_run_tx(
-                        tx,
-                        &run,
-                        &agent,
-                        "cancelled",
-                        serde_json::json!({"error":{"code":"cancelled"}}),
-                        at,
-                        unknown_cost,
-                    )?;
-                } else if remote {
-                    if has_remote_shell_tx(tx, &run)? {
-                        settle_recovered_run_tx(
-                            tx,
-                            &run,
-                            &agent,
-                            "interrupted",
-                            serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
-                            at,
-                            unknown_cost,
-                        )?;
-                    } else {
-                        requeue_tx(tx, &run)?;
-                    }
-                } else {
-                    requeue_tx(tx, &run)?;
-                }
-                release_tx(tx, &run)?;
-                crate::repositories::events::append_tx(
-                    tx,
-                    "run.lease_released",
-                    &run,
-                    &serde_json::json!({"dispatched":dispatched,"remote":remote}),
-                    at,
-                )?;
-            }
-            crate::repositories::lifecycle::reconcile_tx(tx, at)
+            recover_expired_run_leases_tx(tx, at, unstarted_only, unknown_cost)
         })
     }
+}
+
+pub fn recover_expired_run_leases_tx(
+    tx: &Transaction<'_>,
+    at: i64,
+    unstarted_only: bool,
+    unknown_cost: i64,
+) -> PResult<()> {
+    for (run, agent, cancelled, dispatched, remote, paused) in
+        expired_lease_rows_tx(tx, at, unstarted_only)?
+    {
+        if dispatched && !remote {
+            settle_recovered_run_tx(
+                tx,
+                &run,
+                &agent,
+                "interrupted",
+                serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                at,
+                unknown_cost,
+            )?;
+        } else if cancelled || (remote && paused) {
+            settle_recovered_run_tx(
+                tx,
+                &run,
+                &agent,
+                "cancelled",
+                serde_json::json!({"error":{"code":"cancelled"}}),
+                at,
+                unknown_cost,
+            )?;
+        } else if remote {
+            if has_remote_shell_tx(tx, &run)? {
+                settle_recovered_run_tx(
+                    tx,
+                    &run,
+                    &agent,
+                    "interrupted",
+                    serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                    at,
+                    unknown_cost,
+                )?;
+            } else {
+                requeue_tx(tx, &run)?;
+            }
+        } else {
+            requeue_tx(tx, &run)?;
+        }
+        release_tx(tx, &run)?;
+        crate::repositories::events::append_tx(
+            tx,
+            "run.lease_released",
+            &run,
+            &serde_json::json!({"dispatched":dispatched,"remote":remote}),
+            at,
+        )?;
+    }
+    crate::repositories::lifecycle::reconcile_tx(tx, at)
+}
+
+pub fn recover_unstarted_leases_tx(tx: &Transaction<'_>, at: i64) -> PResult<()> {
+    for (run, agent, cancelled, dispatched, remote, paused) in
+        expired_lease_rows_tx(tx, i64::MAX, true)?
+    {
+        if dispatched && !remote {
+            crate::repositories::runs::finish_run_tx(
+                tx,
+                &run,
+                &agent,
+                "interrupted",
+                serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                at,
+            )?;
+        } else if cancelled || (remote && paused) {
+            crate::repositories::runs::finish_run_tx(
+                tx,
+                &run,
+                &agent,
+                "cancelled",
+                serde_json::json!({"error":{"code":"cancelled"}}),
+                at,
+            )?;
+        } else if remote {
+            if has_remote_shell_tx(tx, &run)? {
+                crate::repositories::runs::finish_run_tx(
+                    tx,
+                    &run,
+                    &agent,
+                    "interrupted",
+                    serde_json::json!({"error":{"code":"interrupted_outcome_unknown"}}),
+                    at,
+                )?;
+            } else {
+                requeue_tx(tx, &run)?;
+            }
+        } else {
+            requeue_tx(tx, &run)?;
+        }
+        release_tx(tx, &run)?;
+        crate::repositories::events::append_tx(
+            tx,
+            "run.lease_released",
+            &run,
+            &serde_json::json!({"dispatched":dispatched,"remote":remote}),
+            at,
+        )?;
+    }
+    Ok(())
 }
 
 fn settle_recovered_run_tx(

@@ -326,6 +326,7 @@ crates/
 │   │   │   │   ├── mod.rs
 │   │   │   │   ├── read_models.rs
 │   │   │   │   ├── settlement.rs
+│   │   │   │   ├── startup.rs
 │   │   │   │   └── state.rs
 │   │   │   ├── workshop/
 │   │   │   │   ├── activity.rs

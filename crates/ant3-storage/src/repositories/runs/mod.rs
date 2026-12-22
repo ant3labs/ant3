@@ -19,9 +19,11 @@ pub type ClaimCandidate = (
 mod claims;
 mod read_models;
 mod settlement;
+mod startup;
 mod state;
 
 pub use claims::*;
 pub use read_models::*;
 pub use settlement::*;
+pub use startup::*;
 pub use state::*;

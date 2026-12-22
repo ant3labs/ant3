@@ -4,7 +4,6 @@ use ant3_storage::now;
 use crate::{
     store::{Store, event},
 };
-use ant3::session::Session;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
@@ -24,74 +23,11 @@ impl Store {
         self.database().cancel_requested(run)
     }
     pub fn recover_startup(&self) -> PResult<()> {
-        self.transaction(|tx| {
-            ant3_storage::repositories::runs::expire_questions_tx(tx, now() + QUESTION_TIMEOUT_MS)?;
-            // Exclusive process lock must be held by the daemon before this method.
-            super::leases::recover_unstarted_leases(tx)?;
-            crate::presets::refresh_wandering_models(tx)?;
-            ant3_storage::repositories::runs::clear_expired_leases_tx(tx)?;
-            let rows = ant3_storage::repositories::runs::running_runs_tx(tx)?;
-            for (run, agent, resume_count) in rows {
-                let existing = ant3_storage::repositories::runs::session_body_tx(tx, &agent)?;
-                let session = existing
-                    .map(|body| serde_json::from_str::<Session>(&body))
-                    .transpose()?;
-                let delivery = serde_json::to_string(&(
-                    "platform",
-                    Self::run_delivery_id(&run, resume_count),
-                ))?;
-                let known = session.as_ref().and_then(|s| s.completed.get(&delivery));
-                if resume_count > 0
-                    && known.is_some_and(|report| {
-                        report
-                            .error
-                            .as_ref()
-                            .is_some_and(|e| e.code == "interrupted_before_dispatch")
-                    })
-                    && ant3_storage::repositories::runs::cancel_allowed_tx(tx, &run)?
-                {
-                    // The answer is already in the task input log or session. Allocate
-                    // a fresh delivery for a model turn that started no tools.
-                    ant3_storage::repositories::runs::bump_resume_tx(tx, &run)?;
-                    ant3_storage::repositories::runs::queue_run_tx(tx, &run)?;
-                    ant3_storage::repositories::runs::reopen_input_cursor_tx(tx, &run)?;
-                    event(tx, "run.recovered", &run, json!({"state":"queued"}))?;
-                    continue;
-                }
-                let (state, report) = if let Some(report) = known {
-                    let state = match report.error.as_ref().map(|e| e.code.as_str()) {
-                        None => "completed",
-                        Some("interrupted_outcome_unknown") => "interrupted",
-                        Some("cancelled") => "cancelled",
-                        Some(_) => "failed",
-                    };
-                    (state, serde_json::to_value(report)?)
-                } else if resume_count > 0
-                    && session
-                        .as_ref()
-                        .is_some_and(|s| !s.inputs.contains_key(&delivery))
-                {
-                    // The timer was claimed, but the next model turn was never admitted.
-                    let cancelled = !ant3_storage::repositories::runs::cancel_allowed_tx(tx, &run)?;
-                    if cancelled {
-                        ("cancelled", json!({"error":{"code":"cancelled"}}))
-                    } else {
-                        ant3_storage::repositories::runs::queue_run_tx(tx, &run)?;
-                        event(tx, "run.recovered", &run, json!({"state":"queued"}))?;
-                        continue;
-                    }
-                } else {
-                    (
-                        "interrupted",
-                        json!({"error":{"code":"interrupted_outcome_unknown"}}),
-                    )
-                };
-                finish_run(tx, &run, &agent, state, report)?;
-                let state = ant3_storage::repositories::runs::run_state_tx(tx, &run)?;
-                event(tx, "run.recovered", &run, json!({"state":state}))?;
-            }
-            Ok(())
-        })
+        ant3_storage::repositories::runs::recover_startup(
+            self.database(),
+            now(),
+            QUESTION_TIMEOUT_MS,
+        )
     }
     pub fn run(&self, id: &str) -> PResult<Value> {
         let body = self.database().run_json(id)?

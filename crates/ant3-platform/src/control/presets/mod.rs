@@ -5,7 +5,7 @@ mod types;
 pub use types::{Bundle, Preset};
 use ant3_plugin_api::execution::{Configuration, PluginRef};
 mod schema;
-pub(crate) use config::{instantiate_configured, refresh_wandering_models};
+pub(crate) use config::instantiate_configured;
 pub(crate) use config::instantiate_configured_storage;
 
 use ant3_storage::error::{PResult, fault};
