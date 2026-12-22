@@ -140,6 +140,59 @@ impl Schedule {
     }
 }
 
+pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
+    let schedule = task["_schedule"]["projection"].clone();
+    if task["state"] == "scheduled" {
+        let Some(values) = schedule.as_array() else { return Ok(()) };
+        if values.len() != 6 { return Ok(()) }
+        let due = values[0].as_i64().unwrap_or_default();
+        let interval = values[1].as_i64();
+        let calendar = values[2].clone();
+        let paused = values[3].as_bool().unwrap_or(false);
+        let watch = values[4].as_bool().unwrap_or(false);
+        let reminder = values[5].as_bool().unwrap_or(false);
+        let calendar: Option<Calendar> = calendar
+            .as_str()
+            .map(serde_json::from_str)
+            .transpose()?;
+        task["schedule_rule"] = if watch {
+            json!({"file_watch":true})
+        } else if let Some(rule) = &calendar {
+            json!({"calendar":rule})
+        } else if let Some(ms) = interval {
+            json!({"every_ms":ms})
+        } else {
+            json!({"at":due})
+        };
+        task["schedule_paused"] = json!(paused);
+        task["reminder"] = json!(reminder);
+        if !paused {
+            task["scheduled_at"] = json!(due);
+            if !watch {
+                let mut dates = vec![due];
+                for _ in 1..8 {
+                    let last = *dates.last().unwrap();
+                    if let Some(rule) = &calendar { dates.push(rule.next(last)?); }
+                    else if let Some(ms) = interval { dates.push(last + ms); }
+                    else { break; }
+                }
+                task["notification_dates"] = json!(dates);
+            }
+        }
+    } else if task["parent_id"].is_null()
+        && let Some(values) = schedule["fire"].as_array()
+        && values.len() == 4
+    {
+            task["schedule_id"] = values[0].clone();
+            task["schedule_due_at"] = values[1].clone();
+            task["schedule_fired_at"] = values[2].clone();
+            task["reminder_completed_at"] = task["result"]["reminder_completed_at"].clone();
+            task["reminder"] = values[3].clone();
+    }
+    task.as_object_mut().map(|object| object.remove("_schedule"));
+    Ok(())
+}
+
 // Only watch existing regular files in explicitly registered folders. Never
 // follow a replacement symlink or interpret an unavailable volume as a change.
 pub(crate) fn version(path: &str) -> Option<String> {

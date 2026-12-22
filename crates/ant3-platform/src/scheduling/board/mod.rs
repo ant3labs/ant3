@@ -326,6 +326,118 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     value["reuse_count"] = json!(ant3_storage::repositories::traces::reuse_count(tx, id)?);
     Ok(value)
 }
+fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
+    schedules::project_storage(&mut value)?;
+    let control = value["_run_control"].take();
+    if !control.is_null()
+    {
+        value["run_control"] = control;
+    }
+    let wait = value["_run_wait"].take();
+    if !wait.is_null()
+    {
+        value["run_wait"] = wait;
+    }
+    let reviews = value["reviews"].as_array().cloned().unwrap_or_default();
+    let completion = value["result"]["completion_kind"].clone();
+    value["review_state"] = if value["parent_id"].is_null() {
+        if value["state"] == "completed" {
+            if reviews.first().is_some_and(|review| {
+                review["run_id"] == value["run_id"] && review["decision"] == "accepted"
+            }) {
+                json!("accepted")
+            } else if matches!(completion.as_str(), Some("reply" | "delivery")) {
+                Value::Null
+            } else {
+                json!("pending")
+            }
+        } else if reviews.first().is_some_and(|review| {
+            review["decision"] == "changes_requested"
+                && review["created_at"].as_i64().unwrap_or_default()
+                    >= value["created_at"].as_i64().unwrap_or_default()
+        }) {
+            json!("changes_requested")
+        } else {
+            Value::Null
+        }
+    } else {
+        Value::Null
+    };
+    if value["result"].is_null()
+        && let Some(review) = reviews.first()
+        && review["created_at"].as_i64().unwrap_or_default()
+            >= value["created_at"].as_i64().unwrap_or_default()
+        && let Some(previous) = value["_review_results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["run_id"] == review["run_id"])
+    {
+        value["previous_result"] = previous["result"].clone();
+        value["previous_run_id"] = review["run_id"].clone();
+    }
+    if value["state"] == "completed" && value["parent_id"].is_null() {
+        let artifacts = value["_manifest"].clone();
+        let report = &value["result"];
+        let checks = report["observations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let output = &item["output"]["content"];
+                let name = item["call"]["name"].as_str()?;
+                if output["error"].is_null()
+                    && !matches!(name, "bash" | "exec_command" | "write_stdin" | "write" | "edit" | "platform.workspace.publish")
+                {
+                    return None;
+                }
+                Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
+            })
+            .rev()
+            .take(32)
+            .collect::<Vec<_>>();
+        value["delivery"] = json!({
+            "run_id":value["run_id"],
+            "artifacts":artifacts,
+            "artifacts_truncated":artifacts.as_array().is_some_and(|items| items.len()>64),
+            "checks":checks,
+            "acceptance":value["acceptance"]
+        });
+    }
+    let settings = store.settings_config()?;
+    let energy = value["_energy"].take();
+    if let Some(items) = energy.as_array()
+        && items.len() == 4
+    {
+        let budget = items[0].as_i64().unwrap_or(settings.energy.default_budget);
+        let reserved = items[1].as_i64().unwrap_or_default();
+        let spent = items[2].as_i64().unwrap_or_default();
+        let refunded = items[3].as_i64().unwrap_or_default();
+        value["energy"] = json!({"budget":budget,"spent":spent,"refunded":refunded,"available":budget+refunded-spent-reserved});
+    } else if value["parent_id"].is_null() {
+        value["energy"] = json!({"budget":settings.energy.default_budget,"spent":0,"refunded":0,"available":settings.energy.default_budget});
+    }
+    let trace = value["_trace"].take();
+    if let Some(items) = trace.as_array()
+        && items.len() == 5
+    {
+        let half_life = settings.traces.half_life_ms();
+        value["trace"] = json!({
+            "key":value["id"],
+            "kind":items[0],
+            "strength":ant3_core::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
+            "raw_strength":items[1],"deposits":items[2],"created_at":items[3],"updated_at":items[4]
+        });
+    } else {
+        value["trace"] = Value::Null;
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.remove("_review_results");
+        object.remove("_manifest");
+    }
+    Ok(value)
+}
+
 fn insert_task(
     tx: &Transaction<'_>,
     id: &str,
@@ -894,7 +1006,11 @@ impl Store {
     }
 
     pub fn board_task(&self, id: &str) -> PResult<Value> {
-        self.board_transaction(|tx| task(tx, id))
+        task_from_storage(self, self.database().board_task_view(
+            id,
+            ant3_core::limits::BOARD_RECENT_REVIEWS,
+            ant3_core::limits::BOARD_NOTES_PER_ROOT,
+        )?)
     }
     /// Page completed tasks independently of the bounded active board.
     pub fn completed_work(&self, before: Option<i64>) -> PResult<Value> {

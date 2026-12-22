@@ -343,6 +343,7 @@ crates/
 │   │   │   ├── board_titles.rs
 │   │   │   ├── board_transfer.rs
 │   │   │   ├── board_transitions.rs
+│   │   │   ├── board_view.rs
 │   │   │   ├── board_workshop.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── claims.rs
