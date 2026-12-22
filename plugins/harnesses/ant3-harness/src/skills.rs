@@ -27,6 +27,14 @@ pub struct Workflow {
     pub related_tools: Vec<String>,
     pub resources: Vec<String>,
 }
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillPolicy {
+    pub roles: Vec<String>,
+    pub audit_only: bool,
+    pub requires_collaboration: bool,
+    pub required_tools: Vec<String>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -43,6 +51,9 @@ pub struct Manifest {
     /// Optional per-skill overrides. Bundles without overrides keep their shared catalog.
     #[serde(default)]
     pub workflows: BTreeMap<String, Workflow>,
+    /// Optional per-skill availability policy. Bundles without policies remain broadly available.
+    #[serde(default)]
+    pub policies: BTreeMap<String, SkillPolicy>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SkillInfo {

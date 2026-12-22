@@ -98,5 +98,28 @@
         "shipment"
       ]
     }
+  },
+  "policies": {
+    "programming": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "file_management": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "verification": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    }
   }
 }

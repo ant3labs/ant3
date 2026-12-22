@@ -49,6 +49,10 @@ pub fn stage_guidance(phase: &str) -> &'static str {
     }
 }
 
+pub fn is_work_phase(phase: &str) -> bool {
+    matches!(phase, "execute" | "integrate" | "revise" | "contribute" | "swarm")
+}
+
 /// Factor only fields visible in this run's neighborhood into the shared
 /// prefix. Leave task states, claims and all per-run evidence in the suffix.
 pub fn shared_brief(view: &mut Value) -> String {

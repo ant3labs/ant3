@@ -88,5 +88,28 @@
         "frames"
       ]
     }
+  },
+  "policies": {
+    "desktop_operation": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "visual_design": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "animation": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    }
   }
 }

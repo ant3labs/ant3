@@ -25,5 +25,22 @@
       ],
       "resources": []
     }
+  },
+  "policies": {
+    "task_scheduling": {
+      "roles": [
+        "worker",
+        "soldier"
+      ],
+      "required_tools": [
+        "platform.schedule.change"
+      ]
+    },
+    "skill_creator": {
+      "roles": [
+        "worker",
+        "soldier"
+      ]
+    }
   }
 }

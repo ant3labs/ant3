@@ -55,5 +55,21 @@
         "transfers"
       ]
     }
+  },
+  "policies": {
+    "deep_research": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "browser_operation": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    }
   }
 }

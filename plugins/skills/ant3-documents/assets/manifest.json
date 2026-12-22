@@ -75,5 +75,21 @@
         "metrics"
       ]
     }
+  },
+  "policies": {
+    "documents": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    },
+    "data_analysis": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    }
   }
 }

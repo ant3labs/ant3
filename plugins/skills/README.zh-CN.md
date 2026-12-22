@@ -13,7 +13,7 @@
 | [ant3-collaboration](ant3-collaboration/) | `collaboration`、`review` |
 | [ant3-automation](ant3-automation/) | `task_scheduling`、`skill_creator` |
 
-每个 Bundle 的 `assets/manifest.json` 声明技能、工作流工具和参考资源。`src/lib.rs` 通过 `FileBundle::embedded` 提供静态 bundle，Worker 负责应用角色、配置和 Run 权限。
+每个 Bundle 的 `assets/manifest.json` 声明技能、工作流工具、参考资源和技能可用策略。`src/lib.rs` 通过 `FileBundle::embedded` 提供静态 bundle，Worker 只执行通用的角色、配置和 Run 权限校验，不按具体技能名编写分支。
 
 完整技能可以引用多个工具插件的 capability。工具实现继续位于 `plugins/tools/`，领域专属的参考资源可以随对应工具插件演进，跨插件的工作流程保留在这里。
 

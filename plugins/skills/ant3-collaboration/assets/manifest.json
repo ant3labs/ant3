@@ -55,5 +55,20 @@
         "verdict"
       ]
     }
+  },
+  "policies": {
+    "collaboration": {
+      "roles": [
+        "worker",
+        "soldier"
+      ],
+      "requires_collaboration": true
+    },
+    "review": {
+      "roles": [
+        "soldier"
+      ],
+      "audit_only": true
+    }
   }
 }
