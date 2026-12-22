@@ -1,7 +1,7 @@
 use ant3_storage::error::{PResult, fault};
 use super::PublishInput;
 use crate::store::Store;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -185,56 +185,15 @@ impl PublicationFiles<'_> {
             Self::Inline(items) => return insert(tx, task, items),
             Self::Preserved(file) => file,
         };
-        let key = params![file.workshop, file.artifact, file.digest];
-        let size: usize = tx
-            .query_row(
-                "SELECT bytes FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
-                key,
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| fault(409, "missing_verified_replica"))?;
-        if size > MAX_ATTACHMENT_BYTES {
-            return Err(fault(413, "task_attachments_limit"));
-        }
-        tx.execute(
-            "INSERT INTO board_task_attachments(task_id,position,name,media_type,content)
-            VALUES(?,0,?,?,zeroblob(?))",
-            params![task, file.name, file.media_type, size],
-        )?;
-        let mut blob = tx.blob_open(
-            "main",
-            "board_task_attachments",
-            "content",
-            tx.last_insert_rowid(),
-            false,
-        )?;
-        let mut q=tx.prepare("SELECT offset,body FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? ORDER BY offset")?;
-        let mut rows = q.query(key)?;
-        let mut total = 0;
-        let mut hash = Sha256::new();
-        while let Some(row) = rows.next()? {
-            let offset: usize = row.get(0)?;
-            let data: Vec<u8> = row.get(1)?;
-            if offset != total || data.is_empty() || data.len() > size - total {
-                return Err(fault(409, "workspace_artifact_integrity"));
-            }
-            hash.update(&data);
-            blob.write_at(&data, offset)?;
-            total += data.len();
-        }
-        if total != size
-            || format!(
-                "sha256:{}",
-                hash.finalize()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            ) != file.digest
-        {
-            return Err(fault(409, "workspace_artifact_integrity"));
-        }
-        blob.close()?;
-        Ok(())
+        ant3_storage::registry::board::insert_preserved_attachment(
+            tx,
+            task,
+            file.workshop,
+            file.artifact,
+            file.digest,
+            file.name,
+            file.media_type,
+            MAX_ATTACHMENT_BYTES,
+        )
     }
 }

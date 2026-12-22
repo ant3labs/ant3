@@ -62,19 +62,12 @@ pub fn runtime_sample() -> Value {
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
         self.transaction(|tx| {
-            tx.execute("INSERT INTO workshop_sources(worker_id,label,available_until) VALUES(?,?,?)
-                ON CONFLICT(worker_id) DO UPDATE SET label=excluded.label,available_until=excluded.available_until",
-                params![worker,label,now()+15000])?;
-            Ok(())
+            ant3_storage::registry::board::offer_source(tx, worker, label, now() + 15_000)
         })
     }
 
     pub fn evidence_sources(&self) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            let mut stmt = tx.prepare("SELECT worker_id,label FROM workshop_sources WHERE available_until>? ORDER BY worker_id")?;
-            Ok(stmt.query_map([now()], |row| Ok(json!({"source":row.get::<_,String>(0)?,
-                "label":row.get::<_,String>(1)?})))?.collect::<Result<Vec<_>,_>>()?)
-        })
+        self.transaction(|tx| ant3_storage::registry::board::evidence_sources(tx, now()))
     }
 }
 

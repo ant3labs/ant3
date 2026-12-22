@@ -1,6 +1,7 @@
 use crate::{Database, PResult, error::fault};
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
+use serde_json::Value;
 use std::io::Write;
 use rusqlite::Transaction;
 
@@ -88,6 +89,93 @@ pub fn attachment_metadata(
         .query_map([task], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(Into::into)
+}
+
+pub fn offer_source(
+    tx: &Transaction<'_>,
+    worker: &str,
+    label: &str,
+    available_until: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO workshop_sources(worker_id,label,available_until) VALUES(?,?,?)
+         ON CONFLICT(worker_id) DO UPDATE SET label=excluded.label,available_until=excluded.available_until",
+        params![worker, label, available_until],
+    )?;
+    Ok(())
+}
+
+pub fn evidence_sources(tx: &Transaction<'_>, at: i64) -> PResult<Vec<Value>> {
+    let mut statement = tx.prepare(
+        "SELECT worker_id,label FROM workshop_sources WHERE available_until>? ORDER BY worker_id",
+    )?;
+    statement
+        .query_map([at], |row| Ok(serde_json::json!({"source": row.get::<_, String>(0)?, "label": row.get::<_, String>(1)?})))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn insert_preserved_attachment(
+    tx: &Transaction<'_>,
+    task: &str,
+    workshop: &str,
+    artifact: &str,
+    digest: &str,
+    name: &str,
+    media_type: &str,
+    max_bytes: usize,
+) -> PResult<()> {
+    let size: usize = tx
+        .query_row(
+            "SELECT bytes FROM workshop_replicas WHERE workshop=? AND artifact=? AND digest=?",
+            params![workshop, artifact, digest],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| fault(409, "missing_verified_replica"))?;
+    if size > max_bytes {
+        return Err(fault(413, "task_attachments_limit"));
+    }
+    tx.execute(
+        "INSERT INTO board_task_attachments(task_id,position,name,media_type,content)
+         VALUES(?,0,?,?,zeroblob(?))",
+        params![task, name, media_type, size],
+    )?;
+    let mut blob = tx.blob_open(
+        "main",
+        "board_task_attachments",
+        "content",
+        tx.last_insert_rowid(),
+        false,
+    )?;
+    let mut statement = tx.prepare(
+        "SELECT offset,body FROM workshop_chunks WHERE workshop=? AND artifact=? AND digest=? ORDER BY offset",
+    )?;
+    let mut rows = statement.query(params![workshop, artifact, digest])?;
+    let mut total = 0;
+    let mut hash = Sha256::new();
+    while let Some(row) = rows.next()? {
+        let offset: usize = row.get(0)?;
+        let data: Vec<u8> = row.get(1)?;
+        if offset != total || data.is_empty() || data.len() > size.saturating_sub(total) {
+            return Err(fault(409, "workspace_artifact_integrity"));
+        }
+        hash.update(&data);
+        blob.write_at(&data, offset)?;
+        total += data.len();
+    }
+    let actual = format!(
+        "sha256:{}",
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    if total != size || actual != digest {
+        return Err(fault(409, "workspace_artifact_integrity"));
+    }
+    blob.close()?;
+    Ok(())
 }
 
 pub struct AttachmentSource {
