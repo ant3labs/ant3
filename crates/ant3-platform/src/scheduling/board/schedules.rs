@@ -183,43 +183,6 @@ impl Schedule {
         }
         Ok((due, interval, calendar))
     }
-    fn apply(&self, tx: &Transaction<'_>, id: &str, publication: &PublishInput) -> PResult<()> {
-        let (due, interval, calendar) = self.timing(now())?;
-        ant3_storage::repositories::schedules::upsert_schedule(
-            tx, id, due, interval, &serde_json::to_string(publication)?, calendar.as_deref(),
-        )?;
-        ant3_storage::repositories::schedules::clear_file_watch(tx, id)?;
-        if let Self::File(path) = self {
-            let invalid = || fault(400, "watch_registered_file_required");
-            let folder = ant3_storage::repositories::schedules::folder_for_path(tx, path)?
-                .ok_or_else(invalid)?;
-            let stamp = version(path).ok_or_else(invalid)?;
-            ant3_storage::repositories::schedules::insert_file_watch(tx, id, &folder, path, &stamp)?;
-        }
-        Ok(())
-    }
-}
-
-fn create(
-    tx: &Transaction<'_>,
-    publication: &PublishInput,
-    schedule: &Schedule,
-) -> PResult<String> {
-    ant3_storage::repositories::plugin_state::require_enabled(tx)?;
-    publication.validate()?;
-    let count = ant3_storage::repositories::schedules::schedule_count(tx)?;
-    if count >= MAX_SCHEDULES {
-        return Err(fault(409, "board_schedule_limit"));
-    }
-    let id = new_id();
-    insert_task(tx, &id, &id, None, publication, 0, None)?;
-    ant3_storage::repositories::schedules::mark_scheduled(tx, &id)?;
-    schedule.apply(tx, &id, publication)?;
-    conversation::freeze(tx, &id, &publication.instructions)?;
-    let (due_at, interval_ms) = ant3_storage::repositories::schedules::schedule_timing(tx, &id)?;
-    let body = json!({"due_at": due_at, "interval_ms": interval_ms});
-    event(tx, "board.task_scheduled", &id, body)?;
-    Ok(id)
 }
 
 impl Store {
@@ -395,53 +358,6 @@ impl Store {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Change {
-    action: String,
-    id: Option<String>,
-    title: Option<String>,
-    instructions: Option<String>,
-    acceptance: Option<String>,
-    rule: Option<Schedule>,
-    reminder: Option<bool>,
-}
-
-fn describe(tx: &Transaction<'_>, id: &str, detail: bool) -> PResult<Value> {
-    let (due, interval, calendar, paused, file, title, last_task_id, reminder) =
-        ant3_storage::repositories::schedules::schedule_record(tx, id)?
-            .ok_or_else(|| fault(404, "schedule_not_found"))?;
-    let at = DateTime::<Utc>::from_timestamp_millis(due).map(|value| value.to_rfc3339());
-    let rule = if let Some(path) = file.as_ref() {
-        json!({"file": path})
-    } else if let Some(rule) = calendar {
-        json!({"calendar": serde_json::from_str::<Value>(&rule).unwrap_or_default()})
-    } else if let Some(ms) = interval {
-        json!({"every_ms": ms})
-    } else {
-        json!({"at": at})
-    };
-    let mut value = json!({"id":id,"title":title,"paused":paused,"reminder":reminder,"rule":rule,
-        "next_at":if paused || file.is_some(){None}else{at},"last_task_id":last_task_id});
-    if detail {
-        let task = task(tx, id)?;
-        value["instructions"] = task["instructions"].clone();
-        value["acceptance"] = task["acceptance"].clone();
-    }
-    Ok(value)
-}
-
-pub(super) fn list(tx: &Transaction<'_>, id: Option<&str>) -> PResult<Value> {
-    if let Some(id) = id {
-        return describe(tx, id, true);
-    }
-    let items = ant3_storage::repositories::schedules::scheduled_ids(tx)?
-        .into_iter()
-        .map(|id| describe(tx, &id, false))
-        .collect::<PResult<Vec<_>>>()?;
-    Ok(json!({"now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),"timezone":iana_time_zone::get_timezone().ok(),"items":items}))
-}
-
 fn describe_storage_record(
     id: &str,
     record: ant3_storage::repositories::schedules::ScheduleRecord,
@@ -487,110 +403,6 @@ pub(super) fn list_storage(store: &Store, id: Option<&str>) -> PResult<Value> {
         "timezone":iana_time_zone::get_timezone().ok(),
         "items":items
     }))
-}
-
-pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
-    let invalid = || fault(400, "invalid_schedule_change");
-    let Change {
-        action,
-        id,
-        title,
-        instructions,
-        acceptance,
-        rule,
-        reminder,
-    } = serde_json::from_value(args).map_err(|_| invalid())?;
-    if matches!(rule,Some(Schedule::After(ms)|Schedule::Every(ms)) if ms<1000) {
-        return Err(invalid());
-    }
-    if action == "create" && id.is_none() {
-        let mut publication = PublishInput {
-            title: title.unwrap_or_default(),
-            instructions: instructions.ok_or_else(invalid)?,
-            acceptance: acceptance.unwrap_or_else(|| "完成指定任务并报告结果及未完成项".into()),
-            verification: None,
-            energy_budget: None,
-        };
-        if publication.title.is_empty() {
-            publication.title = publication.automatic_title(None)
-        }
-        let id = create(tx, &publication, &rule.ok_or_else(invalid)?)?;
-        if reminder == Some(true) {
-            ant3_storage::repositories::schedules::set_schedule_reminder(tx, &id, true)?;
-        }
-        return describe(tx, &id, false);
-    }
-    let id = id.ok_or_else(invalid)?;
-    let before = describe(tx, &id, false)?;
-    let changes = reminder.is_some()
-        || rule.is_some()
-        || title.is_some()
-        || instructions.is_some()
-        || acceptance.is_some();
-    if changes != (action == "update") {
-        return Err(invalid());
-    }
-    match action.as_str() {
-        "cancel" => {
-            cancel_descendants(tx, &id, "operator_cancelled")?;
-            return Ok(json!({"id":id,"state":"cancelled"}));
-        }
-        "pause" | "resume" => {
-            let paused = action == "pause";
-            if !paused && before["paused"] == true {
-                let at = now();
-                let due = ant3_storage::repositories::schedules::schedule_due(tx, &id)?;
-                if due <= at {
-                    let next = match serde_json::from_value::<Schedule>(before["rule"].clone())? {
-                        Schedule::Calendar(rule) => rule.next(at)?,
-                        Schedule::Every(ms) => at - (at - due) % ms + ms,
-                        Schedule::File(_) => at,
-                        _ => return Err(fault(409, "expired_schedule_update_time_first")),
-                    };
-                    ant3_storage::repositories::schedules::set_schedule_due(tx, &id, next)?;
-                }
-            }
-            ant3_storage::repositories::schedules::set_schedule_paused(tx, &id, paused)?;
-        }
-        "update" => {
-            if let Some(flag) = reminder {
-                ant3_storage::repositories::schedules::set_schedule_reminder(tx, &id, flag)?;
-            }
-            let data = ant3_storage::repositories::schedules::schedule_publication(tx, &id)?;
-            let mut input: PublishInput = serde_json::from_str(&data)?;
-            if let Some(v) = title {
-                input.title = v
-            }
-            if let Some(v) = acceptance {
-                input.acceptance = v
-            }
-            if let Some(v) = instructions {
-                input.instructions = v;
-                ant3_storage::repositories::schedules::clear_conversation_context(tx, &id)?;
-                conversation::freeze(tx, &id, &input.instructions)?;
-            }
-            input.validate()?;
-            ant3_storage::repositories::schedules::set_task_publication_fields(
-                tx, &id, &input.title, &input.instructions, &input.acceptance,
-            )?;
-            if let Some(rule) = rule {
-                rule.apply(tx, &id, &input)?
-            } else {
-                ant3_storage::repositories::schedules::set_schedule_publication(
-                    tx, &id, &serde_json::to_string(&input)?,
-                )?;
-            }
-        }
-        _ => return Err(invalid()),
-    }
-    let result = describe(tx, &id, false)?;
-    event(
-        tx,
-        "board.schedule_changed",
-        &id,
-        json!({"action":action,"schedule":result}),
-    )?;
-    Ok(result)
 }
 
 impl Store {

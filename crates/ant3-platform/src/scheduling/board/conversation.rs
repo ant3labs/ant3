@@ -245,9 +245,6 @@ pub(crate) fn delivered_to_database(
         }))
 }
 
-pub(super) fn freeze(tx: &Transaction<'_>, task: &str, instructions: &str) -> PResult<()> {
-    freeze_for_reply(tx, task, instructions, None).map(|_| ())
-}
 
 pub(super) fn freeze_for_reply(
     tx: &Transaction<'_>,

@@ -642,42 +642,6 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
     store.schedule_board_task_with_reminder(&publication, &rule, &key, reminder)
 }
 
-fn manage(
-    tx: &Transaction<'_>,
-    root: &str,
-    name: &str,
-    mut args: Value,
-    direct: bool,
-) -> PResult<Value> {
-    if name.starts_with("platform.schedule.") {
-        ant3_storage::repositories::plugin_state::require_enabled(tx)?;
-    }
-    if name == "platform.schedule.list" {
-        return schedules::list(tx, args["id"].as_str());
-    }
-    let key = args
-        .as_object_mut()
-        .and_then(|obj| obj.remove("command_key"))
-        .ok_or_else(|| fault(400, "invalid_command_key"))?;
-    let key = key.as_str().unwrap_or_default();
-    key_valid(key)?;
-    let turn = if direct {
-        0
-    } else {
-        ant3_storage::repositories::board_transitions::current_turn(tx, root)?
-    };
-    let scope = format!("{name}:{root}:{turn}");
-    let fingerprint = args.to_string();
-    if let Some(value) = replay(tx, &scope, key, &fingerprint)? {
-        return Ok(value);
-    }
-    let value = match name {
-        "platform.schedule.change" => schedules::change(tx, args)?,
-        _ => return Err(fault(400, "unknown_tool")),
-    };
-    receipt(tx, &scope, key, &fingerprint, value)
-}
-
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
         if matches!(name, "platform.skill.list" | "platform.skill.save") {
@@ -744,24 +708,10 @@ impl Store {
                 "platform.schedule.change" if args["action"].as_str() == Some("cancel") => {
                     cancel_schedule_storage(self, args, &root, turn)
                 }
-                _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
+                _ => Err(fault(400, "unknown_tool")),
             };
         }
-        self.board_transaction(|tx| {
-        if ant3_storage::repositories::direct::active_run_tx(tx, run)? {
-            return Err(fault(403, "board_claim_required"));
-        }
-        let scope = active_scope(tx, run)?;
-        let root = scope["root_id"]
-            .as_str()
-            .ok_or_else(|| fault(403, "board_claim_required"))?;
-        if scope["claimed_task_id"] != root
-            || ant3_storage::repositories::board_transitions::was_scheduled(tx, root)?
-        {
-            return Err(fault(403, "user_root_required"));
-        }
-        manage(tx, root, name, args, false)
-    })
+        Err(fault(403, "board_claim_required"))
 }
 
 }
