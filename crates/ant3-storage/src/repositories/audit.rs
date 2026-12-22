@@ -418,6 +418,10 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_evidence(&self, verification: &str) -> PResult<String> {
+        self.transaction(|tx| evidence(tx, verification))
+    }
+
     pub fn apply_audit_verdict(&self, command: AuditVerdictCommand) -> PResult<bool> {
         self.immediate_transaction(|tx| {
             let changed = settle_verification(

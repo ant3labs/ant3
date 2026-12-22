@@ -155,6 +155,8 @@ Completed reviewer Run 的 verdict 预处理已经迁入 `reconcile_verdict_stor
 
 Accepted verdict 的 refund 和 accepted Trace 已经由 `AuditVerdictCommand` 提交，剩余知识提炼仍在 Platform 的旧 harvest 事务中。
 
+Accepted verdict 的知识提炼已改走 `settled_storage`，候选知识、coverage gap 和 `knowledge.write` 事件使用 Storage typed API，旧 harvest 事务只保留兼容路径。
+
 本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
 
 数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。

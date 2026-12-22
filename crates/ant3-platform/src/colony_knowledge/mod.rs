@@ -5,7 +5,7 @@ mod subject;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::store::Store;
-pub(crate) use harvest::{schema, settled, valid};
+pub(crate) use harvest::{schema, settled, settled_storage, valid};
 use rusqlite::Transaction;
 pub(crate) use search::tokens;
 use serde::{Deserialize, Serialize};

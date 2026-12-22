@@ -103,6 +103,8 @@ Pending audit 的 Fleet 创建、reviewer instance 检查和 reviewer Run dispat
 
 Accepted verdict 的 energy refund 和 accepted Trace 已纳入 `AuditVerdictCommand`。Knowledge settlement 仍依赖旧的 `colony_knowledge::settled` 事务函数，属于当前最后一组业务写入缺口。
 
+Accepted verdict 的 knowledge settlement 现在经过 `settled_storage`，候选事实、coverage gap 和 source counts 通过 Storage typed read/write API 落库。旧 `colony_knowledge::settled` 仅保留给未经过 verdict prepass 的兼容路径。
+
 ## Platform SQL 迁移进度
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit 和 Knowledge 用户编辑写入。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`、`a27a9e8`、`f91dfc6`、`40c928b`、`b25017a`、`a963cca`、`fd46fe2`、`b02aa93`、`fb13827`、`355e557`。所有这些批次均已推送到 `main`。

@@ -43,6 +43,14 @@ pub fn ranked_bodies(tx: &Transaction<'_>, expression: &str) -> PResult<Vec<Stri
 }
 
 impl crate::Database {
+    pub fn knowledge_task_title(&self, task: &str) -> PResult<String> {
+        self.transaction(|tx| task_title(tx, task))
+    }
+
+    pub fn knowledge_source_counts(&self, run: &str) -> PResult<Value> {
+        self.transaction(|tx| source_counts(tx, run))
+    }
+
     pub fn knowledge_body_by_id(&self, id: &str) -> PResult<Option<Option<String>>> {
         let connection = self.lock()?;
         Ok(connection

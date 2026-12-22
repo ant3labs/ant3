@@ -335,6 +335,9 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     trace,
                 },
             )?;
+            if status == "passed" {
+                crate::colony_knowledge::settled_storage(store.database(), &job)?;
+            }
             continue;
         }
         match status {
@@ -364,6 +367,7 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                         trace,
                     },
                 )?;
+                crate::colony_knowledge::settled_storage(store.database(), &job)?;
             }
             "failed" => {
                 let used = store.database().audit_turn_count(task_id)?.1;
