@@ -9,24 +9,6 @@ pub(super) const SKILL_VERSION: &str = "1.3.1";
 pub(super) enum Start {
     Full,
     Solo,
-    Web,
-    Query,
-}
-
-// Only affects the first tool catalog. Permissions and tool_load stay unchanged.
-pub(super) fn standalone_query(input: &str) -> bool {
-    let text = input.trim().to_lowercase();
-    if text.chars().count() > 96 || text.contains(['\n', '；', ';'])
-        || ["上次", "之前", "刚才", "继续", "上面", "对比", "比较", "这个", "那个", "然后", "顺便",
-            "分析", "排查", "调研", "修改", "删除", "安装", "清理", "修复", "实现", "部署",
-            "previous", "again", "compare", "install", "delete", "fix ", "update ", " and "]
-            .iter().any(|term| text.contains(term))
-    {
-        return false;
-    }
-    ["看下", "看看", "看一下", "查下", "查一下", "查询", "多少", "如何", "几点", "什么是",
-     "是什么", "列出", "显示", "how much", "how many", "what is", "show me", "check "]
-        .iter().any(|term| text.contains(term))
 }
 
 fn skill_bundles() -> Result<Vec<FileBundle>> {
@@ -91,12 +73,6 @@ pub(super) fn register(
             .filter(|name| {
                 if resource_tools.iter().any(|resource_name| resource_name == name) {
                     return false;
-                }
-                if start == Start::Query {
-                    return matches!(name.as_str(), "bash" | "read" | "find" | "grep" | "web_fetch" | "web_search" | "platform.colony_environment.search" | "platform.board.split" | "platform.board.progress");
-                }
-                if start == Start::Web {
-                    return matches!(name.as_str(), "web_fetch" | "web_search" | "information_sources" | "information_source_record" | "browser" | "platform.board.split" | "platform.board.progress" | "platform.board.delivery");
                 }
                 // Fresh solo work has find/read and web search up front. Keep
                 // additional directory and feedback schemas available on demand.
