@@ -10,10 +10,7 @@ impl Store {
     }
 
     pub fn lookup_imported_history(&self, run: &str, lookup: Lookup) -> PResult<Value> {
-        self.board_transaction(|tx| {
-            crate::board::active_scope(tx, run)?;
-            Ok(())
-        })?;
+        self.database().active_board_scope(run)?;
         match (lookup.query, lookup.session, lookup.message_index) {
             (Some(query), None, None)
                 if !query.trim().is_empty()
