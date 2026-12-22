@@ -139,9 +139,20 @@ impl TraceSettings {
 
 impl Settings {
     pub(crate) fn effective_permissions(&self, tx: &Transaction<'_>, kind: AntKind) -> PResult<ExecutionPermissions> {
+        self.effective_permissions_from_values(
+            &ant3_storage::repositories::settings::workshop_ceiling_values(tx)?,
+            kind,
+        )
+    }
+
+    fn effective_permissions_from_values(
+        &self,
+        values: &[String],
+        kind: AntKind,
+    ) -> PResult<ExecutionPermissions> {
         let mut rights = self.ant_permissions.for_kind(kind);
-        for body in ant3_storage::repositories::settings::workshop_ceiling_values(tx)? {
-            let ceiling: AntPermissions = serde_json::from_str(&body)?;
+        for body in values {
+            let ceiling: AntPermissions = serde_json::from_str(body)?;
             rights = rights.intersect(ceiling.for_kind(kind));
         }
         Ok(rights)
@@ -304,7 +315,11 @@ impl Store {
     /// Execute under the intersection of member ceilings. Do not write these
     /// effective grants back to local configuration, even while a peer is offline.
     pub fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions> {
-        self.transaction(|tx| Settings::load(tx)?.effective_permissions(tx,kind))
+        let settings = Settings::from_rows(&self.database().settings_rows()?)?;
+        settings.effective_permissions_from_values(
+            &self.database().workshop_ceiling_values()?,
+            kind,
+        )
     }
 
     pub fn settings_config(&self) -> PResult<Settings> {
