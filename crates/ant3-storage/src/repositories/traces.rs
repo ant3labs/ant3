@@ -139,3 +139,9 @@ pub fn agent_keys(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
         .query_map([run], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
 }
+
+impl crate::Database {
+    pub fn board_trace_entries(&self, root: &str) -> PResult<Vec<Value>> {
+        self.transaction(|tx| list(tx, root))
+    }
+}

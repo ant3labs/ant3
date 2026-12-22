@@ -165,7 +165,31 @@ pub(crate) fn traces_in(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
 impl Store {
     /// Operator view of a root task's trace field.
     pub fn board_traces(&self, root: &str) -> PResult<Value> {
-        self.board_transaction(|tx| traces_in(tx, root))
+        let mut entries = self.database().board_trace_entries(root)?;
+        let cfg = self.settings_config()?.traces;
+        let at = now();
+        for entry in &mut entries {
+            let strength = entry["strength"].as_f64().unwrap_or_default();
+            let updated = entry["updated_at"].as_i64().unwrap_or_default();
+            entry["strength"] = json!(effective_strength_with(
+                strength,
+                updated,
+                at,
+                cfg.half_life_ms(),
+            ));
+        }
+        entries.sort_by(|a, b| {
+            b["strength"]
+                .as_f64()
+                .unwrap_or_default()
+                .total_cmp(&a["strength"].as_f64().unwrap_or_default())
+        });
+        Ok(json!({
+            "root_id": root,
+            "traces": entries,
+            "half_life_ms": cfg.half_life_ms(),
+            "max_strength": cfg.max_strength,
+        }))
     }
     /// Agent view, scoped to the Run's root task. Local perception: only
     /// trails at or above `min_strength` are returned; `None` means the
