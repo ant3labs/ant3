@@ -44,6 +44,42 @@ pub fn root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> 
         .optional()?)
 }
 
+impl crate::Database {
+    pub fn energy_root_for_run(&self, run: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        if let Some(root) = connection
+            .query_row(
+                "SELECT root_id FROM board_members WHERE run_id=?",
+                [run],
+                |row| row.get(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(root));
+        }
+        Ok(connection
+            .query_row(
+                "SELECT t.root_id FROM board_verifications v JOIN board_tasks t ON t.id=v.task_id WHERE v.run_id=?",
+                [run],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn energy_available(&self, root: &str) -> PResult<i64> {
+        let connection = self.lock()?;
+        let (budget, reserved, spent, refunded): (i64, i64, i64, i64) = connection
+            .query_row(
+                "SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",
+                [root],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| crate::fault(404, "energy_pool_not_found"))?;
+        Ok(budget + refunded - spent - reserved)
+    }
+}
+
 pub fn settled(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM energy_entries WHERE run_id=?

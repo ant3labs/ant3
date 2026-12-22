@@ -101,9 +101,9 @@ pub(crate) fn cull_if_starved(tx: &Transaction<'_>, root: &str) -> PResult<()> {
 impl Store {
     pub fn run_energy_root(&self,run:&str)->PResult<Option<String>> {
         if let Some(scope)=self.board_run(run)? {return Ok(scope["root_id"].as_str().map(str::to_owned));}
-        self.transaction(|tx| ant3_storage::repositories::energy::root_for_run(tx, run))
+        self.database().energy_root_for_run(run)
     }
-    pub fn energy_available(&self,root:&str)->PResult<i64>{self.transaction(|tx|available(tx,root))}
+    pub fn energy_available(&self,root:&str)->PResult<i64>{self.database().energy_available(root)}
     pub fn charge_turn(&self,root:&str,run:&str,cost:i64)->PResult<()> {
         self.transaction(|tx| {
             ant3_storage::repositories::energy::add_spent(tx, root, cost)?;
