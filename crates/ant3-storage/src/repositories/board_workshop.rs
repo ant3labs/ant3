@@ -97,6 +97,22 @@ pub fn budget_inputs(tx: &Transaction<'_>, root: &str) -> PResult<(i64, Option<i
     Ok((budget + refunded - spent - reserved, average, pending))
 }
 
+pub fn gap_views(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<Value>> {
+    Ok(gaps(tx, root, cycle)?
+        .into_iter()
+        .map(|(task_id, key, title, state, error, run_id)| {
+            serde_json::json!({
+                "task_id": task_id,
+                "key": key,
+                "title": title,
+                "state": state,
+                "error": error,
+                "run_id": run_id,
+            })
+        })
+        .collect())
+}
+
 pub fn change_counts(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<(usize, usize)> {
     Ok(tx.query_row("SELECT count(*) FILTER(WHERE json_extract(body,'$.change')='note'),count(*) FILTER(WHERE json_extract(body,'$.change')='artifact') FROM events WHERE subject=? AND kind='board.workshop' AND seq>?", params![root,start], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }

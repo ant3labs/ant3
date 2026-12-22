@@ -137,10 +137,6 @@ fn reopen_signal(
     Ok(())
 }
 
-fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
-    Ok(ant3_storage::repositories::board_workshop::gaps(tx, root, start)?.into_iter().map(|(task_id,key,title,state,error,run_id)| json!({"task_id":task_id,"key":key,"title":title,"state":state,"error":error,"run_id":run_id})).collect())
-}
-
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
         key_valid(key)?;
@@ -592,7 +588,7 @@ impl Store {
 /// completed contributions and wake once on the next useful change.
 pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
     let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
-    let items = gaps(tx, root, start)?;
+    let items = ant3_storage::repositories::board_workshop::gap_views(tx, root, start)?;
     let open = items.len() - swarm::settled_count(&items);
     if open == 0 {
         // One bounded recovery for an owner that skipped the delivery preflight.
@@ -633,7 +629,7 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
     }
     let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
     let (seq, previous) = ant3_storage::repositories::board_workshop::swarm_wait(tx, root)?;
-    let items = gaps(tx, root, start)?;
+    let items = ant3_storage::repositories::board_workshop::gap_views(tx, root, start)?;
     let done = swarm::settled_count(&items);
     let changed = ant3_storage::repositories::board_workshop::workshop_changed(tx, root, seq)?;
     if swarm::should_wake(
