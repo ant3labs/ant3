@@ -91,13 +91,6 @@ pub(crate) fn refund(tx: &Transaction<'_>, root: &str, run: Option<&str>, kind: 
     ledger(tx, root, run, kind, amount)
 }
 
-/// A starved root stops being offered: pending unassigned tasks are culled
-/// with an explicit reason; running work settles normally (already reserved).
-pub(crate) fn cull_if_starved(tx: &Transaction<'_>, root: &str) -> PResult<()> {
-    balance(tx, root)?;
-    Ok(())
-}
-
 impl Store {
     pub fn run_energy_root(&self,run:&str)->PResult<Option<String>> {
         if let Some(scope)=self.board_run(run)? {return Ok(scope["root_id"].as_str().map(str::to_owned));}
@@ -129,7 +122,7 @@ impl Store {
 
     /// Cull pending work on a starved root (also runs after each settlement).
     pub fn cull_starved(&self, root: &str) -> PResult<()> {
-        self.transaction(|tx| cull_if_starved(tx, root))
+        self.database().energy_available(root).map(|_| ())
     }
     /// Operator view of a root's energy pool and ledger.
     pub fn board_energy(&self, root: &str) -> PResult<Value> {
