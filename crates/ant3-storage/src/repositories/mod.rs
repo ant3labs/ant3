@@ -31,6 +31,7 @@ pub mod chat;
 pub mod demand;
 pub mod resource_ids;
 pub mod board_workshop;
+pub mod conversation;
 pub mod web_pages;
 pub mod board_titles;
 pub mod leases;

@@ -2,7 +2,7 @@ use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
 use crate::storage::ids::ResourceId;
 use ant3_core::board::task_reference;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -117,13 +117,7 @@ fn shorten(mut turn: Value, user_limit: usize, reply_limit: usize) -> Value {
 }
 
 fn referenced_turn(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
-    let row: Option<String> = tx
-        .query_row(
-            &format!("SELECT {TURN} FROM board_tasks t WHERE t.id=? AND t.parent_id IS NULL"),
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let row = ant3_storage::repositories::conversation::turn(tx, id)?;
     let Some(row) = row else { return Ok(None) };
     let mut turn: Value = serde_json::from_str(&row)?;
     index_delivered(tx, &mut turn)?;
@@ -139,41 +133,25 @@ fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
     let Some(reply) = turn["reply"].as_str() else {
         return Ok(());
     };
-    let mut stmt = tx.prepare(
-        "SELECT a.id,a.name,a.digest,a.bytes,
-           CASE WHEN a.kind='file' AND a.bytes<=262144 THEN a.content END
-         FROM board_members b
-         JOIN runs r ON r.id=b.run_id JOIN workspace_artifacts a ON a.run_id=r.id
-         WHERE b.root_id=? AND r.state='completed' AND instr(?, '(ant3-artifact:'||a.id||')')>0
-         ORDER BY a.created_at DESC,a.rowid DESC LIMIT 5",
-    )?;
-    let artifacts = stmt
-        .query_map(params![turn["task_id"].as_str(), reply], |row| {
-            let digest = row.get::<_, String>(2)?;
-            let mut file = json!({"id":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,
-                              "digest":digest,"bytes":row.get::<_,usize>(3)?});
-            if let Some(text) = row.get::<_, Option<String>>(4)?
-                && crate::workspaces::digest(&text) == digest
-            {
-                let mut offset = 0;
-                let mut outline = Vec::new();
-                for line in text.split_inclusive('\n') {
-                    let heading = line.trim_start_matches('#');
-                    if heading.len() != line.len() && heading.starts_with(' ') {
-                        outline.push(json!([offset, excerpt(heading.trim(), 80)]));
-                        if outline.len() >= 16 {
-                            break;
-                        }
-                    }
-                    offset += line.chars().count();
+    let artifacts = ant3_storage::repositories::conversation::delivered_artifacts(
+        tx, turn["task_id"].as_str().unwrap(), reply,
+    )?.into_iter().map(|row| {
+        let mut file = json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
+        if let Some(text) = row.content && crate::workspaces::digest(&text) == row.digest {
+            let mut offset = 0;
+            let mut outline = Vec::new();
+            for line in text.split_inclusive('\n') {
+                let heading = line.trim_start_matches('#');
+                if heading.len() != line.len() && heading.starts_with(' ') {
+                    outline.push(json!([offset, excerpt(heading.trim(), 80)]));
+                    if outline.len() >= 16 { break; }
                 }
-                if !outline.is_empty() {
-                    file["outline"] = json!(outline);
-                }
+                offset += line.chars().count();
             }
-            Ok(file)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+            if !outline.is_empty() { file["outline"] = json!(outline); }
+        }
+        Ok(file)
+    }).collect::<PResult<Vec<_>>>()?;
     if !artifacts.is_empty() {
         turn["readable_artifacts"] = json!(artifacts);
     }
@@ -182,25 +160,17 @@ fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
 
 // The auditor sees the same frozen comparison points, never another task's draft.
 pub(crate) fn prior_outlines(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
-    let mut stmt = tx.prepare(
-        "SELECT f.value FROM board_conversation_context c,
-        json_each(c.snapshot,'$.recent_turns') t, json_each(t.value,'$.readable_artifacts') f
-        WHERE c.task_id=? AND json_type(f.value,'$.outline')='array' ORDER BY t.key DESC LIMIT 3",
-    )?;
-    let rows = stmt.query_map([root], |r| r.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    ant3_storage::repositories::conversation::prior_outlines(tx, root)?
+        .into_iter().map(|row| Ok(serde_json::from_str(&row)?)).collect()
 }
 
 pub(crate) fn delivered_to(tx: &Transaction<'_>, run: &str, artifact: &Value) -> PResult<bool> {
     if artifact["source_state"] != "completed" || artifact["integrity_verified"] != true {
         return Ok(false);
     }
-    let entry:Option<(String,String)>=tx.query_row(
-        "SELECT c.snapshot,author.root_id FROM board_members reader
-         JOIN board_tasks t ON t.id=reader.claimed_task_id AND t.run_id=reader.run_id AND t.state='running'
-         JOIN board_conversation_context c ON c.task_id=reader.root_id
-         JOIN board_members author ON author.run_id=? WHERE reader.run_id=?",
-        params![artifact["run_id"].as_str(),run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let entry = ant3_storage::repositories::conversation::delivery_entry(
+        tx, artifact["run_id"].as_str().unwrap(), run,
+    )?;
     let Some((snapshot, source)) = entry else {
         return Ok(false);
     };
@@ -253,18 +223,9 @@ pub(super) fn freeze_for_reply(
         let instance = ResourceId::Instance
             .resolve(tx, instance)?
             .ok_or_else(invalid_target)?;
-        let (name, version, assignment, output) = tx.query_row(
-            "SELECT i.preset_name,i.preset_version,t.instructions,json_extract(r.report,'$.output')
-             FROM board_members m JOIN instances i ON i.id=m.instance_id
-             JOIN runs r ON r.id=m.run_id AND r.instance_id=i.id
-             JOIN board_tasks t ON t.id=coalesce(m.claimed_task_id,m.task_id)
-             JOIN board_tasks root ON root.id=m.root_id
-             WHERE m.root_id=? AND m.instance_id=? AND root.finished_at IS NOT NULL
-               AND r.state NOT IN ('queued','running','waiting')",
-            params![source, instance],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                      row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
-        ).optional()?.ok_or_else(invalid_target)?;
+        let (name, version, assignment, output) = ant3_storage::repositories::conversation::reply_target(
+            tx, source, &instance,
+        )?.ok_or_else(invalid_target)?;
         turn["reply_to"] = shorten(
             json!({
                 "instance_id": instance, "preset_name": name, "preset_version": version,
@@ -275,16 +236,9 @@ pub(super) fn freeze_for_reply(
         );
         route = Some((name, version));
     }
-    let mut stmt = tx.prepare(&format!(
-        "SELECT {TURN} FROM board_tasks t
-         WHERE t.parent_id IS NULL AND t.id<>? AND t.id<>?
-         ORDER BY t.created_at DESC,t.rowid DESC LIMIT ?",
-    ))?;
-    let turns = stmt
-        .query_map(params![task, source, RECENT_TURNS + OLDER_TURNS], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let turns = ant3_storage::repositories::conversation::turns_except(
+        tx, task, source, RECENT_TURNS + OLDER_TURNS,
+    )?;
     if turns.is_empty() && quoted.is_none() {
         return Ok(None);
     }
@@ -305,15 +259,7 @@ pub(super) fn freeze_for_reply(
         // Keep the current thread, without unrelated workshop history.
         recent.clear();
         older.clear();
-        let mut history = tx.prepare(
-            "SELECT json_object('user',json_extract(body,'$.previous_request'),
-                                'reply',json_extract(body,'$.previous_output'))
-             FROM events WHERE subject=? AND kind='task.input_received'
-               AND json_extract(body,'$.mode')='continuation'
-             ORDER BY seq DESC LIMIT ?",
-        )?;
-        let turns = history.query_map(params![task, RECENT_TURNS], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let turns = ant3_storage::repositories::conversation::continuation_history(tx, task, RECENT_TURNS)?;
         for turn in turns.iter().rev() {
             recent.push(shorten(serde_json::from_str(turn)?, 1500, 2000));
         }
@@ -323,11 +269,7 @@ pub(super) fn freeze_for_reply(
         recent_turns: recent,
         referenced_task: quoted,
     };
-    tx.execute(
-        "INSERT INTO board_conversation_context(task_id,snapshot) VALUES(?,?)
-         ON CONFLICT(task_id) DO UPDATE SET snapshot=excluded.snapshot",
-        params![task, serde_json::to_string(&snapshot)?],
-    )?;
+    ant3_storage::repositories::conversation::save_context(tx, task, &serde_json::to_string(&snapshot)?)?;
     Ok(route)
 }
 
@@ -337,12 +279,8 @@ impl Store {
     pub fn workshop_history(&self, run: &str, query: &str, offset: u32) -> PResult<Value> {
         if query.chars().count() > 256 { return Err(fault(400, "history_query_too_long")); }
         self.transaction(|tx| {
-            let root: String = tx.query_row(
-                "SELECT b.root_id FROM board_members b JOIN board_tasks t ON t.id=b.claimed_task_id
-                 JOIN runs r ON r.id=b.run_id WHERE b.run_id=? AND t.run_id=r.id AND t.state='running'
-                 AND r.state='running' AND r.cancel_requested=0",
-                [run], |r| r.get(0),
-            ).optional()?.ok_or_else(|| fault(403, "workspace_run_not_authorized"))?;
+            let root = ant3_storage::repositories::conversation::authorized_root(tx, run)?
+                .ok_or_else(|| fault(403, "workspace_run_not_authorized"))?;
             let mut stmt = tx.prepare(&format!(
                 "SELECT {TURN} FROM board_tasks t WHERE t.parent_id IS NULL AND t.state='completed'
                  AND t.id<>?1 AND t.finished_at <= (SELECT created_at FROM board_tasks WHERE id=?1)
@@ -376,14 +314,7 @@ impl Store {
     }
 
     pub fn board_conversation_context(&self, root: &str) -> PResult<ConversationContext> {
-        let connection = self.lock()?;
-        let snapshot: Option<String> = connection
-            .query_row(
-                "SELECT snapshot FROM board_conversation_context WHERE task_id=?",
-                [root],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let snapshot = self.transaction(|tx| ant3_storage::repositories::conversation::context_snapshot(tx, root))?;
         Ok(snapshot
             .map(|value| serde_json::from_str(&value))
             .transpose()?
@@ -394,22 +325,5 @@ impl Store {
 // Keep the first goal and the latest refinements from this thread only.
 // Unlike a workshop cycle, a verifier's rework never starts a new user turn.
 pub(crate) fn user_turn(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, Vec<String>)> {
-    let mut stmt = tx.prepare(
-        "SELECT seq, coalesce(json_extract(body,'$.previous_input_seq'),0),
-                substr(json_extract(body,'$.previous_request'),1,1024)
-         FROM events WHERE subject=? AND kind='task.input_received'
-         AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC"
-    )?;
-    let mut rows = stmt.query([root])?;
-    let mut boundary = (0,0);
-    let mut requests = Vec::new();
-    while let Some(row) = rows.next()? {
-        if requests.is_empty() {
-            boundary = (row.get(0)?, row.get(1)?);
-        }
-        if requests.len() == 4 { requests.pop(); }
-        requests.push(row.get::<_,Option<String>>(2)?.unwrap_or_default());
-    }
-    requests.reverse();
-    Ok((boundary.0,boundary.1,requests))
+    ant3_storage::repositories::conversation::user_turn(tx, root)
 }
