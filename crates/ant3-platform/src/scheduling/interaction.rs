@@ -84,13 +84,7 @@ impl Store {
     }
 
     pub fn close_approval(&self, run: &str, id: &str) -> PResult<()> {
-        self.transaction(|tx| {
-            let closed = ant3_storage::repositories::interaction::close_approval(tx, run, id)?;
-            if closed {
-                event(tx, "run.approval_closed", run, json!({"id":id}))?;
-            }
-            Ok(())
-        })
+        self.database().close_approval(run, id, now())
     }
 
     pub fn decide_approval(&self,task:&str,id:&str,allow:bool,key:&str) -> PResult<Value> {
@@ -127,23 +121,7 @@ impl Store {
     /// Decide an approval belonging to a direct, boardless execution.
     pub fn decide_run_approval(&self, run: &str, id: &str, allow: bool, key: &str) -> PResult<Value> {
         crate::board::key_valid(key)?;
-        self.transaction(|tx| {
-            let previous = ant3_storage::repositories::interaction::direct_approval_record(tx, run, id)?;
-            let Some((command_key, decision)) = previous else {
-                return Err(fault(404, "approval_not_found"));
-            };
-            if command_key.as_deref() == Some(key) && decision == Some(allow) {
-                return Ok(json!({"run_id":run,"approval_id":id,"allowed":allow}));
-            }
-            let changed = ant3_storage::repositories::interaction::apply_direct_approval(
-                tx, run, id, allow, key, now(),
-            )?;
-            if !changed {
-                return Err(fault(409, "approval_closed"));
-            }
-            event(tx, "run.approval_decided", run, json!({"id":id,"allowed":allow,"scope":"once"}))?;
-            Ok(json!({"run_id":run,"approval_id":id,"allowed":allow}))
-        })
+        self.database().decide_direct_approval(run, id, allow, key, now())
     }
 
     pub fn control_task_run(&self, task: &str, input: &RunControl, key: &str) -> PResult<Value> {

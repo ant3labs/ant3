@@ -377,6 +377,51 @@ pub fn operator_input_rows(
 }
 
 impl crate::Database {
+    pub fn close_approval(&self, run: &str, id: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            if close_approval(tx, run, id)? {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.approval_closed",
+                    run,
+                    &serde_json::json!({"id":id}),
+                    at,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn decide_direct_approval(
+        &self,
+        run: &str,
+        id: &str,
+        allow: bool,
+        key: &str,
+        at: i64,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let previous = direct_approval_record(tx, run, id)?;
+            let Some((command_key, decision)) = previous else {
+                return Err(crate::fault(404, "approval_not_found"));
+            };
+            if command_key.as_deref() == Some(key) && decision == Some(allow) {
+                return Ok(serde_json::json!({"run_id":run,"approval_id":id,"allowed":allow}));
+            }
+            if !apply_direct_approval(tx, run, id, allow, key, at)? {
+                return Err(crate::fault(409, "approval_closed"));
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "run.approval_decided",
+                run,
+                &serde_json::json!({"id":id,"allowed":allow,"scope":"once"}),
+                at,
+            )?;
+            Ok(serde_json::json!({"run_id":run,"approval_id":id,"allowed":allow}))
+        })
+    }
+
     pub fn operator_input_snapshot(
         &self,
         run: &str,
