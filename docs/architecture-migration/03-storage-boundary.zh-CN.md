@@ -98,6 +98,11 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | `2433c7f` | Board Title Jobs 查询、更新和标题事件迁入 `repositories/board_titles.rs` |
 | `99c7784` | Board Web Page scope 和 recovery 查询迁入 `repositories/web_pages.rs` |
 | `8ab323a` 及其后续提交 | Run、Lease、Lifecycle、Routing、Preset、Settings、Source、Trace 等 Repository 收口 |
+| `a963cca` | Knowledge 用户编辑的写入、revision CAS、history 和 FTS 索引事务迁入 `repositories/knowledge.rs` |
+| `fd46fe2` | Messaging reconcile 的投递、结算和收件箱 Run 创建事务迁入 `repositories/messages.rs` |
+| `b02aa93` | Lifecycle 公共协调、TTL 取消、Parked Run 结算和能量事件迁入 `repositories/lifecycle.rs` |
+| `fb13827` | Fleet reconcile 的实例补足、退休、状态转换和操作结算迁入 `repositories/fleets.rs` |
+| `355e557` | Fleet action 的幂等、扩缩容意图、配额和操作回执迁入 `repositories/fleets.rs` |
 | `7569e96` | 修复严格 Clippy 告警并重新生成 `docs/capabilities.zh-CN.md` |
 
 ### 当前实测状态
@@ -107,17 +112,17 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | 范围 | 结果 |
 | --- | ---: |
 | `ant3-platform/src` SQL 语句关键字行 | 0 |
-| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 164 行，28 个文件 |
+| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 161 行，26 个文件 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal 和 Trace deposit 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 43 个 `Store::transaction` 或 `Store::board_transaction` 调用点，另有 164 行 SQLite/`Transaction` 相关引用，涉及 28 个文件。剩余入口集中在 Board 主编排、Leases、Runs、Fleets、Schedules、Workshop、Demand、Assists、Coverage、Messaging reconcile、Colony Environment、Knowledge、Learning、Preset 写入和 TTL reconcile。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
+Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit，以及 Knowledge 用户编辑写入的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 37 个 `Store::transaction` 或 `Store::board_transaction` 调用点，另有 161 行 SQLite/`Transaction` 相关引用，涉及 26 个文件。剩余入口集中在 Board 主编排、Leases、Runs、Fleets 创建和 Spawn、Schedules、Workshop、Demand、Assists、Coverage、Colony Environment、Knowledge harvest、Learning、Preset 写入和 TTL reconcile。它们仍通过 `Store::transaction`、`Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
 
 ## 本次暂停的提交与验证
 
-- 当前分支：`architecture/serial-migration`
-- 最新提交：`7569e96 chore: satisfy strict clippy and refresh capability index`
-- 远端已推送：`origin/architecture/serial-migration`
+- 当前分支：`main`
+- 最新迁移提交：`355e557 refactor: move fleet actions to storage`
+- 远端已推送：`origin/main`
 - 原生工作区检查：`/opt/homebrew/bin/cargo check --locked --workspace --all-targets` 通过
 - 严格 Clippy：`cargo clippy --locked --workspace --all-targets -- -D warnings` 通过
 - 边界检查：`python3 .github/scripts/check-boundaries.py` 通过
