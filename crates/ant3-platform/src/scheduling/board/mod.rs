@@ -509,10 +509,12 @@ impl Store {
             let id=new_id();insert_task(tx,&id,&id,None,&publication,0,None)?;
             if let Some((workshop,device,root,members))=participation {
                 if let Some((agent,run))=lineage {
-                    tx.execute("INSERT INTO workshop_lineage(workshop,task,agent,previous_run) VALUES(?,?,?,?)",params![workshop,id,agent,run])?;
+                    ant3_storage::repositories::workshop::participation::insert_lineage(tx, workshop, &id, agent, run)?;
                 }
-                tx.execute("INSERT INTO workshop_participation(workshop,root,task,device,members,input,expires) VALUES(?,?,?,?,?,?,?)",
-                    params![workshop,root.unwrap_or(&id),id,device,serde_json::to_string(members)?,serde_json::to_string(input)?,now()+86_400_000])?;
+                ant3_storage::repositories::workshop::participation::insert_participation(
+                    tx, workshop, root.unwrap_or(&id), &id, device,
+                    &serde_json::to_string(members)?, &serde_json::to_string(input)?, now()+86_400_000,
+                )?;
             }
             attachments.insert(tx, &id)?;
             let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
@@ -520,10 +522,7 @@ impl Store {
                 Self::provision_in_transaction(tx, &id, &name, &version, "operator_directed_follow_up")?;
             }
             if automatic {
-                tx.execute(
-                    "INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)",
-                    params![id, publication.title],
-                )?;
+                ant3_storage::repositories::board_titles::insert_title_job(tx, &id, &publication.title)?;
             }
             receipt(tx,"publish",key,&fingerprint,task(tx,&id)?)
         })
@@ -556,7 +555,7 @@ impl Store {
             attachments::insert(tx, id, files)?;
             let started = now();
             // A late title from the previous turn must not rename this one.
-            tx.execute("DELETE FROM board_title_jobs WHERE task_id=?", [id])?;
+            ant3_storage::repositories::board_titles::delete_title_job(tx, id)?;
             tx.execute(
                 "UPDATE board_tasks SET title=?,instructions=?,acceptance=?,state='pending',created_at=?,
                  route_state='unassigned',route_reason=NULL,instance_id=NULL,run_id=NULL,

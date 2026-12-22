@@ -197,3 +197,14 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?)
     }
 }
+
+pub fn insert_lineage(tx: &rusqlite::Transaction<'_>, workshop: &str, task: &str, agent: &str, previous_run: &str) -> PResult<()> {
+    tx.execute("INSERT INTO workshop_lineage(workshop,task,agent,previous_run) VALUES(?,?,?,?)", rusqlite::params![workshop,task,agent,previous_run])?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_participation(tx: &rusqlite::Transaction<'_>, workshop: &str, root: &str, task: &str, device: &str, members: &str, input: &str, expires: i64) -> PResult<()> {
+    tx.execute("INSERT INTO workshop_participation(workshop,root,task,device,members,input,expires) VALUES(?,?,?,?,?,?,?)", rusqlite::params![workshop,root,task,device,members,input,expires])?;
+    Ok(())
+}

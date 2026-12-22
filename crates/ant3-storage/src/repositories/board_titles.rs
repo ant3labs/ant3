@@ -76,3 +76,13 @@ impl Database {
         })
     }
 }
+
+pub fn insert_title_job(tx: &rusqlite::Transaction<'_>, task: &str, title: &str) -> PResult<()> {
+    tx.execute("INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)", rusqlite::params![task,title])?;
+    Ok(())
+}
+
+pub fn delete_title_job(tx: &rusqlite::Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute("DELETE FROM board_title_jobs WHERE task_id=?", [task])?;
+    Ok(())
+}
