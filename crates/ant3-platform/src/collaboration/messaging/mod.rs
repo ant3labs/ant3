@@ -7,7 +7,7 @@ use crate::scheduling::runs::outcome_unknown;
 use crate::{
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 pub use ant3_core::tools::messaging_package as package;
 
@@ -66,55 +66,64 @@ impl Store {
             if let Some(receipt)=command(tx,&command_key,&fingerprint)? {return Ok(receipt);}
             if matches!(sender,Sender::Operator) {ant3_storage::repositories::plugin_state::require_enabled(tx)?;}
             crate::lifecycle::reconcile(tx)?;
-            let (recipient_state,recipient_fleet):(String,String)=tx.query_row("SELECT state,fleet_id FROM instances WHERE id=?",[recipient],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"instance_not_found"))?;
+            let (recipient_state, recipient_fleet) = ant3_storage::repositories::messages::recipient_state_fleet(tx, recipient)?
+                .ok_or_else(||fault(404,"instance_not_found"))?;
             if ["terminated","draining"].contains(&recipient_state.as_str()) {return Err(fault(409,"message_recipient_terminal"));}
             let mut sender_id=None;let mut source_run=None;let mut cause=input.causation_id.clone();let mut correlation=input.correlation_id.clone();let mut depth=0i64;let mut sender_roots:Vec<String>=Vec::new();
             if let Sender::AgentRun(run)=sender {
                 if input.correlation_id.is_some()||input.causation_id.is_some() {return Err(fault(400,"agent_message_context_is_host_owned"));}
-                let (agent,fleet,state):(String,String,String)=tx.query_row("SELECT i.id,i.fleet_id,r.state FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=?",[run],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(||fault(404,"run_not_found"))?;
+                let (agent, fleet, state) = ant3_storage::repositories::messages::sender_run_context(tx, run)?
+                    .ok_or_else(||fault(404,"run_not_found"))?;
                 if state!="running" {return Err(fault(409,"message_source_run_not_running"));}
-                let source_state:String=tx.query_row("SELECT state FROM instances WHERE id=?",[&agent],|r|r.get(0))?;
-                let cancelled:bool=tx.query_row("SELECT cancel_requested FROM runs WHERE id=?",[run],|r|r.get(0))?;
+                let source_state = ant3_storage::repositories::messages::instance_state(tx, &agent)?;
+                let cancelled = ant3_storage::repositories::messages::run_cancelled(tx, run)?;
                 if source_state!="busy"||cancelled {return Err(fault(409,"message_source_stopping"));}
-                let previous=tx.query_row("SELECT id,correlation_id,depth FROM messages WHERE inbox_run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).optional()?;
+                let previous = ant3_storage::repositories::messages::previous_inbox_message(tx, run)?;
                 if let Some((id,root,hops))=previous {cause=Some(id);correlation=Some(root);depth=hops+1;}
                 else {correlation=Some(run.to_owned());}
                 // Stigmergy recruitment: a board-engaged peer may hand off to
                 // any live peer instance; the sender's roots propagate to the
                 // recipient so replies stay in scope. Non-board runs keep the
                 // same-fleet boundary.
-                sender_roots={
-                    let mut stmt=tx.prepare("SELECT root_id FROM board_members WHERE instance_id=? ORDER BY root_id")?;
-                    stmt.query_map([&agent],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?
-                };
+                sender_roots = ant3_storage::repositories::messages::board_roots_for_instance(tx, &agent)?;
                 if fleet!=recipient_fleet && sender_roots.is_empty() {
                     return Err(fault(403,"message_recipient_out_of_scope"));
                 }
-                let count:i64=tx.query_row("SELECT count(*) FROM messages WHERE source_run_id=?",[run],|r|r.get(0))?;
+                let count = ant3_storage::repositories::messages::source_run_message_count(tx, run)?;
                 if count>=ant3_core::limits::MESSAGES_PER_RUN {return Err(fault(409,"message_run_quota_exceeded"));}
                 sender_id=Some(agent);source_run=Some(run.to_owned());
             } else if let Some(parent)=&cause {
-                let (root,hops):(String,i64)=tx.query_row("SELECT correlation_id,depth FROM messages WHERE id=?",[parent],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"causation_message_not_found"))?;
+                let (root, hops) = ant3_storage::repositories::messages::causation_context(tx, parent)?
+                    .ok_or_else(||fault(404,"causation_message_not_found"))?;
                 if correlation.as_ref().is_some_and(|c|c!=&root) {return Err(fault(400,"message_causal_context_conflict"));}
                 correlation=Some(root);depth=hops+1;
             }
             if depth>ant3_core::limits::MESSAGE_CAUSAL_DEPTH {return Err(fault(409,"message_hop_limit"));}
-            let pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL)",[],|r|r.get(0))?;
-            let recipient_pending:i64=tx.query_row("SELECT count(*) FROM messages WHERE recipient_id=? AND (delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL))",[recipient],|r|r.get(0))?;
+            let (pending, recipient_pending) = ant3_storage::repositories::messages::backlog_counts(tx, recipient)?;
             if pending>=ant3_core::limits::MESSAGES_PENDING_TOTAL||recipient_pending>=ant3_core::limits::MESSAGES_PENDING_PER_RECIPIENT {return Err(fault(409,"message_backlog_full"));}
             let message=new_id();let correlation=correlation.unwrap_or_else(||message.clone());
-            let count:i64=tx.query_row("SELECT count(*) FROM messages WHERE correlation_id=?",[&correlation],|r|r.get(0))?;
+            let count = ant3_storage::repositories::messages::correlation_count(tx, &correlation)?;
             if count>=ant3_core::limits::MESSAGES_PER_CORRELATION {return Err(fault(409,"message_correlation_quota_exceeded"));}
-            tx.execute("INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,causation_id,depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",params![message,if sender_id.is_some(){"agent"}else{"operator"},sender_id,source_run,recipient,input.text,correlation,cause,depth,now()])?;
+            ant3_storage::repositories::messages::insert_message(tx, ant3_storage::repositories::messages::MessageInsert {
+                id: &message,
+                sender_kind: if sender_id.is_some() { "agent" } else { "operator" },
+                sender_instance: sender_id.as_deref(),
+                source_run: source_run.as_deref(),
+                recipient,
+                text: &input.text,
+                correlation: &correlation,
+                causation: cause.as_deref(),
+                depth,
+                at: now(),
+            })?;
             event(tx,"message.accepted",&message,json!({"sender_instance_id":sender_id,"source_run_id":source_run,"recipient_id":recipient,"correlation_id":correlation,"causation_id":cause,"depth":depth}))?;
             if let Some(run)=source_run {
                 // Recruitment carries scope: the recipient joins the sender's
                 // board roots so the handoff and any reply stay in scope.
                 for root in &sender_roots {
-                    let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM board_members WHERE instance_id=? AND root_id=? AND run_id IS NOT NULL)",[recipient,root],|r|r.get(0))?;
+                    let exists = ant3_storage::repositories::messages::recruited_member_exists(tx, recipient, root)?;
                     if !exists {
-                        tx.execute("INSERT INTO board_members(instance_id,root_id,via_message,recruited_at)
-                            VALUES(?,?,?,?) ON CONFLICT(instance_id,root_id) DO NOTHING",params![recipient,root,message,now()])?;
+                        ant3_storage::repositories::messages::recruit_member(tx, recipient, root, &message, now())?;
                         event(tx,"board.peer_recruited",root,json!({"instance_id":recipient,"via_message":message,"source_run_id":run}))?;
                     }
                 }

@@ -1,6 +1,6 @@
 //! Message read models and durable message persistence primitives.
 use crate::{PResult, error::fault};
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 const SELECT: &str = "SELECT json_object('seq',m.seq,'id',m.id,'sender_kind',m.sender_kind,'sender_instance_id',m.sender_instance_id,'source_run_id',m.source_run_id,'recipient_id',m.recipient_id,'text_preview',substr(m.text,1,160),'correlation_id',m.correlation_id,'causation_id',m.causation_id,'depth',m.depth,'created_at',m.created_at,'delivery_state',m.delivery_state,'delivery_attempts',m.delivery_attempts,'delivered_at',m.delivered_at,'delivery_error',m.delivery_error,'inbox_state',m.inbox_state,'run_id',m.inbox_run_id,'received_at',m.received_at,'ack_at',m.ack_at,'finished_at',m.finished_at,'error',m.inbox_error,'resolution',coalesce(m.inbox_resolution,m.delivery_resolution),'resolved_at',coalesce(m.inbox_resolved_at,m.delivery_resolved_at)) FROM messages m";
@@ -92,4 +92,99 @@ pub fn resolve_inbox(tx: &Transaction<'_>, id: &str, note: &str, at: i64) -> PRe
         "UPDATE messages SET inbox_resolution=?,inbox_resolved_at=? WHERE id=? AND inbox_state='unknown' AND inbox_resolved_at IS NULL",
         rusqlite::params![note, at, id],
     )? == 1)
+}
+
+pub fn recipient_state_fleet(tx: &Transaction<'_>, recipient: &str) -> PResult<Option<(String, String)>> {
+    Ok(tx.query_row(
+        "SELECT state,fleet_id FROM instances WHERE id=?",
+        [recipient],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?)
+}
+
+pub type SenderRunContext = (String, String, String);
+
+pub fn sender_run_context(tx: &Transaction<'_>, run: &str) -> PResult<Option<SenderRunContext>> {
+    Ok(tx.query_row(
+        "SELECT i.id,i.fleet_id,r.state FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=?",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?)
+}
+
+pub fn instance_state(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
+    Ok(tx.query_row("SELECT state FROM instances WHERE id=?", [instance], |row| row.get(0))?)
+}
+
+pub fn run_cancelled(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
+    Ok(tx.query_row("SELECT cancel_requested FROM runs WHERE id=?", [run], |row| row.get(0))?)
+}
+
+pub fn previous_inbox_message(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String, i64)>> {
+    Ok(tx.query_row(
+        "SELECT id,correlation_id,depth FROM messages WHERE inbox_run_id=?",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?)
+}
+
+pub fn board_roots_for_instance(tx: &Transaction<'_>, instance: &str) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare("SELECT root_id FROM board_members WHERE instance_id=? ORDER BY root_id")?;
+    statement.query_map([instance], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn source_run_message_count(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
+    Ok(tx.query_row("SELECT count(*) FROM messages WHERE source_run_id=?", [run], |row| row.get(0))?)
+}
+
+pub fn causation_context(tx: &Transaction<'_>, id: &str) -> PResult<Option<(String, i64)>> {
+    Ok(tx.query_row("SELECT correlation_id,depth FROM messages WHERE id=?", [id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
+}
+
+pub fn backlog_counts(tx: &Transaction<'_>, recipient: &str) -> PResult<(i64, i64)> {
+    let total = tx.query_row(
+        "SELECT count(*) FROM messages WHERE delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL)",
+        [], |row| row.get(0))?;
+    let recipient_total = tx.query_row(
+        "SELECT count(*) FROM messages WHERE recipient_id=? AND (delivery_state='pending' OR inbox_state IN ('pending','queued','running') OR (inbox_state='unknown' AND inbox_resolved_at IS NULL))",
+        [recipient], |row| row.get(0))?;
+    Ok((total, recipient_total))
+}
+
+pub fn correlation_count(tx: &Transaction<'_>, correlation: &str) -> PResult<i64> {
+    Ok(tx.query_row("SELECT count(*) FROM messages WHERE correlation_id=?", [correlation], |row| row.get(0))?)
+}
+
+pub struct MessageInsert<'a> {
+    pub id: &'a str,
+    pub sender_kind: &'a str,
+    pub sender_instance: Option<&'a str>,
+    pub source_run: Option<&'a str>,
+    pub recipient: &'a str,
+    pub text: &'a str,
+    pub correlation: &'a str,
+    pub causation: Option<&'a str>,
+    pub depth: i64,
+    pub at: i64,
+}
+
+pub fn insert_message(tx: &Transaction<'_>, message: MessageInsert<'_>) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO messages(id,sender_kind,sender_instance_id,source_run_id,recipient_id,text,correlation_id,causation_id,depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        params![message.id, message.sender_kind, message.sender_instance, message.source_run, message.recipient, message.text, message.correlation, message.causation, message.depth, message.at],
+    )?;
+    Ok(())
+}
+
+pub fn recruited_member_exists(tx: &Transaction<'_>, instance: &str, root: &str) -> PResult<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_members WHERE instance_id=? AND root_id=? AND run_id IS NOT NULL)", params![instance, root], |row| row.get(0))?)
+}
+
+pub fn recruit_member(tx: &Transaction<'_>, instance: &str, root: &str, message: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO board_members(instance_id,root_id,via_message,recruited_at) VALUES(?,?,?,?) ON CONFLICT(instance_id,root_id) DO NOTHING",
+        params![instance, root, message, at],
+    )?;
+    Ok(())
 }
