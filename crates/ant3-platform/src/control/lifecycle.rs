@@ -62,12 +62,11 @@ impl Store {
 
 impl Store {
     pub fn transition(&self, agent: &str, action: &str) -> PResult<Value> {
-        self.transaction(|tx| {
-            crate::lifecycle::reconcile(tx)?;
-            if action == "drain" {
-                return crate::lifecycle::drain(tx, agent, false);
-            }
-            let state = ant3_storage::repositories::lifecycle::instance_state_tx(tx, agent)?
+        if action != "drain" {
+            self.reconcile_lifecycle()?;
+            let state = self
+                .database()
+                .instance_state(agent)?
                 .ok_or_else(|| fault(404, "instance_not_found"))?;
             let next = match (state.as_str(), action) {
                 ("ready" | "suspended", "terminate") => "terminated",
@@ -78,14 +77,13 @@ impl Store {
                 ("ready", "resume") => "ready",
                 _ => return Err(fault(409, "invalid_transition_or_instance_busy")),
             };
-            ant3_storage::repositories::lifecycle::set_instance_state_tx(tx, agent, next)?;
-            event(
-                tx,
-                "instance.transitioned",
-                agent,
-                json!({"from":state,"to":next}),
-            )?;
-            Ok(json!({"id":agent,"state":next}))
+            return self
+                .database()
+                .transition_instance(agent, next, None, now());
+        }
+        self.transaction(|tx| {
+            crate::lifecycle::reconcile(tx)?;
+            crate::lifecycle::drain(tx, agent, false)
         })
     }
     pub fn instance_exists(&self, agent: &str) -> PResult<bool> {

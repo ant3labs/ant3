@@ -72,6 +72,39 @@ pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn instance_state(&self, agent: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row("SELECT state FROM instances WHERE id=?", [agent], |row| row.get(0))
+            .optional()?)
+    }
+
+    pub fn transition_instance(
+        &self,
+        agent: &str,
+        state: &str,
+        reason: Option<&str>,
+        at: i64,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let previous = instance_state_tx(tx, agent)?
+                .ok_or_else(|| crate::fault(404, "instance_not_found"))?;
+            set_instance_state_tx(tx, agent, state)?;
+            let mut body = serde_json::json!({"from":previous,"to":state});
+            if let Some(reason) = reason {
+                body["reason"] = serde_json::Value::String(reason.to_owned());
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "instance.transitioned",
+                agent,
+                &body,
+                at,
+            )?;
+            Ok(serde_json::json!({"id":agent,"state":state}))
+        })
+    }
+
     pub fn instance_exists(&self, agent: &str) -> PResult<bool> {
         let connection = self.lock()?;
         Ok(connection.query_row(
