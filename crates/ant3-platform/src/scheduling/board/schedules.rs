@@ -343,25 +343,21 @@ struct Change {
 }
 
 fn describe(tx: &Transaction<'_>, id: &str, detail: bool) -> PResult<Value> {
-    let mut value=tx.query_row(
-        "SELECT s.due_at,s.interval_ms,o.calendar,coalesce(o.paused,0),w.path,t.title,s.last_task_id,coalesce(o.reminder,0)
-         FROM board_schedules s JOIN board_tasks t ON t.id=s.task_id
-         LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
-         LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",
-        [id],|r| {
-            let due=r.get::<_,i64>(0)?;
-            let interval=r.get::<_,Option<i64>>(1)?;
-            let calendar=r.get::<_,Option<String>>(2)?;
-            let paused=r.get::<_,bool>(3)?;
-            let file=r.get::<_,Option<String>>(4)?;
-            let at=DateTime::<Utc>::from_timestamp_millis(due).map(|v|v.to_rfc3339());
-            let rule=if let Some(path)=file.as_ref(){json!({"file":path})}
-                else if let Some(rule)=calendar{json!({"calendar":serde_json::from_str::<Value>(&rule).unwrap_or_default()})}
-                else if let Some(ms)=interval{json!({"every_ms":ms})}
-                else {json!({"at":at})};
-            Ok(json!({"id":id,"title":r.get::<_,String>(5)?,"paused":paused,"reminder":r.get::<_,bool>(7)?,"rule":rule,
-                "next_at":if paused || file.is_some(){None}else{at},"last_task_id":r.get::<_,Option<String>>(6)?}))
-        }).optional()?.ok_or_else(||fault(404,"schedule_not_found"))?;
+    let (due, interval, calendar, paused, file, title, last_task_id, reminder) =
+        ant3_storage::repositories::schedules::schedule_record(tx, id)?
+            .ok_or_else(|| fault(404, "schedule_not_found"))?;
+    let at = DateTime::<Utc>::from_timestamp_millis(due).map(|value| value.to_rfc3339());
+    let rule = if let Some(path) = file.as_ref() {
+        json!({"file": path})
+    } else if let Some(rule) = calendar {
+        json!({"calendar": serde_json::from_str::<Value>(&rule).unwrap_or_default()})
+    } else if let Some(ms) = interval {
+        json!({"every_ms": ms})
+    } else {
+        json!({"at": at})
+    };
+    let mut value = json!({"id":id,"title":title,"paused":paused,"reminder":reminder,"rule":rule,
+        "next_at":if paused || file.is_some(){None}else{at},"last_task_id":last_task_id});
     if detail {
         let task = task(tx, id)?;
         value["instructions"] = task["instructions"].clone();
@@ -374,14 +370,11 @@ pub(super) fn list(tx: &Transaction<'_>, id: Option<&str>) -> PResult<Value> {
     if let Some(id) = id {
         return describe(tx, id, true);
     }
-    let mut stmt = tx.prepare("SELECT task_id FROM board_schedules ORDER BY due_at,task_id")?;
-    let items = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .map(|id| describe(tx, &id?, false))
+    let items = ant3_storage::repositories::schedules::scheduled_ids(tx)?
+        .into_iter()
+        .map(|id| describe(tx, &id, false))
         .collect::<PResult<Vec<_>>>()?;
-    Ok(
-        json!({"now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),"timezone":iana_time_zone::get_timezone().ok(),"items":items}),
-    )
+    Ok(json!({"now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),"timezone":iana_time_zone::get_timezone().ok(),"items":items}))
 }
 
 pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {

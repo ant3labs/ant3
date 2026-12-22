@@ -1,6 +1,6 @@
 //! Storage-owned schedule tables and projections.
 use crate::PResult;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 pub fn upsert_schedule(
     tx: &Transaction<'_>,
@@ -89,4 +89,22 @@ pub fn schedule_due(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
 pub fn set_schedule_due(tx: &Transaction<'_>, task: &str, due: i64) -> PResult<()> {
     tx.execute("UPDATE board_schedules SET due_at=? WHERE task_id=?", params![due, task])?;
     Ok(())
+}
+
+pub type ScheduleRecord = (i64, Option<i64>, Option<String>, bool, Option<String>, String, Option<String>, bool);
+
+pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<ScheduleRecord>> {
+    Ok(tx.query_row(
+        "SELECT s.due_at,s.interval_ms,o.calendar,coalesce(o.paused,0),w.path,t.title,s.last_task_id,coalesce(o.reminder,0)
+         FROM board_schedules s JOIN board_tasks t ON t.id=s.task_id
+         LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
+         LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",
+        [task], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+    ).optional()?)
+}
+
+pub fn scheduled_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare("SELECT task_id FROM board_schedules ORDER BY due_at,task_id")?;
+    statement.query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
