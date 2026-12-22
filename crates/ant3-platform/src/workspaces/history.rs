@@ -12,12 +12,9 @@ impl Store {
         if previous.as_deref() == after {
             return Ok(());
         }
-        self.transaction(|tx| {
-            let task = ant3_storage::repositories::workspace_history::run_task(tx, run)?;
-            ant3_storage::repositories::workspace_history::record(
-                tx, path, &task, run, previous.as_deref(), after, now(), before,
-            )
-        })
+        self.database().record_workspace_change(
+            path, run, previous.as_deref(), after, now(), before,
+        )
     }
 
     pub fn workspace_changes(
@@ -26,17 +23,12 @@ impl Store {
         path: Option<&str>,
         before: Option<i64>,
     ) -> PResult<Value> {
-        self.transaction(|tx| {
-            ant3_storage::repositories::workspace_history::changes(
-                tx, task, path, before.unwrap_or(i64::MAX),
-            )
-        })
+        self.database()
+            .workspace_changes(task, path, before.unwrap_or(i64::MAX))
     }
 
     pub fn workspace_previous_bytes(&self, seq: i64) -> PResult<Vec<u8>> {
-        let (hash, bytes) = self.transaction(|tx|
-            ant3_storage::repositories::workspace_history::previous_bytes(tx, seq)
-        )?;
+        let (hash, bytes) = self.database().workspace_previous_bytes(seq)?;
         if digest(&bytes) != hash {
             return Err(fault(409, "workspace_version_corrupt"));
         }
