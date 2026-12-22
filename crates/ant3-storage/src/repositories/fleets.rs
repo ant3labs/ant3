@@ -172,23 +172,24 @@ pub fn desired_count(tx: &Transaction<'_>, fleet: &str) -> PResult<i64> {
     )?)
 }
 
-pub fn insert_operation_command(
-    tx: &Transaction<'_>,
-    command: &str,
-    fingerprint: &str,
-    response: &str,
-    operation_id: &str,
-    fleet: &str,
-    kind: &str,
-    revision: i64,
-    target: i64,
-    at: i64,
-) -> PResult<()> {
+pub struct OperationCommand<'a> {
+    pub command: &'a str,
+    pub fingerprint: &'a str,
+    pub response: &'a str,
+    pub operation_id: &'a str,
+    pub fleet: &'a str,
+    pub kind: &'a str,
+    pub revision: i64,
+    pub target: i64,
+    pub at: i64,
+}
+
+pub fn insert_operation_command(tx: &Transaction<'_>, input: OperationCommand<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO commands(scope,key,fingerprint,response,operation_id,operation_fleet_id,
             operation_kind,operation_revision,operation_target_count,operation_state,operation_created_at,operation_order)
          VALUES('platform',?,?,?,?,?,?,?,?,'pending',?,(SELECT coalesce(max(operation_order),0)+1 FROM commands WHERE operation_order IS NOT NULL))",
-        rusqlite::params![command, fingerprint, response, operation_id, fleet, kind, revision, target, at],
+        rusqlite::params![input.command, input.fingerprint, input.response, input.operation_id, input.fleet, input.kind, input.revision, input.target, input.at],
     )?;
     Ok(())
 }
@@ -207,38 +208,40 @@ pub fn fleet_template(
         .optional()?)
 }
 
-pub fn insert_fleet(
-    tx: &Transaction<'_>,
-    id: &str,
-    name: &str,
-    version: &str,
-    snapshot: &str,
-    mode: &str,
-    desired: usize,
-    ttl: Option<u64>,
-    at: i64,
-) -> PResult<()> {
+pub struct FleetInsert<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    pub snapshot: &'a str,
+    pub mode: &'a str,
+    pub desired: usize,
+    pub ttl: Option<u64>,
+    pub at: i64,
+}
+
+pub fn insert_fleet(tx: &Transaction<'_>, input: FleetInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'provisioning',1,?,?)",
-        rusqlite::params![id, name, version, snapshot, mode, desired, ttl, at],
+        rusqlite::params![input.id, input.name, input.version, input.snapshot, input.mode, input.desired, input.ttl, input.at],
     )?;
     Ok(())
 }
 
-pub fn insert_ready_instance(
-    tx: &Transaction<'_>,
-    id: &str,
-    fleet: &str,
-    name: &str,
-    version: &str,
-    snapshot: &str,
-    created_at: i64,
-    expires_at: Option<i64>,
-    slot: usize,
-) -> PResult<()> {
+pub struct ReadyInstance<'a> {
+    pub id: &'a str,
+    pub fleet: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    pub snapshot: &'a str,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub slot: usize,
+}
+
+pub fn insert_ready_instance(tx: &Transaction<'_>, input: ReadyInstance<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,1)",
-        rusqlite::params![id, fleet, name, version, snapshot, created_at, expires_at, slot],
+        rusqlite::params![input.id, input.fleet, input.name, input.version, input.snapshot, input.created_at, input.expires_at, input.slot],
     )?;
     Ok(())
 }

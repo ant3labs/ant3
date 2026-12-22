@@ -42,38 +42,36 @@ impl Store {
         if prompt.trim().is_empty() || prompt.len()>4096 {return Err(fault(400,"invalid_approval"));}
         self.transaction(|tx| {
             let id = format!("approval:{}",new_id());
-            let scoped = tx.query_row(
-                "SELECT m.root_id, EXISTS(SELECT 1 FROM task_approval_context WHERE root_id=m.root_id AND task_scope=1)
-                 FROM runs r JOIN board_members m ON m.run_id=r.id JOIN board_tasks t ON t.id=m.root_id
-                 WHERE r.id=? AND m.claimed_task_id IS NOT NULL AND r.state='running' AND r.cancel_requested=0
-                   AND t.state IN ('pending','running','waiting') AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=r.id)",
-                [run], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))
-            ).optional()?;
+            let scoped = ant3_storage::repositories::interaction::scoped_approval(tx, run)?;
             let (root, granted) = match scoped {
                 Some((root, granted)) => (Some(root), granted),
                 None => {
-                    let direct = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND state='running' AND cancel_requested=0
-                            AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?))
-                         AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
-                        params![run, run, run],
-                        |row| row.get::<_, bool>(0),
-                    )?;
+                    let direct = ant3_storage::repositories::interaction::direct_approval_available(tx, run)?;
                     if !direct {
                         return Err(fault(409, "approval_unavailable"));
                     }
                     (None, false)
                 }
             };
-            tx.execute("INSERT INTO run_approvals(id,run_id,prompt,expires_at,decision) VALUES(?,?,?,?,?)",
-                params![id,run,prompt,now()+super::runs::QUESTION_TIMEOUT_MS,granted.then_some(true)])?;
+            ant3_storage::repositories::interaction::insert_approval(
+                tx,
+                &id,
+                run,
+                prompt,
+                now() + super::runs::QUESTION_TIMEOUT_MS,
+                granted,
+            )?;
             if granted {
                 event(tx,"run.approval_decided",run,json!({"id":id,"allowed":true,"scope":"task","automatic":true}))?;
             } else {
                 let can_allow_task = root.is_some();
                 if let Some(root) = root {
-                    tx.execute("INSERT INTO task_approval_context(approval_id,root_id,mode) VALUES(?,?,json_extract(?,'$'))",
-                        params![id,root,serde_json::to_string(&mode)?])?;
+                    ant3_storage::repositories::interaction::insert_approval_context(
+                        tx,
+                        &id,
+                        &root,
+                        &serde_json::to_string(&mode)?,
+                    )?;
                 }
                 event(tx,"run.question",run,json!({"kind":"approval","id":id,"prompt":prompt,"choices":["允许一次","拒绝"],"approval_mode":mode,"can_allow_task":can_allow_task}))?;
             }
@@ -82,16 +80,13 @@ impl Store {
     }
 
     pub fn approval_decision(&self, run: &str, id: &str) -> PResult<Option<bool>> {
-        self.transaction(|tx| Ok(tx.query_row("SELECT CASE WHEN a.expires_at<=?3 OR r.state!='running' OR r.cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) THEN 0 ELSE a.decision END FROM run_approvals a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.id=?2",params![run,id,now()],|row|row.get(0))?))
+        self.transaction(|tx| ant3_storage::repositories::interaction::approval_decision(tx, run, id, now()))
     }
 
     pub fn close_approval(&self, run: &str, id: &str) -> PResult<()> {
         self.transaction(|tx| {
-            let closed = tx.execute(
-                "UPDATE run_approvals SET decision=0 WHERE run_id=? AND id=? AND decision IS NULL",
-                params![run, id],
-            )?;
-            if closed == 1 {
+            let closed = ant3_storage::repositories::interaction::close_approval(tx, run, id)?;
+            if closed {
                 event(tx, "run.approval_closed", run, json!({"id":id}))?;
             }
             Ok(())
@@ -108,31 +103,19 @@ impl Store {
         self.transaction(|tx| {
             let view=crate::board::task(tx,task)?;
             let root=view["root_id"].as_str().unwrap();
-            let row=tx.query_row("SELECT a.run_id,a.command_key,a.decision,COALESCE(c.task_scope,0)
-                FROM run_approvals a JOIN board_members m ON m.run_id=a.run_id
-                LEFT JOIN task_approval_context c ON c.approval_id=a.id WHERE a.id=? AND m.root_id=?",
-                params![id,root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<bool>>(2)?,row.get::<_,bool>(3)?))).optional()?.ok_or_else(||fault(409,"question_closed"))?;
+            let row = ant3_storage::repositories::interaction::approval_record(tx, id, root)?
+                .ok_or_else(|| fault(409, "question_closed"))?;
             if row.1.as_deref()==Some(key) && row.2==Some(allow) && row.3==task_scope {return Ok(view);}
             if !matches!(view["state"].as_str(), Some("pending" | "running" | "waiting")) {
                 return Err(fault(409,"question_closed"));
             }
-            let changed=tx.execute("UPDATE run_approvals SET decision=?,command_key=? WHERE id=? AND decision IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM runs r WHERE r.id=run_approvals.run_id AND r.state='running' AND r.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id))",params![allow,key,id,now()])?;
-            if changed!=1 {return Err(fault(409,"question_closed"));}
+            let changed = ant3_storage::repositories::interaction::apply_approval(tx, id, allow, key, now())?;
+            if !changed {return Err(fault(409,"question_closed"));}
             let scope = if task_scope { "task" } else { "once" };
             event(tx,"run.approval_decided",&row.0,json!({"id":id,"allowed":allow,"scope":scope}))?;
             if task_scope {
-                let changed = tx.execute("UPDATE task_approval_context SET task_scope=1 WHERE approval_id=? AND root_id=?
-                    AND EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state IN ('pending','running','waiting'))",
-                    params![id,root,root])?;
-                if changed != 1 {return Err(fault(409,"question_closed"));}
-                let mut statement = tx.prepare(
-                    "UPDATE run_approvals SET decision=1 WHERE decision IS NULL AND expires_at>?
-                     AND run_id IN (SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
-                         WHERE m.root_id=? AND r.state='running' AND r.cancel_requested=0
-                           AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=r.id))
-                     RETURNING id,run_id")?;
-                let pending = statement.query_map(params![now(),root],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
-                    .collect::<Result<Vec<_>,_>>()?;
+                let (changed, pending) = ant3_storage::repositories::interaction::allow_task_approvals(tx, id, root, now())?;
+                if !changed { return Err(fault(409, "question_closed")); }
                 for (other,run) in pending {
                     event(tx,"run.approval_decided",&run,json!({"id":other,"allowed":true,"scope":scope,"automatic":true}))?;
                 }
@@ -145,29 +128,17 @@ impl Store {
     pub fn decide_run_approval(&self, run: &str, id: &str, allow: bool, key: &str) -> PResult<Value> {
         crate::board::key_valid(key)?;
         self.transaction(|tx| {
-            let previous: Option<(Option<String>, Option<bool>)> = tx
-                .query_row(
-                    "SELECT command_key,decision FROM run_approvals
-                     WHERE run_id=? AND id=?
-                       AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
-                    params![run, id, run],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
+            let previous = ant3_storage::repositories::interaction::direct_approval_record(tx, run, id)?;
             let Some((command_key, decision)) = previous else {
                 return Err(fault(404, "approval_not_found"));
             };
             if command_key.as_deref() == Some(key) && decision == Some(allow) {
                 return Ok(json!({"run_id":run,"approval_id":id,"allowed":allow}));
             }
-            let changed = tx.execute(
-                "UPDATE run_approvals SET decision=?,command_key=?
-                 WHERE run_id=? AND id=? AND decision IS NULL AND expires_at>?
-                   AND EXISTS(SELECT 1 FROM runs WHERE id=? AND state='running' AND cancel_requested=0)
-                   AND NOT EXISTS(SELECT 1 FROM board_members WHERE run_id=?)",
-                params![allow, key, run, id, now(), run, run],
+            let changed = ant3_storage::repositories::interaction::apply_direct_approval(
+                tx, run, id, allow, key, now(),
             )?;
-            if changed != 1 {
+            if !changed {
                 return Err(fault(409, "approval_closed"));
             }
             event(tx, "run.approval_decided", run, json!({"id":id,"allowed":allow,"scope":"once"}))?;
@@ -215,10 +186,7 @@ impl Store {
     }
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
-        Ok(self.lock()?.query_row(
-            "SELECT state!='running' OR cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=runs.id)
-             FROM runs WHERE id=?", [run], |row| row.get(0),
-        )?)
+        self.transaction(|tx| ant3_storage::repositories::interaction::run_should_stop(tx, run))
     }
 
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {

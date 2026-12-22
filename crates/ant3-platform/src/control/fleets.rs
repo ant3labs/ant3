@@ -77,15 +77,17 @@ fn receipt(
     let response = json!({"operation_id":op,"fleet_id":fleet,"revision":revision,"desired_count":target,"state":"pending","links":{"operation":format!("/api/v1/operations/{op}"),"fleet":format!("/api/v1/agent-fleets/{fleet}")}});
     fleet_storage::insert_operation_command(
         tx,
-        command,
-        fingerprint,
-        &response.to_string(),
-        &op,
-        fleet,
-        kind,
-        revision,
-        target,
-        now(),
+        fleet_storage::OperationCommand {
+            command,
+            fingerprint,
+            response: &response.to_string(),
+            operation_id: &op,
+            fleet,
+            kind,
+            revision,
+            target,
+            at: now(),
+        },
     )?;
     event(
         tx,
@@ -330,17 +332,16 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     let snapshot = crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &plan.parameters)?
         .to_string();
     let fleet = new_id();
-    fleet_storage::insert_fleet(
-        tx,
-        &fleet,
-        &plan.preset_name,
-        &plan.preset_version,
-        &snapshot,
-        &plan.mode,
-        plan.count,
-        plan.ttl_seconds,
-        now(),
-    )?;
+    fleet_storage::insert_fleet(tx, fleet_storage::FleetInsert {
+        id: &fleet,
+        name: &plan.preset_name,
+        version: &plan.preset_version,
+        snapshot: &snapshot,
+        mode: &plan.mode,
+        desired: plan.count,
+        ttl: plan.ttl_seconds,
+        at: now(),
+    })?;
     enable_slots(tx, &fleet, plan.count)?;
     event(
         tx,
@@ -392,17 +393,16 @@ impl Store {
             let mut ids=vec![];
             for slot in 0..input.count {
                 let agent=new_id();
-                fleet_storage::insert_ready_instance(
-                    tx,
-                    &agent,
-                    &fleet,
-                    &input.preset_name,
-                    &input.preset_version,
-                    &snapshot,
-                    now(),
+                fleet_storage::insert_ready_instance(tx, fleet_storage::ReadyInstance {
+                    id: &agent,
+                    fleet: &fleet,
+                    name: &input.preset_name,
+                    version: &input.preset_version,
+                    snapshot: &snapshot,
+                    created_at: now(),
                     expires_at,
                     slot,
-                )?;
+                })?;
                 fleet_storage::insert_fulfilled_slot(tx, &fleet, slot, &agent)?;
                 event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
                 ids.push(agent);
