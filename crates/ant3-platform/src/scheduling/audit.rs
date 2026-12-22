@@ -326,26 +326,6 @@ fn settle(
     )
 }
 
-fn authorized(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
-    let id = ant3_storage::repositories::audit::authorized_run(tx, run)?;
-    detail(tx, &id.ok_or_else(|| fault(403, "audit_run_not_authorized"))?)
-}
-
-fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
-    ant3_storage::repositories::audit::read_ranges(tx, verification)
-}
-
-fn all_read(tx: &Transaction<'_>, verification: &str, total: usize) -> PResult<bool> {
-    let mut end = 0;
-    for (from, to) in read_ranges(tx, verification)? {
-        if from > end {
-            return Ok(false);
-        }
-        end = end.max(to);
-    }
-    Ok(end >= total)
-}
-
 /// Advance every active audit: allocate a fresh reviewer, dispatch its Run,
 /// settle verdicts, auto-accept passes and requeue failures with feedback.
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
@@ -581,18 +561,16 @@ impl Store {
         {
             return Err(fault(400, "invalid_audit_verdict"));
         }
-        self.transaction(|tx| {
-            let prior = ant3_storage::repositories::audit::prior_verdict(tx, run)?;
-            if let Some((id, prior)) = prior {
-                return if serde_json::from_str::<Value>(&prior)? == *verdict {
-                    Ok(json!({"id":id,"accepted":true,"effective":"after_run_succeeds"}))
-                } else {
-                    Err(fault(409, "audit_verdict_immutable"))
-                };
-            }
-            let job = authorized(tx, run)?;
+        let prior = self.database().audit_prior_verdict(run)?;
+        if let Some((id, prior)) = prior {
+            return if serde_json::from_str::<Value>(&prior)? == *verdict {
+                Ok(json!({"id":id,"accepted":true,"effective":"after_run_succeeds"}))
+            } else {
+                Err(fault(409, "audit_verdict_immutable"))
+            };
+        }
+        let (job, body) = self.database().audit_submission_context(run)?;
             if status == "passed" {
-                let body = ant3_storage::repositories::audit::evidence(tx, job["id"].as_str().unwrap())?;
                 let evidence = serde_json::from_str::<Value>(&body)?;
                 if job["review_level"] == "L4" && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
                     return Err(fault(409,"audit_objectives_required"));
@@ -607,20 +585,10 @@ impl Store {
                 if evidence["coverage"]["unresolved"].as_array().is_some_and(|gaps| !gaps.is_empty()) {
                     return Err(fault(409, "audit_coverage_unresolved"));
                 }
-                if evidence["incomplete"] == true || !all_read(tx, job["id"].as_str().unwrap(), body.chars().count())? {
+                if evidence["incomplete"] == true || !self.database().audit_evidence_complete(run, body.chars().count())? {
                     return Err(fault(409, "audit_evidence_incomplete"));
                 }
             }
-            ant3_storage::repositories::audit::set_verdict(
-                tx, job["id"].as_str().unwrap(), verdict,
-            )?;
-            event(
-                tx,
-                "board.audit_verdict_submitted",
-                job["task_id"].as_str().unwrap(),
-                json!({"id":job["id"],"run_id":run,"status":status}),
-            )?;
-            Ok(json!({"id":job["id"],"accepted":true,"effective":"after_run_succeeds"}))
-        })
+        self.database().submit_audit_verdict(run, verdict, status)
     }
 }

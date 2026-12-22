@@ -357,6 +357,62 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_prior_verdict(&self, run: &str) -> PResult<Option<(String, String)>> {
+        self.transaction(|tx| prior_verdict(tx, run))
+    }
+
+    pub fn audit_submission_context(&self, run: &str) -> PResult<(Value, String)> {
+        self.transaction(|tx| {
+            let id = authorized_run(tx, run)?
+                .ok_or_else(|| crate::fault(403, "audit_run_not_authorized"))?;
+            Ok((detail(tx, &id)?, evidence(tx, &id)?))
+        })
+    }
+
+    pub fn audit_evidence_complete(&self, run: &str, total: usize) -> PResult<bool> {
+        self.transaction(|tx| {
+            let id = authorized_run(tx, run)?
+                .ok_or_else(|| crate::fault(403, "audit_run_not_authorized"))?;
+            let mut end = 0;
+            for (from, to) in read_ranges(tx, &id)? {
+                if from > end {
+                    return Ok(false);
+                }
+                end = end.max(to);
+            }
+            Ok(end >= total)
+        })
+    }
+
+    pub fn submit_audit_verdict(
+        &self,
+        run: &str,
+        verdict: &Value,
+        status: &str,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some((id, prior)) = prior_verdict(tx, run)? {
+                return if serde_json::from_str::<Value>(&prior)? == *verdict {
+                    Ok(serde_json::json!({"id":id,"accepted":true,"effective":"after_run_succeeds"}))
+                } else {
+                    Err(crate::fault(409, "audit_verdict_immutable"))
+                };
+            }
+            let id = authorized_run(tx, run)?
+                .ok_or_else(|| crate::fault(403, "audit_run_not_authorized"))?;
+            let job = detail(tx, &id)?;
+            set_verdict(tx, &id, verdict)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.audit_verdict_submitted",
+                job["task_id"].as_str().unwrap_or_default(),
+                &serde_json::json!({"id":id,"run_id":run,"status":status}),
+                crate::now(),
+            )?;
+            Ok(serde_json::json!({"id":id,"accepted":true,"effective":"after_run_succeeds"}))
+        })
+    }
+
     pub fn audit_evidence_page(
         &self,
         run: &str,
