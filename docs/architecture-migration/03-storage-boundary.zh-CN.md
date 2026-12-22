@@ -151,6 +151,8 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 
 Pending audit 的 Fleet allocation、reviewer instance 检查和 Run dispatch 已经迁入 `reconcile_pending_storage` 与 `Database::dispatch_audit`，剩余审计 SQL 集中在 verdict、auto-rework 和 knowledge settlement。
 
+Completed reviewer Run 的 verdict 预处理已经迁入 `reconcile_verdict_storage`，`AuditVerdictCommand` 负责 verification settle、review record、rework state、energy 和 Trace。旧事务链目前主要剩 knowledge settlement 和兼容收尾。
+
 本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
 
 数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。

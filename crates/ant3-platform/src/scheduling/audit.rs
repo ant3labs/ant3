@@ -270,6 +270,157 @@ pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
     Ok(())
 }
 
+pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
+    for job in store.database().audit_active_details()? {
+        if job["state"] != "running" {
+            continue;
+        }
+        let Some(run) = job["run_id"].as_str() else {
+            continue;
+        };
+        let (run_state, cancelled) = store.database().audit_run_state_cancel(run)?;
+        if ["queued", "running"].contains(&run_state.as_str()) {
+            continue;
+        }
+        let task_id = job["task_id"].as_str().unwrap_or_default();
+        let task = store.board_task(task_id)?;
+        if run_state != "completed" || cancelled || job["verdict"].is_null() {
+            store.database().settle_audit(
+                ant3_storage::repositories::audit::AuditSettleCommand {
+                    id: job["id"].as_str().unwrap_or_default().to_owned(),
+                    task_id: task_id.to_owned(),
+                    state: "failed".into(),
+                    error: Some("audit_run_incomplete".into()),
+                    fleet_id: job["fleet_id"].as_str().map(str::to_owned),
+                    instance_id: job["instance_id"].as_str().map(str::to_owned),
+                },
+            )?;
+            continue;
+        }
+        let verdict = &job["verdict"];
+        let status = verdict["status"].as_str().unwrap_or("unknown");
+        let blocking = status == "failed"
+            && verdict["findings"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    matches!(item["severity"].as_str(), Some("blocking" | "correction"))
+                })
+            });
+        if (task["verification"].is_null() && !blocking) || task["review_state"] == "accepted" {
+            let state = match status {
+                "passed" => "passed",
+                "failed" => "changes-requested",
+                _ => "inconclusive",
+            };
+            store.database().apply_audit_verdict(
+                ant3_storage::repositories::audit::AuditVerdictCommand {
+                    id: job["id"].as_str().unwrap_or_default().to_owned(),
+                    task_id: task_id.to_owned(),
+                    task_run: task["run_id"].as_str().unwrap_or_default().to_owned(),
+                    audit_run: Some(run.to_owned()),
+                    state: state.into(),
+                    error: None,
+                    decision: None,
+                    feedback: None,
+                    result: task["result"].clone(),
+                    author: "verifier".into(),
+                    reset_rework: status == "passed",
+                    auto_rework: false,
+                    refund_root: None,
+                    refund_amount: 0,
+                    trace: None,
+                },
+            )?;
+            continue;
+        }
+        match status {
+            "passed" => {
+                let feedback = format!(
+                    "Independent audit {} passed: {}",
+                    job["id"].as_str().unwrap_or_default(),
+                    verdict["reason"].as_str().unwrap_or_default()
+                );
+                store.database().apply_audit_verdict(
+                    ant3_storage::repositories::audit::AuditVerdictCommand {
+                        id: job["id"].as_str().unwrap_or_default().to_owned(),
+                        task_id: task_id.to_owned(),
+                        task_run: task["run_id"].as_str().unwrap_or_default().to_owned(),
+                        audit_run: Some(run.to_owned()),
+                        state: "passed".into(),
+                        error: None,
+                        decision: Some("accepted".into()),
+                        feedback: Some(feedback),
+                        result: task["result"].clone(),
+                        author: "verifier".into(),
+                        reset_rework: true,
+                        auto_rework: false,
+                        refund_root: None,
+                        refund_amount: 0,
+                        trace: None,
+                    },
+                )?;
+            }
+            "failed" => {
+                let used = store.database().audit_turn_count(task_id)?.1;
+                let chain_exhausted = store.database().board_rework_round(
+                    task_id,
+                    ant3_core::algorithms::division::rework_cooldown_ms(
+                        store.database().task_rework_state(task_id)? + 1,
+                    ),
+                    ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+                )?;
+                let auto_rework = used < job["max_auto_reworks"].as_i64().unwrap_or_default()
+                    && !chain_exhausted;
+                let feedback = format!(
+                    "Independent audit {} requested changes: {}",
+                    job["id"].as_str().unwrap_or_default(),
+                    verdict["reason"].as_str().unwrap_or_default()
+                );
+                store.database().apply_audit_verdict(
+                    ant3_storage::repositories::audit::AuditVerdictCommand {
+                        id: job["id"].as_str().unwrap_or_default().to_owned(),
+                        task_id: task_id.to_owned(),
+                        task_run: task["run_id"].as_str().unwrap_or_default().to_owned(),
+                        audit_run: Some(run.to_owned()),
+                        state: "changes-requested".into(),
+                        error: None,
+                        decision: auto_rework.then_some("changes_requested".into()),
+                        feedback: auto_rework.then_some(feedback),
+                        result: task["result"].clone(),
+                        author: "verifier".into(),
+                        reset_rework: false,
+                        auto_rework,
+                        refund_root: None,
+                        refund_amount: 0,
+                        trace: None,
+                    },
+                )?;
+            }
+            _ => {
+                store.database().apply_audit_verdict(
+                    ant3_storage::repositories::audit::AuditVerdictCommand {
+                        id: job["id"].as_str().unwrap_or_default().to_owned(),
+                        task_id: task_id.to_owned(),
+                        task_run: task["run_id"].as_str().unwrap_or_default().to_owned(),
+                        audit_run: Some(run.to_owned()),
+                        state: "inconclusive".into(),
+                        error: None,
+                        decision: None,
+                        feedback: None,
+                        result: task["result"].clone(),
+                        author: "verifier".into(),
+                        reset_rework: false,
+                        auto_rework: false,
+                        refund_root: None,
+                        refund_amount: 0,
+                        trace: None,
+                    },
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
     let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];

@@ -2063,6 +2063,7 @@ impl Store {
         // command is migrated. Lifecycle reconciliation is already Storage-owned.
         crate::audit::reconcile_terminal_storage(self)?;
         crate::audit::reconcile_pending_storage(self)?;
+        crate::audit::reconcile_verdict_storage(self)?;
         self.board_transaction(crate::audit::reconcile)?;
         self.database()
             .reconcile_lifecycle(now(), settings.energy.unknown_cost)?;

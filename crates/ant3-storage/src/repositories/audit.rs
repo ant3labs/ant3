@@ -76,6 +76,34 @@ pub struct AuditDispatchCommand {
     pub root: String,
 }
 
+pub struct AuditTraceWrite {
+    pub root: String,
+    pub key: String,
+    pub kind: String,
+    pub amount: f64,
+    pub strength: f64,
+    pub reason: String,
+    pub run: String,
+}
+
+pub struct AuditVerdictCommand {
+    pub id: String,
+    pub task_id: String,
+    pub task_run: String,
+    pub audit_run: Option<String>,
+    pub state: String,
+    pub error: Option<String>,
+    pub decision: Option<String>,
+    pub feedback: Option<String>,
+    pub result: Value,
+    pub author: String,
+    pub reset_rework: bool,
+    pub auto_rework: bool,
+    pub refund_root: Option<String>,
+    pub refund_amount: i64,
+    pub trace: Option<AuditTraceWrite>,
+}
+
 pub fn insert_verification(tx: &Transaction<'_>, input: VerificationInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
@@ -390,6 +418,83 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn apply_audit_verdict(&self, command: AuditVerdictCommand) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let changed = settle_verification(
+                tx,
+                &command.id,
+                &command.state,
+                command.error.as_deref(),
+                crate::now(),
+            )?;
+            if !changed {
+                return Ok(false);
+            }
+            if let Some(decision) = &command.decision {
+                crate::repositories::board_transitions::record_review(
+                    tx,
+                    crate::repositories::board_transitions::ReviewRecord {
+                        task: &command.task_id,
+                        run: &command.task_run,
+                        decision,
+                        feedback: command.feedback.as_deref().unwrap_or_default(),
+                        result: &command.result,
+                        author: &command.author,
+                        at: crate::now(),
+                    },
+                )?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "board.task_reviewed",
+                    &command.task_id,
+                    &serde_json::json!({"run_id":command.task_run,"decision":decision,"feedback":command.feedback,"author_kind":command.author,"audit_id":command.id}),
+                    crate::now(),
+                )?;
+            }
+            if command.reset_rework {
+                set_rework_reset(tx, &command.task_id)?;
+            }
+            if command.auto_rework {
+                reset_task_for_rework(tx, &command.task_id)?;
+                mark_auto_rework(tx, &command.id)?;
+            }
+            if let Some(root) = &command.refund_root {
+                crate::repositories::energy::add_refunded(tx, root, command.refund_amount)?;
+                let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(tx, root)?;
+                if !crate::repositories::events::append_ledger_tx(
+                    tx,
+                    "board.energy_posted",
+                    root,
+                    command.audit_run.as_deref(),
+                    &serde_json::json!({"run_id":command.audit_run,"kind":"accept_refund","amount":command.refund_amount,"available":budget + refunded - spent - reserved}),
+                    crate::now(),
+                )? {
+                    return Err(crate::fault(409, "energy_already_settled"));
+                }
+            }
+            if let Some(trace) = &command.trace
+                && crate::repositories::events::append_ledger_tx(
+                    tx,
+                    "board.trace_deposited",
+                    &trace.root,
+                    Some(&trace.run),
+                    &serde_json::json!({"key":trace.key,"kind":trace.kind,"amount":trace.amount,"strength":trace.strength,"reason":trace.reason,"source_run_id":trace.run}),
+                    crate::now(),
+                )?
+            {
+                crate::repositories::traces::upsert(
+                    tx,
+                    &trace.root,
+                    &trace.key,
+                    &trace.kind,
+                    trace.strength,
+                    crate::now(),
+                )?;
+            }
+            Ok(true)
+        })
+    }
+
     pub fn audit_assign_fleet(&self, verification: &str, fleet: &str) -> PResult<()> {
         self.immediate_transaction(|tx| assign_fleet(tx, verification, fleet))
     }

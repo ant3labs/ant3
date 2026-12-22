@@ -261,6 +261,21 @@ impl crate::Database {
         self.transaction(|tx| super::board_transitions::child_counts(tx, parent))
     }
 
+    pub fn board_rework_round(&self, task: &str, cooldown_ms: i64, limit: usize) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let chain = super::board::task_rework_state(tx, task)? + 1;
+            super::board::set_rework_state(tx, task, chain, crate::now() + cooldown_ms)?;
+            super::events::append_tx(
+                tx,
+                "board.rework_cooldown",
+                task,
+                &serde_json::json!({"chain":chain,"cooldown_ms":cooldown_ms,"limit":limit}),
+                crate::now(),
+            )?;
+            Ok(chain > limit)
+        })
+    }
+
     pub fn board_trace_agent_keys(&self, run: &str) -> PResult<Vec<String>> {
         self.transaction(|tx| super::traces::agent_keys(tx, run))
     }
