@@ -22,6 +22,7 @@
 | ACP Board 暂停恢复（2026-12-23 复验） | Board control pause/resume | 通过 | Task `dc801154d9e84e9d828521b1a575a581`、Run `cc7177b08b8747a08d31257bcd4e67f9` 记录暂停、恢复和第二轮 ACP 结算，最终输出 `PAUSE_RESUME_OK` |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
+| 外部 MCP Server 导入 | `ExternalMcpPlugin::connect` + stdio Server | 通过 | 隔离 fake MCP Server 完成 `server/discover`、`tools/list` 和 `tools/call`。Ant³ 导入工具 `mcp.external.fake.echo_remote`，调用返回 `{"remote":true,"echo":"hello"}` |
 | MCP 写权限 | `--allow-write` | 状态变更和 ACP 执行通过，审查格式待补 | 隔离 daemon `7462` 上 `tools/call(instances_action)` 成功把实例 `58e4ad07f1234b8f941cde29c27bfc22` 从 `ready` 变为 `terminated`。隔离 daemon `7463` 上 `tools/call(board_publish)` 返回 Task `9edf90c5889143d6a714ef3e9d1245df`，Run `174d3468d2c347b7a00667ebd00e0eea` 通过 `mcp-board` ACP 返回 `MCP_BOARD_EXECUTED`，事件含 `execution.acp_started`、`execution.acp_result`、`execution.text_end` 和 `run.settled(completed)`。fake ACP 没有返回审查器要求的结构化 verdict，随后 audit Run 以 `audit_run_incomplete` 结束 |
 | Link / Gateway | 配对、Worker Connector、共享 Gateway | 通过 | 阶段 10 普通设备 Board 查询 `200`，Worker-only 端点按权限返回 `403`，撤销后 session 返回 `401` |
 | SSH transport | OpenSSH provider | 部分通过 | 阶段 10 provider 注册、HTTP fallback 和撤销通过，真实 SSH 正反向隧道及网络切换仍待设备验收 |
@@ -29,7 +30,7 @@
 
 ## 当前缺口
 
-- MCP 的只读 stdio 入口、`--allow-write` 的实例状态变更和 Board ACP 执行已经在当前 `main` 复核。官方模型驱动的 Board 审查闭环和外部 MCP Server 导入仍需要独立运行记录。
+- MCP 的只读 stdio 入口、外部 MCP Server 导入、`--allow-write` 的实例状态变更和 Board ACP 执行已经在当前 `main` 复核。官方模型驱动的 Board 审查闭环仍需要独立运行记录。
 - 设备连接的 HTTP Gateway、配对、撤销和 Worker Connector 已有真实证据。SSH 隧道、多设备网络切换和跨设备 Workshop 仍未完成。
 - ACP 跨 Run、daemon 重启、Board 暂停恢复和 Board 权限拒绝已有阶段 5 的真实记录。恢复失败后的完整 Board 结算证据仍需在执行器不支持 `session/load` 的 Board 场景中补充。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。
