@@ -70,6 +70,8 @@ flowchart LR
 | ACP 权限审批 | 未完成 | smoke executor 没有发起 `session/request_permission`，本轮未伪造审批结果 |
 | ACP 时间线 | 部分通过 | ACP 文本结果和 `stop_reason` 已回到统一报告，独立的事件游标核对还需下一轮完成 |
 
+隔离数据库启动还发现一个初始 schema 漂移并已修复。`schema.sql` 原先没有创建 `presets.retired`，而内置 Preset 种子已经依赖该列。补齐后，全新数据库可以完成 daemon 启动、模型服务保存、ACP Preset 发布、配置和 Fleet 创建。任务发布在最终 `task()` 回执投影阶段仍返回 `storage_sqlite_1`，说明 Board 回执查询还存在另一处初始 schema 或 SQL 投影不一致，任务板 ACP、审批和事件时间线验收暂时停在该处。
+
 验收过程中创建的 `stage5-acp-smoke` Preset/Fleet 属于现有数据库中的运行态记录。由于数据库中存在一个会在 daemon 恢复时重新出现的同名活动 Fleet，停止 daemon 后保留了这些记录，没有直接修改 SQLite 删除它们。正式验收应使用隔离数据目录并在获得该目录授权后运行，避免污染用户的既有数据库。
 
 ## 下一步
