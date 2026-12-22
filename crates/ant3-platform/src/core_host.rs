@@ -152,19 +152,17 @@ impl Store {
     }
 
     pub fn begin_core_operation(&self) -> PResult<Option<CoreOperation>> {
-        self.transaction(|tx| {
-            if !plugin_state::enabled(tx)? {
-                return Ok(None);
-            }
-            self.core_runtime
-                .host
-                .lock()
-                .map_err(|_| fault(500, "core_host_poisoned"))?
-                .start(CORE_ID)
-                .map_err(|error| fault(500, &error))?;
-            self.core_runtime.operations.fetch_add(1, Ordering::AcqRel);
-            Ok(Some(CoreOperation(self.core_runtime.clone())))
-        })
+        if !self.database().core_enabled()? {
+            return Ok(None);
+        }
+        self.core_runtime
+            .host
+            .lock()
+            .map_err(|_| fault(500, "core_host_poisoned"))?
+            .start(CORE_ID)
+            .map_err(|error| fault(500, &error))?;
+        self.core_runtime.operations.fetch_add(1, Ordering::AcqRel);
+        Ok(Some(CoreOperation(self.core_runtime.clone())))
     }
 
     pub fn require_core_operation(&self) -> PResult<CoreOperation> {
