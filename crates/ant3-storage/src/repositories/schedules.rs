@@ -144,6 +144,20 @@ pub struct UpdateScheduleRuleCommand<'a> {
     pub at: i64,
 }
 
+pub struct UpdateScheduleInstructionsCommand<'a> {
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub task: &'a str,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
+    pub publication: &'a str,
+    pub context: Option<&'a str>,
+    pub reminder: Option<bool>,
+    pub at: i64,
+}
+
 pub fn set_schedule_publication(tx: &Transaction<'_>, task: &str, publication: &str) -> PResult<()> {
     tx.execute("UPDATE board_schedules SET publication=? WHERE task_id=?", params![publication, task])?;
     Ok(())
@@ -668,6 +682,54 @@ impl crate::Database {
                 command.file_version,
             ) {
                 insert_file_watch(tx, command.task, folder, path, version)?;
+            }
+            if let Some(reminder) = command.reminder {
+                set_schedule_reminder(tx, command.task, reminder)?;
+            }
+            let response = serde_json::json!({"id":command.task});
+            crate::repositories::events::append_tx(
+                tx,
+                "board.schedule_changed",
+                command.task,
+                &serde_json::json!({"action":"update","schedule":response}),
+                command.at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                response,
+            )
+        })
+    }
+
+    pub fn update_schedule_instructions_command(
+        &self,
+        command: UpdateScheduleInstructionsCommand<'_>,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            schedule_record(tx, command.task)?
+                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            set_task_publication_fields(
+                tx,
+                command.task,
+                command.title,
+                command.instructions,
+                command.acceptance,
+            )?;
+            set_schedule_publication(tx, command.task, command.publication)?;
+            clear_conversation_context(tx, command.task)?;
+            if let Some(context) = command.context {
+                crate::repositories::conversation::save_context(tx, command.task, context)?;
             }
             if let Some(reminder) = command.reminder {
                 set_schedule_reminder(tx, command.task, reminder)?;

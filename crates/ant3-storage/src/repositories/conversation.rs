@@ -266,6 +266,19 @@ pub fn schedule_context(
         .to_string(),
     ))
 }
+
+impl crate::Database {
+    pub fn schedule_context(
+        &self,
+        task: &str,
+        reference: Option<&str>,
+        recent_limit: usize,
+        older_limit: usize,
+    ) -> PResult<Option<String>> {
+        self.transaction(|tx| schedule_context(tx, task, reference, recent_limit, older_limit))
+    }
+}
+
 pub fn authorized_root(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
     Ok(tx.query_row("SELECT b.root_id FROM board_members b JOIN board_tasks t ON t.id=b.claimed_task_id JOIN runs r ON r.id=b.run_id WHERE b.run_id=? AND t.run_id=r.id AND t.state='running' AND r.state='running' AND r.cancel_requested=0", [run], |row| row.get(0)).optional()?)
 }

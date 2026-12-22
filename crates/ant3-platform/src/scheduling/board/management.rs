@@ -434,6 +434,97 @@ fn update_schedule_rule_storage(
     schedules::list_storage(store, Some(&id))
 }
 
+fn update_schedule_instructions_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let original = args.clone();
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("update")
+        || fields
+            .keys()
+            .any(|key| !matches!(
+                key.as_str(),
+                "action" | "id" | "title" | "instructions" | "acceptance" | "reminder" | "command_key"
+            ))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let instructions = fields
+        .remove("instructions")
+        .map(serde_json::from_value::<String>)
+        .transpose()?
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let title = fields
+        .remove("title")
+        .map(serde_json::from_value::<String>)
+        .transpose()?;
+    let acceptance = fields
+        .remove("acceptance")
+        .map(serde_json::from_value::<String>)
+        .transpose()?;
+    let reminder = fields
+        .remove("reminder")
+        .map(serde_json::from_value::<bool>)
+        .transpose()?;
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let current = store.database().schedule_publication(&id)?;
+    let mut input: PublishInput = serde_json::from_str(&current)?;
+    input.instructions = instructions;
+    if let Some(title) = title {
+        input.title = title;
+    }
+    if let Some(acceptance) = acceptance {
+        input.acceptance = acceptance;
+    }
+    input.validate()?;
+    let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+    let context = store.database().schedule_context(
+        &id,
+        reference,
+        ant3_core::limits::CONVERSATION_RECENT_TURNS,
+        ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+    )?;
+    let mut fingerprint_fields = original
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    fingerprint_fields.remove("command_key");
+    let fingerprint = Value::Object(fingerprint_fields).to_string();
+    let publication = serde_json::to_string(&input)?;
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().update_schedule_instructions_command(
+        ant3_storage::repositories::schedules::UpdateScheduleInstructionsCommand {
+            scope: &scope,
+            key: &key,
+            fingerprint: &fingerprint,
+            task: &id,
+            title: &input.title,
+            instructions: &input.instructions,
+            acceptance: &input.acceptance,
+            publication: &publication,
+            context: context.as_deref(),
+            reminder,
+            at: now(),
+        },
+    )?;
+    schedules::list_storage(store, Some(&id))
+}
+
 fn cancel_schedule_storage(
     store: &Store,
     args: Value,
@@ -558,6 +649,13 @@ impl Store {
                             || args["reminder"].is_boolean()) =>
                 {
                     update_schedule_fields_storage(self, args, &root, turn)
+                }
+                "platform.schedule.change"
+                    if args["action"].as_str() == Some("update")
+                        && args["instructions"].is_string()
+                        && args["rule"].is_null() =>
+                {
+                    update_schedule_instructions_storage(self, args, &root, turn)
                 }
                 "platform.schedule.change"
                     if args["action"].as_str() == Some("update")
