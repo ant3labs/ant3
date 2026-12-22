@@ -890,6 +890,17 @@
     "ru": "Последняя ошибка: {}",
     "sv": "Senaste fel: {}"
   },
+  "命令已运行 {} 秒，输出 {} 字节，静默 {} 秒": {
+    "en": "Command has run for {}s, produced {} bytes, and been quiet for {}s",
+    "es": "El comando lleva {} s, produjo {} bytes y ha estado silencioso durante {} s",
+    "pt-BR": "O comando está em execução há {}s, produziu {} bytes e ficou silencioso por {}s",
+    "fr": "La commande s’exécute depuis {} s, a produit {} octets et est silencieuse depuis {} s",
+    "de": "Der Befehl läuft seit {} s, erzeugte {} Bytes und ist seit {} s still",
+    "ja": "コマンドは {} 秒実行され、{} バイトを出力し、{} 秒間出力がありません",
+    "ko": "명령이 {}초 동안 실행되었고 {}바이트를 출력했으며 {}초 동안 조용합니다",
+    "ru": "Команда выполняется {} с, выдала {} байт, тишина длится {} с",
+    "sv": "Kommandot har körts i {} s, producerat {} byte och varit tyst i {} s"
+  },
   "最近命令退出码 {}": {
     "en": "Last exit code: {}",
     "es": "Último código de salida: {}",

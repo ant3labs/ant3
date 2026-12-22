@@ -300,23 +300,16 @@ impl Model for StreamingModel {
 }
 #[async_trait::async_trait]
 impl Observer for RunObserver {
-    async fn on_event(&self, ctx: &Context, event: &Event) -> Result<()> {
+    async fn on_event(&self, _ctx: &Context, event: &Event) -> Result<()> {
         if event.kind == "command_update" {
-            let data = &event.data;
-            if let Some(answer) = data["answer"].as_str() {
-                let key = format!("command-answer-{}", data["cursor"]);
-                return observation(self.store.update_board_progress(&self.run, answer, &key).map(|_| ()), &event.kind);
-            }
-            let elapsed = data["elapsed_secs"].as_u64().unwrap_or_default();
-            let quiet = data["quiet_secs"].as_u64().unwrap_or_default();
-            let bytes = data["output_bytes"].as_u64().unwrap_or_default();
-            let message = if ctx.original_text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
-                format!("收到。当前命令已运行 {elapsed} 秒，累计输出 {bytes} 字节，最近 {quiet} 秒没有新输出。仅凭这些还无法判断是否卡住。")
-            } else {
-                format!("Update received. The command has been running for {elapsed}s with {bytes} bytes of output and no new output for {quiet}s. Silence alone does not confirm a stall.")
-            };
-            let key = format!("command-update-{}", data["cursor"]);
-            return observation(self.store.update_board_progress(&self.run, &message, &key).map(|_| ()), &event.kind);
+            return observation(
+                self.store.record(
+                    "execution.command_update",
+                    &self.run,
+                    json!({"sequence":event.sequence,"data":event.data}),
+                ),
+                &event.kind,
+            );
         }
         observation(self.store.record(
                 &format!("execution.{}", event.kind),

@@ -6,6 +6,7 @@
 
 - Native Worker 的 `execution.profile` 记录 `prompt_catalog` 和 `harness_prompt_catalog`。它们列出本版本 Worker、Core 和 Harness 内置提示词的 ID、用途、阶段和是否包含用户数据。
 - `ant3-harness` 的 `model_request` trace 保存经过上下文压缩和策略处理后的实际 `ModelInput`。这是判断某段文本是否真正发给模型的最终证据。
+- Worker 的命令等待状态通过 `execution.command_update` 保存为结构化事件。语言化展示由 Platform 根据显式 `Language` 在读取状态时完成，执行层不再根据任务文本猜测语言并拼接进度文案。
 - Preset、Plugin、Skill 和 ACP executor 提供的说明属于运行时扩展输入。它们不能伪装成内置提示词，审查时应同时查看 `model_request` 里的 `system` 和 `tools`。
 - 目录字段 `contains_user_data` 只描述提示词会拼接任务数据的事实，不代表该数据可以包含凭据。安全边界仍由工具权限、脱敏和回执校验负责。
 - 私有记忆写入使用 `ant3_plugin_api::security::safe_memory_text`。它检查 PEM、JWT、常见密钥格式、带凭据的 URL、凭据赋值结构和高置信度个人标识形状，不按 `secret`、`token`、`@` 或 `http://` 这些词单独拒绝正常文本。

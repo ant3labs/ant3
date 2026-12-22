@@ -238,6 +238,16 @@ fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String
                 Some("execution.model_started" | "execution.model_progress") => {
                     language.text("等待模型响应").to_owned()
                 }
+                Some("execution.command_update") => {
+                    let elapsed = step["elapsed_secs"].as_u64().unwrap_or_default();
+                    let bytes = step["output_bytes"].as_u64().unwrap_or_default();
+                    let quiet = step["quiet_secs"].as_u64().unwrap_or_default();
+                    language
+                        .text("命令已运行 {} 秒，输出 {} 字节，静默 {} 秒")
+                        .replacen("{}", &elapsed.to_string(), 1)
+                        .replacen("{}", &bytes.to_string(), 1)
+                        .replacen("{}", &quiet.to_string(), 1)
+                }
                 _ => language.text("执行中").to_owned(),
             },
         };
