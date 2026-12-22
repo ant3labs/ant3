@@ -55,3 +55,51 @@ pub fn set_verdict(tx: &Transaction<'_>, id: &str, verdict: &Value) -> PResult<(
     tx.execute("UPDATE board_verifications SET verdict=? WHERE id=?", params![verdict.to_string(), id])?;
     Ok(())
 }
+
+pub fn pending_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "SELECT id FROM board_verifications WHERE state='pending' AND expires_at<=? ORDER BY expires_at,id LIMIT 32",
+    )?;
+    statement.query_map([crate::now()], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn active_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare("SELECT id FROM board_verifications WHERE state IN ('pending','running') ORDER BY created_at,rowid")?;
+    statement.query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn source_digest(tx: &Transaction<'_>, id: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row(
+        "SELECT json_extract(evidence,'$.source_digest') FROM board_verifications WHERE id=?",
+        [id], |row| row.get(0),
+    )?)
+}
+
+pub fn authorized_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row(
+        "SELECT id FROM board_verifications WHERE run_id=? AND state='running'",
+        [run], |row| row.get(0),
+    ).optional()?)
+}
+
+pub fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
+    let stored: String = tx.query_row(
+        "SELECT coalesce(json_extract(evidence,'$.read_ranges'),'[]') FROM board_verifications WHERE id=?",
+        [verification], |row| row.get(0),
+    )?;
+    Ok(serde_json::from_str(&stored)?)
+}
+
+pub fn verification_total(tx: &Transaction<'_>, verification: &str) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT coalesce(json_array_length(json_extract(evidence,'$.read_ranges')),0) FROM board_verifications WHERE id=?",
+        [verification], |row| row.get(0),
+    )?)
+}
+
+pub fn set_rework_reset(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [task])?;
+    Ok(())
+}

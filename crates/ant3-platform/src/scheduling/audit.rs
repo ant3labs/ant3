@@ -366,21 +366,12 @@ fn settle(
 }
 
 fn authorized(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
-    let id: Option<String> = tx.query_row(
-        "SELECT v.id FROM board_verifications v JOIN runs r ON r.id=v.run_id JOIN instances i ON i.id=v.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND v.state='running' AND i.state='busy' AND v.expires_at>?",
-        params![run, now()],
-        |r| r.get(0),
-    ).optional()?;
+    let id = ant3_storage::repositories::audit::authorized_run(tx, run)?;
     detail(tx, &id.ok_or_else(|| fault(403, "audit_run_not_authorized"))?)
 }
 
 fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
-    let stored: String = tx.query_row(
-        "SELECT read_ranges FROM board_verifications WHERE id=?",
-        [verification],
-        |row| row.get(0),
-    )?;
-    Ok(serde_json::from_str(&stored)?)
+    ant3_storage::repositories::audit::read_ranges(tx, verification)
 }
 
 fn all_read(tx: &Transaction<'_>, verification: &str, total: usize) -> PResult<bool> {
@@ -397,13 +388,7 @@ fn all_read(tx: &Transaction<'_>, verification: &str, total: usize) -> PResult<b
 /// Advance every active audit: allocate a fresh reviewer, dispatch its Run,
 /// settle verdicts, auto-accept passes and requeue failures with feedback.
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    let mut stmt = tx.prepare(
-        "SELECT id FROM board_verifications WHERE state IN ('pending','running') ORDER BY created_at,rowid",
-    )?;
-    let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let ids = ant3_storage::repositories::audit::active_ids(tx)?;
     for id in ids {
         advance(tx, &id)?;
     }
@@ -420,7 +405,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
     if task["state"] != "completed" {
         return settle(tx, &job, "cancelled", Some("board_task_reopened"));
     }
-    let source_digest: Option<String> = tx.query_row("SELECT json_extract(evidence,'$.source_digest') FROM board_verifications WHERE id=?", [id], |row| row.get(0))?;
+    let source_digest = ant3_storage::repositories::audit::source_digest(tx, id)?;
     if digest(&task["result"].to_string()) != source_digest.as_deref().unwrap_or_else(|| job["evidence_digest"].as_str().unwrap()) {
         return settle(tx, &job, "stale", Some("board_result_changed"));
     }
