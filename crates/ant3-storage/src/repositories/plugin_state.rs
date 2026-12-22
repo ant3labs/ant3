@@ -30,6 +30,15 @@ impl crate::Database {
 
     pub fn core_activity(&self, at: i64) -> PResult<Activity> {
         let connection = self.lock()?;
+        let enabled: Option<String> = connection
+            .query_row("SELECT value FROM settings WHERE key=?", [KEY], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let enabled = enabled
+            .map(|value| serde_json::from_str::<bool>(&value))
+            .transpose()?
+            .unwrap_or(true);
         let executions = connection.query_row(
             "SELECT count(*) FROM (
                 SELECT run_id FROM board_members WHERE processed=0 AND run_id IS NOT NULL
@@ -50,7 +59,7 @@ impl crate::Database {
             |row| row.get(0),
         )?;
         Ok(Activity {
-            enabled: self.core_enabled()?,
+            enabled,
             executions,
             routing,
             pending_tasks,

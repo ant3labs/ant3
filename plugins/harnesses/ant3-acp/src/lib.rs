@@ -35,7 +35,11 @@ pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
 use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
 
 #[derive(Clone, Default)]
-pub struct AcpExecutors(Arc<BTreeMap<String, Executor>>, Arc<Vec<AgentDisplay>>);
+pub struct AcpExecutors(
+    Arc<BTreeMap<String, Executor>>,
+    Arc<Vec<AgentDisplay>>,
+    Arc<Mutex<HashMap<String, ActiveSession>>>,
+);
 
 pub struct SelectedRequest {
     pub choice: AgentChoice,
@@ -288,7 +292,11 @@ impl AcpExecutors {
                 executors.insert(entry.id.clone(), entry);
             }
         }
-        Ok(Self(Arc::new(executors), Arc::new(display)))
+        Ok(Self(
+            Arc::new(executors),
+            Arc::new(display),
+            Arc::new(Mutex::default()),
+        ))
     }
 
     pub fn display(&self) -> &[AgentDisplay] {
@@ -323,7 +331,7 @@ impl AcpExecutors {
             workspace,
             mode,
             choice: Some(choice),
-            sessions: Mutex::default(),
+            sessions: self.2.clone(),
             host,
         };
         runner.run(
@@ -350,9 +358,10 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
+#[derive(Clone)]
 struct ActiveSession {
     executor: String,
-    session: Session,
+    session: Arc<Mutex<Session>>,
 }
 
 struct AcpSessionRunner {
@@ -360,7 +369,7 @@ struct AcpSessionRunner {
     executors: AcpExecutors,
     store: Store,
     workspace: PathBuf,
-    sessions: Mutex<HashMap<String, ActiveSession>>,
+    sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
     choice: Option<AgentChoice>,
     host: AcpHost,
 }
@@ -399,13 +408,14 @@ impl AcpSessionRunner {
             .0
             .get(&input.executor)
             .ok_or_else(|| Error::new("acp_executor_not_registered"))?;
-        let mut sessions = self.sessions.lock().await;
+        let sessions = self.sessions.clone();
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
         let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
             .map_err(Error::new)?;
-        if input.session_id.is_none() && sessions.len() == MAX_SESSIONS {
+        let requested_handle = input.session_id.clone();
+        if requested_handle.is_none() && sessions.lock().await.len() == MAX_SESSIONS {
             return Err(Error::new("acp_session_limit"));
         }
         let changes = self.host.workspace.start(
@@ -413,60 +423,18 @@ impl AcpSessionRunner {
             &self.workspace,
             &input.track_paths,
         ).await?;
-        let (handle, mut session) = if let Some(handle) = input.session_id {
-            if let Some(active) = sessions.remove(&handle) {
-                if active.executor != input.executor {
-                    return Err(Error::new("acp_session_not_found"));
-                }
-                (handle, active.session)
-            } else {
-                std::fs::create_dir_all(&self.workspace)
-                    .map_err(|_| Error::new("workspace_io_error"))?;
-                let workspace = self
-                    .workspace
-                    .canonicalize()
-                    .map_err(|_| Error::new("workspace_io_error"))?;
-                let parent = self.workspace.parent().and_then(|p| p.canonicalize().ok());
-                if workspace.parent() != parent.as_deref()
-                    || workspace.file_name() != self.workspace.file_name()
-                {
-                    return Err(Error::new("acp_workspace_outside_instance"));
-                }
-                let settings = self
-                    .store
-                    .settings_config()
-                    .map_err(|error| Error::new(error.1))?;
-                let default_model = settings
-                    .acp_default_models
-                    .get(&input.executor)
-                    .map(String::as_str);
-                let setup = Session::resume(
-                    executor,
-                    &workspace,
-                    self.choice.as_ref(),
-                    default_model,
-                    changes.as_deref(),
-                    &self.host,
-                    &handle,
-                );
-                let session = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => Err("cancelled"),
-                    result = tokio::time::timeout(Duration::from_secs(30), setup) => {
-                        result.unwrap_or(Err("acp_setup_timeout"))
-                    }
-                };
-                let mut session = session.map_err(|error| {
-                    let _ = timeline.failure(error);
-                    Error::new(error)
-                })?;
-                if self.store.board_run(&context.event_id).ok().flatten().is_some()
-                    && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none())
-                {
-                    session.approval_context = Some((self.store.clone(), context.event_id.clone(), input.executor.clone(), self.mode));
-                }
-                (handle, session)
+        let existing = if let Some(handle) = requested_handle.as_deref() {
+            let sessions = sessions.lock().await;
+            let active = sessions.get(handle).cloned();
+            if active.as_ref().is_some_and(|active| active.executor != input.executor) {
+                return Err(Error::new("acp_session_not_found"));
             }
+            active.map(|active| (handle.to_owned(), active.session))
+        } else {
+            None
+        };
+        let (handle, session) = if let Some(existing) = existing {
+            existing
         } else {
             std::fs::create_dir_all(&self.workspace)
                 .map_err(|_| Error::new("workspace_io_error"))?;
@@ -480,8 +448,6 @@ impl AcpSessionRunner {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let task_run = self.store.board_run(&context.event_id).ok().flatten().is_some()
-                && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none());
             let settings = self
                 .store
                 .settings_config()
@@ -490,30 +456,60 @@ impl AcpSessionRunner {
                 .acp_default_models
                 .get(&input.executor)
                 .map(String::as_str);
-            let setup = Session::open(
-                executor,
-                &workspace,
-                self.choice.as_ref(),
-                default_model,
-                changes.as_deref(),
-                &self.host,
-            );
-            let session = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Err("cancelled"),
-                result = tokio::time::timeout(Duration::from_secs(30), setup) => {
-                    result.unwrap_or(Err("acp_setup_timeout"))
+            let session = if let Some(handle) = requested_handle.as_deref() {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err("cancelled"),
+                    result = tokio::time::timeout(Duration::from_secs(30), Session::resume(
+                        executor,
+                        &workspace,
+                        self.choice.as_ref(),
+                        default_model,
+                        changes.as_deref(),
+                        &self.host,
+                        handle,
+                    )) => result.unwrap_or(Err("acp_setup_timeout")),
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err("cancelled"),
+                    result = tokio::time::timeout(Duration::from_secs(30), Session::open(
+                        executor,
+                        &workspace,
+                        self.choice.as_ref(),
+                        default_model,
+                        changes.as_deref(),
+                        &self.host,
+                    )) => result.unwrap_or(Err("acp_setup_timeout")),
                 }
             };
             let mut session = session.map_err(|error| {
                 let _ = timeline.failure(error);
                 Error::new(error)
             })?;
-            if task_run {
-                session.approval_context = Some((self.store.clone(), context.event_id.clone(), input.executor.clone(), self.mode));
+            if self.store.board_run(&context.event_id).ok().flatten().is_some()
+                && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none())
+            {
+                session.approval_context = Some((
+                    self.store.clone(),
+                    context.event_id.clone(),
+                    input.executor.clone(),
+                    self.mode,
+                ));
             }
-            (uuid::Uuid::new_v4().to_string(), session)
+            let handle = requested_handle.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let session = Arc::new(Mutex::new(session));
+            sessions.lock().await.insert(
+                handle.clone(),
+                ActiveSession {
+                    executor: input.executor.clone(),
+                    session: session.clone(),
+                },
+            );
+            (handle, session)
         };
+        let mut session = session.lock().await;
 
         let turn = session
             .turn(&input.prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
@@ -522,7 +518,6 @@ impl AcpSessionRunner {
         timeline.finish(&turn).map_err(Error::new)?;
         match turn {
             Ok(reply) => {
-                sessions.insert(handle.clone(), ActiveSession { executor: input.executor.clone(), session });
                 Ok(json!({
                         "executor":input.executor,"session_id":handle,
                         "output":reply.text,"output_truncated":reply.truncated,"stop_reason":reply.reason

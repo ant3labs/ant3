@@ -173,6 +173,7 @@ pub(crate) fn instantiate_configured_storage(
     {
         let configuration: Configuration = serde_json::from_str(&value)?;
         let mut snapshot = definition;
+        snapshot["configuration"] = serde_json::to_value(&configuration)?;
         if let Some(instructions) = &configuration.instructions {
             snapshot["instructions"] = json!(instructions);
         }
