@@ -3,12 +3,11 @@ use ant3_storage::now;
 use ant3_plugin_api::permissions;
 use crate::identity::new_id;
 use crate::{
-    board::{AttachmentInput, attachments, receipt, replay},
+    board::{AttachmentInput, attachments},
     language::Language,
-    store::{Store, event},
+    store::Store,
 };
 use ant3::session::Session;
-use rusqlite::Transaction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -66,28 +65,9 @@ impl Store {
     pub fn decide_scoped_approval(&self,task:&str,id:&str,allow:bool,task_scope:bool,key:&str) -> PResult<Value> {
         if task_scope && !allow { return Err(fault(400,"invalid_approval")); }
         crate::board::key_valid(key)?;
-        self.transaction(|tx| {
-            let view=crate::board::task(tx,task)?;
-            let root=view["root_id"].as_str().unwrap();
-            let row = ant3_storage::repositories::interaction::approval_record(tx, id, root)?
-                .ok_or_else(|| fault(409, "question_closed"))?;
-            if row.1.as_deref()==Some(key) && row.2==Some(allow) && row.3==task_scope {return Ok(view);}
-            if !matches!(view["state"].as_str(), Some("pending" | "running" | "waiting")) {
-                return Err(fault(409,"question_closed"));
-            }
-            let changed = ant3_storage::repositories::interaction::apply_approval(tx, id, allow, key, now())?;
-            if !changed {return Err(fault(409,"question_closed"));}
-            let scope = if task_scope { "task" } else { "once" };
-            event(tx,"run.approval_decided",&row.0,json!({"id":id,"allowed":allow,"scope":scope}))?;
-            if task_scope {
-                let (changed, pending) = ant3_storage::repositories::interaction::allow_task_approvals(tx, id, root, now())?;
-                if !changed { return Err(fault(409, "question_closed")); }
-                for (other,run) in pending {
-                    event(tx,"run.approval_decided",&run,json!({"id":other,"allowed":true,"scope":scope,"automatic":true}))?;
-                }
-            }
-            crate::board::task(tx,task)
-        })
+        self.database()
+            .decide_scoped_approval(task, id, allow, task_scope, key, now())?;
+        self.board_task(task)
     }
 
     /// Decide an approval belonging to a direct, boardless execution.
@@ -99,28 +79,8 @@ impl Store {
     pub fn control_task_run(&self, task: &str, input: &RunControl, key: &str) -> PResult<Value> {
         let run = &input.run_id;
         crate::board::key_valid(key)?;
-        let scope = format!("run-control:{task}");
-        let fingerprint = format!("{run}:{}", input.pause);
-        self.transaction(|tx| {
-            if crate::board::replay(tx, &scope, key, &fingerprint)?.is_some() {
-                return crate::board::task(tx, task);
-            }
-            let changed = if input.pause {
-                ant3_storage::repositories::interaction::pause_run_for_task(tx, task, run)?
-            } else {
-                ant3_storage::repositories::interaction::resume_run_for_task(tx, task, run, now())?
-            };
-            if changed != 1 {
-                return Err(fault(409, "run_control_unavailable"));
-            }
-            if input.pause {
-                ant3_storage::repositories::interaction::close_run_approvals(tx, run)?;
-            }
-            let kind = if input.pause { "run.pause_requested" } else { "run.resume_requested" };
-            event(tx, kind, run, json!({"task_id":task}))?;
-            crate::board::receipt(tx, &scope, key, &fingerprint, json!({}))?;
-            crate::board::task(tx, task)
-        })
+        self.database().control_task_run(task, run, input.pause, key, now())?;
+        self.board_task(task)
     }
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
@@ -143,70 +103,34 @@ impl Store {
         let fingerprint = if files.is_empty() { String::new() } else {
             attachments::fingerprint(&(queued, input), files)?
         };
-        self.transaction(|tx| {
-            let root = ant3_storage::repositories::interaction::task_root(tx, task)?
-                .ok_or_else(|| fault(404, "board_task_not_found"))?;
-            let scope = format!("input-files:{root}");
-            let replayed = replay(tx, &scope, key, &fingerprint)?.is_some();
-            if queued {
-                if let Some((previous, target)) = ant3_storage::repositories::interaction::followup_record(tx, &root, key)? {
-                    if previous != text || input.run_id.as_ref().is_some_and(|run|run!=&target)
-                        || (!files.is_empty() && !replayed) {
-                        return Err(fault(409,"idempotency_conflict"));
-                    }
-                    return crate::board::task(tx, task);
-                }
-            } else if let Some((seq, previous, question, run)) = ant3_storage::repositories::interaction::task_input_record(tx, &root, key)? {
-                if previous != text || question != input.question_id || (question.is_none() && run != input.run_id)
-                    || (!files.is_empty() && !replayed) {
-                    return Err(fault(409,"idempotency_conflict"));
-                }
-                return Ok(json!({"seq":seq,"task_id":root,"status":"received"}));
-            }
-            let mut body = json!({"text":text});
-            if !files.is_empty() {
-                // The receipt binds the exact file range to this message, including
-                // the handoff from a queued follow-up to a checkpointed input.
-                if ant3_storage::repositories::interaction::input_command_exists(tx, &root, key)? {
-                    return Err(fault(409,"idempotency_conflict"));
-                }
-                let start = ant3_storage::repositories::interaction::attachment_count(tx, &root)?;
-                attachments::insert(tx, &root, files)?;
-                body["attachment_start"] = json!(start);
-                body["attachment_count"] = json!(files.len());
-                receipt(tx, &scope, key, &fingerprint, json!([start, start + files.len()]))?;
-            }
-            if queued {
-                let task_view = crate::board::task(tx, task)?;
-                let run = input.run_id.as_deref().or_else(||task_view["run_id"].as_str()).ok_or_else(||fault(409,"task_not_running"))?;
-                if !ant3_storage::repositories::interaction::insert_followup(tx, &root, run, key, text)? {return Err(fault(409,"recipient_not_running"));}
-                body["mode"] = json!("follow_up");
-                body["run_id"] = json!(run);
-                event(tx,"task.input_received",&root,body)?;
-                return Ok(task_view);
-            }
-            let run = if let Some(question_id) = &input.question_id {
-                let run = ant3_storage::repositories::interaction::question_run(tx, &root, question_id, now())?
-                    .ok_or_else(||fault(409,"question_closed"))?;
-                ant3_storage::repositories::interaction::wake_run(tx, &run, now())?;
-                Some(run)
-            } else {
-                let active = ant3_storage::repositories::interaction::active_input_run(tx, &root, input.run_id.as_deref())?;
-                if !active {
-                    let code = if input.run_id.is_some() { "recipient_not_running" } else { "task_not_running" };
-                    return Err(fault(409,code));
-                }
-                input.run_id.clone()
-            };
-            let seq = ant3_storage::repositories::interaction::insert_task_input(
-                tx, &root, run.as_deref(), input.question_id.as_deref(), key, text, now(),
-            )?;
-            body["seq"] = json!(seq);
-            body["question_id"] = json!(input.question_id);
-            body["run_id"] = json!(run);
-            event(tx,"task.input_received",&root,body)?;
-            Ok(json!({"seq":seq,"task_id":root,"status":"received"}))
-        })
+        let input_files = files
+            .iter()
+            .map(|item| ant3_storage::repositories::interaction::InputAttachment {
+                name: &item.name,
+                media_type: &item.media_type,
+                content: &item.content,
+            })
+            .collect::<Vec<_>>();
+        let result = self.database().submit_task_input(
+            &ant3_storage::repositories::interaction::TaskInputCommand {
+                task,
+                text,
+                question_id: input.question_id.as_deref(),
+                run_id: input.run_id.as_deref(),
+                key,
+                queued,
+                fingerprint: &fingerprint,
+                attachments: &input_files,
+                max_attachments: attachments::MAX_ATTACHMENTS,
+                max_attachment_bytes: attachments::MAX_ATTACHMENT_BYTES,
+                at: now(),
+            },
+        )?;
+        if result.task_view {
+            self.board_task(task)
+        } else {
+            Ok(result.response)
+        }
     }
 
     pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {
@@ -253,32 +177,16 @@ impl Store {
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
-        // Reserve the writer before reading the input cursor. A deferred WAL
-        // snapshot cannot be upgraded if another connection commits meanwhile.
-        self.board_transaction(|tx| {
-            let paused = ant3_storage::repositories::interaction::paused(tx, run)?;
-            if paused {
-                return Err(fault(409, "cancelled"));
-            }
-            if latest_input(tx, run)? != cursor {
-                return Ok(false);
-            }
-            ant3_storage::Database::save_session(tx, agent, revision, session)
-                .map_err(|error| fault(409, &error.code))?;
-            let mut closed = closed;
-            if closed && let Some((seq,root,text,key)) = ant3_storage::repositories::interaction::pending_followup(tx, run)? {
-                let command_key = key.unwrap_or_else(new_id);
-                ant3_storage::repositories::interaction::insert_delivered_input(tx, &root, run, &command_key, &text, now())?;
-                ant3_storage::repositories::interaction::mark_followup_delivered(tx, seq)?;
-                closed=false;
-            }
-            let previous = ant3_storage::repositories::interaction::cursor_value(tx, run)?;
-            ant3_storage::repositories::interaction::upsert_cursor(tx, run, cursor, closed)?;
-            if cursor > previous.unwrap_or(0) {
-                event(tx, "run.input_applied", run, json!({"through_input":cursor}))?;
-            }
-            Ok(true)
-        })
+        self.database()
+            .checkpoint_operator_input(&ant3_storage::repositories::interaction::CheckpointOperatorInput {
+                run,
+                agent,
+                revision,
+                session,
+                cursor,
+                closed,
+                at: now(),
+            })
         .map_err(crate::store::session_error)
     }
 
@@ -287,18 +195,12 @@ impl Store {
     }
 
     pub fn task_execution_status_in(&self, task: &str, language: Language) -> PResult<Value> {
-        self.transaction(|tx| {
-            let task = crate::board::task(tx, task)?;
-            let root = task["root_id"].as_str().unwrap_or_default();
-            let rows = ant3_storage::repositories::interaction::execution_status_rows(tx, root)?;
-            let summary = execution_summary(&task, &rows, language);
-            Ok(json!({"task_id":task["id"],"state":task["state"],"runs":rows,"questions":task["questions"],"can_continue":task["can_continue"],"summary":summary}))
-        })
+        let task = self.board_task(task)?;
+        let root = task["root_id"].as_str().unwrap_or_default();
+        let rows = self.database().execution_status_rows(root)?;
+        let summary = execution_summary(&task, &rows, language);
+        Ok(json!({"task_id":task["id"],"state":task["state"],"runs":rows,"questions":task["questions"],"can_continue":task["can_continue"],"summary":summary}))
     }
-}
-
-fn latest_input(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
-    ant3_storage::repositories::interaction::latest_input(tx, run)
 }
 
 fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String {

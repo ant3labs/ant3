@@ -1,5 +1,6 @@
 //! Storage-owned approval and run-control operations.
 use crate::PResult;
+use ant3::session::Session;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
@@ -357,6 +358,41 @@ pub fn input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
 
 pub type OperatorInputRow = (i64, String, Option<String>, Option<String>);
 
+pub struct InputAttachment<'a> {
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub content: &'a [u8],
+}
+
+pub struct TaskInputResult {
+    pub response: Value,
+    pub task_view: bool,
+}
+
+pub struct TaskInputCommand<'a> {
+    pub task: &'a str,
+    pub text: &'a str,
+    pub question_id: Option<&'a str>,
+    pub run_id: Option<&'a str>,
+    pub key: &'a str,
+    pub queued: bool,
+    pub fingerprint: &'a str,
+    pub attachments: &'a [InputAttachment<'a>],
+    pub max_attachments: usize,
+    pub max_attachment_bytes: usize,
+    pub at: i64,
+}
+
+pub struct CheckpointOperatorInput<'a> {
+    pub run: &'a str,
+    pub agent: &'a str,
+    pub revision: u64,
+    pub session: &'a Session,
+    pub cursor: i64,
+    pub closed: bool,
+    pub at: i64,
+}
+
 pub fn operator_input_rows(
     tx: &Transaction<'_>,
     run: &str,
@@ -377,6 +413,234 @@ pub fn operator_input_rows(
 }
 
 impl crate::Database {
+    /// Apply a board-scoped approval and its task-wide propagation atomically.
+    /// Returns true when the command was already applied for the same key.
+    pub fn decide_scoped_approval(
+        &self,
+        task: &str,
+        id: &str,
+        allow: bool,
+        task_scope: bool,
+        key: &str,
+        at: i64,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let view = crate::repositories::board::task_base(tx, task)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            let root = view["root_id"]
+                .as_str()
+                .ok_or_else(|| crate::fault(500, "board_task_root_missing"))?;
+            let row = approval_record(tx, id, root)?
+                .ok_or_else(|| crate::fault(409, "question_closed"))?;
+            if row.1.as_deref() == Some(key) && row.2 == Some(allow) && row.3 == task_scope {
+                return Ok(true);
+            }
+            if !matches!(view["state"].as_str(), Some("pending" | "running" | "waiting")) {
+                return Err(crate::fault(409, "question_closed"));
+            }
+            if !apply_approval(tx, id, allow, key, at)? {
+                return Err(crate::fault(409, "question_closed"));
+            }
+            let scope = if task_scope { "task" } else { "once" };
+            crate::repositories::events::append_tx(
+                tx,
+                "run.approval_decided",
+                &row.0,
+                &serde_json::json!({"id":id,"allowed":allow,"scope":scope}),
+                at,
+            )?;
+            if task_scope {
+                let (changed, pending) = allow_task_approvals(tx, id, root, at)?;
+                if !changed {
+                    return Err(crate::fault(409, "question_closed"));
+                }
+                for (other, run) in pending {
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "run.approval_decided",
+                        &run,
+                        &serde_json::json!({"id":other,"allowed":true,"scope":scope,"automatic":true}),
+                        at,
+                    )?;
+                }
+            }
+            Ok(false)
+        })
+    }
+
+    /// Pause or resume a task run, preserving command replay and event ordering.
+    /// Returns true when the command was already applied for the same key.
+    pub fn control_task_run(
+        &self,
+        task: &str,
+        run: &str,
+        pause: bool,
+        key: &str,
+        at: i64,
+    ) -> PResult<bool> {
+        let scope = format!("run-control:{task}");
+        let fingerprint = format!("{run}:{pause}");
+        self.immediate_transaction(|tx| {
+            if crate::repositories::board_transitions::replay(tx, &scope, key, &fingerprint)?
+                .is_some()
+            {
+                return Ok(true);
+            }
+            let changed = if pause {
+                pause_run_for_task(tx, task, run)?
+            } else {
+                resume_run_for_task(tx, task, run, at)?
+            };
+            if changed != 1 {
+                return Err(crate::fault(409, "run_control_unavailable"));
+            }
+            if pause {
+                close_run_approvals(tx, run)?;
+            }
+            let kind = if pause {
+                "run.pause_requested"
+            } else {
+                "run.resume_requested"
+            };
+            crate::repositories::events::append_tx(
+                tx,
+                kind,
+                run,
+                &serde_json::json!({"task_id":task}),
+                at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                &scope,
+                key,
+                &fingerprint,
+                serde_json::json!({}),
+            )?;
+            Ok(false)
+        })
+    }
+
+    pub fn submit_task_input(&self, command: &TaskInputCommand<'_>) -> PResult<TaskInputResult> {
+        self.immediate_transaction(|tx| {
+            let root = task_root(tx, command.task)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            let scope = format!("input-files:{root}");
+            let replayed = crate::repositories::board_transitions::replay(
+                tx,
+                &scope,
+                command.key,
+                command.fingerprint,
+            )?
+            .is_some();
+            if command.queued {
+                if let Some((previous, target)) = followup_record(tx, &root, command.key)? {
+                    if previous != command.text
+                        || command.run_id.is_some_and(|run| run != target)
+                        || (!command.attachments.is_empty() && !replayed)
+                    {
+                        return Err(crate::fault(409, "idempotency_conflict"));
+                    }
+                    return Ok(TaskInputResult { response: Value::Null, task_view: true });
+                }
+            } else if let Some((seq, previous, question, run)) = task_input_record(tx, &root, command.key)? {
+                if previous != command.text
+                    || question.as_deref() != command.question_id
+                    || (question.is_none() && run.as_deref() != command.run_id)
+                    || (!command.attachments.is_empty() && !replayed)
+                {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(TaskInputResult {
+                    response: serde_json::json!({"seq":seq,"task_id":root,"status":"received"}),
+                    task_view: false,
+                });
+            }
+            let mut body = serde_json::json!({"text":command.text});
+            if !command.attachments.is_empty() {
+                if input_command_exists(tx, &root, command.key)? {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                let (count, bytes) = crate::registry::board::attachment_usage(tx, &root)?;
+                let added_bytes = command.attachments.iter().map(|item| item.content.len()).sum::<usize>();
+                if count + command.attachments.len() > command.max_attachments
+                    || bytes + added_bytes > command.max_attachment_bytes
+                {
+                    return Err(crate::fault(413, "task_attachments_limit"));
+                }
+                let records = command.attachments
+                    .iter()
+                    .map(|item| crate::registry::board::AttachmentRecord {
+                        name: item.name,
+                        media_type: item.media_type,
+                        content: item.content,
+                    })
+                    .collect::<Vec<_>>();
+                crate::registry::board::insert_attachments(tx, &root, count, &records)?;
+                body["attachment_start"] = serde_json::json!(count);
+                body["attachment_count"] = serde_json::json!(command.attachments.len());
+                crate::repositories::board_transitions::receipt(
+                    tx,
+                    &scope,
+                    command.key,
+                    command.fingerprint,
+                    serde_json::json!([count, count + command.attachments.len()]),
+                )?;
+            }
+            if command.queued {
+                let task_view = crate::repositories::board::task_base(tx, command.task)?
+                    .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+                let run = command.run_id
+                    .or_else(|| task_view["run_id"].as_str())
+                    .ok_or_else(|| crate::fault(409, "task_not_running"))?;
+                if !insert_followup(tx, &root, run, command.key, command.text)? {
+                    return Err(crate::fault(409, "recipient_not_running"));
+                }
+                body["mode"] = serde_json::json!("follow_up");
+                body["run_id"] = serde_json::json!(run);
+                crate::repositories::events::append_tx(
+                    tx,
+                    "task.input_received",
+                    &root,
+                    &body,
+                    command.at,
+                )?;
+                return Ok(TaskInputResult { response: Value::Null, task_view: true });
+            }
+            let run = if let Some(question_id) = command.question_id {
+                let run = question_run(tx, &root, question_id, command.at)?
+                    .ok_or_else(|| crate::fault(409, "question_closed"))?;
+                wake_run(tx, &run, command.at)?;
+                Some(run)
+            } else {
+                let active = active_input_run(tx, &root, command.run_id)?;
+                if !active {
+                    let code = if command.run_id.is_some() {
+                        "recipient_not_running"
+                    } else {
+                        "task_not_running"
+                    };
+                    return Err(crate::fault(409, code));
+                }
+                command.run_id.map(str::to_owned)
+            };
+            let seq = insert_task_input(tx, &root, run.as_deref(), command.question_id, command.key, command.text, command.at)?;
+            body["seq"] = serde_json::json!(seq);
+            body["question_id"] = serde_json::json!(command.question_id);
+            body["run_id"] = serde_json::json!(run);
+            crate::repositories::events::append_tx(
+                tx,
+                "task.input_received",
+                &root,
+                &body,
+                command.at,
+            )?;
+            Ok(TaskInputResult {
+                response: serde_json::json!({"seq":seq,"task_id":root,"status":"received"}),
+                task_view: false,
+            })
+        })
+    }
+
     pub fn request_approval(
         &self,
         id: &str,
@@ -475,6 +739,47 @@ impl crate::Database {
         self.transaction(|tx| {
             let cursor = input_cursor(tx, run)?;
             Ok((cursor, operator_input_rows(tx, run, cursor)?))
+        })
+    }
+
+    pub fn execution_status_rows(&self, root: &str) -> PResult<Vec<Value>> {
+        self.transaction(|tx| execution_status_rows(tx, root))
+    }
+
+    pub fn checkpoint_operator_input(
+        &self,
+        command: &CheckpointOperatorInput<'_>,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            if paused(tx, command.run)? {
+                return Err(crate::fault(409, "cancelled"));
+            }
+            if latest_input(tx, command.run)? != command.cursor {
+                return Ok(false);
+            }
+            crate::Database::save_session(tx, command.agent, command.revision, command.session)
+                .map_err(|error| crate::fault(409, &error.code))?;
+            let mut closed = command.closed;
+            if closed
+                && let Some((seq, root, text, key)) = pending_followup(tx, command.run)?
+            {
+                let command_key = key.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+                insert_delivered_input(tx, &root, command.run, &command_key, &text, command.at)?;
+                mark_followup_delivered(tx, seq)?;
+                closed = false;
+            }
+            let previous = cursor_value(tx, command.run)?;
+            upsert_cursor(tx, command.run, command.cursor, closed)?;
+            if command.cursor > previous.unwrap_or(0) {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.input_applied",
+                    command.run,
+                    &serde_json::json!({"through_input":command.cursor}),
+                    command.at,
+                )?;
+            }
+            Ok(true)
         })
     }
 

@@ -6,15 +6,39 @@ pub(crate) const MAX_FILES: usize = 64;
 /// A continuation reuses the root ID but advances created_at. A revision keeps
 /// created_at, and its previous result lives on the reviewed run.
 pub(crate) fn manifest(tx: &Transaction<'_>, task: &str) -> PResult<(Vec<Value>, bool)> {
-    let mut files = ant3_storage::repositories::delivery::manifest_rows(tx, task, MAX_FILES + 1)?
+    let mut files = manifest_rows(ant3_storage::repositories::delivery::manifest_rows(
+        tx,
+        task,
+        MAX_FILES + 1,
+    )?);
+    let truncated = files.len() > MAX_FILES;
+    files.truncate(MAX_FILES);
+    Ok((files, truncated))
+}
+
+fn manifest_rows(rows: Vec<ant3_storage::repositories::delivery::ManifestRow>) -> Vec<Value> {
+    rows
         .into_iter().map(|(id,name,bytes,digest,source_run,priority)| json!({
             "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
             "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
             "url":format!("ant3-artifact:{id}")
-        })).collect::<Vec<_>>();
-    let truncated = files.len() > MAX_FILES;
-    files.truncate(MAX_FILES);
-    Ok((files, truncated))
+        })).collect()
+}
+
+fn index_from_files(mut files: Vec<Value>, mut truncated: bool) -> Value {
+    let mut entries = vec![];
+    let mut remaining = 6144;
+    for file in files.drain(..) {
+        let item = json!({"id":file["id"],"name":file["name"],"role":file["role"]});
+        let bytes = item.to_string().len() + 1;
+        if bytes > remaining {
+            truncated = true;
+            break;
+        }
+        remaining -= bytes;
+        entries.push(item);
+    }
+    json!({"files":entries,"truncated":truncated})
 }
 
 /// Historical publications are inputs, kept out of the current delivery manifest.
@@ -49,19 +73,7 @@ pub(super) fn prior_workspaces(tx: &Transaction<'_>, task: &str, before: i64) ->
 /// Give the worker stable handles, never the contents of an entire task tree.
 pub(super) fn index(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
     let (files, mut truncated) = manifest(tx, task)?;
-    let mut entries = vec![];
-    let mut remaining = 6144;
-    for file in files {
-        let item = json!({"id":file["id"],"name":file["name"],"role":file["role"]});
-        let bytes = item.to_string().len() + 1;
-        if bytes > remaining {
-            truncated = true;
-            break;
-        }
-        remaining -= bytes;
-        entries.push(item);
-    }
-    Ok(json!({"files":entries,"truncated":truncated}))
+    Ok(index_from_files(files, std::mem::take(&mut truncated)))
 }
 
 /// Keep the initial handoff small. The newest split owns the current delta.
@@ -88,23 +100,24 @@ pub(super) fn brief(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
 }
 
 pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
-    store.transaction(|tx| {
-        let scope = active_scope(tx,run)?;
-        let id = scope["claimed_task_id"].as_str().ok_or_else(||fault(409,"board_claim_required"))?;
-        // Do not let an unclaimed suggestion race final delivery.
-        ant3_storage::repositories::delivery::remove_probe(tx, id, run)?;
-        let (missing, total) = ant3_storage::repositories::delivery::child_counts(tx, id)?;
-        let files = index(tx,id)?;
-        receipt["preflight"] = json!({"children":total,"unresolved_children":missing,
-            "untrusted_publications":files});
-        let ledger = coverage::current(tx,id)?;
-        if !ledger["areas"].as_array().unwrap().is_empty() {
-            receipt["preflight"]["coverage"] = coverage::compact(&ledger);
-            if !ledger["unresolved"].as_array().unwrap().is_empty() {
-                receipt.as_object_mut().unwrap().remove("kind");
-                receipt["next_action"]=json!("Assess unresolved areas before delivery. If waiting on active peers, yield a checkpoint.");
-            }
+    let preflight = store.database().delivery_preflight(run)?;
+    let mut files = manifest_rows(preflight.manifest);
+    let truncated = files.len() > MAX_FILES;
+    files.truncate(MAX_FILES);
+    let files = index_from_files(files, truncated);
+    let mut coverage_rows = preflight.coverage;
+    let ledger = ant3_core::workshop::coverage::summary(std::mem::take(&mut coverage_rows));
+    receipt["preflight"] = json!({
+        "children":preflight.total_children,
+        "unresolved_children":preflight.missing_children,
+        "untrusted_publications":files,
+    });
+    if !ledger["areas"].as_array().unwrap().is_empty() {
+        receipt["preflight"]["coverage"] = coverage::compact(&ledger);
+        if !ledger["unresolved"].as_array().unwrap().is_empty() {
+            receipt.as_object_mut().unwrap().remove("kind");
+            receipt["next_action"] = json!("Assess unresolved areas before delivery. If waiting on active peers, yield a checkpoint.");
         }
-        Ok(receipt)
-    })
+    }
+    Ok(receipt)
 }

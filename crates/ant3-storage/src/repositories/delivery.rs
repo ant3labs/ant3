@@ -5,6 +5,14 @@ use rusqlite::params;
 
 pub type ManifestRow = (String,String,i64,String,String,usize);
 
+pub struct DeliveryPreflight {
+    pub task: String,
+    pub missing_children: usize,
+    pub total_children: usize,
+    pub manifest: Vec<ManifestRow>,
+    pub coverage: Vec<(String, String, String, String)>,
+}
+
 pub fn manifest_rows(tx: &Transaction<'_>, task: &str, limit: usize) -> PResult<Vec<ManifestRow>> {
     let mut statement = tx.prepare(
         "WITH RECURSIVE branch(id,run_id) AS (
@@ -63,4 +71,39 @@ pub fn child_counts(tx: &Transaction<'_>, task: &str) -> PResult<(usize,usize)> 
     Ok(tx.query_row(
         "SELECT count(*) FILTER(WHERE (state!='completed' OR result IS NULL) AND error IS NOT 'goal_covered'),count(*) FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)",
         [task], |row| Ok((row.get(0)?,row.get(1)?)))?)
+}
+
+impl crate::Database {
+    /// Remove stale probes and take the delivery inputs from one write snapshot.
+    /// The caller only formats the returned rows and applies product policy.
+    pub fn delivery_preflight(&self, run: &str) -> PResult<DeliveryPreflight> {
+        self.immediate_transaction(|tx| {
+            let scope = crate::repositories::board::scope(tx, run)?
+                .ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = crate::repositories::board::task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
+            let task = scope
+                .claimed
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            remove_probe(tx, &task, run)?;
+            let (missing_children, total_children) = child_counts(tx, &task)?;
+            let manifest = manifest_rows(tx, &task, 65)?;
+            let cycle = crate::repositories::board_workshop::cycle(tx, &scope.root)?;
+            let coverage = crate::repositories::coverage::view_rows(tx, &scope.root, cycle)?;
+            Ok(DeliveryPreflight {
+                task,
+                missing_children,
+                total_children,
+                manifest,
+                coverage,
+            })
+        })
+    }
 }
