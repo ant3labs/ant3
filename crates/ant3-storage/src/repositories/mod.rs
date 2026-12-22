@@ -19,7 +19,7 @@ pub mod lifecycle;
 pub mod web_pages;
 pub mod board_titles;
 pub mod leases;
-mod board;
+pub mod board;
 pub mod board_transitions;
 mod cli;
 mod collections;

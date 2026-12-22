@@ -2,6 +2,7 @@ use crate::{Database, PResult, error::fault};
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::io::Write;
+use rusqlite::Transaction;
 
 #[derive(Clone)]
 pub struct BoardRegistry {
@@ -45,6 +46,48 @@ impl BoardRegistry {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+}
+
+pub struct AttachmentRecord<'a> {
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub content: &'a [u8],
+}
+
+pub fn attachment_usage(tx: &Transaction<'_>, task: &str) -> PResult<(usize, usize)> {
+    Ok(tx.query_row(
+        "SELECT count(*),coalesce(sum(length(content)),0) FROM board_task_attachments WHERE task_id=?",
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+
+pub fn insert_attachments(
+    tx: &Transaction<'_>,
+    task: &str,
+    count: usize,
+    attachments: &[AttachmentRecord<'_>],
+) -> PResult<()> {
+    for (offset, item) in attachments.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO board_task_attachments(task_id,position,name,media_type,content) VALUES(?,?,?,?,?)",
+            params![task, count + offset, item.name, item.media_type, item.content],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn attachment_metadata(
+    tx: &Transaction<'_>,
+    task: &str,
+) -> PResult<Vec<(String, String, usize)>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT name,media_type,length(content) FROM board_task_attachments WHERE task_id=? ORDER BY position",
+    )?;
+    statement
+        .query_map([task], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub struct AttachmentSource {

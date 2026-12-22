@@ -59,10 +59,7 @@ pub(crate) fn insert(
     if attachments.is_empty() {
         return Ok(());
     }
-    let (count, bytes): (usize, usize) = tx.query_row(
-        "SELECT count(*),coalesce(sum(length(content)),0) FROM board_task_attachments WHERE task_id=?",
-        [task], |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (count, bytes) = ant3_storage::registry::board::attachment_usage(tx, task)?;
     if count + attachments.len() > MAX_ATTACHMENTS
         || bytes
             + attachments
@@ -73,29 +70,22 @@ pub(crate) fn insert(
     {
         return Err(fault(413, "task_attachments_limit"));
     }
-    for (offset, item) in attachments.iter().enumerate() {
-        let position = count + offset;
-        tx.execute(
-            "INSERT INTO board_task_attachments(task_id,position,name,media_type,content) VALUES(?,?,?,?,?)",
-            params![task, position, item.name, item.media_type, item.content],
-        )?;
-    }
-    Ok(())
+    let records = attachments
+        .iter()
+        .map(|item| ant3_storage::registry::board::AttachmentRecord {
+            name: &item.name,
+            media_type: &item.media_type,
+            content: &item.content,
+        })
+        .collect::<Vec<_>>();
+    ant3_storage::registry::board::insert_attachments(tx, task, count, &records)
 }
 
 pub(super) fn metadata(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Metadata>> {
-    let mut stmt = tx.prepare_cached(
-        "SELECT name,media_type,length(content) FROM board_task_attachments WHERE task_id=? ORDER BY position",
-    )?;
-    Ok(stmt
-        .query_map([task], |row| {
-            Ok(Metadata {
-                name: row.get(0)?,
-                media_type: row.get(1)?,
-                bytes: row.get(2)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?)
+    Ok(ant3_storage::registry::board::attachment_metadata(tx, task)?
+        .into_iter()
+        .map(|(name, media_type, bytes)| Metadata { name, media_type, bytes })
+        .collect())
 }
 
 impl Store {

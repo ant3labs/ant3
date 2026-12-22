@@ -28,6 +28,7 @@ use crate::{
 };
 use attachments::PublicationFiles;
 use ant3_storage::repositories::board_transitions as persistence;
+use ant3_storage::repositories::board as board_read_models;
 pub use attachments::{AttachmentInput, AttachmentSource, PreservedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -106,15 +107,7 @@ pub(crate) fn task_view(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     task(tx, id)
 }
 fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Vec<Value>> {
-    let mut stmt = tx.prepare(
-        "SELECT json_extract(r.report,'$.question') FROM runs r JOIN board_members m ON m.run_id=r.id
-         JOIN run_waits w ON w.run_id=r.id WHERE m.root_id=? AND (?=? OR m.task_id=?)
-         AND r.state='waiting' AND w.wake_at IS NULL AND r.cancel_requested=0
-         AND json_extract(r.report,'$.question.expires_at')>?
-         AND json_extract(r.report,'$.question.id') IS NOT NULL ORDER BY r.created_at,r.rowid"
-    )?;
-    stmt.query_map(params![root,task,root,task,now()], |r|r.get::<_,String>(0))?
-        .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect()
+    board_read_models::pending_questions(tx, root, task, now())
 }
 
 fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
@@ -138,11 +131,7 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
     };
     summary.truncate(summary.floor_char_boundary(ant3_core::limits::TASK_PROGRESS_BYTES));
     let at = now();
-    if tx.execute(
-        "UPDATE board_tasks SET progress_run_id=?,progress_message=?,progress_updated_at=?
-                   WHERE id=? AND progress_message IS NOT ?",
-        params![run, summary, at, parent, summary],
-    )? > 0
+    if board_read_models::update_progress(tx, parent, &run, &summary, at)?
     {
         event(
             tx,
@@ -160,9 +149,7 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
 use ant3_core::protocol::board::REQUIRED_TOOLS;
 
 pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>> {
-    let raw: Option<String> = tx.query_row("SELECT tools FROM board_required_tools WHERE task_id=?",
-        [id], |row| row.get(0)).optional()?;
-    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default())
+    board_read_models::task_tools(tx, id)
 }
 
 pub(super) fn capable(tx: &Transaction<'_>, settings: &Settings, kind: Option<AntKind>,
@@ -181,68 +168,42 @@ fn require_tools(tx: &Transaction<'_>, id: &str, required: &[String], portable: 
         || required.iter().any(|name| !REQUIRED_TOOLS.contains(&name.as_str())) {
         return Err(fault(400,"invalid_required_tools"));
     }
-    tx.execute("INSERT INTO board_required_tools(task_id,tools) VALUES(?,?)",
-        params![id,serde_json::to_string(required)?])?;
+    board_read_models::set_required_tools(tx, id, required)?;
     Ok(())
 }
 
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let body:Option<String>=tx.query_row("SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",[id],|r|r.get(0)).optional()?;
-    let mut value: Value =
-        serde_json::from_str(&body.ok_or_else(|| fault(404, "board_task_not_found"))?)?;
+    let mut value = board_read_models::task_base(tx, id)?
+        .ok_or_else(|| fault(404, "board_task_not_found"))?;
     let required = task_tools(tx,id)?;
     if !required.is_empty() {value["required_tools"]=json!(required);}
     schedules::project(tx,id,&mut value)?;
     if value["parent_id"].is_null() {
-        let (members,done,total):(usize,usize,usize)=tx.query_row(
-            "SELECT (SELECT count(DISTINCT instance_id) FROM board_members WHERE root_id=?1 AND created_at>=?2),
-                    count(*) FILTER (WHERE state='completed'),count(*) FROM board_tasks
-             WHERE root_id=?1 AND parent_id IS NOT NULL AND created_at>=?2",
-            params![id,value["created_at"].as_i64()], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let (members,done,total) = board_read_models::colony_progress(
+            tx,
+            id,
+            value["created_at"].as_i64().unwrap_or_default(),
+        )?;
         if total>0 {
             value["colony_progress"]=json!({"ants":members,"completed":done,"total":total});
         }
     }
     if let Some(run) = value["run_id"].as_str() {
-        let control: Option<String> = tx.query_row(
-            "SELECT CASE
-               WHEN p.run_id IS NOT NULL AND r.state='running' THEN 'pausing'
-               WHEN p.run_id IS NOT NULL AND r.state='waiting' AND w.wake_at IS NULL THEN 'paused'
-               WHEN p.run_id IS NOT NULL AND r.state='waiting' THEN 'resuming'
-               WHEN r.state='running' AND c.closed=0 THEN 'running'
-             END FROM runs r
-             LEFT JOIN run_pauses p ON p.run_id=r.id
-             LEFT JOIN run_input_cursors c ON c.run_id=r.id
-             LEFT JOIN run_waits w ON w.run_id=r.id
-             WHERE r.id=? AND r.cancel_requested=0",
-            [run], |row| row.get(0),
-        ).optional()?.flatten();
+        let control = board_read_models::run_control(tx, run)?;
         if let Some(control) = control {
             value["run_control"] = json!(control);
         }
     }
     if value["state"] == "running" {
-        let wait: Option<String> = tx
-            .query_row(
-                "SELECT json_extract(report,'$.wait') FROM runs WHERE id=? AND state='waiting'",
-                [value["run_id"].as_str()],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
-        if let Some(wait) = wait {
-            value["run_wait"] = serde_json::from_str(&wait)?;
+        if let Some(run) = value["run_id"].as_str()
+            && let Some(wait) = board_read_models::run_wait(tx, run)?
+        {
+            value["run_wait"] = wait;
         }
     }
     if matches!(value["state"].as_str(), Some("pending" | "running" | "waiting")) {
         let root = value["root_id"].as_str().unwrap_or_default();
-        let can_continue: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
-             JOIN run_input_cursors c ON c.run_id=r.id
-             WHERE m.root_id=? AND r.state IN ('queued','running','waiting')
-               AND r.cancel_requested=0 AND c.closed=0)",
-            [root], |row| row.get(0),
-        )?;
+        let can_continue = board_read_models::can_continue(tx, root)?;
         let mut questions = pending_questions(tx, root, id)?;
         let mut approvals = tx.prepare(
             "SELECT a.id,a.prompt,a.run_id,a.expires_at,c.mode FROM run_approvals a
@@ -268,19 +229,9 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     if !attachments.is_empty() {
         value["attachments"] = json!(attachments);
     }
-    let progress: Option<String> = tx.query_row(
-        "SELECT json_object('run_id',progress_run_id,'message',progress_message,'updated_at',progress_updated_at) FROM board_tasks WHERE id=? AND progress_run_id=?",
-        params![id, value["run_id"].as_str()], |r| r.get(0),
-    ).optional()?;
-    value["progress"] = progress
-        .map(|s| serde_json::from_str(&s))
-        .transpose()?
+    value["progress"] = board_read_models::progress(tx, id, value["run_id"].as_str())?
         .unwrap_or(Value::Null);
-    let mut stmt = tx.prepare("SELECT json_object('run_id',id,'decision',review_decision,'feedback',review_feedback,'author_kind',review_author_kind,'created_at',review_created_at) FROM runs WHERE review_task_id=? ORDER BY review_created_at DESC,review_order DESC LIMIT ?")?;
-    let reviews = stmt
-        .query_map(params![id, ant3_core::limits::BOARD_RECENT_REVIEWS], |r| r.get::<_, String>(0))?
-        .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
-        .collect::<PResult<Vec<_>>>()?;
+    let reviews = board_read_models::reviews(tx, id, ant3_core::limits::BOARD_RECENT_REVIEWS)?;
     if value["collaboration"] == true && matches!(value["state"].as_str(),Some("pending"|"running"|"waiting")) {
         value["workshop"] = workshop::goal(tx,value["root_id"].as_str().unwrap())?;
     }
@@ -324,15 +275,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         value["previous_run_id"] = review["run_id"].clone();
     }
     value["reviews"] = json!(reviews);
-    value["verification"] = tx
-        .query_row(
-            "SELECT json(verification) FROM board_tasks WHERE id=?",
-            [id],
-            |r| r.get::<_, Option<String>>(0),
-        )?
-        .map(|s| serde_json::from_str::<Value>(&s))
-        .transpose()?
-        .unwrap_or(Value::Null);
+    value["verification"] = board_read_models::verification(tx, id)?.unwrap_or(Value::Null);
     value["audits"] = json!(crate::audit::by_task(tx, id)?);
     if let Some(run) = value["run_id"].as_str().map(str::to_owned) {
         let profile: Option<String> = tx.query_row("SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?;
@@ -357,17 +300,13 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         }
     }
     value["notes"] = if value["parent_id"].is_null() {
-        let mut stmt=tx.prepare("SELECT json_object('key',key,'revision',revision,'body',body,'status',status,'support_score',support_score) FROM board_notes WHERE root_id=? AND status='active' ORDER BY key LIMIT ?")?;
-        let rows = stmt
-            .query_map(params![id, ant3_core::limits::BOARD_NOTES_PER_ROOT], |r| r.get::<_, String>(0))?
-            .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
-            .collect::<PResult<Vec<_>>>()?;
-        json!(rows)
+        json!(board_read_models::notes(tx, id, ant3_core::limits::BOARD_NOTES_PER_ROOT)?)
     } else {
         json!([])
     };
     value["energy"] = if value["parent_id"].is_null() {
-        let (budget,reserved,spent,refunded):(i64,i64,i64,i64)=tx.query_row("SELECT energy_budget,energy_reserved,energy_spent,energy_refunded FROM board_tasks WHERE id=? AND energy_budget IS NOT NULL",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.unwrap_or((Settings::load(tx)?.energy.default_budget,0,0,0));
+        let (budget,reserved,spent,refunded) = board_read_models::energy(tx, id)?
+            .unwrap_or((Settings::load(tx)?.energy.default_budget, 0, 0, 0));
         json!({"budget":budget,"spent":spent,"refunded":refunded,"available":budget+refunded-spent-reserved})
     } else {
         Value::Null
@@ -379,12 +318,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     Ok(value)
 }
 fn task_ids(tx: &Transaction<'_>, root: Option<&str>) -> PResult<Vec<String>> {
-    let mut stmt = tx.prepare(
-        "SELECT id FROM board_tasks WHERE (? IS NULL OR root_id=?) ORDER BY created_at,rowid",
-    )?;
-    Ok(stmt
-        .query_map(params![root, root], |r| r.get(0))?
-        .collect::<Result<Vec<_>, _>>()?)
+    board_read_models::task_ids(tx, root)
 }
 type RunScopeRow = (
     String,
@@ -520,17 +454,10 @@ pub(crate) use ant3_core::protocol::execution::preview;
 /// Oscillation suppression: record a rework round, cool the task down, and
 /// report whether the chain exceeded its bound (caller then stops rework).
 pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let chain: usize = tx.query_row(
-        "SELECT rework_chain FROM board_tasks WHERE id=?",
-        [task],
-        |r| r.get(0),
-    )?;
+    let chain = board_read_models::task_rework_state(tx, task)?;
     let chain = chain + 1;
     let cooldown = ant3_core::algorithms::division::rework_cooldown_ms(chain);
-    tx.execute(
-        "UPDATE board_tasks SET rework_chain=?,rework_not_before=? WHERE id=?",
-        params![chain, now() + cooldown, task],
-    )?;
+    board_read_models::set_rework_state(tx, task, chain, now() + cooldown)?;
     event(
         tx,
         "board.rework_cooldown",
@@ -540,24 +467,11 @@ pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
     Ok(chain > ant3_core::algorithms::division::REWORK_CHAIN_LIMIT)
 }
 pub(crate) fn cooled(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let not_before: Option<i64> = tx
-        .query_row(
-            "SELECT rework_not_before FROM board_tasks WHERE id=?",
-            [task],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
+    let not_before = board_read_models::cooled_at(tx, task)?;
     Ok(not_before.is_none_or(|at| at <= now()))
 }
 fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
-    Ok(tx.query_row(
-        "SELECT count(*) FROM board_tasks t WHERE parent_id IS NULL AND
-          (state IN ('pending','running','waiting') OR (state='completed'
-            AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(
-            SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))",
-        [], |row| row.get(0),
-    )?)
+    board_read_models::active_root_count(tx)
 }
 
 pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PResult<Value> {
