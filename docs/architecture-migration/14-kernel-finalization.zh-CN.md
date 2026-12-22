@@ -84,3 +84,7 @@ crates/ant3-platform/src/storage/
 ### 当前结论
 
 阶段 14 已开始，依赖图、插件目录和版本标识的审计通过。Storage SQL 边界、ACP 真实运行验收、配置 precedence 和统一 daemon 验收矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
+
+## Platform SQL 迁移进度
+
+已建立 `crates/ant3-storage/src/registry/`，首批完成 `BoardRegistry` 的附件读取、Blob 完整性复核、来源枚举、Prompt Bundle 安装写入和资源 ID 解析入口。Platform 的附件读取、Prompt Bundle 安装和公开资源 ID 解析已经通过 Storage Registry 调用。Board 发布写入、任务投影、成员、回执和附件写入仍需要保持同一原子命令，后续继续按 `board_registry` 逐项迁移。

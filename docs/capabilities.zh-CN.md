@@ -305,6 +305,11 @@ crates/
 │   │       ├── upgrade-46.sql
 │   │       └── workshop.sql
 │   ├── src/
+│   │   ├── registry/
+│   │   │   ├── board.rs
+│   │   │   ├── mod.rs
+│   │   │   ├── plugins.rs
+│   │   │   └── resources.rs
 │   │   ├── repositories/
 │   │   │   ├── runs/
 │   │   │   │   ├── claims.rs
