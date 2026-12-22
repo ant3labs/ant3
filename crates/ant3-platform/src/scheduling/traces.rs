@@ -6,11 +6,7 @@
 //! trails cannot be amplified by fresh deposits.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::{
-    board::{active_scope, receipt, replay},
-    settings::Settings,
-    store::{Store, ledger_event},
-};
+use crate::{settings::Settings, store::{Store, ledger_event}};
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
@@ -250,40 +246,40 @@ impl Store {
         if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx, run)?;
-            let root = scope["root_id"].as_str().unwrap();
-            let command_scope = format!("trace:{run}");
-            let fingerprint = serde_json::to_string(input)?;
-            if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {
-                return Ok(value);
-            }
-            let used = ant3_storage::repositories::commands::command_count_for_scope_tx(
-                tx,
-                &format!("board:{command_scope}"),
-            )?;
-            if used >= TRACE_DEPOSITS_PER_RUN {
-                return Err(fault(409, "board_trace_quota"));
-            }
-            let exists = ant3_storage::repositories::traces::exists(tx, root, &input.key)?;
-            if !exists {
-                let count = ant3_storage::repositories::traces::count(tx, root)?;
-                if count >= TRACES_PER_ROOT {
-                    return Err(fault(409, "board_trace_capacity"));
-                }
-            }
-            deposit(
-                tx,
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"].as_str().unwrap_or_default();
+        let command_scope = format!("trace:{run}");
+        let fingerprint = serde_json::to_string(input)?;
+        let current = self.database().trace_view(root, &input.key)?;
+        let settings = self.settings_config()?.traces;
+        let at = now();
+        let (expected, base) = current
+            .as_ref()
+            .map(|(_, strength, _, _, updated_at)| {
+                (
+                    Some((*strength, *updated_at)),
+                    effective_strength_with(*strength, *updated_at, at, settings.half_life_ms()),
+                )
+            })
+            .unwrap_or((None, 0.0));
+        let strength = reinforce_with(base, TRACE_AGENT_AMOUNT, settings.max_strength);
+        self.database().deposit_trace_command(
+            &ant3_storage::repositories::traces::TraceDepositCommand {
                 root,
-                &input.key,
-                &input.kind,
-                TRACE_AGENT_AMOUNT,
-                "agent",
-                Some(run),
-            )?;
-            let response = trace_view(tx, root, &input.key)?
-                .ok_or_else(|| fault(500, "board_trace_missing"))?;
-            receipt(tx, &command_scope, key, &fingerprint, response)
-        })
+                run,
+                key: &input.key,
+                kind: &input.kind,
+                amount: TRACE_AGENT_AMOUNT,
+                reason: "agent",
+                scope: &command_scope,
+                command_key: key,
+                fingerprint: &fingerprint,
+                strength,
+                expected,
+                max_deposits: TRACE_DEPOSITS_PER_RUN,
+                max_traces: TRACES_PER_ROOT,
+                at,
+            },
+        )
     }
 }

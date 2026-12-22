@@ -6,6 +6,23 @@ use serde_json::{Value, json};
 
 pub type TraceView = (String, f64, i64, i64, i64);
 
+pub struct TraceDepositCommand<'a> {
+    pub root: &'a str,
+    pub run: &'a str,
+    pub key: &'a str,
+    pub kind: &'a str,
+    pub amount: f64,
+    pub reason: &'a str,
+    pub scope: &'a str,
+    pub command_key: &'a str,
+    pub fingerprint: &'a str,
+    pub strength: f64,
+    pub expected: Option<(f64, i64)>,
+    pub max_deposits: usize,
+    pub max_traces: usize,
+    pub at: i64,
+}
+
 pub fn current(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
     let row: Option<String> = tx
         .query_row(
@@ -141,6 +158,62 @@ pub fn agent_keys(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn deposit_trace_command(&self, command: &TraceDepositCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.command_key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            if crate::repositories::commands::command_count_for_scope_tx(
+                tx,
+                &format!("board:{}", command.scope),
+            )? >= command.max_deposits {
+                return Err(crate::fault(409, "board_trace_quota"));
+            }
+            let current = state(tx, command.root, command.key)?;
+            if current != command.expected {
+                return Err(crate::fault(409, "board_trace_state_changed"));
+            }
+            if current.is_none() && count(tx, command.root)? >= command.max_traces {
+                return Err(crate::fault(409, "board_trace_capacity"));
+            }
+            let inserted = crate::repositories::events::append_ledger_tx(
+                tx,
+                "board.trace_deposited",
+                command.root,
+                Some(command.run),
+                &serde_json::json!({"key":command.key,"kind":command.kind,"amount":command.amount,"strength":command.strength,"reason":command.reason,"source_run_id":command.run}),
+                command.at,
+            )?;
+            if !inserted {
+                return Err(crate::fault(409, "trace_already_settled"));
+            }
+            upsert(tx, command.root, command.key, command.kind, command.strength, command.at)?;
+            let (kind, strength, deposits, created_at, updated_at) = view(tx, command.root, command.key)?
+                .ok_or_else(|| crate::fault(500, "board_trace_missing"))?;
+            let response = serde_json::json!({
+                "key":command.key,
+                "kind":kind,
+                "strength":strength,
+                "raw_strength":strength,
+                "deposits":deposits,
+                "created_at":created_at,
+                "updated_at":updated_at,
+            });
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.command_key,
+                command.fingerprint,
+                response,
+            )
+        })
+    }
+
     pub fn trace_view(&self, root: &str, key: &str) -> PResult<Option<TraceView>> {
         let connection = self.lock()?;
         Ok(connection
