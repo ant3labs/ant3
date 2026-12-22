@@ -200,6 +200,17 @@ impl crate::Database {
     pub fn take_colony_scan(&self) -> PResult<Option<ScanJobRecord>> {
         self.immediate_transaction(take_scan)
     }
+
+    pub fn finish_colony_scan(
+        &self,
+        job: &ScanJobRecord,
+        state: &str,
+        error: Option<&str>,
+        indexed_at: Option<i64>,
+        entries: &[(String, &'static str, Option<i64>)],
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| finish_scan(tx, job, state, error, indexed_at, entries))
+    }
 }
 
 pub fn register_folders(tx: &Transaction<'_>, paths: &[String]) -> PResult<usize> {

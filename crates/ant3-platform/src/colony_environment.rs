@@ -282,18 +282,15 @@ impl Store {
             ),
             Err(_) => (None, Vec::new()),
         };
-        self.transaction(|tx| {
-            ant3_storage::repositories::colony_environment::finish_scan(
-                tx,
-                &ant3_storage::repositories::colony_environment::ScanJobRecord {
-                    id: job.id.clone(), root: job.root.clone(), generation: job.generation,
-                },
-                state,
-                error,
-                indexed_at.flatten(),
-                &entries,
-            )
-        })?;
+        self.database().finish_colony_scan(
+            &ant3_storage::repositories::colony_environment::ScanJobRecord {
+                id: job.id.clone(), root: job.root.clone(), generation: job.generation,
+            },
+            state,
+            error,
+            indexed_at.flatten(),
+            &entries,
+        )?;
         Ok(())
     }
 }
