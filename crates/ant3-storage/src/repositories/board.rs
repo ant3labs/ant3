@@ -806,6 +806,28 @@ pub fn attachment_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl Database {
+    pub fn peer_web_receipt(
+        &self,
+        run: &str,
+        url: &str,
+        since: i64,
+    ) -> PResult<Option<(i64, String)>> {
+        self.transaction(|tx| {
+            let scope = scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
+            let created_at = task_created_at(tx, &scope.root)?;
+            peer_web_receipt(tx, &scope.root, run, since.max(created_at), url)
+        })
+    }
+
     pub fn board_run_scope(&self, run: &str) -> PResult<Option<Value>> {
         self.transaction(|tx| {
             Ok(scope(tx, run)?.map(|scope| {

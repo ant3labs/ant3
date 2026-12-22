@@ -962,17 +962,9 @@ impl Store {
     /// Only look up an already approved URL. Never share a browser session,
     /// request credentials, or results from another task tree.
     pub fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>> {
-        self.board_transaction(|tx| {
-            let s = active_scope(tx, run)?;
-            let root = s["root_id"].as_str().unwrap_or_default();
-            let created_at = board_read_models::task_created_at(tx, root)?;
-            let recent = board_read_models::peer_web_receipt(
-                tx,
-                root,
-                run,
-                (now() - 900_000).max(created_at),
-                url,
-            )?;
+        let recent = self
+            .database()
+            .peer_web_receipt(run, url, now() - 900_000)?;
             let Some((at, content)) = recent else {
                 return Ok(None);
             };
@@ -1000,7 +992,6 @@ impl Store {
             }
             page["reused_at"] = json!(at);
             Ok(Some(page))
-        })
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
         self.read_board_page(run, 0, ant3_core::limits::BOARD_TOOL_PAGE)
