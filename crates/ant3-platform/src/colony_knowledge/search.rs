@@ -1,7 +1,6 @@
 //! Pre-tokenize CJK (unicode61 treats an entire sentence as one word).
 //! Retain complete identifiers alongside their constituent words.
 use super::*;
-use rusqlite::Transaction;
 use std::collections::BTreeSet;
 
 fn cjk(c: char) -> bool {
@@ -57,7 +56,7 @@ pub(crate) fn tokens(s: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn ranked(tx: &Transaction<'_>, q: &str, strict: bool) -> PResult<Vec<Item>> {
+pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PResult<Vec<Item>> {
     // Bound both parsing cost and MATCH expression size. Preserve a trailing
     // question even when the request starts with a long quoted passage.
     let mut query = q.chars().take(1024).collect::<String>();
@@ -70,7 +69,7 @@ pub(super) fn ranked(tx: &Transaction<'_>, q: &str, strict: bool) -> PResult<Vec
             .collect::<Vec<_>>();
         query.extend(tail.into_iter().rev());
     }
-    if !ant3_storage::repositories::knowledge::has_knowledge(tx)? {
+    if !db.knowledge_exists()? {
         return Ok(vec![]);
     }
     let mut terms = BTreeSet::new();
@@ -94,7 +93,7 @@ pub(super) fn ranked(tx: &Transaction<'_>, q: &str, strict: bool) -> PResult<Vec
     let mut hits = Vec::new();
     let q = query.to_lowercase();
     let joined = q.split_whitespace().collect::<String>();
-    for raw in ant3_storage::repositories::knowledge::ranked_bodies(tx, &expr)? {
+    for raw in db.knowledge_ranked_bodies(&expr)? {
         let item = decode(&raw)?;
         let labels = std::iter::once(&item.topic).chain(item.title.iter()).chain(item.aliases.iter());
         let mut exact = false;

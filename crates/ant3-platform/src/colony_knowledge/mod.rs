@@ -167,7 +167,7 @@ impl Store {
             ant3_storage::repositories::knowledge::list_bodies(db, 30 + shared.len(), start)?
                 .into_iter().map(|raw| decode(&raw)).collect::<PResult<Vec<_>>>()?
         } else {
-            search::ranked(db, q, false)?
+            search::ranked(self.database(), q, false)?
         };
         for item in &mut items {
             if conflicts.contains(&item.id) {
@@ -203,24 +203,24 @@ impl Store {
     }
 
     pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
-        self.transaction(|tx| {
-            if !q.trim().is_empty() {
-                return Ok(search::ranked(tx, q, false)?
-                    .into_iter()
-                    .skip(offset)
-                    .take(30)
-                    .collect());
-            }
-            ant3_storage::repositories::knowledge::list_bodies(tx, 30, offset)?
-                .into_iter().map(|raw| decode(&raw)).collect()
-        })
+        if !q.trim().is_empty() {
+            return Ok(search::ranked(self.database(), q, false)?
+                .into_iter()
+                .skip(offset)
+                .take(30)
+                .collect());
+        }
+        self.database()
+            .knowledge_list_bodies(30, offset)?
+            .into_iter()
+            .map(|raw| decode(&raw))
+            .collect()
     }
 
     pub fn recall_knowledge(&self, q: &str) -> PResult<Vec<Value>> {
-        self.transaction(|tx| {
-            let mut result = Vec::new();
-            let mut remaining = 4096;
-            for item in search::ranked(tx, q, true)? {
+        let mut result = Vec::new();
+        let mut remaining = 4096;
+        for item in search::ranked(self.database(), q, true)? {
                 let v = json!({"topic":item.topic,"aspect":item.aspect,"text":item.text,"state":item.state,
                     "as_of_ms":item.updated_at,"source":item.source,"task":item.source_task,"owner_correction":item.corrected});
                 let bytes = v.to_string().len() + 1;
@@ -229,8 +229,7 @@ impl Store {
                 result.push(v);
                 if result.len() == 6 { break; }
             }
-            Ok(result)
-        })
+        Ok(result)
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {

@@ -42,6 +42,40 @@ pub fn ranked_bodies(tx: &Transaction<'_>, expression: &str) -> PResult<Vec<Stri
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn knowledge_exists(&self) -> PResult<bool> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM colony_knowledge WHERE body IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn knowledge_ranked_bodies(&self, expression: &str) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT k.body FROM colony_recall JOIN colony_knowledge k ON k.rowid=colony_recall.rowid
+             WHERE colony_recall MATCH ? ORDER BY bm25(colony_recall,10,4,1),k.updated_at DESC LIMIT 96",
+        )?;
+        statement
+            .query_map([expression], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn knowledge_list_bodies(&self, limit: usize, offset: usize) -> PResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT body FROM colony_knowledge WHERE body IS NOT NULL ORDER BY updated_at DESC,id LIMIT ? OFFSET ?",
+        )?;
+        statement
+            .query_map(params![limit, offset], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+}
+
 pub fn body_by_id(tx: &Transaction<'_>, id: &str) -> PResult<Option<Option<String>>> {
     Ok(tx
         .query_row("SELECT body FROM colony_knowledge WHERE id=?", [id], |row| row.get(0))
