@@ -121,4 +121,4 @@ mod commands;
 mod coordination;
 mod knowledge;
 mod memory;
-mod participation;
+pub mod participation;
