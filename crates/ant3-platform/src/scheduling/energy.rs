@@ -98,26 +98,12 @@ impl Store {
     }
     pub fn energy_available(&self,root:&str)->PResult<i64>{self.database().energy_available(root)}
     pub fn charge_turn(&self,root:&str,run:&str,cost:i64)->PResult<()> {
-        self.transaction(|tx| {
-            ant3_storage::repositories::energy::add_spent(tx, root, cost)?;
-            ledger(tx,root,Some(run),"model_usage",cost)
-        })
+        self.database().charge_turn(root, run, cost, now())
     }
     pub fn top_up_energy(&self,root:&str,amount:i64,key:&str)->PResult<Value>{
         if amount<=0 || key.is_empty() || key.len()>160{return Err(fault(400,"invalid_top_up"));}
-        self.transaction(|tx|{
-            let command=format!("energy:{root}:{key}");
-            if let Some((fingerprint,response))=ant3_storage::repositories::energy::command(tx, &command)? {
-                if fingerprint!=amount.to_string(){return Err(fault(409,"idempotency_conflict"));}
-                return Ok(serde_json::from_str(&response)?);
-            }
-            let budget=balance(tx,root)?.0.checked_add(amount).filter(|v|*v<=ENERGY_MAX).ok_or_else(||fault(400,"invalid_energy_budget"))?;
-            ant3_storage::repositories::energy::update_budget(tx, root, budget)?;
-            ledger(tx,root,None,"top_up",amount)?;
-            let response=json!({"budget":budget,"available":available(tx,root)?});
-            ant3_storage::repositories::energy::save_command(tx, &command, &amount.to_string(), &response)?;
-            Ok(response)
-        })
+        self.database()
+            .top_up_energy(root, amount, key, ENERGY_MAX, now())
     }
 
     /// Cull pending work on a starved root (also runs after each settlement).

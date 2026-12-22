@@ -45,6 +45,65 @@ pub fn root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> 
 }
 
 impl crate::Database {
+    pub fn charge_turn(&self, root: &str, run: &str, cost: i64, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let (budget, reserved, spent, refunded) = balance(tx, root)?;
+            add_spent(tx, root, cost)?;
+            let available = budget + refunded - spent - reserved;
+            if !crate::repositories::events::append_ledger_tx(
+                tx,
+                "board.energy_posted",
+                root,
+                Some(run),
+                &serde_json::json!({"run_id":run,"kind":"model_usage","amount":cost,"available":available}),
+                at,
+            )? {
+                return Err(crate::fault(409, "energy_already_settled"));
+            }
+            Ok(())
+        })
+    }
+
+    pub fn top_up_energy(
+        &self,
+        root: &str,
+        amount: i64,
+        key: &str,
+        max_budget: i64,
+        at: i64,
+    ) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            let command_key = format!("energy:{root}:{key}");
+            if let Some((fingerprint, response)) = command(tx, &command_key)? {
+                if fingerprint != amount.to_string() {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(serde_json::from_str(&response)?);
+            }
+            let (budget, _, _, _) = balance(tx, root)?;
+            let budget = budget
+                .checked_add(amount)
+                .filter(|value| *value <= max_budget)
+                .ok_or_else(|| crate::fault(400, "invalid_energy_budget"))?;
+            update_budget(tx, root, budget)?;
+            let (_, reserved, spent, refunded) = balance(tx, root)?;
+            let available = budget + refunded - spent - reserved;
+            if !crate::repositories::events::append_ledger_tx(
+                tx,
+                "board.energy_posted",
+                root,
+                None,
+                &serde_json::json!({"run_id":null,"kind":"top_up","amount":amount,"available":available}),
+                at,
+            )? {
+                return Err(crate::fault(409, "energy_already_settled"));
+            }
+            let response = serde_json::json!({"budget":budget,"available":available});
+            save_command(tx, &command_key, &amount.to_string(), &response)?;
+            Ok(response)
+        })
+    }
+
     pub fn energy_view(&self, root: &str) -> PResult<(i64, i64, i64, i64, Vec<String>)> {
         self.transaction(|tx| {
             let (budget, reserved, spent, refunded) = balance(tx, root)?;
