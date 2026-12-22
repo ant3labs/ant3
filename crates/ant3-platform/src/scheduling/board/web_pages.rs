@@ -17,12 +17,7 @@ pub(crate) struct PageCache(VecDeque<Entry>);
 
 impl Store {
     fn page_scope(&self, run: &str) -> PResult<(String, i64)> {
-        self.board_transaction(|tx| {
-            let scope = active_scope(tx, run)?;
-            ant3_storage::repositories::web_pages::task_scope_tx(
-                tx, scope["root_id"].as_str().unwrap_or_default(),
-            )
-        })
+        self.database().public_page_scope(run)
     }
 
     pub fn remember_public_page(&self, run: &str, page: PublicPage) {
