@@ -135,6 +135,18 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 
 ## 后续 Repository 收口
 
+### 2026-12-23 本轮进度
+
+提交 `bad7b3c` 已推送到 `origin/main`。本轮完成了三组改动。
+
+- 回复续接和所有 Board root publish 统一调用 Storage 的 typed command，删除了 Platform 中对应的回退事务、旧的 prompt 装配和附件写入适配器。
+- Demand 的读取、Trace 写入、Assist offer、Workshop signal 和事件写入改为 Database API，Platform 不再把 `Transaction` 传入 Demand 计算。
+- 删除迁移后已无调用方的事务辅助函数，并重新统计 Platform 的持久化耦合。
+
+当前实测为 Platform 只剩 1 个 `Store::board_transaction` 调用点，`rusqlite`、`Connection` 和 `Transaction` 相关引用共 67 行，分布在 17 个文件。Demand 当前的单次写入已经经过 Storage typed API，但一次 Demand sweep 的多次 Trace、Assist 和 signal 写入分别提交，批量原子性仍需通过专用 Storage aggregate command 复核，阶段 3 和阶段 14 继续保持进行中。
+
+本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
+
 数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。
 
 1. Workshop 的镜像、分块、交付、参与和聊天查询按 Repository 迁入 Storage，Server 只保留 HTTP 参数和响应适配。

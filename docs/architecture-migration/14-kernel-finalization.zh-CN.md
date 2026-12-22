@@ -87,6 +87,12 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 阶段 14 已开始，依赖图、插件目录、版本标识和 ACP Board 运行闭环审计通过。Storage SQL 文本边界已经完成，事务类型边界、ACP session 恢复和统一 daemon 验收矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
+## 2026-12-23 增量
+
+提交 `bad7b3c` 已推送到 `origin/main`。Board root publish、Board reply continuation 和 Demand 的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 1 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 67 行，涉及文件从 19 个降为 17 个。
+
+本轮没有完成最后一个 Board settlement/reconcile 事务的迁移。Demand 已经移除裸事务参数，但 sweep 内多次写入的跨操作原子性需要专门的 Storage aggregate command，不能仅依据“没有上层 Transaction”判定闭环完成。回复续接和全量 root publish 的代码检查通过，独立 daemon 运行验收尚未在本轮重跑。
+
 ## Platform SQL 迁移进度
 
 迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit 和 Knowledge 用户编辑写入。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`、`a27a9e8`、`f91dfc6`、`40c928b`、`b25017a`、`a963cca`、`fd46fe2`、`b02aa93`、`fb13827`、`355e557`。所有这些批次均已推送到 `main`。
