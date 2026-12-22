@@ -72,18 +72,20 @@ fn receipt(
     command: &str,
     fingerprint: &str,
 ) -> PResult<Value> {
-    let target: i64 = tx.query_row(
-        "SELECT desired_count FROM fleets WHERE id=?",
-        [fleet],
-        |r| r.get(0),
-    )?;
+    let target = fleet_storage::desired_count(tx, fleet)?;
     let op = new_id();
     let response = json!({"operation_id":op,"fleet_id":fleet,"revision":revision,"desired_count":target,"state":"pending","links":{"operation":format!("/api/v1/operations/{op}"),"fleet":format!("/api/v1/agent-fleets/{fleet}")}});
-    tx.execute(
-        "INSERT INTO commands(scope,key,fingerprint,response,operation_id,operation_fleet_id,
-            operation_kind,operation_revision,operation_target_count,operation_state,operation_created_at,operation_order)
-         VALUES('platform',?,?,?,?,?,?,?,?,'pending',?,(SELECT coalesce(max(operation_order),0)+1 FROM commands WHERE operation_order IS NOT NULL))",
-        params![command, fingerprint, response.to_string(), op, fleet, kind, revision, target, now()],
+    fleet_storage::insert_operation_command(
+        tx,
+        command,
+        fingerprint,
+        &response.to_string(),
+        &op,
+        fleet,
+        kind,
+        revision,
+        target,
+        now(),
     )?;
     event(
         tx,
@@ -323,18 +325,22 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     if quota_used(tx)? + plan.count > crate::limits::INSTANCES {
         return Err(fault(409, "instance_quota_exceeded"));
     }
-    let template: String = tx
-        .query_row(
-            "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
-            params![plan.preset_name, plan.preset_version],
-            |r| r.get(0),
-        )
-        .optional()?
+    let template = fleet_storage::fleet_template(tx, &plan.preset_name, &plan.preset_version)?
         .ok_or_else(|| fault(404, "preset_not_found"))?;
     let snapshot = crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &plan.parameters)?
         .to_string();
     let fleet = new_id();
-    tx.execute("INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'provisioning',1,?,?)",params![fleet,plan.preset_name,plan.preset_version,snapshot,plan.mode,plan.count,plan.ttl_seconds,now()])?;
+    fleet_storage::insert_fleet(
+        tx,
+        &fleet,
+        &plan.preset_name,
+        &plan.preset_version,
+        &snapshot,
+        &plan.mode,
+        plan.count,
+        plan.ttl_seconds,
+        now(),
+    )?;
     enable_slots(tx, &fleet, plan.count)?;
     event(
         tx,
@@ -377,7 +383,8 @@ impl Store {
             crate::lifecycle::reconcile(tx)?;
             let current = crate::fleets::quota_used(tx)?;
             if current + input.count > crate::limits::INSTANCES { return Err(fault(409,"instance_quota_exceeded")); }
-            let template: String = tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![input.preset_name,input.preset_version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"preset_not_found"))?;
+            let template = fleet_storage::fleet_template(tx, &input.preset_name, &input.preset_version)?
+                .ok_or_else(||fault(404,"preset_not_found"))?;
             let snapshot=crate::presets::instantiate_configured(tx, serde_json::from_str(&template)?, &serde_json::Map::new())?.to_string();
             let fleet = new_id();
             let expires_at = ttl_seconds.map(|ttl| now() + (ttl * 1000) as i64);
@@ -385,11 +392,18 @@ impl Store {
             let mut ids=vec![];
             for slot in 0..input.count {
                 let agent=new_id();
-                tx.execute(
-                    "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,1)",
-                    params![agent,fleet,input.preset_name,input.preset_version,snapshot,now(),expires_at,slot],
+                fleet_storage::insert_ready_instance(
+                    tx,
+                    &agent,
+                    &fleet,
+                    &input.preset_name,
+                    &input.preset_version,
+                    &snapshot,
+                    now(),
+                    expires_at,
+                    slot,
                 )?;
-                tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,?,1,1,1,?)",params![fleet,slot,agent])?;
+                fleet_storage::insert_fulfilled_slot(tx, &fleet, slot, &agent)?;
                 event(tx,"instance.created",&agent,json!({"fleet_id":fleet}))?;
                 ids.push(agent);
             }

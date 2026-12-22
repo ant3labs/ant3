@@ -163,3 +163,111 @@ pub fn clear_unfulfilled_slots(tx: &Transaction<'_>, fleet: &str) -> PResult<()>
     )?;
     Ok(())
 }
+
+pub fn desired_count(tx: &Transaction<'_>, fleet: &str) -> PResult<i64> {
+    Ok(tx.query_row(
+        "SELECT desired_count FROM fleets WHERE id=?",
+        [fleet],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn insert_operation_command(
+    tx: &Transaction<'_>,
+    command: &str,
+    fingerprint: &str,
+    response: &str,
+    operation_id: &str,
+    fleet: &str,
+    kind: &str,
+    revision: i64,
+    target: i64,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO commands(scope,key,fingerprint,response,operation_id,operation_fleet_id,
+            operation_kind,operation_revision,operation_target_count,operation_state,operation_created_at,operation_order)
+         VALUES('platform',?,?,?,?,?,?,?,?,'pending',?,(SELECT coalesce(max(operation_order),0)+1 FROM commands WHERE operation_order IS NOT NULL))",
+        rusqlite::params![command, fingerprint, response, operation_id, fleet, kind, revision, target, at],
+    )?;
+    Ok(())
+}
+
+pub fn fleet_template(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT body FROM presets WHERE name=? AND version=? AND retired=0",
+            rusqlite::params![name, version],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn insert_fleet(
+    tx: &Transaction<'_>,
+    id: &str,
+    name: &str,
+    version: &str,
+    snapshot: &str,
+    mode: &str,
+    desired: usize,
+    ttl: Option<u64>,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO fleets(id,preset_name,preset_version,snapshot,mode,desired_count,state,revision,ttl_seconds,created_at) VALUES(?,?,?,?,?,?,'provisioning',1,?,?)",
+        rusqlite::params![id, name, version, snapshot, mode, desired, ttl, at],
+    )?;
+    Ok(())
+}
+
+pub fn insert_ready_instance(
+    tx: &Transaction<'_>,
+    id: &str,
+    fleet: &str,
+    name: &str,
+    version: &str,
+    snapshot: &str,
+    created_at: i64,
+    expires_at: Option<i64>,
+    slot: usize,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,1)",
+        rusqlite::params![id, fleet, name, version, snapshot, created_at, expires_at, slot],
+    )?;
+    Ok(())
+}
+
+pub fn insert_busy_instance(
+    tx: &Transaction<'_>,
+    id: &str,
+    fleet: &str,
+    name: &str,
+    version: &str,
+    snapshot: &str,
+    at: i64,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,slot,generation) VALUES(?,?,?,?,'busy',?,?,0,1)",
+        rusqlite::params![id, fleet, name, version, snapshot, at],
+    )?;
+    Ok(())
+}
+
+pub fn insert_fulfilled_slot(
+    tx: &Transaction<'_>,
+    fleet: &str,
+    slot: usize,
+    instance: &str,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled,instance_id) VALUES(?,?,1,1,1,?)",
+        rusqlite::params![fleet, slot, instance],
+    )?;
+    Ok(())
+}
