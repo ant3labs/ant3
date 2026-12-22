@@ -1,0 +1,146 @@
+//! Storage-owned read models and mutations for the wandering self-selection pool.
+use crate::PResult;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::Value;
+
+pub fn unbound_instances(tx: &Transaction<'_>) -> PResult<Vec<(String,String,String)>> {
+    let mut statement = tx.prepare(
+        "SELECT i.id,i.preset_name,i.preset_version FROM instances i JOIN fleets f ON f.id=i.fleet_id
+         LEFT JOIN swarm_incarnations a ON a.instance_id=i.id
+         WHERE f.wandering=1 AND i.state IN ('ready','busy') AND a.instance_id IS NULL
+         ORDER BY i.created_at,i.rowid",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn reusable_agent(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<Option<(String,i64)>> {
+    Ok(tx.query_row(
+        "SELECT a.agent_id,a.epoch+1 FROM swarm_incarnations a JOIN instances i ON i.id=a.instance_id
+         WHERE i.state='terminated' AND i.preset_name=? AND i.preset_version=?
+         AND NOT EXISTS(SELECT 1 FROM swarm_incarnations n JOIN instances j ON j.id=n.instance_id
+             WHERE n.agent_id=a.agent_id AND (n.epoch>a.epoch OR j.state<>'terminated'))
+         ORDER BY i.created_at DESC,a.agent_id LIMIT 1",
+        params![name,version], |row| Ok((row.get(0)?,row.get(1)?)),
+    ).optional()?)
+}
+
+pub fn bind_instance(tx: &Transaction<'_>, instance: &str, agent: &str, epoch: i64) -> PResult<()> {
+    tx.execute("INSERT INTO swarm_incarnations(instance_id,agent_id,epoch) VALUES(?,?,?)", params![instance,agent,epoch])?;
+    Ok(())
+}
+
+pub fn idle_wandering(tx: &Transaction<'_>) -> PResult<Vec<(String,String)>> {
+    let mut statement = tx.prepare(
+        "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(
+         SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn standing_for_preset(tx: &Transaction<'_>, preset: &str, active: bool) -> PResult<usize> {
+    let states = if active { "('ready','busy')" } else { "('ready')" };
+    Ok(tx.query_row(&format!(
+        "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state IN {states} AND EXISTS(
+         SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)"
+    ), [preset], |row| row.get(0))?)
+}
+
+pub fn latest_preset_version(tx: &Transaction<'_>, preset: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row(
+        "SELECT version FROM presets WHERE name=? AND retired=0 ORDER BY created_at DESC LIMIT 1",
+        [preset], |row| row.get(0),
+    ).optional()?)
+}
+
+pub fn set_fleet_wandering(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
+    tx.execute("UPDATE fleets SET wandering=1 WHERE id=?", [fleet])?;
+    Ok(())
+}
+
+pub fn wandering_ready_count(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM instances i WHERE i.state='ready' AND EXISTS(
+         SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
+        [], |row| row.get(0))?)
+}
+
+pub fn ready_wandering_instances(tx: &Transaction<'_>) -> PResult<Vec<(String,String,String)>> {
+    let mut statement = tx.prepare(
+        "SELECT i.id,i.preset_name,i.preset_version FROM instances i WHERE i.state='ready' AND EXISTS(
+         SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)
+         ORDER BY i.created_at,i.rowid",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn open_demand(tx: &Transaction<'_>) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_assists a JOIN board_tasks b ON b.id=a.root_id WHERE b.state='running' AND a.taken_by IS NULL
+         UNION ALL SELECT 1 FROM board_probes p JOIN board_tasks b ON b.id=p.root_id WHERE b.state='running' AND b.run_id=p.offered_by)",
+        [], |row| row.get(0))?)
+}
+
+pub fn open_tasks(tx: &Transaction<'_>) -> PResult<Vec<(String,String)>> {
+    let mut statement = tx.prepare(
+        "SELECT id,root_id FROM board_tasks WHERE collaboration=1 AND state='pending' AND route_state='unassigned'
+         AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0)
+         ORDER BY created_at,rowid LIMIT 32",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn active_crowd(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
+        [root], |row| row.get(0))?)
+}
+
+pub fn instance_state(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
+    Ok(tx.query_row("SELECT state FROM instances WHERE id=?", [instance], |row| row.get(0))?)
+}
+
+pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
+    Ok(tx.query_row("SELECT snapshot FROM instances WHERE id=?", [instance], |row| row.get(0))?)
+}
+
+pub fn assistance_checks(tx: &Transaction<'_>) -> PResult<Vec<(String,i64,String,String)>> {
+    let mut statement = tx.prepare(
+        "SELECT a.root_id,a.cycle,a.gap_key,a.offered_by FROM board_assists a
+         JOIN board_coverage c USING(root_id,cycle,gap_key) JOIN board_tasks b ON b.id=a.root_id
+         JOIN runs r ON r.id=b.run_id WHERE c.status='open' AND a.taken_by IS NULL AND b.state='running'
+         AND b.collaboration=1 AND r.cancel_requested=0 AND r.state='running' AND r.id=a.offered_by
+         UNION ALL SELECT p.root_id,p.cycle,p.gap_key,p.offered_by FROM board_probes p
+         JOIN board_tasks b ON b.id=p.root_id JOIN runs r ON r.id=b.run_id
+         WHERE b.state='running' AND b.collaboration=1 AND r.state='running'
+         AND r.cancel_requested=0 AND r.id=p.offered_by
+         AND NOT EXISTS(SELECT 1 FROM board_coverage c WHERE c.root_id=p.root_id AND c.cycle=p.cycle)
+         AND NOT EXISTS(SELECT 1 FROM board_opportunities o WHERE o.root_id=p.root_id AND o.cycle=p.cycle)",
+    )?;
+    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn task_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
+    Ok(tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('pending','running','waiting','staged')", [root], |row| row.get(0))?)
+}
+
+pub fn ready_snapshot(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row("SELECT snapshot FROM instances WHERE id=? AND state='ready'", [agent], |row| row.get(0)).optional()?)
+}
+
+pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
+    let mut statement = tx.prepare(
+        "SELECT json_object('instance_id',i.id,'agent_id',coalesce(a.agent_id,i.id),'epoch',coalesce(a.epoch,1),
+         'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state)
+         FROM instances i LEFT JOIN swarm_incarnations a ON a.instance_id=i.id WHERE i.state IN ('ready','busy')
+         AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)
+         ORDER BY i.created_at",
+    )?;
+    statement.query_map([], |row| row.get::<_,String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
+}

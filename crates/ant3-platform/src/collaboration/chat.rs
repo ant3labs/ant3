@@ -1,20 +1,22 @@
 //! Workspace messages and task conversations backed by the persistent event ledger.
 use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde_json::{Value, json};
 
 use crate::language::Language;
 #[path = "chat_execution.rs"]
 mod execution;
 
-fn channel_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let mut message: Value = serde_json::from_str(&row.get::<_, String>(2)?).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    message["seq"] = row.get::<_, i64>(0)?.into();
-    message["at"] = row.get::<_, i64>(1)?.into();
+fn channel_message(row: ant3_storage::repositories::chat::ChatEventRow) -> PResult<Value> {
+    let mut message: Value = serde_json::from_str(&row.2)?;
+    message["seq"] = row.0.into();
+    message["at"] = row.1.into();
     Ok(message)
+}
+
+fn channel_message_values(seq: i64, at: i64, body: &str) -> PResult<Value> {
+    channel_message((seq, at, body.to_owned()))
 }
 
 impl Store {
@@ -30,12 +32,8 @@ impl Store {
         }
         self.transaction(|tx| {
             let read = || {
-                tx.query_row(
-                    "SELECT seq,at,body FROM events WHERE kind='chat.message' AND subject=?",
-                    [key],
-                    channel_message,
-                )
-                .optional()
+                ant3_storage::repositories::chat::message_by_key(tx, key)?
+                    .map(channel_message).transpose()
             };
             if let Some(prior) = read()? {
                 if prior["text"] != text || prior["reply_to"].as_i64() != reply_to {
@@ -44,16 +42,8 @@ impl Store {
                 return Ok(prior);
             }
             let quote = if let Some(seq) = reply_to {
-                Some(
-                    tx.query_row(
-                        "SELECT substr(json_extract(body,'$.text'),1,160)
-                         FROM events WHERE kind='chat.message' AND seq=?",
-                        [seq],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .ok_or_else(|| fault(404, "channel_message_missing"))?,
-                )
+                Some(ant3_storage::repositories::chat::message_quote(tx, seq)?
+                    .ok_or_else(|| fault(404, "channel_message_missing"))?)
             } else {
                 None
             };
@@ -68,14 +58,11 @@ impl Store {
     }
 
     pub fn channel_messages(&self, before: Option<i64>) -> PResult<Value> {
-        let db = self.lock()?;
-        let mut query = db.prepare(
-            "SELECT seq,at,body FROM events
-             WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT ?",
-        )?;
-        let mut messages = query
-            .query_map(params![before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1], channel_message)?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut messages = self.transaction(|tx|
+            ant3_storage::repositories::chat::messages_before(
+                tx, before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1,
+            )
+        )?.into_iter().map(channel_message).collect::<PResult<Vec<_>>>()?;
         let has_more = messages.len() > crate::limits::CHAT_MESSAGE_PAGE;
         messages.truncate(crate::limits::CHAT_MESSAGE_PAGE);
         Ok(json!({"messages":messages,"has_more":has_more}))
@@ -92,8 +79,7 @@ impl Store {
     ) -> PResult<Value> {
         self.transaction(|tx| {
             let after = if let Some(cursor) = after {
-                let latest: i64 =
-                    tx.query_row("SELECT coalesce(max(seq),0) FROM events", [], |r| r.get(0))?;
+                let latest = ant3_storage::repositories::chat::latest_seq(tx)?;
                 (0..=latest).contains(&cursor).then_some(cursor)
             } else {
                 None
@@ -124,7 +110,9 @@ impl Store {
                 newest.get_or_insert(seq);
                 oldest = Some(seq);
                 if row.get::<_, String>(4)? == "chat.message" {
-                    messages.push(channel_message(row)?);
+                    messages.push(channel_message_values(
+                        row.get(0)?, row.get(1)?, &row.get::<_, String>(2)?,
+                    )?);
                 } else {
                     let id = row.get::<_, String>(3)?;
                     tasks.push(crate::board::preview(crate::board::task(tx, &id)?));

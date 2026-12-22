@@ -2,7 +2,6 @@
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use crate::store::Store;
-use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -78,16 +77,9 @@ use ant3_plugin_api::learning::Evidence;
 
 impl Store {
     pub fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {
-        let db = self.lock()?;
-        let mut stmt = db.prepare(
-            "SELECT i.text FROM task_inputs i JOIN board_members b ON b.root_id=i.root_id
-            JOIN run_input_cursors c ON c.run_id=b.run_id
-            WHERE b.run_id=? AND (i.run_id IS NULL OR i.run_id=b.run_id) AND i.seq<=c.seq
-            ORDER BY i.seq DESC LIMIT 4",
+        let mut updates = self.transaction(|tx|
+            ant3_storage::repositories::knowledge::learning_requests(tx, run)
         )?;
-        let mut updates = stmt
-            .query_map([run], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
         updates.reverse();
         updates.insert(0, request.into());
         Ok(updates
@@ -140,17 +132,11 @@ impl Store {
                 let hash=crate::workspaces::digest(format!("{kind}\0{}\0{}",scope.to_lowercase(),key.to_lowercase()));
                 let id=format!("learned-{}",&hash[7..]);
                 let name=format!("{} · {scope} · {key}",label);
-                saved+=tx.execute("INSERT INTO learned_memory(id,kind,scope,name,text,source_run,evidence,observed_at,expires_at)
-                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-                    text=excluded.text,source_run=excluded.source_run,evidence=excluded.evidence,
-                    observed_at=excluded.observed_at,expires_at=excluded.expires_at,revision=revision+1,
-                    confirmations=CASE WHEN text=excluded.text THEN confirmations+1 ELSE 1 END
-                    WHERE corrected=0 AND text IS NOT NULL AND source_run IS NOT excluded.source_run AND observed_at<excluded.observed_at",
-                    params![id,kind,scope,name,text,run,reference,at,at+days*86_400_000])?;
+                saved+=ant3_storage::repositories::knowledge::save_private_memory(
+                    tx, &id, kind, scope, &name, text, run, &reference, at, at+days*86_400_000,
+                )?;
             }
-            tx.execute("DELETE FROM learned_memory WHERE corrected=0 AND text IS NOT NULL AND
-                (expires_at<=? OR id IN (SELECT id FROM learned_memory WHERE corrected=0 AND text IS NOT NULL
-                ORDER BY observed_at DESC,id LIMIT -1 OFFSET 256))",[now()])?;
+            ant3_storage::repositories::knowledge::prune_private_memory(tx, now())?;
             Ok(saved)
         })
     }
@@ -164,7 +150,7 @@ impl Store {
     /// Authorization may change while a previously received snapshot is live.
     /// Never treat omission by the prompt budget as evidence of agreement.
     pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
-        let db = self.lock()?;
+        self.transaction(|db| {
         let mut remaining = 4096usize;
         let identity = |v:&Value| (
             v["topic"].as_str().unwrap_or_default().to_lowercase(),
@@ -175,7 +161,7 @@ impl Store {
         for local in items.iter() {
             seen.insert(identity(local), local["text"].clone());
         }
-        for (topic, raw) in live_workshop_facts(&db)? {
+        for (topic, raw) in ant3_storage::repositories::knowledge::live_workshop_facts(db, now() - 15_000)? {
             if !matches_scope(query,&topic) {continue;}
             let fact:Value = serde_json::from_str(&raw)?;
             let key = identity(&fact);
@@ -191,26 +177,23 @@ impl Store {
             if conflicts.contains(&identity(item)) { item["state"]=json!("review"); }
         }
         Ok(())
+        })
     }
 
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
-        let db = self.lock()?;
-        let mut stmt = db.prepare(
-            "SELECT kind,scope,name,text,coalesce(source_run,'workshop'),coalesce(evidence,'workshop'),observed_at,corrected,confirmations
-            FROM learned_memory WHERE text IS NOT NULL AND (expires_at IS NULL OR expires_at>?)
-            ORDER BY corrected DESC,(scope!='*') DESC,observed_at DESC,id",
+        let rows = self.transaction(|tx|
+            ant3_storage::repositories::knowledge::private_memory(tx, now())
         )?;
-        let mut rows = stmt.query([now()])?;
         let mut items = Vec::new();
         let mut bytes = 4096usize;
-        while let Some(row) = rows.next()? {
-            let scope = row.get::<_, String>(1)?;
+        for row in rows {
+            let scope = row.scope;
             if !matches_scope(request, &scope) {
                 continue;
             }
-            let item = json!({"kind":row.get::<_,String>(0)?,"scope":scope,"name":row.get::<_,String>(2)?,
-                "text":row.get::<_,String>(3)?,"run":row.get::<_,String>(4)?,"source":row.get::<_,String>(5)?,
-                "at":row.get::<_,i64>(6)?,"corrected":row.get::<_,bool>(7)?,"observations":row.get::<_,i64>(8)?});
+            let item = json!({"kind":row.kind,"scope":scope,"name":row.name,
+                "text":row.text,"run":row.source_run,"source":row.evidence,
+                "at":row.observed_at,"corrected":row.corrected,"observations":row.confirmations});
             let size = item.to_string().len() + 1;
             if size > bytes {
                 continue;
@@ -223,25 +206,4 @@ impl Store {
         }
         Ok(items)
     }
-}
-
-// Both task recall and the management view must re-check live project grants.
-pub(crate) fn live_workshop_facts(db: &rusqlite::Connection) -> PResult<Vec<(String, String)>> {
-    let enabled = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')
-            AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
-        [], |r| r.get::<_,bool>(0),
-    )?;
-    if !enabled { return Ok(Vec::new()); }
-    let mut q = db.prepare(
-        "SELECT k.topic,k.body FROM workshop_knowledge k
-         JOIN workshop_membership m ON m.id=1 AND json_extract(m.body,'$.workshop')=k.workshop
-         WHERE k.topic!='*' AND k.seen>? AND EXISTS(
-             SELECT 1 FROM json_each(m.body,'$.peers') p, json_each(p.value,'$.projects') grant_item
-             WHERE json_extract(p.value,'$.id')=k.peer
-               AND grant_item.value=k.topic COLLATE NOCASE)
-         ORDER BY length(k.body),k.topic,k.aspect,k.peer"
-    )?;
-    Ok(q.query_map([now() - 15_000], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?)
 }

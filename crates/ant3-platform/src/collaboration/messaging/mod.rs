@@ -7,7 +7,7 @@ use crate::scheduling::runs::outcome_unknown;
 use crate::{
     store::{Store, event},
 };
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 pub use ant3_core::tools::messaging_package as package;
 
@@ -248,7 +248,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     {
         let state = ant3_storage::repositories::messages::instance_state(tx, &recipient)?;
         if ["terminated", "draining"].contains(&state.as_str()) {
-            tx.execute("UPDATE messages SET inbox_state='failed',inbox_error='recipient_terminal',finished_at=? WHERE id=?",params![now(),id])?;
+            ant3_storage::repositories::messages::fail_inbox_message(tx, &id, now())?;
             event(
                 tx,
                 "message.consumption_updated",

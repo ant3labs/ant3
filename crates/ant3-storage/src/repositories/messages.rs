@@ -116,6 +116,14 @@ pub fn instance_state(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
     Ok(tx.query_row("SELECT state FROM instances WHERE id=?", [instance], |row| row.get(0))?)
 }
 
+pub fn fail_inbox_message(tx: &Transaction<'_>, id: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE messages SET inbox_state='failed',inbox_error='recipient_terminal',finished_at=? WHERE id=?",
+        rusqlite::params![at, id],
+    )?;
+    Ok(())
+}
+
 pub fn run_cancelled(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row("SELECT cancel_requested FROM runs WHERE id=?", [run], |row| row.get(0))?)
 }

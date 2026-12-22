@@ -369,10 +369,7 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
         }
         let id = create(tx, &publication, &rule.ok_or_else(invalid)?)?;
         if reminder == Some(true) {
-            tx.execute(
-                "UPDATE board_schedule_options SET reminder=1 WHERE task_id=?",
-                [&id],
-            )?;
+            ant3_storage::repositories::schedules::set_schedule_reminder(tx, &id, true)?;
         }
         return describe(tx, &id, false);
     }
@@ -395,11 +392,7 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
             let paused = action == "pause";
             if !paused && before["paused"] == true {
                 let at = now();
-                let due: i64 = tx.query_row(
-                    "SELECT due_at FROM board_schedules WHERE task_id=?",
-                    [&id],
-                    |r| r.get(0),
-                )?;
+                let due = ant3_storage::repositories::schedules::schedule_due(tx, &id)?;
                 if due <= at {
                     let next = match serde_json::from_value::<Schedule>(before["rule"].clone())? {
                         Schedule::Calendar(rule) => rule.next(at)?,
@@ -407,23 +400,16 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
                         Schedule::File(_) => at,
                         _ => return Err(fault(409, "expired_schedule_update_time_first")),
                     };
-                    tx.execute(
-                        "UPDATE board_schedules SET due_at=? WHERE task_id=?",
-                        params![next, id],
-                    )?;
+                    ant3_storage::repositories::schedules::set_schedule_due(tx, &id, next)?;
                 }
             }
-            tx.execute("INSERT INTO board_schedule_options(task_id,paused) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET paused=excluded.paused",params![id,paused])?;
+            ant3_storage::repositories::schedules::set_schedule_paused(tx, &id, paused)?;
         }
         "update" => {
             if let Some(flag) = reminder {
-                tx.execute("INSERT INTO board_schedule_options(task_id,reminder) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET reminder=excluded.reminder",params![id,flag])?;
+                ant3_storage::repositories::schedules::set_schedule_reminder(tx, &id, flag)?;
             }
-            let data: String = tx.query_row(
-                "SELECT publication FROM board_schedules WHERE task_id=?",
-                [&id],
-                |r| r.get(0),
-            )?;
+            let data = ant3_storage::repositories::schedules::schedule_publication(tx, &id)?;
             let mut input: PublishInput = serde_json::from_str(&data)?;
             if let Some(v) = title {
                 input.title = v
@@ -433,23 +419,18 @@ pub(super) fn change(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
             }
             if let Some(v) = instructions {
                 input.instructions = v;
-                tx.execute(
-                    "DELETE FROM board_conversation_context WHERE task_id=?",
-                    [&id],
-                )?;
+                ant3_storage::repositories::schedules::clear_conversation_context(tx, &id)?;
                 conversation::freeze(tx, &id, &input.instructions)?;
             }
             input.validate()?;
-            tx.execute(
-                "UPDATE board_tasks SET title=?,instructions=?,acceptance=? WHERE id=?",
-                params![input.title, input.instructions, input.acceptance, id],
+            ant3_storage::repositories::schedules::set_task_publication_fields(
+                tx, &id, &input.title, &input.instructions, &input.acceptance,
             )?;
             if let Some(rule) = rule {
                 rule.apply(tx, &id, &input)?
             } else {
-                tx.execute(
-                    "UPDATE board_schedules SET publication=? WHERE task_id=?",
-                    params![serde_json::to_string(&input)?, id],
+                ant3_storage::repositories::schedules::set_schedule_publication(
+                    tx, &id, &serde_json::to_string(&input)?,
                 )?;
             }
         }
@@ -473,10 +454,7 @@ impl Store {
                 return Err(fault(409, "not_a_due_reminder"));
             }
             if current["reminder_completed_at"].is_null() {
-                tx.execute(
-                    "UPDATE board_tasks SET result=json_set(result,'$.reminder_completed_at',?) WHERE id=?",
-                    params![now(), id],
-                )?;
+                ant3_storage::repositories::schedules::set_reminder_result(tx, id, now())?;
                 event(tx, "board.reminder_completed", id, json!({}))?;
             }
             task(tx, id)
@@ -488,11 +466,8 @@ impl Store {
 // File watches have a poll deadline, never a predicted notification time.
 pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResult<()> {
     if task["state"]=="scheduled" {
-        let (due,interval,calendar,paused,watch,reminder)=tx.query_row(
-            "SELECT s.due_at,s.interval_ms,o.calendar,coalesce(o.paused,0),w.task_id IS NOT NULL,coalesce(o.reminder,0)
-             FROM board_schedules s LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
-             LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",[id],
-             |r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?;
+        let (due,interval,calendar,paused,watch,reminder) =
+            ant3_storage::repositories::schedules::schedule_projection(tx, id)?;
         // Clients can browse arbitrarily far ahead using the rule. Keep the
         // notification queue finite and never publish the watched file path.
         let calendar: Option<Calendar> = calendar.as_deref().map(serde_json::from_str).transpose()?;
@@ -520,9 +495,8 @@ pub(super) fn project(tx: &Transaction<'_>, id: &str, task: &mut Value) -> PResu
                 task["notification_dates"]=json!(dates);
             }
         }
-    } else if task["parent_id"].is_null() && let Some((schedule,due,at,reminder))=tx.query_row(
-        "SELECT schedule_id,due_at,fired_at,reminder FROM board_schedule_fires WHERE task_id=?",[id],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?))).optional()? {
+    } else if task["parent_id"].is_null() && let Some((schedule,due,at,reminder)) =
+        ant3_storage::repositories::schedules::schedule_fire_record(tx, id)? {
         task["schedule_id"]=json!(schedule);
         task["schedule_due_at"]=json!(due);
         task["schedule_fired_at"]=json!(at);

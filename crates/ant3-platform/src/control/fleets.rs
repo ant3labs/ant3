@@ -6,7 +6,7 @@ use crate::identity::new_id;
 use crate::{
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde::{Serialize, Deserialize};
 use serde_json::{Value, json};
 
@@ -45,13 +45,7 @@ pub struct Spawn {
 
 
 fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    let row = tx
-        .query_row(
-            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
-            [command],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
+    let row = ant3_storage::repositories::commands::command_response(tx, "platform", command)?;
     match row {
         Some((old, body)) if old == fingerprint => Ok(Some(serde_json::from_str(&body)?)),
         Some(_) => Err(fault(409, "idempotency_conflict")),
@@ -181,11 +175,7 @@ fn fleet_json(tx: &Transaction<'_>, fleet: &str, details: bool) -> PResult<Value
 }
 
 fn retire(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
-    let mut stmt=tx.prepare("SELECT i.id FROM instances i LEFT JOIN fleet_slots s ON s.instance_id=i.id AND s.fleet_id=i.fleet_id WHERE i.fleet_id=? AND i.state!='terminated' AND (s.enabled=0 OR s.instance_id IS NULL)")?;
-    let retirees = stmt
-        .query_map([fleet], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let retirees = fleet_storage::retiree_ids(tx, fleet)?;
     for agent in retirees {
         crate::lifecycle::drain(tx, &agent, false)?;
     }
@@ -194,34 +184,13 @@ fn retire(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
 
 pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
     crate::lifecycle::reconcile(tx)?;
-    let mut stmt=tx.prepare("SELECT id,mode,state,snapshot,preset_name,preset_version,ttl_seconds,desired_count FROM fleets WHERE state!='terminated' ORDER BY created_at,rowid")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<i64>>(6)?,
-                r.get::<_, i64>(7)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let rows = fleet_storage::reconcile_fleets(tx)?;
     let mut remaining = 8;
     for (fleet, mode, state, snapshot, name, version, ttl, desired) in rows {
-        tx.execute("UPDATE commands SET operation_state='running',operation_started_at=? WHERE operation_fleet_id=? AND operation_state='pending'",params![now(),fleet])?;
+        ant3_storage::repositories::commands::set_operation_running(tx, &fleet, now())?;
         retire(tx, &fleet)?;
         if state != "draining" {
-            let mut stmt=tx.prepare("SELECT s.slot,s.generation FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? AND s.enabled=1 AND (i.id IS NULL OR i.state='terminated') AND (?='maintain' OR s.fulfilled=0) ORDER BY s.slot LIMIT ?")?;
-            let missing = stmt
-                .query_map(params![fleet, mode, remaining], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(stmt);
+            let missing = fleet_storage::missing_slots(tx, &fleet, &mode, remaining)?;
             for (slot, generation) in missing {
                 let agent = new_id();
                 let generation = generation + 1;
@@ -231,7 +200,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
                     "INSERT INTO instances(id,fleet_id,preset_name,preset_version,state,snapshot,created_at,expires_at,slot,generation) VALUES(?,?,?,?,'ready',?,?,?,?,?)",
                     params![agent,fleet,name,version,snapshot,created_at,expires_at,slot,generation],
                 )?;
-                tx.execute("UPDATE fleet_slots SET generation=?,instance_id=?,fulfilled=1 WHERE fleet_id=? AND slot=?",params![generation,agent,fleet,slot])?;
+                fleet_storage::update_slot(tx, &fleet, slot, generation, &agent)?;
                 event(
                     tx,
                     "instance.created",
@@ -241,13 +210,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
                 remaining -= 1;
             }
         }
-        let live: i64 = tx.query_row(
-            "SELECT count(*) FROM instances WHERE fleet_id=? AND state!='terminated'",
-            [&fleet],
-            |r| r.get(0),
-        )?;
-        let retiring:i64=tx.query_row("SELECT count(*) FROM instances i LEFT JOIN fleet_slots s ON s.instance_id=i.id WHERE i.fleet_id=? AND i.state!='terminated' AND (s.enabled=0 OR s.instance_id IS NULL OR i.state='draining')",[&fleet],|r|r.get(0))?;
-        let unmet:i64=tx.query_row("SELECT count(*) FROM fleet_slots s LEFT JOIN instances i ON i.id=s.instance_id WHERE s.fleet_id=? AND s.enabled=1 AND (s.fulfilled=0 OR (?='maintain' AND (i.id IS NULL OR i.state='terminated')))",params![fleet,mode],|r|r.get(0))?;
+        let (live, retiring, unmet) = fleet_storage::reconcile_counts(tx, &fleet, &mode)?;
         let settled = retiring == 0 && unmet == 0 && (mode != "maintain" || live == desired);
         let next = if state == "draining" {
             if live == 0 { "terminated" } else { "draining" }
@@ -261,7 +224,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             "provisioning"
         };
         if state != next {
-            tx.execute("UPDATE fleets SET state=? WHERE id=?", params![next, fleet])?;
+            fleet_storage::set_fleet_state(tx, &fleet, next)?;
             event(
                 tx,
                 "fleet.reconciled",
@@ -270,7 +233,7 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
             )?;
         }
         if (state == "draining" && live == 0) || (state != "draining" && settled) {
-            let changed=tx.execute("UPDATE commands SET operation_state='completed',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state='running'",params![now(),fleet])?;
+            let changed = ant3_storage::repositories::commands::complete_fleet_operations(tx, &fleet, now())?;
             if changed > 0 {
                 event(
                     tx,
@@ -301,13 +264,9 @@ pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PR
     if let Some(value) = replay(tx, &command, &fingerprint)? {
         return Ok(value);
     }
-    let legacy = tx
-        .query_row(
-            "SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",
-            [format!("spawn:{key}")],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
+    let legacy = ant3_storage::repositories::commands::command_response(
+        tx, "platform", &format!("spawn:{key}"),
+    )?;
     if let Some((old, response)) = legacy {
         let input = Spawn {
             preset_name: plan.preset_name.clone(),
@@ -377,7 +336,7 @@ impl Store {
                 Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
                 None => serde_json::to_string(input)?,
             };
-            if let Some((old,response)) = tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='platform' AND key=?",[format!("spawn:{key}")], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            if let Some((old,response)) = ant3_storage::repositories::commands::command_response(tx, "platform", &format!("spawn:{key}"))? {
                 if old != fingerprint { return Err(fault(409,"idempotency_conflict")); }
                 return Ok(serde_json::from_str(&response)?);
             }
@@ -408,7 +367,9 @@ impl Store {
                 ids.push(agent);
             }
             let response=json!({"fleet_id":fleet,"instance_ids":ids,"count":input.count,"mode":"finite","state":"completed","expires_at":expires_at});
-            tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",params![format!("spawn:{key}"),fingerprint,response.to_string()])?;
+            ant3_storage::repositories::commands::insert_platform_command(
+                tx, &format!("spawn:{key}"), &fingerprint, &response.to_string(),
+            )?;
             Ok(response)
         })
     }

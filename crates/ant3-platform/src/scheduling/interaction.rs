@@ -8,7 +8,7 @@ use crate::{
     store::{Store, event},
 };
 use ant3::session::Session;
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -156,27 +156,15 @@ impl Store {
                 return crate::board::task(tx, task);
             }
             let changed = if input.pause {
-                tx.execute(
-                    "INSERT OR IGNORE INTO run_pauses(run_id)
-                     SELECT r.id FROM board_tasks t JOIN runs r ON r.id=t.run_id
-                     JOIN run_input_cursors c ON c.run_id=r.id
-                     WHERE t.id=? AND r.id=? AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
-                    params![task, run],
-                )?
+                ant3_storage::repositories::interaction::pause_run_for_task(tx, task, run)?
             } else {
-                tx.execute(
-                    "UPDATE run_waits SET wake_at=? WHERE run_id=? AND wake_at IS NULL
-                     AND EXISTS(SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
-                       JOIN run_pauses p ON p.run_id=r.id WHERE t.id=? AND r.id=run_waits.run_id
-                       AND r.state='waiting' AND r.cancel_requested=0)",
-                    params![now(), run, task],
-                )?
+                ant3_storage::repositories::interaction::resume_run_for_task(tx, task, run, now())?
             };
             if changed != 1 {
                 return Err(fault(409, "run_control_unavailable"));
             }
             if input.pause {
-                tx.execute("UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL", [run])?;
+                ant3_storage::repositories::interaction::close_run_approvals(tx, run)?;
             }
             let kind = if input.pause { "run.pause_requested" } else { "run.resume_requested" };
             event(tx, kind, run, json!({"task_id":task}))?;
@@ -250,7 +238,7 @@ impl Store {
             let run = if let Some(question_id) = &input.question_id {
                 let run = ant3_storage::repositories::interaction::question_run(tx, &root, question_id, now())?
                     .ok_or_else(||fault(409,"question_closed"))?;
-                tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?",params![now(),run])?;
+                ant3_storage::repositories::interaction::wake_run(tx, &run, now())?;
                 Some(run)
             } else {
                 let active = ant3_storage::repositories::interaction::active_input_run(tx, &root, input.run_id.as_deref())?;
@@ -355,32 +343,7 @@ impl Store {
         self.transaction(|tx| {
             let task = crate::board::task(tx, task)?;
             let root = task["root_id"].as_str().unwrap_or_default();
-            let mut stmt = tx.prepare(
-                "SELECT json_object(
-                    'run_id',r.id,'task_id',m.task_id,'state',r.state,
-                    'instance_id',r.instance_id,
-                    'queued_followups',(SELECT count(*) FROM run_followups f WHERE f.run_id=r.id AND f.delivered=0),
-                    'applied_through',(SELECT seq FROM run_input_cursors c WHERE c.run_id=r.id),
-                    'accepts_input',EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id
-                        AND c.closed=0 AND r.state IN ('queued','running','waiting') AND r.cancel_requested=0),
-                    'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),
-                    'operator_paused',coalesce(json_extract(r.report,'$.operator_paused'),0),
-                    'error',json_extract(r.report,'$.error.code'),
-                    'task_title',(SELECT title FROM board_tasks WHERE id=m.task_id),
-                    'last_failure',(SELECT json_object('tool', json_extract(f.body,'$.data.call.name'),
-                      'error',json_extract(f.body,'$.data.output.content.error'),'exit_code',json_extract(f.body,'$.data.output.content.exit_code'))
-                      FROM events f WHERE f.subject=r.id AND f.kind='execution.tool_completed'
-                      AND (json_extract(f.body,'$.data.output.content.error') IS NOT NULL OR json_extract(f.body,'$.data.output.content.exit_code')!=0)
-                      ORDER BY f.seq DESC LIMIT 1),
-                    'receipt_count',(SELECT count(*) FROM events e WHERE e.subject=r.id AND e.kind='execution.tool_completed'),
-                    'last_event',(SELECT json_object('kind',e.kind,'at',e.at,'tool',coalesce(json_extract(e.body,'$.data.name'),json_extract(e.body,'$.data.call.name')),
-                      'error',json_extract(e.body,'$.data.output.content.error'),'exit_code',json_extract(e.body,'$.data.output.content.exit_code'))
-                      FROM events e WHERE e.subject=r.id AND e.kind IN ('run.started','run.waiting','run.question','run.input_applied','run.resumed','run.settled','execution.model_started','execution.model_progress','execution.tool_started','execution.tool_progress','execution.tool_completed') ORDER BY e.seq DESC LIMIT 1))
-                 FROM board_members m JOIN runs r ON r.id=m.run_id
-                 WHERE m.root_id=? ORDER BY r.created_at DESC,r.rowid DESC LIMIT 64"
-            )?;
-            let rows = stmt.query_map([root], |r| r.get::<_,String>(0))?
-                .map(|r| Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;
+            let rows = ant3_storage::repositories::interaction::execution_status_rows(tx, root)?;
             let summary = execution_summary(&task, &rows, language);
             Ok(json!({"task_id":task["id"],"state":task["state"],"runs":rows,"questions":task["questions"],"can_continue":task["can_continue"],"summary":summary}))
         })

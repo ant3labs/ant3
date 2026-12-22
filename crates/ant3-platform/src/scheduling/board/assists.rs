@@ -11,18 +11,8 @@ fn key(value: &str) -> PResult<String> {
 }
 
 pub(super) fn list(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
-    let mut stmt = tx.prepare(
-        "SELECT a.gap_key,c.objective,r.id FROM board_assists a
-        JOIN board_coverage c USING(root_id,cycle,gap_key)
-        LEFT JOIN runs r ON r.id=a.taken_by AND r.state='running' AND r.cancel_requested=0
-        WHERE a.root_id=? AND a.cycle=? AND c.status='open' ORDER BY a.rowid",
-    )?;
-    Ok(stmt
-        .query_map(params![root, start], |r| {
-            Ok(json!({"key":r.get::<_,String>(0)?,
-        "objective":r.get::<_,String>(1)?,"taken_by":r.get::<_,Option<String>>(2)?}))
-        })?
-        .collect::<Result<_, _>>()?)
+    Ok(ant3_storage::repositories::coverage::assist_rows(tx, root, start)?
+        .into_iter().map(|(key, objective, taken_by)| json!({"key":key,"objective":objective,"taken_by":taken_by})).collect())
 }
 
 pub(super) fn offer(
@@ -43,15 +33,7 @@ pub(super) fn offer(
     if areas.len() >= ant3_core::limits::BOARD_SPLIT_CHILDREN || areas.iter().any(|a| a["key"] == gap) {
         return Err(fault(409, "assist_requires_new_gap"));
     }
-    tx.execute(
-        "INSERT INTO board_coverage(root_id,cycle,gap_key,objective,status,evidence)
-        VALUES(?,?,?,?,'open','')",
-        params![root, start, gap, title],
-    )?;
-    tx.execute(
-        "INSERT INTO board_assists(root_id,cycle,gap_key,offered_by) VALUES(?,?,?,?)",
-        params![root, start, gap, run],
-    )?;
+    ant3_storage::repositories::coverage::offer_assist(tx, root, start, &gap, title, run)?;
     let data = json!({"key":gap,"objective":title,"read_only":true});
     workshop::signal(tx, root, run, "offered", data.clone())?;
     Ok(data)
@@ -66,13 +48,7 @@ pub(super) fn take(
     release: bool,
 ) -> PResult<Value> {
     let gap = key(gap)?;
-    let changed=tx.execute("UPDATE board_assists SET taken_by=CASE WHEN ?5 THEN NULL ELSE ?4 END
-        WHERE root_id=?1 AND cycle=?2 AND gap_key=?3 AND
-        EXISTS(SELECT 1 FROM board_coverage WHERE root_id=?1 AND cycle=?2 AND gap_key=?3 AND status='open')
-        AND ((?5 AND taken_by=?4) OR (NOT ?5 AND (taken_by=?4 OR NOT EXISTS(
-            SELECT 1 FROM runs WHERE id=taken_by AND state='running' AND cancel_requested=0))))",
-        params![root,start,gap,run,release])?;
-    if changed == 0 {
+    if ant3_storage::repositories::coverage::take_assist(tx, root, start, &gap, run, release)? == 0 {
         return Err(fault(409, "assist_not_available"));
     }
     let data = json!({"key":gap,"read_only":true,"claimed":!release});
@@ -98,9 +74,7 @@ pub(super) fn revisit(
     let gap = match gap {
         Some(k) => key(k)?,
         None => {
-            let own:Option<String>=tx.query_row("SELECT o.gap_key FROM board_opportunities o
-                JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? AND b.run_id=?",
-                params![root,start,run],|r|r.get(0)).optional()?;
+            let own = ant3_storage::repositories::coverage::own_opportunity(tx, root, start, run)?;
             let Some(k) = own else { return Ok(Value::Null) };
             k
         }
@@ -109,11 +83,7 @@ pub(super) fn revisit(
     if reason.is_empty() || reason.len() > 1024 {
         return Err(fault(400, "invalid_recheck_reason"));
     }
-    let changed = tx.execute(
-        "UPDATE board_coverage SET status='open',evidence=?4 WHERE root_id=?1
-        AND cycle=?2 AND gap_key=?3 AND status IN ('supported','limited')",
-        params![root, start, gap, reason],
-    )?;
+    let changed = ant3_storage::repositories::coverage::reopen(tx, root, start, &gap, reason)?;
     if changed == 0 {
         return Ok(json!({"reopened":false,"key":gap}));
     }

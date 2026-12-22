@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
     pub query: String,
@@ -14,21 +14,6 @@ pub struct Search {
     pub kind: Option<String>,
     pub count_only: bool,
     pub offset: usize,
-}
-
-impl Default for Search {
-    fn default() -> Self {
-        Self {
-            query: String::new(),
-            folder_id: None,
-            extensions: Vec::new(),
-            modified_since: None,
-            modified_before: None,
-            kind: None,
-            count_only: false,
-            offset: 0,
-        }
-    }
 }
 
 pub fn timestamp(time: SystemTime) -> Option<i64> {

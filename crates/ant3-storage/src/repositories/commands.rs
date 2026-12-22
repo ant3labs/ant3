@@ -1,7 +1,25 @@
 //! Idempotency and operation command counters.
 
 use crate::{Database, PResult};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, Transaction, params};
+
+pub fn command_response(tx: &Transaction<'_>, scope: &str, key: &str) -> PResult<Option<(String,String)>> {
+    Ok(tx.query_row("SELECT fingerprint,response FROM commands WHERE scope=? AND key=?", params![scope,key], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+}
+
+pub fn set_operation_running(tx: &Transaction<'_>, fleet: &str, at: i64) -> PResult<()> {
+    tx.execute("UPDATE commands SET operation_state='running',operation_started_at=? WHERE operation_fleet_id=? AND operation_state='pending'", params![at,fleet])?;
+    Ok(())
+}
+
+pub fn complete_fleet_operations(tx: &Transaction<'_>, fleet: &str, at: i64) -> PResult<usize> {
+    Ok(tx.execute("UPDATE commands SET operation_state='completed',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state='running'", params![at,fleet])?)
+}
+
+pub fn insert_platform_command(tx: &Transaction<'_>, key: &str, fingerprint: &str, response: &str) -> PResult<()> {
+    tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)", params![key,fingerprint,response])?;
+    Ok(())
+}
 
 pub fn command_count_for_scope_tx(
     tx: &rusqlite::Transaction<'_>,

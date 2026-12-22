@@ -1,6 +1,7 @@
 //! Storage-owned approval and run-control operations.
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::Value;
 
 pub fn scoped_approval(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, bool)>> {
     Ok(tx
@@ -68,6 +69,55 @@ pub fn close_approval(tx: &Transaction<'_>, run: &str, id: &str) -> PResult<bool
         "UPDATE run_approvals SET decision=0 WHERE run_id=? AND id=? AND decision IS NULL",
         params![run, id],
     )? == 1)
+}
+
+pub fn pause_run_for_task(tx: &Transaction<'_>, task: &str, run: &str) -> PResult<usize> {
+    Ok(tx.execute(
+        "INSERT OR IGNORE INTO run_pauses(run_id)
+         SELECT r.id FROM board_tasks t JOIN runs r ON r.id=t.run_id
+         JOIN run_input_cursors c ON c.run_id=r.id
+         WHERE t.id=? AND r.id=? AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
+        params![task, run],
+    )?)
+}
+
+pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64) -> PResult<usize> {
+    Ok(tx.execute(
+        "UPDATE run_waits SET wake_at=? WHERE run_id=? AND wake_at IS NULL
+         AND EXISTS(SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
+           JOIN run_pauses p ON p.run_id=r.id WHERE t.id=? AND r.id=run_waits.run_id
+           AND r.state='waiting' AND r.cancel_requested=0)",
+        params![at, run, task],
+    )?)
+}
+
+pub fn close_run_approvals(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    tx.execute("UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL", [run])?;
+    Ok(())
+}
+
+pub fn wake_run(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
+    tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?", params![at, run])?;
+    Ok(())
+}
+
+pub fn execution_status_rows(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
+    let mut statement = tx.prepare(
+        "SELECT json_object(
+          'run_id',r.id,'task_id',m.task_id,'state',r.state,'instance_id',r.instance_id,
+          'queued_followups',(SELECT count(*) FROM run_followups f WHERE f.run_id=r.id AND f.delivered=0),
+          'applied_through',(SELECT seq FROM run_input_cursors c WHERE c.run_id=r.id),
+          'accepts_input',EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id AND c.closed=0 AND r.state IN ('queued','running','waiting') AND r.cancel_requested=0),
+          'question',json_extract(r.report,'$.question'),'wait',json_extract(r.report,'$.wait'),
+          'operator_paused',coalesce(json_extract(r.report,'$.operator_paused'),0),'error',json_extract(r.report,'$.error.code'),
+          'task_title',(SELECT title FROM board_tasks WHERE id=m.task_id),
+          'last_failure',(SELECT json_object('tool',json_extract(f.body,'$.data.call.name'),'error',json_extract(f.body,'$.data.output.content.error'),'exit_code',json_extract(f.body,'$.data.output.content.exit_code') FROM events f WHERE f.subject=r.id AND f.kind='execution.tool_completed' AND (json_extract(f.body,'$.data.output.content.error') IS NOT NULL OR json_extract(f.body,'$.data.output.content.exit_code')!=0) ORDER BY f.seq DESC LIMIT 1),
+          'receipt_count',(SELECT count(*) FROM events e WHERE e.subject=r.id AND e.kind='execution.tool_completed'),
+          'last_event',(SELECT json_object('kind',e.kind,'at',e.at,'tool',coalesce(json_extract(e.body,'$.data.name'),json_extract(e.body,'$.data.call.name')),'error',json_extract(e.body,'$.data.output.content.error'),'exit_code',json_extract(e.body,'$.data.output.content.exit_code')) FROM events e WHERE e.subject=r.id AND e.kind IN ('run.started','run.waiting','run.question','run.input_applied','run.resumed','run.settled','execution.model_started','execution.model_progress','execution.tool_started','execution.tool_progress','execution.tool_completed') ORDER BY e.seq DESC LIMIT 1))
+         FROM board_members m JOIN runs r ON r.id=m.run_id WHERE m.root_id=? ORDER BY r.created_at DESC,r.rowid DESC LIMIT 64",
+    )?;
+    statement.query_map([root], |row| row.get::<_,String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?)).collect()
 }
 
 pub type ApprovalRecord = (String, Option<String>, Option<bool>, bool);

@@ -14,7 +14,7 @@ use ant3_models::Protocol;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::{Store, event};
 use schema::{check_schema, validate_value};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -43,7 +43,6 @@ struct Draft {
 }
 
 /// Read legacy single bindings and current ordered multi-bindings uniformly.
-
 pub(crate) fn is_retired(snapshot: &Value) -> bool {
     (snapshot["name"].as_str(), snapshot["version"].as_str())
         == (Some(AntKind::LEGACY_DEFAULT.0), Some(AntKind::LEGACY_DEFAULT.1))
@@ -304,34 +303,21 @@ impl Store {
         self.transaction(|tx| {
             let (old, version) = AntKind::LEGACY_QUEEN;
             let (queen, _) = AntKind::Queen.preset();
-            let copied = tx.execute(
-                "INSERT OR IGNORE INTO presets(name,version,body,created_at)
-                 SELECT ?1,version,json_set(body,'$.name',?1),created_at FROM presets
-                 WHERE name=?2 AND version=?3 AND retired=0",
-                params![queen, old, version],
-            )?;
-            if copied != 0 {
-                tx.execute(
-                    "INSERT OR IGNORE INTO settings(key,value,updated_at)
-                     SELECT ?1,value,updated_at FROM settings WHERE key=?2",
-                    params![format!("preset-configuration:{queen}@{version}"),
-                            format!("preset-configuration:{old}@{version}")],
+            let copied = ant3_storage::repositories::presets::copy_legacy_preset(tx, queen, old, version)?;
+            if copied {
+                ant3_storage::repositories::presets::copy_configuration(
+                    tx,
+                    &format!("preset-configuration:{queen}@{version}"),
+                    &format!("preset-configuration:{old}@{version}"),
                 )?;
             }
-            tx.execute(
-                "UPDATE presets SET retired=1 WHERE name=? AND version=? AND retired=0",
-                params![old, version],
-            )?;
+            ant3_storage::repositories::presets::retire_preset_tx(tx, old, version)?;
             Ok(())
         })?;
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
             let exists = self.transaction(|tx| {
-                Ok(tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=?)",
-                    params![name, version],
-                    |row| row.get::<_, bool>(0),
-                )?)
+                ant3_storage::repositories::presets::preset_exists(tx, name, version)
             })?;
             if exists {
                 continue;
@@ -369,10 +355,7 @@ impl Store {
             if instances + fleets + tasks + verifications > 0 {
                 return Err(fault(409, "preset_in_use"));
             }
-            tx.execute(
-                "DELETE FROM presets WHERE name=? AND version=?",
-                params![name, version],
-            )?;
+            ant3_storage::repositories::presets::delete_preset(tx, name, version)?;
             config::remove(tx, name, version)?;
             Ok(json!({"deleted":true,"name":name,"version":version}))
         })
@@ -409,7 +392,9 @@ impl Store {
             }
             let mut snapshot=if let Some(parent)=&draft.extends {
                 if !valid_name(&parent.name)||!valid_name(&parent.version)||(parent.name==draft.name&&parent.version==draft.version) {return Err(fault(400,"invalid_preset_parent"));}
-                let body:String=tx.query_row("SELECT body FROM presets WHERE name=? AND version=? AND retired=0",params![parent.name,parent.version],|r|r.get(0)).optional()?.ok_or_else(||fault(404,"parent_preset_not_found"))?;
+                let body = ant3_storage::repositories::presets::active_definition_tx(
+                    tx, &parent.name, &parent.version,
+                )?.ok_or_else(||fault(404,"parent_preset_not_found"))?;
                 serde_json::from_str(&body)?
             } else {json!({"plugin":null})};
             let mut lineage=snapshot.get("lineage").and_then(Value::as_array).cloned().unwrap_or_default();

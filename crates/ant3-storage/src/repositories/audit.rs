@@ -136,3 +136,248 @@ pub fn dispatch_run(
 pub fn run_state_cancel(tx: &Transaction<'_>, run: &str) -> PResult<(String, bool)> {
     Ok(tx.query_row("SELECT state,cancel_requested FROM runs WHERE id=?", [run], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
+
+pub struct FrozenUpdate {
+    pub text: String,
+    pub question_id: Option<String>,
+    pub prompt: Option<String>,
+    pub resumed: bool,
+}
+
+pub fn frozen_updates(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: &str,
+    previous_input: i64,
+) -> PResult<Vec<FrozenUpdate>> {
+    let mut statement = tx.prepare(
+        "SELECT i.text, i.question_id, json_extract(q.body,'$.prompt'),
+           EXISTS(SELECT 1 FROM events r WHERE r.subject=i.run_id AND r.kind='run.resumed' AND r.seq>q.seq AND r.at>=i.created_at)
+         FROM task_inputs i LEFT JOIN events q ON q.subject=i.run_id AND q.kind='run.question'
+           AND json_extract(q.body,'$.id')=i.question_id
+         WHERE i.root_id=?1 AND i.seq>?3 AND (i.run_id IS NULL OR i.run_id=?2
+         OR (i.question_id IS NOT NULL AND i.run_id IN (SELECT id FROM runs WHERE review_task_id=?1
+            UNION SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued'
+            UNION SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')))
+         ORDER BY i.seq DESC LIMIT 33",
+    )?;
+    statement
+        .query_map(params![root, run, previous_input], |row| {
+            Ok(FrozenUpdate {
+                text: row.get(0)?,
+                question_id: row.get(1)?,
+                prompt: row.get(2)?,
+                resumed: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub struct FrozenChild {
+    pub id: String,
+    pub title: String,
+    pub split_run_id: Option<String>,
+    pub run_id: Option<String>,
+    pub state: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub report: Option<String>,
+    pub agent_id: Option<String>,
+    pub expected_source: Option<String>,
+    pub source_label: Option<String>,
+    pub execution_worker: Option<String>,
+    pub generation: Option<i64>,
+    pub runtime_sample: Option<String>,
+    pub task_ids: Option<String>,
+    pub planner_agent_id: Option<String>,
+    pub local_source: Option<String>,
+}
+
+pub fn frozen_children(
+    tx: &Transaction<'_>,
+    parent: &str,
+    created_at: i64,
+) -> PResult<Vec<FrozenChild>> {
+    let mut statement = tx.prepare(
+        "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result,
+                coalesce(i.agent_id,b.instance_id),src.worker_id,src.label,l.worker_id,l.generation,
+                json_extract(p.report,'$.runtime_sample'),json_extract(p.report,'$.observation_plan.task_ids'),
+                coalesce(pi.agent_id,p.instance_id),json_extract(p.report,'$.observation_plan.local_source')
+         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id
+         LEFT JOIN swarm_incarnations i ON i.instance_id=b.instance_id
+         LEFT JOIN board_evidence_sources src ON src.task_id=b.id
+         LEFT JOIN run_leases l ON l.run_id=r.id
+         LEFT JOIN runs p ON p.id=b.source_run_id
+         LEFT JOIN swarm_incarnations pi ON pi.instance_id=p.instance_id
+         WHERE b.parent_id=? AND b.created_at>=?
+         ORDER BY b.created_at DESC,b.id LIMIT 65",
+    )?;
+    statement
+        .query_map(params![parent, created_at], |row| {
+            Ok(FrozenChild {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                split_run_id: row.get(2)?,
+                run_id: row.get(3)?,
+                state: row.get(4)?,
+                created_at: row.get(5)?,
+                started_at: row.get(6)?,
+                finished_at: row.get(7)?,
+                report: row.get(8)?,
+                agent_id: row.get(9)?,
+                expected_source: row.get(10)?,
+                source_label: row.get(11)?,
+                execution_worker: row.get(12)?,
+                generation: row.get(13)?,
+                runtime_sample: row.get(14)?,
+                task_ids: row.get(15)?,
+                planner_agent_id: row.get(16)?,
+                local_source: row.get(17)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn artifact_content(
+    tx: &Transaction<'_>,
+    id: &str,
+    max_bytes: usize,
+) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT content FROM workspace_artifacts WHERE id=? AND kind!='binary' AND bytes<=?",
+            params![id, max_bytes],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn previous_evidence(tx: &Transaction<'_>, task: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT evidence FROM board_verifications WHERE task_id=? ORDER BY attempt DESC LIMIT 1",
+            [task],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn settle_verification(
+    tx: &Transaction<'_>,
+    id: &str,
+    state: &str,
+    error: Option<&str>,
+    finished_at: i64,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE board_verifications SET state=?,error=?,finished_at=? WHERE id=? AND state IN ('pending','running')",
+        params![state, error, finished_at, id],
+    )? > 0)
+}
+
+pub fn deferred_producer(
+    tx: &Transaction<'_>,
+    verification: &str,
+) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT i.preset_name,i.preset_version FROM board_verifications v
+             JOIN runs r ON r.id=json_extract(v.evidence,'$.source_run_id')
+             JOIN instances i ON i.id=r.instance_id
+             WHERE v.id=? AND json_extract(v.evidence,'$.deferred_experience')=1",
+            [verification],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn complete_fleet_if_active(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleets SET state='completed' WHERE id=? AND state='active'",
+        [fleet],
+    )?;
+    Ok(())
+}
+
+pub fn cancel_running_or_queued_run(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE runs SET cancel_requested=1 WHERE id=? AND state='running'",
+        [run],
+    )?;
+    tx.execute(
+        "UPDATE runs SET state='cancelled',cancel_requested=1,finished_at=? WHERE id=? AND state='queued'",
+        params![at, run],
+    )?;
+    Ok(())
+}
+
+pub fn assign_fleet(tx: &Transaction<'_>, verification: &str, fleet: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_verifications SET fleet_id=? WHERE id=?",
+        params![fleet, verification],
+    )?;
+    Ok(())
+}
+
+pub fn reset_task_for_rework(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?",
+        [task],
+    )?;
+    Ok(())
+}
+
+pub fn mark_auto_rework(tx: &Transaction<'_>, verification: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_verifications SET auto_rework=1 WHERE id=?",
+        [verification],
+    )?;
+    Ok(())
+}
+
+pub fn verification_id_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT id FROM board_verifications WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?)",
+        [task],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn evidence(tx: &Transaction<'_>, verification: &str) -> PResult<String> {
+    Ok(tx.query_row(
+        "SELECT evidence FROM board_verifications WHERE id=?",
+        [verification],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_read_ranges(tx: &Transaction<'_>, verification: &str, ranges: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_verifications SET read_ranges=? WHERE id=?",
+        params![ranges, verification],
+    )?;
+    Ok(())
+}
+
+pub fn prior_verdict(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT id,verdict FROM board_verifications WHERE run_id=? AND verdict IS NOT NULL",
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}

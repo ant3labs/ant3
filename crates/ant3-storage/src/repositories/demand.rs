@@ -1,0 +1,63 @@
+//! Storage-owned event observations for research demand signals.
+use crate::PResult;
+use rusqlite::{OptionalExtension, Transaction, params};
+
+pub fn active_root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row(
+        "SELECT t.id FROM board_tasks t JOIN runs r ON t.run_id=r.id WHERE r.id=? AND t.parent_id IS NULL AND t.state='running' AND t.collaboration=1 AND r.state='running' AND r.cancel_requested=0",
+        [run], |row| row.get(0),
+    ).optional()?)
+}
+
+pub type DemandObservation = (i64,Option<String>,Option<String>,bool);
+pub fn observations(tx: &Transaction<'_>, run: &str, cycle: i64) -> PResult<Vec<DemandObservation>> {
+    let mut statement = tx.prepare(
+        "SELECT seq,json_extract(body,'$.data.call.arguments.query'),substr(json_extract(body,'$.data.output.content.text'),1,512),
+         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0))
+         FROM events WHERE subject=?1 AND kind='execution.tool_completed' AND seq>max(?2,coalesce((SELECT max(json_extract(body,'$.cursor')) FROM events WHERE subject=?1 AND kind='research.demand'),0))
+         AND json_extract(body,'$.data.call.name') IN ('web_search','web_fetch','browser') AND json_type(body,'$.data.output.content')='object' ORDER BY seq",
+    )?;
+    statement.query_map(params![run,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn crowd_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
+    Ok(tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('running','waiting','pending','staged')", [root], |row| row.get(0))?)
+}
+
+pub fn insert_assist_offer(tx: &Transaction<'_>, root: &str, cycle: i64, key: &str, run: &str) -> PResult<bool> {
+    Ok(tx.execute("INSERT OR IGNORE INTO board_assists(root_id,cycle,gap_key,offered_by) VALUES(?,?,?,?)", params![root,cycle,key,run])? == 1)
+}
+
+pub type ProbeObservation = (i64,Option<String>,Option<String>,bool,Option<String>,Option<bool>,String);
+pub fn probe_observations(tx: &Transaction<'_>, run: &str, cycle: i64) -> PResult<Vec<ProbeObservation>> {
+    let mut statement = tx.prepare(
+        "SELECT seq,json_extract(body,'$.data.call.arguments.query'),json_extract(body,'$.data.call.arguments.url'),
+         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
+         (SELECT json_group_array(json_extract(value,'$.url')) FROM json_each(body,'$.data.output.content.results') WHERE type='object' AND key<20),
+         length(trim(json_extract(body,'$.data.output.content.text')))>0,json_extract(body,'$.data.call.name')
+         FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>? AND json_extract(body,'$.data.call.name') IN ('web_search','web_fetch','platform.board.delivery') AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",
+    )?;
+    statement.query_map(params![run,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)))?
+        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn task_instructions(tx: &Transaction<'_>, root: &str) -> PResult<String> {
+    Ok(tx.query_row("SELECT instructions FROM board_tasks WHERE id=?", [root], |row| row.get(0))?)
+}
+
+pub fn delete_probe(tx: &Transaction<'_>, root: &str) -> PResult<()> {
+    tx.execute("DELETE FROM board_probes WHERE root_id=?", [root])?;
+    Ok(())
+}
+
+pub fn upsert_probe(tx: &Transaction<'_>, root: &str, cycle: i64, key: &str, objective: &str, run: &str, receipt: i64) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT INTO board_probes(root_id,cycle,gap_key,objective,offered_by,receipt) VALUES(?,?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET cycle=excluded.cycle,gap_key=excluded.gap_key,objective=excluded.objective,offered_by=excluded.offered_by,receipt=excluded.receipt WHERE offered_by!=excluded.offered_by OR cycle!=excluded.cycle OR gap_key!=excluded.gap_key OR receipt<excluded.receipt",
+        params![root,cycle,key,objective,run,receipt],
+    )? != 0)
+}
+
+pub fn probe_objective(tx: &Transaction<'_>, root: &str, cycle: i64, key: &str, run: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row("SELECT objective FROM board_probes WHERE root_id=? AND cycle=? AND gap_key=? AND offered_by=?", params![root,cycle,key,run], |row| row.get(0)).optional()?)
+}

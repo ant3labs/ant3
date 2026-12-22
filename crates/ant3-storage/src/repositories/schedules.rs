@@ -91,6 +91,33 @@ pub fn set_schedule_due(tx: &Transaction<'_>, task: &str, due: i64) -> PResult<(
     Ok(())
 }
 
+pub fn set_task_publication_fields(
+    tx: &Transaction<'_>,
+    task: &str,
+    title: &str,
+    instructions: &str,
+    acceptance: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET title=?,instructions=?,acceptance=? WHERE id=?",
+        params![title, instructions, acceptance, task],
+    )?;
+    Ok(())
+}
+
+pub fn clear_conversation_context(tx: &Transaction<'_>, task: &str) -> PResult<()> {
+    tx.execute("DELETE FROM board_conversation_context WHERE task_id=?", [task])?;
+    Ok(())
+}
+
+pub fn set_reminder_result(tx: &Transaction<'_>, task: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_tasks SET result=json_set(result,'$.reminder_completed_at',?) WHERE id=?",
+        params![at, task],
+    )?;
+    Ok(())
+}
+
 pub type ScheduleRecord = (i64, Option<i64>, Option<String>, bool, Option<String>, String, Option<String>, bool);
 
 pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<ScheduleRecord>> {
@@ -100,6 +127,34 @@ pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<Sched
          LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
          LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",
         [task], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+    ).optional()?)
+}
+
+pub type ScheduleProjection = (i64, Option<i64>, Option<String>, bool, bool, bool);
+
+pub fn schedule_projection(
+    tx: &Transaction<'_>,
+    task: &str,
+) -> PResult<ScheduleProjection> {
+    Ok(tx.query_row(
+        "SELECT s.due_at,s.interval_ms,o.calendar,coalesce(o.paused,0),w.task_id IS NOT NULL,coalesce(o.reminder,0)
+         FROM board_schedules s LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
+         LEFT JOIN board_file_watches w ON w.task_id=s.task_id WHERE s.task_id=?",
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+    )?)
+}
+
+pub type ScheduleFireRecord = (String, i64, i64, bool);
+
+pub fn schedule_fire_record(
+    tx: &Transaction<'_>,
+    task: &str,
+) -> PResult<Option<ScheduleFireRecord>> {
+    Ok(tx.query_row(
+        "SELECT schedule_id,due_at,fired_at,reminder FROM board_schedule_fires WHERE task_id=?",
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     ).optional()?)
 }
 

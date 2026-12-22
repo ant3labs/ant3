@@ -14,7 +14,7 @@ use crate::{
     settings::{SelfSelectSettings, Settings},
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_core::algorithms::division::{pool_targets, responds};
@@ -32,23 +32,11 @@ fn experience(tx: &Transaction<'_>) -> PResult<Vec<(String, u32, u32)>> {
 // may inherit a retired ant of the same preset, never its context or grants.
 // The sweep holds the board write transaction throughout selection and insert.
 fn bind_agents(tx: &Transaction<'_>) -> PResult<()> {
-    let mut stmt = tx.prepare(
-        "SELECT i.id,i.preset_name,i.preset_version FROM instances i JOIN fleets f ON f.id=i.fleet_id
-         LEFT JOIN swarm_incarnations a ON a.instance_id=i.id
-         WHERE f.wandering=1 AND i.state IN ('ready','busy') AND a.instance_id IS NULL
-         ORDER BY i.created_at,i.rowid")?;
-    let new = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
-        .collect::<Result<Vec<_>,_>>()?;
+    let new = ant3_storage::repositories::selfselect::unbound_instances(tx)?;
     for (id, name, version) in new {
-        let (agent, epoch) = tx.query_row(
-            "SELECT a.agent_id,a.epoch+1 FROM swarm_incarnations a JOIN instances i ON i.id=a.instance_id
-             WHERE i.state='terminated' AND i.preset_name=? AND i.preset_version=?
-             AND NOT EXISTS(SELECT 1 FROM swarm_incarnations n JOIN instances j ON j.id=n.instance_id
-                 WHERE n.agent_id=a.agent_id AND (n.epoch>a.epoch OR j.state<>'terminated'))
-             ORDER BY i.created_at DESC,a.agent_id LIMIT 1",
-             params![name,version], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))
-        ).optional()?.unwrap_or_else(|| (id.clone(),1));
-        tx.execute("INSERT INTO swarm_incarnations(instance_id,agent_id,epoch) VALUES(?,?,?)",params![id,agent,epoch])?;
+        let (agent, epoch) = ant3_storage::repositories::selfselect::reusable_agent(tx, &name, &version)?
+            .unwrap_or_else(|| (id.clone(),1));
+        ant3_storage::repositories::selfselect::bind_instance(tx, &id, &agent, epoch)?;
     }
     Ok(())
 }
@@ -63,24 +51,14 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
         cfg.poor_failures as u32,
     );
     // Retire idle instances of presets no longer targeted.
-    let mut stmt = tx.prepare(
-        "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
-    )?;
-    let idle = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let idle = ant3_storage::repositories::selfselect::idle_wandering(tx)?;
     for (agent, preset) in &idle {
         let target = targets
             .iter()
             .find(|(n, _)| n == preset)
             .map(|(_, n)| *n)
             .unwrap_or(0);
-        let standing: usize = tx.query_row(
-            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
-            [preset],
-            |r| r.get(0),
-        )?;
+        let standing = ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, false)?;
         if standing > target {
             crate::lifecycle::drain(tx, agent, false)?;
             event(
@@ -93,21 +71,11 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
     }
     // Reproduce toward targets with fresh instances.
     for (preset, target) in &targets {
-        let standing: usize = tx.query_row(
-            "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
-            [preset],
-            |r| r.get(0),
-        )?;
+        let standing = ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, true)?;
         if standing >= *target {
             continue;
         }
-        let version: Option<String> = tx
-            .query_row(
-                "SELECT version FROM presets WHERE name=? AND retired=0 ORDER BY created_at DESC LIMIT 1",
-                [preset],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let version = ant3_storage::repositories::selfselect::latest_preset_version(tx, preset)?;
         let Some(version) = version else { continue };
         let quota = crate::fleets::quota_used(tx)?;
         if quota >= crate::limits::INSTANCES {
@@ -130,10 +98,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
             Ok(fleet) => {
                 tx.execute_batch("RELEASE wander_spawn;")?;
                 // Tag the fleet as wandering stock so maintenance can find it.
-                tx.execute(
-                    "UPDATE fleets SET wandering=1 WHERE id=?",
-                    [fleet["fleet_id"].as_str().unwrap()],
-                )?;
+                ant3_storage::repositories::selfselect::set_fleet_wandering(tx, fleet["fleet_id"].as_str().unwrap())?;
                 event(
                     tx,
                     "swarm.peer_spawned",
@@ -146,11 +111,7 @@ fn maintain_pool(tx: &Transaction<'_>, cfg: &SelfSelectSettings) -> PResult<usiz
             }
         }
     }
-    let standing: usize = tx.query_row(
-        "SELECT count(*) FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
-        [],
-        |r| r.get(0),
-    )?;
+    let standing = ant3_storage::repositories::selfselect::wandering_ready_count(tx)?;
     Ok(standing)
 }
 
@@ -172,13 +133,8 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
     if !on {
         // Do not hold capacity after the operator leaves self-selection mode.
         // Busy instances keep their leases and settle normally.
-        let mut stmt = tx.prepare(
-            "SELECT i.id FROM instances i JOIN fleets f ON i.fleet_id=f.id
-            WHERE f.wandering=1 AND i.state='ready'",
-        )?;
-        let idle = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let idle = ant3_storage::repositories::selfselect::idle_wandering(tx)?
+            .into_iter().map(|(id, _)| id).collect::<Vec<_>>();
         for agent in idle {
             crate::lifecycle::drain(tx, &agent, false)?;
         }
@@ -187,30 +143,11 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
     maintain_pool(tx, &settings.self_select)?;
     bind_agents(tx)?;
     // Open tasks: pending, unassigned, funded, cooled — same physics as routing.
-    let mut stmt = tx.prepare(
-        "SELECT id,root_id FROM board_tasks WHERE collaboration=1 AND state='pending' AND route_state='unassigned' AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0) ORDER BY created_at,rowid LIMIT 32",
-    )?;
-    let open = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    if open.is_empty() && !tx.query_row("SELECT EXISTS(SELECT 1 FROM board_assists a JOIN board_tasks b ON b.id=a.root_id WHERE b.state='running' AND a.taken_by IS NULL
-        UNION ALL SELECT 1 FROM board_probes p JOIN board_tasks b ON b.id=p.root_id WHERE b.state='running' AND b.run_id=p.offered_by)",[],|r|r.get::<_,bool>(0))? {
+    let open = ant3_storage::repositories::selfselect::open_tasks(tx)?;
+    if open.is_empty() && !ant3_storage::repositories::selfselect::open_demand(tx)? {
         return Ok(());
     }
-    let mut stmt = tx.prepare(
-        "SELECT i.id,i.preset_name,i.preset_version FROM instances i WHERE i.state='ready' AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at,i.rowid",
-    )?;
-    let idle = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let idle = ant3_storage::repositories::selfselect::ready_wandering_instances(tx)?;
     let mut draw=Draw::new(now() as u64);
     for (task_id, root) in &open {
         if crate::energy::available(tx, root)? <= 0 {
@@ -222,11 +159,7 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
         let strength = crate::traces::trace_view(tx, root, task_id)?
             .and_then(|v| v["strength"].as_f64())
             .unwrap_or(0.0);
-        let crowd: usize = tx.query_row(
-            "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
-            [root],
-            |r| r.get(0),
-        )?;
+        let crowd = ant3_storage::repositories::selfselect::active_crowd(tx, root)?;
         let stim = crate::division::stimulus(strength, crowd);
         let required = crate::board::task_tools(tx,task_id)?;
         for (agent, preset, version) in &idle {
@@ -234,15 +167,12 @@ fn sweep_with_settings(tx: &Transaction<'_>, on: bool, settings: &Settings) -> P
                 continue;
             }
             if !required.is_empty() {
-                let raw:String=tx.query_row("SELECT snapshot FROM instances WHERE id=?",[agent],|row|row.get(0))?;
+                let raw = ant3_storage::repositories::selfselect::instance_snapshot(tx, agent)?;
                 if !crate::board::capable(tx,settings,AntKind::from_preset(preset,version),
                     &serde_json::from_str(&raw)?,&required)? { continue; }
             }
             // Still idle? A previous claim in this sweep may have taken it.
-            let state: String =
-                tx.query_row("SELECT state FROM instances WHERE id=?", [agent], |r| {
-                    r.get(0)
-                })?;
+            let state = ant3_storage::repositories::selfselect::instance_state(tx, agent)?;
             if state != "ready" {
                 continue;
             }
@@ -284,26 +214,7 @@ fn respond_to_checks(
     if idle.is_empty() || !demand::allowed(settings) {
         return Ok(());
     }
-    let mut stmt=tx.prepare("SELECT a.root_id,a.cycle,a.gap_key,a.offered_by FROM board_assists a
-        JOIN board_coverage c USING(root_id,cycle,gap_key) JOIN board_tasks b ON b.id=a.root_id
-        JOIN runs r ON r.id=b.run_id WHERE c.status='open' AND a.taken_by IS NULL AND b.state='running'
-        AND b.collaboration=1 AND r.cancel_requested=0 AND r.state='running' AND r.id=a.offered_by
-        UNION ALL SELECT p.root_id,p.cycle,p.gap_key,p.offered_by FROM board_probes p
-        JOIN board_tasks b ON b.id=p.root_id JOIN runs r ON r.id=b.run_id
-        WHERE b.state='running' AND b.collaboration=1 AND r.state='running'
-        AND r.cancel_requested=0 AND r.id=p.offered_by
-        AND NOT EXISTS(SELECT 1 FROM board_coverage c WHERE c.root_id=p.root_id AND c.cycle=p.cycle)
-        AND NOT EXISTS(SELECT 1 FROM board_opportunities o WHERE o.root_id=p.root_id AND o.cycle=p.cycle)")?;
-    let checks = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let checks = ant3_storage::repositories::selfselect::assistance_checks(tx)?;
     for (root, start, key, owner) in checks {
         let trail = demand::trail(start, &key);
         let Some(trace) = crate::traces::trace_view(tx, &root, &trail)? else {
@@ -317,20 +228,13 @@ fn respond_to_checks(
         {
             continue;
         }
-        let crowd:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('pending','running','waiting','staged')",[&root],|r|r.get(0))?;
+        let crowd = ant3_storage::repositories::selfselect::task_count(tx, &root)?;
         let stimulus = crate::division::stimulus(strength, crowd);
         for (agent, preset, version) in idle {
             if !AntKind::takes_ordinary_work(preset, version) {
                 continue;
             }
-            let Some(raw) = tx
-                .query_row(
-                    "SELECT snapshot FROM instances WHERE id=? AND state='ready'",
-                    [agent],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?
-            else {
+            let Some(raw) = ant3_storage::repositories::selfselect::ready_snapshot(tx, agent)? else {
                 continue;
             };
             let config =
@@ -405,13 +309,7 @@ impl Store {
     /// Operator view of the wandering pool and colony energy.
     pub fn swarm_pool(&self) -> PResult<Value> {
         self.transaction(|tx| {
-            let mut stmt = tx.prepare(
-                "SELECT json_object('instance_id',i.id,'agent_id',coalesce(a.agent_id,i.id),'epoch',coalesce(a.epoch,1),'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state) FROM instances i LEFT JOIN swarm_incarnations a ON a.instance_id=i.id WHERE i.state IN ('ready','busy') AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1) ORDER BY i.created_at",
-            )?;
-            let peers = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .map(|r| Ok(serde_json::from_str::<Value>(&r?)?))
-                .collect::<PResult<Vec<_>>>()?;
+            let peers = ant3_storage::repositories::selfselect::swarm_pool(tx)?;
             let settings = Settings::load(tx)?;
             Ok(json!({
                 "enabled": settings.self_select.enabled,

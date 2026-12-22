@@ -152,11 +152,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
     c.aliases.truncate(4);
     let id = identity(topic, aspect);
     let mut prev_title = None;
-    let old: Option<Option<String>> = tx
-        .query_row("SELECT body FROM colony_knowledge WHERE id=?", [&id], |r| {
-            r.get(0)
-        })
-        .optional()?;
+    let old = ant3_storage::repositories::knowledge::body_by_id(tx, &id)?;
     let mut revision = 1;
     let quote = c.quote.trim();
     let source = passage(&snapshot["report"], quote).or_else(|| {
@@ -219,11 +215,7 @@ fn ingest(tx: &Transaction<'_>, root: &str, snapshot: &Value, mut c: Candidate) 
 
 pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
     let root = job["task_id"].as_str().unwrap();
-    let raw: String = tx.query_row(
-        "SELECT evidence FROM board_verifications WHERE id=?",
-        [job["id"].as_str()],
-        |r| r.get(0),
-    )?;
+    let raw = ant3_storage::repositories::audit::evidence(tx, job["id"].as_str().unwrap())?;
     let frozen: Value = serde_json::from_str(&raw)?;
     if frozen["incomplete"] == true {
         return Ok(());
@@ -238,9 +230,7 @@ pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
     }
     // Older reviewers may not emit candidates. Preserve gaps without inferring facts.
     if let Some(areas) = frozen["coverage"]["areas"].as_array() {
-        let title = tx.query_row("SELECT title FROM board_tasks WHERE id=?", [root], |r| {
-            r.get::<_, String>(0)
-        })?;
+        let title = ant3_storage::repositories::knowledge::task_title(tx, root)?;
         let (topic, aliases) = if let Some(c) = candidates
             .iter()
             .find(|v| v["topic"].as_str().is_some_and(|t| title.contains(t)))
@@ -290,7 +280,7 @@ pub(crate) fn settled(tx: &Transaction<'_>, job: &Value) -> PResult<()> {
         }
     }
     if let (Some(audit),Some(run))=(job["run_id"].as_str(), frozen["source_run_id"].as_str()){
-        let counts:Value=tx.query_row("SELECT count(*),count(*) FILTER(WHERE json_extract(body,'$.state')='known'),count(*) FILTER(WHERE json_extract(body,'$.state')='review'),count(*) FILTER(WHERE json_extract(body,'$.state')='open') FROM colony_knowledge WHERE json_extract(body,'$.source_run')=?",[run],|r|Ok(json!({"items":r.get::<_,i64>(0)?,"known":r.get::<_,i64>(1)?,"review":r.get::<_,i64>(2)?,"open":r.get::<_,i64>(3)?})))?;
+        let counts = ant3_storage::repositories::knowledge::source_counts(tx, run)?;
         crate::store::event(tx,"knowledge.write",audit,counts)?;
     }
     Ok(())

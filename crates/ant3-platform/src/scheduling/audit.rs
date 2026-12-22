@@ -11,7 +11,7 @@ use crate::{
     settings::Settings,
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_core::board::BoardVerification;
@@ -137,45 +137,24 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         }
         snapshot["report"] = summary;
     }
-    let mut updates = tx.prepare(
-        "SELECT i.text, i.question_id, json_extract(q.body,'$.prompt'),
-           EXISTS(SELECT 1 FROM events r WHERE r.subject=i.run_id AND r.kind='run.resumed' AND r.seq>q.seq AND r.at>=i.created_at)
-         FROM task_inputs i LEFT JOIN events q ON q.subject=i.run_id AND q.kind='run.question'
-           AND json_extract(q.body,'$.id')=i.question_id
-         WHERE i.root_id=?1 AND i.seq>?3 AND (i.run_id IS NULL OR i.run_id=?2
-         OR (i.question_id IS NOT NULL AND i.run_id IN (SELECT id FROM runs WHERE review_task_id=?1
-            UNION SELECT json_extract(body,'$.previous_run_id') FROM events WHERE subject=?1 AND kind='board.task_requeued'
-            UNION SELECT json_extract(body,'$.source_run_id') FROM events WHERE subject=?1 AND kind='board.task_transferred')))
-         ORDER BY i.seq DESC LIMIT 33",
-    )?;
     let mut remaining = limit.saturating_sub(snapshot.to_string().len());
-    let mut children = tx.prepare(
-        "SELECT b.id,b.title,b.source_run_id,b.run_id,b.state,b.created_at,r.started_at,r.finished_at,b.result,
-                coalesce(i.agent_id,b.instance_id),src.worker_id,src.label,l.worker_id,l.generation,
-                json_extract(p.report,'$.runtime_sample'),json_extract(p.report,'$.observation_plan.task_ids'),
-                coalesce(pi.agent_id,p.instance_id),json_extract(p.report,'$.observation_plan.local_source')
-         FROM board_tasks b LEFT JOIN runs r ON r.id=b.run_id
-         LEFT JOIN swarm_incarnations i ON i.instance_id=b.instance_id
-         LEFT JOIN board_evidence_sources src ON src.task_id=b.id
-         LEFT JOIN run_leases l ON l.run_id=r.id
-         LEFT JOIN runs p ON p.id=b.source_run_id
-         LEFT JOIN swarm_incarnations pi ON pi.instance_id=p.instance_id
-         WHERE b.parent_id=? AND b.created_at>=?
-         ORDER BY b.created_at DESC,b.id LIMIT 65",
-    )?;
-    for row in children.query_map(params![task["id"].as_str(),task["created_at"].as_i64().unwrap_or_default()], |row| {
-        let report: Option<String> = row.get(8)?;
+    for row in ant3_storage::repositories::audit::frozen_children(
+        tx,
+        task["id"].as_str().unwrap(),
+        task["created_at"].as_i64().unwrap_or_default(),
+    )? {
+        let report = row.report.as_deref();
         let mut child = json!({
-            "task_id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,
-            "split_run_id":row.get::<_,Option<String>>(2)?,"run_id":row.get::<_,Option<String>>(3)?,
-            "state":row.get::<_,String>(4)?,"created_at_ms":row.get::<_,i64>(5)?,
-            "started_at_ms":row.get::<_,Option<i64>>(6)?,"finished_at_ms":row.get::<_,Option<i64>>(7)?,
-            "result_digest":report.as_deref().map(digest),
-            "agent_id":row.get::<_,Option<String>>(9)?,
-            "execution_worker":row.get::<_,Option<String>>(12)?,
-            "generation":row.get::<_,Option<i64>>(13)?
+            "task_id":row.id,"title":row.title,
+            "split_run_id":row.split_run_id,"run_id":row.run_id,
+            "state":row.state,"created_at_ms":row.created_at,
+            "started_at_ms":row.started_at,"finished_at_ms":row.finished_at,
+            "result_digest":report.map(digest),
+            "agent_id":row.agent_id,
+            "execution_worker":row.execution_worker,
+            "generation":row.generation
         });
-        let result:Value=report.as_deref().and_then(|r|serde_json::from_str(r).ok()).unwrap_or_default();
+        let result:Value=report.and_then(|r|serde_json::from_str(r).ok()).unwrap_or_default();
         // Include the actual contribution, never the peer's private tool transcript.
         if let Some(answer)=result["output"].as_str() {
             let end=answer.floor_char_boundary(4096.min(answer.len()));
@@ -193,9 +172,9 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
             }
         }
         let mut split=None;
-        if let Some(expected)=row.get::<_,Option<String>>(10)? {
+        if let Some(expected)=row.expected_source {
             child["expected_source"]=json!(expected);
-            child["source_label"]=json!(row.get::<_,String>(11)?);
+            child["source_label"]=json!(row.source_label);
             if child["state"]=="completed" && child["execution_worker"]==expected
                 && result["source"]==expected && ant3_plugin_api::runtime::valid_runtime_sample(&result["runtime_sample"]) {
                 child["runtime_sample"]=result["runtime_sample"].clone();
@@ -203,8 +182,8 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
                 child["missing_observation"]=true.into();
             }
             // The original planner's run outlives the replaceable root task result.
-            if let Some(ids)=row.get::<_,Option<String>>(15)? {
-                let sample=row.get::<_,Option<String>>(14)?
+            if let Some(ids)=row.task_ids {
+                let sample=row.runtime_sample
                     .and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or_default();
                 let ids:Value=serde_json::from_str(&ids).unwrap_or_default();
                 if !ant3_plugin_api::runtime::valid_runtime_sample(&sample)
@@ -212,13 +191,10 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
                     child["missing_observation"]=true.into();
                 } else {
                     split=Some(json!({"runtime_sample":sample,"task_ids":ids,
-                        "agent_id":row.get::<_,String>(16)?,"source":row.get::<_,Option<String>>(17)?}));
+                        "agent_id":row.planner_agent_id,"source":row.local_source}));
                 }
             }
         }
-        Ok((child,split))
-    })? {
-        let (child,split) = row?;
         if child["missing_observation"]==true {
             snapshot["incomplete"]=true.into();
         }
@@ -238,13 +214,12 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         remaining -= size;
         contributions.push(child);
     }
-    for row in updates.query_map(params![task["id"].as_str(),run,previous_input], |row| {
-        let text = row.get::<_,String>(0)?;
-        Ok(if row.get::<_,Option<String>>(1)?.is_some() {
-            json!({"question":row.get::<_,Option<String>>(2)?,"answer":text,"resumed":row.get::<_,bool>(3)?})
-        } else { Value::String(text) })
-    })? {
-        let update = row?;
+    for row in ant3_storage::repositories::audit::frozen_updates(
+        tx, task["id"].as_str().unwrap(), run, previous_input,
+    )? {
+        let update = if row.question_id.is_some() {
+            json!({"question":row.prompt,"answer":row.text,"resumed":row.resumed})
+        } else { Value::String(row.text) };
         let size = update.to_string().len()+1;
         if size > remaining || snapshot["updates"].as_array().unwrap().len() == 32 { snapshot["incomplete"] = true.into(); break; }
         remaining -= size;
@@ -266,14 +241,11 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
         remaining -= size;
         snapshot["artifacts"].as_array_mut().unwrap().push(file);
     }
-    let mut read = tx.prepare(
-        "SELECT content FROM workspace_artifacts WHERE id=? AND kind!='binary' AND bytes<=?",
-    )?;
     let mut incomplete = false;
     for file in snapshot["artifacts"].as_array_mut().unwrap() {
-        let content: Option<String> = read.query_row(
-            params![file["id"].as_str(), remaining], |r| r.get(0),
-        ).optional()?;
+        let content = ant3_storage::repositories::audit::artifact_content(
+            tx, file["id"].as_str().unwrap(), remaining,
+        )?;
         if let Some(text) = content
             && file["digest"] == crate::workspaces::digest(&text)
             && let Some(left) = remaining.checked_sub(json!(&text).to_string().len())
@@ -289,10 +261,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     }
     // Freeze the previous version separately. It cannot satisfy delivery.
     if snapshot["artifacts"].as_array().unwrap().iter().any(|a| a["role"]=="current") {
-        let previous: Option<String> = tx.query_row(
-            "SELECT evidence FROM board_verifications WHERE task_id=? ORDER BY attempt DESC LIMIT 1",
-            [root], |r| r.get(0),
-        ).optional()?;
+        let previous = ant3_storage::repositories::audit::previous_evidence(tx, root)?;
         if let Some(previous) = previous {
             let prior:Value = serde_json::from_str(&previous)?;
             let mut baselines = vec![];
@@ -324,23 +293,18 @@ fn settle(
     state: &str,
     error: Option<&str>,
 ) -> PResult<()> {
-    let changed = tx.execute(
-        "UPDATE board_verifications SET state=?,error=?,finished_at=? WHERE id=? AND state IN ('pending','running')",
-        params![state, error, now(), job["id"].as_str().unwrap()],
+    let changed = ant3_storage::repositories::audit::settle_verification(
+        tx, job["id"].as_str().unwrap(), state, error, now(),
     )?;
-    if changed == 0 {
+    if !changed {
         return Ok(());
     }
     // Use the producer frozen at submission, even if another ant handles rework.
     // Older versions already credited deliveries at completion.
     if matches!(state, "passed" | "changes-requested") {
-        let producer = tx.query_row(
-            "SELECT i.preset_name,i.preset_version FROM board_verifications v
-             JOIN runs r ON r.id=json_extract(v.evidence,'$.source_run_id')
-             JOIN instances i ON i.id=r.instance_id
-             WHERE v.id=? AND json_extract(v.evidence,'$.deferred_experience')=1",
-            [job["id"].as_str()], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))
-        ).optional()?;
+        let producer = ant3_storage::repositories::audit::deferred_producer(
+            tx, job["id"].as_str().unwrap(),
+        )?;
         if let Some((name, version)) = producer {
             crate::division::record_outcome(tx,&name,&version,Some(state=="passed"),0)?;
         }
@@ -349,10 +313,7 @@ fn settle(
         crate::colony_knowledge::settled(tx,job)?;
     }
     if let Some(fleet) = job["fleet_id"].as_str() {
-        tx.execute(
-            "UPDATE fleets SET state='completed' WHERE id=? AND state='active'",
-            [fleet],
-        )?;
+        ant3_storage::repositories::audit::complete_fleet_if_active(tx, fleet)?;
     }
     if let Some(instance) = job["instance_id"].as_str() {
         crate::lifecycle::drain(tx, instance, false)?;
@@ -411,14 +372,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
     }
     if now() >= job["expires_at"].as_i64().unwrap() {
         if let Some(run) = job["run_id"].as_str() {
-            tx.execute(
-                "UPDATE runs SET cancel_requested=1 WHERE id=? AND state='running'",
-                [run],
-            )?;
-            tx.execute(
-                "UPDATE runs SET state='cancelled',cancel_requested=1,finished_at=? WHERE id=? AND state='queued'",
-                params![now(), run],
-            )?;
+            ant3_storage::repositories::audit::cancel_running_or_queued_run(tx, run, now())?;
         }
         return settle(tx, &job, "failed", Some("audit_deadline_exceeded"));
     }
@@ -440,9 +394,8 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             match result {
                 Ok(fleet) => {
                     tx.execute_batch("RELEASE audit_allocation;")?;
-                    tx.execute(
-                        "UPDATE board_verifications SET fleet_id=? WHERE id=?",
-                        params![fleet["fleet_id"].as_str().unwrap(), id],
+                    ant3_storage::repositories::audit::assign_fleet(
+                        tx, id, fleet["fleet_id"].as_str().unwrap(),
                     )?;
                     job = detail(tx, id)?;
                 }
@@ -522,7 +475,7 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
             crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
                 "accepted", &feedback, &task["result"], "verifier")?;
             settle(tx, &job, "passed", None)?;
-            tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [&task_id])?;
+            ant3_storage::repositories::audit::set_rework_reset(tx, &task_id)?;
             crate::energy::refund(tx, task["root_id"].as_str().unwrap(), job["run_id"].as_str(), "accept_refund", Settings::load(tx)?.energy.accept_refund)?;
             crate::traces::deposit(
                 tx,
@@ -563,14 +516,8 @@ fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
                 }
                 crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
                     "changes_requested", &feedback, &task["result"], "verifier")?;
-                tx.execute(
-                    "UPDATE board_tasks SET state='pending',route_state='unassigned',instance_id=NULL,run_id=NULL,result=NULL,finished_at=NULL,error=NULL WHERE id=?",
-                    [&task_id],
-                )?;
-                tx.execute(
-                    "UPDATE board_verifications SET auto_rework=1 WHERE id=?",
-                    [id],
-                )?;
+                ant3_storage::repositories::audit::reset_task_for_rework(tx, &task_id)?;
+                ant3_storage::repositories::audit::mark_auto_rework(tx, id)?;
                 event(
                     tx,
                     "board.task_reviewed",
@@ -593,25 +540,14 @@ impl Store {
     /// Worker lookup: is this Run an independent board auditor?
     pub fn board_audit_job(&self, run: &str) -> PResult<Option<Value>> {
         self.transaction(|tx| {
-            let id: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM board_verifications WHERE run_id=?",
-                    [run],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let id = ant3_storage::repositories::audit::verification_id_for_run(tx, run)?;
             id.map(|id| detail(tx, &id)).transpose()
         })
     }
     /// Operator view of a task's audit history.
     pub fn board_audits(&self, task: &str) -> PResult<Value> {
         self.transaction(|tx| {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?)",
-                [task],
-                |r| r.get(0),
-            )?;
-            if !exists {
+            if !ant3_storage::repositories::audit::task_exists(tx, task)? {
                 return Err(fault(404, "board_task_not_found"));
             }
             Ok(json!({"task_id":task,"audits":by_task(tx,task)?}))
@@ -628,11 +564,7 @@ impl Store {
         }
         self.transaction(|tx| {
             let job = authorized(tx, run)?;
-            let body: String = tx.query_row(
-                "SELECT evidence FROM board_verifications WHERE id=?",
-                [job["id"].as_str().unwrap()],
-                |r| r.get(0),
-            )?;
+            let body = ant3_storage::repositories::audit::evidence(tx, job["id"].as_str().unwrap())?;
             let total = body.chars().count();
             if offset > total {
                 return Err(fault(400, "invalid_evidence_range"));
@@ -652,9 +584,8 @@ impl Store {
                         merged.push((start, end));
                     }
                 }
-                tx.execute(
-                    "UPDATE board_verifications SET read_ranges=? WHERE id=?",
-                    params![serde_json::to_string(&merged)?, id],
+                ant3_storage::repositories::audit::set_read_ranges(
+                    tx, id, &serde_json::to_string(&merged)?,
                 )?;
             }
             Ok(json!({"audit_id":job["id"],"digest":job["evidence_digest"],"offset":offset,"next_offset":end,"total_characters":total,"complete":end==total,"content":content,"untrusted_evidence":true}))
@@ -686,11 +617,7 @@ impl Store {
             return Err(fault(400, "invalid_audit_verdict"));
         }
         self.transaction(|tx| {
-            let prior: Option<(String, String)> = tx.query_row(
-                "SELECT id,verdict FROM board_verifications WHERE run_id=? AND verdict IS NOT NULL",
-                [run],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ).optional()?;
+            let prior = ant3_storage::repositories::audit::prior_verdict(tx, run)?;
             if let Some((id, prior)) = prior {
                 return if serde_json::from_str::<Value>(&prior)? == *verdict {
                     Ok(json!({"id":id,"accepted":true,"effective":"after_run_succeeds"}))
@@ -700,11 +627,7 @@ impl Store {
             }
             let job = authorized(tx, run)?;
             if status == "passed" {
-                let body: String = tx.query_row(
-                    "SELECT evidence FROM board_verifications WHERE id=?",
-                    [job["id"].as_str().unwrap()],
-                    |r| r.get(0),
-                )?;
+                let body = ant3_storage::repositories::audit::evidence(tx, job["id"].as_str().unwrap())?;
                 let evidence = serde_json::from_str::<Value>(&body)?;
                 if job["review_level"] == "L4" && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
                     return Err(fault(409,"audit_objectives_required"));
@@ -723,9 +646,8 @@ impl Store {
                     return Err(fault(409, "audit_evidence_incomplete"));
                 }
             }
-            tx.execute(
-                "UPDATE board_verifications SET verdict=? WHERE id=?",
-                params![verdict.to_string(), job["id"].as_str().unwrap()],
+            ant3_storage::repositories::audit::set_verdict(
+                tx, job["id"].as_str().unwrap(), verdict,
             )?;
             event(
                 tx,

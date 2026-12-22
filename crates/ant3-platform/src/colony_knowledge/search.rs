@@ -1,7 +1,7 @@
 //! Pre-tokenize CJK (unicode61 treats an entire sentence as one word).
 //! Retain complete identifiers alongside their constituent words.
 use super::*;
-use rusqlite::Connection;
+use rusqlite::Transaction;
 use std::collections::BTreeSet;
 
 fn cjk(c: char) -> bool {
@@ -57,24 +57,7 @@ pub(crate) fn tokens(s: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn index(tx: &Transaction<'_>, row: i64, item: Option<&Item>) -> PResult<()> {
-    tx.execute("DELETE FROM colony_recall WHERE rowid=?", [row])?;
-    if let Some(i) = item {
-        let labels = format!("{} {} {}", i.topic, i.title.as_deref().unwrap_or_default(), i.aliases.join(" "));
-        tx.execute(
-            "INSERT INTO colony_recall(rowid,topic,aspect,content) VALUES(?,?,?,?)",
-            params![
-                row,
-                tokens(&labels).join(" "),
-                tokens(&i.aspect).join(" "),
-                tokens(&i.text).join(" ")
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item>> {
+pub(super) fn ranked(tx: &Transaction<'_>, q: &str, strict: bool) -> PResult<Vec<Item>> {
     // Bound both parsing cost and MATCH expression size. Preserve a trailing
     // question even when the request starts with a long quoted passage.
     let mut query = q.chars().take(1024).collect::<String>();
@@ -87,11 +70,7 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
             .collect::<Vec<_>>();
         query.extend(tail.into_iter().rev());
     }
-    if !db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM colony_knowledge WHERE body IS NOT NULL)",
-        [],
-        |r| r.get::<_, bool>(0),
-    )? {
+    if !ant3_storage::repositories::knowledge::has_knowledge(tx)? {
         return Ok(vec![]);
     }
     let mut terms = BTreeSet::new();
@@ -112,15 +91,11 @@ pub(super) fn ranked(db: &Connection, q: &str, strict: bool) -> PResult<Vec<Item
         .map(|t| format!("\"{t}\""))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let mut stmt = db.prepare(
-        "SELECT k.body FROM colony_recall JOIN colony_knowledge k ON k.rowid=colony_recall.rowid
-        WHERE colony_recall MATCH ? ORDER BY bm25(colony_recall,10,4,1),k.updated_at DESC LIMIT 96",
-    )?;
     let mut hits = Vec::new();
     let q = query.to_lowercase();
     let joined = q.split_whitespace().collect::<String>();
-    for row in stmt.query_map([expr], |r| r.get::<_, String>(0))? {
-        let item = decode(&row?)?;
+    for raw in ant3_storage::repositories::knowledge::ranked_bodies(tx, &expr)? {
+        let item = decode(&raw)?;
         let labels = std::iter::once(&item.topic).chain(item.title.iter()).chain(item.aliases.iter());
         let mut exact = false;
         let mut close = false;

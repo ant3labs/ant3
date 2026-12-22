@@ -131,6 +131,34 @@ pub fn insert_preset(
     Ok(())
 }
 
+pub fn copy_legacy_preset(
+    tx: &Transaction<'_>,
+    target: &str,
+    source: &str,
+    version: &str,
+) -> PResult<bool> {
+    Ok(tx.execute(
+        "INSERT OR IGNORE INTO presets(name,version,body,created_at)
+         SELECT ?1,version,json_set(body,'$.name',?1),created_at FROM presets
+         WHERE name=?2 AND version=?3 AND retired=0",
+        params![target, source, version],
+    )? != 0)
+}
+
+pub fn copy_configuration(tx: &Transaction<'_>, target: &str, source: &str) -> PResult<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO settings(key,value,updated_at)
+         SELECT ?1,value,updated_at FROM settings WHERE key=?2",
+        params![target, source],
+    )?;
+    Ok(())
+}
+
+pub fn delete_preset(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
+    tx.execute("DELETE FROM presets WHERE name=? AND version=?", params![name, version])?;
+    Ok(())
+}
+
 pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
     tx.execute(
         "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',

@@ -1,7 +1,6 @@
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::store::Store;
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 use uuid::Uuid;
@@ -30,33 +29,18 @@ pub struct MemoryUpdate {
     pub revision: Option<i64>,
 }
 
-fn manual_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
-    let mut statement = connection.prepare(
-        "SELECT id,name,text,revision FROM colony_memory_documents ORDER BY name COLLATE NOCASE,id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(MemoryDocument {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            text: row.get(2)?,
-            revision: row.get(3)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+fn manual_documents(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<MemoryDocument>> {
+    Ok(ant3_storage::repositories::colony_environment::manual_memory_documents(tx)?
+        .into_iter()
+        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
+        .collect())
 }
 
-fn memory_documents(connection: &rusqlite::Connection) -> PResult<Vec<MemoryDocument>> {
-    let mut docs = manual_documents(connection)?;
-    let mut stmt = connection.prepare(
-        "SELECT id,name,text,revision FROM learned_memory WHERE text IS NOT NULL
-         AND (expires_at IS NULL OR expires_at>?) ORDER BY corrected DESC,observed_at DESC,id",
-    )?;
-    for row in stmt.query_map([now()], |r| Ok(MemoryDocument {
-        id: r.get(0)?, name: r.get(1)?, text: r.get(2)?, revision: r.get(3)?,
-    }))? {
-        docs.push(row?);
-    }
-    Ok(docs)
+fn memory_documents(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<MemoryDocument>> {
+    Ok(ant3_storage::repositories::colony_environment::memory_documents(tx, now())?
+        .into_iter()
+        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
+        .collect())
 }
 
 fn write_memory(
@@ -73,11 +57,11 @@ fn write_memory(
         return Err(fault(400, "colony_memory_too_large"));
     }
     if id.starts_with("learned-") {
-        if input.text.trim().is_empty() || tx.execute(
-            "UPDATE learned_memory SET name=?,text=?,corrected=1,revision=revision+1,expires_at=NULL
-             WHERE id=? AND revision=? AND text IS NOT NULL",
-            params![name,input.text,id,input.revision],
-        )? != 1 {
+        if input.text.trim().is_empty()
+            || ant3_storage::repositories::colony_environment::update_learned_memory(
+                tx, id, name, &input.text, input.revision,
+            )? != 1
+        {
             return Err(fault(409, "colony_memory_changed"));
         }
         return memory_documents(tx);
@@ -107,22 +91,17 @@ fn write_memory(
     {
         return Err(fault(400, "colony_memory_limit"));
     }
-    tx.execute(
-        "INSERT INTO colony_memory_documents(id,name,text) VALUES(?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name,text=excluded.text,revision=revision+1",
-        params![id, name, input.text],
-    )?;
+    ant3_storage::repositories::colony_environment::insert_memory_document(tx, id, name, &input.text)?;
     memory_documents(tx)
 }
 
 impl Store {
     pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
-        manual_documents(&*self.lock()?)
+        self.transaction(manual_documents)
     }
 
     pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
-        let connection = self.lock()?;
-        memory_documents(&connection)
+        self.transaction(memory_documents)
     }
 
     pub fn update_colony_memory(
@@ -139,41 +118,24 @@ impl Store {
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
         self.transaction(|tx| {
             if id.starts_with("learned-") {
-                let changed = tx.execute(
-                    "UPDATE learned_memory SET kind=NULL,scope=NULL,name=NULL,text=NULL,source_run=NULL,
-                     evidence=NULL,observed_at=NULL,expires_at=NULL,corrected=0,confirmations=0,revision=revision+1
-                     WHERE id=? AND revision=? AND text IS NOT NULL",params![id,revision])?;
-                if changed == 0 && tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM learned_memory WHERE id=? AND text IS NOT NULL)",
-                    [id], |r| r.get::<_,bool>(0))? {
+                let changed = ant3_storage::repositories::colony_environment::clear_learned_memory(tx, id, revision)?;
+                if changed == 0 && ant3_storage::repositories::colony_environment::learned_memory_exists(tx, id)? {
                     return Err(fault(409,"colony_memory_changed"));
                 }
                 return memory_documents(tx);
             }
-            let current: Option<i64> = tx
-                .query_row(
-                    "SELECT revision FROM colony_memory_documents WHERE id=?",
-                    [id],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let current = ant3_storage::repositories::colony_environment::memory_revision(tx, id)?;
             if current.is_some_and(|current| current != revision) {
                 return Err(fault(409, "colony_memory_changed"));
             }
-            tx.execute("DELETE FROM colony_memory_documents WHERE id=?", [id])?;
+            ant3_storage::repositories::colony_environment::delete_memory_document(tx, id)?;
             memory_documents(tx)
         })
     }
 
     pub fn colony_memory(&self) -> PResult<String> {
         Ok(self
-            .lock()?
-            .query_row(
-                "SELECT text FROM colony_memory_documents WHERE id=?",
-                [LEGACY_MEMORY_ID],
-                |row| row.get(0),
-            )
-            .optional()?
+            .transaction(|tx| ant3_storage::repositories::colony_environment::legacy_memory(tx, LEGACY_MEMORY_ID))?
             .unwrap_or_default())
     }
 
@@ -245,56 +207,28 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
 
 impl Store {
     pub fn colony_folders(&self) -> PResult<Vec<Folder>> {
-        let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT id, path, state, indexed_at, entry_count, error
-             FROM colony_environment_folders ORDER BY path",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(Folder {
-                id: row.get(0)?,
-                path: row.get(1)?,
-                state: row.get(2)?,
-                indexed_at: row.get(3)?,
-                entry_count: row.get(4)?,
-                error: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.transaction(|tx| {
+            Ok(ant3_storage::repositories::colony_environment::folders(tx)?
+                .into_iter()
+                .map(|row| Folder { id: row.id, path: row.path, state: row.state, indexed_at: row.indexed_at, entry_count: row.entry_count, error: row.error })
+                .collect())
+        })
     }
 
     pub fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<Folder>> {
         if paths.is_empty() || paths.len() > MAX_ROOTS {
             return Err(fault(400, "invalid_colony_folder_count"));
         }
-        {
-            let mut connection = self.lock()?;
-            let transaction = connection.transaction()?;
-            for path in paths {
-                transaction.execute(
-                    "INSERT OR IGNORE INTO colony_environment_folders (id, path) VALUES (?1, ?2)",
-                    params![Uuid::new_v4().to_string(), path],
-                )?;
-            }
-            let count: usize = transaction.query_row(
-                "SELECT count(*) FROM colony_environment_folders",
-                [],
-                |row| row.get(0),
-            )?;
-            if count > MAX_ROOTS {
-                return Err(fault(400, "colony_folder_limit"));
-            }
-            transaction.commit()?;
-        }
+        self.transaction(|tx| {
+            let count = ant3_storage::repositories::colony_environment::register_folders(tx, &paths)?;
+            if count > MAX_ROOTS { return Err(fault(400, "colony_folder_limit")); }
+            Ok(())
+        })?;
         self.colony_folders()
     }
 
     pub fn queue_colony_scan(&self, id: &str) -> PResult<Vec<Folder>> {
-        let updated = self.lock()?.execute(
-            "UPDATE colony_environment_folders
-             SET generation = generation + 1, state = 'queued', error = NULL WHERE id = ?1",
-            [id],
-        )?;
+        let updated = self.transaction(|tx| ant3_storage::repositories::colony_environment::queue_folder(tx, id))?;
         if updated == 0 {
             return Err(fault(404, "colony_folder_not_found"));
         }
@@ -302,8 +236,7 @@ impl Store {
     }
 
     pub fn remove_colony_folder(&self, id: &str) -> PResult<Vec<Folder>> {
-        self.lock()?
-            .execute("DELETE FROM colony_environment_folders WHERE id = ?1", [id])?;
+        self.transaction(|tx| ant3_storage::repositories::colony_environment::delete_folder(tx, id))?;
         self.colony_folders()
     }
 
@@ -316,43 +249,14 @@ impl Store {
         {
             return Err(fault(400, "invalid_colony_search"));
         }
-        let connection = self.lock()?;
         let extensions: Vec<_> = search.extensions.iter().map(|s| s.trim_start_matches('.').to_ascii_lowercase()).collect();
         if extensions.iter().any(String::is_empty) { return Err(fault(400, "invalid_colony_search")); }
-        let filter = "FROM colony_environment_entries e JOIN colony_environment_folders f ON f.id = e.folder_id
-             WHERE (?1 IS NULL OR e.folder_id = ?1)
-               AND (instr(lower(e.path), lower(?2)) > 0 OR instr(lower(f.path), lower(?2)) > 0)
-               AND (?3 IS NULL OR e.kind=?3)
-               AND (?4 IS NULL OR e.modified_at>=?4) AND (?5 IS NULL OR e.modified_at<?5)
-               AND (?6='[]' OR (e.kind='file' AND EXISTS
-                    (SELECT 1 FROM json_each(?6) WHERE lower(substr(e.path,-length(value)-1))='.'||value)))";
         let extensions = serde_json::to_string(&extensions)?;
-        let filters = params![search.folder_id, search.query.trim(), search.kind, search.modified_since, search.modified_before, extensions];
-        if search.count_only {
-            let count: i64 = connection.query_row(&format!("SELECT count(*) {filter}"), filters, |r| r.get(0))?;
-            let incomplete: i64 = connection.query_row(
-                "SELECT count(*) FROM colony_environment_folders WHERE (?1 IS NULL OR id=?1) AND state!='ready'",
-                [&search.folder_id], |r| r.get(0))?;
-            return Ok(serde_json::json!({"indexed_matches":count,"incomplete_folders":incomplete}));
-        }
-        let mut statement = connection.prepare(&format!(
-            "SELECT e.folder_id, f.path, e.path, e.kind, e.modified_at {filter}
-             ORDER BY e.folder_id, e.path LIMIT ?7 OFFSET ?8"))?;
-        let rows = statement.query_map(
-            params![search.folder_id, search.query.trim(), search.kind, search.modified_since, search.modified_before, extensions, PAGE_SIZE + 1, search.offset],
-            |row| Ok(serde_json::json!({
-                "folder_id": row.get::<_, String>(0)?,
-                "folder": row.get::<_, String>(1)?,
-                "path": row.get::<_, String>(2)?,
-                "name": Path::new(&row.get::<_, String>(2)?).file_name().and_then(|name| name.to_str()),
-                "kind": row.get::<_, String>(3)?,
-                "modified_at": row.get::<_, Option<i64>>(4)?,
-            })),
-        )?;
-        let mut entries: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
-        let next_offset = (entries.len() > PAGE_SIZE).then_some(search.offset + PAGE_SIZE);
-        entries.truncate(PAGE_SIZE);
-        Ok(serde_json::json!({"entries": entries, "next_offset": next_offset}))
+        self.transaction(|tx| ant3_storage::repositories::colony_environment::search(
+            tx, search.folder_id.as_deref(), search.query.trim(), search.kind.as_deref(),
+            search.modified_since, search.modified_before, &extensions, search.count_only,
+            PAGE_SIZE, search.offset,
+        ))
     }
 
     pub fn search_colony_environment_for_run(
@@ -368,60 +272,41 @@ impl Store {
     }
 
     pub fn recover_colony_scans(&self) -> PResult<()> {
-        self.lock()?.execute(
-            "UPDATE colony_environment_folders SET state = 'queued' WHERE state = 'scanning'",
-            [],
-        )?;
-        Ok(())
+        self.transaction(ant3_storage::repositories::colony_environment::recover_scans)
     }
 
     pub fn take_colony_scan(&self) -> PResult<Option<ScanJob>> {
-        let row = self.lock()?.query_row(
-            "UPDATE colony_environment_folders SET state = 'scanning'
-             WHERE id = (SELECT id FROM colony_environment_folders WHERE state = 'queued' ORDER BY rowid LIMIT 1)
-             RETURNING id, path, generation",
-            [],
-            |row| Ok(ScanJob { id: row.get(0)?, root: row.get(1)?, generation: row.get(2)? }),
-        ).optional()?;
-        Ok(row)
+        self.transaction(|tx| {
+            Ok(ant3_storage::repositories::colony_environment::take_scan(tx)?
+                .map(|row| ScanJob { id: row.id, root: row.root, generation: row.generation }))
+        })
     }
 
     pub fn finish_colony_scan(&self, job: ScanJob, result: Result<Scan, &'static str>) -> PResult<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
         let (state, error) = match &result {
             Ok(scan) if scan.incomplete => ("partial", Some("colony_scan_incomplete")),
             Ok(_) => ("ready", None),
             Err(error) => ("failed", Some(*error)),
         };
-        let matches = transaction.execute(
-            "UPDATE colony_environment_folders SET state = ?3, error = ?4
-             WHERE id = ?1 AND generation = ?2 AND state = 'scanning'",
-            params![job.id, job.generation, state, error],
-        )?;
-        if matches == 0 {
-            return Ok(());
-        }
-        if let Ok(scan) = result {
-            transaction.execute(
-                "DELETE FROM colony_environment_entries WHERE folder_id = ?1",
-                [&job.id],
-            )?;
-            {
-                let mut insert = transaction.prepare(
-                    "INSERT INTO colony_environment_entries (folder_id, path, kind, modified_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                )?;
-                for entry in &scan.entries {
-                    insert.execute(params![job.id, entry.path, entry.kind, entry.modified_at])?;
-                }
-            }
-            transaction.execute(
-                "UPDATE colony_environment_folders SET indexed_at = ?2, entry_count = ?3 WHERE id = ?1",
-                params![job.id, timestamp(SystemTime::now()), scan.entries.len()],
-            )?;
-        }
-        transaction.commit()?;
+        let (indexed_at, entries) = match &result {
+            Ok(scan) => (
+                Some(timestamp(SystemTime::now())),
+                scan.entries.iter().map(|entry| (entry.path.clone(), entry.kind, entry.modified_at)).collect::<Vec<_>>(),
+            ),
+            Err(_) => (None, Vec::new()),
+        };
+        self.transaction(|tx| {
+            ant3_storage::repositories::colony_environment::finish_scan(
+                tx,
+                &ant3_storage::repositories::colony_environment::ScanJobRecord {
+                    id: job.id.clone(), root: job.root.clone(), generation: job.generation,
+                },
+                state,
+                error,
+                indexed_at.flatten(),
+                &entries,
+            )
+        })?;
         Ok(())
     }
 }

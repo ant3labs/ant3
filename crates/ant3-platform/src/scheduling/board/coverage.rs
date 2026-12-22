@@ -5,15 +5,7 @@ use super::*;
 pub use ant3_core::protocol::board::{Area,CoverageStatus};
 
 pub(super) fn view(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Value> {
-    let mut stmt = tx.prepare(
-        "SELECT gap_key,objective,status,evidence FROM board_coverage WHERE root_id=?1 AND cycle=?2
-         UNION ALL SELECT o.gap_key,b.title,'open','' FROM board_opportunities o
-         JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=?1 AND o.cycle=?2
-         AND NOT EXISTS(SELECT 1 FROM board_coverage c WHERE c.root_id=?1 AND c.cycle=?2 AND c.gap_key=o.gap_key)
-         ORDER BY 1")?;
-    let rows = stmt.query_map(params![root,start], |r| {
-        Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))
-    })?.collect::<Result<Vec<_>,_>>()?;
+    let rows = ant3_storage::repositories::coverage::view_rows(tx, root, start)?;
     Ok(ant3_core::workshop::coverage::summary(rows))
 }
 
@@ -37,13 +29,9 @@ pub(super) fn assess(
         let objective = area.objective;
         let evidence = area.evidence;
         let status = json!(area.status);
-        if tx.execute(
-            "INSERT INTO board_coverage(root_id,cycle,gap_key,objective,status,evidence)
-            VALUES(?,?,?,?,?,?) ON CONFLICT(root_id,cycle,gap_key) DO UPDATE SET
-            status=excluded.status,evidence=excluded.evidence WHERE objective=excluded.objective",
-            params![root, start, key, objective, status.as_str(), evidence],
-        )? == 0
-        {
+        if !ant3_storage::repositories::coverage::upsert_coverage(
+            tx, root, start, &key, objective, status.as_str().unwrap_or_default(), evidence,
+        )? {
             return Err(fault(409, "coverage_objective_changed"));
         }
         if *area.status == Delegate {

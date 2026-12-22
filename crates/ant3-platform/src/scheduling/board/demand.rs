@@ -22,15 +22,7 @@ impl Store {
 
 fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
     let mut visible = vec![];
-    let root: Option<String> = tx
-        .query_row(
-            "SELECT t.id FROM board_tasks t JOIN runs r ON t.run_id=r.id
-         WHERE r.id=? AND t.parent_id IS NULL AND t.state='running'
-         AND t.collaboration=1 AND r.state='running' AND r.cancel_requested=0",
-            [run],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let root = ant3_storage::repositories::demand::active_root_for_run(tx, run)?;
     let Some(root) = root else { return Ok(visible) };
     let settings = Settings::load(tx)?;
     if !allowed(&settings) {
@@ -67,20 +59,6 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
         return Ok(visible);
     }
     // Consume committed observations only once, including searches before the first assessment.
-    let mut stmt = tx.prepare(
-        "SELECT seq, json_extract(body,'$.data.call.arguments.query'),
-        substr(json_extract(body,'$.data.output.content.text'),1,512),
-        (json_extract(body,'$.data.output.content.error') IS NOT NULL OR
-         coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR
-         coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR
-         coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR
-         coalesce(json_extract(body,'$.data.output.content.needs_render'),0))
-         FROM events WHERE subject=?1 AND kind='execution.tool_completed'
-         AND seq>max(?2,coalesce((SELECT max(json_extract(body,'$.cursor')) FROM events
-         WHERE subject=?1 AND kind='research.demand'),0))
-         AND json_extract(body,'$.data.call.name') IN ('web_search','web_fetch','browser')
-         AND json_type(body,'$.data.output.content')='object' ORDER BY seq",
-    )?;
     let mut cursor = 0;
     let mut blocked = 0;
     let mut progress = 0;
@@ -94,12 +72,8 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
             ))
         })
         .collect::<Vec<_>>();
-    let mut rows = stmt.query(params![run, start])?;
-    while let Some(r) = rows.next()? {
-        cursor = r.get::<_, i64>(0)?;
-        let query = r.get::<_, Option<String>>(1)?;
-        let text = r.get::<_, Option<String>>(2)?;
-        let obstacle = r.get::<_, bool>(3)?;
+    for (seq, query, text, obstacle) in ant3_storage::repositories::demand::observations(tx, run, start)? {
+        cursor = seq;
         let amount = if obstacle {
             blocked += 1;
             TRACE_AGENT_AMOUNT
@@ -124,7 +98,7 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
     if cursor == 0 {
         return Ok(visible);
     }
-    let crowd:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE root_id=? AND state IN ('running','waiting','pending','staged')",[&root],|r|r.get(0))?;
+    let crowd = ant3_storage::repositories::demand::crowd_count(tx, &root)?;
     let mut signals = vec![];
     for (a, delta) in open.into_iter().zip(deltas) {
         if delta == 0. {
@@ -144,10 +118,7 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
         if current <= 0. || current < settings.traces.perception_threshold || change < 0. {
             continue;
         }
-        if tx.execute(
-            "INSERT OR IGNORE INTO board_assists(root_id,cycle,gap_key,offered_by) VALUES(?,?,?,?)",
-            params![root, start, key, run],
-        )? == 1
+        if ant3_storage::repositories::demand::insert_assist_offer(tx, &root, start, key, run)?
         {
             workshop::signal(
                 tx,
@@ -194,56 +165,27 @@ fn probe(
     }
     // Reconstruct a bounded window so a fetch can be attributed to an earlier
     // search even across checkpoints. Use a separate cursor from explicit plans.
-    let mut stmt = tx.prepare(
-        "SELECT seq,json_extract(body,'$.data.call.arguments.query'),
-         json_extract(body,'$.data.call.arguments.url'),
-         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR
-          coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR
-          coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR
-          coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR
-          coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
-         (SELECT json_group_array(json_extract(value,'$.url')) FROM json_each(body,'$.data.output.content.results')
-          WHERE type='object' AND key<20),
-         length(trim(json_extract(body,'$.data.output.content.text')))>0,
-         json_extract(body,'$.data.call.name')
-         FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>?
-         AND json_extract(body,'$.data.call.name') IN ('web_search','web_fetch','platform.board.delivery')
-         AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",
-    )?;
     let mut topics = BTreeMap::<String, Topic>::new();
     let mut reads = BTreeMap::<String, (i64, bool)>::new();
-    let mut rows = stmt.query(params![run, start])?;
-    while let Some(row) = rows.next()? {
-        let tool = row.get::<_, String>(6)?;
-        if tool == "platform.board.delivery" {
-            break;
-        }
-        let seq = row.get::<_, i64>(0)?;
-        let blocked = row.get::<_, bool>(3)?;
-        if tool == "web_search"
-            && let Some(query) = row.get::<_, Option<String>>(1)?
-        {
+    for (seq, query, url, blocked, raw_links, has_text, tool) in
+        ant3_storage::repositories::demand::probe_observations(tx, run, start)?
+    {
+        if tool == "platform.board.delivery" { break; }
+        if tool == "web_search" && let Some(query) = query {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES {
-                continue;
-            }
+            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES { continue; }
             let topic = topics.entry(query.clone()).or_insert_with(|| Topic {
-                words: terms(&query),
-                weak: blocked,
-                receipt: seq,
-                ..Default::default()
+                words: terms(&query), weak: blocked, receipt: seq, ..Default::default()
             });
-            let links: Vec<Option<String>> = serde_json::from_str(&row.get::<_, String>(4)?)?;
+            let links: Vec<Option<String>> = serde_json::from_str(&raw_links.unwrap_or_else(|| "[]".into()))?;
             topic.links.extend(links.into_iter().flatten());
-        } else if let Some(url) = row.get::<_, Option<String>>(2)?
-            && (blocked || row.get::<_, Option<bool>>(5)? == Some(true))
-        {
+        } else if let Some(url) = url && (blocked || has_text == Some(true)) {
             reads.entry(url).or_insert((seq, blocked));
         }
     }
     // Compare against the user's objective before considering friction. Use
     // the last request for an elliptical follow-up with no lexical anchors.
-    let goal:String = tx.query_row("SELECT instructions FROM board_tasks WHERE id=?", [root], |r| r.get(0))?;
+    let goal = ant3_storage::repositories::demand::task_instructions(tx, root)?;
     let mut anchors = terms(&goal);
     let overlaps = |words: &BTreeSet<String>| topics.values().any(|t| !t.words.is_disjoint(words));
     if !overlaps(&anchors) {
@@ -289,19 +231,12 @@ fn probe(
         })
         .max();
     let Some((affinity, obstacles, receipt, query)) = candidate else {
-        tx.execute("DELETE FROM board_probes WHERE root_id=?", [root])?;
+        ant3_storage::repositories::demand::delete_probe(tx, root)?;
         return Ok(vec![]);
     };
     let key = format!("probe-{}", trail(start, &query.to_lowercase()));
     let id = trail(start, &key);
-    if tx.execute(
-        "INSERT INTO board_probes(root_id,cycle,gap_key,objective,offered_by,receipt)
-         VALUES(?,?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET
-         cycle=excluded.cycle,gap_key=excluded.gap_key,objective=excluded.objective,
-         offered_by=excluded.offered_by,receipt=excluded.receipt
-         WHERE offered_by!=excluded.offered_by OR cycle!=excluded.cycle OR gap_key!=excluded.gap_key OR receipt<excluded.receipt",
-        params![root, start, key, query, run, receipt],
-    )? == 0 {
+    if !ant3_storage::repositories::demand::upsert_probe(tx, root, start, &key, query, run, receipt)? {
         return Ok(vec![]);
     }
     crate::traces::deposit(
@@ -354,10 +289,7 @@ pub(crate) fn recruit(
     let ledger = coverage::view(tx, root, start)?;
     let areas = ledger["areas"].as_array().unwrap();
     let area = if areas.is_empty() {
-        let objective: Option<String> = tx.query_row(
-            "SELECT objective FROM board_probes WHERE root_id=? AND cycle=? AND gap_key=? AND offered_by=?",
-            params![root, start, key, run], |r| r.get(0),
-        ).optional()?;
+        let objective = ant3_storage::repositories::demand::probe_objective(tx, root, start, &key, run)?;
         let current = strength(tx, root, &trail(start, &key))?;
         if current <= 0. || current < settings.traces.perception_threshold {
             return Err(fault(409, "open_check_required"));
