@@ -12,7 +12,15 @@ pub async fn recover_with_models(store: &Store, models: &Models) -> PResult<()> 
 }
 
 pub async fn recover_with_executors(store: &Store, models: &Models, acp: &AcpExecutors) -> PResult<()> {
-    recover_platform(store, scheduler::reviewers(store, models, acp)).await
+    recover_platform(
+        store,
+        ant3_platform::control_tick::ControlPlaneTick::reviewers(
+            store,
+            models,
+            &acp.ids().map(str::to_owned).collect::<Vec<_>>(),
+        ),
+    )
+    .await
 }
 
 async fn recover_platform(store: &Store, reviewers: ant3_platform::audit::Reviewers) -> PResult<()> {

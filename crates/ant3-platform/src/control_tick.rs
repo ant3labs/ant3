@@ -5,6 +5,7 @@
 
 use crate::{audit::Reviewers, routing::Router, store::Store};
 use ant3::CancellationToken;
+use ant3_core::roles::AntKind;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
 
@@ -14,6 +15,13 @@ pub struct ControlPlaneTick {
 }
 
 impl ControlPlaneTick {
+    pub fn reviewers(store: &Store, models: &Models, acp_executors: &[String]) -> Reviewers {
+        Reviewers {
+            soldier: reviewer_available(store, models, acp_executors, AntKind::Soldier),
+            worker: reviewer_available(store, models, acp_executors, AntKind::Worker),
+        }
+    }
+
     pub async fn run_once(
         &mut self,
         store: &Store,
@@ -55,4 +63,20 @@ impl ControlPlaneTick {
         }
         Ok(())
     }
+}
+
+fn reviewer_available(store: &Store, models: &Models, acp_executors: &[String], kind: AntKind) -> bool {
+    let (name, version) = kind.preset();
+    let Ok(configuration) = store.preset_configuration(name, version) else {
+        return false;
+    };
+    let harness = configuration.model.as_ref().map_or_else(
+        || models.default_provider().is_some(),
+        |choice| store.preset_model(choice).is_ok(),
+    );
+    (harness && !configuration.agent_only)
+        || (configuration.agent.as_ref().is_some_and(|agent| acp_executors.iter().any(|id| id == &agent.executor))
+            && store
+                .workshop_permissions(kind)
+                .is_ok_and(|rights| rights.allows_external()))
 }

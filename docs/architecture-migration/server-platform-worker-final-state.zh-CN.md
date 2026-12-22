@@ -246,7 +246,7 @@ crates/ant3-server/src/api/workshop/sync.rs
 - 到期任务释放
 - Router 初始化、根任务派发和待处理任务路由
 
-`ant3-worker/src/scheduler.rs` 现在只启动 `ControlPlaneTick`，并保留 cancellation、Run lease claim、Run dispatch、Harness 执行、heartbeat、结算和 drain。Worker 仍计算 ACP reviewer 可用性并把类型化结果注入 tick，具体控制面决策位于 Platform。
+`ant3-worker/src/scheduler.rs` 现在只启动 `ControlPlaneTick`，并保留 cancellation、Run lease claim、Run dispatch、Harness 执行、heartbeat、结算和 drain。ACP reviewer 可用性也由 Platform 根据 Worker 注入的 executor ID 快照计算，具体控制面决策位于 Platform。
 
 ## 5. 每阶段暂停点
 
