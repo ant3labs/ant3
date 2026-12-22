@@ -944,32 +944,19 @@ impl Store {
         if message.trim().is_empty() || message.len() > ant3_core::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
-        self.board_transaction(|tx| {
-            let s = active_scope(tx, run)?;
-            let claimed = s["claimed_task_id"].as_str().ok_or_else(|| fault(409, "board_claim_required"))?;
-            let t = task(tx, claimed)?;
-            if t["state"] != "running" || t["run_id"] != run {return Err(fault(409, "board_claim_not_owned"));}
-            let fingerprint = json!({"message":message}).to_string();
-            let command_scope = format!("progress:{run}");
-            if let Some(value) = replay(tx, &command_scope, key, &fingerprint)? {return Ok(value);}
-            let mut progress = json!({"run_id":run,"message":message,"updated_at":now()});
-            ant3_storage::repositories::board::update_progress(
-                tx, claimed, run, message, progress["updated_at"].as_i64().unwrap_or_default(),
-            )?;
-            event(tx, "board.progress_updated", claimed, progress.clone())?;
-            if t["parent_id"].is_string() || t["workshop"]["mode"]=="swarm" {
-                workshop::signal(tx,s["root_id"].as_str().unwrap(),run,"progress",json!({"task_id":claimed,"excerpt":message.chars().take(300).collect::<String>()}))?;
-            }
-            if let Some(parent) = t["parent_id"].as_str() {
-                relay_progress(tx, parent, claimed, message)?;
-                let peers = ant3_storage::repositories::board::completed_child_summaries(tx, parent)?
-                    .into_iter().map(|(task_id,title,excerpt)| json!({"task_id":task_id,"title":title,"excerpt":excerpt})).collect::<Vec<_>>();
-                if !peers.is_empty() {
-                    progress["untrusted_peer_results"] = json!(peers);
-                }
-            }
-            receipt(tx, &command_scope, key, &fingerprint, progress)
-        })
+        let fingerprint = json!({"message":message}).to_string();
+        let command_scope = format!("progress:{run}");
+        self.database().board_progress_command(
+            ant3_storage::repositories::board_workshop::BoardProgressCommand {
+                run,
+                message,
+                scope: &command_scope,
+                key,
+                fingerprint: &fingerprint,
+                max_progress_bytes: ant3_core::limits::TASK_PROGRESS_BYTES,
+                at: now(),
+            },
+        )
     }
     pub fn review_board_task(&self, id: &str, input: &ReviewInput, key: &str) -> PResult<Value> {
         input.validate()?;

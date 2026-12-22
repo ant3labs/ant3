@@ -395,6 +395,16 @@ pub struct WorkshopAssessCommand<'a> {
     pub at: i64,
 }
 
+pub struct BoardProgressCommand<'a> {
+    pub run: &'a str,
+    pub message: &'a str,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub max_progress_bytes: usize,
+    pub at: i64,
+}
+
 fn open_assess_opportunity(
     tx: &Transaction<'_>,
     command: &WorkshopAssessCommand<'_>,
@@ -473,6 +483,42 @@ fn open_assess_opportunity(
     });
     signal_tx(tx, command.root, command.run, "opened", &opened, command.at)?;
     Ok(opened)
+}
+
+fn relay_progress_tx(
+    tx: &Transaction<'_>,
+    parent: &str,
+    child: &str,
+    message: &str,
+    max_progress_bytes: usize,
+    at: i64,
+) -> PResult<()> {
+    let Some((run, ancestor)) = crate::repositories::board::progress_owner(tx, parent)? else {
+        return Ok(());
+    };
+    let summary = if opportunities_active(tx, parent, cycle(tx, parent)?)? {
+        let (done, total) =
+            crate::repositories::board::workshop_progress_counts(tx, parent, cycle(tx, parent)?)?;
+        format!("集群已完成 {done}/{total} · {message}")
+    } else {
+        let (done, total) = crate::repositories::board::child_progress_counts(tx, parent, &run)?;
+        format!("子任务已完成 {done}/{total} · {message}")
+    };
+    let mut summary = summary;
+    summary.truncate(summary.floor_char_boundary(max_progress_bytes));
+    if crate::repositories::board::update_progress(tx, parent, &run, &summary, at)? {
+        crate::repositories::events::append_tx(
+            tx,
+            "board.progress_updated",
+            parent,
+            &serde_json::json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
+            at,
+        )?;
+        if let Some(ancestor) = ancestor {
+            relay_progress_tx(tx, &ancestor, parent, &summary, max_progress_bytes, at)?;
+        }
+    }
+    Ok(())
 }
 
 impl crate::Database {
@@ -1035,6 +1081,94 @@ impl crate::Database {
                 command.key,
                 command.fingerprint,
                 response,
+            )
+        })
+    }
+
+    pub fn board_progress_command(&self, command: BoardProgressCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            let task = crate::repositories::board::task_base(tx, claimed)?
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if task["state"] != "running" || task["run_id"] != command.run {
+                return Err(crate::fault(409, "board_claim_not_owned"));
+            }
+            let mut progress = serde_json::json!({
+                "run_id": command.run,
+                "message": command.message,
+                "updated_at": command.at,
+            });
+            crate::repositories::board::update_progress(
+                tx,
+                claimed,
+                command.run,
+                command.message,
+                command.at,
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "board.progress_updated",
+                claimed,
+                &progress,
+                command.at,
+            )?;
+            let root = scope.root;
+            let workshop =
+                task["parent_id"].is_string() || goal_view(tx, &root)?["mode"] == "swarm";
+            if workshop {
+                signal_tx(
+                    tx,
+                    &root,
+                    command.run,
+                    "progress",
+                    &serde_json::json!({
+                        "task_id":claimed,
+                        "excerpt":command.message.chars().take(300).collect::<String>(),
+                    }),
+                    command.at,
+                )?;
+            }
+            if let Some(parent) = task["parent_id"].as_str() {
+                relay_progress_tx(
+                    tx,
+                    parent,
+                    claimed,
+                    command.message,
+                    command.max_progress_bytes,
+                    command.at,
+                )?;
+                let peers = crate::repositories::board::completed_child_summaries(tx, parent)?
+                    .into_iter()
+                    .map(|(task_id, title, excerpt)| {
+                        serde_json::json!({"task_id":task_id,"title":title,"excerpt":excerpt})
+                    })
+                    .collect::<Vec<_>>();
+                if !peers.is_empty() {
+                    progress["untrusted_peer_results"] = serde_json::json!(peers);
+                }
+            }
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                progress,
             )
         })
     }
