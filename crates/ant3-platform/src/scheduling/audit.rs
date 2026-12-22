@@ -32,34 +32,18 @@ fn digest(body: &str) -> String {
 }
 
 fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let row: String = tx.query_row(
-        "SELECT json_object('id',id,'task_id',task_id,'review_level',(SELECT review_level FROM board_tasks WHERE id=board_verifications.task_id AND verification IS NULL),'attempt',attempt,'state',state,'preset_name',preset_name,'preset_version',preset_version,'max_auto_reworks',max_auto_reworks,'evidence_digest',evidence_digest,'acceptance',acceptance,'fleet_id',fleet_id,'instance_id',instance_id,'run_id',run_id,'verdict',json(verdict),'auto_rework',auto_rework,'error',error,'created_at',created_at,'finished_at',finished_at,'expires_at',expires_at) FROM board_verifications WHERE id=?",
-        [id], |r| r.get(0),
-    ).optional()?.ok_or_else(|| fault(404, "board_verification_not_found"))?;
-    Ok(serde_json::from_str(&row)?)
+    ant3_storage::repositories::audit::detail(tx, id)
 }
 
 pub(crate) fn by_task(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Value>> {
-    let mut stmt = tx.prepare(
-        "SELECT id FROM board_verifications WHERE task_id=? ORDER BY attempt",
-    )?;
-    let ids = stmt
-        .query_map([task], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
+    let ids = ant3_storage::repositories::audit::ids_for_task(tx, task)?;
     ids.iter().map(|id| detail(tx, id)).collect()
 }
 
 // Keep attempt IDs monotonic for history. Only the user can reset the budget.
 fn turn_counts(tx: &Transaction<'_>, task: &str) -> PResult<(i64,i64)> {
     let (start,_,_) = crate::board::user_turn(tx, task)?;
-    tx.query_row(
-        "SELECT count(*),coalesce(sum(v.auto_rework),0) FROM board_verifications v
-         WHERE v.task_id=?1 AND (?2=0 OR v.id IN (
-           SELECT json_extract(body,'$.id') FROM events WHERE subject=?1
-             AND kind='board.audit_requested' AND seq>?2))",
-        params![task,start], |r| Ok((r.get(0)?,r.get(1)?))
-    ).map_err(Into::into)
+    ant3_storage::repositories::audit::turn_counts(tx, task, start)
 }
 
 pub use ant3_core::scheduling::audit::Reviewers;
@@ -81,20 +65,25 @@ pub(crate) fn maybe_start(
     } else {None};
     let Some(ant3_core::scheduling::audit::AuditPlan{policy,unavailable})=ant3_core::scheduling::audit::plan(task,reviewers)? else {return Ok(false)};
     let task_id = task["id"].as_str().unwrap();
-    let attempt: i64 = tx.query_row(
-        "SELECT count(*)+1 FROM board_verifications WHERE task_id=?",
-        [task_id],
-        |r| r.get(0),
-    )?;
+    let attempt = ant3_storage::repositories::audit::next_attempt(tx, task_id)?;
     if turn_counts(tx, task_id)?.0 >= MAX_ATTEMPTS {
         return Ok(false);
     }
     let evidence = frozen_evidence(tx, task)?;
     let id = new_id();
-    tx.execute(
-        "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
-        params![id, task_id, attempt, policy.preset_name, policy.preset_version, policy.max_auto_reworks, evidence, digest(&evidence), task["acceptance"].as_str().unwrap(), now(), now() + REVIEW_DEADLINE_MS],
-    )?;
+    ant3_storage::repositories::audit::insert_verification(tx, ant3_storage::repositories::audit::VerificationInsert {
+        id: &id,
+        task: task_id,
+        attempt,
+        preset_name: &policy.preset_name,
+        preset_version: &policy.preset_version,
+        max_auto_reworks: policy.max_auto_reworks,
+        evidence: &evidence,
+        digest: &digest(&evidence),
+        acceptance: task["acceptance"].as_str().unwrap(),
+        created_at: now(),
+        expires_at: now() + REVIEW_DEADLINE_MS,
+    })?;
     event(
         tx,
         "board.audit_requested",
@@ -102,8 +91,7 @@ pub(crate) fn maybe_start(
         json!({"id":id,"attempt":attempt,"source_run_id":task["run_id"]}),
     )?;
     if let Some((code, reason)) = unavailable {
-        tx.execute("UPDATE board_verifications SET verdict=? WHERE id=?",
-            params![json!({"status":"unknown","reason":reason}).to_string(),id])?;
+        ant3_storage::repositories::audit::set_verdict(tx, &id, &json!({"status":"unknown","reason":reason}))?;
         settle(tx, &detail(tx, &id)?, "inconclusive", Some(code))?;
     }
     Ok(true)

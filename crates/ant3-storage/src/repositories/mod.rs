@@ -19,6 +19,7 @@ pub mod lifecycle;
 pub mod interaction;
 pub mod messages;
 pub mod schedules;
+pub mod audit;
 pub mod web_pages;
 pub mod board_titles;
 pub mod leases;
