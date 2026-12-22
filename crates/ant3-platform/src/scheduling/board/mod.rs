@@ -3,7 +3,7 @@ mod assists;
 pub(crate) mod attachments;
 mod conversation;
 pub(crate) mod demand;
-pub(crate) use conversation::{delivered_to, prior_outlines, user_turn};
+pub(crate) use conversation::{delivered_to_database, prior_outlines, user_turn};
 pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;

@@ -173,18 +173,19 @@ pub(crate) fn prior_outlines(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Va
         .collect()
 }
 
-pub(crate) fn delivered_to(tx: &Transaction<'_>, run: &str, artifact: &Value) -> PResult<bool> {
+pub(crate) fn delivered_to_database(
+    database: &ant3_storage::Database,
+    run: &str,
+    artifact: &Value,
+) -> PResult<bool> {
     if artifact["source_state"] != "completed" || artifact["integrity_verified"] != true {
         return Ok(false);
     }
-    let entry = ant3_storage::repositories::conversation::delivery_entry(
-        tx,
-        artifact["run_id"].as_str().unwrap(),
+    let entry = database.conversation_delivery_entry(
+        artifact["run_id"].as_str().unwrap_or_default(),
         run,
     )?;
-    let Some((snapshot, source)) = entry else {
-        return Ok(false);
-    };
+    let Some((snapshot, source)) = entry else { return Ok(false) };
     let data: Value = serde_json::from_str(&snapshot)?;
     if let Some(key) = artifact["id"].as_str()
         && data["history_files"][key]["task_id"] == source
@@ -202,7 +203,7 @@ pub(crate) fn delivered_to(tx: &Transaction<'_>, run: &str, artifact: &Value) ->
                 && turn["readable_artifacts"].as_array().is_some_and(|files| {
                     files
                         .iter()
-                        .any(|f| f["id"] == artifact["id"] && f["digest"] == artifact["digest"])
+                        .any(|file| file["id"] == artifact["id"] && file["digest"] == artifact["digest"])
                 })
         }))
 }

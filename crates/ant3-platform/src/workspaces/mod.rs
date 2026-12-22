@@ -288,7 +288,7 @@ impl Store {
                 value["instance_id"].as_str().unwrap_or_default(),
             )?;
             if !shared {
-                let delivered = self.transaction(|tx| crate::board::delivered_to(tx, run, &value))?;
+                let delivered = crate::board::delivered_to_database(self.database(), run, &value)?;
                 if !delivered {
                     return Err(fault(403, "workspace_artifact_out_of_scope"));
                 }
