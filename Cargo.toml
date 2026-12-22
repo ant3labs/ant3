@@ -1,5 +1,6 @@
 [workspace]
-exclude = ["third_party/obscura"]
+exclude = ["plugins/tools/ant3-browser/vendor/obscura"]
+
 members = [
     "plugins/orchestrators/ant3-core",
     "plugins/tools/ant3-computer-use",

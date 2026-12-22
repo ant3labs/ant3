@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `ant3-src` | Ant³ Rust 内核、daemon、CLI 和插件实现 | 本次迁移主仓库 |
 | `ant3-app` | macOS App 和 iOS App | 保持不改，阶段 13 才接入 |
-| `third_party/obscura` | 浏览器相关第三方代码 | 只有工具插件迁移需要时才核对，不在阶段 0 修改 |
+| `plugins/tools/ant3-browser/vendor/obscura` | 浏览器相关第三方代码 | 只有工具插件迁移需要时才核对，不在阶段 0 修改 |
 | `ant3.db` | 配置、状态、缓存和迁移数据 | 继续使用现有数据库，不新增目录 |
 
 ## 当前代码事实

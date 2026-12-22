@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 metadata = json.loads(subprocess.check_output(
     ['cargo', 'metadata', '--locked', '--no-deps', '--format-version=1'], cwd=root,
 ))
-packages = {p['name']: p for p in metadata['packages']}
+packages = {p['name']: p for p in metadata['packages'] if '/vendor/' not in p['manifest_path']}
 graph = {name: {d['name'] for d in p['dependencies'] if d['kind'] != 'dev'}
          for name, p in packages.items()}
 
@@ -24,6 +24,8 @@ def closure(name, trail=()):
 for name, package in packages.items():
     crate = Path(package['manifest_path']).parent
     for source in crate.rglob('*.rs'):
+        if 'vendor' in source.parts:
+            continue
         text = source.read_text()
         for path in re.findall(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]', text):
             assert (source.parent / path).resolve().is_relative_to(crate), (source, path)

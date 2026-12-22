@@ -47,7 +47,7 @@ def notices(target, out):
             for path in sorted(root.iterdir()):
                 if path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")) and path.is_file():
                     files.setdefault(path.read_text(encoding="utf-8", errors="replace"), []).append(label)
-        for label, path in [("Obscura", Path("third_party/obscura/LICENSE")),
+        for label, path in [("Obscura", Path("plugins/tools/ant3-browser/vendor/obscura/LICENSE")),
                             ("V8", Path(__file__).with_name("V8-LICENSE"))]:
             files.setdefault(path.read_text(encoding="utf-8"), []).append(label)
         for body, names in files.items():

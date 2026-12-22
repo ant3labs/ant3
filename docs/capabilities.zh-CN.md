@@ -546,6 +546,205 @@ plugins/
 │   │   │   ├── action.js
 │   │   │   ├── lib.rs
 │   │   │   └── snapshot.js
+│   │   ├── vendor/
+│   │   │   └── obscura/
+│   │   │       ├── crates/
+│   │   │       │   ├── obscura-browser/
+│   │   │       │   │   ├── src/
+│   │   │       │   │   │   ├── context.rs
+│   │   │       │   │   │   ├── fork_virtual_url.rs
+│   │   │       │   │   │   ├── lib.rs
+│   │   │       │   │   │   ├── lifecycle.rs
+│   │   │       │   │   │   ├── page.rs
+│   │   │       │   │   │   ├── pdf.rs
+│   │   │       │   │   │   └── profiles.rs
+│   │   │       │   │   ├── tests/
+│   │   │       │   │   │   ├── binary_fetch_body.rs
+│   │   │       │   │   │   ├── input_accept.rs
+│   │   │       │   │   │   └── unhandled_rejection.rs
+│   │   │       │   │   └── Cargo.toml
+│   │   │       │   ├── obscura-dom/
+│   │   │       │   │   ├── src/
+│   │   │       │   │   │   ├── lib.rs
+│   │   │       │   │   │   ├── selector.rs
+│   │   │       │   │   │   ├── serialize.rs
+│   │   │       │   │   │   ├── tree.rs
+│   │   │       │   │   │   └── tree_sink.rs
+│   │   │       │   │   └── Cargo.toml
+│   │   │       │   ├── obscura-js/
+│   │   │       │   │   ├── js/
+│   │   │       │   │   │   └── bootstrap.js
+│   │   │       │   │   ├── src/
+│   │   │       │   │   │   ├── cdp_watchdog.rs
+│   │   │       │   │   │   ├── frame.rs
+│   │   │       │   │   │   ├── import_map.rs
+│   │   │       │   │   │   ├── lib.rs
+│   │   │       │   │   │   ├── markdown.rs
+│   │   │       │   │   │   ├── module_loader.rs
+│   │   │       │   │   │   ├── ops.rs
+│   │   │       │   │   │   ├── runtime.rs
+│   │   │       │   │   │   ├── v8_flags.rs
+│   │   │       │   │   │   └── write_stream.rs
+│   │   │       │   │   ├── tests/
+│   │   │       │   │   │   └── multi_isolate_teardown.rs
+│   │   │       │   │   ├── Cargo.toml
+│   │   │       │   │   └── build.rs
+│   │   │       │   ├── obscura-net/
+│   │   │       │   │   ├── src/
+│   │   │       │   │   │   ├── blocklist.rs
+│   │   │       │   │   │   ├── client.rs
+│   │   │       │   │   │   ├── cookies.rs
+│   │   │       │   │   │   ├── encoding.rs
+│   │   │       │   │   │   ├── interceptor.rs
+│   │   │       │   │   │   ├── lib.rs
+│   │   │       │   │   │   ├── pgl_domains.txt
+│   │   │       │   │   │   ├── robots.rs
+│   │   │       │   │   │   └── wreq_client.rs
+│   │   │       │   │   └── Cargo.toml
+│   │   │       │   └── obscura-render/
+│   │   │       │       ├── assets/
+│   │   │       │       │   ├── FONT-PROVENANCE.md
+│   │   │       │       │   ├── LICENSE-NOTO-COLOR-EMOJI.txt
+│   │   │       │       │   ├── dejavu-sans-bold.ttf
+│   │   │       │       │   ├── dejavu-sans-boldoblique.ttf
+│   │   │       │       │   ├── dejavu-sans-oblique.ttf
+│   │   │       │       │   ├── dejavu-sans.ttf
+│   │   │       │       │   ├── liberation-mono-bold.ttf
+│   │   │       │       │   ├── liberation-mono-boldoblique.ttf
+│   │   │       │       │   ├── liberation-mono-oblique.ttf
+│   │   │       │       │   ├── liberation-mono.ttf
+│   │   │       │       │   ├── liberation-sans-bold.ttf
+│   │   │       │       │   ├── liberation-sans-boldoblique.ttf
+│   │   │       │       │   ├── liberation-sans-oblique.ttf
+│   │   │       │       │   ├── liberation-sans.ttf
+│   │   │       │       │   ├── liberation-serif-bold.ttf
+│   │   │       │       │   ├── liberation-serif-boldoblique.ttf
+│   │   │       │       │   ├── liberation-serif-oblique.ttf
+│   │   │       │       │   ├── liberation-serif.ttf
+│   │   │       │       │   └── noto-color-emoji.ttf
+│   │   │       │       ├── src/
+│   │   │       │       │   ├── bin/
+│   │   │       │       │   │   └── paint_file.rs
+│   │   │       │       │   ├── border.rs
+│   │   │       │       │   ├── css.rs
+│   │   │       │       │   ├── dom.rs
+│   │   │       │       │   ├── inline.rs
+│   │   │       │       │   ├── lib.rs
+│   │   │       │       │   ├── paint.rs
+│   │   │       │       │   └── style.rs
+│   │   │       │       ├── tests/
+│   │   │       │       │   ├── fonts/
+│   │   │       │       │   │   ├── LICENSE-OFL-1.1.txt
+│   │   │       │       │   │   ├── PROVENANCE.txt
+│   │   │       │       │   │   └── obscura-vf-test.woff2.b64
+│   │   │       │       │   ├── layout_test.rs
+│   │   │       │       │   └── text_decoration.rs
+│   │   │       │       └── Cargo.toml
+│   │   │       ├── vendor/
+│   │   │       │   ├── cosmic-text/
+│   │   │       │   │   ├── fonts/
+│   │   │       │   │   │   ├── NotoSans-LICENSE
+│   │   │       │   │   │   ├── NotoSans-Regular.ttf
+│   │   │       │   │   │   ├── NotoSansArabic.ttf
+│   │   │       │   │   │   └── NotoSansHebrew.ttf
+│   │   │       │   │   ├── src/
+│   │   │       │   │   │   ├── edit/
+│   │   │       │   │   │   │   ├── editor.rs
+│   │   │       │   │   │   │   ├── mod.rs
+│   │   │       │   │   │   │   ├── syntect.rs
+│   │   │       │   │   │   │   └── vi.rs
+│   │   │       │   │   │   ├── font/
+│   │   │       │   │   │   │   ├── fallback/
+│   │   │       │   │   │   │   │   ├── macos.rs
+│   │   │       │   │   │   │   │   ├── mod.rs
+│   │   │       │   │   │   │   │   ├── other.rs
+│   │   │       │   │   │   │   │   └── unix.rs
+│   │   │       │   │   │   │   ├── mod.rs
+│   │   │       │   │   │   │   └── system.rs
+│   │   │       │   │   │   ├── attrs.rs
+│   │   │       │   │   │   ├── bidi_para.rs
+│   │   │       │   │   │   ├── buffer.rs
+│   │   │       │   │   │   ├── buffer_line.rs
+│   │   │       │   │   │   ├── cached.rs
+│   │   │       │   │   │   ├── cursor.rs
+│   │   │       │   │   │   ├── glyph_cache.rs
+│   │   │       │   │   │   ├── layout.rs
+│   │   │       │   │   │   ├── lib.rs
+│   │   │       │   │   │   ├── line_ending.rs
+│   │   │       │   │   │   ├── math.rs
+│   │   │       │   │   │   ├── shape.rs
+│   │   │       │   │   │   ├── shape_run_cache.rs
+│   │   │       │   │   │   └── swash.rs
+│   │   │       │   │   ├── Cargo.toml
+│   │   │       │   │   ├── Cargo.toml.orig
+│   │   │       │   │   ├── LICENSE-APACHE
+│   │   │       │   │   ├── LICENSE-MIT
+│   │   │       │   │   └── README.md
+│   │   │       │   └── taffy/
+│   │   │       │       ├── src/
+│   │   │       │       │   ├── compute/
+│   │   │       │       │   │   ├── common/
+│   │   │       │       │   │   │   ├── alignment.rs
+│   │   │       │       │   │   │   ├── content_size.rs
+│   │   │       │       │   │   │   └── mod.rs
+│   │   │       │       │   │   ├── grid/
+│   │   │       │       │   │   │   ├── types/
+│   │   │       │       │   │   │   │   ├── cell_occupancy.rs
+│   │   │       │       │   │   │   │   ├── coordinates.rs
+│   │   │       │       │   │   │   │   ├── grid_item.rs
+│   │   │       │       │   │   │   │   ├── grid_track.rs
+│   │   │       │       │   │   │   │   ├── grid_track_counts.rs
+│   │   │       │       │   │   │   │   ├── mod.rs
+│   │   │       │       │   │   │   │   └── named.rs
+│   │   │       │       │   │   │   ├── util/
+│   │   │       │       │   │   │   │   ├── mod.rs
+│   │   │       │       │   │   │   │   └── test_helpers.rs
+│   │   │       │       │   │   │   ├── alignment.rs
+│   │   │       │       │   │   │   ├── explicit_grid.rs
+│   │   │       │       │   │   │   ├── implicit_grid.rs
+│   │   │       │       │   │   │   ├── mod.rs
+│   │   │       │       │   │   │   ├── placement.rs
+│   │   │       │       │   │   │   └── track_sizing.rs
+│   │   │       │       │   │   ├── block.rs
+│   │   │       │       │   │   ├── flexbox.rs
+│   │   │       │       │   │   ├── float.rs
+│   │   │       │       │   │   ├── leaf.rs
+│   │   │       │       │   │   └── mod.rs
+│   │   │       │       │   ├── style/
+│   │   │       │       │   │   ├── alignment.rs
+│   │   │       │       │   │   ├── available_space.rs
+│   │   │       │       │   │   ├── block.rs
+│   │   │       │       │   │   ├── compact_length.rs
+│   │   │       │       │   │   ├── dimension.rs
+│   │   │       │       │   │   ├── flex.rs
+│   │   │       │       │   │   ├── float.rs
+│   │   │       │       │   │   ├── grid.rs
+│   │   │       │       │   │   └── mod.rs
+│   │   │       │       │   ├── tree/
+│   │   │       │       │   │   ├── cache.rs
+│   │   │       │       │   │   ├── layout.rs
+│   │   │       │       │   │   ├── mod.rs
+│   │   │       │       │   │   ├── node.rs
+│   │   │       │       │   │   ├── taffy_tree.rs
+│   │   │       │       │   │   └── traits.rs
+│   │   │       │       │   ├── util/
+│   │   │       │       │   │   ├── debug.rs
+│   │   │       │       │   │   ├── math.rs
+│   │   │       │       │   │   ├── mod.rs
+│   │   │       │       │   │   ├── parse.rs
+│   │   │       │       │   │   ├── print.rs
+│   │   │       │       │   │   ├── resolve.rs
+│   │   │       │       │   │   └── sys.rs
+│   │   │       │       │   ├── geometry.rs
+│   │   │       │       │   ├── lib.rs
+│   │   │       │       │   ├── prelude.rs
+│   │   │       │       │   ├── style_helpers.rs
+│   │   │       │       │   └── test.rs
+│   │   │       │       ├── Cargo.toml
+│   │   │       │       ├── LICENSE
+│   │   │       │       └── README.md
+│   │   │       ├── Cargo.toml
+│   │   │       └── LICENSE
 │   │   └── Cargo.toml
 │   ├── ant3-computer-use/
 │   │   ├── src/
