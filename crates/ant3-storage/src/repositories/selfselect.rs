@@ -3,18 +3,62 @@ use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
-pub fn unbound_instances(tx: &Transaction<'_>) -> PResult<Vec<(String,String,String)>> {
+pub struct SelfSelectTaskCandidate {
+    pub task: String,
+    pub root: String,
+    pub strength: f64,
+    pub updated_at: i64,
+    pub crowd: usize,
+    pub required_tools: Vec<String>,
+}
+
+pub struct SelfSelectAgentCandidate {
+    pub instance: String,
+    pub preset: String,
+    pub version: String,
+    pub snapshot: String,
+    pub successes: u32,
+    pub failures: u32,
+    pub energy_spent: i64,
+}
+
+pub struct SelfSelectCandidates {
+    pub tasks: Vec<SelfSelectTaskCandidate>,
+    pub agents: Vec<SelfSelectAgentCandidate>,
+}
+
+pub struct SelfSelectedClaim<'a> {
+    pub task: &'a str,
+    pub root: &'a str,
+    pub agent: &'a str,
+    pub preset: &'a str,
+    pub version: &'a str,
+    pub input: &'a str,
+    pub reason: &'a str,
+    pub run: &'a str,
+    pub stimulus: f64,
+    pub threshold: f64,
+    pub at: i64,
+}
+
+pub fn unbound_instances(tx: &Transaction<'_>) -> PResult<Vec<(String, String, String)>> {
     let mut statement = tx.prepare(
         "SELECT i.id,i.preset_name,i.preset_version FROM instances i JOIN fleets f ON f.id=i.fleet_id
          LEFT JOIN swarm_incarnations a ON a.instance_id=i.id
          WHERE f.wandering=1 AND i.state IN ('ready','busy') AND a.instance_id IS NULL
          ORDER BY i.created_at,i.rowid",
     )?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
-pub fn reusable_agent(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<Option<(String,i64)>> {
+pub fn reusable_agent(
+    tx: &Transaction<'_>,
+    name: &str,
+    version: &str,
+) -> PResult<Option<(String, i64)>> {
     Ok(tx.query_row(
         "SELECT a.agent_id,a.epoch+1 FROM swarm_incarnations a JOIN instances i ON i.id=a.instance_id
          WHERE i.state='terminated' AND i.preset_name=? AND i.preset_version=?
@@ -26,21 +70,30 @@ pub fn reusable_agent(tx: &Transaction<'_>, name: &str, version: &str) -> PResul
 }
 
 pub fn bind_instance(tx: &Transaction<'_>, instance: &str, agent: &str, epoch: i64) -> PResult<()> {
-    tx.execute("INSERT INTO swarm_incarnations(instance_id,agent_id,epoch) VALUES(?,?,?)", params![instance,agent,epoch])?;
+    tx.execute(
+        "INSERT INTO swarm_incarnations(instance_id,agent_id,epoch) VALUES(?,?,?)",
+        params![instance, agent, epoch],
+    )?;
     Ok(())
 }
 
-pub fn idle_wandering(tx: &Transaction<'_>) -> PResult<Vec<(String,String)>> {
+pub fn idle_wandering(tx: &Transaction<'_>) -> PResult<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT i.id,i.preset_name FROM instances i WHERE i.state='ready' AND EXISTS(
          SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)",
     )?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn standing_for_preset(tx: &Transaction<'_>, preset: &str, active: bool) -> PResult<usize> {
-    let states = if active { "('ready','busy')" } else { "('ready')" };
+    let states = if active {
+        "('ready','busy')"
+    } else {
+        "('ready')"
+    };
     Ok(tx.query_row(&format!(
         "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.state IN {states} AND EXISTS(
          SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)"
@@ -66,14 +119,16 @@ pub fn wandering_ready_count(tx: &Transaction<'_>) -> PResult<usize> {
         [], |row| row.get(0))?)
 }
 
-pub fn ready_wandering_instances(tx: &Transaction<'_>) -> PResult<Vec<(String,String,String)>> {
+pub fn ready_wandering_instances(tx: &Transaction<'_>) -> PResult<Vec<(String, String, String)>> {
     let mut statement = tx.prepare(
         "SELECT i.id,i.preset_name,i.preset_version FROM instances i WHERE i.state='ready' AND EXISTS(
          SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)
          ORDER BY i.created_at,i.rowid",
     )?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn open_demand(tx: &Transaction<'_>) -> PResult<bool> {
@@ -83,14 +138,16 @@ pub fn open_demand(tx: &Transaction<'_>) -> PResult<bool> {
         [], |row| row.get(0))?)
 }
 
-pub fn open_tasks(tx: &Transaction<'_>) -> PResult<Vec<(String,String)>> {
+pub fn open_tasks(tx: &Transaction<'_>) -> PResult<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT id,root_id FROM board_tasks WHERE collaboration=1 AND state='pending' AND route_state='unassigned'
          AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0)
          ORDER BY created_at,rowid LIMIT 32",
     )?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn active_crowd(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
@@ -100,14 +157,22 @@ pub fn active_crowd(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
 }
 
 pub fn instance_state(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
-    Ok(tx.query_row("SELECT state FROM instances WHERE id=?", [instance], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT state FROM instances WHERE id=?",
+        [instance],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
-    Ok(tx.query_row("SELECT snapshot FROM instances WHERE id=?", [instance], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT snapshot FROM instances WHERE id=?",
+        [instance],
+        |row| row.get(0),
+    )?)
 }
 
-pub fn assistance_checks(tx: &Transaction<'_>) -> PResult<Vec<(String,i64,String,String)>> {
+pub fn assistance_checks(tx: &Transaction<'_>) -> PResult<Vec<(String, i64, String, String)>> {
     let mut statement = tx.prepare(
         "SELECT a.root_id,a.cycle,a.gap_key,a.offered_by FROM board_assists a
          JOIN board_coverage c USING(root_id,cycle,gap_key) JOIN board_tasks b ON b.id=a.root_id
@@ -120,8 +185,12 @@ pub fn assistance_checks(tx: &Transaction<'_>) -> PResult<Vec<(String,i64,String
          AND NOT EXISTS(SELECT 1 FROM board_coverage c WHERE c.root_id=p.root_id AND c.cycle=p.cycle)
          AND NOT EXISTS(SELECT 1 FROM board_opportunities o WHERE o.root_id=p.root_id AND o.cycle=p.cycle)",
     )?;
-    statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn task_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
@@ -129,7 +198,13 @@ pub fn task_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
 }
 
 pub fn ready_snapshot(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT snapshot FROM instances WHERE id=? AND state='ready'", [agent], |row| row.get(0)).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT snapshot FROM instances WHERE id=? AND state='ready'",
+            [agent],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
@@ -140,7 +215,8 @@ pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
          AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)
          ORDER BY i.created_at",
     )?;
-    statement.query_map([], |row| row.get::<_,String>(0))?
+    statement
+        .query_map([], |row| row.get::<_, String>(0))?
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
 }
@@ -156,6 +232,107 @@ impl crate::Database {
                 crate::repositories::lifecycle::drain_tx(tx, &instance, false, at)?;
             }
             Ok(())
+        })
+    }
+
+    pub fn self_select_candidates(&self, at: i64) -> PResult<SelfSelectCandidates> {
+        self.transaction(|tx| {
+            let mut tasks = Vec::new();
+            for (task, root) in open_tasks(tx)? {
+                let (budget, reserved, spent, refunded) =
+                    crate::repositories::energy::balance(tx, &root)?;
+                if budget + refunded - spent - reserved <= 0 {
+                    continue;
+                }
+                if crate::repositories::board::cooled_at(tx, &task)?.is_some_and(|until| until > at)
+                {
+                    continue;
+                }
+                let (strength, updated_at) = crate::repositories::traces::view(tx, &root, &task)?
+                    .map(|(_, strength, _, _, updated_at)| (strength, updated_at))
+                    .unwrap_or_default();
+                let crowd = active_crowd(tx, &root)?;
+                tasks.push(SelfSelectTaskCandidate {
+                    task: task.clone(),
+                    root,
+                    strength,
+                    updated_at,
+                    crowd,
+                    required_tools: crate::repositories::board::task_tools(tx, &task)?,
+                });
+            }
+            let mut agents = Vec::new();
+            for (instance, preset, version) in ready_wandering_instances(tx)? {
+                let snapshot = instance_snapshot(tx, &instance)?;
+                let (successes, failures, energy_spent) =
+                    crate::repositories::experience::stats(tx, &preset, &version)?;
+                agents.push(SelfSelectAgentCandidate {
+                    instance,
+                    preset,
+                    version,
+                    snapshot,
+                    successes,
+                    failures,
+                    energy_spent,
+                });
+            }
+            Ok(SelfSelectCandidates { tasks, agents })
+        })
+    }
+
+    pub fn claim_self_selected(&self, claim: &SelfSelectedClaim<'_>) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            crate::repositories::plugin_state::require_enabled(tx)?;
+            crate::repositories::board_transitions::claim_self_selected(
+                tx,
+                crate::repositories::board_transitions::SelfSelection {
+                    task: claim.task,
+                    agent: claim.agent,
+                    run: claim.run,
+                    preset: claim.preset,
+                    version: claim.version,
+                    input: claim.input,
+                    reason: claim.reason,
+                    at: claim.at,
+                },
+            )?;
+            let (budget, reserved, spent, refunded) =
+                crate::repositories::energy::balance(tx, claim.root)?;
+            if budget + refunded - spent - reserved <= 0 {
+                return Err(crate::fault(409, "energy_exhausted"));
+            }
+            crate::repositories::board_transitions::invite_member(
+                tx,
+                claim.agent,
+                claim.root,
+                claim.task,
+                claim.run,
+                claim.at,
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "swarm.self_selected",
+                claim.task,
+                &serde_json::json!({
+                    "instance_id":claim.agent,
+                    "preset_name":claim.preset,
+                    "run_id":claim.run,
+                    "stimulus":claim.stimulus,
+                    "threshold":claim.threshold
+                }),
+                claim.at,
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.queued",
+                claim.run,
+                &serde_json::json!({
+                    "instance_id":claim.agent,
+                    "board_task_id":claim.task,
+                    "self_selected":true
+                }),
+                claim.at,
+            )
         })
     }
 }
