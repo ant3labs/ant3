@@ -16,6 +16,7 @@ pub mod notes;
 pub mod routing;
 pub mod runs;
 pub mod lifecycle;
+pub mod messages;
 pub mod web_pages;
 pub mod board_titles;
 pub mod leases;

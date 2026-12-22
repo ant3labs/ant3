@@ -18,19 +18,8 @@ pub enum Sender<'a> {
     Operator,
     AgentRun(&'a str),
 }
-const SELECT: &str = "SELECT json_object('seq',m.seq,'id',m.id,'sender_kind',m.sender_kind,'sender_instance_id',m.sender_instance_id,'source_run_id',m.source_run_id,'recipient_id',m.recipient_id,'text_preview',substr(m.text,1,160),'correlation_id',m.correlation_id,'causation_id',m.causation_id,'depth',m.depth,'created_at',m.created_at,'delivery_state',m.delivery_state,'delivery_attempts',m.delivery_attempts,'delivered_at',m.delivered_at,'delivery_error',m.delivery_error,'inbox_state',m.inbox_state,'run_id',m.inbox_run_id,'received_at',m.received_at,'ack_at',m.ack_at,'finished_at',m.finished_at,'error',m.inbox_error,'resolution',coalesce(m.inbox_resolution,m.delivery_resolution),'resolved_at',coalesce(m.inbox_resolved_at,m.delivery_resolved_at)) FROM messages m";
 fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let body: String = tx
-        .query_row(&format!("{SELECT} WHERE m.id=?"), [id], |r| r.get(0))
-        .optional()?
-        .ok_or_else(|| fault(404, "message_not_found"))?;
-    let mut result: Value = serde_json::from_str(&body)?;
-    result["text"] = tx
-        .query_row("SELECT text FROM messages WHERE id=?", [id], |r| {
-            r.get::<_, String>(0)
-        })?
-        .into();
-    Ok(result)
+    ant3_storage::repositories::messages::detail(tx, id)
 }
 fn command(tx: &Transaction<'_>, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
     let old = tx
@@ -166,21 +155,20 @@ impl Store {
             return Err(fault(400, "invalid_message_query"));
         }
         self.transaction(|tx| {
-            let mut statement=tx.prepare(&format!("{SELECT} WHERE m.seq>? AND (? IS NULL OR (?='outbox' AND m.sender_instance_id=?) OR (?!='outbox' AND m.recipient_id=?)) ORDER BY m.seq LIMIT ?"))?;
             let direction=query.direction.as_deref().unwrap_or("inbox");
-            let mut rows=statement.query_map(params![query.after,query.instance_id,direction,query.instance_id,direction,query.instance_id,limit+1],|r|r.get::<_,String>(0))?.map(|v|Ok(serde_json::from_str::<Value>(&v?)?)).collect::<PResult<Vec<_>>>()?;
-            let more=rows.len()>limit;rows.truncate(limit);let next=rows.last().and_then(|v|v["seq"].as_i64()).unwrap_or(query.after);
+            let (rows, next, more) = ant3_storage::repositories::messages::list(
+                tx,
+                query.after,
+                limit,
+                query.instance_id.as_deref(),
+                direction,
+            )?;
             Ok(json!({"messages":rows,"next_cursor":next,"has_more":more}))
         })
     }
     pub fn recent_messages(&self) -> PResult<Vec<Value>> {
         self.transaction(|tx| {
-            let mut statement = tx.prepare(&format!("{SELECT} ORDER BY m.seq DESC LIMIT ?"))?;
-            let rows = statement
-                .query_map([ant3_core::limits::MESSAGE_MAX_PAGE], |r| r.get::<_, String>(0))?
-                .map(|v| Ok(serde_json::from_str::<Value>(&v?)?))
-                .collect::<PResult<Vec<_>>>()?;
-            Ok(rows)
+            ant3_storage::repositories::messages::recent(tx, ant3_core::limits::MESSAGE_MAX_PAGE)
         })
     }
     pub fn message_action(&self, id: &str, action: &MessageAction, key: &str) -> PResult<Value> {
