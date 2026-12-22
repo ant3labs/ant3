@@ -9,7 +9,7 @@
 use crate::identity::new_id;
 use crate::{
     settings::{SelfSelectSettings, Settings},
-    store::{Store, event},
+    store::Store,
 };
 use ant3_core::roles::AntKind;
 use ant3_storage::error::PResult;
@@ -20,57 +20,6 @@ use std::collections::HashSet;
 
 pub use ant3_core::algorithms::division::{pool_targets, responds};
 use ant3_core::scheduling::selfselect::{Claim, Draw, accepts_check};
-
-/// Reproduce wandering stock toward the targets selected by Platform.
-fn maintain_pool(tx: &Transaction<'_>, targets: &[(String, usize)]) -> PResult<()> {
-    // Reproduce toward targets with fresh instances.
-    for (preset, target) in targets {
-        let standing =
-            ant3_storage::repositories::selfselect::standing_for_preset(tx, preset, true)?;
-        if standing >= *target {
-            continue;
-        }
-        let version = ant3_storage::repositories::selfselect::latest_preset_version(tx, preset)?;
-        let Some(version) = version else { continue };
-        let quota = crate::fleets::quota_used(tx)?;
-        if quota >= crate::limits::INSTANCES {
-            break;
-        }
-        ant3_storage::repositories::transactions::savepoint(tx, "wander_spawn")?;
-        let result = crate::fleets::create_in(
-            tx,
-            &crate::fleets::FleetPlan {
-                preset_name: preset.clone(),
-                preset_version: version,
-                count: 1,
-                mode: "finite".into(),
-                ttl_seconds: None,
-                parameters: Default::default(),
-            },
-            &format!("wander-{}-{}", preset, uuid::Uuid::new_v4()),
-        );
-        match result {
-            Ok(fleet) => {
-                ant3_storage::repositories::transactions::release(tx, "wander_spawn")?;
-                // Tag the fleet as wandering stock so maintenance can find it.
-                ant3_storage::repositories::selfselect::set_fleet_wandering(
-                    tx,
-                    fleet["fleet_id"].as_str().unwrap(),
-                )?;
-                event(
-                    tx,
-                    "swarm.peer_spawned",
-                    fleet["fleet_id"].as_str().unwrap(),
-                    json!({"preset_name":preset,"target":target}),
-                )?;
-            }
-            Err(_) => {
-                ant3_storage::repositories::transactions::rollback_to(tx, "wander_spawn")?;
-            }
-        }
-    }
-    Ok(())
-}
 
 fn wandering_targets(
     database: &ant3_storage::Database,
@@ -215,7 +164,32 @@ impl Store {
             .collect::<Vec<_>>();
         self.database()
             .prepare_wandering_pool(&storage_targets, at)?;
-        self.board_transaction(|tx| maintain_pool(tx, &targets))?;
+        for (preset, version, target) in self
+            .database()
+            .wandering_spawn_candidates(&targets, crate::limits::INSTANCES)?
+        {
+            let plan = crate::fleets::FleetPlan {
+                preset_name: preset.clone(),
+                preset_version: version,
+                count: 1,
+                mode: "finite".into(),
+                ttl_seconds: None,
+                parameters: Default::default(),
+            };
+            let fleet = match self.create_fleet(
+                &plan,
+                &format!("wander-{}-{}", preset, uuid::Uuid::new_v4()),
+            ) {
+                Ok(fleet) => fleet,
+                Err(error) if error.1 == "instance_quota_exceeded" => break,
+                Err(error) => return Err(error),
+            };
+            let fleet_id = fleet["fleet_id"]
+                .as_str()
+                .ok_or_else(|| ant3_storage::error::fault(500, "invalid_fleet_response"))?;
+            self.database()
+                .mark_wandering_fleet(fleet_id, &preset, target, at)?;
+        }
         self.claim_open_from_storage(&settings, at)?;
         let idle = self
             .database()

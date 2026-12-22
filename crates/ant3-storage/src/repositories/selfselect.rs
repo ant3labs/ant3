@@ -258,6 +258,47 @@ impl crate::Database {
         })
     }
 
+    pub fn wandering_spawn_candidates(
+        &self,
+        targets: &[(String, usize)],
+        max_instances: usize,
+    ) -> PResult<Vec<(String, String, usize)>> {
+        self.transaction(|tx| {
+            let mut quota = crate::repositories::fleets::quota_used(tx)?;
+            let mut candidates = Vec::new();
+            for (preset, target) in targets {
+                if quota >= max_instances || standing_for_preset(tx, preset, true)? >= *target {
+                    continue;
+                }
+                let Some(version) = latest_preset_version(tx, preset)? else {
+                    continue;
+                };
+                candidates.push((preset.clone(), version, *target));
+                quota += 1;
+            }
+            Ok(candidates)
+        })
+    }
+
+    pub fn mark_wandering_fleet(
+        &self,
+        fleet: &str,
+        preset: &str,
+        target: usize,
+        at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            tx.execute("UPDATE fleets SET wandering=1 WHERE id=?", [fleet])?;
+            crate::repositories::events::append_tx(
+                tx,
+                "swarm.peer_spawned",
+                fleet,
+                &serde_json::json!({"preset_name":preset,"target":target}),
+                at,
+            )
+        })
+    }
+
     pub fn swarm_pool(&self) -> PResult<Vec<Value>> {
         self.transaction(swarm_pool)
     }
