@@ -13,18 +13,18 @@
 | ACP 权限拒绝 | Direct Run + 临时 ACP executor | 通过 | Run `1343f31b3d914f5ebde5f88205afd4d7` 记录 `execution.acp_request(session/request_permission)`、`execution.acp_result(stopReason=end_turn)`、输出 `REJECTED_PERMISSION` 并正常 completed |
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
-| ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `ae2c9560d366484b90dfc6fbd59f3aee` 与 `80ad387a976c4353ab19efe401793f70` 返回 `ACP_SESSION_ONE`、`ACP_SESSION_TWO`，两次报告复用 `session_id=02b03f55-562c-4757-9d74-25a796f90444` |
+| ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `59ee371fc1e94fca80b8afe3fccbdafc` 与 `1d9a51aa0b044dcbbb03753f4cea168c` 返回 `FALLBACK_ONE`、`FALLBACK_TWO`，两次报告复用同一 ACP session 句柄 |
 | ACP daemon 重启恢复 | 重启后 Direct Run | 通过回退恢复 | Run `259f658427be4c6b9c7c7300874a65dd` 返回 `FALLBACK_THREE`，报告标记 `session_recreated=true`。Codex ACP 不接受 `session/load`，宿主使用 checkpoint 历史摘要新建 session 继续执行 |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
-| MCP 写权限 | `--allow-write` | 已实现 | 工具目录按 `allow_write` 过滤，默认只暴露查询工具。独立写入任务的最新 daemon 记录尚需补充 |
+| MCP 写权限 | `--allow-write` | 写入通过，执行未验收 | 隔离 daemon `7455` 上 `tools/call(board_publish)` 返回结构化任务回执，Task `3dd4c8c5d8ac49fb939eec359541721d`，`/health` 返回 `200`。该 daemon 未配置模型，随后产生 `board.routing_deferred(model_not_configured)`，任务保持 `pending`，因此只证明 MCP 写入和宿主错误回执 |
 | Link / Gateway | 配对、Worker Connector、共享 Gateway | 通过 | 阶段 10 普通设备 Board 查询 `200`，Worker-only 端点按权限返回 `403`，撤销后 session 返回 `401` |
 | SSH transport | OpenSSH provider | 部分通过 | 阶段 10 provider 注册、HTTP fallback 和撤销通过，真实 SSH 正反向隧道及网络切换仍待设备验收 |
 | 多设备分布式协作 | `ant3-distributed` | 开发中 | 契约 crate 已隔离，未进入 Core、Platform、Worker、Server 或 Link 默认依赖，生产 Workshop 尚未接入 |
 
 ## 当前缺口
 
-- MCP 的只读 stdio 入口已在当前 `main` 复核，写工具和外部 MCP Server 导入仍需要独立运行记录。
+- MCP 的只读 stdio 入口和 `--allow-write` 的 Board 发布写入已经在当前 `main` 复核。写入后的模型执行仍需配置模型的独立 daemon 记录，外部 MCP Server 导入也需要独立运行记录。
 - 设备连接的 HTTP Gateway、配对、撤销和 Worker Connector 已有真实证据。SSH 隧道、多设备网络切换和跨设备 Workshop 仍未完成。
-- ACP 跨 Run、暂停恢复和 daemon 重启后的 session 恢复不属于本矩阵已通过项目。
+- ACP 跨 Run 和 daemon 重启后的 session 恢复已有阶段 5 的真实记录。独立暂停恢复以及恢复失败后的完整 Board 结算证据仍待补入本矩阵。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。

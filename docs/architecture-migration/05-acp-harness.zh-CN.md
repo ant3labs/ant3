@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**基础运行验收完成，session 恢复代码已接入，真实验收待补**
+状态：**主要运行验收完成，session 恢复代码已接入，暂停恢复与矩阵收口待补**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -113,5 +113,6 @@ Workspace dependency boundaries PASS
 
 ## 下一步
 
-1. 使用 Codex ACP 和至少一个失败恢复场景补跑跨 Run、暂停恢复和 daemon 重启后的 session 真实验收。
-2. 单独补跑 `reject_once` 权限拒绝场景，确认拒绝后的 Run 结算和事件保留。
+1. 使用延迟响应的 ACP executor 补跑 Board 暂停、恢复和最终结算，记录 `run.paused`、恢复后的 ACP 事件及最终状态。
+2. 在 Board Run 中补跑权限拒绝场景，记录 `execution.acp_request`、`run.question`、`run.approval_decided(allowed=false)`、`execution.acp_result` 和 `run.settled`。
+3. 将跨 Run、daemon 重启和不支持 `session/load` 的回退证据同步到阶段 14 Runtime 矩阵。
