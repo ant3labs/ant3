@@ -160,6 +160,28 @@ pub fn folders(tx: &Transaction<'_>) -> PResult<Vec<FolderRecord>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+impl crate::Database {
+    pub fn colony_folders(&self) -> PResult<Vec<FolderRecord>> {
+        self.transaction(folders)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn colony_search(
+        &self,
+        folder_id: Option<&str>,
+        query: &str,
+        kind: Option<&str>,
+        modified_since: Option<i64>,
+        modified_before: Option<i64>,
+        extensions: &str,
+        count_only: bool,
+        page_size: usize,
+        offset: usize,
+    ) -> PResult<Value> {
+        self.transaction(|tx| search(tx, folder_id, query, kind, modified_since, modified_before, extensions, count_only, page_size, offset))
+    }
+}
+
 pub fn register_folders(tx: &Transaction<'_>, paths: &[String]) -> PResult<usize> {
     for path in paths {
         tx.execute(

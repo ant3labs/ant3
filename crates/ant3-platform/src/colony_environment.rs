@@ -205,12 +205,7 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
 
 impl Store {
     pub fn colony_folders(&self) -> PResult<Vec<Folder>> {
-        self.transaction(|tx| {
-            Ok(ant3_storage::repositories::colony_environment::folders(tx)?
-                .into_iter()
-                .map(|row| Folder { id: row.id, path: row.path, state: row.state, indexed_at: row.indexed_at, entry_count: row.entry_count, error: row.error })
-                .collect())
-        })
+        Ok(self.database().colony_folders()?.into_iter().map(|row| Folder { id: row.id, path: row.path, state: row.state, indexed_at: row.indexed_at, entry_count: row.entry_count, error: row.error }).collect())
     }
 
     pub fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<Folder>> {
@@ -250,11 +245,11 @@ impl Store {
         let extensions: Vec<_> = search.extensions.iter().map(|s| s.trim_start_matches('.').to_ascii_lowercase()).collect();
         if extensions.iter().any(String::is_empty) { return Err(fault(400, "invalid_colony_search")); }
         let extensions = serde_json::to_string(&extensions)?;
-        self.transaction(|tx| ant3_storage::repositories::colony_environment::search(
-            tx, search.folder_id.as_deref(), search.query.trim(), search.kind.as_deref(),
+        self.database().colony_search(
+            search.folder_id.as_deref(), search.query.trim(), search.kind.as_deref(),
             search.modified_since, search.modified_before, &extensions, search.count_only,
             PAGE_SIZE, search.offset,
-        ))
+        )
     }
 
     pub fn search_colony_environment_for_run(
