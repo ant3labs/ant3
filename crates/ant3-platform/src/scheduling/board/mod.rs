@@ -853,7 +853,12 @@ impl Store {
                 "attachment_count":files.len()
             }))?;
             if let Some((name, version)) = route {
-                let agent=crate::storage::ids::ResourceId::Instance.resolve(tx,reply_to.unwrap_or_default())?.ok_or_else(||fault(409,"board_member_unavailable"))?;
+                let agent = ant3_storage::repositories::resource_ids::resolve(
+                    tx,
+                    ant3_storage::repositories::resource_ids::ResourceKind::Instance,
+                    reply_to.unwrap_or_default(),
+                )?
+                .ok_or_else(|| fault(409, "board_member_unavailable"))?;
                 Self::recall_member(tx,id,&agent,&name,&version)?;
             }
             receipt(tx, "publish", key, &fingerprint, task(tx, id)?)

@@ -1,4 +1,4 @@
-use crate::storage::ids::ResourceId;
+use ant3_storage::repositories::resource_ids::{resolve, ResourceKind};
 use crate::store::Store;
 use ant3_core::board::task_reference;
 use ant3_storage::error::{PResult, fault};
@@ -256,7 +256,7 @@ pub(super) fn freeze_for_reply(
     reply_to: Option<&str>,
 ) -> PResult<Option<(String, String)>> {
     let source = match task_reference(instructions) {
-        Some((id, _)) => ResourceId::Task.resolve(tx, id)?.unwrap_or_default(),
+        Some((id, _)) => resolve(tx, ResourceKind::Task, id)?.unwrap_or_default(),
         None => String::new(),
     };
     let source = source.as_str();
@@ -269,8 +269,7 @@ pub(super) fn freeze_for_reply(
     if let Some(instance) = reply_to {
         let invalid_target = || fault(400, "invalid_reply_target");
         let turn = quoted.as_mut().ok_or_else(invalid_target)?;
-        let instance = ResourceId::Instance
-            .resolve(tx, instance)?
+        let instance = resolve(tx, ResourceKind::Instance, instance)?
             .ok_or_else(invalid_target)?;
         let (name, version, assignment, output) =
             ant3_storage::repositories::conversation::reply_target(tx, source, &instance)?
