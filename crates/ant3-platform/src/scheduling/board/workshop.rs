@@ -141,10 +141,6 @@ fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
     Ok(ant3_storage::repositories::board_workshop::gaps(tx, root, start)?.into_iter().map(|(task_id,key,title,state,error,run_id)| json!({"task_id":task_id,"key":key,"title":title,"state":state,"error":error,"run_id":run_id})).collect())
 }
 
-pub(crate) fn goal(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
-    ant3_storage::repositories::board_workshop::goal_view(tx, root)
-}
-
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
         key_valid(key)?;

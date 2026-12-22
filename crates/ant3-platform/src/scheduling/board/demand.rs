@@ -32,7 +32,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
     let root = ant3_storage::repositories::demand::active_root_for_run(tx, run)?;
     let Some(root) = root else { return Ok(visible) };
     let start = workshop::cycle(tx, &root)?;
-    let goal = workshop::goal(tx, &root)?;
+    let goal = ant3_storage::repositories::board_workshop::goal_view(tx, &root)?;
     if goal["can_recruit"] != true {
         return Ok(visible);
     }

@@ -239,7 +239,10 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             Some("pending" | "running" | "waiting")
         )
     {
-        value["workshop"] = workshop::goal(tx, value["root_id"].as_str().unwrap())?;
+        value["workshop"] = ant3_storage::repositories::board_workshop::goal_view(
+            tx,
+            value["root_id"].as_str().unwrap(),
+        )?;
     }
     let completion = value["result"]["completion_kind"].clone();
     if value["state"] == "completed" && value["parent_id"].is_null() {
