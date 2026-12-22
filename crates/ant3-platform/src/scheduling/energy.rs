@@ -6,58 +6,11 @@
 //! being offered and its pending tasks are culled with an explicit reason.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::{
-    store::{Store, ledger_event},
-};
-use rusqlite::Transaction;
+use crate::store::Store;
 use serde_json::{Value, json};
 
 pub use ant3_core::energy::*;
 pub use ant3_core::algorithms::energy::usage_cost;
-
-fn balance(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, i64, i64)> {
-    ant3_storage::repositories::energy::balance(tx, root)
-}
-
-pub(crate) fn available(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
-    let (budget, reserved, spent, refunded) = balance(tx, root)?;
-    Ok(budget + refunded - spent - reserved)
-}
-
-fn ledger(
-    tx: &Transaction<'_>,
-    root: &str,
-    run: Option<&str>,
-    kind: &str,
-    amount: i64,
-) -> PResult<()> {
-    let (budget, reserved, spent, refunded) = balance(tx, root)?;
-    let inserted = ledger_event(
-        tx,
-        "board.energy_posted",
-        root,
-        run,
-        json!({"run_id":run,"kind":kind,"amount":amount,"available":budget + refunded - spent - reserved}),
-        now(),
-    )?;
-    if !inserted {
-        return Err(fault(409, "energy_already_settled"));
-    }
-    Ok(())
-}
-
-/// Reserve energy for a dispatched Run. Fails when the pool is starved.
-pub(crate) fn reserve(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<()> {
-    let _ = run;
-    if available(tx, root)? <= 0 {return Err(fault(409,"energy_exhausted"));}
-    Ok(())
-}
-
-/// Verified success earns energy back.
-pub(crate) fn refund(tx: &Transaction<'_>, root: &str, run: Option<&str>, kind: &str, amount: i64) -> PResult<()> {
-    ant3_storage::repositories::energy::add_refunded(tx, root, amount)?;
-    ledger(tx, root, run, kind, amount)
-}
 
 impl Store {
     pub fn run_energy_root(&self,run:&str)->PResult<Option<String>> {

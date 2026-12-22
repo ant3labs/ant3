@@ -6,79 +6,13 @@
 //! trails cannot be amplified by fresh deposits.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::{settings::Settings, store::{Store, ledger_event}};
-use rusqlite::Transaction;
+use crate::store::Store;
 use serde_json::{Value, json};
 
 use ant3_core::traces::*;
 use ant3_core::algorithms::traces::*;
 pub use ant3_core::traces::TraceInput;
 
-/// Decay the current strength, then persist the deposit and the new strength atomically.
-pub(crate) fn deposit(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    kind: &str,
-    amount: f64,
-    reason: &str,
-    source_run: Option<&str>,
-) -> PResult<()> {
-    apply(tx, root, key, kind, amount, reason, source_run)?;
-    Ok(())
-}
-
-fn apply(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    kind: &str,
-    amount: f64,
-    reason: &str,
-    source_run: Option<&str>,
-) -> PResult<bool> {
-    let at = now();
-    let existing = ant3_storage::repositories::traces::state(tx, root, key)?;
-    let cfg = Settings::load(tx)?.traces;
-    let base = existing
-        .map(|(strength, updated_at)| effective_strength_with(strength, updated_at, at, cfg.half_life_ms()))
-        .unwrap_or(0.0);
-    let strength = if reason == "failure" {
-        penalize(base, -amount)
-    } else {
-        reinforce_with(base, amount, cfg.max_strength)
-    };
-    let inserted = ledger_event(
-        tx, "board.trace_deposited", root, source_run,
-        json!({"key":key,"kind":kind,"amount":amount,"strength":strength,"reason":reason,"source_run_id":source_run}),
-        at,
-    )?;
-    if !inserted {
-        return Ok(false);
-    }
-    ant3_storage::repositories::traces::upsert(tx, root, key, kind, strength, at)?;
-    Ok(true)
-}
-
-pub(crate) fn trace_view(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-) -> PResult<Option<Value>> {
-    let row = ant3_storage::repositories::traces::view(tx, root, key)?;
-    let half_life = Settings::load(tx)?.traces.half_life_ms();
-    Ok(row.map(|(kind, strength, deposits, created_at, updated_at)| {
-        json!({
-            "key": key,
-            "kind": kind,
-            "strength": effective_strength_with(strength, updated_at, now(), half_life),
-            "raw_strength": strength,
-            "deposits": deposits,
-            "created_at": created_at,
-            "updated_at": updated_at,
-        })
-    }))
-}
 
 impl Store {
     /// Operator view of a root task's trace field.

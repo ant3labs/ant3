@@ -464,7 +464,6 @@ dependencies = [
  "iana-time-zone",
  "jieba-rs",
  "reqwest 0.13.5",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.1",

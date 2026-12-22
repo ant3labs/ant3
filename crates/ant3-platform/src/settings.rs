@@ -15,7 +15,6 @@ use ant3_core::energy::{
     ENERGY_UNKNOWN_COST,
 };
 use ant3_core::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
-use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -186,10 +185,6 @@ impl Settings {
         "review_level", "collaboration", "collaboration_preferences", "default_work_ant",
         "traces", "self_select", "energy",
     ];
-
-    pub(crate) fn load(tx: &Transaction<'_>) -> PResult<Self> {
-        Self::from_rows(&ant3_storage::repositories::settings::load_rows(tx)?)
-    }
 
     fn from_rows(rows: &[(String, String)]) -> PResult<Self> {
         let mut settings = Self::default();

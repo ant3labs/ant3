@@ -5,7 +5,6 @@
 //! these statistics as evidence — the threshold model never grants authority.
 use ant3_storage::error::PResult;
 use crate::store::Store;
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_core::algorithms::division::{
@@ -13,21 +12,6 @@ pub use ant3_core::algorithms::division::{
 };
 
 pub use ant3_core::algorithms::division::provider_unavailable;
-
-pub(crate) fn record_outcome(
-    tx: &Transaction<'_>,
-    preset_name: &str,
-    preset_version: &str,
-    success: Option<bool>,
-    energy: i64,
-) -> PResult<()> {
-    let (s, f) = match success {
-        Some(true) => (1, 0),
-        Some(false) => (0, 1),
-        None => (0, 0),
-    };
-    ant3_storage::repositories::experience::record(tx, preset_name, preset_version, s, f, energy.max(0))
-}
 
 /// Mean energy per success relative to the reservation unit; neutral 1.0
 /// until a preset has both successes and recorded spend.

@@ -8,10 +8,8 @@ use ant3_storage::now;
 use ant3_core::roles::AntKind;
 use crate::identity::new_id;
 use crate::{
-    settings::Settings,
-    store::{Store, event},
+    store::Store,
 };
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 pub use ant3_core::board::BoardVerification;
@@ -29,21 +27,6 @@ fn digest(body: &str) -> String {
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     )
-}
-
-fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    ant3_storage::repositories::audit::detail(tx, id)
-}
-
-pub(crate) fn by_task(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Value>> {
-    let ids = ant3_storage::repositories::audit::ids_for_task(tx, task)?;
-    ids.iter().map(|id| detail(tx, id)).collect()
-}
-
-// Keep attempt IDs monotonic for history. Only the user can reset the budget.
-fn turn_counts(tx: &Transaction<'_>, task: &str) -> PResult<(i64,i64)> {
-    let (start,_,_) = crate::board::user_turn(tx, task)?;
-    ant3_storage::repositories::audit::turn_counts(tx, task, start)
 }
 
 pub use ant3_core::scheduling::audit::Reviewers;
@@ -385,6 +368,22 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     job["id"].as_str().unwrap_or_default(),
                     verdict["reason"].as_str().unwrap_or_default()
                 );
+                let mut feedback = feedback;
+                feedback.push_str("\nReproduce the reported defect against the previous result. Verify the changed deliverable and recheck previously working behavior. For visual or interactive results inspect rendered states, including intermediate states where relevant. Record observed results or explicitly disclose missing checks.");
+                if let Some(items) = verdict["findings"].as_array() {
+                    if items.iter().any(|item| item["severity"] == "correction") {
+                        feedback.push_str("\nPatch the affected passage in the previous deliverable using the cited evidence. Preserve unaffected sections, publish the corrected version and check its link. Do not restart the investigation.");
+                    }
+                    for item in items.iter().filter(|item| {
+                        matches!(item["severity"].as_str(), Some("blocking" | "correction"))
+                    }) {
+                        feedback.push_str(&format!(
+                            "\nEvidence: {}\nRemedy: {}",
+                            item["evidence"].as_str().unwrap_or_default(),
+                            item["remedy"].as_str().unwrap_or_default()
+                        ));
+                    }
+                }
                 store.database().apply_audit_verdict(
                     ant3_storage::repositories::audit::AuditVerdictCommand {
                         id: job["id"].as_str().unwrap_or_default().to_owned(),
@@ -674,234 +673,6 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     Ok(snapshot.to_string())
 }
 
-fn settle(
-    tx: &Transaction<'_>,
-    job: &Value,
-    state: &str,
-    error: Option<&str>,
-) -> PResult<()> {
-    let changed = ant3_storage::repositories::audit::settle_verification(
-        tx, job["id"].as_str().unwrap(), state, error, now(),
-    )?;
-    if !changed {
-        return Ok(());
-    }
-    // Use the producer frozen at submission, even if another ant handles rework.
-    // Older versions already credited deliveries at completion.
-    if matches!(state, "passed" | "changes-requested") {
-        let producer = ant3_storage::repositories::audit::deferred_producer(
-            tx, job["id"].as_str().unwrap(),
-        )?;
-        if let Some((name, version)) = producer {
-            crate::division::record_outcome(tx,&name,&version,Some(state=="passed"),0)?;
-        }
-    }
-    if state == "passed" {
-        crate::colony_knowledge::settled(tx,job)?;
-    }
-    if let Some(fleet) = job["fleet_id"].as_str() {
-        ant3_storage::repositories::audit::complete_fleet_if_active(tx, fleet)?;
-    }
-    if let Some(instance) = job["instance_id"].as_str() {
-        ant3_storage::repositories::lifecycle::drain_tx(tx, instance, false, now())?;
-    }
-    event(
-        tx,
-        "board.audit_settled",
-        job["task_id"].as_str().unwrap(),
-        json!({"id":job["id"],"state":state,"error":error}),
-    )
-}
-
-/// Advance every active audit: allocate a fresh reviewer, dispatch its Run,
-/// settle verdicts, auto-accept passes and requeue failures with feedback.
-pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
-    let ids = ant3_storage::repositories::audit::active_ids(tx)?;
-    for id in ids {
-        advance(tx, &id)?;
-    }
-    Ok(())
-}
-
-fn advance(tx: &Transaction<'_>, id: &str) -> PResult<()> {
-    let mut job = detail(tx, id)?;
-    if job["state"]=="pending" && !ant3_storage::repositories::plugin_state::enabled(tx)? {return Ok(());}
-    let task_id = job["task_id"].as_str().unwrap().to_owned();
-    let task = crate::board::task(tx, &task_id)?;
-    // A cancelled or reopened task retires its audit; the frozen evidence no
-    // longer describes the live work.
-    if task["state"] != "completed" {
-        return settle(tx, &job, "cancelled", Some("board_task_reopened"));
-    }
-    let source_digest = ant3_storage::repositories::audit::source_digest(tx, id)?;
-    if digest(&task["result"].to_string()) != source_digest.as_deref().unwrap_or_else(|| job["evidence_digest"].as_str().unwrap()) {
-        return settle(tx, &job, "stale", Some("board_result_changed"));
-    }
-    if now() >= job["expires_at"].as_i64().unwrap() {
-        if let Some(run) = job["run_id"].as_str() {
-            ant3_storage::repositories::audit::cancel_running_or_queued_run(tx, run, now())?;
-        }
-        return settle(tx, &job, "failed", Some("audit_deadline_exceeded"));
-    }
-    if job["state"] == "pending" {
-        if job["fleet_id"].is_null() {
-            ant3_storage::repositories::transactions::savepoint(tx, "audit_allocation")?;
-            let result = crate::fleets::create_in(
-                tx,
-                &crate::fleets::FleetPlan {
-                    preset_name: job["preset_name"].as_str().unwrap().into(),
-                    preset_version: job["preset_version"].as_str().unwrap().into(),
-                    count: 1,
-                    mode: "finite".into(),
-                    ttl_seconds: Some(300),
-                    parameters: Default::default(),
-                },
-                &format!("audit-{id}"),
-            );
-            match result {
-                Ok(fleet) => {
-                    ant3_storage::repositories::transactions::release(tx, "audit_allocation")?;
-                    ant3_storage::repositories::audit::assign_fleet(
-                        tx, id, fleet["fleet_id"].as_str().unwrap(),
-                    )?;
-                    job = detail(tx, id)?;
-                }
-                Err(e) => {
-                    ant3_storage::repositories::transactions::rollback_to(tx, "audit_allocation")?;
-                    return settle(tx, &job, "failed", Some(&e.1));
-                }
-            }
-        }
-        let member = ant3_storage::repositories::audit::fleet_member(tx, job["fleet_id"].as_str().unwrap())?;
-        let Some((member, state)) = member else {
-            let terminal = ant3_storage::repositories::audit::fleet_terminal(tx, job["fleet_id"].as_str().unwrap())?;
-            if terminal {
-                return settle(tx, &job, "failed", Some("audit_instance_unavailable"));
-            }
-            return Ok(());
-        };
-        if ["terminated", "draining"].contains(&state.as_str()) {
-            return settle(tx, &job, "failed", Some("audit_instance_unavailable"));
-        }
-        if state != "ready" {
-            return Ok(());
-        }
-        // The reviewer must be fresh: no prior Run on this instance.
-        let used = ant3_storage::repositories::audit::instance_used(tx, &member)?;
-        if used {
-            return settle(tx, &job, "failed", Some("audit_instance_not_fresh"));
-        }
-        let input = format!(
-            "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
-            json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
-        );
-        if input.len() > ant3_core::limits::AUDIT_INPUT_BYTES {
-            return settle(tx, &job, "failed", Some("audit_context_too_large"));
-        }
-        let run = crate::identity::new_id();
-        ant3_storage::repositories::audit::dispatch_run(tx, &run, &member, &input, id, now())?;
-        event(
-            tx,
-            "board.audit_dispatched",
-            &task_id,
-            json!({"id":id,"run_id":run,"instance_id":member}),
-        )?;
-        event(tx, "run.queued", &run, json!({"audit_id":id,"instance_id":member}))?;
-        crate::energy::reserve(tx, task["root_id"].as_str().unwrap(), &run)?;
-        return Ok(());
-    }
-    // running: wait for the reviewer Run to settle.
-    let (state, cancel) = ant3_storage::repositories::audit::run_state_cancel(tx, job["run_id"].as_str().unwrap())?;
-    if ["queued", "running"].contains(&state.as_str()) {
-        return Ok(());
-    }
-    if state != "completed" || cancel || job["verdict"].is_null() {
-        return settle(tx, &job, "failed", Some("audit_run_incomplete"));
-    }
-    let verdict = &job["verdict"];
-    let status = verdict["status"].as_str().unwrap();
-    let blocking = status == "failed" && verdict["findings"].as_array().is_some_and(|items| {
-        items.iter().any(|item| matches!(item["severity"].as_str(),Some("blocking"|"correction")))
-    });
-    if (task["verification"].is_null() && !blocking) || task["review_state"] == "accepted" {
-        let state = match status {
-            "passed" => "passed",
-            "failed" => "changes-requested",
-            _ => "inconclusive",
-        };
-        return settle(tx, &job, state, None);
-    }
-    match status {
-        "passed" => {
-            // Auto-accept with reviewer attribution; humans may still inspect.
-            let feedback = format!(
-                "Independent audit {} passed: {}",
-                id,
-                verdict["reason"].as_str().unwrap_or_default()
-            );
-            crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
-                "accepted", &feedback, &task["result"], "verifier")?;
-            settle(tx, &job, "passed", None)?;
-            ant3_storage::repositories::audit::set_rework_reset(tx, &task_id)?;
-            crate::energy::refund(tx, task["root_id"].as_str().unwrap(), job["run_id"].as_str(), "accept_refund", Settings::load(tx)?.energy.accept_refund)?;
-            crate::traces::deposit(
-                tx,
-                task["root_id"].as_str().unwrap(),
-                &task_id,
-                ant3_core::algorithms::traces::RESULT_TRACE_KIND,
-                ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
-                "accepted",
-                job["run_id"].as_str(),
-            )?;
-            event(
-                tx,
-                "board.task_reviewed",
-                &task_id,
-                json!({"run_id":task["run_id"],"decision":"accepted","feedback":feedback,"author_kind":"verifier","audit_id":id}),
-            )?;
-        }
-        "failed" => {
-            let used = turn_counts(tx, &task_id)?.1;
-            settle(tx, &job, "changes-requested", None)?;
-            let chain_exhausted = crate::board::rework_round(tx, &task_id)?;
-            if used < job["max_auto_reworks"].as_i64().unwrap() && !chain_exhausted {
-                let mut feedback = format!(
-                    "Independent audit {} requested changes: {}",
-                    id,
-                    verdict["reason"].as_str().unwrap_or_default()
-                );
-                feedback.push_str("\nReproduce the reported defect against the previous result. Verify the changed deliverable and recheck previously working behavior. For visual or interactive results inspect rendered states, including intermediate states where relevant. Record observed results or explicitly disclose missing checks.");
-                if let Some(items) = verdict["findings"].as_array() {
-                    if items.iter().any(|item|item["severity"]=="correction") {
-                        feedback.push_str("\nPatch the affected passage in the previous deliverable using the cited evidence. Preserve unaffected sections, publish the corrected version and check its link. Do not restart the investigation.");
-                    }
-                    for item in items.iter().filter(|item| matches!(item["severity"].as_str(),Some("blocking"|"correction"))) {
-                        feedback.push_str(&format!("\nEvidence: {}\nRemedy: {}",
-                            item["evidence"].as_str().unwrap_or_default(),
-                            item["remedy"].as_str().unwrap_or_default()));
-                    }
-                }
-                crate::board::record_review(tx, &task_id, task["run_id"].as_str().unwrap(),
-                    "changes_requested", &feedback, &task["result"], "verifier")?;
-                ant3_storage::repositories::audit::reset_task_for_rework(tx, &task_id)?;
-                ant3_storage::repositories::audit::mark_auto_rework(tx, id)?;
-                event(
-                    tx,
-                    "board.task_reviewed",
-                    &task_id,
-                    json!({"run_id":task["run_id"],"decision":"changes_requested","feedback":feedback,"author_kind":"verifier","audit_id":id}),
-                )?;
-            }
-            // Budget exhausted: the failed audit stays visible; the completed
-            // result falls back to human review (review_state pending).
-        }
-        _ => {
-            // unknown never counts as passed; leave for human review.
-            settle(tx, &job, "inconclusive", None)?;
-        }
-    }
-    Ok(())
-}
 
 impl Store {
     /// Worker lookup: is this Run an independent board auditor?

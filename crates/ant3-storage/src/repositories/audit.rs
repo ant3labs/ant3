@@ -424,6 +424,16 @@ impl crate::Database {
 
     pub fn apply_audit_verdict(&self, command: AuditVerdictCommand) -> PResult<bool> {
         self.immediate_transaction(|tx| {
+            let Some((fleet_id, instance_id)): Option<(Option<String>, Option<String>)> = tx
+                .query_row(
+                    "SELECT fleet_id,instance_id FROM board_verifications WHERE id=?",
+                    [&command.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(false);
+            };
             let changed = settle_verification(
                 tx,
                 &command.id,
@@ -495,6 +505,36 @@ impl crate::Database {
                     crate::now(),
                 )?;
             }
+            if matches!(command.state.as_str(), "passed" | "changes-requested")
+                && let Some((name, version)) = deferred_producer(tx, &command.id)?
+            {
+                let success = (command.state == "passed") as i64;
+                crate::repositories::experience::record(
+                    tx,
+                    &name,
+                    &version,
+                    success,
+                    1 - success,
+                    0,
+                )?;
+            }
+            if let Some(fleet) = fleet_id.as_deref() {
+                complete_fleet_if_active(tx, fleet)?;
+            }
+            if let Some(instance) = instance_id.as_deref() {
+                crate::repositories::lifecycle::drain_tx(tx, instance, false, crate::now())?;
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "board.audit_settled",
+                &command.task_id,
+                &serde_json::json!({
+                    "id": command.id,
+                    "state": command.state,
+                    "error": command.error,
+                }),
+                crate::now(),
+            )?;
             Ok(true)
         })
     }

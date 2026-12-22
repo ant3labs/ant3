@@ -5,7 +5,6 @@ use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::permissions;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -185,26 +184,6 @@ fn deadline(at: i64, duration: Duration) -> PResult<i64> {
         .filter(|value| (1..=300_000).contains(value))
         .ok_or_else(|| fault(400, "invalid_run_lease_duration"))?;
     Ok(at + milliseconds)
-}
-
-fn lease_owner(tx: &Transaction<'_>, lease: &RunLease, at: i64) -> PResult<(String, bool)> {
-    ant3_storage::repositories::leases::lease_owner_tx(
-        tx,
-        &lease.run_id,
-        &lease.worker_id,
-        lease.generation,
-        &lease.token,
-        at,
-    )?
-    .ok_or_else(|| fault(409, "run_lease_lost"))
-}
-
-pub(crate) fn require_dispatched_lease(tx: &Transaction<'_>, lease: &RunLease) -> PResult<()> {
-    let (_, dispatched) = lease_owner(tx, lease, now())?;
-    if !dispatched {
-        return Err(fault(409, "run_dispatch_required"));
-    }
-    Ok(())
 }
 
 impl Store {

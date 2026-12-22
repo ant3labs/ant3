@@ -1,33 +1,6 @@
 use super::*;
-use rusqlite::Transaction;
 use std::sync::Arc;
 use ant3_plugin_api::execution::{Configuration, ModelChoice};
-
-fn lock_plugin(tx: &Transaction<'_>, reference: &ant3_plugin_api::execution::PluginRef) -> PResult<Value> {
-    if reference.id == "external.codex" {
-        return Err(fault(410, "preset_retired"));
-    }
-    if let Some(package) = crate::organization::package(&reference.id) {
-        return if package["version"] == reference.version {
-            Ok(package)
-        } else {
-            Err(fault(404, "plugin_not_found"))
-        };
-    }
-    if !valid_name(&reference.id) || !valid_name(&reference.version) {
-        return Err(fault(400, "invalid_plugin_reference"));
-    }
-    if let Some((body, digest)) = ant3_storage::repositories::presets::prompt_bundle_tx(
-        tx,
-        &reference.id,
-        &reference.version,
-    )? {
-        let mut value: Value = serde_json::from_str(&body)?;
-        value["digest"] = digest.into();
-        return Ok(value);
-    }
-    Err(fault(404, "plugin_not_found"))
-}
 
 /// Settings clients may save the shared instructions, local runtime, or both.
 /// Absent sections are preserved, including changes arriving from a peer.
@@ -186,56 +159,6 @@ fn model_provider_from_fields(
         key,
         options,
     )?))
-}
-
-pub(crate) fn saved_configuration(
-    tx: &Transaction<'_>,
-    name: &str,
-    version: &str,
-) -> PResult<Option<Value>> {
-    ant3_storage::repositories::presets::saved_configuration_tx(tx, &key(name, version))?
-    .map(|body| serde_json::from_str(&body).map_err(Into::into))
-    .transpose()
-}
-
-fn apply(
-    tx: &Transaction<'_>,
-    mut snapshot: Value,
-    configuration: &Configuration,
-) -> PResult<Value> {
-    if let Some(instructions) = &configuration.instructions {
-        snapshot["instructions"] = json!(instructions);
-    }
-    if let Some(plugins) = &configuration.plugins {
-        let mut ids = BTreeSet::new();
-        if plugins.len() > crate::limits::PRESET_PLUGIN_COUNT
-            || plugins.iter().any(|plugin| !ids.insert(&plugin.id))
-        {
-            return Err(fault(400, "invalid_preset_plugin_bindings"));
-        }
-        let locks = plugins
-            .iter()
-            .map(|plugin| lock_plugin(tx, plugin))
-            .collect::<PResult<Vec<_>>>()?;
-        snapshot["plugin_snapshots"] = json!(locks);
-    }
-    Ok(snapshot)
-}
-
-pub(crate) fn instantiate_configured(
-    tx: &Transaction<'_>,
-    mut definition: Value,
-    parameters: &Map<String, Value>,
-) -> PResult<Value> {
-    refresh_default_role(&mut definition);
-    if let (Some(name), Some(version)) =
-        (definition["name"].as_str(), definition["version"].as_str())
-        && let Some(value) = saved_configuration(tx, name, version)?
-    {
-        definition = apply(tx, definition, &serde_json::from_value(value.clone())?)?;
-        definition["configuration"] = value;
-    }
-    instantiate(definition, parameters)
 }
 
 pub(crate) fn instantiate_configured_storage(

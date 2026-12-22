@@ -1,8 +1,8 @@
 # 阶段 3：Storage 数据库边界
 
-状态：**进行中，Platform SQL 逐域迁移已恢复**
+状态：**代码迁移完成，进入阶段 14 运行复核**
 
-非 `ant3-platform` crate 的直接 SQLite 边界已经收口。Platform SQL 已从 Board 读模型、附件、Fleet/Preset 读模型和部分 Fleet 写入开始逐域迁移，后续继续直到 Platform 不再声明 `rusqlite`，上层也不再接收裸 `Transaction`。
+非 `ant3-platform` crate 的直接 SQLite 边界已经收口。Platform 的 SQL 文本、SQLite 类型引用和裸事务入口也已经移除，业务规则继续留在 Platform，持久化命令和 Repository 继续由 Storage 负责。
 
 本阶段把设备上的 `ant3.db` 定义为一个由 `ant3-storage` 统一管理的持久化边界。边界包含四个层次。
 
@@ -54,7 +54,7 @@ flowchart TB
 | 外部数据库导入 | Storage migration/import API | Link 只提供旧文件路径和协议数据 |
 | SQLite 连接、事务和锁 | Storage | 上层不得取得裸连接或裸事务 |
 
-“把 SQL 收进 Storage”包含业务 SQL。只迁 DDL 会留下另一种边界泄漏，因此本阶段采用先建 API、再按域迁移查询的方式。为了避免一次性重写 Platform 的全部调度逻辑，迁移期间会保留少量兼容性事务入口，但每个入口都必须标明所属 Repository 和迁移截止阶段。
+“把 SQL 收进 Storage”包含业务 SQL。只迁 DDL 会留下另一种边界泄漏，因此本阶段采用先建 API、再按域迁移查询的方式。迁移期间保留的兼容性事务入口已经删除，上层调用者只能使用按领域划分的 typed Storage API 或 Repository 结果类型。
 
 ## 已完成的第一批收口
 
@@ -112,11 +112,11 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 | 范围 | 结果 |
 | --- | ---: |
 | `ant3-platform/src` SQL 语句关键字行 | 0 |
-| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 67 行，17 个文件 |
+| `ant3-platform/src` SQLite API、Connection 和 Transaction 引用 | 0 行，0 个文件 |
 | `ant3-server`、`ant3-telemetry`、`ant3-cli`、`ant3-link` 直接 SQLite API | 0 |
 | Storage 之外的独立 `.sql` 文件 | 0 |
 
-Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit、Knowledge 用户编辑写入，以及本批本地和远程 Lease 结算、Runs startup recovery、Board execution prompt 只读装配、Preset publish、remote tool permit、Lease claim recovery、Lease candidate claim、standalone self-select candidate read / claim、Board settlement 后置 self-select 调用、assistance claim plan、wandering pool preparation、wandering fleet creation、typed Core enabled read、self-select assistance read model、Workshop Offer / Take / Release、Workshop Recruit / Challenge / Open / Converge / Assess、Workshop goal view、Workshop gap projection、Workshop signal、Board progress、Schedule list/pause/resume、旧 Settings shared-section API 清理、Workshop goal Platform wrapper 清理、Workshop cycle / active / closing wrapper 清理、Board signal call-site 清理、Web page recovery wrapper 清理、Coverage current / view wrapper 清理、Board task view wrapper 清理、task tools wrapper 清理、task ids wrapper 清理、用户技能 automation 授权与 revision CAS、资源 ID 解析类型归 Storage registry、Parked Run 取消结算和实例 Lifecycle drain / reconcile、schedule_board_task 原子创建、Board review 原子结算、Board claim 原子认领、Board result page 的 Trace reuse、due schedule release、Board snapshot、completed_work、routing_pending、Board split 原子写入、read_board_view 归 Storage typed read / command 接口。Platform 仍未完成的主要是事务类型收口，当前有 1 个 `Store::board_transaction` 调用点，另有 67 行 SQLite/`Transaction` 相关引用，涉及 17 个文件。Board 操作者取消、普通 root publish（含 inline / preserved attachment、引用任务 context、无 reply route 的 provision publish、无 lineage participation 与 checkpoint lineage successor）、Schedule create/cancel/title/acceptance/reminder/rule/instructions update、clarification transfer、无 reply continuation（含 attachments）、Board task read view 和 Board provision 已改为 Storage-owned typed command。剩余入口集中在 Board 主编排、Fleets 创建和 Spawn、Coverage、Colony Environment、Knowledge harvest、Learning 和 Preset 写入。它们仍通过 `Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
+Platform 的 SQL 字符串已经迁入 Storage Repository。当前 Platform 不再声明 `rusqlite`，源码中也不再出现 `rusqlite`、`Connection` 或 `Transaction`。Board 审计的 terminal、pending、verdict 三个 prepass 统一调用 Storage command，旧 `audit::reconcile` 和 `Store::board_transaction` 已删除。业务编排仍由 Platform 负责，Storage 只承担持久化、事务和事件写入。
 
 Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read model、typed self-selected claim、assistance claim plan、wandering pool preparation 和 wandering fleet creation 已接入 standalone `Store::self_select_sweep`，Storage 现在负责候选任务/实例快照、Trace 原始强度、Crowd、Required tools、经验统计、Agent 绑定、闲置实例淘汰、Fleet 创建及 wandering 标记、Fleet / operation / `swarm.peer_spawned` 事件的同一事务写入，以及 Run、Board member、实例状态和能量可用性。Board settlement 已在自身事务提交后调用 standalone 入口。Platform 继续负责概率抽样、Capability 判断、经验阈值、reproduction target 和 Demand / Workshop 机会决策。其他 Fleet / Spawn 业务仍按独立域继续迁移。
 
@@ -167,6 +167,22 @@ Accepted verdict 的知识提炼已改走 `settled_storage`，候选知识、cov
 4. 所有调用者迁移后删除 `Store::transaction`、`Store::lock` 和裸 `rusqlite::Connection` 入口。
 
 ## 验收口径
+
+### 2026-12-23 最终事务边界收口
+
+本轮删除旧 `audit::reconcile`、`Store::board_transaction` 和仅供兼容路径使用的 Platform 事务辅助函数。审计结算的 Preset experience、Fleet/instance 收尾和 `board.audit_settled` 事件已经并入 `Database::apply_audit_verdict`，自动返工反馈也由同一 typed command 写入。
+
+当前源码扫描结果如下。
+
+| 范围 | 结果 |
+| --- | ---: |
+| `ant3-platform/src` SQL 关键字行 | 0 |
+| `ant3-platform/src` `rusqlite`、`Connection`、`Transaction` 引用 | 0 |
+| `ant3-platform/Cargo.toml` 直接 `rusqlite` 依赖 | 无 |
+| `ant3-server`、`ant3-worker`、`ant3-cli`、`ant3-link`、`ant3-telemetry` 直接 SQLite API | 0 |
+| Storage 之外的独立 `.sql` 文件 | 0 |
+
+原生 workspace check 和严格 Clippy 已通过。真实 daemon 验收、ACP session 恢复和阶段 14 的统一运行矩阵仍按阶段 14 计划继续执行。
 
 ```sh
 /opt/homebrew/bin/cargo check --locked --workspace --all-targets

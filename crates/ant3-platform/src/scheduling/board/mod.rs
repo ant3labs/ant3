@@ -2,7 +2,7 @@
 pub(crate) mod attachments;
 mod conversation;
 pub(crate) mod demand;
-pub(crate) use conversation::{delivered_to_database, user_turn};
+pub(crate) use conversation::delivered_to_database;
 pub(crate) mod coverage;
 pub use coverage::{Area, CoverageStatus};
 pub(crate) mod delivery;
@@ -15,19 +15,16 @@ pub(crate) mod workshop;
 use crate::identity::new_id;
 use crate::{
     settings::Settings,
-    store::{Store, event},
+    store::Store,
 };
 use ant3_core::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_storage::repositories::board as board_read_models;
-use ant3_storage::repositories::board_transitions as persistence;
 use attachments::PublicationFiles;
 pub use attachments::{
     AttachmentInput, AttachmentSource, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PreservedAttachment,
 };
-use rusqlite::Transaction;
 pub use schedules::Schedule;
 use serde_json::{Value, json};
 pub use titles::BoardTitle;
@@ -56,33 +53,6 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-pub(crate) fn record_review(
-    tx: &Transaction<'_>,
-    task: &str,
-    run: &str,
-    decision: &str,
-    feedback: &str,
-    result: &Value,
-    author: &str,
-) -> PResult<()> {
-    persistence::record_review(
-        tx,
-        persistence::ReviewRecord {
-            task,
-            run,
-            decision,
-            feedback,
-            result,
-            author,
-            at: now(),
-        },
-    )
-}
-
-fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Vec<Value>> {
-    board_read_models::pending_questions(tx, root, task, now())
-}
-
 use ant3_core::protocol::board::REQUIRED_TOOLS;
 
 pub use ant3_core::protocol::board::portable_tools;
@@ -102,163 +72,6 @@ pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PR
     Ok(())
 }
 
-pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
-    let mut value =
-        board_read_models::task_base(tx, id)?.ok_or_else(|| fault(404, "board_task_not_found"))?;
-    let required = board_read_models::task_tools(tx, id)?;
-    if !required.is_empty() {
-        value["required_tools"] = json!(required);
-    }
-    schedules::project(tx, id, &mut value)?;
-    if value["parent_id"].is_null() {
-        let (members, done, total) = board_read_models::colony_progress(
-            tx,
-            id,
-            value["created_at"].as_i64().unwrap_or_default(),
-        )?;
-        if total > 0 {
-            value["colony_progress"] = json!({"ants":members,"completed":done,"total":total});
-        }
-    }
-    if let Some(run) = value["run_id"].as_str() {
-        let control = board_read_models::run_control(tx, run)?;
-        if let Some(control) = control {
-            value["run_control"] = json!(control);
-        }
-    }
-    if value["state"] == "running"
-        && let Some(run) = value["run_id"].as_str()
-        && let Some(wait) = board_read_models::run_wait(tx, run)?
-    {
-        value["run_wait"] = wait;
-    }
-    if matches!(
-        value["state"].as_str(),
-        Some("pending" | "running" | "waiting")
-    ) {
-        let root = value["root_id"].as_str().unwrap_or_default();
-        let can_continue = board_read_models::can_continue(tx, root)?;
-        let mut questions = pending_questions(tx, root, id)?;
-        questions.extend(board_read_models::pending_approvals(tx, root, id, now())?);
-        value["can_continue"] = json!(can_continue);
-        if !questions.is_empty() {
-            value["questions"] = json!(questions);
-        }
-    }
-    let attachments = attachments::metadata(tx, id)?;
-    if !attachments.is_empty() {
-        value["attachments"] = json!(attachments);
-    }
-    value["progress"] =
-        board_read_models::progress(tx, id, value["run_id"].as_str())?.unwrap_or(Value::Null);
-    let reviews = board_read_models::reviews(tx, id, ant3_core::limits::BOARD_RECENT_REVIEWS)?;
-    if value["collaboration"] == true
-        && matches!(
-            value["state"].as_str(),
-            Some("pending" | "running" | "waiting")
-        )
-    {
-        value["workshop"] = ant3_storage::repositories::board_workshop::goal_view(
-            tx,
-            value["root_id"].as_str().unwrap(),
-        )?;
-    }
-    let completion = value["result"]["completion_kind"].clone();
-    if value["state"] == "completed" && value["parent_id"].is_null() {
-        value["completion_kind"] = completion.clone();
-    }
-    value["review_state"] = if value["parent_id"].is_null() {
-        if value["state"] == "completed" {
-            if reviews
-                .first()
-                .is_some_and(|r| r["run_id"] == value["run_id"] && r["decision"] == "accepted")
-            {
-                json!("accepted")
-            } else if matches!(completion.as_str(), Some("reply" | "delivery")) {
-                Value::Null
-            } else {
-                json!("pending")
-            }
-        } else if reviews.first().is_some_and(|r| {
-            r["decision"] == "changes_requested"
-                && r["created_at"].as_i64() >= value["created_at"].as_i64()
-        }) {
-            json!("changes_requested")
-        } else {
-            Value::Null
-        }
-    } else {
-        Value::Null
-    };
-    if value["result"].is_null()
-        && let Some(review) = reviews.first()
-        && review["created_at"].as_i64() >= value["created_at"].as_i64()
-    {
-        value["previous_result"] = board_read_models::review_result(
-            tx,
-            id,
-            review["run_id"].as_str().unwrap_or_default(),
-        )?;
-        value["previous_run_id"] = review["run_id"].clone();
-    }
-    value["reviews"] = json!(reviews);
-    value["verification"] = board_read_models::verification(tx, id)?.unwrap_or(Value::Null);
-    value["audits"] = json!(crate::audit::by_task(tx, id)?);
-    if let Some(run) = value["run_id"].as_str().map(str::to_owned) {
-        if let Some(profile) = board_read_models::execution_profile(tx, &run)? {
-            value["execution_profile"] = profile;
-        }
-        if value["state"] == "completed" && completion != "reply" {
-            let (files, truncated) = delivery::manifest(tx, id)?;
-            let checks = value["result"]["observations"].as_array().into_iter().flatten().filter_map(|item| {
-                let output = &item["output"]["content"];
-                let name = item["call"]["name"].as_str()?;
-                if output["error"].is_null() && !matches!(name,"bash"|"exec_command"|"write_stdin"|"write"|"edit"|"platform.workspace.publish") {return None;}
-                Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
-            }).rev().take(32).collect::<Vec<_>>();
-            let mut delivery = json!({"run_id":run,"artifacts":files,"artifacts_truncated":truncated,"checks":checks,"acceptance":value["acceptance"]});
-            if let Some(audit) = value["audits"].as_array().and_then(|items| items.last())
-                && board_read_models::audit_requested(
-                    tx,
-                    id,
-                    audit["id"].as_str().unwrap_or_default(),
-                    &run,
-                )?
-            {
-                delivery["audit_state"] = audit["state"].clone();
-                delivery["review_level"] = value["review_level"].clone();
-                delivery["reviewer"] = audit["preset_name"].clone();
-                delivery["verdict"] = audit["verdict"].clone();
-            }
-            value["delivery"] = delivery;
-        }
-    }
-    value["notes"] = if value["parent_id"].is_null() {
-        json!(board_read_models::notes(
-            tx,
-            id,
-            ant3_core::limits::BOARD_NOTES_PER_ROOT
-        )?)
-    } else {
-        json!([])
-    };
-    value["energy"] = if value["parent_id"].is_null() {
-        let (budget, reserved, spent, refunded) = board_read_models::energy(tx, id)?.unwrap_or((
-            Settings::load(tx)?.energy.default_budget,
-            0,
-            0,
-            0,
-        ));
-        json!({"budget":budget,"spent":spent,"refunded":refunded,"available":budget+refunded-spent-reserved})
-    } else {
-        Value::Null
-    };
-    value["trace"] = crate::traces::trace_view(tx, value["root_id"].as_str().unwrap(), id)?
-        .unwrap_or(Value::Null);
-    // Human-facing observation: how many peers built on this result.
-    value["reuse_count"] = json!(ant3_storage::repositories::traces::reuse_count(tx, id)?);
-    Ok(value)
-}
 fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
     schedules::project_storage(&mut value)?;
     let control = value["_run_control"].take();
@@ -374,21 +187,6 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
 pub use ant3_core::protocol::execution::{requires_public_lookup, task_prompt};
 
 pub(crate) use ant3_core::protocol::execution::preview;
-/// Oscillation suppression: record a rework round, cool the task down, and
-/// report whether the chain exceeded its bound (caller then stops rework).
-pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
-    let chain = board_read_models::task_rework_state(tx, task)?;
-    let chain = chain + 1;
-    let cooldown = ant3_core::algorithms::division::rework_cooldown_ms(chain);
-    board_read_models::set_rework_state(tx, task, chain, now() + cooldown)?;
-    event(
-        tx,
-        "board.rework_cooldown",
-        task,
-        json!({"chain":chain,"cooldown_ms":cooldown,"limit":ant3_core::algorithms::division::REWORK_CHAIN_LIMIT}),
-    )?;
-    Ok(chain > ant3_core::algorithms::division::REWORK_CHAIN_LIMIT)
-}
 
 
 impl Store {
@@ -2059,12 +1857,9 @@ impl Store {
             }
         }
 
-        // Audit execution remains isolated until its repository-specific allocation
-        // command is migrated. Lifecycle reconciliation is already Storage-owned.
         crate::audit::reconcile_terminal_storage(self)?;
         crate::audit::reconcile_pending_storage(self)?;
         crate::audit::reconcile_verdict_storage(self)?;
-        self.board_transaction(crate::audit::reconcile)?;
         self.database()
             .reconcile_lifecycle(now(), settings.energy.unknown_cost)?;
         if self_select {

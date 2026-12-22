@@ -1,10 +1,8 @@
 //! Durable fleet intent, bounded reconciliation and operation receipts.
-use crate::identity::new_id;
-use crate::store::{Store, event};
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use ant3_storage::repositories::fleets as fleet_storage;
-use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -41,63 +39,12 @@ pub struct Spawn {
     pub count: usize,
 }
 
-fn replay(tx: &Transaction<'_>, command: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    let row = ant3_storage::repositories::commands::command_response(tx, "platform", command)?;
-    match row {
-        Some((old, body)) if old == fingerprint => Ok(Some(serde_json::from_str(&body)?)),
-        Some(_) => Err(fault(409, "idempotency_conflict")),
-        None => Ok(None),
-    }
-}
 fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_idempotency_key"));
     }
     Ok(())
 }
-fn receipt(
-    tx: &Transaction<'_>,
-    fleet: &str,
-    kind: &str,
-    revision: i64,
-    command: &str,
-    fingerprint: &str,
-) -> PResult<Value> {
-    let target = fleet_storage::desired_count(tx, fleet)?;
-    let op = new_id();
-    let response = json!({"operation_id":op,"fleet_id":fleet,"revision":revision,"desired_count":target,"state":"pending","links":{"operation":format!("/api/v1/operations/{op}"),"fleet":format!("/api/v1/agent-fleets/{fleet}")}});
-    fleet_storage::insert_operation_command(
-        tx,
-        fleet_storage::OperationCommand {
-            command,
-            fingerprint,
-            response: &response.to_string(),
-            operation_id: &op,
-            fleet,
-            kind,
-            revision,
-            target,
-            at: now(),
-        },
-    )?;
-    event(
-        tx,
-        "operation.accepted",
-        &op,
-        json!({"fleet_id":fleet,"kind":kind,"revision":revision}),
-    )?;
-    Ok(response)
-}
-
-// Reserve missing desired slots as well as all still-live instances, including retirees.
-// A retiring slot keeps its capacity until the old generation is terminal.
-pub(crate) fn quota_used(tx: &Transaction<'_>) -> PResult<usize> {
-    fleet_storage::quota_used(tx)
-}
-fn enable_slots(tx: &Transaction<'_>, fleet: &str, count: usize) -> PResult<()> {
-    fleet_storage::enable_slots(tx, fleet, count)
-}
-
 impl Store {
     pub fn capacity(&self) -> PResult<Value> {
         let (used, live) = self.database().fleet_capacity()?;
@@ -199,79 +146,6 @@ fn validate_plan(plan: &FleetPlan, key: &str) -> PResult<()> {
         return Err(fault(400, "invalid_fleet_plan"));
     }
     Ok(())
-}
-
-pub(crate) fn create_in(tx: &Transaction<'_>, plan: &FleetPlan, key: &str) -> PResult<Value> {
-    key_valid(key)?;
-    if plan.count == 0
-        || plan.count > crate::limits::INSTANCES
-        || !["finite", "maintain"].contains(&plan.mode.as_str())
-        || plan
-            .ttl_seconds
-            .is_some_and(|ttl| ttl == 0 || ttl > crate::limits::FLEET_MAX_TTL_SECONDS)
-    {
-        return Err(fault(400, "invalid_fleet_plan"));
-    }
-
-    let command = format!("fleet-create:{key}");
-    let fingerprint = serde_json::to_string(plan)?;
-    if let Some(value) = replay(tx, &command, &fingerprint)? {
-        return Ok(value);
-    }
-    let legacy = ant3_storage::repositories::commands::command_response(
-        tx,
-        "platform",
-        &format!("spawn:{key}"),
-    )?;
-    if let Some((old, response)) = legacy {
-        let input = Spawn {
-            preset_name: plan.preset_name.clone(),
-            preset_version: plan.preset_version.clone(),
-            count: plan.count,
-        };
-        let fingerprint = match plan.ttl_seconds {
-            Some(ttl) => json!({"spawn":input,"ttl_seconds":ttl}).to_string(),
-            None => serde_json::to_string(&input)?,
-        };
-        if plan.mode != "finite" || !plan.parameters.is_empty() || old != fingerprint {
-            return Err(fault(409, "idempotency_conflict"));
-        }
-        return Ok(serde_json::from_str(&response)?);
-    }
-    ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-    if quota_used(tx)? + plan.count > crate::limits::INSTANCES {
-        return Err(fault(409, "instance_quota_exceeded"));
-    }
-    let template = fleet_storage::fleet_template(tx, &plan.preset_name, &plan.preset_version)?
-        .ok_or_else(|| fault(404, "preset_not_found"))?;
-    let snapshot = crate::presets::instantiate_configured(
-        tx,
-        serde_json::from_str(&template)?,
-        &plan.parameters,
-    )?
-    .to_string();
-    let fleet = new_id();
-    fleet_storage::insert_fleet(
-        tx,
-        fleet_storage::FleetInsert {
-            id: &fleet,
-            name: &plan.preset_name,
-            version: &plan.preset_version,
-            snapshot: &snapshot,
-            mode: &plan.mode,
-            desired: plan.count,
-            ttl: plan.ttl_seconds,
-            at: now(),
-        },
-    )?;
-    enable_slots(tx, &fleet, plan.count)?;
-    event(
-        tx,
-        "fleet.created",
-        &fleet,
-        json!({"desired_count":plan.count,"mode":plan.mode}),
-    )?;
-    receipt(tx, &fleet, "create", 1, &command, &fingerprint)
 }
 
 impl Store {

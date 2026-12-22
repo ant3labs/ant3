@@ -4,18 +4,6 @@ use super::*;
 pub(crate) const MAX_FILES: usize = 64;
 
 /// A continuation reuses the root ID but advances created_at. A revision keeps
-/// created_at, and its previous result lives on the reviewed run.
-pub(crate) fn manifest(tx: &Transaction<'_>, task: &str) -> PResult<(Vec<Value>, bool)> {
-    let mut files = manifest_rows(ant3_storage::repositories::delivery::manifest_rows(
-        tx,
-        task,
-        MAX_FILES + 1,
-    )?);
-    let truncated = files.len() > MAX_FILES;
-    files.truncate(MAX_FILES);
-    Ok((files, truncated))
-}
-
 fn manifest_rows(rows: Vec<ant3_storage::repositories::delivery::ManifestRow>) -> Vec<Value> {
     rows
         .into_iter().map(|(id,name,bytes,digest,source_run,priority)| json!({

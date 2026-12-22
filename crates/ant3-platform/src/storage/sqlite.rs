@@ -1,14 +1,9 @@
 use ant3_plugin_api::lease::RunLease;
 use ant3_storage::error::{Fault, PResult};
-use ant3_storage::now;
-use crate::{
-    scheduling::leases::require_dispatched_lease,
-};
 use ant3::{
     Result as HResult,
     session::{Session, SessionStore},
 };
-use rusqlite::Transaction;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -563,28 +558,6 @@ impl Store {
         store
     }
 
-    fn execution_transaction<T>(
-        &self,
-        tx: &Transaction<'_>,
-        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
-    ) -> PResult<T> {
-        if let Some(lease) = &self.execution_lease {
-            require_dispatched_lease(tx, lease)?;
-            let value = f(tx)?;
-            require_dispatched_lease(tx, lease)?;
-            Ok(value)
-        } else {
-            f(tx)
-        }
-    }
-
-    pub(crate) fn board_transaction<T>(
-        &self,
-        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
-    ) -> PResult<T> {
-        self.database.immediate_transaction(|tx| self.execution_transaction(tx, f))
-    }
-
     pub fn list(&self, table: &str) -> PResult<Vec<Value>> {
         self.database.list_collection(table)
     }
@@ -598,16 +571,6 @@ impl Store {
         self.database.append_event(kind, subject, body)
     }
 }
-pub(crate) fn event(tx: &Transaction<'_>, kind: &str, subject: &str, body: Value) -> PResult<()> {
-    ant3_storage::repositories::events::append_tx(tx, kind, subject, &body, now())
-}
-
-pub(crate) fn ledger_event(
-    tx: &Transaction<'_>, kind: &str, root: &str, run: Option<&str>, body: Value, at: i64,
-) -> PResult<bool> {
-    ant3_storage::repositories::events::append_ledger_tx(tx, kind, root, run, &body, at)
-}
-
 #[async_trait::async_trait]
 impl SessionStore for Store {
     async fn load(&self, id: &str) -> HResult<Session> {

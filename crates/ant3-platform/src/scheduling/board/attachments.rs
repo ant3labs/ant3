@@ -1,7 +1,6 @@
 use ant3_storage::error::{PResult, fault};
 use super::PublishInput;
 use crate::store::Store;
-use rusqlite::Transaction;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -13,13 +12,6 @@ pub struct AttachmentInput {
     pub name: String,
     pub media_type: String,
     pub content: Vec<u8>,
-}
-
-#[derive(Serialize)]
-pub(super) struct Metadata {
-    name: String,
-    media_type: String,
-    bytes: usize,
 }
 
 pub(crate) fn fingerprint(
@@ -49,13 +41,6 @@ pub(crate) fn fingerprint(
         digests.push((&item.name, &item.media_type, digest));
     }
     Ok(serde_json::to_string(&(input, digests))?)
-}
-
-pub(super) fn metadata(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Metadata>> {
-    Ok(ant3_storage::registry::board::attachment_metadata(tx, task)?
-        .into_iter()
-        .map(|(name, media_type, bytes)| Metadata { name, media_type, bytes })
-        .collect())
 }
 
 impl Store {

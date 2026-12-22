@@ -1,7 +1,6 @@
 use crate::store::Store;
 use ant3_core::board::task_reference;
 use ant3_storage::error::{PResult, fault};
-use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -219,10 +218,4 @@ impl Store {
             .transpose()?
             .unwrap_or_default())
     }
-}
-
-// Keep the first goal and the latest refinements from this thread only.
-// Unlike a workshop cycle, a verifier's rework never starts a new user turn.
-pub(crate) fn user_turn(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, Vec<String>)> {
-    ant3_storage::repositories::conversation::user_turn(tx, root)
 }

@@ -5,8 +5,7 @@ mod subject;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use crate::store::Store;
-pub(crate) use harvest::{schema, settled, settled_storage, valid};
-use rusqlite::Transaction;
+pub(crate) use harvest::{schema, settled_storage, valid};
 pub(crate) use search::tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,21 +64,6 @@ fn decode(raw: &str) -> PResult<Item> {
         item.state = State::Review;
     }
     Ok(item)
-}
-
-fn save(tx: &Transaction<'_>, item: &Item) -> PResult<()> {
-    let body = serde_json::to_string(item)?;
-    let labels = format!("{} {} {}", item.topic, item.title.as_deref().unwrap_or_default(), item.aliases.join(" "));
-    ant3_storage::repositories::knowledge::save(
-        tx,
-        &item.id,
-        item.revision,
-        item.updated_at,
-        &body,
-        &search::tokens(&labels).join(" "),
-        &search::tokens(&item.aspect).join(" "),
-        &search::tokens(&item.text).join(" "),
-    )
 }
 
 fn storage_write(item: &Item, expected_revision: Option<i64>)
