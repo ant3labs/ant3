@@ -62,49 +62,39 @@ impl Store {
         before: Option<i64>,
         after: Option<i64>,
     ) -> PResult<Value> {
-        self.transaction(|tx| {
-            let after = if let Some(cursor) = after {
-                let latest = ant3_storage::repositories::chat::latest_seq(tx)?;
-                (0..=latest).contains(&cursor).then_some(cursor)
+        let (rows, incremental) = self.database().chat_conversation_rows(
+            before.unwrap_or(i64::MAX),
+            after,
+            crate::limits::CHAT_MESSAGE_PAGE + 1,
+        )?;
+        let mut messages = Vec::new();
+        let mut tasks = Vec::new();
+        let mut newest = None;
+        let mut oldest = None;
+        let mut has_more = false;
+        for (index, row) in rows.into_iter().enumerate() {
+            if index == crate::limits::CHAT_MESSAGE_PAGE {
+                has_more = true;
+                break;
+            }
+            let seq = row.0;
+            newest.get_or_insert(seq);
+            oldest = Some(seq);
+            if row.4 == "chat.message" {
+                messages.push(channel_message_values(row.0, row.1, &row.2)?);
             } else {
-                None
-            };
-            let rows = ant3_storage::repositories::chat::conversation_rows(
-                tx, before.unwrap_or(i64::MAX), after.unwrap_or(0),
-                crate::limits::CHAT_MESSAGE_PAGE + 1, after.is_some(),
-            )?;
-            let mut messages = Vec::new();
-            let mut tasks = Vec::new();
-            let mut newest = None;
-            let mut oldest = None;
-            let mut has_more = false;
-            for (index, row) in rows.into_iter().enumerate() {
-                if index == crate::limits::CHAT_MESSAGE_PAGE {
-                    has_more = true;
-                    break;
-                }
-                let seq = row.0;
-                newest.get_or_insert(seq);
-                oldest = Some(seq);
-                if row.4 == "chat.message" {
-                    messages.push(channel_message_values(
-                        row.0, row.1, &row.2,
-                    )?);
-                } else {
-                    let id = row.3;
-                    tasks.push(crate::board::preview(crate::board::task(tx, &id)?));
-                }
+                tasks.push(crate::board::preview(self.board_task(&row.3)?));
             }
-            if after.is_some() {
-                std::mem::swap(&mut newest, &mut oldest);
-                messages.reverse();
-                tasks.reverse();
-            }
-            Ok(json!({
-                "messages": messages, "tasks": tasks, "has_more": has_more,
-                "newest_seq": newest, "oldest_seq": oldest, "incremental": after.is_some()
-            }))
-        })
+        }
+        if incremental {
+            std::mem::swap(&mut newest, &mut oldest);
+            messages.reverse();
+            tasks.reverse();
+        }
+        Ok(json!({
+            "messages": messages, "tasks": tasks, "has_more": has_more,
+            "newest_seq": newest, "oldest_seq": oldest, "incremental": incremental
+        }))
     }
 
     pub fn chat_events(

@@ -56,6 +56,30 @@ pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
 }
 
 impl crate::Database {
+    pub fn chat_conversation_rows(
+        &self,
+        before: i64,
+        after: Option<i64>,
+        limit: usize,
+    ) -> PResult<(Vec<ConversationRow>, bool)> {
+        self.transaction(|tx| {
+            let after = if let Some(cursor) = after {
+                let latest = latest_seq(tx)?;
+                (0..=latest).contains(&cursor).then_some(cursor)
+            } else {
+                None
+            };
+            let rows = conversation_rows(
+                tx,
+                before,
+                after.unwrap_or(0),
+                limit,
+                after.is_some(),
+            )?;
+            Ok((rows, after.is_some()))
+        })
+    }
+
     pub fn chat_activity_rows(
         &self,
         root: Option<&str>,
