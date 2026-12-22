@@ -195,7 +195,7 @@
     "name": "ACP 外部执行器",
     "phase": "P1",
     "status": "implemented",
-    "detail": "ACP v1 stdio 作为可选 Harness 后端执行整次 Run。显式清单可加载，macOS daemon 可读取桌面设置更新。官方 Codex ACP 的 Board Run、权限审批、取消、失败结算和 Timeline 事件已用独立 daemon 真实验收。跨 Run、暂停恢复和 daemon 重启后的 session 恢复仍待实现。[注册与调用](acp-executors.zh-CN.md)。",
+    "detail": "ACP v1 stdio 作为可选 Harness 后端执行整次 Run。显式清单可加载，macOS daemon 可读取桌面设置更新。官方 Codex ACP 的 Board Run、权限审批、取消、失败结算和 Timeline 事件已用独立 daemon 真实验收。session 句柄已写入通用 Harness Session checkpoint，并通过 session/load 支持跨 Run、暂停恢复和 daemon 重启后的恢复，外部执行器兼容性仍待真实运行矩阵验收。[注册与调用](acp-executors.zh-CN.md)。",
     "source": [
       "crates/ant3-server/src/desktop_acp.rs",
       "plugins/harnesses/ant3-acp/src/lib.rs",

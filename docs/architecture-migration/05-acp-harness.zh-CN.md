@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**运行验收完成，跨 Run 恢复延期**
+状态：**基础运行验收完成，session 恢复代码已接入，真实验收待补**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -19,7 +19,7 @@ plugins/harnesses/
 | 内容 | 新位置 | 责任 |
 | --- | --- | --- |
 | `AcpExecutors`、`AcpSource`、`SelectedRequest` | `plugins/harnesses/ant3-acp/src/lib.rs` | 执行器注册、快照、选择与 Harness 工具入口 |
-| ACP stdio JSON-RPC | `plugins/harnesses/ant3-acp/src/transport.rs` | `initialize`、认证、`session/new`、`session/prompt`、配置模型、取消和权限请求 |
+| ACP stdio JSON-RPC | `plugins/harnesses/ant3-acp/src/transport.rs` | `initialize`、认证、`session/new`、`session/load`、`session/prompt`、配置模型、取消和权限请求 |
 | 活动时间线 | `plugins/harnesses/ant3-acp/src/timeline.rs` | ACP update、文本增量、请求、结果和失败事件 |
 | 外部环境 MCP | `crates/ant3-worker/src/acp_host.rs` | Host 将已授权的目录索引和导入历史以 MCP Bridge 提供给外部 Agent |
 | 工作区变更跟踪 | `crates/ant3-worker/src/acp_host.rs` + `crates/ant3-worker/src/workspaces/changes.rs` | Host 注入 ACP 会话声明的文件变更和临时目录 |
@@ -77,13 +77,13 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 ### 1. 跨 Run ACP session 恢复
 
-当前 `AcpHarnessBackend::capabilities()` 仍声明：
+当前 `AcpHarnessBackend::capabilities()` 已声明：
 
 ```json
-{"session_resume":false}
+{"session_resume":true}
 ```
 
-同一个 Run 内的 ACP session 句柄可以复用。跨 Run、暂停恢复和 daemon 重启后的 ACP session 尚未持久化。该项涉及能力协商、SessionStore 记录、外部进程重连和工作区变更对账，继续延期到后续阶段。
+ACP session 句柄现在按 executor 写入通用 Harness Session checkpoint。下一次 Run 会从 checkpoint 读取句柄，启动新的 ACP 进程并调用 `session/load`。Worker 在 `resume_count > 0` 时继续使用原先选择的 ACP 后端，daemon 重启后也会从同一 Storage checkpoint 读取句柄。外部执行器是否实现 `session/load` 仍需在真实 daemon 矩阵中逐个验收，失败时会保留明确的 `acp_session_resume_failed` 错误。
 
 ### 2. 权限拒绝分支
 
@@ -111,5 +111,5 @@ Workspace dependency boundaries PASS
 
 ## 下一步
 
-1. 设计并实现跨 Run、暂停恢复和 daemon 重启后的 ACP session 持久化与恢复。
+1. 使用 Codex ACP 和至少一个失败恢复场景补跑跨 Run、暂停恢复和 daemon 重启后的 session 真实验收。
 2. 单独补跑 `reject_once` 权限拒绝场景，确认拒绝后的 Run 结算和事件保留。

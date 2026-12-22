@@ -41,6 +41,7 @@ pub struct SelectedRequest {
     pub choice: AgentChoice,
     pub mode: Option<ApprovalMode>,
     pub prompt: String,
+    pub session_id: Option<String>,
 }
 
 pub struct AcpContextResources {
@@ -122,7 +123,7 @@ impl HarnessBackend for AcpHarnessBackend {
 
     fn capabilities(&self) -> HarnessCapabilities {
         HarnessCapabilities {
-            session_resume: false,
+            session_resume: true,
             cancellation: true,
             timer_wait: false,
             user_input: false,
@@ -143,6 +144,13 @@ impl HarnessBackend for AcpHarnessBackend {
             .as_str()
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| Error::new("invalid_input"))?;
+        let executor = self.choice.executor.clone();
+        let durable = request
+            .session_store
+            .load(&request.session_id)
+            .await?;
+        let durable_revision = durable.revision;
+        let external_session = durable.external_sessions.get(&executor).cloned();
         let output = self
             .executors
             .run_selected(
@@ -153,11 +161,22 @@ impl HarnessBackend for AcpHarnessBackend {
                     choice: self.choice.clone(),
                     mode: self.mode,
                     prompt: prompt.to_owned(),
+                    session_id: external_session,
                 },
                 request.cancel,
                 self.host.clone(),
             )
             .await?;
+        if let Some(handle) = output["session_id"].as_str() {
+            let mut durable = durable;
+            durable
+                .external_sessions
+                .insert(executor, handle.to_owned());
+            request
+                .session_store
+                .save(&request.session_id, durable_revision, &durable)
+                .await?;
+        }
         Ok(Report {
             wait: None,
             question: None,
@@ -293,7 +312,7 @@ impl AcpExecutors {
         cancel: CancellationToken,
         host: AcpHost,
     ) -> Result<Value> {
-        let SelectedRequest { choice, mode, prompt } = request;
+        let SelectedRequest { choice, mode, prompt, session_id } = request;
         let executor = choice.executor.clone();
         if !self.0.contains_key(&executor) {
             return Err(Error::new("acp_executor_not_registered"));
@@ -316,7 +335,7 @@ impl AcpExecutors {
                 original_text: String::new(),
                 metadata: Value::Null,
             },
-            json!({"executor":executor,"prompt":prompt}),
+            json!({"executor":executor,"prompt":prompt,"session_id":session_id}),
             cancel,
         )
         .await
@@ -386,11 +405,7 @@ impl AcpSessionRunner {
         }
         let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
             .map_err(Error::new)?;
-        if let Some(handle) = &input.session_id {
-            if !sessions.get(handle).is_some_and(|s|s.executor == input.executor) {
-                return Err(Error::new("acp_session_not_found"));
-            }
-        } else if sessions.len() == MAX_SESSIONS {
+        if input.session_id.is_none() && sessions.len() == MAX_SESSIONS {
             return Err(Error::new("acp_session_limit"));
         }
         let changes = self.host.workspace.start(
@@ -399,8 +414,59 @@ impl AcpSessionRunner {
             &input.track_paths,
         ).await?;
         let (handle, mut session) = if let Some(handle) = input.session_id {
-            let active = sessions.remove(&handle).unwrap();
-            (handle, active.session)
+            if let Some(active) = sessions.remove(&handle) {
+                if active.executor != input.executor {
+                    return Err(Error::new("acp_session_not_found"));
+                }
+                (handle, active.session)
+            } else {
+                std::fs::create_dir_all(&self.workspace)
+                    .map_err(|_| Error::new("workspace_io_error"))?;
+                let workspace = self
+                    .workspace
+                    .canonicalize()
+                    .map_err(|_| Error::new("workspace_io_error"))?;
+                let parent = self.workspace.parent().and_then(|p| p.canonicalize().ok());
+                if workspace.parent() != parent.as_deref()
+                    || workspace.file_name() != self.workspace.file_name()
+                {
+                    return Err(Error::new("acp_workspace_outside_instance"));
+                }
+                let settings = self
+                    .store
+                    .settings_config()
+                    .map_err(|error| Error::new(error.1))?;
+                let default_model = settings
+                    .acp_default_models
+                    .get(&input.executor)
+                    .map(String::as_str);
+                let setup = Session::resume(
+                    executor,
+                    &workspace,
+                    self.choice.as_ref(),
+                    default_model,
+                    changes.as_deref(),
+                    &self.host,
+                    &handle,
+                );
+                let session = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err("cancelled"),
+                    result = tokio::time::timeout(Duration::from_secs(30), setup) => {
+                        result.unwrap_or(Err("acp_setup_timeout"))
+                    }
+                };
+                let mut session = session.map_err(|error| {
+                    let _ = timeline.failure(error);
+                    Error::new(error)
+                })?;
+                if self.store.board_run(&context.event_id).ok().flatten().is_some()
+                    && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none())
+                {
+                    session.approval_context = Some((self.store.clone(), context.event_id.clone(), input.executor.clone(), self.mode));
+                }
+                (handle, session)
+            }
         } else {
             std::fs::create_dir_all(&self.workspace)
                 .map_err(|_| Error::new("workspace_io_error"))?;

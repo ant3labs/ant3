@@ -152,6 +152,42 @@ impl Session {
         changes: Option<&dyn AcpWorkspaceChange>,
         host: &AcpHost,
     ) -> ProtocolResult<Self> {
+        Self::connect(executor, workspace, choice, default_model, changes, host, None).await
+    }
+
+    pub async fn resume(
+        executor: &Executor,
+        workspace: &Path,
+        choice: Option<&ant3_plugin_api::execution::AgentChoice>,
+        default_model: Option<&str>,
+        changes: Option<&dyn AcpWorkspaceChange>,
+        host: &AcpHost,
+        session_id: &str,
+    ) -> ProtocolResult<Self> {
+        if session_id.is_empty() || session_id.len() > 1024 {
+            return Err("acp_invalid_session_id");
+        }
+        Self::connect(
+            executor,
+            workspace,
+            choice,
+            default_model,
+            changes,
+            host,
+            Some(session_id),
+        )
+        .await
+    }
+
+    async fn connect(
+        executor: &Executor,
+        workspace: &Path,
+        choice: Option<&ant3_plugin_api::execution::AgentChoice>,
+        default_model: Option<&str>,
+        changes: Option<&dyn AcpWorkspaceChange>,
+        host: &AcpHost,
+        restore: Option<&str>,
+    ) -> ProtocolResult<Self> {
         let mut command = Command::new(&executor.command);
         command
             .args(&executor.args)
@@ -219,19 +255,36 @@ impl Session {
             session.has_history = resources.has_history;
             session.history_guidance = resources.history_guidance;
         }
-        let created = session
-            .request("session/new", json!({"cwd":workspace,"mcpServers":servers}))
-            .await?;
-        session.id = created["sessionId"]
-            .as_str()
-            .filter(|id| !id.is_empty() && id.len() <= 1024)
-            .ok_or("acp_invalid_session_id")?
-            .into();
+        let created = if let Some(session_id) = restore {
+            session
+                .request(
+                    "session/load",
+                    json!({"sessionId":session_id,"cwd":workspace,"mcpServers":servers}),
+                )
+                .await
+                .map_err(|_| "acp_session_resume_failed")?
+        } else {
+            session
+                .request("session/new", json!({"cwd":workspace,"mcpServers":servers}))
+                .await?
+        };
+        session.id = restore
+            .map(str::to_owned)
+            .or_else(|| {
+                created["sessionId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 1024)
+                    .map(str::to_owned)
+            })
+            .ok_or("acp_invalid_session_id")?;
         let model_option = created["configOptions"]
             .as_array()
             .and_then(|options| options.iter().find(|option| option["category"] == "model"));
         let models = &created["models"];
         let preferred = choice.and_then(|choice| choice.model.as_deref());
+        if restore.is_some() {
+            return Ok(session);
+        }
         if let Some(model) = enabled_model(
             preferred,
             default_model,

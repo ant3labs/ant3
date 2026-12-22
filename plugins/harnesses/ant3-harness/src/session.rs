@@ -95,6 +95,11 @@ pub struct Session {
     pub requests: Vec<RequestRecord>,
     /// Delivery deduplication includes the source in the key, not just event ID.
     pub completed: BTreeMap<String, Report>,
+    /// External Harness session handles keyed by provider or executor ID.
+    /// The handles are opaque to the host and survive daemon restarts when
+    /// the external provider supports loading a saved session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub external_sessions: BTreeMap<String, String>,
 }
 #[derive(Default)]
 pub struct OperatorInput {
@@ -166,6 +171,7 @@ impl Session {
             .ok_or_else(|| Error::new("event_not_found"))?;
         let mut out = Self {
             format_version: FORMAT_VERSION,
+            external_sessions: self.external_sessions.clone(),
             ..Self::default()
         };
         for event in events {

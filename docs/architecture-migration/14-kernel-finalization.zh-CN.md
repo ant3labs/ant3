@@ -56,7 +56,7 @@ Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行�
 
 #### 2. ACP 遗留运行验收尚未清零
 
-阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消和启动失败结算已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复仍未实现。
+阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消和启动失败结算已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复代码已经接入通用 Session checkpoint 与 ACP `session/load`，外部执行器兼容性和真实运行证据仍待补齐。
 
 #### 3. 配置来源已形成公开 precedence 契约
 
@@ -69,14 +69,14 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 ### 阶段 14 的收口顺序
 
 1. Storage 代码边界已经收口。后续只对 `ant3-storage` Repository API 做回归核对，禁止在 Platform、Server、Worker、CLI、Link、Telemetry 或插件中新增 SQLite 类型、SQL 字符串和事务入口。
-2. 阶段 5 的 Board ACP、审批、取消、时间线和失败结算已经完成记录。后续只需处理跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复。
+2. 阶段 5 的 Board ACP、审批、取消、时间线和失败结算已经完成记录。后续需要用真实 daemon 验证跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复，并补齐执行器不支持 `session/load` 时的运行矩阵证据。
 3. 按配置 precedence 文档收口新增配置键，新增入口必须加入配置表和对应服务 API。
 4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
 5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。
 
 ### 当前结论
 
-阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。跨 Run、暂停恢复和 daemon 重启后的 ACP session 恢复，以及 SSH 写入型 MCP、多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
+阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP session 恢复代码已接入但尚无新的真实 daemon 证据，SSH 写入型 MCP、多设备运行矩阵也仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
 ## 2026-12-23 增量（事务收口前记录）
 

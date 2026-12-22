@@ -363,8 +363,7 @@ pub(super) async fn execute(
         return Err(fault(409, "preset_agent_unavailable"));
     }
     // Resuming a Harness run must keep its existing session and tool receipts.
-    let use_external_agent = resume_count == 0
-        && configuration.use_external_agent(provider.is_ok(), agent_available);
+    let use_external_agent = configuration.use_external_agent(provider.is_ok(), agent_available);
     let queen = kind == Some(AntKind::Queen);
     let allows = |name: &str| configuration.allows_tool(kind == Some(AntKind::Queen), permissions, name);
     let bound = if queen && configuration.plugins.is_none() {
@@ -570,7 +569,7 @@ pub(super) async fn execute(
             "executor":"acp",
             "harness_backend":"ant3-acp",
             "harness_capabilities": {
-                "session_resume": false,
+                "session_resume": true,
                 "cancellation": true,
                 "timer_wait": false,
                 "user_input": false,
@@ -648,7 +647,7 @@ pub(super) async fn execute(
                 provider_managed_context: false,
                 compact_tool_history: false,
                 requirements: HarnessRequirements {
-                    session_resume: false,
+                    session_resume: true,
                     cancellation: true,
                     timer_wait: false,
                     user_input: false,
