@@ -1,9 +1,22 @@
 //! SQL operations for run lease ownership and dispatch state.
 
 use crate::PResult;
+use ant3_plugin_api::lease::{ClaimedRun, RunLease};
 use rusqlite::{OptionalExtension as _, Transaction, params};
+use serde_json::{Value, json};
 
 pub type ExpiredLeaseRow = (String, String, bool, bool, bool, bool);
+
+pub struct LeaseClaimRequest<'a> {
+    pub worker_id: &'a str,
+    pub at: i64,
+    pub expires_at: i64,
+    pub remote: bool,
+    pub capacity: usize,
+    pub replacement: Option<&'a str>,
+    pub workspace: bool,
+    pub unknown_cost: i64,
+}
 
 pub fn dispatch_stopping_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
@@ -39,7 +52,10 @@ pub fn mark_dispatched_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
 }
 
 pub fn release_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE run_leases SET expires_at=NULL WHERE run_id=?", [run])?;
+    tx.execute(
+        "UPDATE run_leases SET expires_at=NULL WHERE run_id=?",
+        [run],
+    )?;
     Ok(())
 }
 
@@ -48,7 +64,12 @@ pub fn requeue_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     Ok(())
 }
 
-pub fn worker_busy_tx(tx: &Transaction<'_>, worker: &str, capacity: usize, at: i64) -> PResult<bool> {
+pub fn worker_busy_tx(
+    tx: &Transaction<'_>,
+    worker: &str,
+    capacity: usize,
+    at: i64,
+) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT count(*)>=? FROM run_leases l JOIN runs r ON r.id=l.run_id
          WHERE l.worker_id=? AND l.expires_at>? AND r.state='running'",
@@ -58,7 +79,10 @@ pub fn worker_busy_tx(tx: &Transaction<'_>, worker: &str, capacity: usize, at: i
 }
 
 pub fn clear_polls_before_tx(tx: &Transaction<'_>, at: i64) -> PResult<()> {
-    tx.execute("DELETE FROM remote_worker_polls WHERE available_until<=?", [at])?;
+    tx.execute(
+        "DELETE FROM remote_worker_polls WHERE available_until<=?",
+        [at],
+    )?;
     Ok(())
 }
 
@@ -80,7 +104,10 @@ pub fn save_poll_tx(tx: &Transaction<'_>, worker: &str, until: i64) -> PResult<(
 }
 
 pub fn clear_poll_tx(tx: &Transaction<'_>, worker: &str) -> PResult<()> {
-    tx.execute("DELETE FROM remote_worker_polls WHERE worker_id=?", [worker])?;
+    tx.execute(
+        "DELETE FROM remote_worker_polls WHERE worker_id=?",
+        [worker],
+    )?;
     Ok(())
 }
 
@@ -100,6 +127,66 @@ pub fn agent_id_for_instance_tx(tx: &Transaction<'_>, instance: &str) -> PResult
             |row| row.get(0),
         )
         .optional()?)
+}
+
+fn checkpoint_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
+    let Some(generation) = crate::repositories::runs::dispatch_generation_tx(tx, run)? else {
+        return Ok(None);
+    };
+    let mut receipts = Vec::new();
+    let mut remaining = 24 * 1024;
+    let mut truncated = false;
+    for row in crate::repositories::runs::checkpoint_receipts_tx(tx, run)? {
+        if row.len() > remaining || receipts.len() == 32 {
+            truncated = true;
+            break;
+        }
+        remaining -= row.len();
+        receipts.push(serde_json::from_str::<Value>(&row)?);
+    }
+    receipts.reverse();
+    for (id, name, digest, bytes) in
+        crate::repositories::runs::published_artifacts_for_run_tx(tx, run)?
+    {
+        receipts.push(json!({"tool":"publish","id":id,"name":name,"digest":digest,"bytes":bytes}));
+    }
+    Ok(Some(
+        json!({"generation":generation,"committed":receipts,"truncated":truncated}),
+    ))
+}
+
+fn recover_expired_evidence_tx(tx: &Transaction<'_>, at: i64) -> PResult<()> {
+    let Some((run, agent, task)) = crate::repositories::runs::expired_evidence_run_tx(tx, at)?
+    else {
+        return Ok(());
+    };
+    if let Some(view) = crate::repositories::board::task_base(tx, &task)?
+        && matches!(view["state"].as_str(), Some("pending" | "running"))
+    {
+        crate::repositories::board_transitions::settle(
+            tx,
+            &task,
+            "failed",
+            Some("evidence_source_unavailable"),
+            at,
+        )?;
+        crate::repositories::events::append_tx(
+            tx,
+            "board.task_settled",
+            &task,
+            &json!({"state":"failed","error":"evidence_source_unavailable"}),
+            at,
+        )?;
+    }
+    crate::repositories::runs::mark_running_tx(tx, &run)?;
+    crate::repositories::runs::finish_run_tx(
+        tx,
+        &run,
+        &agent,
+        "failed",
+        json!({"error":{"code":"evidence_source_unavailable"}}),
+        at,
+    )
 }
 
 pub fn create_or_refresh_lease_tx(
@@ -140,7 +227,10 @@ pub fn record_remote_dispatch_tx(tx: &Transaction<'_>, run: &str, generation: i6
 }
 
 pub fn renew_tx(tx: &Transaction<'_>, run: &str, expires: i64) -> PResult<()> {
-    tx.execute("UPDATE run_leases SET expires_at=? WHERE run_id=?", params![expires, run])?;
+    tx.execute(
+        "UPDATE run_leases SET expires_at=? WHERE run_id=?",
+        params![expires, run],
+    )?;
     Ok(())
 }
 
@@ -162,7 +252,12 @@ pub fn remote_settle_fingerprint_tx(
         .optional()?)
 }
 
-pub fn save_remote_settle_tx(tx: &Transaction<'_>, key: &str, fingerprint: &str, run: &str) -> PResult<()> {
+pub fn save_remote_settle_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    fingerprint: &str,
+    run: &str,
+) -> PResult<()> {
     tx.execute(
         "INSERT INTO commands(scope,key,fingerprint,response,run_id)
          VALUES('remote.settle',?,?,'{}',?)",
@@ -172,6 +267,153 @@ pub fn save_remote_settle_tx(tx: &Transaction<'_>, key: &str, fingerprint: &str,
 }
 
 impl crate::Database {
+    /// Atomically select and lease the next runnable Run.
+    ///
+    /// The caller receives a typed execution payload. It never receives a
+    /// SQLite connection or transaction, so candidate selection, state
+    /// transitions, polling and lease fencing remain one Storage operation.
+    pub fn claim_execution(&self, request: &LeaseClaimRequest<'_>) -> PResult<Option<ClaimedRun>> {
+        if !ant3_plugin_api::identity::valid_name(request.worker_id) {
+            return Err(crate::fault(400, "invalid_run_worker"));
+        }
+        self.recover_expired_run_leases(request.at, false, request.unknown_cost)?;
+        self.immediate_transaction(|tx| {
+            crate::repositories::lifecycle::reconcile_tx(tx, request.at)?;
+            recover_expired_evidence_tx(tx, request.at)?;
+            if request.remote {
+                if worker_busy_tx(tx, request.worker_id, request.capacity, request.at)? {
+                    return Ok(None);
+                }
+                clear_polls_before_tx(tx, request.at)?;
+                let workspace_poll = format!("workspace:{}", request.worker_id);
+                clear_worker_polls_tx(tx, request.worker_id, &workspace_poll)?;
+            }
+            let candidate = crate::repositories::runs::claim_candidate_tx(
+                tx,
+                request.at,
+                request.remote,
+                request.replacement,
+                request.workspace,
+            )?;
+            let Some((
+                run,
+                agent,
+                task,
+                input,
+                snapshot,
+                mut resume_count,
+                state,
+                question,
+                operator_resume,
+            )) = candidate
+            else {
+                if request.remote {
+                    let worker = if request.workspace {
+                        format!("workspace:{}", request.worker_id)
+                    } else {
+                        request.worker_id.to_owned()
+                    };
+                    save_poll_tx(tx, &worker, request.at + 4_000)?;
+                }
+                return Ok(None);
+            };
+            if request.remote {
+                clear_poll_tx(tx, request.worker_id)?;
+            }
+            let answered = question
+                .as_deref()
+                .map(|id| crate::repositories::runs::question_answered_tx(tx, id))
+                .transpose()?
+                .unwrap_or(false);
+            let timed_out = question.is_some() && !answered;
+            if state == "waiting" {
+                if timed_out {
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "run.question_expired",
+                        &run,
+                        &json!({"id":question}),
+                        request.at,
+                    )?;
+                }
+                resume_count += 1;
+                crate::repositories::runs::resume_wait_tx(tx, &run, resume_count)?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.resumed",
+                    &run,
+                    &json!({"instance_id":agent,"resume_count":resume_count}),
+                    request.at,
+                )?;
+            }
+            crate::repositories::runs::set_running_tx(tx, &run, request.at)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.started",
+                &run,
+                &json!({"instance_id":agent}),
+                request.at,
+            )?;
+            let checkpoint = checkpoint_tx(tx, &run)?;
+            let mut payload = json!({
+                "id":run,
+                "instance_id":agent,
+                "input":input,
+                "checkpoint":checkpoint,
+                "snapshot":serde_json::from_str::<Value>(&snapshot)?,
+                "resume_count":resume_count,
+                "user_answered":answered,
+                "question_timed_out":timed_out,
+                "operator_resume":operator_resume,
+            });
+            if let Some(task_id) = task.as_deref() {
+                payload["task_id"] = json!(task_id);
+            } else {
+                payload["direct"] = json!(true);
+            }
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            let generation = create_or_refresh_lease_tx(
+                tx,
+                &run,
+                request.worker_id,
+                &token,
+                request.expires_at,
+            )?;
+            let agent_id = agent_id_for_instance_tx(tx, &agent)?.unwrap_or_else(|| agent.clone());
+            payload["agent_id"] = json!(agent_id);
+            crate::repositories::events::append_tx(
+                tx,
+                "run.claimed",
+                &run,
+                &json!({
+                    "worker_id":request.worker_id,
+                    "generation":generation,
+                    "agent_id":agent_id,
+                    "task_id":task,
+                    "remote":request.remote
+                }),
+                request.at,
+            )?;
+            Ok(Some(ClaimedRun {
+                lease: RunLease {
+                    run_id: run,
+                    worker_id: request.worker_id.to_owned(),
+                    generation,
+                    token,
+                },
+                payload,
+            }))
+        })
+    }
+
+    pub fn board_member_for_run(&self, run: &str) -> PResult<(String, String)> {
+        self.transaction(|tx| board_member_for_run_tx(tx, run))
+    }
+
+    pub fn self_selected_task(&self, run: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| crate::repositories::runs::self_selected_task_tx(tx, run))
+    }
+
     /// Finish a local execution while validating and releasing its lease in
     /// the same transaction as the run state transition.
     pub fn finish_run_lease(
@@ -244,7 +486,10 @@ impl crate::Database {
                 recover_remote_tx(tx, &lease.run_id, &agent, at)?;
             } else {
                 let (settled_state, settled_report) = if state == "failed" {
-                    ("cancelled", serde_json::json!({"error":{"code":"cancelled"}}))
+                    (
+                        "cancelled",
+                        serde_json::json!({"error":{"code":"cancelled"}}),
+                    )
                 } else {
                     (state, report.clone())
                 };
@@ -497,7 +742,9 @@ impl crate::Database {
 }
 
 pub fn expired_lease_rows_tx(
-    tx: &Transaction<'_>, at: i64, unstarted_only: bool,
+    tx: &Transaction<'_>,
+    at: i64,
+    unstarted_only: bool,
 ) -> PResult<Vec<ExpiredLeaseRow>> {
     let mut statement = tx.prepare(
         "SELECT r.id,r.instance_id,r.cancel_requested,l.dispatched,d.run_id IS NOT NULL,
@@ -508,9 +755,18 @@ pub fn expired_lease_rows_tx(
            AND (NOT ? OR l.dispatched=0 OR d.run_id IS NOT NULL)
          ORDER BY l.expires_at,l.run_id",
     )?;
-    Ok(statement.query_map(params![at, unstarted_only], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
-    })?.collect::<Result<Vec<_>, _>>()?)
+    Ok(statement
+        .query_map(params![at, unstarted_only], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 impl crate::Database {
@@ -655,11 +911,13 @@ fn settle_recovered_run_tx(
 }
 
 pub fn portable_snapshot_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String)>> {
-    Ok(tx.query_row(
-        "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
+    Ok(tx
+        .query_row(
+            "SELECT m.task_id,i.snapshot FROM board_members m JOIN runs r ON r.id=m.run_id
          JOIN instances i ON i.id=r.instance_id JOIN board_portable_tasks p ON p.task_id=m.task_id
          WHERE m.run_id=? AND m.claimed_task_id=m.task_id",
-        [run],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?)
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
