@@ -684,10 +684,13 @@ impl Store {
             PublicationFiles::Inline([file]) => Some(file),
             _ => None,
         };
+        let inline_publish = matches!(&attachments, PublicationFiles::Inline(_));
         let simple_participation = participation.is_some() && lineage.is_none();
         let simple_successor = participation.is_some() && lineage.is_some() && inline_checkpoint.is_some();
         let simple_root = reply_to.is_none()
-            && (simple_participation || simple_successor || (participation.is_none() && lineage.is_none() && (matches!(&attachments, PublicationFiles::Inline([])) || preserved.is_some())))
+            && (simple_participation
+                || simple_successor
+                || (participation.is_none() && lineage.is_none() && (inline_publish || preserved.is_some())))
             && ant3_core::board::task_reference(&input.instructions).is_none();
         if simple_root {
             let settings = self.settings_config()?;
@@ -701,6 +704,17 @@ impl Store {
                 .as_str()
                 .ok_or_else(|| fault(500, "invalid_review_level"))?;
             let id = new_id();
+            let inline_attachments = match &attachments {
+                PublicationFiles::Inline(files) => files
+                    .iter()
+                    .map(|file| ant3_storage::repositories::board_publish::InlineAttachment {
+                        name: &file.name,
+                        media_type: &file.media_type,
+                        content: &file.content,
+                    })
+                    .collect::<Vec<_>>(),
+                PublicationFiles::Preserved(_) => Vec::new(),
+            };
             let participation_payload = participation
                 .map(|(workshop, device, root, members)| {
                     Ok::<_, serde_json::Error>((
@@ -758,13 +772,7 @@ impl Store {
                     lineage: lineage.map(|(agent, run)| {
                         ant3_storage::repositories::board_publish::LineagePublication { agent, run }
                     }),
-                    inline_attachment: inline_checkpoint.map(|file| {
-                        ant3_storage::repositories::board_publish::InlineAttachment {
-                            name: &file.name,
-                            media_type: &file.media_type,
-                            content: &file.content,
-                        }
-                    }),
+                    inline_attachments: &inline_attachments,
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,

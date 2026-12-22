@@ -20,7 +20,7 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub preserved: Option<PreservedPublication<'a>>,
     pub participation: Option<ParticipationPublication<'a>>,
     pub lineage: Option<LineagePublication<'a>>,
-    pub inline_attachment: Option<InlineAttachment<'a>>,
+    pub inline_attachments: &'a [InlineAttachment<'a>],
     pub max_attachments: usize,
     pub max_attachment_bytes: usize,
     pub max_active_roots: usize,
@@ -143,22 +143,32 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
             },
         )?;
     }
-    if let Some(file) = &command.inline_attachment {
+    if !command.inline_attachments.is_empty() {
         let (count, bytes) = crate::registry::board::attachment_usage(tx, command.id)?;
-        if count + 1 > command.max_attachments
-            || bytes + file.content.len() > command.max_attachment_bytes
+        let new_bytes = command
+            .inline_attachments
+            .iter()
+            .map(|file| file.content.len())
+            .sum::<usize>();
+        if count + command.inline_attachments.len() > command.max_attachments
+            || bytes + new_bytes > command.max_attachment_bytes
         {
             return Err(fault(413, "task_attachments_limit"));
         }
+        let records = command
+            .inline_attachments
+            .iter()
+            .map(|file| crate::registry::board::AttachmentRecord {
+                name: file.name,
+                media_type: file.media_type,
+                content: file.content,
+            })
+            .collect::<Vec<_>>();
         crate::registry::board::insert_attachments(
             tx,
             command.id,
             count,
-            &[crate::registry::board::AttachmentRecord {
-                name: file.name,
-                media_type: file.media_type,
-                content: file.content,
-            }],
+            &records,
         )?;
     }
     if let Some(lineage) = &command.lineage {
