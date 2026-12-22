@@ -184,9 +184,10 @@ pub(super) async fn receive(
         )
         .await
         .into_response(),
-        Call::Reserve(p) => dispatch::reserve(State(app), Extension(g), Json(p))
-            .await
-            .into_response(),
+        Call::Reserve(p) => match dispatch::reserve_proposal(&app.store, &g, &p) {
+            Ok(owner) => Json(owner).into_response(),
+            Err(error) => error.into_response(),
+        },
         Call::Publish { key, task } => {
             let input = serde_json::from_value(task).map_err(|_| StatusCode::BAD_REQUEST)?;
             match handlers::publish_board(&app.store, &key, input) {

@@ -43,12 +43,16 @@ fn vote(store: &Store, g: &Group, p: &Proposal) -> PResult<String> {
     Ok(command.owner)
 }
 
+pub(super) fn reserve_proposal(store: &Store, group: &Group, proposal: &Proposal) -> PResult<String> {
+    vote(store, group, proposal)
+}
+
 pub(super) async fn reserve(
     State(app): State<App>,
     Extension(group): Extension<Group>,
     Json(p): Json<Proposal>,
 ) -> PResult<Json<String>> {
-    Ok(Json(vote(&app.store, &group, &p)?))
+    Ok(Json(reserve_proposal(&app.store, &group, &p)?))
 }
 fn finish(store: &Store, p: &Proposal, status: u16) -> PResult<()> {
     store
