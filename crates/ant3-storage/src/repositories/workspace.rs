@@ -2,6 +2,8 @@
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 
@@ -63,6 +65,43 @@ pub fn published_rows(tx: &Transaction<'_>, before: Option<i64>) -> PResult<Vec<
 pub fn insert_artifact_blob(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, len: u64, digest: &str, bytes: usize, at: i64) -> PResult<i64> {
     tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,zeroblob(?),?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,len,digest,bytes,at])?;
     Ok(tx.last_insert_rowid())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_artifact_blob_from_reader(
+    tx: &Transaction<'_>,
+    id: &str,
+    instance: &str,
+    run: &str,
+    kind: &str,
+    name: &str,
+    path: Option<&str>,
+    media: &str,
+    len: u64,
+    digest: &str,
+    at: i64,
+    reader: &mut impl Read,
+) -> PResult<()> {
+    let rowid = insert_artifact_blob(tx, id, instance, run, kind, name, path, media, len, digest, len as usize, at)?;
+    let mut blob = tx.blob_open("main", "workspace_artifacts", "content", rowid, false)?;
+    let mut source = reader.take(len + 1);
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let count = source.read(&mut buffer).map_err(|_| crate::fault(500, "workspace_io_error"))?;
+        if count == 0 { break; }
+        total += count as u64;
+        blob.write_all(&buffer[..count]).map_err(|_| crate::fault(500, "workspace_io_error"))?;
+        hash.update(&buffer[..count]);
+        if total > len { return Err(crate::fault(409, "workspace_artifact_changed")); }
+    }
+    blob.close()?;
+    let actual = format!("sha256:{}", hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    if total != len || actual != digest {
+        return Err(crate::fault(409, "workspace_artifact_changed"));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

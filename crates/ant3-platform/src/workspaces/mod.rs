@@ -219,12 +219,10 @@ impl Store {
             crate::board::workshop::check_publication(tx, run)?;
             let id=new_id();
             if let Some((mut file,len,_))=large {
-                let rowid = ant3_storage::repositories::workspace::insert_artifact_blob(
-                    tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media, len, &checksum, len as usize, now(),
+                ant3_storage::repositories::workspace::insert_artifact_blob_from_reader(
+                    tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media,
+                    len, &checksum, now(), &mut file,
                 )?;
-                let mut blob=tx.blob_open("main","workspace_artifacts","content",rowid,false)?;
-                if copy_snapshot(&mut file,len,&mut blob)?!=checksum {return Err(fault(409,"workspace_artifact_changed"));}
-                blob.close()?;
             } else {
             ant3_storage::repositories::workspace::insert_artifact_value(
                 tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media, content, &checksum, byte_len, now(),
