@@ -16,6 +16,10 @@ pub(crate) fn allowed(settings: &Settings) -> bool {
 
 impl Store {
     pub fn research_demand(&self, run: &str) -> PResult<Vec<Value>> {
+        let settings = self.settings_config()?;
+        if !allowed(&settings) {
+            return Ok(Vec::new());
+        }
         self.board_transaction(|tx| observe(tx, run))
     }
 }
