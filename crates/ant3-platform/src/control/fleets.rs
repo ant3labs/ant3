@@ -100,14 +100,7 @@ pub(crate) fn quota_used(tx: &Transaction<'_>) -> PResult<usize> {
     fleet_storage::quota_used(tx)
 }
 fn enable_slots(tx: &Transaction<'_>, fleet: &str, count: usize) -> PResult<()> {
-    tx.execute(
-        "UPDATE fleet_slots SET enabled=0 WHERE fleet_id=? AND slot>=?",
-        params![fleet, count],
-    )?;
-    for slot in 0..count {
-        tx.execute("INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled) VALUES(?,?,0,1,0) ON CONFLICT(fleet_id,slot) DO UPDATE SET enabled=1,fulfilled=CASE WHEN fleet_slots.enabled=0 THEN 0 ELSE fleet_slots.fulfilled END",params![fleet,slot])?;
-    }
-    Ok(())
+    fleet_storage::enable_slots(tx, fleet, count)
 }
 
 impl Store {
@@ -144,15 +137,15 @@ impl Store {
             let active = fleet_storage::operation_active(tx, fleet)?;
             if active && action.action!="terminate" {return Err(fault(409,"fleet_operation_in_progress"));}
             if active {
-                tx.execute("UPDATE commands SET operation_state='superseded',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state IN ('pending','running')",params![now(),fleet])?;
+                fleet_storage::supersede_operations(tx, fleet, now())?;
                 event(tx,"fleet.operations_superseded",fleet,json!({"reason":"terminate"}))?;
             }
             let count=if action.action=="terminate" {0} else {action.count.unwrap()};
             let next=if action.action=="terminate" {"draining"} else {"provisioning"};
-            tx.execute("UPDATE fleets SET desired_count=?,state=?,revision=revision+1 WHERE id=?",params![count,next,fleet])?;
+            fleet_storage::set_intent(tx, fleet, count, next)?;
             enable_slots(tx,fleet,count)?;
             if action.action=="scale" {
-                tx.execute("UPDATE fleet_slots SET fulfilled=0 WHERE fleet_id=? AND enabled=1 AND (instance_id IS NULL OR instance_id IN (SELECT id FROM instances WHERE state IN ('terminated','draining')))",[fleet])?;
+                fleet_storage::clear_unfulfilled_slots(tx, fleet)?;
             }
             retire(tx,fleet)?;
             if quota_used(tx)?>crate::limits::INSTANCES {return Err(fault(409,"instance_quota_exceeded"));}

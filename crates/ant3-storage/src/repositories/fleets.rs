@@ -121,3 +121,45 @@ pub fn operation_active(tx: &Transaction<'_>, fleet: &str) -> PResult<bool> {
         |row| row.get(0),
     )?)
 }
+
+pub fn enable_slots(tx: &Transaction<'_>, fleet: &str, count: usize) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleet_slots SET enabled=0 WHERE fleet_id=? AND slot>=?",
+        rusqlite::params![fleet, count],
+    )?;
+    for slot in 0..count {
+        tx.execute(
+            "INSERT INTO fleet_slots(fleet_id,slot,generation,enabled,fulfilled) VALUES(?,?,0,1,0) ON CONFLICT(fleet_id,slot) DO UPDATE SET enabled=1,fulfilled=CASE WHEN fleet_slots.enabled=0 THEN 0 ELSE fleet_slots.fulfilled END",
+            rusqlite::params![fleet, slot],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn supersede_operations(tx: &Transaction<'_>, fleet: &str, at: i64) -> PResult<usize> {
+    Ok(tx.execute(
+        "UPDATE commands SET operation_state='superseded',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state IN ('pending','running')",
+        rusqlite::params![at, fleet],
+    )?)
+}
+
+pub fn set_intent(
+    tx: &Transaction<'_>,
+    fleet: &str,
+    count: usize,
+    state: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleets SET desired_count=?,state=?,revision=revision+1 WHERE id=?",
+        rusqlite::params![count, state, fleet],
+    )?;
+    Ok(())
+}
+
+pub fn clear_unfulfilled_slots(tx: &Transaction<'_>, fleet: &str) -> PResult<()> {
+    tx.execute(
+        "UPDATE fleet_slots SET fulfilled=0 WHERE fleet_id=? AND enabled=1 AND (instance_id IS NULL OR instance_id IN (SELECT id FROM instances WHERE state IN ('terminated','draining')))",
+        [fleet],
+    )?;
+    Ok(())
+}
