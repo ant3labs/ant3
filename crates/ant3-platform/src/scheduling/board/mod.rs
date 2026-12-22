@@ -638,14 +638,7 @@ impl Store {
     /// Page completed tasks independently of the bounded active board.
     pub fn completed_work(&self, before: Option<i64>) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let mut stmt = tx.prepare(
-                "SELECT rowid, id FROM board_tasks WHERE state='completed'
-                 AND coalesce(json_extract(result,'$.completion_kind'),'review')<>'reply'
-                 AND rowid < coalesce(?, 9223372036854775807)
-                 ORDER BY rowid DESC LIMIT 51",
-            )?;
-            let rows = stmt.query_map([before], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-                .collect::<Result<Vec<_>, _>>()?;
+            let rows = board_read_models::completed_task_rows(tx, before)?;
             let next_before = rows.get(50).map(|_| rows[49].0);
             let items = rows.iter().take(50).map(|(_, id)| {
                 let task = task(tx, id)?;
@@ -662,16 +655,13 @@ impl Store {
 
     pub fn board_snapshot(&self) -> PResult<Value> {
         self.board_transaction(|tx| {
-            let mut stmt=tx.prepare("SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY (state IN ('scheduled','pending','running','waiting') OR (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review' AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted'))) DESC,coalesce((SELECT fired_at FROM board_schedule_fires WHERE task_id=t.id),created_at) DESC,rowid DESC LIMIT ?")?;
-            let roots=stmt.query_map([ant3_core::limits::BOARD_SNAPSHOT_ROOTS],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-            drop(stmt);
+            let roots = board_read_models::snapshot_root_ids(tx, ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
             let mut tasks=vec![];let mut agents=vec![];
             for root in &roots {
                 for id in task_ids(tx,Some(root))? {tasks.push(preview(task(tx,&id)?));}
-                let mut stmt=tx.prepare("SELECT json_object('instance_id',a.instance_id,'root_id',a.root_id,'task_id',a.task_id,'run_id',a.run_id,'claimed_task_id',a.claimed_task_id,'state',i.state,'preset_name',i.preset_name,'preset_version',i.preset_version) FROM board_members a JOIN instances i ON i.id=a.instance_id WHERE a.root_id=? AND a.run_id IS NOT NULL ORDER BY a.created_at,a.invitation_order")?;
-                agents.extend(stmt.query_map([root],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?);
+                agents.extend(board_read_models::root_agents(tx, root)?);
             }
-            let count:usize=tx.query_row("SELECT count(*) FROM board_tasks WHERE parent_id IS NULL",[],|r|r.get(0))?;
+            let count = board_read_models::root_count(tx)?;
             Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
         })
     }
@@ -681,9 +671,7 @@ impl Store {
     pub(crate) fn routing_pending(&self, include_collaborative: bool) -> PResult<Vec<Value>> {
         self.board_transaction(|tx| {
             let settings=Settings::load(tx)?;
-            let mut stmt=tx.prepare("SELECT id,root_id,created_at FROM board_tasks WHERE (? OR collaboration=0) AND state='pending' AND route_state='unassigned' AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0) ORDER BY created_at,rowid LIMIT 64")?;
-            let candidates=stmt.query_map([include_collaborative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
-            drop(stmt);
+            let candidates = board_read_models::pending_candidates(tx, include_collaborative)?;
             // Crowding avoidance: a root's active workers dilute the stimulus
             // of its tasks, so offering spreads across branches. Stronger
             // (less crowded) trails surface first; FIFO breaks ties.
@@ -693,7 +681,7 @@ impl Store {
                 let crowd=match crowds.get(root) {
                     Some(c)=>*c,
                     None=>{
-                        let c:usize=tx.query_row("SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",[root],|r|r.get(0))?;
+                        let c = board_read_models::active_member_count(tx, root)?;
                         crowds.insert(root.clone(),c);
                         c
                     }
@@ -705,7 +693,7 @@ impl Store {
             }).collect::<PResult<_>>()?;
             let mut funded=Vec::new();
             for entry in entries {
-                let root:String=tx.query_row("SELECT root_id FROM board_tasks WHERE id=?",[&entry.0],|r|r.get(0))?;
+                let root = board_read_models::task_root(tx, &entry.0)?;
                 if crate::energy::available(tx,&root)?>0 && cooled(tx,&entry.0)? { funded.push(entry); }
             }
             let entries=funded;

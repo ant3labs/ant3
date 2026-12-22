@@ -394,6 +394,85 @@ pub fn request_run_cancel(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     Ok(())
 }
 
+pub fn completed_task_rows(
+    tx: &Transaction<'_>,
+    before: Option<i64>,
+) -> PResult<Vec<(i64, String)>> {
+    let mut statement = tx.prepare(
+        "SELECT rowid,id FROM board_tasks WHERE state='completed'
+         AND coalesce(json_extract(result,'$.completion_kind'),'review')<>'reply'
+         AND rowid < coalesce(?,9223372036854775807)
+         ORDER BY rowid DESC LIMIT 51",
+    )?;
+    statement
+        .query_map([before], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn snapshot_root_ids(tx: &Transaction<'_>, limit: usize) -> PResult<Vec<String>> {
+    let mut statement = tx.prepare(
+        "SELECT id FROM board_tasks t WHERE parent_id IS NULL ORDER BY
+         (state IN ('scheduled','pending','running','waiting') OR
+          (state='completed' AND coalesce(json_extract(t.result,'$.completion_kind'),'review')='review'
+           AND NOT EXISTS(SELECT 1 FROM runs v WHERE v.review_task_id=t.id AND v.id=t.run_id AND v.review_decision='accepted')))
+         DESC,coalesce((SELECT fired_at FROM board_schedule_fires WHERE task_id=t.id),created_at) DESC,rowid DESC LIMIT ?",
+    )?;
+    statement
+        .query_map([limit], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn root_agents(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Value>> {
+    let mut statement = tx.prepare(
+        "SELECT json_object('instance_id',a.instance_id,'root_id',a.root_id,'task_id',a.task_id,'run_id',a.run_id,'claimed_task_id',a.claimed_task_id,'state',i.state,'preset_name',i.preset_name,'preset_version',i.preset_version) FROM board_members a JOIN instances i ON i.id=a.instance_id WHERE a.root_id=? AND a.run_id IS NOT NULL ORDER BY a.created_at,a.invitation_order",
+    )?;
+    statement
+        .query_map([root], |row| row.get::<_, String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
+}
+
+pub fn root_count(tx: &Transaction<'_>) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM board_tasks WHERE parent_id IS NULL",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn pending_candidates(
+    tx: &Transaction<'_>,
+    include_collaborative: bool,
+) -> PResult<Vec<(String, String, i64)>> {
+    let mut statement = tx.prepare(
+        "SELECT id,root_id,created_at FROM board_tasks WHERE (? OR collaboration=0) AND state='pending' AND route_state='unassigned' AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0) ORDER BY created_at,rowid LIMIT 64",
+    )?;
+    statement
+        .query_map([include_collaborative], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn active_member_count(tx: &Transaction<'_>, root: &str) -> PResult<usize> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
+        [root],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn task_root(tx: &Transaction<'_>, task: &str) -> PResult<String> {
+    Ok(tx.query_row(
+        "SELECT root_id FROM board_tasks WHERE id=?",
+        [task],
+        |row| row.get(0),
+    )?)
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,
