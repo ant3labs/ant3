@@ -102,6 +102,56 @@ pub(crate) fn maybe_start_storage(
     )
 }
 
+/// Settle audit jobs whose terminal state can be determined from typed Storage
+/// reads. Reviewer dispatch and verdict/rework remain in the legacy audit
+/// coordinator until their command contracts are migrated.
+pub(crate) fn reconcile_terminal_storage(store: &Store) -> PResult<()> {
+    for job in store.database().audit_active_details()? {
+        let task_id = job["task_id"].as_str().unwrap_or_default();
+        let task = store.board_task(task_id)?;
+        let mut outcome = None;
+        if task["state"] != "completed" {
+            outcome = Some(("cancelled", Some("board_task_reopened")));
+        } else {
+            let source_digest = store.database().audit_source_digest(job["id"].as_str().unwrap_or_default())?;
+            if digest(&task["result"].to_string())
+                != source_digest
+                    .as_deref()
+                    .unwrap_or_else(|| job["evidence_digest"].as_str().unwrap_or_default())
+            {
+                outcome = Some(("stale", Some("board_result_changed")));
+            } else if now() >= job["expires_at"].as_i64().unwrap_or_default() {
+                if let Some(run) = job["run_id"].as_str() {
+                    store.database().audit_cancel_run(run, now())?;
+                }
+                outcome = Some(("failed", Some("audit_deadline_exceeded")));
+            } else if job["state"] == "running"
+                && let Some(run) = job["run_id"].as_str()
+            {
+                let (state, cancelled) = store.database().audit_run_state_cancel(run)?;
+                if !["queued", "running"].contains(&state.as_str())
+                    && (state != "completed" || cancelled || job["verdict"].is_null())
+                {
+                    outcome = Some(("failed", Some("audit_run_incomplete")));
+                }
+            }
+        }
+        if let Some((state, error)) = outcome {
+            store.database().settle_audit(
+                ant3_storage::repositories::audit::AuditSettleCommand {
+                    id: job["id"].as_str().unwrap_or_default().to_owned(),
+                    task_id: task_id.to_owned(),
+                    state: state.into(),
+                    error: error.map(str::to_owned),
+                    fleet_id: job["fleet_id"].as_str().map(str::to_owned),
+                    instance_id: job["instance_id"].as_str().map(str::to_owned),
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
     let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];

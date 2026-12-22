@@ -58,6 +58,15 @@ pub struct AuditStartCommand {
     pub unavailable: Option<(String, String)>,
 }
 
+pub struct AuditSettleCommand {
+    pub id: String,
+    pub task_id: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub fleet_id: Option<String>,
+    pub instance_id: Option<String>,
+}
+
 pub fn insert_verification(tx: &Transaction<'_>, input: VerificationInsert<'_>) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_verifications(id,task_id,attempt,state,preset_name,preset_version,max_auto_reworks,evidence,evidence_digest,acceptance,created_at,expires_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)",
@@ -372,6 +381,66 @@ pub fn task_exists(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
 }
 
 impl crate::Database {
+    pub fn audit_active_details(&self) -> PResult<Vec<Value>> {
+        self.transaction(|tx| {
+            active_ids(tx)?
+                .into_iter()
+                .map(|id| detail(tx, &id))
+                .collect()
+        })
+    }
+
+    pub fn audit_detail(&self, id: &str) -> PResult<Value> {
+        self.transaction(|tx| detail(tx, id))
+    }
+
+    pub fn audit_source_digest(&self, id: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| source_digest(tx, id))
+    }
+
+    pub fn audit_run_state_cancel(&self, run: &str) -> PResult<(String, bool)> {
+        self.transaction(|tx| run_state_cancel(tx, run))
+    }
+
+    pub fn audit_cancel_run(&self, run: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| cancel_running_or_queued_run(tx, run, at))
+    }
+
+    pub fn settle_audit(&self, command: AuditSettleCommand) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let changed = settle_verification(
+                tx,
+                &command.id,
+                &command.state,
+                command.error.as_deref(),
+                crate::now(),
+            )?;
+            if !changed {
+                return Ok(false);
+            }
+            if matches!(command.state.as_str(), "passed" | "changes-requested")
+                && let Some((name, version)) = deferred_producer(tx, &command.id)?
+            {
+                let success = (command.state == "passed") as i64;
+                crate::repositories::experience::record(tx, &name, &version, success, 1 - success, 0)?;
+            }
+            if let Some(fleet) = command.fleet_id.as_deref() {
+                complete_fleet_if_active(tx, fleet)?;
+            }
+            if let Some(instance) = command.instance_id.as_deref() {
+                crate::repositories::lifecycle::drain_tx(tx, instance, false, crate::now())?;
+            }
+            crate::repositories::events::append_tx(
+                tx,
+                "board.audit_settled",
+                &command.task_id,
+                &serde_json::json!({"id":command.id,"state":command.state,"error":command.error}),
+                crate::now(),
+            )?;
+            Ok(true)
+        })
+    }
+
     pub fn audit_reviewer_exists(&self, name: &str, version: &str) -> PResult<bool> {
         self.transaction(|tx| super::board_transitions::reviewer_exists(tx, name, version))
     }

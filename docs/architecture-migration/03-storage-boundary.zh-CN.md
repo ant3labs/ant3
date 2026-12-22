@@ -147,6 +147,8 @@ Self-select enabled sweep 暂不作为单一 Repository 搬迁。候选 read mod
 
 当前 `HEAD` 为 `edb76ef`，quickstart 已在这组迁移上重新运行并通过。审计 reconcile 仍需要按 Fleet allocation、reviewer dispatch、verdict settlement 和 auto-rework 继续拆分，不能把该入口视为已收口。
 
+审计推进的终态分支已经开始使用 `reconcile_terminal_storage`。取消、过期、结果变化和 reviewer Run 失败的 verification 写入由 `Database::settle_audit` 处理，正常 reviewer dispatch 和 verdict/rework 仍在剩余事务链中。
+
 本轮已经通过原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、边界检查、progress 检查和 `git diff --check`。本轮没有启动独立 daemon，因此 Board reply continuation、全量 root publish 和 Demand 的真实运行响应仍待下一轮验收。
 
 数据库边界已经归 Storage。以下是把现有业务查询逐步改成类型化 Repository 的后续工作，禁止在这些工作中新增上层 SQL。
