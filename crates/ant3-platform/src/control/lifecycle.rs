@@ -56,7 +56,9 @@ pub(crate) fn reconcile(tx: &Transaction<'_>) -> PResult<()> {
 
 impl Store {
     pub fn reconcile_lifecycle(&self) -> PResult<()> {
-        self.transaction(reconcile)
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database()
+            .reconcile_lifecycle(now(), unknown_cost)
     }
 }
 

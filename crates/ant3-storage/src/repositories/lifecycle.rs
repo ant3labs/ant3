@@ -72,6 +72,18 @@ pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn reconcile_lifecycle(&self, at: i64, unknown_cost: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            for agent in expiring_instances_tx(tx, at)? {
+                drain_expired_tx(tx, &agent, at, unknown_cost)?;
+            }
+            for agent in draining_instances_tx(tx)? {
+                drain_instance_tx(tx, &agent, false, at, unknown_cost)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn drain_instance(&self, agent: &str, reason: &str, at: i64) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
             let previous = instance_state_tx(tx, agent)?
@@ -149,4 +161,139 @@ impl crate::Database {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+}
+
+fn drain_expired_tx(tx: &Transaction<'_>, agent: &str, at: i64, unknown_cost: i64) -> PResult<()> {
+    drain_instance_tx(tx, agent, true, at, unknown_cost).map(|_| ())
+}
+
+fn drain_instance_tx(
+    tx: &Transaction<'_>,
+    agent: &str,
+    expired: bool,
+    at: i64,
+    unknown_cost: i64,
+) -> PResult<serde_json::Value> {
+    let previous = instance_state_tx(tx, agent)?
+        .ok_or_else(|| crate::fault(404, "instance_not_found"))?;
+    if previous == "terminated" {
+        return Ok(serde_json::json!({"id":agent,"state":previous}));
+    }
+    if expired {
+        for (run, state) in active_instance_runs_tx(tx, agent)? {
+            crate::repositories::events::append_tx(
+                tx,
+                "run.cancel_requested",
+                &run,
+                &serde_json::json!({"reason":"ttl_expired","instance_id":agent}),
+                at,
+            )?;
+            if state == "running" {
+                crate::repositories::runs::set_run_cancelled_tx(tx, &run)?;
+            } else {
+                cancel_parked_run_tx(tx, &run, agent, at, unknown_cost)?;
+            }
+        }
+    }
+    let active = instance_has_active_runs_tx(tx, agent)?;
+    let next = if active { "draining" } else { "terminated" };
+    set_instance_state_tx(tx, agent, next)?;
+    if previous != next {
+        crate::repositories::events::append_tx(
+            tx,
+            "instance.transitioned",
+            agent,
+            &serde_json::json!({
+                "from":previous,
+                "to":next,
+                "reason":if expired {"ttl_expired"} else {"drain"}
+            }),
+            at,
+        )?;
+    }
+    Ok(serde_json::json!({"id":agent,"state":next}))
+}
+
+fn cancel_parked_run_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    agent: &str,
+    at: i64,
+    unknown_cost: i64,
+) -> PResult<()> {
+    let previous = crate::repositories::runs::report_tx(tx, run)?;
+    let mut report: serde_json::Value = previous
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(fields) = report.as_object_mut() {
+        fields.remove("wait");
+        fields.remove("question");
+    }
+    report["error"] = serde_json::json!({"code":"cancelled"});
+    crate::repositories::runs::set_run_cancelled_tx(tx, run)?;
+    crate::repositories::runs::settle_cleanup_tx(tx, run, agent, "cancelled", &report, at)?;
+    let mut settled = serde_json::json!({"instance_id":agent,"state":"cancelled"});
+    #[cfg(debug_assertions)]
+    {
+        settled["debug_build"] = serde_json::json!(true);
+    }
+    crate::repositories::events::append_tx(
+        tx,
+        "run.settled",
+        run,
+        &settled,
+        at,
+    )?;
+    settle_energy_tx(tx, run, &report, at, unknown_cost)
+}
+
+fn settle_energy_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    report: &serde_json::Value,
+    at: i64,
+    unknown_cost: i64,
+) -> PResult<()> {
+    let Some(root) = crate::repositories::energy::root_for_run(tx, run)? else {
+        return Ok(());
+    };
+    if crate::repositories::energy::settled(tx, run)? {
+        return Ok(());
+    }
+    let reserved = crate::repositories::energy::reserve_sum(tx, run)?;
+    crate::repositories::energy::update_reserved(tx, &root, reserved)?;
+    let billed = crate::repositories::energy::usage_sum(tx, run)?;
+    let usage = report["usage"].as_object();
+    let (cost, kind) = if let Some(usage) = usage {
+        (
+            usage["input"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_add(usage["output"].as_u64().unwrap_or_default())
+                .min(i64::MAX as u64) as i64,
+            "settle",
+        )
+    } else {
+        (unknown_cost, "settle_unknown")
+    };
+    crate::repositories::energy::add_spent(tx, &root, cost.saturating_sub(billed).max(0))?;
+    let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(tx, &root)?;
+    if !crate::repositories::events::append_ledger_tx(
+        tx,
+        "board.energy_posted",
+        &root,
+        Some(run),
+        &serde_json::json!({
+            "run_id":run,
+            "kind":kind,
+            "amount":cost,
+            "available":budget + refunded - spent - reserved
+        }),
+        at,
+    )? {
+        return Err(crate::fault(409, "energy_already_settled"));
+    }
+    Ok(())
 }
