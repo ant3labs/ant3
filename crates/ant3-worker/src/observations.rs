@@ -16,7 +16,7 @@ pub(super) enum Plan {
     Solo,
     Fallback(&'static str),
     Observations(Vec<String>),
-    Contributions(ant3_platform::board::SplitInput, Vec<(usize,Vec<String>)>),
+    Contributions(ant3_core::board::SplitInput, Vec<(usize, Vec<String>)>),
 }
 
 #[derive(serde::Deserialize)]
@@ -42,10 +42,10 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
         for (index,mut task) in briefs.tasks.into_iter().enumerate() {
             if let Some(raw)=task.as_object_mut()?.remove("required_tools") {
                 let required=serde_json::from_value::<Vec<String>>(raw).ok()?;
-                if !ant3_platform::board::portable_tools(&required) {return None;}
+                if !ant3_core::protocol::board::portable_tools(&required) {return None;}
                 if !required.is_empty() {requirements.push((index,required));}
             }
-            tasks.push(serde_json::from_value::<ant3_platform::board::PublishInput>(task).ok()?);
+            tasks.push(serde_json::from_value::<ant3_core::board::PublishInput>(task).ok()?);
         }
         for task in &mut tasks {
             if task.instructions.trim().is_empty() {
@@ -57,7 +57,7 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
                 briefs.context.trim()
             );
         }
-        ant3_platform::board::SplitInput { tasks }
+        ant3_core::board::SplitInput { tasks }
     } else {
         serde_json::from_str(text.trim()).ok()?
     };

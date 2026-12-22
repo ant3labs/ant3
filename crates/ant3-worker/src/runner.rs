@@ -280,7 +280,7 @@ impl Model for StreamingModel {
                         .usage
                         .as_ref()
                         .map(|u| {
-                            ant3_platform::energy::usage_cost(u.input, u.output, u.cached_input)
+                            ant3_core::algorithms::energy::usage_cost(u.input, u.output, u.cached_input)
                         })
                         .unwrap_or(
                             self.store
@@ -429,7 +429,7 @@ pub(super) async fn execute(
         Some(task) if fresh && resume_count == 0 && !conversation.has_reference()
             && !use_external_agent && !queen && audit.is_none()
             && task["previous_result"].is_null() && task["review_state"] != "changes_requested" => {
-            if ant3_platform::board::needs_public_lookup(task, "") {
+            if ant3_core::protocol::execution::needs_public_lookup(task, "") {
                 Start::Web
             } else if sources.is_empty() && super::harness::standalone_query(task["instructions"].as_str().unwrap_or_default()) {
                 Start::Query
@@ -1178,7 +1178,7 @@ impl SessionStore for InteractiveStore {
         if !offered.is_empty() {
             update.get_or_insert_with(||json!({}))["peer_research"]=json!({"untrusted_open_checks":offered,"guidance":"These checks encountered obstacles. Live peers can take them. If independent and worth the cost, invite help via platform.board.swarm with action=recruit, gap_key and command_key. Keep coupled or low-value checks local."});
         }
-        if self.research && let Some(review) = ant3_platform::board::research::checkpoint(history,self.can_coordinate) {
+        if self.research && let Some(review) = ant3_core::research::checkpoint(history,self.can_coordinate) {
             update.get_or_insert_with(||json!({}))["research_review"]=review;
         }
         Ok(update)

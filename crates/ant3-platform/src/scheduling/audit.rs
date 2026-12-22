@@ -129,7 +129,7 @@ fn frozen_evidence(tx: &Transaction<'_>, task: &Value) -> PResult<String> {
     if !outlines.is_empty() {
         snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
     }
-    if let Some(summary)=crate::board::research::for_audit(result) {
+    if let Some(summary)=ant3_core::research::for_audit(result) {
         snapshot["research_evidence"]=summary;
     }
     let ledger = crate::board::coverage::current(tx, root)?;

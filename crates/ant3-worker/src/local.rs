@@ -49,7 +49,7 @@ impl Scratch {
     }
     pub fn new(store: &Store, run: &str, required: &[String]) -> Result<Self> {
         if !Self::enabled(store)
-            || !ant3_platform::board::portable_tools(required)
+            || !ant3_core::protocol::board::portable_tools(required)
             || required.is_empty()
         {
             return Err(Error::new("workspace_denied"));

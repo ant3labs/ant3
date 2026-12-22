@@ -1,6 +1,7 @@
 //! Derive research checks from observed work, even if an agent never used
 //! planning tools. Candidate links are leads only and never authorize a fetch.
-use ant3::Turn;
+use ant3_plugin_api::model::Turn;
+use url::Url;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,7 +25,7 @@ struct Evidence {
 }
 
 fn link(value: &Value) -> Option<String> {
-    let mut url = reqwest::Url::parse(value.as_str()?.trim()).ok()?;
+    let mut url = Url::parse(value.as_str()?.trim()).ok()?;
     if url.scheme() != "https"
         || url.domain().is_none()
         || url.port_or_known_default() != Some(443)
@@ -227,7 +228,7 @@ pub fn checkpoint(history: &[Turn], can_coordinate: bool) -> Option<Value> {
 }
 
 /// Recompute from the original observations, never from agent-authored text.
-pub(crate) fn for_audit(report: &Value) -> Option<Value> {
+pub fn for_audit(report: &Value) -> Option<Value> {
     let mut evidence = Evidence::default();
     for item in report["observations"].as_array()? {
         if let Some(name) = item["call"]["name"].as_str() {

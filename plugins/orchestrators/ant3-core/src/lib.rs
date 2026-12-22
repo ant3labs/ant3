@@ -13,6 +13,7 @@ pub mod messaging;
 pub mod notes;
 pub mod roles;
 pub mod traces;
+pub mod research;
 use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
     model::ModelReply,
