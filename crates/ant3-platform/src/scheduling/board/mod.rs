@@ -968,6 +968,31 @@ impl Store {
         request.validate()?;
         let fingerprint =
             serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
+        if reply_to.is_none() && files.is_empty() {
+            let previous = self.board_task(id)?;
+            let context = self.database().schedule_context(
+                id,
+                Some(id),
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+            )?;
+            return self.database().continue_board_task(
+                ant3_storage::repositories::board_continuation::ContinueBoardTaskCommand {
+                    key,
+                    fingerprint: &fingerprint,
+                    task: id,
+                    title: &request.title,
+                    instructions: &input.instructions,
+                    acceptance: &input.acceptance,
+                    context: context.as_deref(),
+                    previous: &previous,
+                    at: now(),
+                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                    recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
+                    notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
+                },
+            );
+        }
         self.board_transaction(|tx| {
             if let Some(value) = replay(tx, "publish", key, &fingerprint)? { return Ok(value); }
             ant3_storage::repositories::plugin_state::require_enabled(tx)?;

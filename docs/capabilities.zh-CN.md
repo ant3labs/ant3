@@ -338,6 +338,7 @@ crates/
 │   │   │   │   └── participation.rs
 │   │   │   ├── audit.rs
 │   │   │   ├── board.rs
+│   │   │   ├── board_continuation.rs
 │   │   │   ├── board_provision.rs
 │   │   │   ├── board_publish.rs
 │   │   │   ├── board_titles.rs
