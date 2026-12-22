@@ -8,7 +8,7 @@ members = [
     "plugins/tools/ant3-filesystem",
     "plugins/tools/ant3-shell",
     "plugins/tools/ant3-workspace",
-    "plugins/tools/ant3-web",
+    "plugins/tools/ant3-search",
     "plugins/tools/ant3-documents",
     "plugins/tools/ant3-media",
     "plugins/tools/ant3-image",

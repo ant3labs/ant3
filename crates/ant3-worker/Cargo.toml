@@ -16,7 +16,7 @@ ant3-storage = { path = "../ant3-storage" }
 ant3-filesystem = { path = "../../plugins/tools/ant3-filesystem" }
 ant3-shell = { path = "../../plugins/tools/ant3-shell" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
-ant3-web = { path = "../../plugins/tools/ant3-web" }
+ant3-search = { path = "../../plugins/tools/ant3-search" }
 ant3-documents = { path = "../../plugins/tools/ant3-documents" }
 ant3-media = { path = "../../plugins/tools/ant3-media" }
 ant3-image = { path = "../../plugins/tools/ant3-image" }

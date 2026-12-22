@@ -85,7 +85,7 @@ impl ant3_shell::CommandChange for crate::workspaces::changes::CommandChange {
     }
 }
 
-impl ant3_web::WebHost for ToolHost {
+impl ant3_search::WebHost for ToolHost {
     fn deepseek_search_api_key(&self) -> Result<Option<String>> {
         self.store.deepseek_search_api_key().map_err(error)
     }
@@ -100,10 +100,10 @@ impl ant3_web::WebHost for ToolHost {
             .mark_useful_site(host, kind, topics)
             .map_err(error)
     }
-    fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<ant3_web::PublicPage>, bool)> {
+    fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<ant3_search::PublicPage>, bool)> {
         self.store.public_page(run, url)
     }
-    fn remember_public_page(&self, run: &str, page: ant3_web::PublicPage) {
+    fn remember_public_page(&self, run: &str, page: ant3_search::PublicPage) {
         self.store.remember_public_page(run, page);
     }
     fn peer_web_receipt(&self, run: &str, url: &str) -> Result<Option<Value>> {

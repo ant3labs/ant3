@@ -13,6 +13,27 @@ pub trait BrowserHost: Send + Sync {
 }
 
 pub fn plugin(host: Arc<dyn BrowserHost>, frames: FrameSink) -> StaticPlugin {
+    plugin_with_capabilities(host, frames, Vec::new())
+}
+
+pub fn plugin_with_web(
+    host: Arc<dyn BrowserHost>,
+    frames: FrameSink,
+    web_host: Arc<dyn ant3_search::WebHost>,
+    run: &str,
+) -> StaticPlugin {
+    plugin_with_capabilities(
+        host,
+        frames,
+        vec![ant3_search::web_fetch_capability(web_host, run)],
+    )
+}
+
+fn plugin_with_capabilities(
+    host: Arc<dyn BrowserHost>,
+    frames: FrameSink,
+    mut extra: Vec<Capability>,
+) -> StaticPlugin {
     let browser = Arc::new(Browser {
         host,
         frames,
@@ -23,9 +44,10 @@ pub fn plugin(host: Arc<dyn BrowserHost>, frames: FrameSink) -> StaticPlugin {
         let browser = browser.clone();
         async move { browser.execute(args, cancel).await }
     });
+    extra.insert(0, capability);
     StaticPlugin::new(
         PluginManifest::new("ant3-browser", "1.0.0", PluginKind::Tool),
-        vec![capability],
+        extra,
     )
 }
 

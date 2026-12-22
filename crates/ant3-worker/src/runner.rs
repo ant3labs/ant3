@@ -116,7 +116,7 @@ impl Tool for ClaimedTool {
             } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
             } else if name == "web_search" {
-                let hosts = ant3_web::web::approval(&super::tool_hosts::ToolHost {store:self.store.clone(),run:self.run.clone()}, &args)?;
+                let hosts = ant3_search::web::approval(&super::tool_hosts::ToolHost {store:self.store.clone(),run:self.run.clone()}, &args)?;
                 let prompt=format!("{name} · {} · {detail}",hosts.join(", "));
                 args["_approved_hosts"]=json!(hosts);
                 prompt
@@ -794,7 +794,7 @@ pub(super) async fn execute(
         }
         if let Some(root) = workspace {
             let host = Arc::new(super::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
-            for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_web::plugin(host,run), allows)? {
+            for tool in super::plugins::register_tools(&mut plugin_host, run, ant3_search::plugin(host,run), allows)? {
                 tools.push(tool.spec().name);
                 registry.tool(work_tool(tool)).map_err(core_error)?;
             }
@@ -865,7 +865,7 @@ pub(super) async fn execute(
     if web_sources {
         instructions.push_str(&web_research_guidance(
             &tools,
-            ant3_web::web::deepseek_search_ready(&super::tool_hosts::ToolHost {store:store.clone(),run:run.into()}),
+            ant3_search::web::deepseek_search_ready(&super::tool_hosts::ToolHost {store:store.clone(),run:run.into()}),
         ));
         if !solo && board.is_some() {
             instructions.push_str(" Share verified milestones early via platform.board.progress. Include dated sources, supporting passages and gaps in handoffs. Reuse peer evidence and check missing support or conflicts with focused passages. Set refresh=true when an independent or up-to-date check is needed.");

@@ -12,22 +12,40 @@ pub(super) fn plugins(
     root: std::path::PathBuf,
 ) -> Vec<StaticPlugin> {
     let sink: FrameSink = Arc::new(move |content, mime_type, data_base64| {
-        frames.put(content, Image { mime_type, data_base64 });
+        frames.put(
+            content,
+            Image {
+                mime_type,
+                data_base64,
+            },
+        );
     });
-    let browser = ant3_browser::plugin(
-        Arc::new(BrowserHost { store: store.clone(), root: root.clone() }),
+    let host = Arc::new(crate::tool_hosts::ToolHost {
+        store: store.clone(),
+        run: run.into(),
+    });
+    let browser = ant3_browser::plugin_with_web(
+        Arc::new(BrowserHost {
+            store: store.clone(),
+            root: root.clone(),
+        }),
         sink.clone(),
+        host.clone(),
+        run,
     );
-    let host = Arc::new(crate::tool_hosts::ToolHost {store:store.clone(),run:run.into()});
     let plugins = vec![
         browser,
-        ant3_documents::plugin(sink.clone(),host.clone(),root.clone()),
-        ant3_media::plugin(sink.clone(),host.clone(),root.clone()),
-        ant3_image::plugin(sink.clone(),host.clone(),root.clone()),
-        ant3_analysis::plugin(sink.clone(),host,root),
+        ant3_documents::plugin(sink.clone(), host.clone(), root.clone()),
+        ant3_media::plugin(sink.clone(), host.clone(), root.clone()),
+        ant3_image::plugin(sink.clone(), host.clone(), root.clone()),
+        ant3_analysis::plugin(sink.clone(), host, root),
     ];
     #[cfg(all(target_os = "macos", feature = "desktop"))]
-    let plugins = { let mut plugins = plugins; plugins.push(ant3_computer_use::plugin(sink)); plugins };
+    let plugins = {
+        let mut plugins = plugins;
+        plugins.push(ant3_computer_use::plugin(sink));
+        plugins
+    };
     plugins
 }
 
@@ -42,11 +60,17 @@ impl ant3_browser::BrowserHost for BrowserHost {
     }
 
     fn proxy(&self) -> ant3_plugin_api::Result<Option<String>> {
-        ant3_web::web::proxy().map_err(|error| error.code)
+        ant3_search::web::proxy().map_err(|error| error.code)
     }
 
     fn observe(&self, content: &Value) {
-        ant3_web::web::observe_browser(&crate::tool_hosts::ToolHost {store:self.store.clone(),run:String::new()}, content);
+        ant3_search::web::observe_browser(
+            &crate::tool_hosts::ToolHost {
+                store: self.store.clone(),
+                run: String::new(),
+            },
+            content,
+        );
     }
 }
 
@@ -136,8 +160,14 @@ impl Frames {
             })
             .flatten()
             .find(|o| {
-                matches!(o.call.name.as_str(), "browser" | "computer_use" | "visual_inspect" | "render_preview" | "data_analysis")
-                    && o.output.content["frame_id"] == *id
+                matches!(
+                    o.call.name.as_str(),
+                    "browser"
+                        | "computer_use"
+                        | "visual_inspect"
+                        | "render_preview"
+                        | "data_analysis"
+                ) && o.output.content["frame_id"] == *id
             })
             .map(|o| &o.call);
         if let Some(call) = call {

@@ -13,12 +13,12 @@
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、storage、models、core、plugin-api、plugin-host、workspace |
-| `ant3-browser` | Obscura 浏览器工具插件 | `ant3-plugin-api` |
+| `ant3-browser` | Obscura 浏览器运行时、browser 和 web_fetch 工具 | plugin-api、ant3-search |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
 | `ant3-documents` | 文档操作和文件运行时 | plugin-api、shell |
 | `ant3-filesystem` | 文件操作与检索 | plugin-api、documents |
-| `ant3-web` | Web 抓取、搜索与来源 | plugin-api、filesystem、documents |
+| `ant3-search` | web_search、搜索供应商、来源与引用；向 Browser 提供 web_fetch 能力实现 | plugin-api、filesystem、documents、obscura-dom |
 | `ant3-media`、`ant3-image`、`ant3-analysis` | 媒体、图像、分析 | plugin-api、documents |
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |

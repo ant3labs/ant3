@@ -49,11 +49,17 @@ for source in core_sources.rglob('*.rs'):
 assert not closure('ant3-plugin-api') & (packages.keys() | {'rusqlite'})
 assert not (closure('ant3-plugin-host') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-mcp') & {'ant3', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'}
-for name in ['ant3-browser', 'ant3-computer-use']:
-    assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'}), name
+assert not (
+    closure('ant3-browser')
+    - {'ant3-search', 'ant3-filesystem', 'ant3-documents', 'ant3-shell', 'ant3-plugin-api'}
+) & (packages.keys() | {'rusqlite'}), 'ant3-browser'
+assert not (
+    closure('ant3-search') - {'ant3-filesystem', 'ant3-documents', 'ant3-shell', 'ant3-plugin-api'}
+) & (packages.keys() | {'rusqlite'}), 'ant3-search'
+assert not (closure('ant3-computer-use') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'}), 'ant3-computer-use'
 tool_packages = {name for name, package in packages.items()
                  if Path(package['manifest_path']).is_relative_to(root / 'plugins/tools')}
-for name in tool_packages:
+for name in tool_packages - {'ant3-browser', 'ant3-search'}:
     assert not (closure(name) - (tool_packages | {'ant3-plugin-api'})) & (packages.keys() | {'rusqlite'}), name
 assert not (closure('ant3-link') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})
 assert not (closure('ant3-ssh') - {'ant3-link', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})

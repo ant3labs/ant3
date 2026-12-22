@@ -252,7 +252,7 @@ flowchart TB
 | `ant3-workspace` | `platform.workspace.list`、`platform.workspace.read`、`platform.workspace.write`、`platform.workspace.publish`、`platform.workspace.artifacts`、`platform.workspace.read_artifact`、`publish_file` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
 | `ant3-browser` | `browser` | 标签页、导航、快照、交互、提取、验证、上传下载 |
 | `ant3-computer-use` | `computer_use` | 驱动发现、系统授权、应用与窗口、截屏、键鼠和释放。原生依赖按平台裁剪 |
-| `ant3-web` | `web_search`、`web_fetch`、`information_sources`、`information_source_record` | 目标主机授权、检索、抓取、来源和引用记录 |
+| `ant3-search` | `web_search`、`information_sources`、`information_source_record` | 搜索供应商、浏览器搜索适配、来源和引用记录；web_fetch 由 Browser 注册 |
 | `ant3-documents` | `document_read`、`document_export`、`render_preview` | 解析、渲染预览、转换及导出 |
 | `ant3-media` | `media_inspect`、`media_export` | 媒体检查、转码和导出 |
 | `ant3-image` | `visual_inspect`、`image_create` | 图像检查、生成与编辑 |

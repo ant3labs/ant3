@@ -264,6 +264,7 @@ name = "ant3-browser"
 version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
+ "ant3-search",
  "base64 0.23.1",
  "obscura-browser",
  "reqwest 0.13.5",
@@ -486,6 +487,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-search"
+version = "0.1.0"
+dependencies = [
+ "ant3-documents",
+ "ant3-filesystem",
+ "ant3-plugin-api",
+ "async-trait",
+ "base64 0.23.1",
+ "encoding_rs",
+ "obscura-dom",
+ "reqwest 0.13.5",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ant3-server"
 version = "0.1.1"
 dependencies = [
@@ -583,22 +600,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ant3-web"
-version = "0.1.0"
-dependencies = [
- "ant3-documents",
- "ant3-filesystem",
- "ant3-plugin-api",
- "async-trait",
- "base64 0.23.1",
- "encoding_rs",
- "obscura-dom",
- "reqwest 0.13.5",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "ant3-worker"
 version = "0.1.0"
 dependencies = [
@@ -618,10 +619,10 @@ dependencies = [
  "ant3-platform",
  "ant3-plugin-api",
  "ant3-plugin-host",
+ "ant3-search",
  "ant3-session",
  "ant3-shell",
  "ant3-storage",
- "ant3-web",
  "ant3-workspace",
  "async-trait",
  "base64 0.23.1",

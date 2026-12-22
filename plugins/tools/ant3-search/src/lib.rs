@@ -1,5 +1,5 @@
 use ant3_plugin_api::tool::*;
-use ant3_plugin_api::{CancellationToken, StaticPlugin};
+use ant3_plugin_api::{CancellationToken, Capability, StaticPlugin};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -314,7 +314,6 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str) -> StaticPlugin {
     let useful = Arc::new(Mutex::new(web::Research::default()));
     let sources = Arc::new(Mutex::new(std::collections::VecDeque::new()));
     let tools = [
-        "web_fetch",
         "web_search",
         "information_sources",
         "information_source_record",
@@ -330,7 +329,21 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str) -> StaticPlugin {
         }) as Arc<dyn Tool>
     })
     .collect();
-    StaticPlugin::from_tools("ant3-web", tools)
+    StaticPlugin::from_tools("ant3-search", tools)
+}
+
+/// Build the page-reading capability for the Browser plugin. Search owns the
+/// hardened public-fetch implementation and Browser owns its user-visible
+/// registration alongside the Obscura runtime.
+pub fn web_fetch_capability(store: Arc<dyn WebHost>, run: &str) -> Capability {
+    let action = Action {
+        store,
+        run: run.into(),
+        name: "web_fetch",
+        useful: Arc::new(Mutex::new(web::Research::default())),
+        sources: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+    };
+    Capability::from_tool(Arc::new(action))
 }
 
 #[async_trait::async_trait]

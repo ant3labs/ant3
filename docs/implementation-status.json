@@ -236,7 +236,7 @@
       "plugins/tools/ant3-filesystem/src/lib.rs",
       "plugins/tools/ant3-shell/src/lib.rs",
       "plugins/tools/ant3-workspace/src/lib.rs",
-      "plugins/tools/ant3-web/src/lib.rs",
+      "plugins/tools/ant3-search/src/lib.rs",
       "plugins/tools/ant3-documents/src/lib.rs",
       "plugins/tools/ant3-media/src/lib.rs",
       "plugins/tools/ant3-image/src/lib.rs",
