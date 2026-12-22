@@ -12,7 +12,7 @@ pub struct Calendar {
 }
 
 impl Calendar {
-    fn next(&self, after: i64) -> PResult<i64> {
+    pub(super) fn next(&self, after: i64) -> PResult<i64> {
         let invalid = || fault(400, "invalid_task_calendar");
         let zone = self.timezone.parse::<Tz>().map_err(|_| invalid())?;
         let time = NaiveTime::parse_from_str(&self.time, "%H:%M").map_err(|_| invalid())?;

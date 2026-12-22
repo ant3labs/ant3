@@ -220,6 +220,54 @@ fn pause_schedule_storage(
     schedules::list_storage(store, Some(&id))
 }
 
+fn resume_schedule_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("resume")
+        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields).to_string();
+    let (record, _, _) = store.database().schedule_record_with_task(&id)?;
+    let (due, interval, calendar, paused, file, _, _, _) = record;
+    let at = now();
+    let next_due = if paused && due <= at {
+        Some(match (calendar, interval, file) {
+            (Some(rule), _, _) => serde_json::from_str::<schedules::Calendar>(&rule)?.next(at)?,
+            (_, Some(interval), _) => at - (at - due) % interval + interval,
+            (_, _, Some(_)) => at,
+            _ => return Err(fault(409, "expired_schedule_update_time_first")),
+        })
+    } else {
+        None
+    };
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().resume_schedule_command(
+        &scope,
+        &key,
+        &fingerprint,
+        &id,
+        next_due,
+        at,
+    )?;
+    schedules::list_storage(store, Some(&id))
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -280,6 +328,9 @@ impl Store {
                 ),
                 "platform.schedule.change" if args["action"].as_str() == Some("pause") => {
                     pause_schedule_storage(self, args, &root, turn)
+                }
+                "platform.schedule.change" if args["action"].as_str() == Some("resume") => {
+                    resume_schedule_storage(self, args, &root, turn)
                 }
                 _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };

@@ -198,6 +198,48 @@ impl crate::Database {
             )
         })
     }
+
+    pub fn resume_schedule_command(
+        &self,
+        scope: &str,
+        key: &str,
+        fingerprint: &str,
+        task: &str,
+        due: Option<i64>,
+        at: i64,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                scope,
+                key,
+                fingerprint,
+            )? {
+                return Ok(value);
+            }
+            schedule_record(tx, task)?
+                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            if let Some(due) = due {
+                set_schedule_due(tx, task, due)?;
+            }
+            set_schedule_paused(tx, task, false)?;
+            let response = serde_json::json!({"id":task,"paused":false});
+            crate::repositories::events::append_tx(
+                tx,
+                "board.schedule_changed",
+                task,
+                &serde_json::json!({"action":"resume","schedule":response}),
+                at,
+            )?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                scope,
+                key,
+                fingerprint,
+                response,
+            )
+        })
+    }
 }
 
 pub type ScheduleProjection = (i64, Option<i64>, Option<String>, bool, bool, bool);
