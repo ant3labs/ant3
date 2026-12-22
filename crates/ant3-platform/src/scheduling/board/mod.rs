@@ -197,21 +197,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         let root = value["root_id"].as_str().unwrap_or_default();
         let can_continue = board_read_models::can_continue(tx, root)?;
         let mut questions = pending_questions(tx, root, id)?;
-        let mut approvals = tx.prepare(
-            "SELECT a.id,a.prompt,a.run_id,a.expires_at,c.mode FROM run_approvals a
-             JOIN runs r ON r.id=a.run_id JOIN board_members m ON m.run_id=r.id
-             LEFT JOIN task_approval_context c ON c.approval_id=a.id AND c.root_id=m.root_id
-             WHERE m.root_id=?1 AND (?1=?2 OR m.task_id=?2) AND r.state='running' AND r.cancel_requested=0
-               AND a.decision IS NULL AND a.expires_at>?3 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
-             ORDER BY a.rowid")?;
-        for approval in approvals.query_map(params![root,id,now()], |row| {
-            let mode = row.get::<_,Option<String>>(4)?;
-            Ok(json!({"id":row.get::<_,String>(0)?,"kind":"approval","prompt":row.get::<_,String>(1)?,
-                "run_id":row.get::<_,String>(2)?,"expires_at":row.get::<_,i64>(3)?,"choices":["允许一次","拒绝"],
-                "approval_mode":mode,"can_allow_task":mode.is_some()}))
-        })? {
-            questions.push(approval?);
-        }
+        questions.extend(board_read_models::pending_approvals(tx, root, id, now())?);
         value["can_continue"] = json!(can_continue);
         if !questions.is_empty() {
             value["questions"] = json!(questions);
@@ -258,20 +244,20 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
         && let Some(review) = reviews.first()
         && review["created_at"].as_i64() >= value["created_at"].as_i64()
     {
-        let frozen: String = tx.query_row(
-            "SELECT review_result FROM runs WHERE review_task_id=? AND id=?",
-            params![id, review["run_id"].as_str()],
-            |r| r.get(0),
+        value["previous_result"] = board_read_models::review_result(
+            tx,
+            id,
+            review["run_id"].as_str().unwrap_or_default(),
         )?;
-        value["previous_result"] = serde_json::from_str(&frozen)?;
         value["previous_run_id"] = review["run_id"].clone();
     }
     value["reviews"] = json!(reviews);
     value["verification"] = board_read_models::verification(tx, id)?.unwrap_or(Value::Null);
     value["audits"] = json!(crate::audit::by_task(tx, id)?);
     if let Some(run) = value["run_id"].as_str().map(str::to_owned) {
-        let profile: Option<String> = tx.query_row("SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",[&run],|row|row.get(0)).optional()?;
-        if let Some(profile) = profile { value["execution_profile"] = serde_json::from_str(&profile)?; }
+        if let Some(profile) = board_read_models::execution_profile(tx, &run)? {
+            value["execution_profile"] = profile;
+        }
         if value["state"] == "completed" && completion != "reply" {
             let (files, truncated) = delivery::manifest(tx, id)?;
             let checks = value["result"]["observations"].as_array().into_iter().flatten().filter_map(|item| {
@@ -282,7 +268,7 @@ pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
             }).rev().take(32).collect::<Vec<_>>();
             let mut delivery = json!({"run_id":run,"artifacts":files,"artifacts_truncated":truncated,"checks":checks,"acceptance":value["acceptance"]});
             if let Some(audit) = value["audits"].as_array().and_then(|items|items.last())
-                && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)", params![id,audit["id"].as_str(),&run], |row|row.get::<_,bool>(0))? {
+                && board_read_models::audit_requested(tx, id, audit["id"].as_str().unwrap_or_default(), &run)? {
                 delivery["audit_state"] = audit["state"].clone();
                 delivery["review_level"] = value["review_level"].clone();
                 delivery["reviewer"] = audit["preset_name"].clone();
@@ -433,7 +419,10 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
     let t=task(tx,task_id)?;
     ant3_core::scheduling::board::validate_claim(&s,&t)?;
     if t["required_tools"].is_array() {
-        let raw:String=tx.query_row("SELECT snapshot FROM instances WHERE id=?",[s["instance_id"].as_str()],|r|r.get(0))?;
+        let raw = board_read_models::instance_snapshot(
+            tx,
+            s["instance_id"].as_str().unwrap_or_default(),
+        )?;
         let kind=AntKind::from_preset(s["preset_name"].as_str().unwrap(),s["preset_version"].as_str().unwrap());
         if !capable(tx,&Settings::load(tx)?,kind,&serde_json::from_str(&raw)?,&task_tools(tx,task_id)?)? {
             return Err(fault(403,"board_capability_mismatch"));

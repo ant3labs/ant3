@@ -473,6 +473,80 @@ pub fn task_root(tx: &Transaction<'_>, task: &str) -> PResult<String> {
     )?)
 }
 
+pub fn pending_approvals(
+    tx: &Transaction<'_>,
+    root: &str,
+    task: &str,
+    at: i64,
+) -> PResult<Vec<Value>> {
+    let mut statement = tx.prepare(
+        "SELECT a.id,a.prompt,a.run_id,a.expires_at,c.mode FROM run_approvals a
+         JOIN runs r ON r.id=a.run_id JOIN board_members m ON m.run_id=a.run_id
+         LEFT JOIN task_approval_context c ON c.approval_id=a.id AND c.root_id=m.root_id
+         WHERE m.root_id=?1 AND (?1=?2 OR m.task_id=?2) AND r.state='running' AND r.cancel_requested=0
+           AND a.decision IS NULL AND a.expires_at>?3 AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
+         ORDER BY a.rowid",
+    )?;
+    statement
+        .query_map(rusqlite::params![root, task, at], |row| {
+            let mode = row.get::<_, Option<String>>(4)?;
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "kind": "approval",
+                "prompt": row.get::<_, String>(1)?,
+                "run_id": row.get::<_, String>(2)?,
+                "expires_at": row.get::<_, i64>(3)?,
+                "choices": ["允许一次", "拒绝"],
+                "approval_mode": mode,
+                "can_allow_task": mode.is_some(),
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn review_result(tx: &Transaction<'_>, task: &str, run: &str) -> PResult<Value> {
+    let body: String = tx.query_row(
+        "SELECT review_result FROM runs WHERE review_task_id=? AND id=?",
+        rusqlite::params![task, run],
+        |row| row.get(0),
+    )?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+pub fn execution_profile(tx: &Transaction<'_>, run: &str) -> PResult<Option<Value>> {
+    let body: Option<String> = tx
+        .query_row(
+            "SELECT body FROM events WHERE subject=? AND kind='execution.profile' ORDER BY seq DESC LIMIT 1",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?;
+    body.map(|value| serde_json::from_str(&value).map_err(Into::into))
+        .transpose()
+}
+
+pub fn audit_requested(
+    tx: &Transaction<'_>,
+    task: &str,
+    audit: &str,
+    run: &str,
+) -> PResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND kind='board.audit_requested' AND json_extract(body,'$.id')=? AND json_extract(body,'$.source_run_id')=?)",
+        rusqlite::params![task, audit, run],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String> {
+    Ok(tx.query_row(
+        "SELECT snapshot FROM instances WHERE id=?",
+        [instance],
+        |row| row.get(0),
+    )?)
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,
