@@ -134,17 +134,28 @@ fn prepare_enabled(tx: &Transaction<'_>, on: bool, settings: &Settings) -> PResu
     Ok(true)
 }
 
+struct AssistanceClaimPlan {
+    task: String,
+    root: String,
+    agent: String,
+    preset: String,
+    version: String,
+    stimulus: f64,
+    threshold: f64,
+}
+
 // Sample each peer once per signal revision. Repeated scheduler ticks do not
 // increase a faint trail's probability of attracting help.
 fn respond_to_checks(
     tx: &Transaction<'_>,
     settings: &Settings,
     idle: &[(String, String, String)],
-) -> PResult<()> {
+) -> PResult<Vec<AssistanceClaimPlan>> {
     use crate::board::{demand, workshop};
     if idle.is_empty() || !demand::allowed(settings) {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    let mut plans = Vec::new();
     let checks = ant3_storage::repositories::selfselect::assistance_checks(tx)?;
     for (root, start, key, owner) in checks {
         let trail = demand::trail(start, &key);
@@ -199,66 +210,20 @@ fn respond_to_checks(
                 Err(e) => return Err(e),
             };
             if work["created"] == true {
-                claim_open(
-                    tx,
-                    Claim {
-                        task_id: work["task_id"].as_str().unwrap(),
-                        root: &root,
-                        agent,
-                        preset,
-                        version,
-                        stimulus,
-                        threshold,
-                    },
-                )?;
+                plans.push(AssistanceClaimPlan {
+                    task: work["task_id"].as_str().unwrap().to_owned(),
+                    root: root.clone(),
+                    agent: agent.clone(),
+                    preset: preset.clone(),
+                    version: version.clone(),
+                    stimulus,
+                    threshold,
+                });
             }
             break;
         }
     }
-    Ok(())
-}
-
-fn claim_open(tx: &Transaction<'_>, c: Claim<'_>) -> PResult<()> {
-    let input = c.input();
-    let reason = c.reason();
-    let Claim {
-        task_id,
-        root,
-        agent,
-        preset,
-        version,
-        stimulus,
-        threshold,
-    } = c;
-    let run = new_id();
-    ant3_storage::repositories::board_transitions::claim_self_selected(
-        tx,
-        ant3_storage::repositories::board_transitions::SelfSelection {
-            task: task_id,
-            agent,
-            run: &run,
-            preset,
-            version,
-            input: &input,
-            reason: &reason,
-            at: now(),
-        },
-    )?;
-    crate::board::invite_member(tx, agent, root, task_id, &run)?;
-    crate::energy::reserve(tx, root, &run)?;
-    event(
-        tx,
-        "swarm.self_selected",
-        task_id,
-        json!({"instance_id":agent,"preset_name":preset,"run_id":run,"stimulus":stimulus,"threshold":threshold}),
-    )?;
-    event(
-        tx,
-        "run.queued",
-        &run,
-        json!({"instance_id":agent,"board_task_id":task_id,"self_selected":true}),
-    )?;
-    Ok(())
+    Ok(plans)
 }
 
 impl Store {
@@ -281,7 +246,41 @@ impl Store {
             .into_iter()
             .map(|agent| (agent.instance, agent.preset, agent.version))
             .collect::<Vec<_>>();
-        self.board_transaction(|tx| respond_to_checks(tx, &settings, &idle))
+        let plans = self.board_transaction(|tx| respond_to_checks(tx, &settings, &idle))?;
+        for plan in plans {
+            self.apply_assistance_claim(plan)?;
+        }
+        Ok(())
+    }
+
+    fn apply_assistance_claim(&self, plan: AssistanceClaimPlan) -> PResult<()> {
+        let claim = Claim {
+            task_id: &plan.task,
+            root: &plan.root,
+            agent: &plan.agent,
+            preset: &plan.preset,
+            version: &plan.version,
+            stimulus: plan.stimulus,
+            threshold: plan.threshold,
+        };
+        let input = claim.input();
+        let reason = claim.reason();
+        let run = new_id();
+        self.database().claim_self_selected(
+            &ant3_storage::repositories::selfselect::SelfSelectedClaim {
+                task: claim.task_id,
+                root: claim.root,
+                agent: claim.agent,
+                preset: claim.preset,
+                version: claim.version,
+                input: &input,
+                reason: &reason,
+                run: &run,
+                stimulus: claim.stimulus,
+                threshold: claim.threshold,
+                at: now(),
+            },
+        )
     }
 
     fn claim_open_from_storage(&self, settings: &Settings, at: i64) -> PResult<()> {
