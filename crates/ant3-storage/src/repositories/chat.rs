@@ -55,6 +55,12 @@ pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
     Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0", [], |row| row.get(0))?)
 }
 
+impl crate::Database {
+    pub fn chat_messages_before(&self, before: i64, limit: usize) -> PResult<Vec<ChatEventRow>> {
+        self.transaction(|tx| messages_before(tx, before, limit))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ActivityRow {
     pub seq: i64,

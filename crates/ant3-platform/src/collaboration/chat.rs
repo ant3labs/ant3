@@ -57,11 +57,12 @@ impl Store {
     }
 
     pub fn channel_messages(&self, before: Option<i64>) -> PResult<Value> {
-        let mut messages = self.transaction(|tx|
-            ant3_storage::repositories::chat::messages_before(
-                tx, before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1,
-            )
-        )?.into_iter().map(channel_message).collect::<PResult<Vec<_>>>()?;
+        let mut messages = self
+            .database()
+            .chat_messages_before(before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1)?
+            .into_iter()
+            .map(channel_message)
+            .collect::<PResult<Vec<_>>>()?;
         let has_more = messages.len() > crate::limits::CHAT_MESSAGE_PAGE;
         messages.truncate(crate::limits::CHAT_MESSAGE_PAGE);
         Ok(json!({"messages":messages,"has_more":has_more}))
