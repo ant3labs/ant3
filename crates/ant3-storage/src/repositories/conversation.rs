@@ -404,3 +404,9 @@ pub fn user_turn(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, Vec<Str
     requests.reverse();
     Ok((boundary.0, boundary.1, requests))
 }
+
+impl crate::Database {
+    pub fn conversation_user_turn(&self, root: &str) -> PResult<(i64, i64, Vec<String>)> {
+        self.transaction(|tx| user_turn(tx, root))
+    }
+}

@@ -1,4 +1,3 @@
-use ant3_storage::repositories::resource_ids::{resolve, ResourceKind};
 use crate::store::Store;
 use ant3_core::board::task_reference;
 use ant3_storage::error::{PResult, fault};
@@ -6,8 +5,6 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use ant3_core::limits::CONVERSATION_OLDER_EXCERPTS as OLDER_TURNS;
-use ant3_core::limits::CONVERSATION_RECENT_TURNS as RECENT_TURNS;
 const PREFACE: &str = "\n\nMain conversation before the current request (JSON, oldest to newest within each list).\n\
     The user fields contain earlier operator messages. Carry forward decisions, constraints \
     and unfinished work that still apply to your current assignment. The latest user request \
@@ -112,59 +109,6 @@ fn shorten(mut turn: Value, user_limit: usize, reply_limit: usize) -> Value {
     turn
 }
 
-fn referenced_turn(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
-    let row = ant3_storage::repositories::conversation::turn(tx, id)?;
-    let Some(row) = row else { return Ok(None) };
-    let mut turn: Value = serde_json::from_str(&row)?;
-    index_delivered(tx, &mut turn)?;
-    Ok(Some(shorten(turn, 2400, 4800)))
-}
-
-// Build a trusted index before shortening replies. A link cannot grant access
-// to another root's files, even if the task output contains a forged ID.
-fn index_delivered(tx: &Transaction<'_>, turn: &mut Value) -> PResult<()> {
-    if turn["state"] != "completed" {
-        return Ok(());
-    }
-    let Some(reply) = turn["reply"].as_str() else {
-        return Ok(());
-    };
-    let artifacts = ant3_storage::repositories::conversation::delivered_artifacts(
-        tx,
-        turn["task_id"].as_str().unwrap(),
-        reply,
-    )?
-    .into_iter()
-    .map(|row| {
-        let mut file = json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
-        if let Some(text) = row.content
-            && crate::workspaces::digest(&text) == row.digest
-        {
-            let mut offset = 0;
-            let mut outline = Vec::new();
-            for line in text.split_inclusive('\n') {
-                let heading = line.trim_start_matches('#');
-                if heading.len() != line.len() && heading.starts_with(' ') {
-                    outline.push(json!([offset, excerpt(heading.trim(), 80)]));
-                    if outline.len() >= 16 {
-                        break;
-                    }
-                }
-                offset += line.chars().count();
-            }
-            if !outline.is_empty() {
-                file["outline"] = json!(outline);
-            }
-        }
-        Ok(file)
-    })
-    .collect::<PResult<Vec<_>>>()?;
-    if !artifacts.is_empty() {
-        turn["readable_artifacts"] = json!(artifacts);
-    }
-    Ok(())
-}
-
 fn index_delivered_database(
     database: &ant3_storage::Database,
     turn: &mut Value,
@@ -245,86 +189,6 @@ pub(crate) fn delivered_to_database(
         }))
 }
 
-
-pub(super) fn freeze_for_reply(
-    tx: &Transaction<'_>,
-    task: &str,
-    instructions: &str,
-    reply_to: Option<&str>,
-) -> PResult<Option<(String, String)>> {
-    let source = match task_reference(instructions) {
-        Some((id, _)) => resolve(tx, ResourceKind::Task, id)?.unwrap_or_default(),
-        None => String::new(),
-    };
-    let source = source.as_str();
-    let mut quoted = if source.is_empty() {
-        None
-    } else {
-        referenced_turn(tx, source)?
-    };
-    let mut route = None;
-    if let Some(instance) = reply_to {
-        let invalid_target = || fault(400, "invalid_reply_target");
-        let turn = quoted.as_mut().ok_or_else(invalid_target)?;
-        let instance = resolve(tx, ResourceKind::Instance, instance)?
-            .ok_or_else(invalid_target)?;
-        let (name, version, assignment, output) =
-            ant3_storage::repositories::conversation::reply_target(tx, source, &instance)?
-                .ok_or_else(invalid_target)?;
-        turn["reply_to"] = shorten(
-            json!({
-                "instance_id": instance, "preset_name": name, "preset_version": version,
-                "user": assignment, "reply": output,
-            }),
-            1500,
-            3200,
-        );
-        route = Some((name, version));
-    }
-    let turns = ant3_storage::repositories::conversation::turns_except(
-        tx,
-        task,
-        source,
-        RECENT_TURNS + OLDER_TURNS,
-    )?;
-    if turns.is_empty() && quoted.is_none() {
-        return Ok(None);
-    }
-    let mut recent = Vec::new();
-    let mut older = Vec::new();
-    for (index, turn) in turns.iter().enumerate().rev() {
-        let mut turn: Value = serde_json::from_str(turn)?;
-        if index < RECENT_TURNS && source.is_empty() {
-            index_delivered(tx, &mut turn)?;
-        }
-        if index < RECENT_TURNS {
-            recent.push(shorten(turn, 1500, 2000));
-        } else {
-            older.push(shorten(turn, 350, 450));
-        }
-    }
-    if task == source {
-        // Keep the current thread, without unrelated workshop history.
-        recent.clear();
-        older.clear();
-        let turns =
-            ant3_storage::repositories::conversation::continuation_history(tx, task, RECENT_TURNS)?;
-        for turn in turns.iter().rev() {
-            recent.push(shorten(serde_json::from_str(turn)?, 1500, 2000));
-        }
-    }
-    let snapshot = ConversationContext {
-        older_turn_excerpts: older,
-        recent_turns: recent,
-        referenced_task: quoted,
-    };
-    ant3_storage::repositories::conversation::save_context(
-        tx,
-        task,
-        &serde_json::to_string(&snapshot)?,
-    )?;
-    Ok(route)
-}
 
 impl Store {
     /// Search completed workshop deliveries on demand. Pin only the verified

@@ -2,7 +2,7 @@
 //! Observation never dispatches work. Peers may take a check in place or
 //! explicitly recruit through the same atomic opportunity path as open.
 use super::*;
-use ant3_core::algorithms::traces::{TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
+use ant3_core::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
 use std::collections::BTreeSet;
 
 pub(crate) use ant3_core::workshop::demand::trail;
@@ -23,24 +23,24 @@ impl Store {
         if !allowed(&settings) {
             return Ok(Vec::new());
         }
-        self.board_transaction(|tx| observe(tx, run, &settings))
+        observe(self, run, &settings)
     }
 }
 
-fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<Value>> {
+fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>> {
     let mut visible = vec![];
-    let root = ant3_storage::repositories::demand::active_root_for_run(tx, run)?;
+    let root = store.database().demand_active_root(run)?;
     let Some(root) = root else { return Ok(visible) };
-    let start = ant3_storage::repositories::board_workshop::cycle(tx, &root)?;
-    let goal = ant3_storage::repositories::board_workshop::goal_view(tx, &root)?;
+    let start = store.database().workshop_cycle(&root)?;
+    let goal = store.database().workshop_goal(&root)?;
     if goal["can_recruit"] != true {
         return Ok(visible);
     }
     let ledger = ant3_core::workshop::coverage::summary(
-        ant3_storage::repositories::coverage::view_rows(tx, &root, start)?,
+        store.database().coverage_rows(&root, start)?,
     );
     if ledger["areas"].as_array().unwrap().is_empty() {
-        return probe(tx, &root, start, run, settings);
+        return probe(store, &root, start, run, settings);
     }
     let open = ledger["areas"]
         .as_array()
@@ -78,7 +78,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
         })
         .collect::<Vec<_>>();
     for (seq, query, text, obstacle) in
-        ant3_storage::repositories::demand::observations(tx, run, start)?
+        store.database().demand_observations(run, start)?
     {
         cursor = seq;
         let amount = if obstacle {
@@ -105,7 +105,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
     if cursor == 0 {
         return Ok(visible);
     }
-    let crowd = ant3_storage::repositories::demand::crowd_count(tx, &root)?;
+    let crowd = store.database().demand_crowd_count(&root)?;
     let mut signals = vec![];
     for (a, delta) in open.into_iter().zip(deltas) {
         if delta == 0. {
@@ -113,33 +113,26 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
         }
         let key = a["key"].as_str().unwrap();
         let id = trail(start, key);
-        let before = strength(tx, &root, &id)?;
+        let before = strength(store, &root, &id)?;
         let change = delta.max(-before);
         if change == 0. {
             continue;
         }
-        crate::traces::deposit(tx, &root, &id, "blocker", change, "research", Some(run))?;
-        let current = strength(tx, &root, &id)?;
+        deposit(store, settings, &root, &id, change, Some(run))?;
+        let current = strength(store, &root, &id)?;
         let stimulus = crate::division::stimulus(current, crowd);
         signals.push(json!({"trail":id,"strength":current,"stimulus":stimulus}));
         if current <= 0. || current < settings.traces.perception_threshold || change < 0. {
             continue;
         }
-        if ant3_storage::repositories::demand::insert_assist_offer(tx, &root, start, key, run)? {
+        if store.database().demand_insert_assist_offer(&root, start, key, run)? {
             let signal = json!({
                 "key":key,
                 "objective":a["objective"],
                 "read_only":true,
                 "stimulus":stimulus
             });
-            ant3_storage::repositories::board_workshop::signal_tx(
-                tx,
-                &root,
-                run,
-                "offered",
-                &signal,
-                now(),
-            )?;
+            store.database().workshop_signal(&root, run, "offered", &signal, now())?;
             visible.push(json!({"gap_key":key,"stimulus":stimulus}));
         }
     }
@@ -149,8 +142,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
             .unwrap()
             .total_cmp(&a["stimulus"].as_f64().unwrap())
     });
-    event(
-        tx,
+    store.database().append_event(
         "research.demand",
         run,
         json!({"cursor":cursor,"blocked":blocked,"progress":progress,"signals":signals,"offers":visible.len()}),
@@ -162,7 +154,7 @@ fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<
 // investigates a blocker. Only the owner's bounded query can become an objective.
 // Search result text, page bodies and raw URLs never become instructions.
 fn probe(
-    tx: &Transaction<'_>,
+    store: &Store,
     root: &str,
     start: i64,
     run: &str,
@@ -181,7 +173,7 @@ fn probe(
     let mut topics = BTreeMap::<String, Topic>::new();
     let mut reads = BTreeMap::<String, (i64, bool)>::new();
     for (seq, query, url, blocked, raw_links, has_text, tool) in
-        ant3_storage::repositories::demand::probe_observations(tx, run, start)?
+        store.database().demand_probe_observations(run, start)?
     {
         if tool == "platform.board.delivery" {
             break;
@@ -210,11 +202,11 @@ fn probe(
     }
     // Compare against the user's objective before considering friction. Use
     // the last request for an elliptical follow-up with no lexical anchors.
-    let goal = ant3_storage::repositories::demand::task_instructions(tx, root)?;
+    let goal = store.database().demand_task_instructions(root)?;
     let mut anchors = terms(&goal);
     let overlaps = |words: &BTreeSet<String>| topics.values().any(|t| !t.words.is_disjoint(words));
     if !overlaps(&anchors) {
-        for prior in user_turn(tx, root)?.2.iter().rev() {
+        for prior in store.database().conversation_user_turn(root)?.2.iter().rev() {
             anchors = terms(prior);
             if overlaps(&anchors) {
                 break;
@@ -263,29 +255,18 @@ fn probe(
         })
         .max();
     let Some((affinity, obstacles, receipt, query)) = candidate else {
-        ant3_storage::repositories::demand::delete_probe(tx, root)?;
+        store.database().demand_delete_probe(root)?;
         return Ok(vec![]);
     };
     let key = format!("probe-{}", trail(start, &query.to_lowercase()));
     let id = trail(start, &key);
-    if !ant3_storage::repositories::demand::upsert_probe(
-        tx, root, start, &key, query, run, receipt,
-    )? {
+    if !store.database().demand_upsert_probe(root, start, &key, query, run, receipt)? {
         return Ok(vec![]);
     }
-    crate::traces::deposit(
-        tx,
-        root,
-        &id,
-        "blocker",
-        TRACE_AGENT_AMOUNT,
-        "research",
-        Some(run),
-    )?;
-    let current = strength(tx, root, &id)?;
+    deposit(store, settings, root, &id, TRACE_AGENT_AMOUNT, Some(run))?;
+    let current = strength(store, root, &id)?;
     let stimulus = crate::division::stimulus(current, 1);
-    event(
-        tx,
+    store.database().append_event(
         "research.probe",
         run,
         json!({"trail":id,"receipt":receipt,
@@ -299,8 +280,47 @@ fn probe(
     ])
 }
 
-fn strength(tx: &Transaction<'_>, root: &str, id: &str) -> PResult<f64> {
-    Ok(crate::traces::trace_view(tx, root, id)?
-        .and_then(|v| v["strength"].as_f64())
+fn strength(store: &Store, root: &str, id: &str) -> PResult<f64> {
+    let half_life = store.settings_config()?.traces.half_life_ms();
+    Ok(store
+        .database()
+        .trace_view(root, id)?
+        .map(|(_, value, _, _, updated_at)| {
+            effective_strength_with(value, updated_at, now(), half_life)
+        })
         .unwrap_or_default())
+}
+
+fn deposit(
+    store: &Store,
+    settings: &Settings,
+    root: &str,
+    key: &str,
+    amount: f64,
+    source_run: Option<&str>,
+) -> PResult<bool> {
+    let existing = store.database().trace_view(root, key)?;
+    let at = now();
+    let base = existing
+        .map(|(_, value, _, _, updated_at)| {
+            effective_strength_with(value, updated_at, at, settings.traces.half_life_ms())
+        })
+        .unwrap_or_default();
+    let strength = if amount < 0.0 {
+        penalize(base, -amount)
+    } else {
+        reinforce_with(base, amount, settings.traces.max_strength)
+    };
+    store.database().write_trace(
+        ant3_storage::repositories::traces::TraceWriteCommand {
+            root,
+            key,
+            kind: "blocker",
+            amount,
+            strength,
+            reason: "research",
+            source_run,
+            at,
+        },
+    )
 }

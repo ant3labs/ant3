@@ -51,36 +51,6 @@ pub(crate) fn fingerprint(
     Ok(serde_json::to_string(&(input, digests))?)
 }
 
-pub(crate) fn insert(
-    tx: &Transaction<'_>,
-    task: &str,
-    attachments: &[AttachmentInput],
-) -> PResult<()> {
-    if attachments.is_empty() {
-        return Ok(());
-    }
-    let (count, bytes) = ant3_storage::registry::board::attachment_usage(tx, task)?;
-    if count + attachments.len() > MAX_ATTACHMENTS
-        || bytes
-            + attachments
-                .iter()
-                .map(|item| item.content.len())
-                .sum::<usize>()
-            > MAX_ATTACHMENT_BYTES
-    {
-        return Err(fault(413, "task_attachments_limit"));
-    }
-    let records = attachments
-        .iter()
-        .map(|item| ant3_storage::registry::board::AttachmentRecord {
-            name: &item.name,
-            media_type: &item.media_type,
-            content: &item.content,
-        })
-        .collect::<Vec<_>>();
-    ant3_storage::registry::board::insert_attachments(tx, task, count, &records)
-}
-
 pub(super) fn metadata(tx: &Transaction<'_>, task: &str) -> PResult<Vec<Metadata>> {
     Ok(ant3_storage::registry::board::attachment_metadata(tx, task)?
         .into_iter()
@@ -180,22 +150,5 @@ impl PublicationFiles<'_> {
         }
     }
 
-    pub(super) fn insert(&self, tx: &Transaction<'_>, task: &str) -> PResult<()> {
-        let file = match self {
-            Self::Inline(items) => return insert(tx, task, items),
-            Self::Preserved(file) => file,
-        };
-        ant3_storage::registry::board::insert_preserved_attachment(
-            tx,
-            ant3_storage::registry::board::PreservedAttachmentRecord {
-                task,
-                workshop: file.workshop,
-                artifact: file.artifact,
-                digest: file.digest,
-                name: file.name,
-                media_type: file.media_type,
-                max_bytes: MAX_ATTACHMENT_BYTES,
-            },
-        )
-    }
+
 }

@@ -111,6 +111,58 @@ pub fn upsert_probe(
     )? != 0)
 }
 
+impl crate::Database {
+    pub fn demand_active_root(&self, run: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| active_root_for_run(tx, run))
+    }
+
+    pub fn demand_observations(&self, run: &str, cycle: i64) -> PResult<Vec<DemandObservation>> {
+        self.transaction(|tx| observations(tx, run, cycle))
+    }
+
+    pub fn demand_crowd_count(&self, root: &str) -> PResult<usize> {
+        self.transaction(|tx| crowd_count(tx, root))
+    }
+
+    pub fn demand_insert_assist_offer(
+        &self,
+        root: &str,
+        cycle: i64,
+        key: &str,
+        run: &str,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| insert_assist_offer(tx, root, cycle, key, run))
+    }
+
+    pub fn demand_probe_observations(
+        &self,
+        run: &str,
+        cycle: i64,
+    ) -> PResult<Vec<ProbeObservation>> {
+        self.transaction(|tx| probe_observations(tx, run, cycle))
+    }
+
+    pub fn demand_task_instructions(&self, root: &str) -> PResult<String> {
+        self.transaction(|tx| task_instructions(tx, root))
+    }
+
+    pub fn demand_delete_probe(&self, root: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| delete_probe(tx, root))
+    }
+
+    pub fn demand_upsert_probe(
+        &self,
+        root: &str,
+        cycle: i64,
+        key: &str,
+        objective: &str,
+        run: &str,
+        receipt: i64,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| upsert_probe(tx, root, cycle, key, objective, run, receipt))
+    }
+}
+
 pub fn probe_objective(
     tx: &Transaction<'_>,
     root: &str,

@@ -12,6 +12,7 @@ pub struct ContinueBoardTaskCommand<'a> {
     pub instructions: &'a str,
     pub acceptance: &'a str,
     pub context: Option<&'a str>,
+    pub route: Option<crate::repositories::board_publish::RoutePublication<'a>>,
     pub attachments: &'a [crate::repositories::board_publish::InlineAttachment<'a>],
     pub max_attachments: usize,
     pub max_attachment_bytes: usize,
@@ -91,6 +92,23 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
     crate::repositories::schedules::clear_conversation_context(tx, command.task)?;
     if let Some(context) = command.context {
         crate::repositories::conversation::save_context(tx, command.task, context)?;
+    }
+    if let Some(route) = &command.route {
+        crate::repositories::board_provision::provision_in_tx(
+            tx,
+            &crate::repositories::board_provision::ProvisionBoardTaskCommand {
+                task: command.task,
+                expected_created_at: command.at,
+                preset_name: route.name,
+                preset_version: route.version,
+                reason: route.reason,
+                snapshot: route.snapshot,
+                prompt: route.prompt,
+                max_workers: route.max_workers,
+                max_instances: route.max_instances,
+                at: command.at,
+            },
+        )?;
     }
     let previous_input_seq = crate::repositories::board::previous_input_seq(tx, command.task)?;
     crate::repositories::events::append_tx(

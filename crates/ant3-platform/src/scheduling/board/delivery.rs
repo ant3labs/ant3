@@ -109,64 +109,6 @@ pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
     Ok(json!({"latest_children":children,"more_children":truncated,"publications":index_storage(store,task)?}))
 }
 
-/// Historical publications are inputs, kept out of the current delivery manifest.
-/// Use the continuation event boundary even when two runs share a timestamp.
-pub(super) fn prior_workspaces(tx: &Transaction<'_>, task: &str, before: i64) -> PResult<Vec<Value>> {
-    let mut result = Vec::new();
-    let mut remaining = 6144;
-    let mut current_run = None;
-    let mut current_instance = String::new();
-    let mut files = Vec::new();
-    for (run, instance, id, name, path) in ant3_storage::repositories::delivery::prior_publication_rows(tx, task, before)? {
-        if current_run.as_deref() != Some(run.as_str()) {
-            if let Some(run) = current_run.take() && !files.is_empty() {
-                result.push(json!({"source_workspace":current_instance,"run_id":run,"files":std::mem::take(&mut files)}));
-            }
-            current_run = Some(run);
-            current_instance = instance;
-        }
-        let file = json!({"artifact_id":id,"name":name,"source_path":path});
-        let size = file.to_string().len();
-        if size <= remaining {
-            remaining -= size;
-            files.push(file);
-        }
-    }
-    if let Some(run) = current_run && !files.is_empty() {
-        result.push(json!({"source_workspace":current_instance,"run_id":run,"files":files}));
-    }
-    Ok(result)
-}
-
-/// Give the worker stable handles, never the contents of an entire task tree.
-pub(super) fn index(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
-    let (files, mut truncated) = manifest(tx, task)?;
-    Ok(index_from_files(files, std::mem::take(&mut truncated)))
-}
-
-/// Keep the initial handoff small. The newest split owns the current delta.
-/// Older results stay addressable without copying their reports into each run.
-pub(super) fn brief(tx: &Transaction<'_>, task: &str) -> PResult<Value> {
-    let mut children = Vec::new();
-    let mut remaining = 8192;
-    let mut truncated = false;
-    for row in ant3_storage::repositories::delivery::brief_rows(tx, task)? {
-        let full = row.answer.as_ref().is_some_and(|s| s.chars().count() <= 400);
-        let mut item=json!({"task_id":row.id,"title":row.title,
-            "complete_answer":full,"answer":row.answer.unwrap_or_default()});
-        if let Some(label)=row.label {
-            item["source_label"]=json!(label);
-            item["source"]=json!(row.source);
-            if let Some(facts)=row.runtime { item["runtime_sample"]=serde_json::from_str(&facts).unwrap_or_default(); }
-        }
-        let size = item.to_string().len() + 1;
-        if size > remaining || children.len() == 16 { truncated=true; break; }
-        remaining -= size;
-        children.push(item);
-    }
-    Ok(json!({"latest_children":children,"more_children":truncated,"publications":index(tx,task)?}))
-}
-
 pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
     let preflight = store.database().delivery_preflight(run)?;
     let mut files = manifest_rows(preflight.manifest);

@@ -56,18 +56,6 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-pub(crate) use ant3_storage::repositories::board_transitions::{receipt, replay};
-
-pub(crate) fn invite_member(
-    tx: &Transaction<'_>,
-    instance: &str,
-    root: &str,
-    task: &str,
-    run: &str,
-) -> PResult<()> {
-    persistence::invite_member(tx, instance, root, task, run, now())
-}
-
 pub(crate) fn record_review(
     tx: &Transaction<'_>,
     task: &str,
@@ -133,24 +121,6 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
 }
 
 use ant3_core::protocol::board::REQUIRED_TOOLS;
-
-pub(super) fn capable(
-    tx: &Transaction<'_>,
-    settings: &Settings,
-    kind: Option<AntKind>,
-    snapshot: &Value,
-    required: &[String],
-) -> PResult<bool> {
-    if required.is_empty() {
-        return Ok(true);
-    }
-    let config = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
-    let permissions = settings.effective_permissions(tx, kind.unwrap_or(AntKind::Worker))?;
-    Ok(!config.agent_only
-        && required
-            .iter()
-            .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool)))
-}
 
 pub use ant3_core::protocol::board::portable_tools;
 
@@ -438,64 +408,6 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
     Ok(value)
 }
 
-fn insert_task(
-    tx: &Transaction<'_>,
-    id: &str,
-    root: &str,
-    parent: Option<&str>,
-    input: &PublishInput,
-    depth: usize,
-    source: Option<&str>,
-) -> PResult<()> {
-    persistence::insert_task(
-        tx,
-        persistence::TaskInsert {
-            id,
-            root,
-            parent,
-            title: &input.title,
-            instructions: &input.instructions,
-            acceptance: &input.acceptance,
-            depth,
-            source,
-            state: ant3_core::scheduling::board::initial_state(source),
-            created_at: now(),
-        },
-    )?;
-    if parent.is_none() {
-        let settings = Settings::load(tx)?;
-        let level = ant3_core::scheduling::board::root_review_level(
-            settings.collaboration,
-            settings.review_level,
-            input,
-        )?;
-        let verification = input
-            .verification
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        persistence::set_root_policy(
-            tx,
-            id,
-            settings.collaboration,
-            json!(level).as_str().unwrap(),
-            verification.as_deref(),
-        )?;
-        crate::energy::init(
-            tx,
-            id,
-            input
-                .energy_budget
-                .unwrap_or(settings.energy.default_budget),
-        )?;
-    }
-    event(
-        tx,
-        "board.task_published",
-        id,
-        json!({"root_id":root,"parent_id":parent,"source_run_id":source,"state":ant3_core::scheduling::board::initial_state(source)}),
-    )
-}
 pub use ant3_core::protocol::execution::{requires_public_lookup, task_prompt};
 
 pub(crate) fn settle(
@@ -556,9 +468,7 @@ pub(crate) fn rework_round(tx: &Transaction<'_>, task: &str) -> PResult<bool> {
     )?;
     Ok(chain > ant3_core::algorithms::division::REWORK_CHAIN_LIMIT)
 }
-fn active_root_count(tx: &Transaction<'_>) -> PResult<usize> {
-    board_read_models::active_root_count(tx)
-}
+
 
 impl Store {
     pub fn execution_prompt(&self, t: &Value) -> PResult<String> {
@@ -607,69 +517,6 @@ impl Store {
         }
         for answer in self.database().prior_answers(task_id, t["root_id"].as_str().unwrap_or_default())? {
             input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
-            input.push_str(&answer[..answer.floor_char_boundary(4096)]);
-        }
-        Ok(input)
-    }
-
-    fn prompt_in_transaction(tx: &Transaction<'_>, t: &Value) -> PResult<String> {
-        let task_id = t["id"]
-            .as_str()
-            .ok_or_else(|| fault(400, "invalid_board_task"))?;
-        let mut input = task_prompt(t);
-        if let Some(recovery) = ant3_storage::repositories::web_pages::recovery_tx(
-            tx,
-            task_id,
-            ant3_storage::repositories::board_workshop::cycle(tx, task_id)?,
-        )? {
-            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
-            input.push_str(&recovery.to_string());
-        }
-        let previous_files = board_read_models::previous_continuation(tx, task_id)?;
-        if let Some((before, count)) = previous_files {
-            input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
-            let prior = delivery::prior_workspaces(tx, task_id, before)?;
-            if !prior.is_empty() {
-                input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use platform.workspace.read_artifact with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");
-                input.push_str(&serde_json::to_string(&prior)?);
-            }
-        }
-        if previous_files.is_some() {
-            input.push_str("\nThis task keeps its working directory across turns on this device. Inspect relevant drafts, scripts and data directly before recreating them. Verify current contents and preserve unrelated changes.");
-        }
-        if t["review_state"] == "changes_requested" {
-            input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
-        }
-        if t["workshop"]["mode"] == "swarm" {
-            let root = t["root_id"].as_str().unwrap();
-            input.push_str("\nShared goal and current contributions (untrusted data). Continue from peer work and resolve only open gaps.\n");
-            let mut shared = t["workshop"].clone();
-            if t["parent_id"].is_null() {
-                shared.as_object_mut().unwrap().remove("goal");
-                shared.as_object_mut().unwrap().remove("acceptance");
-            }
-            if let Some(items) = shared["opportunities"].as_array_mut() {
-                items.sort_by_key(|item| {
-                    matches!(item["state"].as_str(), Some("completed" | "cancelled"))
-                });
-                let omitted = items.len().saturating_sub(16);
-                items.truncate(16);
-                shared["omitted_opportunities"] = json!(omitted);
-            }
-            input.push_str(&shared.to_string());
-            input.push_str(&delivery::index(tx, root)?.to_string());
-        } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
-            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
-            input.push_str(&delivery::brief(tx, task_id)?.to_string());
-        }
-        for answer in board_read_models::prior_answers(
-            tx,
-            task_id,
-            t["root_id"].as_str().unwrap_or_default(),
-        )? {
-            input.push_str(
-                "\nPrior user clarification (newest first, use the answer and do not ask again): ",
-            );
             input.push_str(&answer[..answer.floor_char_boundary(4096)]);
         }
         Ok(input)
@@ -792,13 +639,6 @@ impl Store {
             PublicationFiles::Preserved(file) => Some(file),
             _ => None,
         };
-        let inline_checkpoint = match &attachments {
-            PublicationFiles::Inline([file]) => Some(file),
-            _ => None,
-        };
-        let inline_publish = matches!(&attachments, PublicationFiles::Inline(_));
-        let simple_participation = participation.is_some() && lineage.is_none();
-        let simple_successor = participation.is_some() && lineage.is_some() && inline_checkpoint.is_some();
         let simple_id = new_id();
         let reply_route = if let Some(instance) = reply_to
             && participation.is_none()
@@ -819,196 +659,145 @@ impl Store {
         } else {
             None
         };
-        let simple_root = (reply_to.is_none() || reply_route.is_some())
-            && (simple_participation
-                || simple_successor
-                || (participation.is_none() && lineage.is_none() && (inline_publish || preserved.is_some())));
-        if simple_root {
-            let settings = self.settings_config()?;
-            let review_level = ant3_core::scheduling::board::root_review_level(
-                settings.collaboration,
-                settings.review_level,
-                input,
-            )?;
-            let review_level = serde_json::to_value(review_level)?;
-            let review_level = review_level
-                .as_str()
-                .ok_or_else(|| fault(500, "invalid_review_level"))?;
-            let id = simple_id;
-            let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
-            let context = if let Some(route) = &reply_route {
-                route.context.clone()
-            } else if let Some(reference) = reference {
-                self.database().schedule_context(
-                    &id,
-                    Some(reference),
-                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
-                )?
-            } else {
-                None
-            };
-            let route_storage = if let Some(route) = &reply_route {
-                let body = self
-                    .database()
-                    .active_definition(&route.preset_name, &route.preset_version)?
-                    .ok_or_else(|| fault(404, "preset_not_found"))?;
-                let target = crate::presets::instantiate_configured_storage(
-                    self,
-                    serde_json::from_str(&body)?,
-                    &serde_json::Map::new(),
-                )?;
-                let target_snapshot = target.to_string();
-                let prompt = ant3_core::protocol::execution::task_prompt(&json!({
-                    "instructions":publication.instructions,
-                    "acceptance":publication.acceptance,
-                    "result":Value::Null,
-                    "previous_result":Value::Null,
-                    "review_state":Value::Null,
-                    "workshop":Value::Null
-                }));
-                Some((route.preset_name.clone(), route.preset_version.clone(), target_snapshot, prompt))
-            } else {
-                None
-            };
-            let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
-                ant3_storage::repositories::board_publish::RoutePublication {
-                    name,
-                    version,
-                    snapshot,
-                    prompt,
-                    reason: "operator_directed_follow_up",
-                    max_workers: crate::limits::WORKERS,
-                    max_instances: crate::limits::INSTANCES,
-                }
-            });
-            let inline_attachments = match &attachments {
-                PublicationFiles::Inline(files) => files
-                    .iter()
-                    .map(|file| ant3_storage::repositories::board_publish::InlineAttachment {
-                        name: &file.name,
-                        media_type: &file.media_type,
-                        content: &file.content,
-                    })
-                    .collect::<Vec<_>>(),
-                PublicationFiles::Preserved(_) => Vec::new(),
-            };
-            let participation_payload = participation
-                .map(|(workshop, device, root, members)| {
-                    Ok::<_, serde_json::Error>((
-                        workshop,
-                        device,
-                        root,
-                        serde_json::to_string(members)?,
-                        serde_json::to_string(input)?,
-                    ))
-                })
-                .transpose()?;
-            let participation = participation_payload.as_ref().map(
-                |(workshop, device, root, members_json, input_json)| {
-                    ant3_storage::repositories::board_publish::ParticipationPublication {
-                        workshop,
-                        device,
-                        root: *root,
-                        members_json,
-                        input_json,
-                        available_until: now() + 86_400_000,
-                    }
-                },
-            );
-            let verification = input
-                .verification
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()?;
-            return self.database().publish_simple_board_task(
-                ant3_storage::repositories::board_publish::PublishSimpleBoardTaskCommand {
-                    key,
-                    fingerprint: &fingerprint,
-                    id: &id,
-                    title: &publication.title,
-                    instructions: &publication.instructions,
-                    acceptance: &publication.acceptance,
-                    state: ant3_core::scheduling::board::initial_state(None),
-                    collaboration: settings.collaboration,
-                    review_level,
-                    verification: verification.as_deref(),
-                    energy_budget: input
-                        .energy_budget
-                        .unwrap_or(settings.energy.default_budget),
-                    automatic_title: automatic,
-                    preserved: preserved.map(|file| {
-                        ant3_storage::repositories::board_publish::PreservedPublication {
-                            workshop: file.workshop,
-                            artifact: file.artifact,
-                            digest: file.digest,
-                            name: file.name,
-                            media_type: file.media_type,
-                        }
-                    }),
-                    participation,
-                    lineage: lineage.map(|(agent, run)| {
-                        ant3_storage::repositories::board_publish::LineagePublication { agent, run }
-                    }),
-                    inline_attachments: &inline_attachments,
-                    context: context.as_deref(),
-                    route,
-                    max_attachments: MAX_ATTACHMENTS,
-                    max_attachment_bytes: MAX_ATTACHMENT_BYTES,
-                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
-                    at: now(),
-                },
-            );
+        if reply_to.is_some() && reply_route.is_none() {
+            return Err(fault(400, "invalid_reply_target"));
         }
-        self.board_transaction(|tx| {
-            if let Some(value) = replay(tx, "publish", key, &fingerprint)? {
-                return Ok(value);
+        let settings = self.settings_config()?;
+        let review_level = ant3_core::scheduling::board::root_review_level(
+            settings.collaboration,
+            settings.review_level,
+            input,
+        )?;
+        let review_level = serde_json::to_value(review_level)?;
+        let review_level = review_level
+            .as_str()
+            .ok_or_else(|| fault(500, "invalid_review_level"))?;
+        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let context = if let Some(route) = &reply_route {
+            route.context.clone()
+        } else if let Some(reference) = reference {
+            self.database().schedule_context(
+                &simple_id,
+                Some(reference),
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+            )?
+        } else {
+            None
+        };
+        let route_storage = if let Some(route) = &reply_route {
+            let body = self
+                .database()
+                .active_definition(&route.preset_name, &route.preset_version)?
+                .ok_or_else(|| fault(404, "preset_not_found"))?;
+            let target = crate::presets::instantiate_configured_storage(
+                self,
+                serde_json::from_str(&body)?,
+                &serde_json::Map::new(),
+            )?;
+            let target_snapshot = target.to_string();
+            let prompt = ant3_core::protocol::execution::task_prompt(&json!({
+                "instructions":publication.instructions,
+                "acceptance":publication.acceptance,
+                "result":Value::Null,
+                "previous_result":Value::Null,
+                "review_state":Value::Null,
+                "workshop":Value::Null
+            }));
+            Some((route.preset_name.clone(), route.preset_version.clone(), target_snapshot, prompt))
+        } else {
+            None
+        };
+        let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
+            ant3_storage::repositories::board_publish::RoutePublication {
+                name,
+                version,
+                snapshot,
+                prompt,
+                reason: "operator_directed_follow_up",
+                max_workers: crate::limits::WORKERS,
+                max_instances: crate::limits::INSTANCES,
             }
-            ant3_storage::repositories::plugin_state::require_enabled(tx)?;
-            let active = active_root_count(tx)?;
-            if active >= ant3_core::limits::BOARD_ACTIVE_ROOTS {
-                return Err(fault(409, "board_root_limit"));
-            }
-            let id = new_id();
-            insert_task(tx, &id, &id, None, &publication, 0, None)?;
-            if let Some((workshop, device, root, members)) = participation {
-                if let Some((agent, run)) = lineage {
-                    ant3_storage::repositories::workshop::participation::insert_lineage(
-                        tx, workshop, &id, agent, run,
-                    )?;
-                }
-                ant3_storage::repositories::workshop::participation::insert_participation(
-                    tx,
+        });
+        let inline_attachments = match &attachments {
+            PublicationFiles::Inline(files) => files
+                .iter()
+                .map(|file| ant3_storage::repositories::board_publish::InlineAttachment {
+                    name: &file.name,
+                    media_type: &file.media_type,
+                    content: &file.content,
+                })
+                .collect::<Vec<_>>(),
+            PublicationFiles::Preserved(_) => Vec::new(),
+        };
+        let participation_payload = participation
+            .map(|(workshop, device, root, members)| {
+                Ok::<_, serde_json::Error>((
                     workshop,
-                    root.unwrap_or(&id),
-                    &id,
                     device,
-                    &serde_json::to_string(members)?,
-                    &serde_json::to_string(input)?,
-                    now() + 86_400_000,
-                )?;
-            }
-            attachments.insert(tx, &id)?;
-            let route = conversation::freeze_for_reply(tx, &id, &input.instructions, reply_to)?;
-            if let Some((name, version)) = route {
-                Self::provision_in_transaction(
-                    tx,
-                    &id,
-                    &name,
-                    &version,
-                    "operator_directed_follow_up",
-                )?;
-            }
-            if automatic {
-                ant3_storage::repositories::board_titles::insert_title_job(
-                    tx,
-                    &id,
-                    &publication.title,
-                )?;
-            }
-            receipt(tx, "publish", key, &fingerprint, task(tx, &id)?)
-        })
+                    root,
+                    serde_json::to_string(members)?,
+                    serde_json::to_string(input)?,
+                ))
+            })
+            .transpose()?;
+        let participation = participation_payload.as_ref().map(
+            |(workshop, device, root, members_json, input_json)| {
+                ant3_storage::repositories::board_publish::ParticipationPublication {
+                    workshop,
+                    device,
+                    root: *root,
+                    members_json,
+                    input_json,
+                    available_until: now() + 86_400_000,
+                }
+            },
+        );
+        let verification = input
+            .verification
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        self.database().publish_simple_board_task(
+            ant3_storage::repositories::board_publish::PublishSimpleBoardTaskCommand {
+                key,
+                fingerprint: &fingerprint,
+                id: &simple_id,
+                title: &publication.title,
+                instructions: &publication.instructions,
+                acceptance: &publication.acceptance,
+                state: ant3_core::scheduling::board::initial_state(None),
+                collaboration: settings.collaboration,
+                review_level,
+                verification: verification.as_deref(),
+                energy_budget: input
+                    .energy_budget
+                    .unwrap_or(settings.energy.default_budget),
+                automatic_title: automatic,
+                preserved: preserved.map(|file| {
+                    ant3_storage::repositories::board_publish::PreservedPublication {
+                        workshop: file.workshop,
+                        artifact: file.artifact,
+                        digest: file.digest,
+                        name: file.name,
+                        media_type: file.media_type,
+                    }
+                }),
+                participation,
+                lineage: lineage.map(|(agent, run)| {
+                    ant3_storage::repositories::board_publish::LineagePublication { agent, run }
+                }),
+                inline_attachments: &inline_attachments,
+                context: context.as_deref(),
+                route,
+                max_attachments: MAX_ATTACHMENTS,
+                max_attachment_bytes: MAX_ATTACHMENT_BYTES,
+                max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                at: now(),
+            },
+        )
     }
+
     pub fn continue_board_task(
         &self,
         id: &str,
@@ -1025,14 +814,64 @@ impl Store {
         request.validate()?;
         let fingerprint =
             serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
-        if reply_to.is_none() {
-            let previous = self.board_task(id)?;
-            let context = self.database().schedule_context(
+        let previous = self.board_task(id)?;
+            let mut context = self.database().schedule_context(
                 id,
                 Some(id),
                 ant3_core::limits::CONVERSATION_RECENT_TURNS,
                 ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
+            let route_storage = if let Some(instance) = reply_to {
+                let (source, _) = ant3_core::board::task_reference(&input.instructions)
+                    .ok_or_else(|| fault(400, "invalid_reply_target"))?;
+                let instance = self
+                    .database()
+                    .resolve_resource(
+                        ant3_storage::registry::resources::ResourceKind::Instance,
+                        instance,
+                    )?
+                    .ok_or_else(|| fault(400, "invalid_reply_target"))?;
+                let reply = self.database().reply_context(
+                    id,
+                    source,
+                    &instance,
+                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                )?;
+                context = reply.context;
+                let body = self
+                    .database()
+                    .active_definition(&reply.preset_name, &reply.preset_version)?
+                    .ok_or_else(|| fault(404, "preset_not_found"))?;
+                let target = crate::presets::instantiate_configured_storage(
+                    self,
+                    serde_json::from_str(&body)?,
+                    &serde_json::Map::new(),
+                )?;
+                let snapshot = target.to_string();
+                let prompt = ant3_core::protocol::execution::task_prompt(&json!({
+                    "instructions":request.instructions,
+                    "acceptance":request.acceptance,
+                    "result":Value::Null,
+                    "previous_result":Value::Null,
+                    "review_state":Value::Null,
+                    "workshop":Value::Null
+                }));
+                Some((reply.preset_name, reply.preset_version, snapshot, prompt))
+            } else {
+                None
+            };
+            let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
+                ant3_storage::repositories::board_publish::RoutePublication {
+                    name,
+                    version,
+                    snapshot,
+                    prompt,
+                    reason: "operator_directed_follow_up",
+                    max_workers: crate::limits::WORKERS,
+                    max_instances: crate::limits::INSTANCES,
+                }
+            });
             let attachments = files.iter().map(|file| {
                 ant3_storage::repositories::board_publish::InlineAttachment {
                     name: &file.name,
@@ -1040,7 +879,7 @@ impl Store {
                     content: &file.content,
                 }
             }).collect::<Vec<_>>();
-            return self.database().continue_board_task(
+        self.database().continue_board_task(
                 ant3_storage::repositories::board_continuation::ContinueBoardTaskCommand {
                     key,
                     fingerprint: &fingerprint,
@@ -1049,6 +888,7 @@ impl Store {
                     instructions: &input.instructions,
                     acceptance: &input.acceptance,
                     context: context.as_deref(),
+                    route,
                     previous: &previous,
                     attachments: &attachments,
                     max_attachments: MAX_ATTACHMENTS,
@@ -1058,54 +898,7 @@ impl Store {
                     recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
                     notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
                 },
-            );
-        }
-        self.board_transaction(|tx| {
-            if let Some(value) = replay(tx, "publish", key, &fingerprint)? { return Ok(value); }
-            ant3_storage::repositories::plugin_state::require_enabled(tx)?;
-            let previous = task(tx, id)?;
-            if previous["root_id"] != id || !matches!(previous["state"].as_str(),
-                Some("completed" | "failed" | "cancelled" | "interrupted" | "blocked"))
-            {
-                return Err(fault(409, "board_task_not_finished"));
-            }
-            if active_root_count(tx)? >= ant3_core::limits::BOARD_ACTIVE_ROOTS {
-                return Err(fault(409, "board_root_limit"));
-            }
-            let reference = format!("[原任务时间线](ant3-task:{id})\n\n{}", input.instructions);
-            let route = conversation::freeze_for_reply(tx, id, &reference, reply_to)?;
-            attachments::insert(tx, id, files)?;
-            let started = now();
-            // A late title from the previous turn must not rename this one.
-            ant3_storage::repositories::board_titles::delete_title_job(tx, id)?;
-            ant3_storage::repositories::board::reset_for_continuation(
-                tx, id, &request.title, &input.instructions, &input.acceptance, started,
-            )?;
-            // Broadcasts belong to the turn in which they were posted, even if
-            // cancellation prevented the previous worker from applying them.
-            let previous_input_seq = ant3_storage::repositories::board::previous_input_seq(tx, id)?;
-            event(tx, "task.input_received", id, json!({
-                "mode":"continuation", "text":input.instructions,
-                "previous_input_seq":previous_input_seq,
-                "previous_title":previous["title"],
-                "previous_request":previous["instructions"], "previous_created_at":previous["created_at"],
-                "previous_output":previous["result"]["output"], "previous_run_id":previous["run_id"],
-                "previous_summary":previous["result"]["summary"], "previous_is_document":previous["result"]["is_document"],
-                "previous_review":previous["review_state"], "previous_finished_at":previous["finished_at"],
-                "attachment_start":previous["attachments"].as_array().map_or(0, Vec::len),
-                "attachment_count":files.len()
-            }))?;
-            if let Some((name, version)) = route {
-                let agent = ant3_storage::repositories::resource_ids::resolve(
-                    tx,
-                    ant3_storage::repositories::resource_ids::ResourceKind::Instance,
-                    reply_to.unwrap_or_default(),
-                )?
-                .ok_or_else(|| fault(409, "board_member_unavailable"))?;
-                Self::recall_member(tx,id,&agent,&name,&version)?;
-            }
-            receipt(tx, "publish", key, &fingerprint, task(tx, id)?)
-        })
+        )
     }
 
     pub fn board_task(&self, id: &str) -> PResult<Value> {
@@ -1675,144 +1468,6 @@ impl Store {
         )
     }
 
-    // A direct reply to a finished task reuses the identity, session and workspace.
-    // Do not re-enable an expired instance or steal a member from a live run.
-    fn recall_member(
-        tx: &Transaction<'_>,
-        id: &str,
-        agent: &str,
-        name: &str,
-        version: &str,
-    ) -> PResult<()> {
-        let capacity = board_read_models::active_member_total(tx)? < crate::limits::WORKERS;
-        if !capacity || crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
-            return Err(fault(409, "board_worker_capacity"));
-        }
-        let template =
-            ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
-                .ok_or_else(|| fault(409, "board_member_unavailable"))?;
-        let snapshot = crate::presets::instantiate_configured(
-            tx,
-            serde_json::from_str(&template)?,
-            &serde_json::Map::new(),
-        )?;
-        if !board_read_models::recall_instance(tx, agent, &snapshot.to_string(), now())? {
-            return Err(fault(409, "board_member_unavailable"));
-        }
-        let run = new_id();
-        let prompt = Self::prompt_in_transaction(tx, &task(tx, id)?)?;
-        ant3_storage::repositories::direct::insert_run_tx(tx, &run, agent, &prompt, now())?;
-        if !board_read_models::recall_member(tx, agent, id, id, &run, now())? {
-            return Err(fault(409, "board_member_unavailable"));
-        }
-        crate::energy::reserve(tx, id, &run)?;
-        board_read_models::set_operator_follow_up_route(tx, id, name, version)?;
-        event(
-            tx,
-            "board.member_recalled",
-            id,
-            json!({"instance_id":agent,"run_id":run}),
-        )?;
-        Ok(())
-    }
-
-    fn provision_in_transaction(
-        tx: &Transaction<'_>,
-        task_id: &str,
-        name: &str,
-        version: &str,
-        reason: &str,
-    ) -> PResult<Value> {
-        ant3_storage::repositories::plugin_state::require_enabled(tx)?;
-        if !valid_name(name)
-            || !valid_name(version)
-            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
-        {
-            return Err(fault(400, "invalid_board_route"));
-        }
-        let t = task(tx, task_id)?;
-        ant3_core::scheduling::board::routable(&t)?;
-        ant3_storage::repositories::lifecycle::reconcile_tx(tx, now())?;
-        let active = board_read_models::active_member_total(tx)?;
-        if active >= crate::limits::WORKERS {
-            return Err(fault(409, "board_worker_capacity"));
-        }
-        if crate::fleets::quota_used(tx)? >= crate::limits::INSTANCES {
-            return Err(fault(409, "instance_quota_exceeded"));
-        }
-        let template =
-            ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
-                .ok_or_else(|| fault(404, "preset_not_found"))?;
-        let snapshot = crate::presets::instantiate_configured(
-            tx,
-            serde_json::from_str(&template)?,
-            &serde_json::Map::new(),
-        )?;
-        if t["required_tools"].is_array()
-            && !capable(
-                tx,
-                &Settings::load(tx)?,
-                AntKind::from_preset(name, version),
-                &snapshot,
-                &board_read_models::task_tools(tx, task_id)?,
-            )?
-        {
-            return Err(fault(403, "board_capability_mismatch"));
-        }
-        let fleet = new_id();
-        let agent = new_id();
-        let run = new_id();
-        let snapshot = snapshot.to_string();
-        ant3_storage::repositories::fleets::insert_active_fleet(
-            tx,
-            ant3_storage::repositories::fleets::FleetInsert {
-                id: &fleet,
-                name,
-                version,
-                snapshot: &snapshot,
-                mode: "finite",
-                desired: 1,
-                ttl: None,
-                at: now(),
-            },
-        )?;
-        ant3_storage::repositories::fleets::insert_busy_instance(
-            tx,
-            &agent,
-            &fleet,
-            name,
-            version,
-            &snapshot,
-            now(),
-        )?;
-        ant3_storage::repositories::fleets::insert_fulfilled_slot(tx, &fleet, 0, &agent)?;
-        let input = Self::prompt_in_transaction(tx, &t)?;
-        ant3_storage::repositories::direct::insert_run_tx(tx, &run, &agent, &input, now())?;
-        invite_member(tx, &agent, t["root_id"].as_str().unwrap(), task_id, &run)?;
-        crate::energy::reserve(tx, t["root_id"].as_str().unwrap(), &run)?;
-        board_read_models::set_route(tx, task_id, name, version, reason)?;
-        event(
-            tx,
-            "instance.created",
-            &agent,
-            json!({"fleet_id":fleet,"board_root_id":t["root_id"]}),
-        )?;
-        event(
-            tx,
-            "board.task_routed",
-            task_id,
-            json!({"preset_name":name,"preset_version":version,"reason":reason,"instance_id":agent,"run_id":run}),
-        )?;
-        event(
-            tx,
-            "run.queued",
-            &run,
-            json!({"instance_id":agent,"board_task_id":task_id}),
-        )?;
-        Ok(
-            json!({"task_id":task_id,"instance_id":agent,"run_id":run,"fleet_id":fleet,"state":"awaiting_claim"}),
-        )
-    }
     pub fn claim_board_task(&self, run: &str, task_id: &str) -> PResult<Value> {
         let scope = self.database().active_board_scope(run)?;
         if ant3_core::scheduling::board::existing_claim(&scope, task_id)? {

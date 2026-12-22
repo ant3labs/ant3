@@ -151,13 +151,6 @@ impl TraceSettings {
 }
 
 impl Settings {
-    pub(crate) fn effective_permissions(&self, tx: &Transaction<'_>, kind: AntKind) -> PResult<ExecutionPermissions> {
-        self.effective_permissions_from_values(
-            &ant3_storage::repositories::settings::workshop_ceiling_values(tx)?,
-            kind,
-        )
-    }
-
     fn effective_permissions_from_values(
         &self,
         values: &[String],

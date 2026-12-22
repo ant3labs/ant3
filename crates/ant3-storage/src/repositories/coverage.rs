@@ -14,6 +14,16 @@ pub fn view_rows(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<(S
         .collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn coverage_rows(
+        &self,
+        root: &str,
+        cycle: i64,
+    ) -> PResult<Vec<(String, String, String, String)>> {
+        self.transaction(|tx| view_rows(tx, root, cycle))
+    }
+}
+
 pub fn upsert_coverage(tx: &Transaction<'_>, root: &str, cycle: i64, key: &str, objective: &str, status: &str, evidence: &str) -> PResult<bool> {
     Ok(tx.execute(
         "INSERT INTO board_coverage(root_id,cycle,gap_key,objective,status,evidence)
