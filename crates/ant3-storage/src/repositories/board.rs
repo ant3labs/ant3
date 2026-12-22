@@ -547,6 +547,28 @@ pub fn instance_snapshot(tx: &Transaction<'_>, instance: &str) -> PResult<String
     )?)
 }
 
+pub fn progress_owner(tx: &Transaction<'_>, parent: &str) -> PResult<Option<(String,Option<String>)>> {
+    Ok(tx.query_row("SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state IN ('running','waiting') AND run_id IS NOT NULL", [parent], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+}
+
+pub fn workshop_progress_counts(tx: &Transaction<'_>, parent: &str, cycle: i64) -> PResult<(usize,usize)> {
+    Ok(tx.query_row("SELECT count(*) FILTER(WHERE b.state='completed'),count(*) FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? AND b.error IS NOT 'goal_covered'", rusqlite::params![parent,cycle], |row| Ok((row.get(0)?,row.get(1)?)))?)
+}
+
+pub fn child_progress_counts(tx: &Transaction<'_>, parent: &str, run: &str) -> PResult<(usize,usize)> {
+    Ok(tx.query_row("SELECT count(*) FILTER(WHERE state='completed'),count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2", rusqlite::params![parent,run], |row| Ok((row.get(0)?,row.get(1)?)))?)
+}
+
+pub fn completed_child_summaries(tx: &Transaction<'_>, parent: &str) -> PResult<Vec<(String,String,Option<String>)>> {
+    let mut statement=tx.prepare("SELECT id,title,substr(json_extract(result,'$.output'),1,240) FROM board_tasks WHERE parent_id=?1 AND state='completed' AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY finished_at DESC LIMIT 4")?;
+    statement.query_map([parent], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+}
+
+pub fn direct_children_since(tx: &Transaction<'_>, anchor: &str) -> PResult<Vec<String>> {
+    let mut statement=tx.prepare("SELECT id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY created_at,rowid")?;
+    statement.query_map([anchor], |row| row.get(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+}
+
 impl Database {
     pub fn pending_root_tasks(
         &self,

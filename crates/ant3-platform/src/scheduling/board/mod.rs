@@ -83,22 +83,13 @@ fn pending_questions(tx: &Transaction<'_>, root: &str, task: &str) -> PResult<Ve
 }
 
 fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str) -> PResult<()> {
-    let owner: Option<(String, Option<String>)> = tx.query_row(
-        "SELECT run_id,parent_id FROM board_tasks WHERE id=? AND state IN ('running','waiting') AND run_id IS NOT NULL",
-        [parent], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).optional()?;
+    let owner = ant3_storage::repositories::board::progress_owner(tx, parent)?;
     let Some((run, ancestor)) = owner else { return Ok(()) };
     let mut summary = if workshop::active(tx, parent)? {
-        let (done,total):(usize,usize)=tx.query_row(
-            "SELECT count(*) FILTER(WHERE b.state='completed'),count(*) FROM board_opportunities o
-             JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? AND b.error IS NOT 'goal_covered'",
-            params![parent,workshop::cycle(tx,parent)?],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let (done,total) = ant3_storage::repositories::board::workshop_progress_counts(tx, parent, workshop::cycle(tx,parent)?)?;
         format!("集群已完成 {done}/{total} · {message}")
     } else {
-        let (done,total):(usize,usize) = tx.query_row(
-            "SELECT count(*) FILTER(WHERE state='completed'), count(*) FROM board_tasks WHERE parent_id=?1 AND source_run_id=?2",
-            params![parent,run], |r| Ok((r.get(0)?,r.get(1)?)),
-        )?;
+        let (done,total) = ant3_storage::repositories::board::child_progress_counts(tx, parent, &run)?;
         format!("子任务已完成 {done}/{total} · {message}")
     };
     summary.truncate(summary.floor_char_boundary(ant3_core::limits::TASK_PROGRESS_BYTES));
@@ -349,7 +340,7 @@ fn cancel_descendants(tx: &Transaction<'_>, id: &str, reason: &str) -> PResult<(
     for id in ids {
         let t = task(tx, &id)?;
         if ant3_core::scheduling::board::cancellable(&t) {
-            tx.execute("DELETE FROM board_schedules WHERE task_id=?", [&id])?;
+            ant3_storage::repositories::schedules::delete_schedule(tx, &id)?;
             settle(tx, &id, "cancelled", Some(reason))?;
         }
         let runs = board_read_models::active_member_runs(tx, &id)?;
@@ -691,12 +682,8 @@ impl Store {
             }
             if let Some(parent) = t["parent_id"].as_str() {
                 relay_progress(tx, parent, claimed, message)?;
-                let mut completed = tx.prepare(
-                    "SELECT id,title,substr(json_extract(result,'$.output'),1,240) FROM board_tasks
-                     WHERE parent_id=?1 AND state='completed' AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
-                     ORDER BY finished_at DESC LIMIT 4")?;
-                let peers = completed.query_map([parent], |r| Ok(json!({"task_id":r.get::<_,String>(0)?,
-                    "title":r.get::<_,String>(1)?,"excerpt":r.get::<_,Option<String>>(2)?})))?.collect::<Result<Vec<_>,_>>()?;
+                let peers = ant3_storage::repositories::board::completed_child_summaries(tx, parent)?
+                    .into_iter().map(|(task_id,title,excerpt)| json!({"task_id":task_id,"title":title,"excerpt":excerpt})).collect::<Vec<_>>();
                 if !peers.is_empty() {
                     progress["untrusted_peer_results"] = json!(peers);
                 }
@@ -842,8 +829,7 @@ impl Store {
                         cursor=task(tx,&id)?["parent_id"].as_str().map(str::to_owned);
                     }
                     // Direct children of the anchor.
-                    let mut stmt=tx.prepare("SELECT id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) ORDER BY created_at,rowid")?;
-                    let children=stmt.query_map([&anchor],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+                    let children = ant3_storage::repositories::board::direct_children_since(tx, &anchor)?;
                     visible.extend(children);
                 }
                 // Keep board order (created_at,rowid) within the neighborhood.
