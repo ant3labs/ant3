@@ -118,6 +118,8 @@ Platform 的迁移已经按 Repository 分域推进，已完成的主要域包�
 
 Platform 的 SQL 字符串已经迁入 Storage Repository。Direct Run、Preset experience、Run 只读查询和 SAVEPOINT 控制已改为 Storage-owned command 或 repository API。最近又完成了 Interaction、Delivery preflight、Chat conversation、Preset model read、Reminder completion、Workshop signal、Messaging send、Messaging reconcile、公共 Lifecycle reconcile、Fleet reconcile、Fleet action、Builtin preset compatibility migration、手动 Lifecycle drain、Audit verdict persistence、Workspace artifact signal、Trace deposit、Knowledge 用户编辑写入，以及本批本地和远程 Lease 结算、Runs startup recovery、Board execution prompt 只读装配、Preset publish、remote tool permit、Lease claim recovery、Lease candidate claim、Schedule list/pause/resume 的 typed Storage 接口。Platform 仍未完成的主要是事务类型收口，当前有 23 个 `Store::board_transaction` 调用点，另有 145 行 SQLite/`Transaction` 相关引用，涉及 26 个文件。剩余入口集中在 Board 主编排、Fleets 创建和 Spawn、Schedules、Workshop、Demand、Assists、Coverage、Colony Environment、Knowledge harvest、Learning 和 Preset 写入。它们仍通过 `Store::board_transaction` 或裸 `Transaction` 参数访问 Repository，不能把 SQL 字符串清零描述成最终边界完成。`Store::lock` 和上层 `Connection` 入口已移除。
 
+Self-select enabled sweep 暂不作为单一 Repository 搬迁。待命池维护会调用 Fleet 创建和实例生命周期，候选选择会读取 Trace、Energy、Preset capability 与经验，认领会同时创建 Run、写入 Board member、预留能量并追加事件，辅助响应还会进入 Demand 与 Workshop。后续按候选 read model、typed self-selected claim、pool maintenance 和 assistance response 分批收口，Platform 保留概率决策与编排。
+
 ## 本次暂停的提交与验证
 
 - 当前分支：`main`
