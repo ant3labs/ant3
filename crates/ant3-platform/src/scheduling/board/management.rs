@@ -192,6 +192,34 @@ fn save_direct(store: &Store, args: Value, scope_root: &str, turn: i64) -> PResu
     )
 }
 
+fn pause_schedule_storage(
+    store: &Store,
+    args: Value,
+    scope_root: &str,
+    turn: i64,
+) -> PResult<Value> {
+    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    if fields.get("action").and_then(Value::as_str) != Some("pause")
+        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
+    {
+        return Err(fault(400, "invalid_schedule_change"));
+    }
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?
+        .to_owned();
+    let key = fields
+        .remove("command_key")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| fault(400, "invalid_command_key"))?;
+    key_valid(&key)?;
+    let fingerprint = Value::Object(fields).to_string();
+    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    store.database().pause_schedule_command(&scope, &key, &fingerprint, &id, now())?;
+    schedules::list_storage(store, Some(&id))
+}
+
 fn manage(
     tx: &Transaction<'_>,
     root: &str,
@@ -250,6 +278,9 @@ impl Store {
                     self,
                     args["id"].as_str(),
                 ),
+                "platform.schedule.change" if args["action"].as_str() == Some("pause") => {
+                    pause_schedule_storage(self, args, &root, turn)
+                }
                 _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };
         }
