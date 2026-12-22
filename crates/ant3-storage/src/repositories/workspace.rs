@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use uuid::Uuid;
 
 const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 
@@ -115,7 +116,168 @@ pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run
     Ok(())
 }
 
+fn publication_check(tx: &Transaction<'_>, run: &str) -> PResult<()> {
+    let Some(root) = crate::repositories::board_workshop::publication_root(tx, run)? else {
+        return Ok(());
+    };
+    let start = crate::repositories::board_workshop::cycle(tx, &root)?;
+    if crate::repositories::board_workshop::stale_publication(tx, &root, start, run)? {
+        return Err(crate::fault(409, "peer_evidence_requires_review"));
+    }
+    Ok(())
+}
+
+fn artifact_value(meta: &str, checksum: &str) -> PResult<Value> {
+    let mut value: Value = serde_json::from_str(meta)?;
+    value["integrity_verified"] = Value::Bool(value["digest"] == checksum);
+    value["untrusted_content"] = Value::Bool(true);
+    Ok(value)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn publish_artifact_value(
+    database: &crate::Database,
+    run: &str,
+    key: &str,
+    fingerprint: &str,
+    kind: &str,
+    name: &str,
+    path: Option<&str>,
+    media: &str,
+    content: ArtifactContent,
+    checksum: &str,
+    bytes: usize,
+    at: i64,
+) -> PResult<Value> {
+    database.immediate_transaction(|tx| {
+        let instance = instance_for_run(tx, run)
+            .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
+        if let Some((old, body)) = crate::repositories::commands::workspace_command_response(tx, run, key)? {
+            if old != fingerprint {
+                return Err(crate::fault(409, "idempotency_conflict"));
+            }
+            return Ok(serde_json::from_str(&body)?);
+        }
+        publication_check(tx, run)?;
+        let id = Uuid::new_v4().simple().to_string();
+        insert_artifact_value(
+            tx, &id, &instance, run, kind, name, path, media, content, checksum, bytes, at,
+        )?;
+        let (meta, _) = artifact_metadata(tx, &id)?
+            .ok_or_else(|| crate::fault(500, "workspace_artifact_missing"))?;
+        let value = artifact_value(&meta, checksum)?;
+        crate::repositories::commands::insert_workspace_command(
+            tx, run, key, fingerprint, &value.to_string(),
+        )?;
+        crate::repositories::events::append_tx(
+            tx,
+            "workspace.artifact_published",
+            &id,
+            &serde_json::json!({"run_id":run,"instance_id":instance,"kind":kind,"name":name}),
+            at,
+        )?;
+        Ok(value)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn publish_artifact_blob<R: Read>(
+    database: &crate::Database,
+    run: &str,
+    key: &str,
+    fingerprint: &str,
+    kind: &str,
+    name: &str,
+    path: Option<&str>,
+    media: &str,
+    len: u64,
+    checksum: &str,
+    at: i64,
+    reader: &mut R,
+) -> PResult<Value> {
+    database.immediate_transaction(|tx| {
+        let instance = instance_for_run(tx, run)
+            .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
+        if let Some((old, body)) = crate::repositories::commands::workspace_command_response(tx, run, key)? {
+            if old != fingerprint {
+                return Err(crate::fault(409, "idempotency_conflict"));
+            }
+            return Ok(serde_json::from_str(&body)?);
+        }
+        publication_check(tx, run)?;
+        let id = Uuid::new_v4().simple().to_string();
+        insert_artifact_blob_from_reader(
+            tx, &id, &instance, run, kind, name, path, media, len, checksum, at, reader,
+        )?;
+        let (meta, _) = artifact_metadata(tx, &id)?
+            .ok_or_else(|| crate::fault(500, "workspace_artifact_missing"))?;
+        let value = artifact_value(&meta, checksum)?;
+        crate::repositories::commands::insert_workspace_command(
+            tx, run, key, fingerprint, &value.to_string(),
+        )?;
+        crate::repositories::events::append_tx(
+            tx,
+            "workspace.artifact_published",
+            &id,
+            &serde_json::json!({"run_id":run,"instance_id":instance,"kind":kind,"name":name}),
+            at,
+        )?;
+        Ok(value)
+    })
+}
+
 impl crate::Database {
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_artifact_value(
+        &self,
+        run: &str,
+        key: &str,
+        fingerprint: &str,
+        kind: &str,
+        name: &str,
+        path: Option<&str>,
+        media: &str,
+        content: ArtifactContent,
+        checksum: &str,
+        bytes: usize,
+        at: i64,
+    ) -> PResult<Value> {
+        publish_artifact_value(
+            self, run, key, fingerprint, kind, name, path, media, content, checksum, bytes, at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_artifact_blob<R: Read>(
+        &self,
+        run: &str,
+        key: &str,
+        fingerprint: &str,
+        kind: &str,
+        name: &str,
+        path: Option<&str>,
+        media: &str,
+        len: u64,
+        checksum: &str,
+        at: i64,
+        reader: &mut R,
+    ) -> PResult<Value> {
+        publish_artifact_blob(
+            self, run, key, fingerprint, kind, name, path, media, len, checksum, at, reader,
+        )
+    }
+
+    pub fn claimed_root_for_run(&self, run: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL",
+                [run],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
         let connection = self.lock()?;
         let task: Option<String> = connection

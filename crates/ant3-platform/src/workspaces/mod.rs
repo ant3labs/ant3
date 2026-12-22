@@ -5,11 +5,9 @@ mod specs;
 use ant3_plugin_host::{WriteGuard, WriteKey};
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::identity::new_id;
 use crate::{
-    store::{Store, event},
+    store::Store,
 };
-use rusqlite::Transaction;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use specs::{package, tool_specs};
@@ -27,34 +25,6 @@ fn format_digest(bytes:&[u8]) -> String {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     )
-}
-fn scope(tx: &Transaction<'_>, run: &str) -> PResult<String> {
-    ant3_storage::repositories::workspace::instance_for_run(tx, run)
-        .map_err(|_| fault(403,"workspace_run_not_authorized"))
-}
-fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
-    if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
-        return Err(fault(400, "invalid_workspace_command_key"));
-    }
-    let old = ant3_storage::repositories::commands::workspace_command_response(tx, run, key)?;
-    old.map(|(old, body)| {
-        if old == fingerprint {
-            Ok(serde_json::from_str(&body)?)
-        } else {
-            Err(fault(409, "idempotency_conflict"))
-        }
-    })
-    .transpose()
-}
-fn receipt(
-    tx: &Transaction<'_>,
-    run: &str,
-    key: &str,
-    fingerprint: &str,
-    value: &Value,
-) -> PResult<()> {
-    ant3_storage::repositories::commands::insert_workspace_command(tx, run, key, fingerprint, &value.to_string())?;
-    Ok(())
 }
 impl Store {
     /// Resolve the task that owns this instance's private scratch files.
@@ -214,26 +184,47 @@ impl Store {
         };
         let byte_len = bytes.len();
         let checksum=large.as_ref().map_or_else(||digest(bytes),|(_,_,hash)|hash.clone());
-        self.transaction(|tx|{
-            let instance=scope(tx,run)?;if let Some(old)=prior(tx,run,key,&fingerprint)?{return Ok(old);}
-            crate::board::workshop::check_publication(tx, run)?;
-            let id=new_id();
-            if let Some((mut file,len,_))=large {
-                ant3_storage::repositories::workspace::insert_artifact_blob_from_reader(
-                    tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media,
-                    len, &checksum, now(), &mut file,
-                )?;
-            } else {
-            ant3_storage::repositories::workspace::insert_artifact_value(
-                tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media, content, &checksum, byte_len, now(),
-            )?;
-            }
-            let value=artifact_in(tx,&id,false)?;receipt(tx,run,key,&fingerprint,&value)?;event(tx,"workspace.artifact_published",&id,json!({"run_id":run,"instance_id":instance,"kind":kind,"name":input.name}))?;
-            if let Some(root)=ant3_storage::repositories::workspace::claimed_root_for_run(tx, run)? {
-                crate::board::workshop::signal(tx,&root,run,"artifact",json!({"id":id,"name":input.name,"digest":checksum,"provisional":true}))?;
-            }
-            Ok(value)
-        })
+        let value = if let Some((mut file, len, _)) = large {
+            self.database().publish_artifact_blob(
+                run,
+                key,
+                &fingerprint,
+                kind,
+                &input.name,
+                input.path.as_deref(),
+                media,
+                len,
+                &checksum,
+                now(),
+                &mut file,
+            )?
+        } else {
+            self.database().publish_artifact_value(
+                run,
+                key,
+                &fingerprint,
+                kind,
+                &input.name,
+                input.path.as_deref(),
+                media,
+                content,
+                &checksum,
+                byte_len,
+                now(),
+            )?
+        };
+        if let Some(root) = self.database().claimed_root_for_run(run)? {
+            self.board_transaction(|tx| {
+                crate::board::workshop::signal(
+                    tx,
+                    &root,
+                    run,
+                    "artifact",
+                    json!({"id":value["id"],"name":input.name,"digest":checksum,"provisional":true}),
+                )
+            })?;
+        }
+        Ok(value)
     }
     pub fn workspace_artifacts(&self) -> PResult<Value> {
         let items = self
@@ -297,12 +288,6 @@ impl Store {
         Ok(value)
     }
 }
-fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<(Value, Vec<u8>)> {
-    let (meta, content) = ant3_storage::repositories::workspace::artifact_data(tx, id)?
-        .ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
-    Ok((serde_json::from_str(&meta)?, content))
-}
-
 fn copy_snapshot(reader:&mut impl std::io::Read,size:u64,mut writer:impl std::io::Write)->PResult<String>{
     use std::io::Read;
     let mut hash=Sha256::new();
@@ -317,30 +302,6 @@ fn copy_snapshot(reader:&mut impl std::io::Read,size:u64,mut writer:impl std::io
     }
     if source.limit()!=1 {return Err(fault(409,"workspace_artifact_changed"));}
     Ok(format!("sha256:{}",hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()))
-}
-
-fn artifact_in(tx: &Transaction<'_>, id: &str, body: bool) -> PResult<Value> {
-    let (meta,row)=ant3_storage::repositories::workspace::artifact_metadata(tx,id)?
-        .ok_or_else(||fault(404,"workspace_artifact_not_found"))?;
-    let mut value:Value=serde_json::from_str(&meta)?;
-    if !body || value["kind"]=="binary" {
-        let mut blob=tx.blob_open("main","workspace_artifacts","content",row,true)?;
-        let size=blob.len() as u64;
-        value["integrity_verified"]=json!(value["digest"]==copy_snapshot(&mut blob,size,std::io::sink())?);
-        value["untrusted_content"]=json!(true);
-        return Ok(value);
-    }
-    let (_, content) = artifact_data(tx, id)?;
-    value["integrity_verified"] = json!(value["digest"] == digest(&content));
-    value["untrusted_content"] = json!(true);
-    if body && value["kind"] != "binary" {
-        let text = std::str::from_utf8(&content).map_err(|_| fault(409, "workspace_artifact_integrity"))?;
-        value["content"] = json!(text);
-        if value["kind"] == "json" {
-            value["value"] = serde_json::from_str(text)?;
-        }
-    }
-    Ok(value)
 }
 
 fn artifact_from_database(

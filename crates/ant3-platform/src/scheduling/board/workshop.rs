@@ -87,18 +87,6 @@ pub(crate) fn signal(
     )
 }
 
-// A model may have decided to publish before its latest peer event arrived.
-// Recheck only reopened obligations after this owner's explicit convergence.
-// Ordinary provisional artifacts and peer uploads remain available throughout.
-pub(crate) fn check_publication(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    let root = ant3_storage::repositories::board_workshop::publication_root(tx, run)?;
-    let Some(root) = root else { return Ok(()) };
-    let start = cycle(tx, &root)?;
-    let stale = ant3_storage::repositories::board_workshop::stale_publication(tx, &root, start, run)?;
-    if stale { return Err(fault(409, "peer_evidence_requires_review")); }
-    Ok(())
-}
-
 fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
     ant3_storage::repositories::board_workshop::closing(tx, root, start)
 }
