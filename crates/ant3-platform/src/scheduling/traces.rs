@@ -77,25 +77,6 @@ fn deposit_once(
     apply(tx, root, key, &kind, amount, reason, Some(run))
 }
 
-/// Reuse deposit: reading a peer's settled result reinforces that trail once
-/// per Run.
-pub(crate) fn deposit_reuse_once(
-    tx: &Transaction<'_>,
-    root: &str,
-    key: &str,
-    run: &str,
-) -> PResult<bool> {
-    deposit_once(
-        tx,
-        root,
-        key,
-        run,
-        "reuse",
-        TRACE_REUSE_AMOUNT,
-        Some(RESULT_TRACE_KIND),
-    )
-}
-
 /// Recruitment deposit: a successful Run amplifies the signals it left
 /// behind, once per trail per Run.
 pub(crate) fn deposit_recruitment_once(

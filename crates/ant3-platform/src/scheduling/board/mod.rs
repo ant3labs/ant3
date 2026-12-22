@@ -1166,29 +1166,68 @@ impl Store {
         if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
-        self.board_transaction(|tx| {
-            let s=active_scope(tx,run)?;let t=task(tx,id)?;
-            if t["root_id"]!=s["root_id"] {return Err(fault(403,"board_task_outside_scope"));}
-            if t["result"].is_null() && (t["previous_result"].is_null() || !full_report) {
-                return Ok(json!({"task_id":id,"ready":false,"state":t["state"],"error":t["error"],
-                    "progress":t["progress"],"next_offset":null,
-                    "hint":"No current answer. Do not poll. Use workshop updates, continue independent work or yield a checkpoint."}));
-            }
-            let previous=t["result"].is_null() && !t["previous_result"].is_null();
-            let report=if previous {&t["previous_result"]}else{&t["result"]};
-            let full=if full_report || report.is_null() {report.to_string()} else {handoff::compact(report).to_string()};
-            let total=full.chars().count();
-            let content:String=full.chars().skip(offset).take(limit).collect();
-            let next=offset.saturating_add(content.chars().count());
-            // Stigmergy: reading a peer's settled result reinforces that trail
-            // once per Run. Self-reads and empty results deposit nothing.
-            let author=if previous {t["previous_run_id"].as_str()} else {t["run_id"].as_str()};
-            let has_result=!t["result"].is_null()||!t["previous_result"].is_null();
-            if has_result && author.is_some_and(|author| author!=run) {
-                crate::traces::deposit_reuse_once(tx,s["root_id"].as_str().unwrap(),id,run)?;
-            }
-            Ok(json!({"task_id":id,"ready":true,"run_id":if previous {&t["previous_run_id"]}else{&t["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
-        })
+        let scope = self.database().active_board_scope(run)?;
+        let task = self.board_task(id)?;
+        if task["root_id"] != scope["root_id"] {
+            return Err(fault(403, "board_task_outside_scope"));
+        }
+        if task["result"].is_null() && (task["previous_result"].is_null() || !full_report) {
+            return Ok(json!({"task_id":id,"ready":false,"state":task["state"],"error":task["error"],
+                "progress":task["progress"],"next_offset":null,
+                "hint":"No current answer. Do not poll. Use workshop updates, continue independent work or yield a checkpoint."}));
+        }
+        let previous = task["result"].is_null() && !task["previous_result"].is_null();
+        let report = if previous {
+            &task["previous_result"]
+        } else {
+            &task["result"]
+        };
+        let full = if full_report || report.is_null() {
+            report.to_string()
+        } else {
+            handoff::compact(report).to_string()
+        };
+        let total = full.chars().count();
+        let content: String = full.chars().skip(offset).take(limit).collect();
+        let next = offset.saturating_add(content.chars().count());
+        let author = if previous {
+            task["previous_run_id"].as_str()
+        } else {
+            task["run_id"].as_str()
+        };
+        let has_result = !task["result"].is_null() || !task["previous_result"].is_null();
+        if has_result && author.is_some_and(|author| author != run) {
+            let root = scope["root_id"].as_str().unwrap_or_default();
+            let settings = self.settings_config()?.traces;
+            let at = now();
+            let current = self.database().trace_view(root, id)?;
+            let base = current
+                .map(|(_, strength, _, _, updated_at)| {
+                    ant3_core::algorithms::traces::effective_strength_with(
+                        strength,
+                        updated_at,
+                        at,
+                        settings.half_life_ms(),
+                    )
+                })
+                .unwrap_or_default();
+            self.database().deposit_trace_reuse(
+                ant3_storage::repositories::traces::TraceReuseCommand {
+                    root,
+                    key: id,
+                    run,
+                    kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
+                    amount: ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
+                    strength: ant3_core::algorithms::traces::reinforce_with(
+                        base,
+                        ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
+                        settings.max_strength,
+                    ),
+                    at,
+                },
+            )?;
+        }
+        Ok(json!({"task_id":id,"ready":true,"run_id":if previous {&task["previous_run_id"]}else{&task["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
     }
     /// Only switch a clarification-only run. Its workspace and approvals cannot be inherited.
     pub fn transfer_answered_lookup(

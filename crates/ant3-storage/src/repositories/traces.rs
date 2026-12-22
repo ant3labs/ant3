@@ -23,6 +23,16 @@ pub struct TraceDepositCommand<'a> {
     pub at: i64,
 }
 
+pub struct TraceReuseCommand<'a> {
+    pub root: &'a str,
+    pub key: &'a str,
+    pub run: &'a str,
+    pub kind: &'a str,
+    pub amount: f64,
+    pub strength: f64,
+    pub at: i64,
+}
+
 pub fn current(tx: &Transaction<'_>, root: &str, key: &str) -> PResult<Option<Value>> {
     let row: Option<String> = tx
         .query_row(
@@ -158,6 +168,38 @@ pub fn agent_keys(tx: &Transaction<'_>, run: &str) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn deposit_trace_reuse(&self, command: TraceReuseCommand<'_>) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let inserted = crate::repositories::events::append_ledger_tx(
+                tx,
+                "board.trace_deposited",
+                command.root,
+                Some(command.run),
+                &serde_json::json!({
+                    "key": command.key,
+                    "kind": command.kind,
+                    "amount": command.amount,
+                    "strength": command.strength,
+                    "reason": "reuse",
+                    "source_run_id": command.run
+                }),
+                command.at,
+            )?;
+            if !inserted {
+                return Ok(false);
+            }
+            upsert(
+                tx,
+                command.root,
+                command.key,
+                command.kind,
+                command.strength,
+                command.at,
+            )?;
+            Ok(true)
+        })
+    }
+
     pub fn deposit_trace_command(&self, command: &TraceDepositCommand<'_>) -> PResult<Value> {
         self.immediate_transaction(|tx| {
             if let Some(value) = crate::repositories::board_transitions::replay(
