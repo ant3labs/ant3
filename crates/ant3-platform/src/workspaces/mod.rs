@@ -9,13 +9,12 @@ use crate::identity::new_id;
 use crate::{
     store::{Store, event},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use specs::{package, tool_specs};
 use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES as MAX_BYTES;
 use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
-const META: &str = "json_object('id',a.id,'instance_id',a.instance_id,'run_id',a.run_id,'kind',a.kind,'name',a.name,'path',a.path,'media_type',a.media_type,'digest',a.digest,'bytes',a.bytes,'created_at',a.created_at,'source_state',r.state)";
 use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 pub fn digest(content: impl AsRef<[u8]>) -> String {
     format_digest(&Sha256::digest(content.as_ref()))
@@ -37,13 +36,7 @@ fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResu
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         return Err(fault(400, "invalid_workspace_command_key"));
     }
-    let old: Option<(String, String)> = tx
-        .query_row(
-            "SELECT fingerprint,response FROM commands WHERE scope='workspace:' || ? AND key=?",
-            params![run, key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let old = ant3_storage::repositories::commands::workspace_command_response(tx, run, key)?;
     old.map(|(old, body)| {
         if old == fingerprint {
             Ok(serde_json::from_str(&body)?)
@@ -60,10 +53,7 @@ fn receipt(
     fingerprint: &str,
     value: &Value,
 ) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('workspace:' || ?1,?2,?3,?4,?1)",
-        params![run, key, fingerprint, value.to_string()],
-    )?;
+    ant3_storage::repositories::commands::insert_workspace_command(tx, run, key, fingerprint, &value.to_string())?;
     Ok(())
 }
 impl Store {
@@ -233,23 +223,26 @@ impl Store {
             rusqlite::types::Value::Null => &[][..],
             _ => unreachable!(),
         };
+        let byte_len = bytes.len();
         let checksum=large.as_ref().map_or_else(||digest(bytes),|(_,_,hash)|hash.clone());
         self.transaction(|tx|{
             let instance=scope(tx,run)?;if let Some(old)=prior(tx,run,key,&fingerprint)?{return Ok(old);}
             crate::board::workshop::check_publication(tx, run)?;
             let id=new_id();
             if let Some((mut file,len,_))=large {
-                tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,zeroblob(?),?,?,?)",
-                    params![id,instance,run,kind,input.name,input.path,media,len,checksum,len,now()])?;
-                let mut blob=tx.blob_open("main","workspace_artifacts","content",tx.last_insert_rowid(),false)?;
+                let rowid = ant3_storage::repositories::workspace::insert_artifact_blob(
+                    tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media, len, &checksum, len as usize, now(),
+                )?;
+                let mut blob=tx.blob_open("main","workspace_artifacts","content",rowid,false)?;
                 if copy_snapshot(&mut file,len,&mut blob)?!=checksum {return Err(fault(409,"workspace_artifact_changed"));}
                 blob.close()?;
             } else {
-            tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id,instance,run,kind,input.name,input.path,media,content,checksum,bytes.len(),now()])?;
+            ant3_storage::repositories::workspace::insert_artifact_value(
+                tx, &id, &instance, run, kind, &input.name, input.path.as_deref(), media, content, &checksum, byte_len, now(),
+            )?;
             }
             let value=artifact_in(tx,&id,false)?;receipt(tx,run,key,&fingerprint,&value)?;event(tx,"workspace.artifact_published",&id,json!({"run_id":run,"instance_id":instance,"kind":kind,"name":input.name}))?;
-            if let Some(root)=tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL",
-                [run],|r|r.get::<_,String>(0)).optional()? {
+            if let Some(root)=ant3_storage::repositories::workspace::claimed_root_for_run(tx, run)? {
                 crate::board::workshop::signal(tx,&root,run,"artifact",json!({"id":id,"name":input.name,"digest":checksum,"provisional":true}))?;
             }
             Ok(value)
@@ -262,18 +255,7 @@ impl Store {
     }
     pub fn published_files(&self, before: Option<i64>) -> PResult<Value> {
         self.transaction(|tx| {
-            let sql = format!(
-                "SELECT a.rowid, {META},
-                 coalesce((SELECT m.root_id FROM board_members m WHERE m.run_id=r.id LIMIT 1),
-                    (SELECT t.root_id FROM board_tasks t WHERE t.run_id = r.id LIMIT 1))
-                 FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id
-                 WHERE a.rowid < coalesce(?, 9223372036854775807)
-                 ORDER BY a.rowid DESC LIMIT 51"
-            );
-            let mut stmt = tx.prepare(&sql)?;
-            let rows = stmt.query_map([before], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
-            })?.collect::<Result<Vec<_>, _>>()?;
+            let rows = ant3_storage::repositories::workspace::published_rows(tx, before)?;
             let next_before = rows.get(50).map(|_| rows[49].0);
             let items = rows.iter().take(50).map(|(_, metadata, root)| {
                 let mut metadata: Value = serde_json::from_str(metadata)?;

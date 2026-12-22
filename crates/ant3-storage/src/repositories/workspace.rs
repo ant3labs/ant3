@@ -43,3 +43,24 @@ pub fn artifact_metadata(tx: &Transaction<'_>, id: &str) -> PResult<Option<(Stri
 pub fn shared_instance(tx: &Transaction<'_>, first: &str, second: &str) -> PResult<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM board_members a JOIN board_members b USING(root_id) WHERE a.instance_id=? AND b.instance_id=?)", params![first,second], |row| row.get(0))?)
 }
+
+pub fn claimed_root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL", [run], |row| row.get(0)).optional()?)
+}
+
+pub fn published_rows(tx: &Transaction<'_>, before: Option<i64>) -> PResult<Vec<(i64,String,Option<String>)>> {
+    let mut statement=tx.prepare(&format!("SELECT a.rowid,{META},coalesce((SELECT m.root_id FROM board_members m WHERE m.run_id=r.id LIMIT 1),(SELECT t.root_id FROM board_tasks t WHERE t.run_id=r.id LIMIT 1)) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.rowid<coalesce(?,9223372036854775807) ORDER BY a.rowid DESC LIMIT 51"))?;
+    statement.query_map([before], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_artifact_blob(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, len: u64, digest: &str, bytes: usize, at: i64) -> PResult<i64> {
+    tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,zeroblob(?),?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,len,digest,bytes,at])?;
+    Ok(tx.last_insert_rowid())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, content: rusqlite::types::Value, digest: &str, bytes: usize, at: i64) -> PResult<()> {
+    tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,content,digest,bytes,at])?;
+    Ok(())
+}

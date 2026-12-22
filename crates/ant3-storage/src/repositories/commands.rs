@@ -21,6 +21,15 @@ pub fn insert_platform_command(tx: &Transaction<'_>, key: &str, fingerprint: &st
     Ok(())
 }
 
+pub fn workspace_command_response(tx: &Transaction<'_>, run: &str, key: &str) -> PResult<Option<(String,String)>> {
+    Ok(tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='workspace:' || ? AND key=?", params![run,key], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+}
+
+pub fn insert_workspace_command(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str, response: &str) -> PResult<()> {
+    tx.execute("INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('workspace:' || ?1,?2,?3,?4,?1)", params![run,key,fingerprint,response])?;
+    Ok(())
+}
+
 pub fn command_count_for_scope_tx(
     tx: &rusqlite::Transaction<'_>,
     scope: &str,
