@@ -74,13 +74,3 @@ impl Store {
         Some(result)
     }
 }
-
-// Recover evidence, never commands, local paths, secrets or arbitrary shell output.
-// The requeue is a trusted link to a previous attempt of this exact task.
-pub(super) fn recovery(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
-    ant3_storage::repositories::web_pages::recovery_tx(
-        tx,
-        id,
-        ant3_storage::repositories::board_workshop::cycle(tx, id)?,
-    )
-}

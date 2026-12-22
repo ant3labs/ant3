@@ -592,7 +592,11 @@ impl Store {
             .as_str()
             .ok_or_else(|| fault(400, "invalid_board_task"))?;
         let mut input = task_prompt(t);
-        if let Some(recovery) = web_pages::recovery(tx, task_id)? {
+        if let Some(recovery) = ant3_storage::repositories::web_pages::recovery_tx(
+            tx,
+            task_id,
+            ant3_storage::repositories::board_workshop::cycle(tx, task_id)?,
+        )? {
             input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
