@@ -49,6 +49,18 @@ pub fn list(tx: &Transaction<'_>) -> PResult<Vec<Experience>> {
 }
 
 impl crate::Database {
+    pub fn experience_stats(&self, name: &str, version: &str) -> PResult<(u32, u32, i64)> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT successes,failures,energy_spent FROM swarm_experience WHERE preset_name=? AND preset_version=?",
+                params![name, version],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
     pub fn experience_list(&self) -> PResult<Vec<Experience>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(

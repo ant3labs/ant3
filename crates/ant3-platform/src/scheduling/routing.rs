@@ -169,8 +169,7 @@ impl Router {
         for entry in &mut result {
             let name = entry["preset_name"].as_str().unwrap().to_owned();
             let version = entry["preset_version"].as_str().unwrap().to_owned();
-            entry["experience"] =
-                store.transaction(|tx| crate::division::evidence(tx, &name, &version))?;
+            entry["experience"] = store.preset_evidence(&name, &version)?;
         }
         Ok(result)
     }

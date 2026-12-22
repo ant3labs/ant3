@@ -49,6 +49,27 @@ pub(crate) fn evidence(tx: &Transaction<'_>, name: &str, version: &str) -> PResu
 }
 
 impl Store {
+    pub(crate) fn preset_evidence(&self, name: &str, version: &str) -> PResult<Value> {
+        let (successes, failures, energy_spent) =
+            self.database().experience_stats(name, version)?;
+        let base = response_threshold(successes, failures);
+        let eff = efficiency(successes, energy_spent, 2_000);
+        Ok(json!({
+            "successes": successes,
+            "failures": failures,
+            "energy_spent": energy_spent,
+            "energy_per_success": if successes > 0 {
+                Some(energy_spent / successes as i64)
+            } else {
+                None
+            },
+            "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
+            "response_threshold": cost_adjusted_threshold(base, eff),
+        }))
+    }
+}
+
+impl Store {
     /// Operator view of preset experience across the swarm.
     pub fn preset_experience(&self) -> PResult<Vec<Value>> {
         let reserve = 2_000;
