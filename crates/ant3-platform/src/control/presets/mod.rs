@@ -316,9 +316,7 @@ impl Store {
         })?;
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
-            let exists = self.transaction(|tx| {
-                ant3_storage::repositories::presets::preset_exists(tx, name, version)
-            })?;
+            let exists = self.database().preset_exists(name, version)?;
             if exists {
                 continue;
             }
@@ -345,20 +343,8 @@ impl Store {
         if AntKind::from_preset(name, version).is_some() {
             return Err(fault(409, "builtin_preset"));
         }
-        self.transaction(|tx| {
-            let exists = ant3_storage::repositories::presets::preset_exists(tx, name, version)?;
-            if !exists {
-                return Err(fault(404, "preset_not_found"));
-            }
-            let (instances, fleets, tasks, verifications) =
-                ant3_storage::repositories::presets::preset_usage(tx, name, version)?;
-            if instances + fleets + tasks + verifications > 0 {
-                return Err(fault(409, "preset_in_use"));
-            }
-            ant3_storage::repositories::presets::delete_preset(tx, name, version)?;
-            config::remove(tx, name, version)?;
-            Ok(json!({"deleted":true,"name":name,"version":version}))
-        })
+        self.database().delete_preset(name, version)?;
+        Ok(json!({"deleted":true,"name":name,"version":version}))
     }
     pub fn publish_checked(
         &self,

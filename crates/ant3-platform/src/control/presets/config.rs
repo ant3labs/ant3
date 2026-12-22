@@ -243,10 +243,6 @@ pub(crate) fn saved_configuration(
     .transpose()
 }
 
-pub(crate) fn remove(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
-    ant3_storage::repositories::presets::delete_configuration_tx(tx, &key(name, version))
-}
-
 fn apply(
     tx: &Transaction<'_>,
     mut snapshot: Value,

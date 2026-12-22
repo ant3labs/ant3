@@ -181,6 +181,24 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 impl crate::Database {
+    pub fn preset_exists(&self, name: &str, version: &str) -> PResult<bool> {
+        self.transaction(|tx| preset_exists(tx, name, version))
+    }
+
+    pub fn delete_preset(&self, name: &str, version: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            if !preset_exists(tx, name, version)? {
+                return Err(crate::fault(404, "preset_not_found"));
+            }
+            let (instances, fleets, tasks, verifications) = preset_usage(tx, name, version)?;
+            if instances + fleets + tasks + verifications > 0 {
+                return Err(crate::fault(409, "preset_in_use"));
+            }
+            delete_preset(tx, name, version)?;
+            delete_configuration_tx(tx, &format!("preset-configuration:{name}@{version}"))
+        })
+    }
+
     pub fn preset_configuration(&self, key: &str) -> PResult<Option<String>> {
         self.transaction(|tx| saved_configuration_tx(tx, key))
     }
