@@ -1,5 +1,5 @@
 use ant3_plugin_api::lease::RunLease;
-use ant3_storage::error::{Fault, PResult, fault};
+use ant3_storage::error::{Fault, PResult};
 use ant3_storage::now;
 use crate::{
     scheduling::leases::require_dispatched_lease,
@@ -617,10 +617,8 @@ impl SessionStore for Store {
         self.database.load(id).await
     }
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
-        self.board_transaction(|tx| {
-            ant3_storage::Database::save_session(tx, id, expected_revision, session)
-                .map_err(|error| fault(409, &error.code))
-        })
+        self.database
+            .save_session_fenced(id, expected_revision, session, self.execution_lease.as_deref())
         .map_err(session_error)
     }
 }

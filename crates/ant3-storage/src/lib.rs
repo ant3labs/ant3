@@ -169,6 +169,38 @@ impl SessionStore for Database {
 }
 
 impl Database {
+    pub fn save_session_fenced(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &Session,
+        lease: Option<&ant3_plugin_api::lease::RunLease>,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let check_lease = || -> PResult<()> {
+                let Some(lease) = lease else { return Ok(()) };
+                let Some((_, dispatched)) = crate::repositories::leases::lease_owner_tx(
+                    tx,
+                    &lease.run_id,
+                    &lease.worker_id,
+                    lease.generation,
+                    &lease.token,
+                    now(),
+                )? else {
+                    return Err(fault(409, "run_lease_lost"));
+                };
+                if !dispatched {
+                    return Err(fault(409, "run_dispatch_required"));
+                }
+                Ok(())
+            };
+            check_lease()?;
+            Self::save_session(tx, id, expected_revision, session)
+                .map_err(|error| fault(if error.code == "session_conflict" { 409 } else { 500 }, &error.code))?;
+            check_lease()
+        })
+    }
+
     /// Write a session into a host transaction that can also fence task inputs.
     pub fn save_session(
         tx: &Transaction<'_>,
