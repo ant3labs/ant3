@@ -226,16 +226,6 @@ impl Settings {
         settings.validate()?;
         Ok(settings)
     }
-    pub(crate) fn save(tx: &Transaction<'_>, settings: &Self) -> PResult<()> {
-        settings.validate()?;
-        if ant3_storage::repositories::plugin_state::set_enabled(tx, settings.core_enabled, now())? {
-            crate::store::event(tx,"plugin.activation_changed","ant3-core",json!({"enabled":settings.core_enabled}))?;
-        }
-        for (key, section) in settings.storage_rows()? {
-            ant3_storage::repositories::settings::upsert_setting(tx, &key, &section, now())?;
-        }
-        Ok(())
-    }
     pub(crate) fn storage_rows(&self) -> PResult<Vec<(String, String)>> {
         self.validate()?;
         Ok([

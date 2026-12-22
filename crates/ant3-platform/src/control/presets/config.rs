@@ -20,55 +20,56 @@ impl Store {
         patch: PresetPatch,
     ) -> PResult<Configuration> {
         use crate::settings::Settings;
-        self.transaction(|tx| {
-            let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
-                .ok_or_else(|| fault(404, "preset_not_found"))?;
-            let mut current: Configuration = saved_configuration(tx, name, version)?
-                .map(serde_json::from_value).transpose()?.unwrap_or_default();
-            let execution_changed = patch.execution.is_some();
-            if let Some(instructions) = patch.instructions {
-                if instructions.trim().is_empty() || instructions.len() > 8192 {
-                    return Err(fault(400, "invalid_preset_instructions"));
-                }
-                let definition: Value = serde_json::from_str(&template)?;
-                current.instructions = (definition["instructions"] != instructions).then_some(instructions);
+        let template = self
+            .database()
+            .active_definition(name, version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        let mut current: Configuration = self
+            .database()
+            .preset_configuration(&key(name, version))?
+                .map(|body| serde_json::from_str(&body)).transpose()?.unwrap_or_default();
+        let execution_changed = patch.execution.is_some();
+        if let Some(instructions) = patch.instructions {
+            if instructions.trim().is_empty() || instructions.len() > 8192 {
+                return Err(fault(400, "invalid_preset_instructions"));
             }
-            if let Some(mut execution) = patch.execution {
-                // Local plugin bindings and MCP credentials are never copied from another device.
-                if let Some(agent) = &mut execution.agent {
-                    agent.mcp_servers = current.agent.filter(|old| old.executor == agent.executor)
-                        .map(|old| old.mcp_servers).unwrap_or_default();
-                }
-                execution.instructions = current.instructions;
-                execution.plugins = current.plugins;
-                current = execution;
+            let definition: Value = serde_json::from_str(&template)?;
+            current.instructions = (definition["instructions"] != instructions).then_some(instructions);
+        }
+        if let Some(mut execution) = patch.execution {
+            // Local plugin bindings and MCP credentials are never copied from another device.
+            if let Some(agent) = &mut execution.agent {
+                agent.mcp_servers = current.agent.filter(|old| old.executor == agent.executor)
+                    .map(|old| old.mcp_servers).unwrap_or_default();
             }
-            if let Some(rights) = patch.permissions {
-                let kind = AntKind::from_preset(name, version).ok_or_else(|| fault(400, "invalid_preset"))?;
-                if !rights.is_object() { return Err(fault(400, "invalid_settings")); }
-                let mut changes = json!({"ant_permissions": {}});
-                let key = match kind {
-                    AntKind::Queen => "queen",
-                    AntKind::Worker => "worker",
-                    AntKind::Soldier => "soldier",
-                };
-                changes["ant_permissions"][key] = rights;
-                let next = Settings::merged(&Settings::load(tx)?, &changes)?;
-                Settings::save(tx, &next)?;
-            }
-            if execution_changed {
-                return save_configuration(self, tx, name, version, &template, current);
-            }
-            // A missing local model must not block an edit to shared instructions.
-            let body = serde_json::to_string(&current)?;
-            if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
-                return Err(fault(400, "preset_configuration_too_large"));
-            }
-            ant3_storage::repositories::presets::upsert_configuration_tx(
-                tx, &key(name, version), &body, now(),
-            )?;
-            Ok(current)
-        })
+            execution.instructions = current.instructions;
+            execution.plugins = current.plugins;
+            current = execution;
+        }
+        if let Some(rights) = patch.permissions {
+            let kind = AntKind::from_preset(name, version).ok_or_else(|| fault(400, "invalid_preset"))?;
+            if !rights.is_object() { return Err(fault(400, "invalid_settings")); }
+            let mut changes = json!({"ant_permissions": {}});
+            let permission_key = match kind {
+                AntKind::Queen => "queen",
+                AntKind::Worker => "worker",
+                AntKind::Soldier => "soldier",
+            };
+            changes["ant_permissions"][permission_key] = rights;
+            let next = Settings::merged(&self.settings_config()?, &changes)?;
+            self.database().save_platform_settings(next.core_enabled, &next.storage_rows()?, now())?;
+        }
+        if execution_changed {
+            return save_configuration_storage(self, name, version, &template, current);
+        }
+        // A missing local model must not block an edit to shared instructions.
+        let body = serde_json::to_string(&current)?;
+        if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
+            return Err(fault(400, "preset_configuration_too_large"));
+        }
+        self.database()
+            .save_preset_runtime_configuration(&key(name, version), &body, now())?;
+        Ok(current)
     }
 
     pub fn configured_preset_provider(
