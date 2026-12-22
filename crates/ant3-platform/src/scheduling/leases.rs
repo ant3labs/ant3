@@ -189,6 +189,15 @@ impl Store {
         if !matches!(state, "completed" | "cancelled" | "failed") {
             return Err(fault(400, "invalid_run_outcome"));
         }
+        if state == "failed" {
+            let fingerprint = json!({"state":state,"report":report}).to_string();
+            if self
+                .database()
+                .recover_remote_dispatch(lease, &fingerprint, now())?
+            {
+                return Ok(());
+            }
+        }
         self.board_transaction(|tx| {
             let key = format!("{}:{}", lease.run_id, lease.generation);
             let fingerprint = json!({"state":state,"report":report}).to_string();

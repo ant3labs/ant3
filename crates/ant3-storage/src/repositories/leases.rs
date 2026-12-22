@@ -171,6 +171,58 @@ pub fn save_remote_settle_tx(tx: &Transaction<'_>, key: &str, fingerprint: &str,
     Ok(())
 }
 
+impl crate::Database {
+    pub fn recover_remote_dispatch(
+        &self,
+        lease: &ant3_plugin_api::lease::RunLease,
+        fingerprint: &str,
+        at: i64,
+    ) -> PResult<bool> {
+        self.immediate_transaction(|tx| {
+            let key = format!("{}:{}", lease.run_id, lease.generation);
+            if let Some(saved) = remote_settle_fingerprint_tx(
+                tx,
+                &key,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+            )? {
+                if saved != fingerprint {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(true);
+            }
+            let owner = lease_owner_tx(
+                tx,
+                &lease.run_id,
+                &lease.worker_id,
+                lease.generation,
+                &lease.token,
+                at,
+            )?
+            .ok_or_else(|| crate::fault(409, "run_lease_lost"))?;
+            if !owner.1 {
+                return Err(crate::fault(409, "run_dispatch_required"));
+            }
+            if dispatch_stopping_tx(tx, &lease.run_id)? || has_remote_shell_tx(tx, &lease.run_id)? {
+                return Ok(false);
+            }
+            requeue_tx(tx, &lease.run_id)?;
+            release_tx(tx, &lease.run_id)?;
+            save_remote_settle_tx(tx, &key, fingerprint, &lease.run_id)?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.lease_released",
+                &lease.run_id,
+                &serde_json::json!({"dispatched":true,"remote":true,"requeued":true}),
+                at,
+            )?;
+            crate::repositories::lifecycle::reconcile_tx(tx, at)?;
+            Ok(true)
+        })
+    }
+}
+
 pub fn has_remote_shell_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM commands WHERE run_id=? AND scope='remote.shell')",
