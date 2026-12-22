@@ -81,10 +81,8 @@ impl Store {
                 .database()
                 .transition_instance(agent, next, None, now());
         }
-        self.transaction(|tx| {
-            crate::lifecycle::reconcile(tx)?;
-            crate::lifecycle::drain(tx, agent, false)
-        })
+        self.reconcile_lifecycle()?;
+        self.database().drain_instance(agent, "drain", now())
     }
     pub fn instance_exists(&self, agent: &str) -> PResult<bool> {
         self.database().instance_exists(agent)

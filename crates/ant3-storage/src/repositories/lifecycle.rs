@@ -72,6 +72,32 @@ pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
 }
 
 impl crate::Database {
+    pub fn drain_instance(&self, agent: &str, reason: &str, at: i64) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let previous = instance_state_tx(tx, agent)?
+                .ok_or_else(|| crate::fault(404, "instance_not_found"))?;
+            if previous == "terminated" {
+                return Ok(serde_json::json!({"id":agent,"state":previous}));
+            }
+            let next = if instance_has_active_runs_tx(tx, agent)? {
+                "draining"
+            } else {
+                "terminated"
+            };
+            set_instance_state_tx(tx, agent, next)?;
+            if previous != next {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "instance.transitioned",
+                    agent,
+                    &serde_json::json!({"from":previous,"to":next,"reason":reason}),
+                    at,
+                )?;
+            }
+            Ok(serde_json::json!({"id":agent,"state":next}))
+        })
+    }
+
     pub fn instance_state(&self, agent: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
