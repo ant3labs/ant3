@@ -20,18 +20,14 @@ impl Store {
         if !allowed(&settings) {
             return Ok(Vec::new());
         }
-        self.board_transaction(|tx| observe(tx, run))
+        self.board_transaction(|tx| observe(tx, run, &settings))
     }
 }
 
-fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
+fn observe(tx: &Transaction<'_>, run: &str, settings: &Settings) -> PResult<Vec<Value>> {
     let mut visible = vec![];
     let root = ant3_storage::repositories::demand::active_root_for_run(tx, run)?;
     let Some(root) = root else { return Ok(visible) };
-    let settings = Settings::load(tx)?;
-    if !allowed(&settings) {
-        return Ok(visible);
-    }
     let start = workshop::cycle(tx, &root)?;
     let goal = workshop::goal(tx, &root)?;
     if goal["can_recruit"] != true {
@@ -39,7 +35,7 @@ fn observe(tx: &Transaction<'_>, run: &str) -> PResult<Vec<Value>> {
     }
     let ledger = coverage::view(tx, &root, start)?;
     if ledger["areas"].as_array().unwrap().is_empty() {
-        return probe(tx, &root, start, run, &settings);
+        return probe(tx, &root, start, run, settings);
     }
     let open = ledger["areas"]
         .as_array()
