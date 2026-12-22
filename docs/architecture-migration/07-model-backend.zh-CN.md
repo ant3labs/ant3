@@ -86,4 +86,4 @@ flowchart TB
 - `POST /api/v1/settings/model-services/discover` 通过 HostedModel 调用真实 Provider，返回 HTTP 200、54 个模型，所选模型在列表中。`POST /api/v1/settings/model-services/test` 返回 HTTP 200、connected=true，验证完整响应路径。
 - 原生 Harness direct Run `fe51e4a36f074a2fbdda98e5259f0d03` 结算 completed，实际调用 `platform.workspace.list`（空目录、0 条目）与 `update_plan`（updated=true），工具别名回映和多轮模型请求成功。最终输出与工具回执一致，usage input=9165、output=89、cached_input=3414。事件包含 model_started/model_completed 各 3 条、tool_started/tool_completed 各 2 条、text_delta 2 条、text_end 3 条及 run.settled。
 - 当前环境仅配置 Responses。OpenAI Compatible、Anthropic、Bailian Decision 均已通过编译检查，尚无对应的本轮真实服务验收。跨设备执行与任务板路由的完整运行闭环沿用阶段 5、8 后续验收安排。
-- 独立 daemon 已停止，临时库（含本次导入的 Provider 配置）和工作区已清理。App 同步与安装留到阶段 13。
+- 独立 daemon 已停止，临时库（含本次导入的 Provider 配置）和工作区已清理。App 同步与安装留到阶段 15。

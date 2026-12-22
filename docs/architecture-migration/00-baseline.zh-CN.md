@@ -15,7 +15,7 @@
 | 位置 | 用途 | 阶段 0 处理方式 |
 | --- | --- | --- |
 | `ant3-src` | Ant³ Rust 内核、daemon、CLI 和插件实现 | 本次迁移主仓库 |
-| `ant3-app` | macOS App 和 iOS App | 保持不改，阶段 13 才接入 |
+| `ant3-app` | macOS App 和 iOS App | 保持不改，阶段 15 才接入 |
 | `plugins/tools/ant3-browser/vendor/obscura` | 浏览器相关第三方代码 | 只有工具插件迁移需要时才核对，不在阶段 0 修改 |
 | `ant3.db` | 配置、状态、缓存和迁移数据 | 继续使用现有数据库，不新增目录 |
 
@@ -55,7 +55,7 @@
 
 ### App
 
-macOS App 和 iOS App 在内核稳定前不跟随中间态模块。阶段 13 只接入已经有版本标识的宿主 API、插件配置描述和设备连接协议。
+macOS App 和 iOS App 在内核稳定前不跟随中间态模块。阶段 15 只接入已经有版本标识的宿主 API、插件配置描述和设备连接协议。
 
 ## 阶段 0 的验收记录
 

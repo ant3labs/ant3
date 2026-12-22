@@ -180,7 +180,7 @@ flowchart TB
 - 使用独立临时数据目录 `/var/folders/9c/b7hfm_8n4111hq65659s64yc0000gn/T/ant3-stage8-core.7klgf1_j`、端口 52456 启动真实 daemon，关闭记忆学习，加载既有 Codex Responses Provider（gpt-6.3-astra）。`GET /health` 返回 HTTP 200 和 `status=ok`；快照包含三类内置 Preset。
 - 创建 worker-ant Fleet 返回 HTTP 202，实例进入 ready。direct Run `ce653c4acc924fa9bec5c3e9a23a289a` 返回 HTTP 202，随后查询为 completed，模型实际输出 `42`，usage input=5197、output=17。事件链包含入队、领取、执行、模型请求和完成结算。
 - 全新数据库发布 Board 任务仍返回 HTTP 500、`storage_sqlite_1`，复现阶段 5 已记录的阻塞。Core 协作工具、审查完成信号及跨设备 Workshop 的运行闭环尚待独立验收；本批依赖检查和编译通过。
-- 已停止临时 daemon、确认端口关闭并清理独立数据目录。App 接入安排在阶段 13。
+- 已停止临时 daemon、确认端口关闭并清理独立数据目录。App 接入安排在阶段 15。
 
 ## 验收结果 · 第二批
 
@@ -191,4 +191,4 @@ flowchart TB
 - 拆分任务 `c1fc151f9fe34849ac350c1a00610e99` 实际调用 platform.board.split，生成两个子任务 `9bbd2be25a944c92b54f77d52aa8299f` 与 `dac6552a8bba4dc68c0d59cc9232a4d3`。父任务进入 waiting，两子任务通过真实模型分类选择 queen-ant，独立完成 42 和 20。Core 父任务决策使父任务恢复 pending，重新模型选型 worker-ant 并执行整合，最终完整输出为两行 42 和 20。事件包含 board.task_split、board.children_activated、board.continuation_ready、各任务独立路由及结算。
 - 上述拆分任务触发独立审查 `4ab00d1391154ef2bbfd94c3e5a621c4`，审查 Run `96f5af301ab84aecbc01ed6827cf31c7`，verdict=passed。冻结证据及实际工具回执确认两个贡献有独立 Run，整合 Run 读取两项完整结果，审查结论与最终答案匹配。
 - 在同一隔离数据库将 self_select.enabled 设为 true、pool_max=2 后发布任务 `ddc1a1c8b2094408b78da30db4b40226`；Run `388610897bff4754a3e0436aa684fefb` 由 worker-ant 自选认领，route_state=self-selected，最终输出 13，任务 completed。池维持两个可用实例。
-- 隔离 daemon 已停止，确认本机 HTTP 和 Workshop 两个监听均关闭，临时数据目录已移除。未进行真实多设备连接、分块传输或 ACP 权限交互验收。阶段 9 负责宿主级 Core 启停和直接模式独立性；阶段 13 负责 App 更新。
+- 隔离 daemon 已停止，确认本机 HTTP 和 Workshop 两个监听均关闭，临时数据目录已移除。未进行真实多设备连接、分块传输或 ACP 权限交互验收。阶段 9 负责宿主级 Core 启停和直接模式独立性；阶段 15 负责 App 更新。

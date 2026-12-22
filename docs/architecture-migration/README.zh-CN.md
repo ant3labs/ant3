@@ -28,8 +28,10 @@
 | 9 | [Core 可停用](09-core-activation.zh-CN.md) | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | **代码完成，Native / ACP 及启停恢复验收通过** |
 | 10 | [Link 收窄](10-link-boundary.zh-CN.md) | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector；SSH 传输独立 | **代码完成，共享 Gateway 与 Connector 验收通过** |
 | 11 | [移除 ant3-domain](11-remove-domain.zh-CN.md) | 按实际所有者迁移共享类型、权限、模型协议和容量常量，删除独立 crate | **代码完成，真实 daemon 验收通过** |
-| 12 | 预制插件目录整理 | 将官方实现移动到 `plugins/`，清理兼容导出和旧路径 | 待开始 |
-| 13 | App 接入 | 最后修改 macOS App 和 iOS App，接入稳定后的内核协议 | 待开始 |
+| 12 | 预制插件目录整理 | 将官方实现移动到 plugins/，清理兼容导出和旧路径 | 待开始 |
+| 13 | 分布式设备协作隔离 | 将多设备 Workshop、远程 Worker、镜像、分块、交付和交接代码独立到 ant3-distributed，暂不接入主链路 | **开发中，暂不接入** |
+| 14 | 内核最终收口与迁移复核 | 全仓整理内核代码，审计迁移遗漏、兼容遗留、依赖边界、公开契约和文档漂移 | 待开始 |
+| 15 | App 接入 | 最后修改 macOS App 和 iOS App，接入稳定后的内核协议 | 待开始 |
 
 ## 依赖关系
 
@@ -47,12 +49,14 @@ flowchart LR
     S9 --> S10["10 Link 收窄"]
     S10 --> S11["11 删除 ant3-domain"]
     S11 --> S12["12 plugins/ 整理"]
-    S12 --> S13["13 macOS / iOS 接入"]
+    S12 --> S13["13 分布式设备协作隔离"]
+    S13 --> S14["14 内核最终收口"]
+    S14 --> S15["15 macOS / iOS 接入"]
     classDef current fill:#fff1e7,stroke:#a8431b,stroke-width:2px;
     classDef future fill:#eef4f8,stroke:#366489;
     class S11 current;
     class S0,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10 future;
-    class S12,S13 future;
+    class S12,S13,S14,S15 future;
 ```
 
 ## 阶段完成的共同门槛
@@ -86,9 +90,9 @@ python3 .github/scripts/render-progress.py --check
 
 ## App 接入边界
 
-`ant3-app` 是独立仓库。阶段 0 到阶段 12 只修改 `ant3-src`，除非某个内核阶段需要读取 App 的 Cargo 依赖来确认兼容关系。阶段 13 才开始修改 App。
+`ant3-app` 是独立仓库。阶段 0 到阶段 14 只修改 `ant3-src`，除非某个内核阶段需要读取 App 的 Cargo 依赖来确认兼容关系。阶段 15 才开始修改 App。
 
-阶段 13 的入口条件是：
+阶段 15 的入口条件是：
 
 - 内核目标分层已经稳定。
 - Plugin API、Host API、HarnessBackend、Storage API 和设备连接 API 已有版本标识。

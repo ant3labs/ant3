@@ -106,4 +106,4 @@ flowchart TB
 - Workspace 依赖边界、工具插件源码 SQLite 访问扫描、Python 操作脚本语法和进度索引检查均通过。
 - 真实隔离 daemon 使用 `/tmp/ant3-stage6-tools.nc130r17` 和端口 51088，`/health` 返回 HTTP 200。临时 Run `3cfcde7c5cc24f9d82d5c17e71e542b5`（worker-ant、原生 Harness、gpt-6.3-astra）结算为 `completed`，八条工具调用回执均无错误。实际调用 update_plan、write、bash、information_sources、platform.workspace.list、read、grep、find。write/read 持有相同摘要，读取 21 字节文本 `Ant3 plugin migration`；bash exit_code=0、stdout=`stage6 shell ok`；workspace.list 返回新文件；grep 命中第 1 行；find 命中文件名；update_plan 返回 updated=true；来源查询返回空列表。模型最终报告与实际工具回执一致。
 - 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端 Scratch 发布未逐项执行真实请求。
-- 阶段 5 的运行验收欠项已经延期，详见[阶段 5](05-acp-harness.zh-CN.md)。客户端改造及本地安装按已确定顺序留到阶段 13。
+- 阶段 5 的运行验收欠项已经延期，详见[阶段 5](05-acp-harness.zh-CN.md)。客户端改造及本地安装按已确定顺序留到阶段 15。

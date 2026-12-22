@@ -63,4 +63,4 @@ ant3-domain 已从 workspace、Cargo.lock 和所有生产 Rust 依赖中删除�
 
 原生 Cargo workspace check、严格 Clippy、依赖边界检查和离线 quickstart 作为本阶段交付门槛。
 
-App 中仍有历史 ant3_domain 导入。按串行计划，阶段 13 才修改 App。阶段 12 处理预制插件目录整理前，App 仓库暂不变更。
+App 中仍有历史 ant3_domain 导入。按串行计划，阶段 15 才修改 App。阶段 12 处理预制插件目录整理前，App 仓库暂不变更。

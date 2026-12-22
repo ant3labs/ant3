@@ -111,7 +111,7 @@ ant3 up --kernel core_enabled=false
 | 无 Core 路由器配置依赖 | 使用无效 ANT3_ROUTER_PROTOCOL 和 Core 停用状态启动 daemon，/health=200 |
 | 直接模式通用技能管理 | Run `6234b68853244a7c85776d7cb263cd7d` completed，实际调用 platform.skill.list 和 platform.skill.save，保存用户 Skill arithmetic-check，revision=1，Core 保持 stopped |
 
-已停止隔离 daemon 并确认端口关闭，临时数据库、工作区和官方 ACP 安装均已移除。正式 App 数据和客户端更新留到阶段 13。
+已停止隔离 daemon 并确认端口关闭，临时数据库、工作区和官方 ACP 安装均已移除。正式 App 数据和客户端更新留到阶段 15。
 
 原生 workspace check、严格 Clippy、CLI build、无默认特性 check、离线 quickstart、依赖边界、能力索引检查通过。多设备 Workshop 的实际停用和恢复网络交互以及 ACP 主动权限审批仍待独立验收。阶段 10 继续处理设备连接边界。
 
