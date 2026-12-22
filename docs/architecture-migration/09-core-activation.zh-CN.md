@@ -114,3 +114,14 @@ ant3 up --kernel core_enabled=false
 已停止隔离 daemon 并确认端口关闭，临时数据库、工作区和官方 ACP 安装均已移除。正式 App 数据和客户端更新留到阶段 13。
 
 原生 workspace check、严格 Clippy、CLI build、无默认特性 check、离线 quickstart、依赖边界、能力索引检查通过。多设备 Workshop 的实际停用和恢复网络交互以及 ACP 主动权限审批仍待独立验收。阶段 10 继续处理设备连接边界。
+
+## gpt-6.1-terra 复验
+
+按用户指定模型，在阶段 10 开始前使用 495a5c0 构建产物、独立数据目录和端口 56700 复验。Core 初始状态 stopped，原生 Responses Provider 显式配置 `gpt-6.1-terra`，官方 Codex ACP 2.12.0 的 Preset 同样显式选择该模型。
+
+| 执行路径 | Run | 实际结果与模型证据 |
+| --- | --- | --- |
+| 原生 Harness | `e4e8b5b54e484398a383e3894147cc7d` | completed，output=42；execution.model_started 的 model=gpt-6.1-terra、protocol=openai-responses |
+| Codex ACP | `cab303360ed240cb90f4c84437be1ae0` | completed，output=17，stop_reason=end_turn；execution.acp_result 的 _meta.quota.model_usage 明确返回 gpt-6.1-terra |
+
+两条直接路径均在 Core 停止状态下提交并结算。此前的在途排空、定时恢复和技能管理验收记录继续见上文。
