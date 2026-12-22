@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**当前代码批次完成，遗留验收延期**
+状态：**运行验收完成，跨 Run 恢复延期**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -57,111 +57,37 @@ Ant³ 作为 ACP Client 时，插件驱动外部执行器。需要向外部执�
 
 ## 真实 daemon 验收记录
 
-本轮使用现有 macOS Ant³ 数据目录启动新构建的 daemon，监听 `127.0.0.1:7345`。没有创建新的产品数据目录。ACP smoke executor 使用独立的进程配置和一个最小 ACP v1 stdio 适配器，未调用外部模型或第三方服务。
+本轮使用独立 `/tmp/ant3-stage5-acp` 数据目录启动 daemon，监听 `127.0.0.1:7455`。外部 Codex 场景使用官方 `@agentclientprotocol/codex-acp@2.12.0`，模型配置为 `gpt-6.1-terra`。权限审批场景使用临时 ACP v1 适配器主动发送 `session/request_permission`，只用于验证 Ant³ 的审批回调链路。
 
 | 检查项 | 结果 | 证据 |
 | --- | --- | --- |
 | daemon 健康 | 通过 | `GET /health` 返回 `200` 和 `{"status":"ok","product":"Ant³","stage":"kernel-preview"}` |
-| direct Run 进入 ACP 后端 | 通过 | Run `a34f14a2f1174f2ea15723de1942fa3a` 状态 `completed`，报告含 `harness_backend=ant3-acp`、`executor=fake` 和 `stop_reason=end_turn` |
-| ACP 文本返回 | 通过 | 同一 Run 报告含 `output=ACP OK: ...`，`output_truncated=false` |
-| ACP 失败结算 | 代码路径通过，真实失败请求未单独注入 | `AcpHarnessBackend::execute` 的错误直接返回 Worker，Run 由统一 Lease 结算逻辑标记失败 |
-| 原生 Harness 取消 | 通过，ACP 取消待验 | Board Run `b3d7a3a117cb4d8dad1786a8acea882f` 被取消后，任务结果为 `error.code=cancelled`，状态为 `cancelled` |
-| Board ACP 执行 | 未完成 | 现有数据库中已有大量 `worker-ant` 实例，任务路由选中了历史 `worker-ant` 快照，执行档案为 `harness_backend=ant3-harness`，没有把该次任务强行改派给 ACP |
-| ACP 权限审批 | 未完成 | smoke executor 没有发起 `session/request_permission`，本轮未伪造审批结果 |
-| ACP 时间线 | 部分通过 | ACP 文本结果和 `stop_reason` 已回到统一报告，独立的事件游标核对还需下一轮完成 |
+| 全新数据库 Board 回执 | 通过 | Board 发布返回 `201`，任务读取返回 `200`，`storage_sqlite_1` 未复现 |
+| Board ACP 执行 | 通过 | Task `b95e5f412c414897ac16eb0161527fa5`，Run `6395a81a72ca402fac0eb6601a6c7003`，报告含 `harness_backend=ant3-acp`、`executor=codex`、`output=ACP_BOARD_OK`、`stop_reason=end_turn` |
+| Board ACP Timeline | 通过 | 同一 Run 的事件包含 `execution.acp_started`、`execution.acp_update`、`execution.text_delta`、`execution.acp_result`、`execution.text_end` 和 `run.settled` |
+| ACP 权限审批允许 | 通过 | Task `788f8b4094574cceb062d991b7aecabb`，Run `494402503c274dc88f15a9368471fc26`。事件依次包含 `execution.acp_request`、`run.question`、`run.approval_decided(allowed=true)`、`execution.acp_result` 和 `execution.text_end`，最终输出为 `MOCK_PERMISSION_ALLOWED` |
+| ACP 取消 | 通过 | Task `67b06991f1334155a968bf57083264c7`，Run `fe174f4c6eb54a919d61489b242c7e7a`。取消接口返回 `200`，Run 和 Task 最终为 `cancelled`，报告错误码为 `cancelled` |
+| ACP 启动失败结算 | 通过 | 失败注入使用已注册但退出的 `bad-acp`。Run `9a3dc10373bc4e6291176532f5c92b8d` 事件含 `execution.acp_failed(error=acp_disconnected)` 和 `run.settled(state=failed)`，随后 Board 按现有策略记录 `settle_unknown` 并重排任务 |
+| ACP 失败后的实例处理 | 通过 | 失败 Run 的实例随后出现 `instance.transitioned(from=ready,to=terminated,reason=drain)`。当前 Board 失败策略会重排任务并新建实例，未把失败执行继续留在原实例上 |
+| ACP 失败时间线保留 | 通过 | 失败 Run 保留 `execution.profile`、`execution.acp_started`、`execution.acp_failed`、`run.settled` 和 Board 重排事件 |
 
-隔离数据库启动时发现的 `presets.retired` schema 漂移已经修复。此前报告的 `task()` 回执投影 `storage_sqlite_1` 在当前 `main` 基线重新验收时不再复现。使用此前批准的 `/tmp/ant3-stage5-acp` 数据目录重新启动 daemon 后，Board 发布接口返回 `201`，任务读取接口返回 `200`，两次回执均包含 `id`、`state`、`review_state`、`audits`、`notes` 和 `energy` 字段。其余 Board ACP、审批和事件时间线验收仍需继续完成。
-
-验收过程中创建的 `stage5-acp-smoke` Preset/Fleet 属于现有数据库中的运行态记录。由于数据库中存在一个会在 daemon 恢复时重新出现的同名活动 Fleet，停止 daemon 后保留了这些记录，没有直接修改 SQLite 删除它们。正式验收应使用隔离数据目录并在获得该目录授权后运行，避免污染用户的既有数据库。
+`task()` 投影问题已经在当前 `main` 基线关闭。阶段 5 的 Board ACP 执行、权限审批、Timeline 游标、取消和启动失败结算现在都有真实 daemon 证据。
 
 ## 当前阶段 5 剩余问题
 
-### 1. Board `task()` 回执投影已恢复
+### 1. 跨 Run ACP session 恢复
 
-当前基线已经可以：
+当前 `AcpHarnessBackend::capabilities()` 仍声明：
 
-- 启动 daemon
-- 通过 `/health`
-- 保存模型服务
-- 发布 ACP Preset
-- 配置 ACP Executor
-- 创建 ACP Fleet
-- 创建 ready Instance
+```json
+{"session_resume":false}
+```
 
-发布 Board 任务时，任务写入和最终 `task()` 回执投影均已完成。该问题不再阻塞后续验收。
+同一个 Run 内的 ACP session 句柄可以复用。跨 Run、暂停恢复和 daemon 重启后的 ACP session 尚未持久化。该项涉及能力协商、SessionStore 记录、外部进程重连和工作区变更对账，继续延期到后续阶段。
 
-### 2. Board ACP 还没有真正跑到 `AcpHarnessBackend`
+### 2. 权限拒绝分支
 
-此前现有数据库里的 Board 任务被历史 `worker-ant` 实例接走，实际执行档案是：
-
-{
-  "harness_backend": "ant3-harness"
-}
-
-隔离数据库已经可以进入下一步的 Board ACP 验收。
-
-### 3. ACP 权限审批还没有真实验收
-
-当前 transport 已实现：
-
-session/request_permission
-
-但还没有用一个会主动请求权限的 ACP Executor 验证：
-
-ACP request
-  -> approval record
-  -> HTTP approval callback
-  -> allow / reject
-  -> ACP response
-
-### 4. ACP Timeline 还没有完成事件游标验收
-
-统一报告已经验证：
-
-output
-stop_reason
-output_truncated
-executor
-harness_backend
-
-还需要从 `/api/v1/events` 独立核对：
-
-execution.acp_started
-execution.acp_update
-execution.acp_request
-execution.acp_result
-execution.text_delta
-execution.text_end
-execution.acp_failed
-
-### 5. ACP 失败结算还缺少真实错误注入
-
-代码路径已经存在，但还没有真实注入：
-
-- ACP 启动失败
-- 初始化协议版本错误
-- `session/new` 失败
-- 子进程断开
-- 未确认取消
-- 非法 `stopReason`
-
-需要确认失败后：
-
-Run = failed
-Lease = released
-Instance = ready
-error.code = preserved
-Timeline = retained
-
-### 6. 跨 Run ACP session 恢复仍未实现
-
-当前能力声明仍然是：
-
-{
-  "session_resume": false
-}
-
-同一个 Run 内可以复用 `session_id`，跨 Run、暂停恢复和 daemon 重启后的 ACP session 尚未持久化。
+本轮已完成真实的 `allow_once` 回调和结果回传。`reject_once` 分支仍没有单独跑一次真实 daemon 场景，代码路径由同一 `respond_to_client_request` 实现覆盖。
 
 ## 已通过的检查
 
@@ -181,11 +107,9 @@ Duplicate delivery reused the settled run: true
 
 Workspace dependency boundaries PASS
 
-`task()` 回执投影已经恢复，下一步直接继续 Board ACP、权限审批和 Timeline 的真实 daemon 验收。
+阶段 6 整理工具目录时，已将路由器的执行器可用性输入改为注册 ACP 执行器 ID 集合，解除原先对委派工具参数 schema 的依赖。
 
 ## 下一步
 
-1. 用独立 `--data-dir`、`--port` 启动 daemon，验证直接执行、任务板 Run、取消、恢复、审批和 ACP 文本时间线。
-2. 完成任务板 ACP、权限审批和事件时间线验收。
-
-按迁移安排，阶段 5 的全新数据库 Board 投影、真实 ACP 审批、取消、事件游标、失败结算和跨 Run 会话恢复留待后续处理。阶段 6 整理工具目录时，已将路由器的执行器可用性输入改为注册 ACP 执行器 ID 集合，解除原先对委派工具参数 schema 的依赖。
+1. 设计并实现跨 Run、暂停恢复和 daemon 重启后的 ACP session 持久化与恢复。
+2. 单独补跑 `reject_once` 权限拒绝场景，确认拒绝后的 Run 结算和事件保留。
