@@ -134,10 +134,6 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
 
 use ant3_core::protocol::board::REQUIRED_TOOLS;
 
-pub(super) fn task_tools(tx: &Transaction<'_>, id: &str) -> PResult<Vec<String>> {
-    board_read_models::task_tools(tx, id)
-}
-
 pub(super) fn capable(
     tx: &Transaction<'_>,
     settings: &Settings,
@@ -187,7 +183,7 @@ pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PR
 pub(crate) fn task(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
     let mut value =
         board_read_models::task_base(tx, id)?.ok_or_else(|| fault(404, "board_task_not_found"))?;
-    let required = task_tools(tx, id)?;
+    let required = board_read_models::task_tools(tx, id)?;
     if !required.is_empty() {
         value["required_tools"] = json!(required);
     }
@@ -515,7 +511,7 @@ pub(crate) fn claim_task(tx: &Transaction<'_>, run: &str, task_id: &str) -> PRes
             &Settings::load(tx)?,
             kind,
             &serde_json::from_str(&raw)?,
-            &task_tools(tx, task_id)?,
+            &board_read_models::task_tools(tx, task_id)?,
         )? {
             return Err(fault(403, "board_capability_mismatch"));
         }
@@ -1364,7 +1360,7 @@ impl Store {
                 &Settings::load(tx)?,
                 AntKind::from_preset(name, version),
                 &snapshot,
-                &task_tools(tx, task_id)?,
+                &board_read_models::task_tools(tx, task_id)?,
             )?
         {
             return Err(fault(403, "board_capability_mismatch"));
