@@ -10,6 +10,7 @@
 | Core 工具编排 | Board / Core tool | 通过 | 阶段 8 Run `04bbacb4a25b41fe91488cf5393bf286` 使用 `platform.board.progress`，输出 `17`，Task 与 Run 均 completed |
 | ACP Board Run | Board HTTP + 官方 Codex ACP | 通过 | Task `b95e5f412c414897ac16eb0161527fa5`，Run `6395a81a72ca402fac0eb6601a6c7003`，输出 `ACP_BOARD_OK`，`stop_reason=end_turn` |
 | ACP 权限审批 | Board approval callback | 通过 | Run `494402503c274dc88f15a936847f4c26` 的事件含 `execution.acp_request`、`run.question`、`run.approval_decided` 和 ACP 回执 |
+| ACP 权限拒绝 | Direct Run + 临时 ACP executor | 通过 | Run `1343f31b3d914f5ebde5f88205afd4d7` 记录 `execution.acp_request(session/request_permission)`、`execution.acp_result(stopReason=end_turn)`、输出 `REJECTED_PERMISSION` 并正常 completed |
 | ACP 取消 | `POST /api/v1/runs/{id}/cancel` | 通过 | Run `fe174f4c6eb54a919d61489b242c7e7a` 返回 `200`，最终 Run/Task 为 `cancelled` |
 | ACP 失败结算 | 已注册但退出的 ACP executor | 通过 | Run `9a3dc10373bc4e6291176532f5c92b8d` 记录 `execution.acp_failed(acp_disconnected)`、`run.settled(failed)` 和 Board 重排 |
 | ACP 同 daemon 跨 Run 续接 | 两次 Direct Run，共享 ACP executor | 通过 | Run `ae2c9560d366484b90dfc6fbd59f3aee` 与 `80ad387a976c4353ab19efe401793f70` 返回 `ACP_SESSION_ONE`、`ACP_SESSION_TWO`，两次报告复用 `session_id=02b03f55-562c-4757-9d74-25a796f90444` |

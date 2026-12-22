@@ -89,7 +89,7 @@ ACP session 句柄和最近 16 轮 prompt/response 摘要现在按 executor 写�
 
 ### 2. 权限拒绝分支
 
-本轮已完成真实的 `allow_once` 回调和结果回传。`reject_once` 分支仍没有单独跑一次真实 daemon 场景，代码路径由同一 `respond_to_client_request` 实现覆盖。
+本轮已用临时 ACP executor 真实触发 `session/request_permission` 的拒绝路径。Run `1343f31b3d914f5ebde5f88205afd4d7` 保留 `execution.acp_request` 和 `execution.acp_result`，输出为 `REJECTED_PERMISSION`，最终 Run 正常 completed。Board approval callback 的 `allow_once` 证据仍见阶段 5 上方记录。
 
 ## 已通过的检查
 
