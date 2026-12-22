@@ -133,6 +133,19 @@ pub fn context_snapshot(tx: &Transaction<'_>, root: &str) -> PResult<Option<Stri
         )
         .optional()?)
 }
+
+impl crate::Database {
+    pub fn conversation_context(&self, root: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT snapshot FROM board_conversation_context WHERE task_id=?",
+                [root],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
 pub fn user_turn(tx: &Transaction<'_>, root: &str) -> PResult<(i64, i64, Vec<String>)> {
     let mut statement = tx.prepare("SELECT seq,coalesce(json_extract(body,'$.previous_input_seq'),0),substr(json_extract(body,'$.previous_request'),1,1024) FROM events WHERE subject=? AND kind='task.input_received' AND json_extract(body,'$.mode')='continuation' ORDER BY seq DESC")?;
     let mut rows = statement.query([root])?;

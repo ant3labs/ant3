@@ -328,9 +328,7 @@ impl Store {
     }
 
     pub fn board_conversation_context(&self, root: &str) -> PResult<ConversationContext> {
-        let snapshot = self.transaction(|tx| {
-            ant3_storage::repositories::conversation::context_snapshot(tx, root)
-        })?;
+        let snapshot = self.database().conversation_context(root)?;
         Ok(snapshot
             .map(|value| serde_json::from_str(&value))
             .transpose()?
