@@ -7,11 +7,12 @@ license = "MIT"
 description = "Local Ant³ control plane and inspection console"
 
 [dependencies]
+ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-storage = { path = "../ant3-storage" }
 ant3-domain = { path = "../ant3-domain" }
-ant3-models = { path = "../ant3-models" }
+ant3-models = { path = "../../plugins/models/ant3-models" }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

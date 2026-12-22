@@ -29,7 +29,7 @@
 | 受限子任务拆分 | 已实现 | 本机运行验收 | Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。 |
 | 持久队列与取消 | 已实现 | 本机运行验收 | 持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。 |
 | SQLite 与恢复 | 部分实现 | 本机运行验收 | SQLite 持久化业务状态、检查点、事件和设备授权。daemon 对数据目录持有独占锁，恢复时保留已知回执并将未知结果标为中断。备份需包含实例工作区文件，外部效果由操作者核对。 |
-| 三类模型协议 | 部分实现 | 本机运行验收 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。 |
+| 三类模型协议 | 部分实现 | 本机运行验收 | 支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。ant3-models 已迁为 ModelBackend 插件，协议分别维护请求、响应和流式解码；模型服务设置可持久化，实际供应商兼容性见阶段 7 报告。 |
 | 内置工具与提示词包 | 已实现 | 本机运行验收 | 消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。 |
 | ACP 外部执行器 | 已实现 | 本机运行验收 | ACP v1 stdio 作为可选 Harness 后端执行整次 Run。服务器可从显式清单加载，macOS daemon 可读取桌面设置更新。工具活动、计划和回复通过任务时间线投影，会话随 Run 回收。[注册与调用](acp-executors.zh-CN.md)。 |
 
@@ -68,7 +68,7 @@
 | 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/tools.rs` | `crates/ant3-platform/src/scheduling/board/` |
 | 持久队列与取消 | `crates/ant3-platform/src/scheduling/leases.rs`<br>`crates/ant3-server/src/api/worker.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
 | SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs` | `crates/ant3-storage/src/` |
-| 三类模型协议 | `crates/ant3-models/src/lib.rs` | `crates/ant3-models/src/` |
+| 三类模型协议 | `crates/ant3-plugin-api/src/model.rs`<br>`plugins/models/ant3-models/src/provider.rs`<br>`plugins/models/ant3-models/src/plugin.rs`<br>`plugins/models/ant3-models/src/transport.rs` | `plugins/models/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
 | 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/plugins.rs`<br>`crates/ant3-worker/src/colony_memory.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs`<br>`crates/ant3-plugin-api/src/tool.rs`<br>`crates/ant3-worker/src/tool_hosts.rs`<br>`plugins/tools/ant3-filesystem/src/lib.rs`<br>`plugins/tools/ant3-shell/src/lib.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs`<br>`plugins/tools/ant3-web/src/lib.rs`<br>`plugins/tools/ant3-documents/src/lib.rs`<br>`plugins/tools/ant3-media/src/lib.rs`<br>`plugins/tools/ant3-image/src/lib.rs`<br>`plugins/tools/ant3-analysis/src/lib.rs`<br>`plugins/tools/ant3-session/src/lib.rs`<br>`plugins/tools/ant3-automation/src/lib.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/`<br>`plugins/tools/` |
@@ -150,11 +150,6 @@ crates/
 │   │   ├── ssh.rs
 │   │   └── store.rs
 │   └── Cargo.toml
-├── ant3-models/
-│   ├── src/
-│   │   ├── lib.rs
-│   │   └── streaming.rs
-│   └── Cargo.toml
 ├── ant3-platform/
 │   ├── src/
 │   │   ├── collaboration/
@@ -233,6 +228,7 @@ crates/
 ├── ant3-plugin-api/
 │   ├── src/
 │   │   ├── lib.rs
+│   │   ├── model.rs
 │   │   └── tool.rs
 │   └── Cargo.toml
 ├── ant3-plugin-host/
@@ -446,6 +442,35 @@ plugins/
 ├── memory/
 │   └── README.zh-CN.md
 ├── models/
+│   ├── ant3-models/
+│   │   ├── src/
+│   │   │   ├── anthropic/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── request.rs
+│   │   │   │   ├── response.rs
+│   │   │   │   └── streaming.rs
+│   │   │   ├── openai_compatible/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── request.rs
+│   │   │   │   ├── response.rs
+│   │   │   │   └── streaming.rs
+│   │   │   ├── openai_responses/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── request.rs
+│   │   │   │   ├── response.rs
+│   │   │   │   └── streaming.rs
+│   │   │   ├── bailian_decision.rs
+│   │   │   ├── catalog.rs
+│   │   │   ├── config.rs
+│   │   │   ├── discovery.rs
+│   │   │   ├── errors.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── plugin.rs
+│   │   │   ├── provider.rs
+│   │   │   ├── streaming.rs
+│   │   │   ├── transport.rs
+│   │   │   └── wire.rs
+│   │   └── Cargo.toml
 │   └── README.zh-CN.md
 ├── observers/
 │   └── README.zh-CN.md

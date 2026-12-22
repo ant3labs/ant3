@@ -1,0 +1,248 @@
+//! Models and the typed model invocation contract shared with Harnesses.
+use crate::{
+    CancellationToken,
+    tool::{Call, Error, Observation, Result, ToolSpec},
+};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{code}")]
+pub struct ModelServiceError {
+    pub status: u16,
+    pub code: String,
+}
+impl ModelServiceError {
+    fn unsupported() -> Self {
+        Self {
+            status: 400,
+            code: "model_service_operation_unsupported".into(),
+        }
+    }
+}
+
+pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;
+pub const CONTEXT_TRIGGER_PERCENT: usize = 80;
+pub const CONTEXT_TARGET_PERCENT: usize = 60;
+pub const CONTEXT_SUMMARY_TOKENS: usize = 8_192;
+pub const CONTEXT_OUTPUT_RESERVE_TOKENS: usize = 8_192;
+pub const CONTEXT_KEEP_RECENT_EXCHANGES: usize = 2;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextBudget {
+    pub window_tokens: usize,
+    pub trigger_percent: usize,
+    pub target_percent: usize,
+    pub max_summary_tokens: usize,
+    pub output_reserve_tokens: usize,
+    pub keep_recent_exchanges: usize,
+}
+impl Default for ContextBudget {
+    fn default() -> Self {
+        Self {
+            window_tokens: CONTEXT_WINDOW_TOKENS,
+            trigger_percent: CONTEXT_TRIGGER_PERCENT,
+            target_percent: CONTEXT_TARGET_PERCENT,
+            max_summary_tokens: CONTEXT_SUMMARY_TOKENS,
+            output_reserve_tokens: CONTEXT_OUTPUT_RESERVE_TOKENS,
+            keep_recent_exchanges: CONTEXT_KEEP_RECENT_EXCHANGES,
+        }
+    }
+}
+impl ContextBudget {
+    pub fn validate(&self) -> Result<()> {
+        if self.window_tokens == 0
+            || self.window_tokens > 100_000_000
+            || self.max_summary_tokens == 0
+            || self.keep_recent_exchanges == 0
+            || self.target_percent == 0
+            || self.target_percent >= self.trigger_percent
+            || self.trigger_percent >= 100
+            || self.output_reserve_tokens >= self.window_tokens
+            || self.max_summary_tokens > self.output_reserve_tokens
+            || self.max_summary_tokens >= self.target_tokens()
+            || self.trigger_tokens() > self.input_limit()
+        {
+            return Err(Error::new("invalid_context_budget"));
+        }
+        Ok(())
+    }
+    pub fn trigger_tokens(&self) -> usize {
+        self.window_tokens * self.trigger_percent / 100
+    }
+    pub fn target_tokens(&self) -> usize {
+        self.window_tokens * self.target_percent / 100
+    }
+    pub fn input_limit(&self) -> usize {
+        self.window_tokens
+            .saturating_sub(self.output_reserve_tokens)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input: Option<u64>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ModelReply {
+    #[serde(default)]
+    pub usage: Option<TokenUsage>,
+    pub text: String,
+    pub calls: Vec<Call>,
+    pub continuation: Value,
+    /// Reasoning the provider streamed alongside the reply, when the model
+    /// exposes one. Owned by the surface that shows it; never replayed as a
+    /// message and never sent back to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Turn {
+    User(String),
+    /// Host-selected model-visible metadata, logged alongside its user message.
+    Context(Value),
+    Assistant(ModelReply),
+    Tools(Vec<Observation>),
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ModelInput {
+    pub system: String,
+    pub text: String,
+    pub tools: Vec<ToolSpec>,
+    pub turns: Vec<Turn>,
+}
+#[async_trait]
+pub trait ModelBackend: Send + Sync {
+    fn context_budget(&self) -> ContextBudget {
+        ContextBudget::default()
+    }
+    /// Non-secret adapter identity/settings for request reconstruction and Trace.
+    fn metadata(&self) -> Value {
+        Value::Null
+    }
+    /// `live` receives provider deltas as they arrive, so an interrupted call
+    /// still has a durable prefix. Adapters that do not stream ignore it.
+    async fn complete(
+        &self,
+        input: ModelInput,
+        live: &LiveOutput,
+        cancel: CancellationToken,
+    ) -> Result<ModelReply>;
+
+    async fn complete_streamed(
+        &self,
+        input: ModelInput,
+        live: &LiveOutput,
+        cancel: CancellationToken,
+    ) -> Result<ModelReply> {
+        self.complete(input, live, cancel).await
+    }
+
+    async fn discover_models(&self) -> std::result::Result<Vec<String>, ModelServiceError> {
+        Err(ModelServiceError::unsupported())
+    }
+
+    async fn test_connection(&self) -> std::result::Result<(), ModelServiceError> {
+        Err(ModelServiceError::unsupported())
+    }
+}
+/// Live output of one model call. Adapters append provider deltas as they
+/// arrive and the harness keeps them, so text the user already read is not
+/// lost when a run is cancelled or times out. Called once per streamed
+/// fragment: implementations must not do durable work here.
+#[derive(Default)]
+pub struct LiveOutput {
+    activity: AtomicU64,
+    text: Mutex<String>,
+    reasoning: Mutex<String>,
+    internal: bool,
+    max_output_tokens: Option<u64>,
+    metadata: Mutex<Value>,
+}
+impl LiveOutput {
+    /// Internal model work must not publish text or reasoning to a chat surface.
+    pub fn internal() -> Self {
+        Self {
+            internal: true,
+            ..Self::default()
+        }
+    }
+    pub fn metadata(&self) -> Value {
+        self.metadata
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default()
+    }
+    pub fn set_metadata(&self, value: Value) {
+        if let Ok(mut metadata) = self.metadata.lock() {
+            *metadata = value;
+        }
+    }
+    pub fn is_internal(&self) -> bool {
+        self.internal
+    }
+    pub fn with_max_output_tokens(mut self, tokens: u64) -> Self {
+        self.max_output_tokens = Some(tokens);
+        self
+    }
+    pub fn max_output_tokens(&self) -> Option<u64> {
+        self.max_output_tokens
+    }
+    /// Monotonic generation activity. Never exposes model text or tool arguments.
+    pub fn activity(&self) -> u64 {
+        self.activity.load(Ordering::Relaxed)
+    }
+    pub fn record_fragment(&self, delta: &str) {
+        if !delta.is_empty() {
+            self.activity
+                .fetch_add(delta.len() as u64, Ordering::Relaxed);
+        }
+    }
+    pub fn text(&self, delta: &str) {
+        self.record_fragment(delta);
+        if let Ok(mut out) = self.text.lock() {
+            out.push_str(delta);
+        }
+    }
+    pub fn reasoning(&self, delta: &str) {
+        self.record_fragment(delta);
+        if let Ok(mut out) = self.reasoning.lock() {
+            out.push_str(delta);
+        }
+    }
+    pub fn text_so_far(&self) -> String {
+        self.text.lock().map(|t| t.clone()).unwrap_or_default()
+    }
+    pub fn reset(&self) {
+        if let Ok(mut text) = self.text.lock() {
+            text.clear();
+        }
+        if let Ok(mut reasoning) = self.reasoning.lock() {
+            reasoning.clear();
+        }
+    }
+    /// The prefix no reply reported, or nothing when the provider produced no
+    /// text at all. The continuation is absent because the call never finished.
+    pub fn unfinished(&self) -> Option<ModelReply> {
+        let text = self.text_so_far();
+        if text.is_empty() {
+            return None;
+        }
+        let reasoning = self.reasoning.lock().map(|r| r.clone()).unwrap_or_default();
+        Some(ModelReply {
+            usage: None,
+            text,
+            calls: vec![],
+            continuation: Value::Null,
+            reasoning: (!reasoning.is_empty()).then_some(reasoning),
+        })
+    }
+}

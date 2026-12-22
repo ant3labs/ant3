@@ -20,7 +20,7 @@ members = [
     "crates/ant3-plugin-api",
     "crates/ant3-plugin-host",
     "plugins/integrations/ant3-mcp",
-    "crates/ant3-models",
+    "plugins/models/ant3-models",
     "crates/ant3-worker",
     "crates/ant3-server",
     "crates/ant3-link",

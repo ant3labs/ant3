@@ -1,0 +1,66 @@
+use ant3_plugin_api::{
+    model::ModelReply,
+    tool::{Call, Error, Result},
+};
+
+use crate::wire::{append_reasoning, required, usage};
+use serde_json::{Value, json};
+pub(crate) fn decode(body: Value) -> Result<ModelReply> {
+    let mut reply = ModelReply {
+        text: String::new(),
+        calls: vec![],
+        usage: None,
+        continuation: Value::Null,
+        reasoning: None,
+    };
+    let malformed = || Error::new("provider_protocol_error");
+    if body["status"] != "completed" {
+        return Err(Error::new("provider_incomplete"));
+    }
+    let output = body["output"].as_array().ok_or_else(malformed)?;
+    for item in output {
+        match item["type"].as_str() {
+            Some("function_call") => reply.calls.push(Call {
+                id: required(item, "call_id")?,
+                name: required(item, "name")?,
+                arguments: serde_json::from_str(item["arguments"].as_str().ok_or_else(malformed)?)
+                    .map_err(|_| Error::new("invalid_tool_json"))?,
+            }),
+            Some("message") => {
+                if let Some(content) = item["content"].as_array() {
+                    for block in content {
+                        if block["type"] == "refusal" {
+                            return Err(Error::new("provider_refusal"));
+                        }
+                        if block["type"] == "output_text" {
+                            reply
+                                .text
+                                .push_str(block["text"].as_str().ok_or_else(malformed)?);
+                        }
+                    }
+                }
+            }
+            Some("reasoning") => {
+                if let Some(summary) = item["summary"].as_array() {
+                    for block in summary {
+                        if block["type"] == "summary_text" {
+                            append_reasoning(
+                                &mut reply.reasoning,
+                                block["text"].as_str().unwrap_or_default(),
+                            );
+                        }
+                    }
+                }
+            }
+            _ => return Err(Error::new("unsupported_provider_output")),
+        }
+    }
+    reply.continuation = json!({"output":output});
+    reply.usage = usage(
+        &body["usage"],
+        "input_tokens",
+        "output_tokens",
+        body["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),
+    );
+    Ok(reply)
+}

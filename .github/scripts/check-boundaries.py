@@ -38,6 +38,7 @@ for name in ['ant3-domain', 'ant3-models']:
     dependencies = closure(name)
     assert not dependencies & {'rusqlite', 'axum', 'ant3-platform', 'ant3-worker', 'ant3-server'}, (name, dependencies)
 assert not closure('ant3-domain') & {'ant3', 'reqwest', 'tokio'}
+assert not (closure('ant3-models') - {'ant3-domain', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-plugin-api') & (packages.keys() | {'rusqlite'})
 assert not (closure('ant3-plugin-host') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite'})
 assert not closure('ant3-mcp') & {'ant3', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'}

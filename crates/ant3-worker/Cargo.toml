@@ -27,7 +27,7 @@ tempfile = "3"
 ant3-computer-use = { path = "../../plugins/tools/ant3-computer-use", optional = true }
 ant3-browser = { path = "../../plugins/tools/ant3-browser" }
 ant3-platform = { path = "../ant3-platform" }
-ant3-models = { path = "../ant3-models" }
+ant3-models = { path = "../../plugins/models/ant3-models" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-mcp = { path = "../../plugins/integrations/ant3-mcp", features = ["mcp"] }

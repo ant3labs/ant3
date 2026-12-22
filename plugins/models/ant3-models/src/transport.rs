@@ -1,0 +1,175 @@
+use crate::{
+    Provider,
+    errors::{network_error, rejects_cache_key},
+    streaming,
+    wire::wire_tool_name,
+};
+use ant3_domain::{PResult, Protocol, fault};
+use ant3_plugin_api::{
+    CancellationToken,
+    model::{LiveOutput, ModelInput, ModelReply},
+    tool::{Error, Result},
+};
+use serde_json::{Value, json};
+const MAX_MODEL_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+impl Provider {
+    pub(crate) async fn settings_request(
+        &self,
+        mut request: reqwest::RequestBuilder,
+    ) -> PResult<reqwest::Response> {
+        if self.protocol == Protocol::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+            if !self.key.is_empty() {
+                request = request.header("x-api-key", &self.key);
+            }
+        } else if !self.key.is_empty() {
+            request = request.bearer_auth(&self.key);
+        }
+        let response = request
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|error| {
+                fault(
+                    502,
+                    if error.is_timeout() {
+                        "provider_timeout"
+                    } else {
+                        "provider_network_error"
+                    },
+                )
+            })?;
+        if !response.status().is_success() {
+            return Err(fault(
+                502,
+                &format!("provider_http_{}", response.status().as_u16()),
+            ));
+        }
+        Ok(response)
+    }
+
+    pub(crate) async fn complete_request(
+        &self,
+        input: ModelInput,
+        live: &LiveOutput,
+        cancel: CancellationToken,
+        streaming: bool,
+    ) -> Result<ModelReply> {
+        let path = match self.protocol {
+            Protocol::OpenaiCompatible => "chat/completions",
+            Protocol::OpenaiResponses => "responses",
+            Protocol::Anthropic => "messages",
+            Protocol::CodexCli | Protocol::Demo => return Err(Error::new("invalid_provider")),
+        };
+        let names: Vec<_> = input
+            .tools
+            .iter()
+            .map(|tool| (wire_tool_name(&tool.name), tool.name.clone()))
+            .collect();
+        let unique: std::collections::HashSet<_> = names.iter().map(|(wire, _)| wire).collect();
+        if unique.len() != names.len() {
+            return Err(Error::new("provider_tool_alias_collision"));
+        }
+        let mut body = crate::wire::request_body(self, &input, live.max_output_tokens());
+        body["stream"] = json!(streaming);
+        if streaming && self.protocol == Protocol::OpenaiCompatible {
+            body["stream_options"] = json!({"include_usage":true});
+        }
+        if self.protocol == Protocol::OpenaiResponses
+            && !self
+                .cache_key_rejected
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(key) = live.metadata()["prompt_cache_key"].as_str()
+        {
+            body["prompt_cache_key"] = json!(key);
+        }
+        let mut response = self.send_model_request(path, &body, &cancel).await?;
+        if body.get("prompt_cache_key").is_some() && matches!(response.status().as_u16(), 400 | 422)
+        {
+            let status = response.status().as_u16();
+            let error = tokio::select! {
+                _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+                result = response.json::<Value>() => result.unwrap_or(Value::Null),
+            };
+            if !rejects_cache_key(&error) {
+                return Err(self.http_error(status, &error));
+            }
+            self.cache_key_rejected
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            body.as_object_mut().unwrap().remove("prompt_cache_key");
+            response = self.send_model_request(path, &body, &cancel).await?;
+        }
+        self.decode_response(response, streaming, &names, live, cancel)
+            .await
+    }
+
+    async fn send_model_request(
+        &self,
+        path: &str,
+        body: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::Response> {
+        let mut request = self.client.post(format!("{}/{path}", self.base)).json(body);
+        if self.protocol == Protocol::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+            if !self.key.is_empty() {
+                request = request.header("x-api-key", &self.key);
+            }
+        } else if !self.key.is_empty() {
+            request = request.bearer_auth(&self.key);
+        }
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(Error::new("cancelled")),
+            response=request.send()=>response.map_err(network_error),
+        }
+    }
+
+    async fn decode_response(
+        &self,
+        mut response: reqwest::Response,
+        streaming: bool,
+        names: &[(String, String)],
+        live: &LiveOutput,
+        cancel: CancellationToken,
+    ) -> Result<ModelReply> {
+        let status = response.status();
+        if streaming
+            && status.is_success()
+            && response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/event-stream"))
+        {
+            let mut reply = streaming::receive(response, &self.protocol, live, cancel).await?;
+            for call in &mut reply.calls {
+                if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
+                    call.name = original.clone();
+                }
+            }
+            return Ok(reply);
+        }
+        let mut bytes = vec![];
+        while let Some(chunk) = tokio::select! {_=cancel.cancelled()=>return Err(Error::new("cancelled")),chunk=response.chunk()=>chunk.map_err(network_error)?}
+        {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() > MAX_MODEL_RESPONSE_BYTES {
+                return Err(Error::new("provider_response_too_large"));
+            }
+        }
+        if !status.is_success() {
+            let provider_error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            return Err(self.http_error(status.as_u16(), &provider_error));
+        }
+        let body =
+            serde_json::from_slice(&bytes).map_err(|_| Error::new("provider_protocol_error"))?;
+        let mut reply = crate::wire::decode(&self.protocol, body)?;
+        for call in &mut reply.calls {
+            if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
+                call.name = original.clone();
+            }
+        }
+        Ok(reply)
+    }
+}

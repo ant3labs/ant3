@@ -204,7 +204,7 @@ struct RunObserver {
 }
 struct StreamingModel {
     frames: super::interaction::Frames,
-    provider: Arc<ant3_models::Provider>,
+    provider: Arc<dyn ant3_plugin_api::model::ModelBackend>,
     workspace: Option<std::path::PathBuf>,
     store: Store,
     run: String,
@@ -703,7 +703,8 @@ pub(super) async fn execute(
     } else {
         Arc::new(StreamingModel {
             frames: frames.clone(),
-            provider: provider?,
+            provider: plugin_host.activate_model(ant3_models::plugin(provider?), run)
+                .map_err(|error| fault(500, &error))?,
             workspace: workspace.clone().filter(|_| audit.is_none() && allows("read")),
             store: store.clone(),
             run: run.into(),

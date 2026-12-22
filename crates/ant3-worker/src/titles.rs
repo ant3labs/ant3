@@ -32,7 +32,11 @@ async fn update_next_title(store: &Store, models: &Models) -> PResult<bool> {
     let request = &request
         [..request.floor_char_boundary(ant3_platform::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
-        Some(model) => generate(model.as_ref(), request, &job.attachments).await,
+        Some(model) => {
+            let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")
+                .map_err(|error| ant3_platform::domain::fault(500,&error))?;
+            generate(&hosted, request, &job.attachments).await
+        },
         None => None,
     };
     store.finish_board_title(job, generated.as_deref())?;

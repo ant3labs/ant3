@@ -4,7 +4,7 @@
 //! code receives only the capability handler and cannot grant itself a new
 //! capability or permission.
 
-use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginState, Result};
+use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginKind, PluginState, Result, model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError}};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::Arc};
@@ -75,6 +75,9 @@ impl PluginHost {
         }
         if self.plugins.contains_key(&manifest.id) {
             return Err("duplicate_plugin_id".into());
+        }
+        if manifest.kind == PluginKind::Model && plugin.model_backend().is_none() {
+            return Err("plugin_model_manifest_mismatch".into());
         }
         let mut registry = CapabilityRegistry::default();
         for capability in plugin.capabilities() {
@@ -181,28 +184,51 @@ impl PluginHost {
             .collect()
     }
 
+    fn authorized_plugin(&self, grant: &PluginGrant, id: &str) -> Result<&LoadedPlugin> {
+        if grant.run_id.trim().is_empty() {
+            return Err("invalid_plugin_run_id".into());
+        }
+        if !grant.plugins.contains(id) {
+            return Err("plugin_permission_denied".into());
+        }
+        let plugin = self.plugins.get(id).ok_or_else(|| "plugin_not_found".to_owned())?;
+        if plugin.state != PluginState::Ready {
+            return Err("plugin_not_ready".into());
+        }
+        if plugin.plugin.manifest().permissions.iter().any(|permission| !grant.permissions.contains(permission)) {
+            return Err("plugin_permission_denied".into());
+        }
+        Ok(plugin)
+    }
+
+    /// Typed model capabilities are authorized by plugin identity, independently
+    /// of the JSON tool capability list.
+    pub fn authorize_model(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn ModelBackend>> {
+        let plugin = self.authorized_plugin(grant, id)?;
+        if !grant.capabilities.is_empty() {
+            return Err("plugin_model_permission_denied".into());
+        }
+        plugin.plugin.model_backend().ok_or_else(|| "plugin_model_backend_missing".into())
+    }
+
+    pub fn activate_model(&mut self, plugin: Arc<dyn Plugin>, run: &str) -> Result<Arc<dyn ModelBackend>> {
+        if run.trim().is_empty() {
+            return Err("invalid_plugin_run_id".into());
+        }
+        let id = plugin.manifest().id.clone();
+        let grant = PluginGrant::for_run(run).plugin(&id);
+        self.register(plugin)?;
+        self.start(&id)?;
+        self.authorize_model(&grant,&id)
+    }
+
     pub fn authorize(&self, grant: &PluginGrant) -> Result<AuthorizedRegistry> {
         if grant.run_id.trim().is_empty() {
             return Err("invalid_plugin_run_id".into());
         }
         let mut registry = CapabilityRegistry::default();
         for plugin_id in &grant.plugins {
-            let plugin = self
-                .plugins
-                .get(plugin_id)
-                .ok_or_else(|| "plugin_not_found".to_owned())?;
-            if plugin.state != PluginState::Ready {
-                return Err("plugin_not_ready".into());
-            }
-            if plugin
-                .plugin
-                .manifest()
-                .permissions
-                .iter()
-                .any(|permission| !grant.permissions.contains(permission))
-            {
-                return Err("plugin_permission_denied".into());
-            }
+            let plugin = self.authorized_plugin(grant, plugin_id)?;
             for capability in plugin.registry.iter() {
                 if grant.capabilities.is_empty()
                     || grant.capabilities.contains(&capability.spec().name)
@@ -316,4 +342,34 @@ fn validate_name(name: &str, error: &str) -> Result<()> {
         return Err(error.into());
     }
     Ok(())
+}
+
+
+/// Owns the host lifetime for a model capability used by a background service
+/// or a single settings request outside the normal Worker run.
+pub struct HostedModel {
+    _host: PluginHost,
+    backend: Arc<dyn ModelBackend>,
+}
+
+impl HostedModel {
+    pub fn new(plugin: Arc<dyn Plugin>, scope: &str) -> Result<Self> {
+        let mut host = PluginHost::default();
+        let backend = host.activate_model(plugin,scope)?;
+        Ok(Self {_host:host,backend})
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelBackend for HostedModel {
+    fn context_budget(&self) -> ContextBudget { self.backend.context_budget() }
+    fn metadata(&self) -> Value { self.backend.metadata() }
+    async fn complete(&self,input:ModelInput,live:&LiveOutput,cancel:CancellationToken) -> ant3_plugin_api::tool::Result<ModelReply> {
+        self.backend.complete(input,live,cancel).await
+    }
+    async fn complete_streamed(&self,input:ModelInput,live:&LiveOutput,cancel:CancellationToken) -> ant3_plugin_api::tool::Result<ModelReply> {
+        self.backend.complete_streamed(input,live,cancel).await
+    }
+    async fn discover_models(&self) -> std::result::Result<Vec<String>,ModelServiceError> { self.backend.discover_models().await }
+    async fn test_connection(&self) -> std::result::Result<(),ModelServiceError> { self.backend.test_connection().await }
 }

@@ -9,6 +9,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 pub use tokio_util::sync::CancellationToken;
 
 pub mod tool;
+pub mod model;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
@@ -191,6 +192,8 @@ impl Capability {
 pub trait Plugin: Send + Sync {
     fn manifest(&self) -> &PluginManifest;
     fn capabilities(&self) -> Vec<Capability>;
+
+    fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> { None }
 
     fn start(&self) -> Result<()> {
         Ok(())

@@ -160,14 +160,17 @@
     "name": "三类模型协议",
     "phase": "P1",
     "status": "partial",
-    "detail": "支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。模型服务设置可持久化，fixture 覆盖分片、终止、usage 与取消。真实供应商兼容性仍待持续验收。",
+    "detail": "支持 Chat Completions、Responses 和 Anthropic 工具循环与 Worker 流式正文。ant3-models 已迁为 ModelBackend 插件，协议分别维护请求、响应和流式解码；模型服务设置可持久化，实际供应商兼容性见阶段 7 报告。",
     "source": [
-      "crates/ant3-models/src/lib.rs"
+      "crates/ant3-plugin-api/src/model.rs",
+      "plugins/models/ant3-models/src/provider.rs",
+      "plugins/models/ant3-models/src/plugin.rs",
+      "plugins/models/ant3-models/src/transport.rs"
     ],
     "target": [
-      "crates/ant3-models/src/"
+      "plugins/models/ant3-models/src/"
     ],
-    "verification": "existing-tests",
+    "verification": "native-run",
     "scope": "extension",
     "path": "foundation"
   },

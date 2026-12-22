@@ -279,7 +279,7 @@ pub(crate) fn start(
                             let _permit = permit;
                             let transport = remote_worker::Transport::Workshop(&peer,store.as_ref());
                             if let Err(err) =
-                                remote_worker::execute(&transport, model.as_ref(), assignment).await
+                                remote_worker::execute(&transport, model.clone(), assignment).await
                             {
                                 eprintln!("Workshop execution: {err}");
                             }

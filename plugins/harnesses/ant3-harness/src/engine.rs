@@ -1,5 +1,6 @@
 //! Bounded model/tool execution and durable session settlement.
 use crate::*;
+use crate::context::SessionBudget;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},

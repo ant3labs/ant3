@@ -415,7 +415,7 @@ name = "ant3-models"
 version = "0.1.0"
 dependencies = [
  "ant3-domain",
- "ant3-harness",
+ "ant3-plugin-api",
  "async-trait",
  "reqwest 0.13.5",
  "serde",
@@ -433,6 +433,7 @@ dependencies = [
  "ant3-harness",
  "ant3-models",
  "ant3-plugin-api",
+ "ant3-plugin-host",
  "ant3-storage",
  "ant3-workspace",
  "async-trait",
@@ -466,6 +467,7 @@ name = "ant3-plugin-host"
 version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
+ "async-trait",
  "serde",
  "serde_json",
 ]
@@ -479,6 +481,7 @@ dependencies = [
  "ant3-link",
  "ant3-models",
  "ant3-platform",
+ "ant3-plugin-host",
  "ant3-storage",
  "ant3-telemetry",
  "ant3-worker",

@@ -1,34 +1,36 @@
 # ant3-models 三方模型 SDK 替换评估
 
-2026-12-20 · 内核基线 `2bd4cba` · 回答"能否用 rig 等社区包替换 [ant3-models](../crates/ant3-models)"，以便尽可能复用三方、少自维护这类内容。
+2026-12-20 · 内核基线 `2bd4cba` · 回答"能否用 rig 等社区包替换 [ant3-models](https://github.com/ant3labs/ant3/tree/2bd4cba/crates/ant3-models)"，以便尽可能复用三方、少自维护这类内容。
 
 **结论：rig 不能整体替换；ant3-models 保留为现状（方案 A）。** 该包的通用传输已经在复用三方（reqwest），自维护的约 1.1k 行里大部分是 ant3 专属的产品策略与三协议 JSON 形状——正是任何模型 SDK 都不提供、换包后仍需自己写的部分。换包不会减少维护量，反而叠加对上游 pre-1.0 API 漂移的跟随成本。
 
+阶段 7 已迁至 [plugins/models/ant3-models](../plugins/models/ant3-models/) 并拆分协议模块。本评估的源码引用采用其历史基线。
+
 ## 一、这个包实际维护什么
 
-[ant3-models](../crates/ant3-models/Cargo.toml) 共 1 076 行（[lib.rs](../crates/ant3-models/src/lib.rs) 737、[streaming.rs](../crates/ant3-models/src/streaming.rs) 339），实现 [ant3::Model](../plugins/harnesses/ant3-harness/src/lib.rs#L136) 契约，被 worker、server、platform、cli 引用，platform 以 `models` 名义再导出（[lib.rs](../crates/ant3-platform/src/lib.rs#L11)）。内容分两层：
+[ant3-models](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/Cargo.toml) 共 1 076 行（[lib.rs](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs) 737、[streaming.rs](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/streaming.rs) 339），实现 [ant3::Model](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-core/src/lib.rs#L136) 契约，被 worker、server、platform、cli 引用，platform 以 `models` 名义再导出（[lib.rs](../crates/ant3-platform/src/lib.rs#L11)）。内容分两层：
 
 | 层 | 内容 | 谁在维护 | 三方能否替代 |
 | --- | --- | --- | --- |
 | 传输 | HTTP、TLS、超时、禁 redirect | reqwest 0.13（三方） | 已是三方 |
-| 流式帧 | SSE 帧切分，含分片 UTF-8 与 CRLF 复原（[Frames](../crates/ant3-models/src/streaming.rs#L5)） | 自写约 31 行，有测试 | eventsource-stream 等可替，但省下极少 |
-| 协议形状 | 三协议请求体与响应解码（[request_body](../crates/ant3-models/src/lib.rs#L154)、[decode](../crates/ant3-models/src/lib.rs#L265)） | 自写 | SDK 类型化结构可替一半，见第三节风险 |
+| 流式帧 | SSE 帧切分，含分片 UTF-8 与 CRLF 复原（[Frames](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/streaming.rs#L5)） | 自写约 31 行，有测试 | eventsource-stream 等可替，但省下极少 |
+| 协议形状 | 三协议请求体与响应解码（[request_body](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L154)、[decode](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L265)） | 自写 | SDK 类型化结构可替一半，见第三节风险 |
 | 产品策略 | 下表 | 自写 | **无三方对应物** |
 
 产品策略清单（换包后每一条都还得自己实现）：
 
 | 策略 | 落点 | 说明 |
 | --- | --- | --- |
-| 保真回传 continuation | [lib.rs#L346](../crates/ant3-models/src/lib.rs#L346)、请求体 `store:false` + `include:["reasoning.encrypted_content"]` | Anthropic content blocks、Responses output items（含加密推理）原样保存并逐轮回放，是 gpt-5 系推理与多轮工具链的正确性基础 |
-| LiveOutput 流式契约 | [lib.rs#L440](../crates/ant3-models/src/lib.rs#L440)、[LiveOutput](../plugins/harnesses/ant3-harness/src/lib.rs#L158) | text、私有 fragment、reasoning 分开派发；`internal()` 抑制外发；取消或超时保留已读的持久前缀；严格完成判定 |
-| 取消语义 | [send_model_request](../crates/ant3-models/src/lib.rs#L513) | `tokio::select!` 与 CancellationToken 联动，SDK 的流不暴露这一层 |
-| 错误词汇与脱敏 | [http_error](../crates/ant3-models/src/lib.rs#L535) | `provider_http_{status}` 错误码、API key 脱敏、代理"200 里藏 error"探测（[test_connection](../crates/ant3-models/src/lib.rs#L121)） |
-| prompt_cache_key 探测 | [complete_request](../crates/ant3-models/src/lib.rs#L485)、[rejects_cache_key](../crates/ant3-models/src/lib.rs#L595) | 400/422 判定为拒绝该字段后去字段重试，并记住结论 |
-| 工具名净化 | [wire_tool_name](../crates/ant3-models/src/lib.rs#L395) | 64 字节内净化 + sha256 摘要后缀、冲突即失败、回映射 |
-| usage 归一化 | [decode](../crates/ant3-models/src/lib.rs#L375)、[streaming 测试](../crates/ant3-models/src/streaming.rs#L292) | Anthropic cache_read/cache_creation 并入 input；代理 `prompt_cache_hit_tokens` 与 `cached_tokens` 防双计 |
-| 管理端点 | [discover_models](../crates/ant3-models/src/lib.rs#L93)、[test_connection](../crates/ant3-models/src/lib.rs#L105) | `/models` 发现与连通性测试供设置页使用 |
-| Codex 配置装载 | [load_codex_responses](../crates/ant3-models/src/lib.rs#L666) | 读 `config.toml`/`auth.json` 构造 Responses provider |
-| 地址硬校验 | [Provider::new](../crates/ant3-models/src/lib.rs#L53) | base URL 禁 userinfo/query/fragment，协议限 http/https |
+| 保真回传 continuation | [lib.rs#L346](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L346)、请求体 `store:false` + `include:["reasoning.encrypted_content"]` | Anthropic content blocks、Responses output items（含加密推理）原样保存并逐轮回放，是 gpt-5 系推理与多轮工具链的正确性基础 |
+| LiveOutput 流式契约 | [lib.rs#L440](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L440)、[LiveOutput](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-core/src/lib.rs#L158) | text、私有 fragment、reasoning 分开派发；`internal()` 抑制外发；取消或超时保留已读的持久前缀；严格完成判定 |
+| 取消语义 | [send_model_request](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L513) | `tokio::select!` 与 CancellationToken 联动，SDK 的流不暴露这一层 |
+| 错误词汇与脱敏 | [http_error](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L535) | `provider_http_{status}` 错误码、API key 脱敏、代理"200 里藏 error"探测（[test_connection](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L121)） |
+| prompt_cache_key 探测 | [complete_request](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L485)、[rejects_cache_key](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L595) | 400/422 判定为拒绝该字段后去字段重试，并记住结论 |
+| 工具名净化 | [wire_tool_name](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L395) | 64 字节内净化 + sha256 摘要后缀、冲突即失败、回映射 |
+| usage 归一化 | [decode](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L375)、[streaming 测试](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/streaming.rs#L292) | Anthropic cache_read/cache_creation 并入 input；代理 `prompt_cache_hit_tokens` 与 `cached_tokens` 防双计 |
+| 管理端点 | [discover_models](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L93)、[test_connection](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L105) | `/models` 发现与连通性测试供设置页使用 |
+| Codex 配置装载 | [load_codex_responses](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L666) | 读 `config.toml`/`auth.json` 构造 Responses provider |
+| 地址硬校验 | [Provider::new](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L53) | base URL 禁 userinfo/query/fragment，协议限 http/https |
 
 ## 二、候选库现状（2026-12-20 核实）
 
@@ -47,7 +49,7 @@
 更实际的损失：
 
 - **保真回传被破坏**。SDK 把 wire JSON 解析成类型化枚举，未知块/字段被丢弃或拒解；genai 虽有 `captured_raw_body`，回放仍走它自己的 `ChatMessage`，加密推理与签名 thinking 块的逐轮保真不可依赖。
-- **代理宽容度被破坏**。现有 [decode](../crates/ant3-models/src/lib.rs#L275) 刻意接受代理变体字段（如 `prompt_cache_hit_tokens`）与 200-with-error；类型化 SDK 会在这里直接报错。
+- **代理宽容度被破坏**。现有 [decode](https://github.com/ant3labs/ant3/blob/2bd4cba/crates/ant3-models/src/lib.rs#L275) 刻意接受代理变体字段（如 `prompt_cache_hit_tokens`）与 200-with-error；类型化 SDK 会在这里直接报错。
 - **流式契约降级**。SDK 给出通用事件流，LiveOutput 的选择性派发、`internal()` 抑制、取消后前缀保留仍得在我们这层重写。
 - **依赖树与体积**。workspace 已锁 reqwest 0.13 + rustls；接入 SDK 后若其 reqwest/tokio 版本不同会双份编译，接入前须跑 `cargo tree -d` 核对去重。
 

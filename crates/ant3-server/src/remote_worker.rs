@@ -3,12 +3,12 @@ use crate::{
     ServerResult,
     api::worker::{Assignment, OUTPUT_BYTES, Operation, Outcome},
 };
-use ant3::{CancellationToken, LiveOutput, ModelInput};
+use ant3::{Model, CancellationToken, LiveOutput, ModelInput};
 use ant3_link::{Connector, Invitation, Routes};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 #[derive(Serialize, Deserialize)]
 struct Connection {
@@ -65,7 +65,7 @@ pub async fn run_with_ready(
                     Ok(Value::Null) => {}
                     Ok(assignment) => {
                         let assignment = serde_json::from_value(assignment)?;
-                        if let Err(error) = execute(&Transport::Gateway(&connector, &connection.token), model.as_ref(), assignment).await {
+                        if let Err(error) = execute(&Transport::Gateway(&connector, &connection.token), model.clone(), assignment).await {
                             eprintln!("Remote Run: {error}");
                         }
                         continue;
@@ -173,7 +173,7 @@ impl ExecutionProgress {
 
 pub(crate) async fn execute(
     transport: &Transport<'_>,
-    model: &ant3_models::Provider,
+    model: Arc<ant3_models::Provider>,
     assignment: Assignment,
 ) -> ServerResult<()> {
     let Assignment {
@@ -208,6 +208,7 @@ pub(crate) async fn execute(
         observed: (0,0),
     };
     let result = async {
+        let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), &lease.run_id)?;
         let scratch=if required_tools.is_empty(){None}else{
             let Transport::Workshop(_,Some(store))=transport else {return Err("workspace not offered".into());};
             let work=ant3_worker::Scratch::new(store,&lease.run_id,&required_tools)?;

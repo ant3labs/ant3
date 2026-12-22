@@ -4,7 +4,6 @@ use crate::{
     Error, ModelInput, Result, Turn,
     session::{Compaction, Session},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -361,28 +360,7 @@ fn project_web(input:&mut ModelInput, lean:bool) {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContextBudget {
-    pub window_tokens: usize,
-    pub trigger_percent: usize,
-    pub target_percent: usize,
-    pub max_summary_tokens: usize,
-    pub output_reserve_tokens: usize,
-    pub keep_recent_exchanges: usize,
-}
-impl Default for ContextBudget {
-    fn default() -> Self {
-        Self {
-            window_tokens: crate::limits::CONTEXT_WINDOW_TOKENS,
-            trigger_percent: crate::limits::CONTEXT_TRIGGER_PERCENT,
-            target_percent: crate::limits::CONTEXT_TARGET_PERCENT,
-            max_summary_tokens: crate::limits::CONTEXT_SUMMARY_TOKENS,
-            output_reserve_tokens: crate::limits::CONTEXT_OUTPUT_RESERVE_TOKENS,
-            keep_recent_exchanges: crate::limits::CONTEXT_KEEP_RECENT_EXCHANGES,
-        }
-    }
-}
+pub use ant3_plugin_api::model::ContextBudget;
 pub(crate) fn estimated_tokens(input: &ModelInput) -> Result<usize> {
     // ponytail: rough UTF-8 byte/3 estimate only for content without provider
     // usage; no tokenizer dependency or claim of billing-level precision.
@@ -391,39 +369,17 @@ pub(crate) fn estimated_tokens(input: &ModelInput) -> Result<usize> {
         .map_err(|_| Error::new("protocol"))
 }
 
-impl ContextBudget {
-    pub fn validate(&self) -> Result<()> {
-        if self.window_tokens == 0
-            || self.window_tokens > 100_000_000
-            || self.max_summary_tokens == 0
-            || self.keep_recent_exchanges == 0
-            || self.target_percent == 0
-            || self.target_percent >= self.trigger_percent
-            || self.trigger_percent >= 100
-            || self.output_reserve_tokens >= self.window_tokens
-            || self.max_summary_tokens > self.output_reserve_tokens
-            || self.max_summary_tokens >= self.target_tokens()
-            || self.trigger_tokens() > self.input_limit()
-        {
-            return Err(Error::new("invalid_context_budget"));
-        }
-        Ok(())
-    }
-    pub fn trigger_tokens(&self) -> usize {
-        self.window_tokens * self.trigger_percent / 100
-    }
-    pub fn target_tokens(&self) -> usize {
-        self.window_tokens * self.target_percent / 100
-    }
-    pub fn input_limit(&self) -> usize {
-        self.window_tokens
-            .saturating_sub(self.output_reserve_tokens)
-    }
+pub(crate) trait SessionBudget {
+    fn used_tokens(&self, session: &Session, input: &ModelInput, model: &str, metadata: &Value) -> Result<usize>;
+    fn plan(&self, session: &Session) -> Result<Option<(usize, ModelInput)>>;
+    fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction>;
+}
 
+impl SessionBudget for ContextBudget {
     /// Latest provider usage is a snapshot, not cumulative session billing.
     /// Cached input is already included in input. A changed model or compaction
     /// invalidates the snapshot; new content is estimated until the next reply.
-    pub(crate) fn used_tokens(
+    fn used_tokens(
         &self,
         session: &Session,
         input: &ModelInput,
@@ -462,7 +418,7 @@ impl ContextBudget {
 
     /// Largest complete prefix that fits in one summary request. Never split an
     /// assistant's parallel tool calls from any of their corresponding receipts.
-    pub(crate) fn plan(&self, session: &Session) -> Result<Option<(usize, ModelInput)>> {
+    fn plan(&self, session: &Session) -> Result<Option<(usize, ModelInput)>> {
         let start = session.compaction.as_ref().map_or(0, |c| c.through);
         let mut pending = BTreeSet::new();
         let mut boundaries = vec![];
@@ -519,7 +475,7 @@ impl ContextBudget {
         Ok(plan)
     }
 
-    pub(crate) fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction> {
+    fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction> {
         let summary = format!("{SUMMARY_PREFIX}{}", reply.text);
         if reply.text.trim().is_empty()
             || reply

@@ -47,12 +47,9 @@ impl Router {
                     .unwrap_or_else(|_| "0".into())
                     .parse()
                     .map_err(|_| fault(400, "invalid_router_confidence"))?;
-                return Ok(Self {
-                    acp_executors: Default::default(),
-                    model: Some(Arc::new(crate::decision::DecisionProvider::new(
-                        base, model, key, confidence,
-                    )?)),
-                });
+                return Self::with_model(Arc::new(crate::decision::DecisionProvider::new(
+                    base, model, key, confidence,
+                )?));
             }
             let protocol: Protocol = serde_json::from_value(json!(protocol))
                 .map_err(|_| fault(400, "invalid_router_protocol"))?;
@@ -64,18 +61,12 @@ impl Router {
             let base = std::env::var("ANT3_ROUTER_BASE_URL")
                 .map_err(|_| fault(400, "router_base_url_required"))?;
             let key = std::env::var("ANT3_ROUTER_API_KEY").unwrap_or_default();
-            return Ok(Self {
-                acp_executors: Default::default(),
-                model: Some(Arc::new(Provider::new(protocol, model, base, key)?)),
-            });
+            return Self::with_model(Arc::new(Provider::new(protocol, model, base, key)?));
         }
-        let model = models
-            .default_provider()
-            .map(|model| model as Arc<dyn Model>);
-        Ok(Self {
-            acp_executors: Default::default(),
-            model,
-        })
+        match models.default_provider() {
+            Some(model) => Self::with_model(model),
+            None => Ok(Self { acp_executors:Default::default(),model:None }),
+        }
     }
     pub fn describe(&self) -> Value {
         let mode = if self.model.is_some() {
@@ -89,11 +80,10 @@ impl Router {
             "parallel_decisions": PARALLEL_ROUTING_DECISIONS,
         })
     }
-    pub fn with_model(model: Arc<dyn Model>) -> Self {
-        Self {
-            model: Some(model),
-            acp_executors: Default::default(),
-        }
+    pub fn with_model(model: Arc<dyn Model>) -> PResult<Self> {
+        let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "preset-router")
+            .map_err(|error| fault(500,&error))?;
+        Ok(Self {model:Some(Arc::new(hosted)),acp_executors:Default::default()})
     }
 
     pub fn with_acp_executors<'a>(mut self, executors: impl Iterator<Item = &'a str>) -> Self {
