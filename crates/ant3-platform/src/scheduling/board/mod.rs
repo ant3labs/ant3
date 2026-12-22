@@ -1596,9 +1596,9 @@ impl Store {
         self.reconcile_with_policy(Some(reviewers))
     }
     fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
-        self.board_transaction(|tx| {
+        let self_select = self.board_transaction(|tx| {
             let activity=ant3_storage::repositories::plugin_state::activity(tx,now())?;
-            if !activity.enabled && activity.executions==0 { return Ok(()); }
+            if !activity.enabled && activity.executions==0 { return Ok(false); }
             let rows = board_read_models::unprocessed_members(tx)?;
             for member in rows {
                 let run = member.run;
@@ -1730,9 +1730,13 @@ impl Store {
                     ParentAction::Wait => {}
                 }
             }
-            if activity.enabled {crate::selfselect::sweep(tx)?;}
             crate::audit::reconcile(tx)?;
-            crate::lifecycle::reconcile(tx)
-        })
+            crate::lifecycle::reconcile(tx)?;
+            Ok(activity.enabled)
+        })?;
+        if self_select {
+            self.self_select_sweep(true)?;
+        }
+        Ok(())
     }
 }
