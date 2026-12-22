@@ -6,10 +6,6 @@ use ant3_core::workshop::swarm;
 pub use ant3_core::protocol::board::SwarmAction;
 
 // Events are monotonically ordered even if review and re-dispatch share a millisecond.
-pub(crate) fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
-    ant3_storage::repositories::board_workshop::cycle(tx, root)
-}
-
 pub(crate) fn signal(
     tx: &Transaction<'_>,
     root: &str,
@@ -17,7 +13,13 @@ pub(crate) fn signal(
     kind: &str,
     data: Value,
 ) -> PResult<()> {
-    if matches!(kind, "note" | "conflict" | "artifact" | "progress") && active(tx, root)? {
+    if matches!(kind, "note" | "conflict" | "artifact" | "progress")
+        && ant3_storage::repositories::board_workshop::opportunities_active(
+            tx,
+            root,
+            ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+        )?
+    {
         let detail = data["excerpt"]
             .as_str()
             .or_else(|| data["name"].as_str())
@@ -48,11 +50,17 @@ pub(crate) fn signal(
                 .take(64)
                 .collect::<String>()
         )),
-        "note" | "conflict" | "artifact" if active(tx, root)? => {
+        "note" | "conflict" | "artifact"
+            if ant3_storage::repositories::board_workshop::opportunities_active(
+                tx,
+                root,
+                ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+            )? =>
+        {
             let (notes, files) = ant3_storage::repositories::board_workshop::change_counts(
                 tx,
                 root,
-                cycle(tx, root)?,
+                ant3_storage::repositories::board_workshop::cycle(tx, root)?,
             )?;
             if (kind == "note" && notes > 0) || (kind == "artifact" && files > 0) {
                 throttle = 10_000;
@@ -104,7 +112,7 @@ fn reopen_signal(
     gap: Option<&str>,
     reason: &str,
 ) -> PResult<()> {
-    let start = cycle(tx, root)?;
+    let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
     let gap = match gap {
         Some(key) => key.trim().to_lowercase(),
         None => ant3_storage::repositories::coverage::own_opportunity(tx, root, start, run)?
@@ -127,14 +135,6 @@ fn reopen_signal(
         )?;
     }
     Ok(())
-}
-
-fn closing(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<bool> {
-    ant3_storage::repositories::board_workshop::closing(tx, root, start)
-}
-
-pub(super) fn active(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
-    ant3_storage::repositories::board_workshop::opportunities_active(tx, root, cycle(tx, root)?)
 }
 
 fn gaps(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<Vec<Value>> {
@@ -591,7 +591,7 @@ impl Store {
 /// A live owner may yield capacity without requesting a join. Coalesce
 /// completed contributions and wake once on the next useful change.
 pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
-    let start = cycle(tx, root)?;
+    let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
     let open = items.len() - swarm::settled_count(&items);
     if open == 0 {
@@ -624,10 +624,14 @@ pub(super) fn park(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool>
 }
 
 pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
-    if !active(tx, root)? {
+    if !ant3_storage::repositories::board_workshop::opportunities_active(
+        tx,
+        root,
+        ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+    )? {
         return Ok(false);
     }
-    let start = cycle(tx, root)?;
+    let start = ant3_storage::repositories::board_workshop::cycle(tx, root)?;
     let (seq, previous) = ant3_storage::repositories::board_workshop::swarm_wait(tx, root)?;
     let items = gaps(tx, root, start)?;
     let done = swarm::settled_count(&items);
@@ -636,7 +640,7 @@ pub(super) fn wake(tx: &Transaction<'_>, root: &str) -> PResult<bool> {
         done,
         items.len(),
         previous,
-        closing(tx, root, start)?,
+        ant3_storage::repositories::board_workshop::closing(tx, root, start)?,
         changed,
     ) {
         ant3_storage::repositories::board_transitions::resume_parent(tx, root)?;

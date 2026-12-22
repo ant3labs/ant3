@@ -103,11 +103,15 @@ fn relay_progress(tx: &Transaction<'_>, parent: &str, child: &str, message: &str
     let Some((run, ancestor)) = owner else {
         return Ok(());
     };
-    let mut summary = if workshop::active(tx, parent)? {
+    let mut summary = if ant3_storage::repositories::board_workshop::opportunities_active(
+        tx,
+        parent,
+        ant3_storage::repositories::board_workshop::cycle(tx, parent)?,
+    )? {
         let (done, total) = ant3_storage::repositories::board::workshop_progress_counts(
             tx,
             parent,
-            workshop::cycle(tx, parent)?,
+            ant3_storage::repositories::board_workshop::cycle(tx, parent)?,
         )?;
         format!("集群已完成 {done}/{total} · {message}")
     } else {
@@ -1679,7 +1683,13 @@ impl Store {
                                 let attempts=persistence::requeue_failed(tx,claimed)?;
                                 event(tx,"board.task_requeued",claimed,json!({"attempt":attempts,"previous_run_id":run,"reason":error}))?;
                             } else {
-                                if root==claimed && workshop::active(tx,root)? {
+                                if root == claimed
+                                    && ant3_storage::repositories::board_workshop::opportunities_active(
+                                        tx,
+                                        root,
+                                        ant3_storage::repositories::board_workshop::cycle(tx, root)?,
+                                    )?
+                                {
                                     cancel_descendants(tx,root,"goal_owner_stopped")?;
                                 }
                                 if claimed!=root && t["workshop"]["mode"]=="swarm" {
