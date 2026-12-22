@@ -376,6 +376,29 @@ pub fn operator_input_rows(
         .map_err(Into::into)
 }
 
+impl crate::Database {
+    pub fn approval_decision(
+        &self,
+        run: &str,
+        id: &str,
+        at: i64,
+    ) -> PResult<Option<bool>> {
+        self.transaction(|tx| approval_decision(tx, run, id, at))
+    }
+
+    pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
+        self.transaction(|tx| run_should_stop(tx, run))
+    }
+
+    pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {
+        self.transaction(|tx| resuming_user_answer(tx, agent))
+    }
+
+    pub fn enable_operator_input(&self, run: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| enable_operator_input(tx, run))
+    }
+}
+
 pub fn paused(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",

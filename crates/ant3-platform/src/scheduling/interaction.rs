@@ -80,7 +80,7 @@ impl Store {
     }
 
     pub fn approval_decision(&self, run: &str, id: &str) -> PResult<Option<bool>> {
-        self.transaction(|tx| ant3_storage::repositories::interaction::approval_decision(tx, run, id, now()))
+        self.database().approval_decision(run, id, now())
     }
 
     pub fn close_approval(&self, run: &str, id: &str) -> PResult<()> {
@@ -174,7 +174,7 @@ impl Store {
     }
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
-        self.transaction(|tx| ant3_storage::repositories::interaction::run_should_stop(tx, run))
+        self.database().run_should_stop(run)
     }
 
     pub fn post_task_input(&self, task: &str, input: &TaskInput, key: &str) -> PResult<Value> {
@@ -260,11 +260,11 @@ impl Store {
     }
 
     pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {
-        self.transaction(|tx| ant3_storage::repositories::interaction::resuming_user_answer(tx, agent))
+        self.database().resuming_user_answer(agent)
     }
 
     pub fn enable_operator_input(&self, run: &str) -> PResult<()> {
-        self.transaction(|tx| ant3_storage::repositories::interaction::enable_operator_input(tx, run))
+        self.database().enable_operator_input(run)
     }
 
     pub fn operator_input(&self, run: &str) -> PResult<ant3::session::OperatorInput> {
