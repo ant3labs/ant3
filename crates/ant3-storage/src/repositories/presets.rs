@@ -181,6 +181,17 @@ pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
 }
 
 impl crate::Database {
+    pub fn active_definition(&self, name: &str, version: &str) -> PResult<Option<String>> {
+        self.transaction(|tx| active_definition_tx(tx, name, version))
+    }
+
+    pub fn save_preset_runtime_configuration(&self, key: &str, body: &str, at: i64) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            upsert_configuration_tx(tx, key, body, at)?;
+            refresh_wandering_models_tx(tx)
+        })
+    }
+
     pub fn prompt_bundle(&self, id: &str, version: &str) -> PResult<Option<(String, String)>> {
         let connection = self.lock()?;
         Ok(connection

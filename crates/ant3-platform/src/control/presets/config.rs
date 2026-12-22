@@ -94,11 +94,11 @@ impl Store {
         if !valid_name(name) || !valid_name(version) {
             return Err(fault(400, "invalid_preset"));
         }
-        self.transaction(|tx| {
-            let template = ant3_storage::repositories::presets::active_definition_tx(tx, name, version)?
-                .ok_or_else(|| fault(404, "preset_not_found"))?;
-            save_configuration(self, tx, name, version, &template, configuration)
-        })
+        let template = self
+            .database()
+            .active_definition(name, version)?
+            .ok_or_else(|| fault(404, "preset_not_found"))?;
+        save_configuration_storage(self, name, version, &template, configuration)
     }
 
     pub fn preset_configuration(&self, name: &str, version: &str) -> PResult<Configuration> {
@@ -330,4 +330,96 @@ pub(crate) fn instantiate_configured_storage(
         definition = snapshot;
     }
     instantiate(definition, parameters)
+}
+
+fn apply_storage(
+    store: &Store,
+    mut snapshot: Value,
+    configuration: &Configuration,
+) -> PResult<Value> {
+    if let Some(instructions) = &configuration.instructions {
+        snapshot["instructions"] = json!(instructions);
+    }
+    if let Some(plugins) = &configuration.plugins {
+        let mut ids = std::collections::BTreeSet::new();
+        if plugins.len() > crate::limits::PRESET_PLUGIN_COUNT
+            || plugins.iter().any(|plugin| !ids.insert(&plugin.id))
+        {
+            return Err(fault(400, "invalid_preset_plugin_bindings"));
+        }
+        let locks = plugins
+            .iter()
+            .map(|plugin| super::lock_plugin_storage(store, plugin))
+            .collect::<PResult<Vec<_>>>()?;
+        snapshot["plugin_snapshots"] = json!(locks);
+    }
+    Ok(snapshot)
+}
+
+pub(super) fn save_configuration_storage(
+    store: &Store,
+    name: &str,
+    version: &str,
+    template: &str,
+    mut configuration: Configuration,
+) -> PResult<Configuration> {
+    if let Some(skills) = &mut configuration.skills {
+        skills.retain(|skill| skill != "writing");
+    }
+    if configuration.agent_only && configuration.agent.is_none() {
+        return Err(fault(400, "invalid_preset_provider_selection"));
+    }
+    if configuration.agent.as_ref().is_some_and(|agent| {
+        !valid_name(&agent.executor)
+            || agent.model.as_ref().is_some_and(|model| {
+                model.trim().is_empty() || model.len() > crate::limits::PRESET_AGENT_MODEL_BYTES
+            })
+            || agent.mcp_servers.len() > crate::limits::PRESET_AGENT_MCP_SERVERS
+            || agent.mcp_servers.iter().any(|server| {
+                !server.is_object() || server["name"].as_str().is_none_or(str::is_empty)
+            })
+    }) {
+        return Err(fault(400, "invalid_preset_agent"));
+    }
+    if configuration.tool_groups.as_ref().is_some_and(|groups| {
+        groups.len() > Configuration::TOOL_GROUPS.len()
+            || groups
+                .iter()
+                .any(|group| !Configuration::TOOL_GROUPS.iter().any(|(id, _)| group == id))
+    }) {
+        return Err(fault(400, "invalid_preset_tools"));
+    }
+    if configuration.tools.as_ref().is_some_and(|tools| {
+        tools.len() > Configuration::WORKSPACE_TOOLS.len()
+            || tools
+                .iter()
+                .any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))
+    }) {
+        return Err(fault(400, "invalid_preset_tools"));
+    }
+    let options = ant3_core::roles::skill_options(AntKind::from_preset(name, version));
+    let custom = store.user_skill_names()?;
+    if configuration.skills.as_ref().is_some_and(|skills| {
+        skills.len() > options.len() + custom.len()
+            || skills
+                .iter()
+                .any(|skill| !options.contains(&skill.as_str()) && !custom.contains(skill))
+            || skills.iter().collect::<std::collections::BTreeSet<_>>().len() != skills.len()
+    }) {
+        return Err(fault(400, "invalid_preset_skills"));
+    }
+    if let Some(model) = &configuration.model {
+        model_provider(store, model)?;
+    }
+    let snapshot = apply_storage(store, serde_json::from_str(template)?, &configuration)?;
+    core(&snapshot)?.validate()?;
+    parameter_contract(&snapshot)?;
+    let body = serde_json::to_string(&configuration)?;
+    if body.len() > crate::limits::PRESET_WORKER_CONFIG_BYTES {
+        return Err(fault(400, "preset_configuration_too_large"));
+    }
+    store
+        .database()
+        .save_preset_runtime_configuration(&key(name, version), &body, now())?;
+    Ok(configuration)
 }
