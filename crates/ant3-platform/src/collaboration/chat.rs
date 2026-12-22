@@ -134,9 +134,8 @@ impl Store {
         milestones: bool,
         language: Language,
     ) -> PResult<Value> {
-        self.transaction(|tx| {
-        let rows = ant3_storage::repositories::chat::activity_rows(
-            tx, root, after, before, milestones, crate::limits::CHAT_EVENT_PAGE + 1,
+        let rows = self.database().chat_activity_rows(
+            root, after, before, milestones, crate::limits::CHAT_EVENT_PAGE + 1,
         )?;
         let mut events = rows.into_iter().map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = (
@@ -196,12 +195,11 @@ impl Store {
             events
                 .last()
                 .and_then(|e| e["seq"].as_i64())
-                .unwrap_or(ant3_storage::repositories::chat::latest_public_seq(tx)?)
+                .unwrap_or(self.database().chat_latest_public_seq()?)
         } else {
-            ant3_storage::repositories::chat::latest_public_seq(tx)?
+            self.database().chat_latest_public_seq()?
         };
         Ok(json!({"events":events,"cursor":cursor,"has_more":has_more}))
-        })
     }
 }
 

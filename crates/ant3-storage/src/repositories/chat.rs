@@ -56,6 +56,21 @@ pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
 }
 
 impl crate::Database {
+    pub fn chat_activity_rows(
+        &self,
+        root: Option<&str>,
+        after: Option<i64>,
+        before: Option<i64>,
+        milestones: bool,
+        limit: usize,
+    ) -> PResult<Vec<ActivityRow>> {
+        self.transaction(|tx| activity_rows(tx, root, after, before, milestones, limit))
+    }
+
+    pub fn chat_latest_public_seq(&self) -> PResult<i64> {
+        self.transaction(latest_public_seq)
+    }
+
     pub fn post_channel_message(
         &self,
         key: &str,
