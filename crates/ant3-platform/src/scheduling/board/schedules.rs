@@ -185,30 +185,16 @@ impl Schedule {
     }
     fn apply(&self, tx: &Transaction<'_>, id: &str, publication: &PublishInput) -> PResult<()> {
         let (due, interval, calendar) = self.timing(now())?;
-        tx.execute("INSERT INTO board_schedules(task_id,due_at,interval_ms,publication) VALUES(?,?,?,?)
-                    ON CONFLICT(task_id) DO UPDATE SET due_at=excluded.due_at,interval_ms=excluded.interval_ms,publication=excluded.publication",
-                    params![id,due,interval,serde_json::to_string(publication)?])?;
-        tx.execute(
-            "INSERT INTO board_schedule_options(task_id,calendar) VALUES(?,?)
-                    ON CONFLICT(task_id) DO UPDATE SET calendar=excluded.calendar",
-            params![id, calendar],
+        ant3_storage::repositories::schedules::upsert_schedule(
+            tx, id, due, interval, &serde_json::to_string(publication)?, calendar.as_deref(),
         )?;
-        tx.execute("DELETE FROM board_file_watches WHERE task_id=?", [id])?;
+        ant3_storage::repositories::schedules::clear_file_watch(tx, id)?;
         if let Self::File(path) = self {
             let invalid = || fault(400, "watch_registered_file_required");
-            let mut stmt = tx.prepare("SELECT id,path FROM colony_environment_folders")?;
-            let mut folders = stmt.query([])?;
-            let folder = loop {
-                let row = folders.next()?.ok_or_else(invalid)?;
-                if std::path::Path::new(path).starts_with(row.get::<_, String>(1)?) {
-                    break row.get::<_, String>(0)?;
-                }
-            };
+            let folder = ant3_storage::repositories::schedules::folder_for_path(tx, path)?
+                .ok_or_else(invalid)?;
             let stamp = version(path).ok_or_else(invalid)?;
-            tx.execute(
-                "INSERT INTO board_file_watches(task_id,folder_id,path,version) VALUES(?,?,?,?)",
-                params![id, folder, path, stamp],
-            )?;
+            ant3_storage::repositories::schedules::insert_file_watch(tx, id, &folder, path, &stamp)?;
         }
         Ok(())
     }
@@ -221,21 +207,17 @@ fn create(
 ) -> PResult<String> {
     ant3_storage::repositories::plugin_state::require_enabled(tx)?;
     publication.validate()?;
-    let count: usize =
-        tx.query_row("SELECT count(*) FROM board_schedules", [], |row| row.get(0))?;
+    let count = ant3_storage::repositories::schedules::schedule_count(tx)?;
     if count >= MAX_SCHEDULES {
         return Err(fault(409, "board_schedule_limit"));
     }
     let id = new_id();
     insert_task(tx, &id, &id, None, publication, 0, None)?;
-    tx.execute("UPDATE board_tasks SET state='scheduled' WHERE id=?", [&id])?;
+    ant3_storage::repositories::schedules::mark_scheduled(tx, &id)?;
     schedule.apply(tx, &id, publication)?;
     conversation::freeze(tx, &id, &publication.instructions)?;
-    let body = tx.query_row(
-        "SELECT due_at,interval_ms FROM board_schedules WHERE task_id=?",
-        [&id],
-        |r| Ok(json!({"due_at":r.get::<_,i64>(0)?,"interval_ms":r.get::<_,Option<i64>>(1)?})),
-    )?;
+    let (due_at, interval_ms) = ant3_storage::repositories::schedules::schedule_timing(tx, &id)?;
+    let body = json!({"due_at": due_at, "interval_ms": interval_ms});
     event(tx, "board.task_scheduled", &id, body)?;
     Ok(id)
 }
