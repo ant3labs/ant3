@@ -159,9 +159,12 @@ impl Store {
 
     /// Agent read: active notes plus recent superseded history per key.
     pub fn read_board_notes(&self, run: &str) -> PResult<Value> {
-        let root = self.board_transaction(|tx| {
-            active_scope(tx, run).map(|scope| scope["root_id"].as_str().unwrap_or_default().to_owned())
-        })?;
+        let root = self
+            .database()
+            .active_board_scope(run)?["root_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         Ok(json!({"root_id":root,"notes":self.database().board_notes(&root)?,"untrusted_evidence":true}))
     }
     /// Operator view.
