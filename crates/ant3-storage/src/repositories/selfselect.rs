@@ -280,25 +280,6 @@ impl crate::Database {
         })
     }
 
-    pub fn mark_wandering_fleet(
-        &self,
-        fleet: &str,
-        preset: &str,
-        target: usize,
-        at: i64,
-    ) -> PResult<()> {
-        self.immediate_transaction(|tx| {
-            tx.execute("UPDATE fleets SET wandering=1 WHERE id=?", [fleet])?;
-            crate::repositories::events::append_tx(
-                tx,
-                "swarm.peer_spawned",
-                fleet,
-                &serde_json::json!({"preset_name":preset,"target":target}),
-                at,
-            )
-        })
-    }
-
     pub fn swarm_pool(&self) -> PResult<Vec<Value>> {
         self.transaction(swarm_pool)
     }

@@ -176,19 +176,15 @@ impl Store {
                 ttl_seconds: None,
                 parameters: Default::default(),
             };
-            let fleet = match self.create_fleet(
+            let _fleet = match self.create_wandering_fleet(
                 &plan,
                 &format!("wander-{}-{}", preset, uuid::Uuid::new_v4()),
+                target,
             ) {
                 Ok(fleet) => fleet,
                 Err(error) if error.1 == "instance_quota_exceeded" => break,
                 Err(error) => return Err(error),
             };
-            let fleet_id = fleet["fleet_id"]
-                .as_str()
-                .ok_or_else(|| ant3_storage::error::fault(500, "invalid_fleet_response"))?;
-            self.database()
-                .mark_wandering_fleet(fleet_id, &preset, target, at)?;
         }
         self.claim_open_from_storage(&settings, at)?;
         let idle = self

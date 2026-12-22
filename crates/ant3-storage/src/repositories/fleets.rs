@@ -284,6 +284,8 @@ pub struct FleetCreateCommand<'a> {
     pub key: &'a str,
     pub fingerprint: &'a str,
     pub max_instances: usize,
+    pub wandering: bool,
+    pub wandering_target: Option<usize>,
     pub at: i64,
 }
 
@@ -407,6 +409,9 @@ impl crate::Database {
                     at: input.at,
                 },
             )?;
+            if input.wandering {
+                tx.execute("UPDATE fleets SET wandering=1 WHERE id=?", [&fleet])?;
+            }
             enable_slots(tx, &fleet, input.count)?;
             crate::repositories::events::append_tx(
                 tx,
@@ -445,9 +450,18 @@ impl crate::Database {
                 tx,
                 "operation.accepted",
                 &operation_id,
-                &serde_json::json!({"fleet_id":fleet,"kind":"create","revision":1}),
+                &serde_json::json!({"fleet_id":fleet,"kind":"create","revision":1,"wandering":input.wandering}),
                 input.at,
             )?;
+            if let Some(target) = input.wandering_target {
+                crate::repositories::events::append_tx(
+                    tx,
+                    "swarm.peer_spawned",
+                    &fleet,
+                    &serde_json::json!({"preset_name":input.preset_name,"target":target}),
+                    input.at,
+                )?;
+            }
             Ok(response)
         })
     }

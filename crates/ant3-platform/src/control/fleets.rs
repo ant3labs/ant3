@@ -101,9 +101,27 @@ fn enable_slots(tx: &Transaction<'_>, fleet: &str, count: usize) -> PResult<()> 
 impl Store {
     pub fn capacity(&self) -> PResult<Value> {
         let (used, live) = self.database().fleet_capacity()?;
-        Ok(json!({"limit":crate::limits::INSTANCES,"reserved":used,"active":live,"available":crate::limits::INSTANCES.saturating_sub(used)}))
+        Ok(
+            json!({"limit":crate::limits::INSTANCES,"reserved":used,"active":live,"available":crate::limits::INSTANCES.saturating_sub(used)}),
+        )
     }
     pub fn create_fleet(&self, plan: &FleetPlan, key: &str) -> PResult<Value> {
+        self.create_fleet_with_wandering(plan, key, None)
+    }
+    pub(crate) fn create_wandering_fleet(
+        &self,
+        plan: &FleetPlan,
+        key: &str,
+        target: usize,
+    ) -> PResult<Value> {
+        self.create_fleet_with_wandering(plan, key, Some(target))
+    }
+    fn create_fleet_with_wandering(
+        &self,
+        plan: &FleetPlan,
+        key: &str,
+        wandering_target: Option<usize>,
+    ) -> PResult<Value> {
         validate_plan(plan, key)?;
         let fingerprint = serde_json::to_string(plan)?;
         let template = self
@@ -116,18 +134,21 @@ impl Store {
             &plan.parameters,
         )?
         .to_string();
-        self.database().create_fleet(fleet_storage::FleetCreateCommand {
-            preset_name: &plan.preset_name,
-            preset_version: &plan.preset_version,
-            count: plan.count,
-            mode: &plan.mode,
-            ttl_seconds: plan.ttl_seconds,
-            snapshot: &snapshot,
-            key,
-            fingerprint: &fingerprint,
-            max_instances: crate::limits::INSTANCES,
-            at: now(),
-        })
+        self.database()
+            .create_fleet(fleet_storage::FleetCreateCommand {
+                preset_name: &plan.preset_name,
+                preset_version: &plan.preset_version,
+                count: plan.count,
+                mode: &plan.mode,
+                ttl_seconds: plan.ttl_seconds,
+                snapshot: &snapshot,
+                key,
+                fingerprint: &fingerprint,
+                max_instances: crate::limits::INSTANCES,
+                wandering: wandering_target.is_some(),
+                wandering_target,
+                at: now(),
+            })
     }
     pub fn fleet_action(&self, fleet: &str, action: &FleetAction, key: &str) -> PResult<Value> {
         key_valid(key)?;
@@ -140,16 +161,17 @@ impl Store {
             return Err(fault(400, "invalid_fleet_action"));
         }
         let fingerprint = serde_json::to_string(action)?;
-        self.database().apply_fleet_action(fleet_storage::FleetActionCommand {
-            fleet,
-            action: &action.action,
-            expected_revision: action.expected_revision,
-            count: action.count,
-            key,
-            fingerprint: &fingerprint,
-            max_instances: crate::limits::INSTANCES,
-            at: now(),
-        })
+        self.database()
+            .apply_fleet_action(fleet_storage::FleetActionCommand {
+                fleet,
+                action: &action.action,
+                expected_revision: action.expected_revision,
+                count: action.count,
+                key,
+                fingerprint: &fingerprint,
+                max_instances: crate::limits::INSTANCES,
+                at: now(),
+            })
     }
     pub fn fleet(&self, fleet: &str) -> PResult<Value> {
         self.database().fleet(fleet)
@@ -286,16 +308,17 @@ impl Store {
             &serde_json::Map::new(),
         )?
         .to_string();
-        self.database().spawn_fleet(fleet_storage::SpawnFleetCommand {
-            preset_name: &input.preset_name,
-            preset_version: &input.preset_version,
-            count: input.count,
-            ttl_seconds,
-            snapshot: &snapshot,
-            key,
-            fingerprint: &fingerprint,
-            max_instances: crate::limits::INSTANCES,
-            at: now(),
-        })
+        self.database()
+            .spawn_fleet(fleet_storage::SpawnFleetCommand {
+                preset_name: &input.preset_name,
+                preset_version: &input.preset_version,
+                count: input.count,
+                ttl_seconds,
+                snapshot: &snapshot,
+                key,
+                fingerprint: &fingerprint,
+                max_instances: crate::limits::INSTANCES,
+                at: now(),
+            })
     }
 }
