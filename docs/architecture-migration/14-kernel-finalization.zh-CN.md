@@ -50,7 +50,7 @@
 
 #### 1. Storage 仍不是全部生产 SQL 的唯一所有者
 
-阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 167 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 28 个文件，事务封装调用点为 48 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads、Preset deletion commands、Workshop knowledge projection reads、private learning writes、approval request commands、Note CAS persistence、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal 和 Messaging send 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
+阶段 3 的 Platform SQL 下沉已完成 SQL 文本迁移，但事务类型边界仍未收口。按当前工作区重新扫描，`crates/ant3-platform/src` 的 SQL 语句关键字行已为 0，仍有 167 行 `rusqlite`、`Connection` 或 `Transaction` 相关引用，分布在 28 个文件，事务封装调用点为 47 个。Direct Run、Preset experience、Run 只读查询、Fleet/Schedule 只读模型、Trace 只读模型、Audit read models、Energy commands、Board routing admission、Colony memory commands、Knowledge read queries、Preset configuration reads、Self-select pool reads、Chat reads、Channel message publishing、direct approval commands、Learning reads、Preset deletion commands、Workshop knowledge projection reads、private learning writes、approval request commands、Note CAS persistence、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send 和 Builtin preset compatibility migration 已改为 Storage-owned command 或 repository API。Server 当前没有发现直接 SQL 字符串。Platform 的 `Cargo.toml` 仍直接声明 `rusqlite`，并且以下目录仍直接接收或传递数据库事务：
 
 ```text
 crates/ant3-platform/src/control/
@@ -89,6 +89,6 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 ## Platform SQL 迁移进度
 
-迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal 和 Messaging send。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`。所有这些批次均已推送到 `main`。
+迁移已恢复并按域提交到 `main`。当前完成的批次包括 Board task 投影、Board scope、required tools、pending questions、run control/wait、progress、reviews、verification、notes、energy、rework state、附件内联写入、保留附件 Blob 完整性复核、workshop source 登记、Fleet/Preset 读模型和写入、Chat/Workshop、Conversation、Workspace、Board transfer、Interaction commands、Delivery preflight、Chat conversation、Preset model reads、Reminder completion、Workshop signal、Messaging send 和 Builtin preset compatibility migration。最近提交为 `b30dcaf`、`82e5cad`、`6b647b9`、`2c4629d`、`88e90d5`、`00b0005`、`a71659f`。所有这些批次均已推送到 `main`。
 
 Platform 仍保留直接 `rusqlite` 和事务入口。下一批处理裸事务入口的类型化替换，重点是 `Store::transaction`、`Store::board_transaction` 以及 Board、Runs、Fleets、Workspace、Knowledge、Messaging 和 Preset 模块的 `Transaction` 参数。阶段 3 和阶段 14 继续保持进行中，SQL 文本清零不等于 Storage 边界最终完成。
