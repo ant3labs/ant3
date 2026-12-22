@@ -111,7 +111,7 @@ impl Store {
     }
 
     pub fn preset_model(&self, choice: &ModelChoice) -> PResult<Arc<ant3_models::Provider>> {
-        self.transaction(|tx| model_provider_in(self, tx, choice))
+        model_provider(self, choice)
     }
 }
 
@@ -205,6 +205,22 @@ fn model_provider_in(
     choice: &ModelChoice,
 ) -> PResult<Arc<ant3_models::Provider>> {
     let saved = ant3_storage::repositories::models::provider_fields_tx(tx, &choice.service)?;
+    model_provider_from_fields(store, choice, saved)
+}
+
+fn model_provider(
+    store: &Store,
+    choice: &ModelChoice,
+) -> PResult<Arc<ant3_models::Provider>> {
+    let saved = store.database().provider_fields(&choice.service)?;
+    model_provider_from_fields(store, choice, saved)
+}
+
+fn model_provider_from_fields(
+    store: &Store,
+    choice: &ModelChoice,
+    saved: Option<ant3_storage::repositories::models::ProviderFields>,
+) -> PResult<Arc<ant3_models::Provider>> {
     let Some((protocol, base, key, models, options)) = saved else {
         let provider = store
             .startup_models

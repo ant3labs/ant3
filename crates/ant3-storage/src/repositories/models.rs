@@ -63,6 +63,17 @@ fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelServiceRecord> {
 }
 
 impl Database {
+    pub fn provider_fields(&self, id: &str) -> PResult<Option<ProviderFields>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?)
+    }
+
     pub fn prepare_model_experience_views(&self) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute_batch(
