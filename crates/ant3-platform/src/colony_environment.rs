@@ -212,16 +212,13 @@ impl Store {
         if paths.is_empty() || paths.len() > MAX_ROOTS {
             return Err(fault(400, "invalid_colony_folder_count"));
         }
-        self.transaction(|tx| {
-            let count = ant3_storage::repositories::colony_environment::register_folders(tx, &paths)?;
-            if count > MAX_ROOTS { return Err(fault(400, "colony_folder_limit")); }
-            Ok(())
-        })?;
+        let count = self.database().register_colony_folders(&paths)?;
+        if count > MAX_ROOTS { return Err(fault(400, "colony_folder_limit")); }
         self.colony_folders()
     }
 
     pub fn queue_colony_scan(&self, id: &str) -> PResult<Vec<Folder>> {
-        let updated = self.transaction(|tx| ant3_storage::repositories::colony_environment::queue_folder(tx, id))?;
+        let updated = self.database().queue_colony_folder(id)?;
         if updated == 0 {
             return Err(fault(404, "colony_folder_not_found"));
         }
@@ -229,7 +226,7 @@ impl Store {
     }
 
     pub fn remove_colony_folder(&self, id: &str) -> PResult<Vec<Folder>> {
-        self.transaction(|tx| ant3_storage::repositories::colony_environment::delete_folder(tx, id))?;
+        self.database().delete_colony_folder(id)?;
         self.colony_folders()
     }
 
@@ -265,14 +262,11 @@ impl Store {
     }
 
     pub fn recover_colony_scans(&self) -> PResult<()> {
-        self.transaction(ant3_storage::repositories::colony_environment::recover_scans)
+        self.database().recover_colony_scans()
     }
 
     pub fn take_colony_scan(&self) -> PResult<Option<ScanJob>> {
-        self.transaction(|tx| {
-            Ok(ant3_storage::repositories::colony_environment::take_scan(tx)?
-                .map(|row| ScanJob { id: row.id, root: row.root, generation: row.generation }))
-        })
+        Ok(self.database().take_colony_scan()?.map(|row| ScanJob { id: row.id, root: row.root, generation: row.generation }))
     }
 
     pub fn finish_colony_scan(&self, job: ScanJob, result: Result<Scan, &'static str>) -> PResult<()> {

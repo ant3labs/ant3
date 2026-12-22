@@ -180,6 +180,26 @@ impl crate::Database {
     ) -> PResult<Value> {
         self.transaction(|tx| search(tx, folder_id, query, kind, modified_since, modified_before, extensions, count_only, page_size, offset))
     }
+
+    pub fn register_colony_folders(&self, paths: &[String]) -> PResult<usize> {
+        self.immediate_transaction(|tx| register_folders(tx, paths))
+    }
+
+    pub fn queue_colony_folder(&self, id: &str) -> PResult<usize> {
+        self.immediate_transaction(|tx| queue_folder(tx, id))
+    }
+
+    pub fn delete_colony_folder(&self, id: &str) -> PResult<()> {
+        self.immediate_transaction(|tx| delete_folder(tx, id))
+    }
+
+    pub fn recover_colony_scans(&self) -> PResult<()> {
+        self.immediate_transaction(recover_scans)
+    }
+
+    pub fn take_colony_scan(&self) -> PResult<Option<ScanJobRecord>> {
+        self.immediate_transaction(take_scan)
+    }
 }
 
 pub fn register_folders(tx: &Transaction<'_>, paths: &[String]) -> PResult<usize> {
