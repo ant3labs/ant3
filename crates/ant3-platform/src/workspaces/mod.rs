@@ -30,7 +30,8 @@ fn format_digest(bytes:&[u8]) -> String {
     )
 }
 fn scope(tx: &Transaction<'_>, run: &str) -> PResult<String> {
-    tx.query_row("SELECT i.id FROM runs r JOIN instances i ON i.id=r.instance_id WHERE r.id=? AND r.state='running' AND r.cancel_requested=0 AND i.state='busy'", [run], |r| r.get(0)).optional()?.ok_or_else(||fault(403,"workspace_run_not_authorized"))
+    ant3_storage::repositories::workspace::instance_for_run(tx, run)
+        .map_err(|_| fault(403,"workspace_run_not_authorized"))
 }
 fn prior(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str) -> PResult<Option<Value>> {
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
@@ -69,25 +70,15 @@ impl Store {
     /// Resolve the task that owns this instance's private scratch files.
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
         self.transaction(|tx| {
-            let task: Option<String> = tx.query_row(
-                "SELECT claimed_task_id FROM board_members WHERE instance_id=? AND claimed_task_id IS NOT NULL",
-                [instance], |row| row.get(0),
-            ).optional()?;
+            let task = ant3_storage::repositories::workspace::owner_task(tx, instance)?;
             let Some(task) = task else { return Ok(None) };
-            let mut stmt = tx.prepare(
-                "SELECT instance_id FROM board_members WHERE claimed_task_id=?
-                 ORDER BY invitation_order DESC, rowid DESC",
-            )?;
-            let legacy = stmt.query_map([&task], |row| row.get(0))?.collect::<Result<_, _>>()?;
+            let legacy = ant3_storage::repositories::workspace::task_peers(tx, &task)?;
             Ok(Some((task, legacy)))
         })
     }
 
     pub fn workspace_catalog(&self) -> PResult<Value> {
-        let instances=self.transaction(|tx|{
-            let mut stmt=tx.prepare("SELECT json_object('id',i.id,'preset_name',i.preset_name,'state',i.state,'artifact_count',(SELECT count(*) FROM workspace_artifacts a WHERE a.instance_id=i.id)) FROM instances i ORDER BY i.created_at DESC LIMIT 200")?;
-            stmt.query_map([],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()
-        })?;
+        let instances=self.transaction(ant3_storage::repositories::workspace::catalog)?;
         let configured = self.workspace_root().is_ok();
         Ok(
             json!({"configured":configured,"instances":instances,"file_limit_bytes":MAX_BYTES,"text_only":true}),
@@ -266,8 +257,7 @@ impl Store {
     }
     pub fn workspace_artifacts(&self) -> PResult<Value> {
         self.transaction(|tx|{
-        let mut stmt=tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id LIMIT 200"))?;
-        let items=stmt.query_map([],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items}))
+        let items=ant3_storage::repositories::workspace::artifacts(tx,None,200)?.into_iter().map(|r|Ok(serde_json::from_str::<Value>(&r)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items}))
     })
     }
     pub fn published_files(&self, before: Option<i64>) -> PResult<Value> {
@@ -309,8 +299,7 @@ impl Store {
     pub fn run_workspace_artifacts(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx|{
         let instance=scope(tx,run)?;
-        let mut stmt=tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC LIMIT 100"))?;
-        let items=stmt.query_map(params![instance],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str::<Value>(&r?)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items,"untrusted_evidence":true}))
+        let items=ant3_storage::repositories::workspace::artifacts(tx,Some(&instance),100)?.into_iter().map(|r|Ok(serde_json::from_str::<Value>(&r)?)).collect::<PResult<Vec<_>>>()?;Ok(json!({"artifacts":items,"untrusted_evidence":true}))
     })
     }
     pub fn read_workspace_artifact(&self, run: &str, id: &str) -> PResult<Value> {
@@ -320,12 +309,8 @@ impl Store {
             if v["instance_id"] != instance {
                 // Immutable snapshots are the stigmergy handoff: peers sharing
                 // a board root (invitation or recruitment) may read them.
-                let shared:bool=tx.query_row(
-                    "SELECT EXISTS(
-                       SELECT 1 FROM board_members a JOIN board_members b USING(root_id)
-                       WHERE a.instance_id=? AND b.instance_id=?)",
-                    params![&instance,v["instance_id"].as_str().unwrap()],
-                    |r|r.get(0),
+                let shared = ant3_storage::repositories::workspace::shared_instance(
+                    tx, &instance, v["instance_id"].as_str().unwrap(),
                 )?;
                 if !shared && !crate::board::delivered_to(tx,run,&v)? {
                     return Err(fault(403, "workspace_artifact_out_of_scope"));
@@ -336,10 +321,8 @@ impl Store {
     }
 }
 fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<(Value, Vec<u8>)> {
-    let (meta, content): (String, Vec<u8>) = tx.query_row(
-        &format!("SELECT {META},CAST(a.content AS BLOB) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),
-        [id], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?.ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
+    let (meta, content) = ant3_storage::repositories::workspace::artifact_data(tx, id)?
+        .ok_or_else(|| fault(404, "workspace_artifact_not_found"))?;
     Ok((serde_json::from_str(&meta)?, content))
 }
 
@@ -360,9 +343,8 @@ fn copy_snapshot(reader:&mut impl std::io::Read,size:u64,mut writer:impl std::io
 }
 
 fn artifact_in(tx: &Transaction<'_>, id: &str, body: bool) -> PResult<Value> {
-    let (meta,row):(String,i64)=tx.query_row(
-        &format!("SELECT {META},a.rowid FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"),
-        [id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||fault(404,"workspace_artifact_not_found"))?;
+    let (meta,row)=ant3_storage::repositories::workspace::artifact_metadata(tx,id)?
+        .ok_or_else(||fault(404,"workspace_artifact_not_found"))?;
     let mut value:Value=serde_json::from_str(&meta)?;
     if !body || value["kind"]=="binary" {
         let mut blob=tx.blob_open("main","workspace_artifacts","content",row,true)?;
