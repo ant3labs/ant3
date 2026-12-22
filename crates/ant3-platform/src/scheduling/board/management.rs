@@ -146,7 +146,7 @@ fn save(tx: &Transaction<'_>, args: Value) -> PResult<Value> {
     Ok(result)
 }
 
-fn save_direct(store: &Store, args: Value, run: &str) -> PResult<Value> {
+fn save_direct(store: &Store, args: Value, scope_root: &str, turn: i64) -> PResult<Value> {
     let invalid = || fault(400, "invalid_user_skill");
     let mut fields = args.as_object().cloned().ok_or_else(invalid)?;
     let key = fields
@@ -176,7 +176,7 @@ fn save_direct(store: &Store, args: Value, run: &str) -> PResult<Value> {
     {
         return Err(invalid());
     }
-    let scope = format!("platform.skill.save:{run}:0");
+    let scope = format!("platform.skill.save:{scope_root}:{turn}");
     store.database().save_user_skill_command(
         ant3_storage::repositories::user_skills::UserSkillCommand {
             scope: &scope,
@@ -238,8 +238,15 @@ impl Store {
                 "platform.skill.list" => {
                     skill_list_storage(self, args["name"].as_str())
                 }
-                "platform.skill.save" => save_direct(self, args, run),
+                "platform.skill.save" => save_direct(self, args, run, 0),
                 _ => Err(fault(403, "board_claim_required")),
+            };
+        }
+        if let Some((root, turn)) = self.database().board_skill_context(run)? {
+            return match name {
+                "platform.skill.list" => skill_list_storage(self, args["name"].as_str()),
+                "platform.skill.save" => save_direct(self, args, &root, turn),
+                _ => self.board_transaction(|tx| manage(tx, &root, name, args, false)),
             };
         }
         self.board_transaction(|tx| {

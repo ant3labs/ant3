@@ -107,6 +107,28 @@ pub struct UserSkillCommand<'a> {
 }
 
 impl Database {
+    pub fn board_skill_context(&self, run: &str) -> PResult<Option<(String, i64)>> {
+        self.transaction(|tx| {
+            if !crate::repositories::plugin_state::enabled(tx)? {
+                return Ok(None);
+            }
+            let Some(scope) = crate::repositories::board::scope(tx, run)? else {
+                return Ok(None);
+            };
+            if scope.state != "running"
+                || scope.cancelled
+                || scope.claimed.as_deref() != Some(scope.root.as_str())
+                || crate::repositories::board_transitions::was_scheduled(tx, &scope.root)?
+            {
+                return Ok(None);
+            }
+            Ok(Some((
+                scope.root.clone(),
+                crate::repositories::board_transitions::current_turn(tx, &scope.root)?,
+            )))
+        })
+    }
+
     pub fn user_skill_detail(&self, name: &str) -> PResult<Value> {
         let connection = self.lock()?;
         connection
