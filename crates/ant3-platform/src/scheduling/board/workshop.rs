@@ -221,7 +221,90 @@ impl Store {
                 },
             );
         }
+        if matches!(action, SwarmAction::Open { .. }) {
+            return self.swarm_open(run, action, key, &fingerprint);
+        }
         self.board_transaction(|tx| self.apply_swarm_action(tx, run, action, key, &fingerprint))
+    }
+
+    fn swarm_open(
+        &self,
+        run: &str,
+        action: &SwarmAction,
+        key: &str,
+        fingerprint: &str,
+    ) -> PResult<Value> {
+        let SwarmAction::Open {
+            portable,
+            required_tools,
+            gap_key,
+            title,
+            instructions,
+            acceptance,
+        } = action
+        else {
+            unreachable!()
+        };
+        let scope = self.database().active_board_scope(run)?;
+        let root = scope["root_id"]
+            .as_str()
+            .ok_or_else(|| fault(403, "board_claim_required"))?;
+        let cycle = self.database().workshop_cycle(root)?;
+        let view = self.database().workshop_goal(root)?;
+        let claimed = scope["claimed_task_id"]
+            .as_str()
+            .ok_or_else(|| fault(409, "board_claim_required"))?;
+        ant3_core::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        let settings = self.settings_config()?;
+        let (available, average, pending) = self.database().workshop_budget_inputs(root)?;
+        let budget = ant3_core::scheduling::board::split_budget(
+            available,
+            average,
+            pending,
+            0,
+            settings.energy.unknown_cost,
+        );
+        let gap = ant3_core::workshop::swarm::gap_key(gap_key)?;
+        let ledger = view
+            .get("coverage")
+            .cloned()
+            .unwrap_or_else(|| json!({"supported":0,"limited":0,"unresolved":[],"areas":[]}));
+        ant3_core::workshop::swarm::open_allowed(
+            &gap,
+            &ledger,
+            view["assists"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+            view["opportunities"].as_array().map_or(0, Vec::len),
+            &budget,
+        )?;
+        validate_required_tools(required_tools, *portable == Some(true))?;
+        let publication = ant3_core::workshop::swarm::contribution(title, instructions, acceptance);
+        publication.validate()?;
+        let scope = format!("swarm:{run}");
+        self.database().workshop_open_command(
+            ant3_storage::repositories::board_workshop::WorkshopOpenCommand {
+                run,
+                root,
+                cycle,
+                gap: &gap,
+                title: &publication.title,
+                instructions: &publication.instructions,
+                acceptance: &publication.acceptance,
+                required_tools,
+                portable: *portable == Some(true),
+                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                remaining_energy: budget["remaining_energy"].as_i64().unwrap_or_default(),
+                estimated_child_capacity: budget["estimated_child_capacity"]
+                    .as_i64()
+                    .unwrap_or_default(),
+                scope: &scope,
+                key,
+                fingerprint,
+                at: now(),
+            },
+        )
     }
 
     fn swarm_recruit(

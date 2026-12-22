@@ -164,6 +164,12 @@ fn require_tools(
     required: &[String],
     portable: bool,
 ) -> PResult<()> {
+    validate_required_tools(required, portable)?;
+    board_read_models::set_required_tools(tx, id, required)?;
+    Ok(())
+}
+
+pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {
         return Ok(());
     }
@@ -175,7 +181,6 @@ fn require_tools(
     {
         return Err(fault(400, "invalid_required_tools"));
     }
-    board_read_models::set_required_tools(tx, id, required)?;
     Ok(())
 }
 

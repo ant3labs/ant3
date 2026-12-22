@@ -9,6 +9,73 @@ pub fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
         [root], |row| row.get(0))?)
 }
 
+pub fn goal_view(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
+    let start = cycle(tx, root)?;
+    let items = gaps(tx, root, start)?;
+    let (instructions, acceptance, enabled, split) = root_details(tx, root, start)?;
+    let areas = crate::repositories::coverage::view_rows(tx, root, start)?;
+    let mut supported = 0;
+    let mut limited = 0;
+    let mut unresolved = Vec::new();
+    let coverage_areas = areas
+        .iter()
+        .map(|(key, objective, status, evidence)| {
+            match status.as_str() {
+                "supported" => supported += 1,
+                "limited" => limited += 1,
+                _ => unresolved.push(key.clone()),
+            }
+            serde_json::json!({
+                "key": key,
+                "objective": objective,
+                "status": status,
+                "evidence": evidence,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut view = serde_json::json!({
+        "id": root,
+        "mode": if !items.is_empty() {
+            "swarm"
+        } else if split {
+            "fork_join"
+        } else {
+            "solo"
+        },
+        "can_recruit": enabled && !split && !closing(tx, root, start)?,
+    });
+    if !areas.is_empty() {
+        let assists = crate::repositories::coverage::assist_rows(tx, root, start)?
+            .into_iter()
+            .map(|(key, objective, taken_by)| {
+                serde_json::json!({"key":key,"objective":objective,"taken_by":taken_by})
+            })
+            .collect::<Vec<_>>();
+        view["assists"] = serde_json::json!(assists);
+        view["coverage"] = serde_json::json!({
+            "supported": supported,
+            "limited": limited,
+            "unresolved": unresolved,
+            "areas": coverage_areas,
+        });
+        view["mode"] = serde_json::json!("swarm");
+    }
+    if !items.is_empty() {
+        view["goal"] = serde_json::json!(instructions);
+        view["acceptance"] = serde_json::json!(acceptance);
+        view["opportunities"] = serde_json::json!(items.into_iter().map(|(task_id, key, title, state, error, run_id)| {
+            serde_json::json!({"task_id":task_id,"key":key,"title":title,"state":state,"error":error,"run_id":run_id})
+        }).collect::<Vec<_>>());
+    }
+    Ok(view)
+}
+
+pub fn budget_inputs(tx: &Transaction<'_>, root: &str) -> PResult<(i64, Option<i64>, i64)> {
+    let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(tx, root)?;
+    let (average, pending) = crate::repositories::energy::split_usage(tx, root)?;
+    Ok((budget + refunded - spent - reserved, average, pending))
+}
+
 pub fn change_counts(tx: &Transaction<'_>, root: &str, start: i64) -> PResult<(usize, usize)> {
     Ok(tx.query_row("SELECT count(*) FILTER(WHERE json_extract(body,'$.change')='note'),count(*) FILTER(WHERE json_extract(body,'$.change')='artifact') FROM events WHERE subject=? AND kind='board.workshop' AND seq>?", params![root,start], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }
@@ -258,9 +325,36 @@ pub struct WorkshopChallengeCommand<'a> {
     pub at: i64,
 }
 
+pub struct WorkshopOpenCommand<'a> {
+    pub run: &'a str,
+    pub root: &'a str,
+    pub cycle: i64,
+    pub gap: &'a str,
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub acceptance: &'a str,
+    pub required_tools: &'a [String],
+    pub portable: bool,
+    pub max_children: usize,
+    pub remaining_energy: i64,
+    pub estimated_child_capacity: i64,
+    pub scope: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+    pub at: i64,
+}
+
 impl crate::Database {
     pub fn workshop_cycle(&self, root: &str) -> PResult<i64> {
         self.transaction(|tx| cycle(tx, root))
+    }
+
+    pub fn workshop_goal(&self, root: &str) -> PResult<Value> {
+        self.transaction(|tx| goal_view(tx, root))
+    }
+
+    pub fn workshop_budget_inputs(&self, root: &str) -> PResult<(i64, Option<i64>, i64)> {
+        self.transaction(|tx| budget_inputs(tx, root))
     }
 
     pub fn workshop_recruit_command(&self, command: WorkshopRecruitCommand<'_>) -> PResult<Value> {
@@ -477,6 +571,127 @@ impl crate::Database {
                 command.key,
                 command.fingerprint,
                 response,
+            )
+        })
+    }
+
+    pub fn workshop_open_command(&self, command: WorkshopOpenCommand<'_>) -> PResult<Value> {
+        self.immediate_transaction(|tx| {
+            if let Some(value) = crate::repositories::board_transitions::replay(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+            )? {
+                return Ok(value);
+            }
+            let scope = crate::repositories::board::scope(tx, command.run)?
+                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+            if scope.state != "running" || scope.cancelled {
+                return Err(crate::fault(403, "board_run_not_active"));
+            }
+            let root_state = crate::repositories::board::task_base(tx, &scope.root)?
+                .and_then(|task| task["state"].as_str().map(str::to_owned))
+                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
+                return Err(crate::fault(403, "board_root_not_active"));
+            }
+            let claimed = scope
+                .claimed
+                .as_deref()
+                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if !task_owned(tx, claimed, command.run)? {
+                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+            }
+            if scope.root != command.root
+                || cycle(tx, command.root)? != command.cycle
+                || closing(tx, command.root, command.cycle)?
+            {
+                return Err(crate::fault(409, "swarm_closed_or_split"));
+            }
+            let existing = gaps(tx, command.root, command.cycle)?
+                .into_iter()
+                .find(|(_, gap, _, _, _, _)| gap == command.gap);
+            if let Some((task_id, gap, title, state, error, run_id)) = existing {
+                if crate::repositories::board::task_tools(tx, &task_id)? != command.required_tools {
+                    return Err(crate::fault(409, "board_requirements_conflict"));
+                }
+                return crate::repositories::board_transitions::receipt(
+                    tx,
+                    command.scope,
+                    command.key,
+                    command.fingerprint,
+                    serde_json::json!({
+                        "existing": {"task_id":task_id,"key":gap,"title":title,"state":state,"error":error,"run_id":run_id},
+                        "created": false
+                    }),
+                );
+            }
+            let areas = crate::repositories::coverage::view_rows(tx, command.root, command.cycle)?;
+            if let Some((_, _, status, _)) = areas.iter().find(|(key, _, _, _)| key == command.gap) {
+                if status != "open" {
+                    return Err(crate::fault(409, "coverage_reopen_required"));
+                }
+            } else if areas.len() >= command.max_children {
+                return Err(crate::fault(409, "coverage_capacity_exhausted"));
+            }
+            if crate::repositories::coverage::assist_rows(tx, command.root, command.cycle)?
+                .iter()
+                .any(|(key, _, taken_by)| key == command.gap && taken_by.is_some())
+            {
+                return Err(crate::fault(409, "assist_in_progress"));
+            }
+            if gaps(tx, command.root, command.cycle)?.len() >= command.max_children
+                || command.remaining_energy <= 0
+                || command.estimated_child_capacity == 0
+            {
+                return Err(crate::fault(409, "swarm_budget_exhausted"));
+            }
+            let task = uuid::Uuid::new_v4().simple().to_string();
+            crate::repositories::board_transitions::insert_task(
+                tx,
+                crate::repositories::board_transitions::TaskInsert {
+                    id: &task,
+                    root: command.root,
+                    parent: Some(command.root),
+                    title: command.title,
+                    instructions: command.instructions,
+                    acceptance: command.acceptance,
+                    depth: 1,
+                    source: None,
+                    state: "pending",
+                    created_at: command.at,
+                },
+            )?;
+            if !command.required_tools.is_empty() {
+                crate::repositories::board::set_required_tools(tx, &task, command.required_tools)?;
+            }
+            if command.portable {
+                mark_portable(tx, &task)?;
+            }
+            insert_opportunity(
+                tx,
+                &task,
+                command.root,
+                command.cycle,
+                command.gap,
+                command.run,
+            )?;
+            delete_assist(tx, command.root, command.cycle, command.gap)?;
+            let opened = serde_json::json!({
+                "task_id":task,
+                "key":command.gap,
+                "title":command.title,
+                "created":true,
+                "state":"pending"
+            });
+            signal_tx(tx, command.root, command.run, "opened", &opened, command.at)?;
+            crate::repositories::board_transitions::receipt(
+                tx,
+                command.scope,
+                command.key,
+                command.fingerprint,
+                opened,
             )
         })
     }
