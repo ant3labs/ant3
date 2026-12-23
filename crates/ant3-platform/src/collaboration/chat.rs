@@ -156,7 +156,11 @@ impl Store {
                 | "execution.plan_updated" | "execution.files_changed" => body,
                 kind if kind.starts_with("execution.acp_") => acp_activity(kind, body, language),
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
-                "execution.tool_started" => json!({"id":body["data"]["id"],"name":body["data"]["name"]}),
+                "execution.tool_started" => {
+                    let data = &body["data"];
+                    let call = data.get("call").unwrap_or(data);
+                    json!({"id":call["id"],"name":call["name"]})
+                },
                 "execution.tool_progress" => json!({
                     "id": body["data"]["id"], "name": body["data"]["name"],
                     "elapsed_ms": body["data"]["elapsed_ms"], "output_bytes": body["data"]["output_bytes"],
@@ -200,7 +204,7 @@ impl Store {
         } else {
             self.database().chat_latest_public_seq()?
         };
-        Ok(json!({"events":events,"cursor":cursor,"has_more":has_more}))
+        Ok(json!({"events":events,"cursor":cursor,"has_more":has_more,"tool_details_version":1}))
     }
 }
 

@@ -142,6 +142,28 @@
     "ru": "Запрос",
     "sv": "Sökfråga"
   },
+  "输入参数": {
+    "en": "Input arguments",
+    "es": "Argumentos de entrada",
+    "pt-BR": "Argumentos de entrada",
+    "fr": "Paramètres d’entrée",
+    "de": "Eingabeparameter",
+    "ja": "入力引数",
+    "ko": "입력 인수",
+    "ru": "Входные параметры",
+    "sv": "Inparametrar"
+  },
+  "返回结果": {
+    "en": "Return value",
+    "es": "Valor devuelto",
+    "pt-BR": "Valor retornado",
+    "fr": "Valeur de retour",
+    "de": "Rückgabewert",
+    "ja": "戻り値",
+    "ko": "반환값",
+    "ru": "Возвращаемое значение",
+    "sv": "Returvärde"
+  },
   "输出": {
     "en": "Output",
     "es": "Salida",

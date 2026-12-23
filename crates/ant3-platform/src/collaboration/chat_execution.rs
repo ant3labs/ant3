@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 const DETAIL_LIMIT: usize = 4096;
+const JSON_DETAIL_LIMIT: usize = 16 * 1024;
 
 #[derive(Serialize)]
 pub(super) struct Action {
@@ -74,6 +75,35 @@ impl Action {
         self
     }
 
+    /// Preserve the recorded JSON, including structured results. Stop serialization
+    /// at the history preview limit so large files or tool output cannot inflate a page.
+    fn json_section(mut self, label: &'static str, value: Option<&Value>) -> Self {
+        let Some(value) = value else {
+            return self;
+        };
+        let mut bytes = [0u8; JSON_DETAIL_LIMIT];
+        let mut remaining = bytes.as_mut_slice();
+        let truncated = serde_json::to_writer_pretty(&mut remaining, value).is_err();
+        let used = JSON_DETAIL_LIMIT - remaining.len();
+        let preview = &bytes[..used];
+        let valid = match std::str::from_utf8(preview) {
+            Ok(text) => text,
+            Err(error) => std::str::from_utf8(&preview[..error.valid_up_to()]).unwrap_or_default(),
+        };
+        let mut text = valid.to_owned();
+        if truncated {
+            text.push_str("\n…");
+        }
+        self.sections.push(Section {
+            label,
+            label_key: label,
+            text,
+            code: true,
+            append: false,
+        });
+        self
+    }
+
     fn push_section(&mut self, label: &'static str, text: &str, code: bool, append: bool) {
         let mut preview = text[..text.floor_char_boundary(text.len().min(DETAIL_LIMIT))].to_owned();
         if preview.len() < text.len() {
@@ -105,29 +135,34 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
 }
 
 fn tool_action(name: &str) -> Action {
-    let (kind, label) = match name {
+    let kind = match name {
         "shell.run" | "command_execution" | "shell.start" | "terminal" | "terminal.exec" => {
-            ("command", "运行命令")
+            "command"
         }
-        "file.read" | "read_file" | "workspace.file.read" => ("file", "读取文件"),
-        "file.write" | "write_file" | "workspace.file.write" => ("file", "写入文件"),
-        "file.edit" | "file.patch" => ("file", "修改文件"),
-        "workspace.file.list" | "list_files" => ("file", "列出文件"),
-        "workspace.artifact.publish" => ("file", "发布成果"),
-        "knowledge.search" | "search" | "web.search" => ("tool", "搜索"),
-        "" => ("tool", "调用工具"),
-        name => return Action::new("tool", "调用 {}").argument(name),
+        "file.read"
+        | "read_file"
+        | "workspace.file.read"
+        | "file.write"
+        | "write_file"
+        | "workspace.file.write"
+        | "file.edit"
+        | "file.patch"
+        | "workspace.file.list"
+        | "list_files"
+        | "workspace.artifact.publish" => "file",
+        _ => "tool",
     };
-    Action::new(kind, label)
+    if name.is_empty() {
+        Action::new(kind, "调用工具")
+    } else {
+        Action::new(kind, "调用 {}").argument(name)
+    }
 }
 
 fn native_tool(kind: &str, data: &Value) -> Action {
     let completed = kind == "execution.tool_completed";
-    let call = if completed { &data["call"] } else { data };
+    let call = data.get("call").unwrap_or(data);
     let name = call["name"].as_str().unwrap_or_default();
-    if matches!(name, "core.board.claim" | "core.board.list") {
-        return Action::new("hidden", "");
-    }
     let arguments = &call["arguments"];
     let output = &data["output"]["content"];
     let exit = output["exit_code"].as_i64();
@@ -138,7 +173,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
         "running"
     };
     let action = if name == "web.read" && arguments["url"].is_string() {
-        Action::new("fetch", "执行 {} 命令").argument(name).section(
+        Action::new("fetch", "调用 {}").argument(name).section(
             "URL",
             arguments["url"].as_str(),
             false,
@@ -158,6 +193,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
             true,
         )
         .section("查询", arguments["query"].as_str(), false)
+        .json_section("输入参数", call.get("arguments"))
         .section(
             "输出",
             output["stdout"]
@@ -187,7 +223,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     if let Some(exit) = exit.filter(|exit| *exit != 0) {
         action.push_section("退出码", &exit.to_string(), true, false);
     }
-    action
+    action.json_section("返回结果", completed.then(|| data.get("output")).flatten())
 }
 
 fn acp_tool(update: &Value, turn: &str) -> Action {
@@ -203,7 +239,7 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
         .as_str()
         .or_else(|| update["name"].as_str())
         .unwrap_or_default();
-    let action = match (command, update["kind"].as_str()) {
+    let mut action = match (command, update["kind"].as_str()) {
         (Some(_), _) => Action::new("command", "运行命令"),
         (_, Some("read")) => Action::new("file", "读取文件"),
         (_, Some("edit")) => Action::new("file", "修改文件"),
@@ -213,6 +249,14 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
         (_, Some("think")) => Action::new("tool", "检查"),
         _ => tool_action(name),
     };
+    if !name.is_empty() {
+        action.title_key = "调用 {}";
+        action.title_argument = Some(name.to_owned());
+    } else if update["sessionUpdate"] == "tool_call_update" {
+        // Partial ACP updates may omit the name; clients merge them into the original call.
+        action.title_key = "调用工具";
+        action.title_argument = None;
+    }
     let status = match update["status"].as_str() {
         Some("completed") => Some(outcome(
             raw_output["exit_code"]
@@ -236,6 +280,8 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
             false,
         )
         .section("路径", raw_input["path"].as_str(), true)
+        .json_section("输入参数", update.get("rawInput").filter(|value| !value.is_null()))
+        .json_section("返回结果", update.get("rawOutput").filter(|value| !value.is_null()))
         .section(
             "输出",
             raw_output
