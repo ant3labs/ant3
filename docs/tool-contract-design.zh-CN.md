@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 0 已完成，全量改名策略已确定
+状态：阶段 1 已完成（Knowledge、Memory、Workspace package 归属收拢），全量改名策略已确定
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -100,9 +100,9 @@ ant3-harness      执行已组装的工具集合
 | `plugins/tools/ant3-session/` | 计划、追问和等待 | 保留在 `plugins/tools`，改为 `session.*` |
 | `plugins/tools/ant3-computer-use/` | macOS 窗口和输入控制 | 保留在 `plugins/tools`，暂不拆分动作入口 |
 | `plugins/orchestrators/ant3-core/src/tools/` | Board、Trace、Note、Swarm、Delivery、Audit、Messaging | 保留在 `plugins/orchestrators/ant3-core`，改为 `core.*` |
-| `crates/ant3-worker/src/colony_memory.rs` | 外部工作区索引搜索和导入历史查询 | 拆到 `plugins/knowledge/` 与 `plugins/memory/`，Worker 只保留装配和 Host adapter |
+| `crates/ant3-worker/src/colony_memory.rs` | Worker Host adapter、Run 装配和 ACP/MCP 组装 | Capability 已分别收拢到 `plugins/knowledge/ant3-knowledge` 与 `plugins/memory/ant3-memory` |
 
-当前 `plugins/knowledge/` 与 `plugins/memory/` 只有 README，后续新增的插件包需要先补边界登记和 Host 契约，不能直接把 Worker 文件复制过去。
+`plugins/knowledge/ant3-knowledge` 与 `plugins/memory/ant3-memory` 已加入 workspace。两者只依赖 `ant3-plugin-api`，通过 Worker 提供的 Host adapter 访问 Platform/Storage。
 
 Core 工具之外，以下 Core 文件也会影响工具语义、目录筛选和任务调度。
 
@@ -204,7 +204,7 @@ crates/ant3-platform/src/sources.rs
 crates/ant3-platform/src/limits.rs
 crates/ant3-platform/src/settings/
 crates/ant3-platform/src/workspaces/
-crates/ant3-platform/src/workspaces/specs.rs
+plugins/tools/ant3-workspace/src/package.rs
 crates/ant3-platform/src/collaboration/chat_execution.rs
 crates/ant3-platform/src/collaboration/messaging/mod.rs
 crates/ant3-platform/src/colony_knowledge/harvest.rs
@@ -230,11 +230,11 @@ crates/ant3-platform/src/scheduling/board/workshop.rs
 - `core_host.rs` 把 Core Tool 转成 Platform Store 命令，继续留在 Platform。
 - `worker_host.rs` 把 Store 实现为 Worker Host、Workspace Host 和 Session Store，继续留在 Platform。
 - `worker_runtime.rs` 只负责创建远程工具授权 Registry，继续留在 Platform。
-- `workspaces/specs.rs` 和 `control/organization.rs` 生成组织能力包和工具目录。工具规格的 owner 应回到 Workspace 插件，Platform 保留组织包注册和权限判断。
+- `plugins/tools/ant3-workspace/src/package.rs` 生成 Workspace 组织能力包及其摘要。Platform 的 `control/organization.rs` 调用该定义并处理注册与权限判断。
 - `scheduling/routing.rs`、`presets/`、`scheduling/board/`、`scheduling/leases.rs` 和 `scheduling/selfselect.rs` 保存能力白名单、`required_tools` 校验、设备选择、租约和远程工具约束。改名时必须同步更新。
 - `collaboration/chat_execution.rs` 将工具事件投影成 UI 活动，继续留在 Platform，但只能消费标准化事件。
 - `colony_knowledge/` 读取网页工具回执并收割知识，后续改为消费 `source_ref`，不再依赖模型手写 URL 或 digest。
-- `collaboration/messaging/mod.rs` 和 `workspaces/specs.rs` 的组织包描述应靠近各自插件定义，Platform 只保留注册和业务 Host。
+- Messaging 和 Workspace 的组织包描述分别归 Core 与 Workspace 插件，Platform 负责注册和业务 Host。
 
 ### 0.5.5 Plugin API、Plugin Host 和连接器
 
@@ -322,8 +322,8 @@ Prompt 和 Skill 里的工具名属于模型可见契约。改名后需要更新
 | 内容 | 最终 owner | 说明 |
 | --- | --- | --- |
 | 具体模型工具 | `plugins/tools/*` 或 `plugins/orchestrators/ant3-core` | 提供 ToolSpec 和执行入口 |
-| 知识搜索工具 | `plugins/knowledge/ant3-knowledge` | 由 Worker/Platform 提供 Host adapter |
-| 历史查询工具 | `plugins/memory/ant3-memory` | 由 Worker/Platform 提供 Host adapter |
+| 知识搜索工具 | `plugins/knowledge/ant3-knowledge` | 已实现，由 Worker 提供 Host adapter |
+| 历史查询工具 | `plugins/memory/ant3-memory` | 已实现，由 Worker 提供 Host adapter |
 | 工具契约 | `crates/ant3-plugin-api` | 只放通用类型和协议，不放业务实现 |
 | 工具生命周期与授权 | `crates/ant3-plugin-host` | 不选择业务工具 |
 | 按 Run 组装工具 | `crates/ant3-worker` | 逐步整理到 `src/tool_assembly/` |
@@ -386,11 +386,11 @@ Cargo.lock
 ### 应收拢到 `plugins/` 的内容
 
 1. `crates/ant3-worker/src/colony_memory.rs` 拆成两个插件包。
-   - `plugins/knowledge/ant3-knowledge` 承载 `colony_environment.search`。
-   - `plugins/memory/ant3-memory` 承载 `imported_history.lookup`。
+   - `plugins/knowledge/ant3-knowledge` 承载 `platform.colony_environment.search`，阶段 3 改名为 `knowledge.search`。
+   - `plugins/memory/ant3-memory` 承载 `platform.imported_history.lookup`，阶段 3 改名为 `history.lookup`。
    - 共享的 Host trait、Context、引用和错误类型放入 `ant3-plugin-api`。
    - Worker 只负责实例化插件、绑定 Run 和提供 Host adapter。
-2. `crates/ant3-platform/src/workspaces/specs.rs` 中的 Workspace package 描述移动到 `plugins/tools/ant3-workspace` 的 package 模块。Platform 保留 `organization` 注册和 WorkspaceHost。
+2. Workspace package 描述已从 `crates/ant3-platform/src/workspaces/specs.rs` 移至 `plugins/tools/ant3-workspace/src/package.rs`。Platform 保留 `organization` 注册和 WorkspaceHost。
 3. `plugins/integrations/ant3-mcp` 继续作为 MCP 协议集成层，负责外部 MCP 工具发现、名称映射和调用。`ant3-cli` 保留 stdio 进程入口和本地 HTTP 客户端，不把 CLI 的管理命令误当成 Agent 工具插件。
 4. Core 工具继续放在 `plugins/orchestrators/ant3-core`。Core 的 Store 命令映射继续放在 Platform，二者不合并。
 
@@ -768,7 +768,35 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 - Worker 只构造插件实例、绑定 Run、提供 Host adapter 和授权。
 - Workspace package 描述移到 Workspace 工具插件，Platform 保留组织包注册和业务 Host。
 
-退出条件是 `crates/ant3-worker/src/colony_memory.rs` 不再包含面向模型的 ToolSpec 或 Capability 定义。
+实现结果：`crates/ant3-worker/src/colony_memory.rs` 提供 Host adapter、Run 装配及 ACP/MCP 入口。`SearchHost` 和 `LookupHost` 位于 `crates/ant3-plugin-api/src/environment.rs` 与 `history.rs`。原 `platform.context` 临时插件已由两个真实插件 ID 取代。Workspace package 已迁入 `plugins/tools/ant3-workspace/src/package.rs`，保留其序列化内容和摘要。ACP Bridge 持有授权它的 PluginHost 直到会话结束，已有导出名称随阶段 3 统一更新。
+
+`crates/ant3-platform/src/control/organization.rs` 直接调用 `ant3_workspace::package()`，负责组织包注册。索引查询、历史查询的运行授权和业务访问仍通过 Platform Host 及 Storage 完成，两个新插件均只依赖 `ant3-plugin-api`。
+
+#### 2026-12-24 实际验收
+
+使用隔离 daemon（端口 `58431`）和临时数据目录，Arche Responses Provider 显式选择 `gpt-6-luna`。登记一个仅包含 `phase1-cedar-284.txt` 的目录，并在隔离数据库中准备一段合成历史对话。通过 `POST /api/v1/board/tasks` 创建任务，通过 Run 和事件查询读取执行回执。
+
+| 验收项 | 实际结果 |
+| --- | --- |
+| 构建及架构 | 原生 workspace check、严格 Clippy、离线 quickstart、依赖边界与能力索引检查通过 |
+| Native 目录根查询 | `folders_only=true` 返回已登记目录及 `index_status=ready` |
+| Native 索引检索 | `query=phase1-cedar-284` 返回对应文件 |
+| Native 导入历史检索与读取 | `query=phase1-archive-cedar` 返回会话和消息索引，按该引用读取两条消息并取得 `ORCHID-73519` |
+| Workspace package | 最终构建的 `platform.workspace.list` 返回真实实例 ID、根目录空列表、`truncated=false`，随后两个新插件继续完成查询 |
+| ACP MCP Bridge | 官方 `codex-acp` 2.12.0、Arche `gpt-6-luna`，四次 MCP 调用均返回成功的结构化内容，Run 以 `end_turn` 正常结算 |
+
+上述四次工具调用独立产生成功回执，均为 `changed=false`。Task `8aa40ff21ab042ada62059656707fe9d`，Run `1e292a530bdf4caaa5cde9bcbf572cd1`，状态 `completed`，模型事件记录 `gpt-6-luna`。
+
+最终构建再次执行 Workspace、目录索引和导入历史的组合调用。Task `2954948687744e6ea2a36021a01e32e0`，Run `094d0a5481df4b83ab40e0475863be18`，状态 `completed`，三项只读回执均成功。
+
+另启用全新隔离数据库进行 ACP 验收。Task `2837e7f132f147ed86e0e9a15b0e9baa`，Run `8a46b2f5c1104718af3614dbe00e3345`，状态 `completed`，执行报告为 `ant3-acp`。事件记录 `mcp.ant3_colony_environment.colony_environment_search` 和 `mcp.ant3_colony_environment.imported_history_lookup` 各两次，均返回 `error=null`，最终结果事件的 `model_usage` 为 `gpt-6-luna`。
+
+验收过程观察到两项既有运行问题，均可通过隔离环境调整绕开。
+
+- 首次使用未固定版本的 `npx` 启动 ACP，下载新版适配器及依赖期间触发 `acp_setup_timeout`。使用本机已安装的官方 2.12.0 适配器后正常启动。
+- 在已有 Native 实例的数据库修改 Worker Preset 后，已有实例仍可能自选新任务并沿用原 Native 配置。使用全新数据库、先配置 ACP Preset 再派发任务，执行事件确认选用了 ACP。该行为属于实例配置及调度，后续单独评估。
+
+本次使用的索引样本及合成历史位于临时目录，验收后删除。此次没有引入持久化测试文件。
 
 ### 阶段 2 · 整理 Worker 的工具装配边界
 

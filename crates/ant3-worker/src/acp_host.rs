@@ -106,15 +106,15 @@ impl AcpContextProvider for ContextHost {
         if !task_run {
             return Ok(None);
         }
-        let memory = crate::colony_memory::Memory::new(&self.store, &self.run);
-        let history = crate::colony_memory::History::new(&self.store, &self.run);
-        if memory.is_none() && history.is_none() {
+        let knowledge = crate::colony_memory::knowledge_available(&self.store);
+        let history = crate::colony_memory::history_available(&self.store);
+        if !knowledge && !history {
             return Ok(None);
         }
-        let has_history = history.is_some();
-        let tools = crate::colony_memory::mcp_tools(memory, history)
-            .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
-        let bridge = Bridge::start("ant3_colony_environment", tools)
+        let (plugin_host, tools) =
+            crate::colony_memory::mcp_tools(&self.store, &self.run, knowledge, history)
+                .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
+        let bridge = Bridge::start("ant3_colony_environment", plugin_host, tools)
             .await
             .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
         let server = if supports_http {
@@ -125,10 +125,9 @@ impl AcpContextProvider for ContextHost {
         Ok(Some(AcpContextResources {
             bridge: Some(bridge),
             server: Some(server),
-            has_history,
-            history_guidance: has_history.then(|| {
-                crate::colony_memory::History::guidance(crate::colony_memory::NATIVE_HISTORY_NAME)
-            }),
+            has_history: history,
+            history_guidance: history
+                .then(|| crate::colony_memory::history_guidance(ant3_memory::MCP_TOOL_NAME)),
         }))
     }
 }

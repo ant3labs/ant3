@@ -37,6 +37,8 @@ ant3-models = { path = "../../plugins/models/ant3-models" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-mcp = { path = "../../plugins/integrations/ant3-mcp", features = ["mcp"] }
+ant3-knowledge = { path = "../../plugins/knowledge/ant3-knowledge" }
+ant3-memory = { path = "../../plugins/memory/ant3-memory" }
 ant3-acp = { path = "../../plugins/harnesses/ant3-acp" }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 serde = { version = "1", features = ["derive"] }

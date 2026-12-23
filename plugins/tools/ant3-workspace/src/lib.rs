@@ -1,5 +1,7 @@
+mod package;
 use ant3_plugin_api::tool::*;
 use ant3_plugin_api::{CancellationToken, StaticPlugin};
+pub use package::package;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

@@ -1,3 +1,10 @@
-# knowledge 插件域
+# Knowledge 插件域
 
-该目录是 Ant³ 官方预制插件的目标归属。具体实现按串行迁移阶段进入，当前阶段只建立目录边界。
+`ant3-knowledge` 已承载外部工作区索引搜索工具。
+
+- 包路径 `plugins/knowledge/ant3-knowledge/`
+- Capability 当前名称 `platform.colony_environment.search`
+- Worker 通过 Host adapter 提供目录列表、Run 授权和索引查询
+- 持久化和索引实现仍归 Platform/Storage
+
+工具装配由 `ant3-worker` 完成，插件本身不读取 SQLite，也不决定 Run 是否启用。

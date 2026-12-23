@@ -1,0 +1,12 @@
+[package]
+name = "ant3-memory"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Ant³ imported conversation history tool"
+
+[dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }

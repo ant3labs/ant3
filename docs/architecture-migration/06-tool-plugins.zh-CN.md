@@ -82,7 +82,7 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 
 通用工具插件只允许依赖 Plugin API、其他工具插件及其外部库。文件处理族复用 Documents 的进程调用与 Python 公共运行时，各自持有操作脚本；Web 和 Filesystem 复用文档提取能力，Shell 提供受控子进程实现。运行时各能力仍按 Run 权限独立注册。Session 控制工具和 JSON session 持久化分别由 Worker/Platform 与 Storage 负责，Storage 不依赖 Harness。数据分析只读 SQLite 快照的连接及查询已经迁入 Storage 的 repositories/snapshot.rs。
 
-蚁群任务板、协作工具随阶段 8 的 Core 插件迁移。记忆、知识、索引能力仍由目标架构中的对应插件域提供。Harness 内部的 tool_load 和 skill_load 保留其运行循环职责。
+蚁群任务板、协作工具随阶段 8 的 Core 插件迁移。工具治理阶段 1 已将目录索引查询与导入会话查询分别收拢到 `plugins/knowledge/ant3-knowledge` 和 `plugins/memory/ant3-memory`。两者仅依赖 Plugin API，通过 Worker 注入 `SearchHost` 和 `LookupHost`。Workspace package 描述已归入 `plugins/tools/ant3-workspace/src/package.rs`。其余记忆、知识、索引业务留待对应领域迁移。Harness 内部的 tool_load 和 skill_load 保留其运行循环职责。
 
 ## 插件系统剩余优化
 

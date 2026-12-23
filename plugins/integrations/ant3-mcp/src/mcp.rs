@@ -5,7 +5,7 @@
 //! as a transport proxy. Plugin discovery and authorization remain owned by
 //! `ant3-plugin-host`.
 
-use ant3_plugin_host::AuthorizedRegistry;
+use ant3_plugin_host::{AuthorizedRegistry, PluginHost};
 use axum::{Router, extract::DefaultBodyLimit, routing::any};
 use rmcp::{
     ClientServiceExt, ErrorData as McpError, Peer, ServerHandler, ServiceExt,
@@ -108,12 +108,17 @@ impl ServerHandler for McpServer {
 
 /// A local Streamable HTTP MCP endpoint backed by one authorized run.
 pub struct Bridge {
+    _host: PluginHost,
     url: String,
     stop: CancellationToken,
 }
 
 impl Bridge {
-    pub async fn start(name: &str, tools: AuthorizedRegistry) -> io::Result<Self> {
+    pub async fn start(
+        name: &str,
+        host: PluginHost,
+        tools: AuthorizedRegistry,
+    ) -> io::Result<Self> {
         if tools.iter().any(|capability| capability.spec().mutates) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -145,6 +150,7 @@ impl Bridge {
                 .await;
         });
         Ok(Self {
+            _host: host,
             url: format!("http://{address}{path}"),
             stop,
         })

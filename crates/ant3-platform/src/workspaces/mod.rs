@@ -1,6 +1,5 @@
 //! Workspace authorization, write receipts and immutable artifact records.
 mod history;
-mod specs;
 
 use crate::store::Store;
 use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
@@ -11,7 +10,6 @@ use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-pub use specs::{package, tool_specs};
 pub fn digest(content: impl AsRef<[u8]>) -> String {
     format_digest(&Sha256::digest(content.as_ref()))
 }

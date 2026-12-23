@@ -214,7 +214,7 @@
     "name": "内部工具扩展",
     "phase": "P2",
     "status": "implemented",
-    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史通过 Host 装配。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。Core 的宿主级注册、设备本地启停状态、在途排空与暂停恢复已落实。Core 停用后 Native 和官方 Codex ACP 的直接 Run 及通用技能管理真实验收通过。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
+    "detail": "Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。目录搜索与导入历史分别由 ant3-knowledge 和 ant3-memory 插件提供，通过 Worker Host 装配。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。Core 的宿主级注册、设备本地启停状态、在途排空与暂停恢复已落实。Core 停用后 Native 和官方 Codex ACP 的直接 Run 及通用技能管理真实验收通过。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。",
     "source": [
       "crates/ant3-plugin-api/src/lib.rs",
       "crates/ant3-plugin-api/src/orchestrator.rs",
@@ -229,6 +229,8 @@
       "plugins/integrations/ant3-mcp/src/external.rs",
       "crates/ant3-worker/src/plugins.rs",
       "crates/ant3-worker/src/colony_memory.rs",
+      "plugins/knowledge/ant3-knowledge/src/lib.rs",
+      "plugins/memory/ant3-memory/src/lib.rs",
       "plugins/tools/ant3-browser/src/lib.rs",
       "plugins/tools/ant3-computer-use/src/tool.rs",
       "crates/ant3-plugin-api/src/tool.rs",
@@ -394,7 +396,7 @@
     "detail": "每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 256 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
-      "crates/ant3-platform/src/workspaces/specs.rs",
+      "plugins/tools/ant3-workspace/src/package.rs",
       "crates/ant3-worker/src/workspaces/mod.rs",
       "crates/ant3-worker/src/workspaces/tools.rs",
       "plugins/tools/ant3-workspace/src/lib.rs"

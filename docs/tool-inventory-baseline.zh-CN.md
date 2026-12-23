@@ -1,6 +1,6 @@
 # Ant³ 工具名称基线
 
-状态：阶段 0 已完成
+状态：阶段 1 已完成，阶段 0 基线保留
 
 基线日期：2026-12-24
 
@@ -96,8 +96,8 @@
 | `platform.skill.save` | `skill.save` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 保存技能 |
 | `tool_load` | `tool_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权工具 |
 | `skill_load` | `skill_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权技能 |
-| `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `crates/ant3-worker/src/colony_memory.rs`，目标为 `plugins/knowledge/ant3-knowledge` | 搜索外部工作区索引 |
-| `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `crates/ant3-worker/src/colony_memory.rs`，目标为 `plugins/memory/ant3-memory` | 查询导入历史 |
+| `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `plugins/knowledge/ant3-knowledge`，Worker adapter 位于 `crates/ant3-worker/src/colony_memory.rs` | 搜索外部工作区索引 |
+| `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `plugins/memory/ant3-memory`，Worker adapter 位于 `crates/ant3-worker/src/colony_memory.rs` | 查询导入历史 |
 
 ## 3. Operator MCP 工具基线
 
@@ -145,9 +145,11 @@
 | Prompt/Skill | `crates/ant3-worker/src/prompts.rs`、`plugins/skills/`、`docs/` | 模型可见说明 |
 | App 展示 | `../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 工具活动、审批和能力选择 |
 
-## 5. 阶段 0 交付状态
+## 5. 阶段 0 和阶段 1 交付状态
 
 阶段 0 已完成源码扫描和名称基线固定。
+
+阶段 1 已完成 Knowledge、Memory 工具和 Workspace package 的归属收拢。
 
 已完成：
 
@@ -157,5 +159,8 @@
 - 明确 `information_source_record` 没有新的模型工具名称，由 Runtime 自动登记。
 - 明确 `workspace.artifact.import` 是唯一首批新增模型入口。
 - 固定全量改名规则，可改名工具不保留旧名称，四个固定入口继续使用原名称。
+- 新增 `plugins/knowledge/ant3-knowledge` 和 `plugins/memory/ant3-memory` workspace 包。
+- Worker 只保留知识/历史 Host adapter、Run 装配和 ACP/MCP 入口。
+- Workspace package 位于 `plugins/tools/ant3-workspace/src/package.rs`。
 
-下一阶段为阶段 1，处理工具 owner 收拢和新增 Knowledge/Memory 插件边界。
+下一阶段进入 Worker 工具装配边界整理。

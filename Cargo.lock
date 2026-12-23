@@ -388,6 +388,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-knowledge"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ant3-mcp"
 version = "0.1.0"
 dependencies = [
@@ -409,6 +418,15 @@ dependencies = [
  "ant3-documents",
  "ant3-plugin-api",
  "async-trait",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ant3-memory"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
  "serde_json",
  "tokio",
 ]
@@ -630,8 +648,10 @@ dependencies = [
  "ant3-filesystem",
  "ant3-harness",
  "ant3-image",
+ "ant3-knowledge",
  "ant3-mcp",
  "ant3-media",
+ "ant3-memory",
  "ant3-models",
  "ant3-plugin-api",
  "ant3-plugin-host",

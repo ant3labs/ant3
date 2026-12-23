@@ -18,3 +18,9 @@ pub struct SessionRef {
     pub source: String,
     pub session_id: String,
 }
+
+/// Run-scoped service for the imported-history tool.
+pub trait LookupHost: Send + Sync {
+    fn has_history(&self) -> crate::Result<bool>;
+    fn lookup(&self, run: &str, query: Lookup) -> crate::Result<serde_json::Value>;
+}

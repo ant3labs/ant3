@@ -28,6 +28,8 @@ EXPECTED_PATHS = {
     'ant3-filesystem': 'plugins/tools/ant3-filesystem',
     'ant3-harness': 'plugins/harnesses/ant3-harness',
     'ant3-image': 'plugins/tools/ant3-image',
+    'ant3-knowledge': 'plugins/knowledge/ant3-knowledge',
+    'ant3-memory': 'plugins/memory/ant3-memory',
     'ant3-mcp': 'plugins/integrations/ant3-mcp',
     'ant3-media': 'plugins/tools/ant3-media',
     'ant3-models': 'plugins/models/ant3-models',
@@ -66,6 +68,8 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-filesystem': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-harness': {'ant3-plugin-api', 'ant3-session'},
     'ant3-image': {'ant3-documents', 'ant3-plugin-api'},
+    'ant3-knowledge': {'ant3-plugin-api'},
+    'ant3-memory': {'ant3-plugin-api'},
     'ant3-mcp': {'ant3-plugin-api', 'ant3-plugin-host'},
     'ant3-media': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-models': {'ant3-plugin-api'},
@@ -87,7 +91,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-worker': {
         'ant3-acp', 'ant3-analysis', 'ant3-automation', 'ant3-browser',
         'ant3-computer-use', 'ant3-core', 'ant3-documents', 'ant3-filesystem',
-        'ant3-harness', 'ant3-image', 'ant3-mcp', 'ant3-media', 'ant3-models',
+        'ant3-harness', 'ant3-image', 'ant3-knowledge', 'ant3-memory', 'ant3-mcp', 'ant3-media', 'ant3-models',
         'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
         'ant3-session', 'ant3-shell', 'ant3-skill-automation',
         'ant3-skill-collaboration', 'ant3-skill-development',
@@ -189,7 +193,7 @@ for name in ['ant3-core', 'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-c
 assert not (closure('ant3-distributed') & {
     'ant3-storage', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'
 }), 'ant3-distributed'
-for name in ['ant3-models', 'ant3-core']:
+for name in ['ant3-models', 'ant3-core', 'ant3-knowledge', 'ant3-memory']:
     assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'}), name
 assert not closure('ant3-storage') & {'ant3-core'}
 # Core policies use host operations; no persistent SQL belongs in the plugin.

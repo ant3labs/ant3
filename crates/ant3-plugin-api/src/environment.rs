@@ -80,3 +80,10 @@ pub fn skip_directory(path: &Path) -> bool {
         )
     )
 }
+
+/// Run-scoped service for the indexed environment tool.
+pub trait SearchHost: Send + Sync {
+    fn folders(&self) -> crate::Result<Vec<Folder>>;
+    fn authorize_run(&self, run: &str) -> crate::Result<()>;
+    fn search(&self, run: &str, query: &Search) -> crate::Result<serde_json::Value>;
+}

@@ -261,9 +261,9 @@ flowchart TB
 
 | 其他预制插件 | 内部模块与边界 |
 | --- | --- |
-| `ant3-memory` | 本地召回、历史查找 `platform.imported_history.lookup`、纠正与遗忘。MCP 别名 `imported_history_lookup` |
+| `ant3-memory` | 已实现 `plugins/memory/ant3-memory`，提供 `platform.imported_history.lookup`，MCP 导出 `imported_history_lookup`。本地召回、纠正与遗忘属于后续插件化范围 |
 | `ant3-semantica` | 连接配置、授权空间、记忆与知识检索、素材提交、纠正和遗忘。外发内容服从会话与数据范围授权 |
-| `ant3-knowledge` | 来源、证据、主题、范围检索 `platform.colony_environment.search`。MCP 别名 `colony_environment_search` |
+| `ant3-knowledge` | 已实现 `plugins/knowledge/ant3-knowledge`，提供外部工作区索引检索 `platform.colony_environment.search`，MCP 导出 `colony_environment_search`。来源、证据与主题能力属于后续插件化范围 |
 | `ant3-indexer` | 目录登记、排除策略、增量扫描、游标和索引更新。只处理已授权目录 |
 | `ant3-mcp` | Client 接入第三方 `tools/list`、`tools/call`，按命名空间注册。Bridge 向单次 ACP 会话反向提供获准的宿主工具 |
 | `ant3-telemetry` | 订阅标准化执行事件、脱敏、生成 Trace 与指标、批量发送、失败重试。通过宿主读写导出游标，不联查任务板和 Run 表 |

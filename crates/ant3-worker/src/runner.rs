@@ -9,7 +9,7 @@ fn run_delivery_id(run: &str, resume_count: u32) -> String {
     }
 }
 use ant3_plugin_api::{
-    PluginKind, PluginManifest, StaticPlugin,
+    Plugin,
     harness::{HarnessEvent, HarnessLimits, HarnessRequest, HarnessRequirements},
 };
 use ant3_plugin_host::{PluginGrant, PluginHost};
@@ -614,40 +614,37 @@ pub(super) async fn execute(
     } else {
         String::new()
     };
-    let memory = if board.is_some() && audit.is_none() {
-        crate::colony_memory::Memory::new(store, run)
-    } else {
-        None
-    };
-    let imported_history = if target.is_some() && audit.is_none() && !use_external_agent {
-        crate::colony_memory::History::new(store, run)
-    } else {
-        None
-    };
+    let knowledge_enabled =
+        board.is_some() && audit.is_none() && crate::colony_memory::knowledge_available(store);
+    let history_enabled = target.is_some()
+        && audit.is_none()
+        && !use_external_agent
+        && crate::colony_memory::history_available(store);
     let mut plugin_host = PluginHost::default();
-    let context_capabilities = [
-        memory.as_ref().map(|value| value.capability()),
-        imported_history.as_ref().map(|value| value.capability()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    let authorized_context = if context_capabilities.is_empty() {
-        None
-    } else {
-        let plugin = StaticPlugin::new(
-            PluginManifest::new("platform.context", "1.0.0", PluginKind::Tool),
-            context_capabilities,
-        );
+    let context_plugins =
+        crate::colony_memory::run_plugins(store, run, knowledge_enabled, history_enabled);
+    let context_plugin_ids = context_plugins
+        .iter()
+        .map(|plugin| plugin.manifest().id.clone())
+        .collect::<Vec<_>>();
+    for plugin in context_plugins {
         plugin_host
             .register(Arc::new(plugin))
             .map_err(|error| fault(500, &error))?;
+    }
+    let authorized_context = if context_plugin_ids.is_empty() {
+        None
+    } else {
         plugin_host
             .start_all()
             .map_err(|error| fault(500, &error))?;
+        let mut grant = PluginGrant::for_run(run);
+        for id in &context_plugin_ids {
+            grant = grant.plugin(id);
+        }
         Some(
             plugin_host
-                .authorize(&PluginGrant::for_run(run).plugin("platform.context"))
+                .authorize(&grant)
                 .map_err(|error| fault(403, &error))?,
         )
     };
@@ -732,12 +729,23 @@ pub(super) async fn execute(
         individual.push_str(&attachments);
     }
     instructions.push_str(&memo);
-    if let Some(memory) = &memory {
-        instructions.push_str(&memory.guidance(use_external_agent)?);
+    if knowledge_enabled {
+        let tool = if use_external_agent {
+            ant3_knowledge::MCP_TOOL_NAME
+        } else {
+            ant3_knowledge::TOOL_NAME
+        };
+        instructions.push_str(&crate::colony_memory::knowledge_guidance(
+            store,
+            use_external_agent,
+            tool,
+            super::prompts::COLONY_MEMORY_GUIDANCE.text,
+        )?);
     }
-    if imported_history.is_some() {
-        use crate::colony_memory::{History, NATIVE_HISTORY_NAME};
-        instructions.push_str(&History::guidance(NATIVE_HISTORY_NAME));
+    if history_enabled {
+        instructions.push_str(&crate::colony_memory::history_guidance(
+            ant3_memory::TOOL_NAME,
+        ));
     }
     for plugin in &bound {
         instructions.push_str(&format!(
@@ -969,7 +977,7 @@ pub(super) async fn execute(
         let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
             let name = inner.spec().name;
             let mode = Some(permissions.approval_mode());
-            let supports_workdir = memory.is_some()
+            let supports_workdir = knowledge_enabled
                 && matches!(
                     name.as_str(),
                     "read"
@@ -1050,12 +1058,7 @@ pub(super) async fn execute(
                 run,
                 &research,
             );
-            for tool in super::plugins::register_tools(
-                &mut plugin_host,
-                run,
-                search,
-                allows,
-            )? {
+            for tool in super::plugins::register_tools(&mut plugin_host, run, search, allows)? {
                 tools.push(tool.spec().name);
                 registry.tool(work_tool(tool)).map_err(core_error)?;
             }
