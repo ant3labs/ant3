@@ -71,7 +71,7 @@ flowchart LR
 
 ## 依赖变化
 
-`ant3-server` 仍然装配 `ant3-platform` 和 `ant3-worker`，这是 daemon 组装层的必要依赖。远程执行实现由 Worker 提供，Server 不再定义执行模型循环，也不再直接组织远程工具调用、工作区临时目录和 Run 结算流程。
+`ant3-server` 只直接装配 `ant3-platform`。Platform runtime 负责注入 Worker Host、启动 Worker 和提供远程执行入口。远程执行实现由 Worker 提供，Server 不再定义执行模型循环，也不再直接组织远程工具调用、工作区临时目录和 Run 结算流程。
 
 这次调整没有迁移 Platform 的 SQL、Storage Repository、配置来源或 ACP daemon 验收。它们由阶段 14 的其他工作线继续处理。
 

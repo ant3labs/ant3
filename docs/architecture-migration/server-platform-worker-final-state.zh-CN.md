@@ -16,7 +16,7 @@ flowchart TB
     Host --> Plugins["Harness / Model / Tool plugins"]
     Link --> Server
     Core -. typed host operations .-> Platform
-    Server -. daemon composition only .-> Worker
+    Server -. Platform runtime entry only .-> Platform
     style Server fill:#eaf2f8,stroke:#35627d
     style Platform fill:#eef6e9,stroke:#537a3c
     style Worker fill:#fff1e7,stroke:#a8431b
@@ -142,7 +142,7 @@ crates/ant3-worker/
 └── Cargo.toml
 ```
 
-当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，`ant3-server` 也已移除对 `ant3-worker`、`ant3-harness`、`ant3-plugin-host` 和 `ant3-ssh` 的直接 Cargo 依赖。Platform 通过 `src/worker_host.rs` 实现 Worker 的组合式 `WorkerHost` 契约，内部按 Execution、Workspace、Board、Memory、Web、Approval、Lease、Title 和 Colony 分域，Server 在 daemon 装配时注入 `App.worker_host`。Worker loop、Workspace 页面、Scratch 能力、远程执行、ACP executor、Harness self-check、模型探测和 SSH transport 的 Server 调用点已经统一经过 `worker_runtime.rs`。Server 仍直接使用 `ant3-core` 的 Workshop 协议类型和纯投影函数，这部分属于 HTTP/Workshop 适配边界，不包含执行循环、SQLite 或 Worker runtime。宿主级插件目录和 Workshop 业务收口尚未完成。
+当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，`ant3-server` 也已移除对 `ant3-worker`、`ant3-core`、`ant3-harness`、`ant3-plugin-host` 和 `ant3-ssh` 的直接 Cargo 依赖。Platform 通过 `src/worker_host.rs` 实现 Worker 的组合式 `WorkerHost` 契约，内部按 Execution、Workspace、Board、Memory、Web、Approval、Lease、Title 和 Colony 分域，Server 在 daemon 装配时注入 `App.worker_host`。Worker loop、Workspace 页面、Scratch 能力、远程执行、ACP executor、Harness self-check、模型探测、Workshop remote authorization 和 SSH transport 的 Server 调用点已经统一经过 `worker_runtime.rs`。Server 通过 `ant3-platform::collaboration::workshop` 使用 Core 的纯 Workshop 协议 facade，未直接依赖 Core 实现。宿主级插件目录已建立，剩余工作是完善 daemon 级生命周期和统一运行矩阵。
 
 ## 2. 三者之间允许的调用关系
 
@@ -189,9 +189,9 @@ Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
 | 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **已完成**。Remote execution、Workshop sync、dispatch/relay 的 HTTP 反向调用已收口 |
 | 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick，并收尾 Storage 迁移残留 | Worker 只保留 claim、execute、heartbeat、recovery | **控制面 tick 已搬入 Platform，Storage 平行工作线仍在进行** |
-| 4 | Platform 应用编排收口 | 把现有 Platform 业务入口按 sessions、executions、profiles、approvals、artifacts、events 分域，直接复用现有实现，Server 逐步改调用入口 | Platform 保留控制面规则并调度 Worker | **进行中，先搬代码，不新建 execution-api** |
-| 5 | Worker 反向依赖清理 | 按 Run、workspace、preset、memory、ACP、board tool 分域，把 Worker 对 Platform 内部模块的调用迁到 Worker、Storage 或既有插件契约 | Platform 可以调用 Worker，Worker 不再调用 Platform 内部模块 | **第一批完成，阶段仍进行中**。`WorkerHost` 已建立，`ant3-worker → ant3-platform` 已清零，剩余工作是按域拆分 Host、消除具体工具枚举并补运行验收 |
-| 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | **进行中**。研究检查已从 Platform Board 搬到 `ant3-core::research`，Platform 不保留兼容模块 |
+| 4 | Platform 应用编排收口 | 把现有 Platform 业务入口按 sessions、executions、profiles、approvals、artifacts、events 分域，直接复用现有实现，Server 逐步改调用入口 | Platform 保留控制面规则并调度 Worker | **主要代码收口完成，保留运行矩阵验收** |
+| 5 | Worker 反向依赖清理 | 按 Run、workspace、preset、memory、ACP、board tool 分域，把 Worker 对 Platform 内部模块的调用迁到 Worker、Storage 或既有插件契约 | Platform 可以调用 Worker，Worker 不再调用 Platform 内部模块 | **代码边界完成，保留运行矩阵验收**。`WorkerHost` 已按域拆分，`ant3-worker → ant3-platform` 和 `ant3-server → ant3-worker` 均已清零 |
+| 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | **协议 facade 已建立，Workshop 业务规则仍按 Core / distributed 计划继续收口** |
 | 7 | Storage 边界完成 | 按域清理 Platform 的 SQL、SQLite 类型和裸事务 | Platform 只调用 typed Repository | 由另一工作线推进 |
 | 8 | 统一运行验收 | 验证 Direct Run、Core Run、ACP Run、CLI、MCP、设备连接和失败恢复 | daemon 验收矩阵、health、回执和产物记录 | 依赖阶段 2 到 7 |
 
