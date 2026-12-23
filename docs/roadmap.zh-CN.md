@@ -27,6 +27,17 @@
 - [ ] 多控制面高可用、Raft 选主和跨主机数据库一致性。
 - [ ] 用固定角色流水线替代 Agent 自主判断。该方向不符合当前 Agent 设计约束。
 
+## 已审批但暂不执行的架构重构
+
+以下项目保留用户审批意见，当前只作为迁移待办登记。阶段 14 不继续推进这些重构。
+
+- [ ] **Core 可替换编排边界**。用户审批意见为“core 只做了通用的提取，未来可能新增其他的协作模式。”后续继续收窄 Platform 对具体 Core 的绑定，并保留其他协作模式的独立状态模型。
+- [ ] **Harness 执行域收窄**。用户审批意见为“是的，优化。”后续把执行循环、会话恢复、流式输出和执行实现继续收拢到 Worker/Harness。
+- [ ] **Models Provider 下沉**。用户审批意见为“改”。Platform 保留模型选择和配置决策，Provider、流式协议和请求实现由 Worker/Harness 管理。
+- [ ] **Plugin Host 装配收口**。用户审批意见为“改”。daemon 级插件注册、启停、状态共享、授权撤销和运行时组合继续归入 Host。
+- [ ] **SSH 传输实现收窄**。用户审批意见为“改”。Link 保留设备连接协议和路由状态，SSH 隧道、中继和 provider 由 Server/transport 装配。
+- [ ] **Workspace 运行时收窄**。用户审批意见为“改”。Platform 保留工作区策略和授权，文件执行、锁、摘要和运行时实例由 Worker 或工具插件负责。
+
 ## 已完成并从路线图移除的工作
 
 Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。
