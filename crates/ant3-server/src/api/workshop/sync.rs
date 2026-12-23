@@ -1,6 +1,6 @@
 use super::*;
 
-use ant3_core::workshop::records::{Record, Records, Mutation};
+use ant3_platform::collaboration::workshop::records::{Record, Records, Mutation};
 fn records(
     store: &Store,
     group: &Group,
@@ -22,12 +22,12 @@ fn records(
         store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
     };
     let defaults = ant3_platform::settings::Settings::default().to_json();
-    for (key,rec) in ant3_core::workshop::records::local_changes(&stored,local,&defaults,&group.device) {
+    for (key,rec) in ant3_platform::collaboration::workshop::records::local_changes(&stored,local,&defaults,&group.device) {
         save(&key,&rec)?;
         stored.insert(key,rec);
     }
     for (key,rec) in incoming {
-        let Some(mutation)=ant3_core::workshop::records::incoming(&key,&rec,stored.get(&key)) else {continue;};
+        let Some(mutation)=ant3_platform::collaboration::workshop::records::incoming(&key,&rec,stored.get(&key)) else {continue;};
         match mutation {
             Mutation::Policy(section) => {
                 if !store.apply_workshop_section(section,&rec.value)? {continue;}
@@ -103,7 +103,7 @@ pub(crate) async fn snapshot(
         board["swarm_pool"] = app.store.swarm_pool()?;
         board["artifacts"] = Value::Array(deliveries::local(Library::Files,&app.store)?);
         board["completed_work"] = Value::Array(deliveries::local(Library::Work,&app.store)?);
-        ant3_core::workshop::mirrors::compress(&mut board,&cursor.tasks);
+        ant3_platform::collaboration::workshop::mirrors::compress(&mut board,&cursor.tasks);
         Some(board)
     } else {
         None
@@ -202,7 +202,7 @@ impl Peer {
         }
         if let Some(board)=snapshot.board.as_mut() {
             let mirror=self.mirror.read().unwrap();
-            ant3_core::workshop::mirrors::expand(board,&mirror.board)?;
+            ant3_platform::collaboration::workshop::mirrors::expand(board,&mirror.board)?;
         }
         let body = snapshot
             .board
@@ -214,7 +214,7 @@ impl Peer {
         snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
         records(store, group, snapshot.records)?;
         if let Some(value) = snapshot.capabilities.get("permissions") {
-            let rights: ant3_core::roles::AntPermissions =
+            let rights: ant3_platform::collaboration::workshop::roles::AntPermissions =
                 serde_json::from_value(value.clone())?;
             store.save_workshop_permission_ceiling(
                 id,

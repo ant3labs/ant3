@@ -1,7 +1,7 @@
 //! Workshop catalogues contain published metadata only. File bytes stay on the owner.
 use super::*;
 
-pub(in crate::api) use ant3_core::workshop::deliveries::Library;
+pub(in crate::api) use ant3_platform::collaboration::workshop::deliveries::Library;
 
 pub(super) fn local(library: Library, store: &Store) -> PResult<Vec<Value>> {
     let mut all = vec![];
@@ -25,7 +25,7 @@ impl Group {
     fn catalogue(&self, store: &Store, library: Library) -> PResult<Vec<Value>> {
         let local = local(library, store)?;
         Ok(self.with_mirrors(|peers| {
-            ant3_core::workshop::deliveries::catalogue(local, &self.device, library, peers)
+            ant3_platform::collaboration::workshop::deliveries::catalogue(local, &self.device, library, peers)
         }))
     }
     pub(in crate::api) fn artifacts(&self, store: &Store) -> PResult<Value> {
@@ -39,7 +39,7 @@ impl Group {
         library: Library,
         before: Option<i64>,
     ) -> PResult<Value> {
-        Ok(ant3_core::workshop::deliveries::page(
+        Ok(ant3_platform::collaboration::workshop::deliveries::page(
             self.catalogue(store, library)?,
             before,
         )?)

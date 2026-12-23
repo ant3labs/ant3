@@ -1,4 +1,4 @@
-use ant3_core::roles::AntKind;
+use ant3_platform::collaboration::workshop::roles::AntKind;
 use ant3_models::Protocol;
 use ant3_platform::worker_runtime::SessionStore;
 use ant3_models::Models;

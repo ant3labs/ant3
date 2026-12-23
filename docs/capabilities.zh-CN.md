@@ -155,7 +155,8 @@ crates/
 │   │   │   │   └── mod.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── chat_execution.rs
-│   │   │   └── mod.rs
+│   │   │   ├── mod.rs
+│   │   │   └── workshop.rs
 │   │   ├── colony_knowledge/
 │   │   │   ├── harvest.rs
 │   │   │   ├── mod.rs

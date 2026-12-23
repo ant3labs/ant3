@@ -17,8 +17,8 @@ fn tool_options() -> Value {
 }
 
 fn skill_options(custom: &[String]) -> Value {
-    use ant3_core::roles::AntKind;
-    let options = |kind| ant3_core::roles::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
+    use ant3_platform::collaboration::workshop::roles::AntKind;
+    let options = |kind| ant3_platform::collaboration::workshop::roles::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
     json!({
         "queen": options(Some(AntKind::Queen)),
         "worker": options(Some(AntKind::Worker)),
@@ -34,19 +34,19 @@ pub(super) async fn snapshot(
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let settings = app.store.settings_config()?;
-    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":settings.concurrency.max_concurrent_runs,"max_agents_per_root":settings.concurrency.max_agents_per_root,"max_concurrent_runs":ant3_core::limits::MAX_CONCURRENT_RUNS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_core::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN},"settings":settings.to_json(),"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":settings.concurrency.max_concurrent_runs,"max_agents_per_root":settings.concurrency.max_agents_per_root,"max_concurrent_runs":ant3_platform::collaboration::workshop::limits::MAX_CONCURRENT_RUNS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_CHILDREN},"settings":settings.to_json(),"version":env!("CARGO_PKG_VERSION")});
     value["core_plugin"]=app.store.core_status()?;
     value["tool_options"] = tool_options();
     value["skill_options"] = skill_options(&app.store.user_skill_names()?);
 
     value["limits"]["input"] = json!({
-        "task_title": ant3_core::limits::TASK_TITLE_BYTES,
-        "task_text": ant3_core::limits::TASK_INSTRUCTIONS_BYTES,
-        "acceptance": ant3_core::limits::TASK_ACCEPTANCE_BYTES,
-        "feedback": ant3_core::limits::TASK_REVIEW_FEEDBACK_BYTES,
-        "task_reply": ant3_core::limits::TASK_REPLY_BYTES,
-        "agent_message": ant3_core::limits::AGENT_MESSAGE_BYTES,
-        "message_note": ant3_core::limits::MESSAGE_DISPOSITION_BYTES,
+        "task_title": ant3_platform::collaboration::workshop::limits::TASK_TITLE_BYTES,
+        "task_text": ant3_platform::collaboration::workshop::limits::TASK_INSTRUCTIONS_BYTES,
+        "acceptance": ant3_platform::collaboration::workshop::limits::TASK_ACCEPTANCE_BYTES,
+        "feedback": ant3_platform::collaboration::workshop::limits::TASK_REVIEW_FEEDBACK_BYTES,
+        "task_reply": ant3_platform::collaboration::workshop::limits::TASK_REPLY_BYTES,
+        "agent_message": ant3_platform::collaboration::workshop::limits::AGENT_MESSAGE_BYTES,
+        "message_note": ant3_platform::collaboration::workshop::limits::MESSAGE_DISPOSITION_BYTES,
         "purpose": ant3_platform::limits::PRESET_PURPOSE_BYTES,
         "objective": ant3_platform::limits::PRESET_OBJECTIVE_BYTES,
         "preset_instructions": ant3_platform::limits::PRESET_INSTRUCTIONS_BYTES,
@@ -60,7 +60,7 @@ pub(super) async fn snapshot(
         "preset_parameter_bytes": ant3_platform::limits::PRESET_PARAMETERS_BYTES,
         "preset_snapshot_bytes": ant3_platform::limits::PRESET_SNAPSHOT_BYTES,
         "preset_depth": ant3_platform::limits::PRESET_INHERITANCE_DEPTH,
-        "audit_reworks": ant3_core::limits::AUDIT_AUTO_REWORKS,
+        "audit_reworks": ant3_platform::collaboration::workshop::limits::AUDIT_AUTO_REWORKS,
         "fleet_ttl_minutes": ant3_platform::limits::FLEET_MAX_TTL_SECONDS / 60,
     });
     value["model_services"] = json!(app.store.model_services()?);

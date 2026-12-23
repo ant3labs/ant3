@@ -14,7 +14,6 @@ desktop = ["ant3-platform/desktop"]
 [dependencies]
 async-trait = "0.1"
 ant3-plugin-api = { path = "../ant3-plugin-api" }
-ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 ant3-telemetry = { path = "../../plugins/observers/ant3-telemetry" }

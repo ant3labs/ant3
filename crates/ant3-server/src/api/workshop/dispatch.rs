@@ -3,8 +3,8 @@
 use super::*;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 
-pub(super) use ant3_core::workshop::dispatch::Proposal;
-use ant3_core::workshop::dispatch::{eligible,Votes};
+pub(super) use ant3_platform::collaboration::workshop::dispatch::Proposal;
+use ant3_platform::collaboration::workshop::dispatch::{eligible,Votes};
 use ant3_plugin_api::orchestrator::DeviceCandidate;
 
 fn members(group: &Group) -> Vec<String> {
@@ -13,7 +13,7 @@ fn members(group: &Group) -> Vec<String> {
     ids
 }
 
-fn roster(group:&Group)->String { ant3_core::workshop::dispatch::roster(&members(group)) }
+fn roster(group:&Group)->String { ant3_platform::collaboration::workshop::dispatch::roster(&members(group)) }
 
 fn select(group:&Group,app:&App,requirements:&Value,key:&str)->PResult<String> {
     let mut candidates=vec![DeviceCandidate{device_id:group.device.clone(),capabilities:capabilities(app)?}];
@@ -28,7 +28,7 @@ fn select(group:&Group,app:&App,requirements:&Value,key:&str)->PResult<String> {
 }
 
 fn vote(store: &Store, g: &Group, p: &Proposal) -> PResult<String> {
-    ant3_core::workshop::dispatch::validate_proposal(p, &g.workshop, &members(g))?;
+    ant3_platform::collaboration::workshop::dispatch::validate_proposal(p, &g.workshop, &members(g))?;
     let command = store.reserve_workshop_command(
         &p.workshop,
         &p.key,
@@ -162,7 +162,7 @@ pub(super) async fn automatic(
     if input.continue_task_id.is_some() || input.reply_to_instance_id.is_some() {
         return Err(fault(400, "invalid_execution_device"));
     }
-    req=ant3_core::workshop::dispatch::requirements(req)?;
+    req=ant3_platform::collaboration::workshop::dispatch::requirements(req)?;
     // A retry must honor the durable owner even while its capabilities are stale.
     let existing = app.store.workshop_command_owner(&g.workshop, &key)?;
     let device = match existing {

@@ -52,7 +52,7 @@ struct Mirror {
 }
 impl Mirror {
     fn replace(&mut self, version: i64, board: Value) {
-        self.hashes=ant3_core::workshop::mirrors::task_hashes(&board);
+        self.hashes=ant3_platform::collaboration::workshop::mirrors::task_hashes(&board);
         self.board = board;
         self.version = version;
     }
@@ -330,12 +330,12 @@ impl Group {
     // Pool entries are ants. A runtime contributes a roster and a connectivity
     // observation, never a participant of its own. Keep disconnected ants
     // visible but unavailable, including after restoring a cached mirror.
-    fn with_mirrors<T>(&self, project: impl FnOnce(&[ant3_core::workshop::mirrors::MirrorView<'_>])->T) -> T {
+    fn with_mirrors<T>(&self, project: impl FnOnce(&[ant3_platform::collaboration::workshop::mirrors::MirrorView<'_>])->T) -> T {
         let mirrors:Vec<_>=self.peers.iter().map(|peer| {
             let online=peer.online();
             (peer,online,peer.mirror.read().unwrap())
         }).collect();
-        let views:Vec<_>=mirrors.iter().map(|(peer,online,mirror)| ant3_core::workshop::mirrors::MirrorView{
+        let views:Vec<_>=mirrors.iter().map(|(peer,online,mirror)| ant3_platform::collaboration::workshop::mirrors::MirrorView{
             id:&peer.member.id,name:&peer.member.name,online:*online,version:mirror.version,
             capabilities:&mirror.capabilities,board:&mirror.board,
         }).collect();
@@ -343,11 +343,11 @@ impl Group {
     }
 
     pub(super) fn pool(&self, local: Value) -> Value {
-        self.with_mirrors(|peers|ant3_core::workshop::mirrors::pool(&self.workshop,&self.device,local,peers))
+        self.with_mirrors(|peers|ant3_platform::collaboration::workshop::mirrors::pool(&self.workshop,&self.device,local,peers))
     }
 
     pub(super) fn merge(&self, board: &mut Value) {
-        self.with_mirrors(|peers|ant3_core::workshop::mirrors::merge(&self.workshop,&self.device,board,peers));
+        self.with_mirrors(|peers|ant3_platform::collaboration::workshop::mirrors::merge(&self.workshop,&self.device,board,peers));
         participation::project(self,board);
     }
 
@@ -429,7 +429,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                         id = v[if live { "task_id" } else { "continue_task_id" }]
                             .as_str()
                             .or_else(|| {
-                                ant3_core::board::task_reference(v["instructions"].as_str()?)
+                                ant3_platform::collaboration::workshop::board::task_reference(v["instructions"].as_str()?)
                                     .map(|x| x.0)
                             })
                             .map(str::to_owned);
@@ -463,7 +463,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
             id = v["continue_task_id"]
                 .as_str()
                 .or_else(|| {
-                    ant3_core::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
+                    ant3_platform::collaboration::workshop::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
                 })
                 .map(str::to_owned);
             if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {

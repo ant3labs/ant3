@@ -1,7 +1,7 @@
 //! One board offer. Each member pulls it, admits one local run and records
 //! one reply on its own ledger. No fan-out POST, no coordinator polling runs.
 use super::*;
-use ant3_core::board::PublishInput;
+use ant3_platform::collaboration::workshop::board::PublishInput;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub(super) struct Offer {
@@ -79,7 +79,7 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
 
 pub(super) fn project(g: &Group,board:&mut Value) {
     let members=g.peers.iter().map(|p|(p.member.id.as_str(),p.member.name.as_str())).collect::<Vec<_>>();
-    ant3_core::workshop::projection::project(&members,board,now());
+    ant3_platform::collaboration::workshop::projection::project(&members,board,now());
 }
 
 // Commit the outbox event and completion marker atomically. Unsent replies are

@@ -1,7 +1,7 @@
 //! Opt-in preservation and task handoff for published artifacts. Each verified
 //! chunk is committed separately so a retry only requests missing pieces.
 use super::*;
-use ant3_core::workshop::transfers::{self, CHUNK, Chunk, TransferHost, checksum};
+use ant3_platform::collaboration::workshop::transfers::{self, CHUNK, Chunk, TransferHost, checksum};
 use ant3_platform::board::PreservedAttachment;
 use axum::body::Bytes;
 
@@ -192,7 +192,7 @@ pub(in crate::api) async fn handoff(
     Extension(g): Extension<Group>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<ant3_core::board::PublishInput>,
+    Json(input): Json<ant3_platform::collaboration::workshop::board::PublishInput>,
 ) -> PResult<Json<Value>> {
     let key = handlers::key(&headers)?;
     input.validate()?;

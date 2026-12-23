@@ -1,7 +1,7 @@
 //! A terminal run can publish one immutable, explicitly authorized successor.
 //! The successor inherits evidence and a logical identity, never a tool session.
 use super::*;
-pub(in crate::api) use ant3_core::workshop::checkpoints::{Checkpoint, Resume};
+pub(in crate::api) use ant3_platform::collaboration::workshop::checkpoints::{Checkpoint, Resume};
 
 pub(in crate::api) async fn publish(
     State(app): State<App>,
@@ -104,6 +104,6 @@ pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<(
             )
         })
         .collect::<HashMap<_, _>>();
-    ant3_core::workshop::checkpoints::annotate(board, &g.device, &links, &identities, &placements);
+    ant3_platform::collaboration::workshop::checkpoints::annotate(board, &g.device, &links, &identities, &placements);
     Ok(())
 }

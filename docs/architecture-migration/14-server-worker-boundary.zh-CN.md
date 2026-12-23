@@ -16,6 +16,8 @@ SSH transport provider 的 Plugin Host 装配也已移到 `worker_runtime::trans
 
 Server 侧的 `CancellationToken`、`Context`、`ToolSpec` 和 `SessionStore` 已改用 Plugin API 或 Platform runtime facade，`ant3-server` 不再直接依赖 `ant3-harness`。Harness 仍保留执行后端和 Session 实现的所有权，HTTP 层只使用稳定的工具与会话契约。
 
+Workshop 的 Board、mirror、dispatch、checkpoint、records、delivery 和 transfer 协议类型现在通过 `ant3-platform::collaboration::workshop` facade 暴露。Server 不再直接依赖 `ant3-core`，Core 仍拥有这些纯协作实现，Platform 负责将其作为控制面协议边界提供给 HTTP/transport 适配层。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]
