@@ -16,13 +16,21 @@ pub(super) struct Offer {
 pub(super) fn offers(store: &Store, g: &Group, receiver: &str) -> PResult<Vec<Offer>> {
     let mut result = Vec::new();
     for row in store.workshop_offers(&g.workshop, now())? {
-            let (root,members,input,expires) = (row.root, row.members, row.input, row.expires);
-            let mut payload:Value=serde_json::from_str(&input)?;
-            if let Some(briefs)=payload.get_mut("assignments"){
-                let Some(brief)=briefs.get_mut(receiver) else{continue;};
-                payload=brief.take();
-            }
-            result.push(Offer{root,author:g.device.clone(),participants:serde_json::from_str(&members)?,task:serde_json::from_value(payload)?,expires});
+        let (root, members, input, expires) = (row.root, row.members, row.input, row.expires);
+        let mut payload: Value = serde_json::from_str(&input)?;
+        if let Some(briefs) = payload.get_mut("assignments") {
+            let Some(brief) = briefs.get_mut(receiver) else {
+                continue;
+            };
+            payload = brief.take();
+        }
+        result.push(Offer {
+            root,
+            author: g.device.clone(),
+            participants: serde_json::from_str(&members)?,
+            task: serde_json::from_value(payload)?,
+            expires,
+        });
     }
     Ok(result)
 }
@@ -56,12 +64,7 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
     let links = store
         .workshop_participation_records(&g.workshop)?
         .into_iter()
-        .map(|record| {
-            (
-                record.task,
-                (record.root, record.members, record.expires),
-            )
-        })
+        .map(|record| (record.task, (record.root, record.members, record.expires)))
         .collect::<HashMap<_, _>>();
     if let Some(tasks) = board["tasks"].as_array_mut() {
         for task in tasks {
@@ -77,9 +80,13 @@ pub(in crate::api) fn annotate(store: &Store, g: &Group, board: &mut Value) -> P
     Ok(())
 }
 
-pub(super) fn project(g: &Group,board:&mut Value) {
-    let members=g.peers.iter().map(|p|(p.member.id.as_str(),p.member.name.as_str())).collect::<Vec<_>>();
-    ant3_platform::collaboration::workshop::projection::project(&members,board,now());
+pub(super) fn project(g: &Group, board: &mut Value) {
+    let members = g
+        .peers
+        .iter()
+        .map(|p| (p.member.id.as_str(), p.member.name.as_str()))
+        .collect::<Vec<_>>();
+    ant3_platform::collaboration::workshop::projection::project(&members, board, now());
 }
 
 // Commit the outbox event and completion marker atomically. Unsent replies are
@@ -111,7 +118,9 @@ pub(super) fn settle(store: &Store, g: &Group) -> ServerResult<()> {
 }
 
 pub(in crate::api) fn root_view(store: &Store, g: &Group, id: &str) -> PResult<Option<Value>> {
-    if !store.workshop_root_participation_exists(&g.workshop, id)? {return Ok(None);}
+    if !store.workshop_root_participation_exists(&g.workshop, id)? {
+        return Ok(None);
+    }
     let mut board = json!({"tasks":[store.board_task(id)?]});
     annotate(store, g, &mut board)?;
     if board["tasks"][0]["participation_root"] != id {
@@ -208,17 +217,31 @@ pub(super) fn activity(
 ) -> PResult<Vec<Activity>> {
     let mut result = Vec::new();
     for row in store.workshop_activity_rows(&g.workshop, after, &member.id)? {
-            let mut a=Activity{seq:row.seq,at:row.at,root:row.root,task_id:row.task,run_id:row.run,instance_id:row.instance,preset_name:row.preset,kind:row.kind,data:Value::Null};
-            let raw = row.body;
-            let body:Value=serde_json::from_str(&raw)?;
-            let d=&body["data"];
-            a.data=match a.kind.as_str(){
-                "execution.tool_started"=>json!({"name":d["name"],"id":d["id"]}),
-                "execution.tool_completed"=>json!({"name":d["call"]["name"],"id":d["call"]["id"],"exit_code":d["output"]["content"]["exit_code"]}),
-                "execution.model_started"=>json!({"round":d["round"]}),
-                _=>json!({"run_id":a.run_id,"state":body["state"],"message":body["message"],"title":body["title"]}),
-            };
-            result.push(a);
+        let mut a = Activity {
+            seq: row.seq,
+            at: row.at,
+            root: row.root,
+            task_id: row.task,
+            run_id: row.run,
+            instance_id: row.instance,
+            preset_name: row.preset,
+            kind: row.kind,
+            data: Value::Null,
+        };
+        let raw = row.body;
+        let body: Value = serde_json::from_str(&raw)?;
+        let d = &body["data"];
+        a.data = match a.kind.as_str() {
+            "execution.tool_started" => json!({"name":d["name"],"id":d["id"]}),
+            "execution.tool_completed" => {
+                json!({"name":d["call"]["name"],"id":d["call"]["id"],"exit_code":d["output"]["content"]["exit_code"]})
+            }
+            "execution.model_started" => json!({"round":d["round"]}),
+            _ => {
+                json!({"run_id":a.run_id,"state":body["state"],"message":body["message"],"title":body["title"]})
+            }
+        };
+        result.push(a);
     }
     Ok(result)
 }
@@ -235,7 +258,14 @@ pub(super) fn import_activity(
         }
         let mut body = serde_json::to_value(a)?;
         body["source_device"] = json!(peer);
-        let fresh = store.import_workshop_activity(&g.workshop, peer, &a.root, a.seq, a.at, &body.to_string())?;
+        let fresh = store.import_workshop_activity(
+            &g.workshop,
+            peer,
+            &a.root,
+            a.seq,
+            a.at,
+            &body.to_string(),
+        )?;
         if !fresh {
             continue;
         }

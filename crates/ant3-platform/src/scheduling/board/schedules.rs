@@ -143,18 +143,19 @@ impl Schedule {
 pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
     let schedule = task["_schedule"]["projection"].clone();
     if task["state"] == "scheduled" {
-        let Some(values) = schedule.as_array() else { return Ok(()) };
-        if values.len() != 6 { return Ok(()) }
+        let Some(values) = schedule.as_array() else {
+            return Ok(());
+        };
+        if values.len() != 6 {
+            return Ok(());
+        }
         let due = values[0].as_i64().unwrap_or_default();
         let interval = values[1].as_i64();
         let calendar = values[2].clone();
         let paused = values[3].as_bool().unwrap_or(false);
         let watch = values[4].as_bool().unwrap_or(false);
         let reminder = values[5].as_bool().unwrap_or(false);
-        let calendar: Option<Calendar> = calendar
-            .as_str()
-            .map(serde_json::from_str)
-            .transpose()?;
+        let calendar: Option<Calendar> = calendar.as_str().map(serde_json::from_str).transpose()?;
         task["schedule_rule"] = if watch {
             json!({"file_watch":true})
         } else if let Some(rule) = &calendar {
@@ -172,9 +173,13 @@ pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
                 let mut dates = vec![due];
                 for _ in 1..8 {
                     let last = *dates.last().unwrap();
-                    if let Some(rule) = &calendar { dates.push(rule.next(last)?); }
-                    else if let Some(ms) = interval { dates.push(last + ms); }
-                    else { break; }
+                    if let Some(rule) = &calendar {
+                        dates.push(rule.next(last)?);
+                    } else if let Some(ms) = interval {
+                        dates.push(last + ms);
+                    } else {
+                        break;
+                    }
                 }
                 task["notification_dates"] = json!(dates);
             }
@@ -183,13 +188,14 @@ pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
         && let Some(values) = schedule["fire"].as_array()
         && values.len() == 4
     {
-            task["schedule_id"] = values[0].clone();
-            task["schedule_due_at"] = values[1].clone();
-            task["schedule_fired_at"] = values[2].clone();
-            task["reminder_completed_at"] = task["result"]["reminder_completed_at"].clone();
-            task["reminder"] = values[3].clone();
+        task["schedule_id"] = values[0].clone();
+        task["schedule_due_at"] = values[1].clone();
+        task["schedule_fired_at"] = values[2].clone();
+        task["reminder_completed_at"] = task["result"]["reminder_completed_at"].clone();
+        task["reminder"] = values[3].clone();
     }
-    task.as_object_mut().map(|object| object.remove("_schedule"));
+    task.as_object_mut()
+        .map(|object| object.remove("_schedule"));
     Ok(())
 }
 
@@ -282,8 +288,8 @@ impl Store {
                     .database()
                     .schedule_folder_for_path(path)?
                     .ok_or_else(|| fault(400, "watch_registered_file_required"))?;
-                let version = version(path)
-                    .ok_or_else(|| fault(400, "watch_registered_file_required"))?;
+                let version =
+                    version(path).ok_or_else(|| fault(400, "watch_registered_file_required"))?;
                 (Some(folder), Some(path.clone()), Some(version))
             }
             _ => (None, None, None),
@@ -323,7 +329,9 @@ impl Store {
     }
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
-        if !self.core_enabled()? {return Ok(0);}
+        if !self.core_enabled()? {
+            return Ok(0);
+        }
         let samples = self.database().watched_schedule_samples(at)?;
         let checks: Vec<_> = samples
             .into_iter()
@@ -334,78 +342,88 @@ impl Store {
         if room == 0 {
             return Ok(0);
         }
-        let rows = self
-            .database()
-            .due_schedule_rows(at, room.min(8))?;
+        let rows = self.database().due_schedule_rows(at, room.min(8))?;
         let settings = self.settings_config()?;
         let actions = rows
             .into_iter()
-            .map(|(schedule_id, due_at, interval, publication, calendar, reminder)| {
-                let next_due = match (calendar.as_ref(), interval) {
-                    (Some(rule), _) => Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
-                    (_, Some(interval)) => Some(at - (at - due_at) % interval + interval),
-                    _ => None,
-                };
-                let (task_id, fields) = if next_due.is_some() {
-                    let publication: PublishInput = serde_json::from_str(&publication)?;
-                    let review_level = crate::core_host::scheduling::board::root_review_level(
-                        settings.collaboration,
-                        settings.review_level,
-                        &publication,
-                    )?;
-                    let verification = publication
-                        .verification
-                        .as_ref()
-                        .map(serde_json::to_string)
-                        .transpose()?;
-                    let reference_task = crate::core_host::board::task_reference(&publication.instructions)
-                        .map(|(id, _)| id.to_owned());
-                    let publication_body = serde_json::to_string(&publication)?;
-                    let title = publication.title;
-                    let instructions = publication.instructions;
-                    let acceptance = publication.acceptance;
-                    (
-                        new_id(),
-                        (
-                            title,
-                            instructions,
-                            acceptance,
+            .map(
+                |(schedule_id, due_at, interval, publication, calendar, reminder)| {
+                    let next_due = match (calendar.as_ref(), interval) {
+                        (Some(rule), _) => Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
+                        (_, Some(interval)) => Some(at - (at - due_at) % interval + interval),
+                        _ => None,
+                    };
+                    let (task_id, fields) = if next_due.is_some() {
+                        let publication: PublishInput = serde_json::from_str(&publication)?;
+                        let review_level = crate::core_host::scheduling::board::root_review_level(
                             settings.collaboration,
-                            json!(review_level)
-                                .as_str()
-                                .unwrap_or_default()
-                                .to_owned(),
-                            verification,
-                            publication.energy_budget.unwrap_or(settings.energy.default_budget),
-                            reference_task,
-                            publication_body,
-                        ),
-                    )
-                } else {
-                    (
-                        schedule_id.clone(),
-                        (String::new(), String::new(), String::new(), false, String::new(), None, 0, None, String::new()),
-                    )
-                };
-                Ok(ant3_storage::repositories::schedules::DueScheduleAction {
-                    schedule_id,
-                    due_at,
-                    next_due,
-                    task_id,
-                    reminder,
-                    publication: fields.8,
-                    title: fields.0,
-                    instructions: fields.1,
-                    acceptance: fields.2,
-                    collaboration: fields.3,
-                    review_level: fields.4,
-                    verification: fields.5,
-                    energy_budget: fields.6,
-                    reference_task: fields.7,
-                    recent_turns: crate::core_host::limits::CONVERSATION_RECENT_TURNS,
-                    older_turns: crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
-                })
-            })
+                            settings.review_level,
+                            &publication,
+                        )?;
+                        let verification = publication
+                            .verification
+                            .as_ref()
+                            .map(serde_json::to_string)
+                            .transpose()?;
+                        let reference_task =
+                            crate::core_host::board::task_reference(&publication.instructions)
+                                .map(|(id, _)| id.to_owned());
+                        let publication_body = serde_json::to_string(&publication)?;
+                        let title = publication.title;
+                        let instructions = publication.instructions;
+                        let acceptance = publication.acceptance;
+                        (
+                            new_id(),
+                            (
+                                title,
+                                instructions,
+                                acceptance,
+                                settings.collaboration,
+                                json!(review_level).as_str().unwrap_or_default().to_owned(),
+                                verification,
+                                publication
+                                    .energy_budget
+                                    .unwrap_or(settings.energy.default_budget),
+                                reference_task,
+                                publication_body,
+                            ),
+                        )
+                    } else {
+                        (
+                            schedule_id.clone(),
+                            (
+                                String::new(),
+                                String::new(),
+                                String::new(),
+                                false,
+                                String::new(),
+                                None,
+                                0,
+                                None,
+                                String::new(),
+                            ),
+                        )
+                    };
+                    Ok(ant3_storage::repositories::schedules::DueScheduleAction {
+                        schedule_id,
+                        due_at,
+                        next_due,
+                        task_id,
+                        reminder,
+                        publication: fields.8,
+                        title: fields.0,
+                        instructions: fields.1,
+                        acceptance: fields.2,
+                        collaboration: fields.3,
+                        review_level: fields.4,
+                        verification: fields.5,
+                        energy_budget: fields.6,
+                        reference_task: fields.7,
+                        recent_turns: crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                        older_turns: crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
+                    })
+                },
+            )
             .collect::<PResult<Vec<_>>>()?;
         self.database().release_due_schedules(checks, actions, at)
     }

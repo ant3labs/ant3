@@ -1,6 +1,6 @@
-use ant3_plugin_api::{environment::Search, history::Lookup};
 use crate::Host;
 use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Result, Spec, StaticPlugin};
+use ant3_plugin_api::{environment::Search, history::Lookup};
 use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -36,7 +36,9 @@ fn folder_page(store: &Host, offset: usize) -> ant3_storage::error::PResult<Valu
     for folder in folders.iter().skip(offset).take(32) {
         let row = json!({"folder_id":folder.id,"path":folder.path,"index_status":folder.state});
         bytes += row.to_string().len();
-        if bytes > 8192 && !page.is_empty() { break; }
+        if bytes > 8192 && !page.is_empty() {
+            break;
+        }
         page.push(row);
     }
     let next = offset.saturating_add(page.len());
@@ -44,15 +46,24 @@ fn folder_page(store: &Host, offset: usize) -> ant3_storage::error::PResult<Valu
 }
 
 pub(super) fn workdir(store: &Host, args: &Value) -> ant3::Result<Option<PathBuf>> {
-    let Some(value) = args.get("workdir").filter(|v| !v.is_null()) else { return Ok(None); };
+    let Some(value) = args.get("workdir").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
     let invalid = || ant3::Error::new("invalid_workspace_directory");
     let path = Path::new(value.as_str().ok_or_else(invalid)?);
-    if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return Err(invalid());
     }
     let folders = store.colony_folders().map_err(|e| ant3::Error::new(e.1))?;
-    if !folders.iter().any(|f| path.starts_with(&f.path)) ||
-        !path.canonicalize().is_ok_and(|actual| actual == path && actual.is_dir()) {
+    if !folders.iter().any(|f| path.starts_with(&f.path))
+        || !path
+            .canonicalize()
+            .is_ok_and(|actual| actual == path && actual.is_dir())
+    {
         return Err(invalid());
     }
     Ok(Some(path.to_owned()))
@@ -73,20 +84,31 @@ impl Memory {
     }
 
     pub(super) fn guidance(&self, external: bool) -> ant3_storage::error::PResult<String> {
-        let tool = if external { MEMORY_MCP_NAME } else { "platform.colony_environment.search" };
+        let tool = if external {
+            MEMORY_MCP_NAME
+        } else {
+            "platform.colony_environment.search"
+        };
         let action = if external {
             "Use your permitted file and command tools with the verified directory."
         } else {
             "For broad discovery, narrow candidates with the index first. For unindexed markers use find with exact_name and a shallow max_depth, expanding only as needed. Pass the absolute directory as workdir on EACH relevant tool call and use paths relative to it. Omit workdir for device workspace files and task attachments. In commands, ANT3_WORKSPACE points to the live device workspace. A new call does not inherit a previous working directory."
         };
-        Ok(format!("\n{}", super::prompts::COLONY_MEMORY_GUIDANCE.text
-            .replace("{folders}", &folder_page(&self.store, 0)?.to_string())
-            .replace("{tool}", tool)
-            .replace("{action}", action)))
+        Ok(format!(
+            "\n{}",
+            super::prompts::COLONY_MEMORY_GUIDANCE
+                .text
+                .replace("{folders}", &folder_page(&self.store, 0)?.to_string())
+                .replace("{tool}", tool)
+                .replace("{action}", action)
+        ))
     }
 
     async fn search(&self, mut arguments: Value) -> Result<Value> {
-        let folders_only = arguments.as_object_mut().and_then(|o| o.remove("folders_only")) == Some(json!(true));
+        let folders_only = arguments
+            .as_object_mut()
+            .and_then(|o| o.remove("folders_only"))
+            == Some(json!(true));
         let search: Search =
             serde_json::from_value(arguments).map_err(|_| "invalid_colony_search".to_owned())?;
         let store = self.store.clone();

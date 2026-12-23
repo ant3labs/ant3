@@ -1,6 +1,9 @@
 //! Stable Harness backend contracts shared by native and external plugins.
 
-use crate::{CancellationToken, tool::{Error, Observation}};
+use crate::{
+    CancellationToken,
+    tool::{Error, Observation},
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,12 +34,24 @@ pub struct HarnessRequirements {
 impl HarnessRequirements {
     pub fn missing_from(self, capabilities: HarnessCapabilities) -> Vec<&'static str> {
         [
-            (self.session_resume && !capabilities.session_resume, "session_resume"),
-            (self.cancellation && !capabilities.cancellation, "cancellation"),
+            (
+                self.session_resume && !capabilities.session_resume,
+                "session_resume",
+            ),
+            (
+                self.cancellation && !capabilities.cancellation,
+                "cancellation",
+            ),
             (self.timer_wait && !capabilities.timer_wait, "timer_wait"),
             (self.user_input && !capabilities.user_input, "user_input"),
-            (self.model_selection && !capabilities.model_selection, "model_selection"),
-            (self.tool_execution && !capabilities.tool_execution, "tool_execution"),
+            (
+                self.model_selection && !capabilities.model_selection,
+                "model_selection",
+            ),
+            (
+                self.tool_execution && !capabilities.tool_execution,
+                "tool_execution",
+            ),
         ]
         .into_iter()
         .filter_map(|(missing, name)| missing.then_some(name))
@@ -120,4 +135,3 @@ pub trait HarnessBackend: Send + Sync {
 pub fn invalid_report() -> Error {
     Error::new("invalid_harness_report")
 }
-

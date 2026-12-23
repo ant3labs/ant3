@@ -1,8 +1,8 @@
 //! Immutable transfer of task evidence and logical identity between runtimes.
 use super::dispatch::digest;
-use crate::{board::PublishInput};
+use crate::board::PublishInput;
 use ant3_plugin_api::error::{PResult, fault};
-use ant3_plugin_api::identity::{id_suffix};
+use ant3_plugin_api::identity::id_suffix;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

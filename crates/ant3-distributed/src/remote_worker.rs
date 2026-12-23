@@ -1,4 +1,7 @@
-use crate::{leases::Lease, protocol::{DeviceId, RunId}};
+use crate::{
+    leases::Lease,
+    protocol::{DeviceId, RunId},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,11 +18,27 @@ pub struct RemoteWorkerSession {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WorkerOperation {
     Claim,
-    Renew { lease: Lease },
-    ToolPermit { name: String, call_id: String, digest: String },
-    ToolReceipt { name: String, call_id: String, success: bool, content: Value },
-    Progress { content: Value },
-    Finish { outcome: String, report: Value },
+    Renew {
+        lease: Lease,
+    },
+    ToolPermit {
+        name: String,
+        call_id: String,
+        digest: String,
+    },
+    ToolReceipt {
+        name: String,
+        call_id: String,
+        success: bool,
+        content: Value,
+    },
+    Progress {
+        content: Value,
+    },
+    Finish {
+        outcome: String,
+        report: Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

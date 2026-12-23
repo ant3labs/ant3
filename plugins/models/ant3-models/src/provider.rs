@@ -1,5 +1,5 @@
-use crate::config::{ModelOptions, mapped_reasoning_effort};
 use crate::Protocol;
+use crate::config::{ModelOptions, mapped_reasoning_effort};
 use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
@@ -132,12 +132,12 @@ impl ModelBackend for Provider {
     async fn discover_models(
         &self,
     ) -> std::result::Result<Vec<String>, ant3_plugin_api::model::ModelServiceError> {
-        self.discover_model_names()
-            .await
-            .map_err(|error| ant3_plugin_api::model::ModelServiceError {
+        self.discover_model_names().await.map_err(|error| {
+            ant3_plugin_api::model::ModelServiceError {
                 status: error.0,
                 code: error.1,
-            })
+            }
+        })
     }
     async fn test_connection(
         &self,

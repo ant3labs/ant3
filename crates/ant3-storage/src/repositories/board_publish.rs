@@ -87,12 +87,14 @@ fn task_receipt(
     value["reuse_count"] = json!(0);
     let attachments = crate::registry::board::attachment_metadata(tx, task)?;
     if !attachments.is_empty() {
-        value["attachments"] = json!(attachments
-            .into_iter()
-            .map(|(name, media_type, bytes)| {
-                json!({"name":name,"media_type":media_type,"bytes":bytes})
-            })
-            .collect::<Vec<_>>());
+        value["attachments"] = json!(
+            attachments
+                .into_iter()
+                .map(|(name, media_type, bytes)| {
+                    json!({"name":name,"media_type":media_type,"bytes":bytes})
+                })
+                .collect::<Vec<_>>()
+        );
     }
     value["energy"] = json!({
         "budget": energy_budget,
@@ -177,12 +179,7 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 content: file.content,
             })
             .collect::<Vec<_>>();
-        crate::registry::board::insert_attachments(
-            tx,
-            command.id,
-            count,
-            &records,
-        )?;
+        crate::registry::board::insert_attachments(tx, command.id, count, &records)?;
     }
     if let Some(lineage) = &command.lineage {
         let participation = command

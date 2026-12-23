@@ -10,16 +10,17 @@ use axum::{Router, extract::DefaultBodyLimit, routing::any};
 use rmcp::{
     ClientServiceExt, ErrorData as McpError, Peer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig,
-        ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
+        Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
         ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::{RequestContext, RoleClient, RoleServer},
     transport::{
         StreamableHttpClientTransport, stdio,
         streamable_http_client::StreamableHttpClientTransportConfig,
-        streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService,
-            session::local::LocalSessionManager},
+        streamable_http_server::{
+            StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+        },
     },
 };
 use serde_json::Value;
@@ -38,12 +39,13 @@ impl McpServer {
     fn tool(&self, name: &str) -> Option<Tool> {
         self.tools.get(name).map(|capability| {
             let spec = capability.spec();
-            let schema = spec
-                .parameters
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            Tool::new(spec.name.clone(), spec.description.clone(), Arc::new(schema)).with_annotations(
+            let schema = spec.parameters.as_object().cloned().unwrap_or_default();
+            Tool::new(
+                spec.name.clone(),
+                spec.description.clone(),
+                Arc::new(schema),
+            )
+            .with_annotations(
                 ToolAnnotations::new()
                     .read_only(!spec.mutates)
                     .destructive(spec.mutates)
@@ -63,7 +65,10 @@ impl McpServer {
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(self.name.clone(), env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                self.name.clone(),
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
             .with_instructions(
                 "Only capabilities explicitly authorized by the Ant³ host are exposed.",
@@ -85,7 +90,9 @@ impl ServerHandler for McpServer {
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
         let name = request.name.as_ref();
         if self.tools.get(name).is_none() {
-            return Err(McpError::method_not_found::<rmcp::model::CallToolRequestMethod>());
+            return Err(McpError::method_not_found::<
+                rmcp::model::CallToolRequestMethod,
+            >());
         }
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         match self.tools.invoke(name, arguments, context.ct).await {
@@ -179,9 +186,7 @@ fn validate_local_endpoint(
 
 /// Expose the local HTTP endpoint over MCP stdio using the official SDK on
 /// both sides. The adapter process never interprets JSON-RPC methods itself.
-pub async fn stdio_bridge(
-    raw_url: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn stdio_bridge(raw_url: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let url = validate_local_endpoint(raw_url)?;
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -221,7 +226,10 @@ struct StdioProxy {
 impl ServerHandler for StdioProxy {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("ant3-mcp-stdio-proxy", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "ant3-mcp-stdio-proxy",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
     }
 

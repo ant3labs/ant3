@@ -1,6 +1,6 @@
 //! Bounded model/tool execution and durable session settlement.
-use crate::*;
 use crate::context::SessionBudget;
+use crate::*;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -326,9 +326,17 @@ impl Ant {
                 mutates: false,
             });
         }
-        let wait_tool = self.registry.tools.get(WAIT_TOOL).cloned()
+        let wait_tool = self
+            .registry
+            .tools
+            .get(WAIT_TOOL)
+            .cloned()
             .unwrap_or_else(|| ant3_session::control_tool(WAIT_TOOL));
-        let ask_tool = self.registry.tools.get(ASK_TOOL).cloned()
+        let ask_tool = self
+            .registry
+            .tools
+            .get(ASK_TOOL)
+            .cloned()
             .unwrap_or_else(|| ant3_session::control_tool(ASK_TOOL));
         if self.timer_wait {
             if available_tools.iter().any(|tool| tool.name == WAIT_TOOL) {

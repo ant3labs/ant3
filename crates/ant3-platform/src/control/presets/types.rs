@@ -1,8 +1,8 @@
 //! Execution profile definitions, parameter limits and capability bindings.
 use ant3_models::Protocol;
 use ant3_plugin_api::error::{PResult, fault};
-use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::execution::PluginRef;
+use ant3_plugin_api::identity::valid_name;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

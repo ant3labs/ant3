@@ -34,10 +34,29 @@ impl Generation {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum DistributedEvent {
-    MembershipChanged { generation: Generation },
-    DispatchReserved { task: TaskId, run: RunId },
-    MirrorAdvanced { device: DeviceId, sequence: u64 },
-    ChunkCommitted { artifact: ArtifactId, offset: u64, size: u64 },
-    DeliveryCommitted { artifact: ArtifactId, device: DeviceId },
-    HandoffAccepted { run: RunId, from: DeviceId, to: DeviceId },
+    MembershipChanged {
+        generation: Generation,
+    },
+    DispatchReserved {
+        task: TaskId,
+        run: RunId,
+    },
+    MirrorAdvanced {
+        device: DeviceId,
+        sequence: u64,
+    },
+    ChunkCommitted {
+        artifact: ArtifactId,
+        offset: u64,
+        size: u64,
+    },
+    DeliveryCommitted {
+        artifact: ArtifactId,
+        device: DeviceId,
+    },
+    HandoffAccepted {
+        run: RunId,
+        from: DeviceId,
+        to: DeviceId,
+    },
 }

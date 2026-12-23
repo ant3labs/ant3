@@ -37,12 +37,7 @@ impl Database {
         })
     }
 
-    pub fn clear_learned_memory(
-        &self,
-        id: &str,
-        user_kind: bool,
-        scope: &str,
-    ) -> PResult<()> {
+    pub fn clear_learned_memory(&self, id: &str, user_kind: bool, scope: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(
                 "UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,

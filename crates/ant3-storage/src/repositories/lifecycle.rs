@@ -5,7 +5,9 @@ use rusqlite::{OptionalExtension as _, Transaction, params};
 
 pub fn instance_state_tx(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
     Ok(tx
-        .query_row("SELECT state FROM instances WHERE id=?", [agent], |row| row.get(0))
+        .query_row("SELECT state FROM instances WHERE id=?", [agent], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -32,14 +34,16 @@ pub fn instance_has_active_runs_tx(tx: &Transaction<'_>, agent: &str) -> PResult
 }
 
 pub fn set_instance_state_tx(tx: &Transaction<'_>, agent: &str, state: &str) -> PResult<()> {
-    tx.execute("UPDATE instances SET state=? WHERE id=?", params![state, agent])?;
+    tx.execute(
+        "UPDATE instances SET state=? WHERE id=?",
+        params![state, agent],
+    )?;
     Ok(())
 }
 
 pub fn expiring_instances_tx(tx: &Transaction<'_>, at: i64) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare(
-        "SELECT id FROM instances WHERE state!='terminated' AND expires_at<=?",
-    )?;
+    let mut statement =
+        tx.prepare("SELECT id FROM instances WHERE state!='terminated' AND expires_at<=?")?;
     Ok(statement
         .query_map([at], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
@@ -65,7 +69,8 @@ pub fn exists_tx(tx: &Transaction<'_>, agent: &str) -> PResult<bool> {
 }
 
 pub fn active_sessions_tx(tx: &Transaction<'_>) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare("SELECT id FROM instances WHERE state IN ('busy','draining')")?;
+    let mut statement =
+        tx.prepare("SELECT id FROM instances WHERE state IN ('busy','draining')")?;
     Ok(statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
@@ -133,7 +138,9 @@ impl crate::Database {
     pub fn instance_state(&self, agent: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
-            .query_row("SELECT state FROM instances WHERE id=?", [agent], |row| row.get(0))
+            .query_row("SELECT state FROM instances WHERE id=?", [agent], |row| {
+                row.get(0)
+            })
             .optional()?)
     }
 
@@ -152,13 +159,7 @@ impl crate::Database {
             if let Some(reason) = reason {
                 body["reason"] = serde_json::Value::String(reason.to_owned());
             }
-            crate::repositories::events::append_tx(
-                tx,
-                "instance.transitioned",
-                agent,
-                &body,
-                at,
-            )?;
+            crate::repositories::events::append_tx(tx, "instance.transitioned", agent, &body, at)?;
             Ok(serde_json::json!({"id":agent,"state":state}))
         })
     }
@@ -206,8 +207,8 @@ fn drain_instance_tx(
     at: i64,
     unknown_cost: i64,
 ) -> PResult<serde_json::Value> {
-    let previous = instance_state_tx(tx, agent)?
-        .ok_or_else(|| crate::fault(404, "instance_not_found"))?;
+    let previous =
+        instance_state_tx(tx, agent)?.ok_or_else(|| crate::fault(404, "instance_not_found"))?;
     if previous == "terminated" {
         return Ok(serde_json::json!({"id":agent,"state":previous}));
     }
@@ -271,13 +272,7 @@ pub fn cancel_parked_run_tx(
     {
         settled["debug_build"] = serde_json::json!(true);
     }
-    crate::repositories::events::append_tx(
-        tx,
-        "run.settled",
-        run,
-        &settled,
-        at,
-    )?;
+    crate::repositories::events::append_tx(tx, "run.settled", run, &settled, at)?;
     settle_energy_tx(tx, run, &report, at, unknown_cost)
 }
 

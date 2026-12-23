@@ -146,7 +146,12 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
         BoardMutation::FinishMember { agent, run } => {
             super::board_transitions::finish_member(tx, &agent, &run)?;
         }
-        BoardMutation::RefundEnergy { root, run, kind, amount } => {
+        BoardMutation::RefundEnergy {
+            root,
+            run,
+            kind,
+            amount,
+        } => {
             super::energy::add_refunded(tx, &root, amount)?;
             let (budget, reserved, spent, refunded) = super::energy::balance(tx, &root)?;
             if !super::events::append_ledger_tx(
@@ -160,7 +165,12 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 return Err(crate::fault(409, "energy_already_settled"));
             }
         }
-        BoardMutation::RecordOutcome { preset_name, preset_version, success, energy } => {
+        BoardMutation::RecordOutcome {
+            preset_name,
+            preset_version,
+            success,
+            energy,
+        } => {
             let (successes, failures) = match success {
                 Some(true) => (1, 0),
                 Some(false) => (0, 1),
@@ -175,7 +185,15 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 energy.max(0),
             )?;
         }
-        BoardMutation::Trace { root, key, kind, amount, strength, reason, run } => {
+        BoardMutation::Trace {
+            root,
+            key,
+            kind,
+            amount,
+            strength,
+            reason,
+            run,
+        } => {
             if super::events::append_ledger_tx(
                 tx,
                 "board.trace_deposited",
@@ -187,10 +205,19 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 super::traces::upsert(tx, &root, &key, &kind, strength, now())?;
             }
         }
-        BoardMutation::WorkshopSignal { root, run, kind, data } => {
+        BoardMutation::WorkshopSignal {
+            root,
+            run,
+            kind,
+            data,
+        } => {
             super::board_workshop::signal_tx(tx, &root, &run, &kind, &data, now())?;
         }
-        BoardMutation::CancelDescendants { root, reason, unknown_cost } => {
+        BoardMutation::CancelDescendants {
+            root,
+            reason,
+            unknown_cost,
+        } => {
             super::board_transitions::cancel_descendants(tx, &root, &reason, now(), unknown_cost)?;
         }
         BoardMutation::ParkParent { root, run, settled } => {
@@ -203,7 +230,10 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 now(),
             )?;
         }
-        BoardMutation::ResumeParent { parent, completed_children } => {
+        BoardMutation::ResumeParent {
+            parent,
+            completed_children,
+        } => {
             super::board_transitions::resume_parent(tx, &parent)?;
             super::events::append_tx(
                 tx,
@@ -213,7 +243,11 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 now(),
             )?;
         }
-        BoardMutation::Event { kind, subject, body } => {
+        BoardMutation::Event {
+            kind,
+            subject,
+            body,
+        } => {
             super::events::append_tx(tx, &kind, &subject, &body, now())?;
         }
         BoardMutation::DrainInstance { agent } => {
@@ -330,33 +364,33 @@ fn relay_progress_tx(
     let Some((run, ancestor)) = owner else {
         return Ok(());
     };
-            let mut summary = if super::board_workshop::opportunities_active(
-                tx,
-                parent,
-                super::board_workshop::cycle(tx, parent)?,
-            )? {
-                let (done, total) = super::board::workshop_progress_counts(
-                    tx,
-                    parent,
-                    super::board_workshop::cycle(tx, parent)?,
-                )?;
-                format!("集群已完成 {done}/{total} · {message}")
-            } else {
-                let (done, total) = super::board::child_progress_counts(tx, parent, &run)?;
-                format!("子任务已完成 {done}/{total} · {message}")
-            };
-            summary.truncate(summary.floor_char_boundary(max_bytes));
-            if super::board::update_progress(tx, parent, &run, &summary, at)? {
-                super::events::append_tx(
-                    tx,
-                    "board.progress_updated",
-                    parent,
-                    &serde_json::json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
-                    at,
-                )?;
-                if let Some(ancestor) = ancestor {
-                    relay_progress_tx(tx, &ancestor, parent, &summary, max_bytes, at)?;
-                }
-            }
-            Ok(())
+    let mut summary = if super::board_workshop::opportunities_active(
+        tx,
+        parent,
+        super::board_workshop::cycle(tx, parent)?,
+    )? {
+        let (done, total) = super::board::workshop_progress_counts(
+            tx,
+            parent,
+            super::board_workshop::cycle(tx, parent)?,
+        )?;
+        format!("集群已完成 {done}/{total} · {message}")
+    } else {
+        let (done, total) = super::board::child_progress_counts(tx, parent, &run)?;
+        format!("子任务已完成 {done}/{total} · {message}")
+    };
+    summary.truncate(summary.floor_char_boundary(max_bytes));
+    if super::board::update_progress(tx, parent, &run, &summary, at)? {
+        super::events::append_tx(
+            tx,
+            "board.progress_updated",
+            parent,
+            &serde_json::json!({"run_id":run,"child_task_id":child,"message":summary,"updated_at":at}),
+            at,
+        )?;
+        if let Some(ancestor) = ancestor {
+            relay_progress_tx(tx, &ancestor, parent, &summary, max_bytes, at)?;
+        }
+    }
+    Ok(())
 }

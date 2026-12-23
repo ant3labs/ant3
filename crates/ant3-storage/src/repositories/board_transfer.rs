@@ -46,7 +46,8 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
     {
         return Err(fault(409, "board_transfer_not_available"));
     }
-    let source_snapshot = crate::repositories::board::instance_snapshot(tx, command.source_instance)?;
+    let source_snapshot =
+        crate::repositories::board::instance_snapshot(tx, command.source_instance)?;
     if source_snapshot != command.expected_source_snapshot {
         return Err(fault(409, "transfer_configuration_changed"));
     }
@@ -59,7 +60,9 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
     if active >= command.max_workers {
         return Err(fault(409, "board_worker_capacity"));
     }
-    let root = task["root_id"].as_str().ok_or_else(|| fault(500, "invalid_board_task"))?;
+    let root = task["root_id"]
+        .as_str()
+        .ok_or_else(|| fault(500, "invalid_board_task"))?;
     let root_active: usize = tx.query_row(
         "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
         [root],
@@ -87,22 +90,45 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
     let fleet = new_id();
     let agent = new_id();
     let run = new_id();
-    crate::repositories::fleets::insert_active_fleet(tx, crate::repositories::fleets::FleetInsert {
-        id: &fleet, name: command.preset_name, version: command.preset_version,
-        snapshot: command.target_snapshot, mode: "finite", desired: 1, ttl: None, at: command.at,
-    })?;
+    crate::repositories::fleets::insert_active_fleet(
+        tx,
+        crate::repositories::fleets::FleetInsert {
+            id: &fleet,
+            name: command.preset_name,
+            version: command.preset_version,
+            snapshot: command.target_snapshot,
+            mode: "finite",
+            desired: 1,
+            ttl: None,
+            at: command.at,
+        },
+    )?;
     crate::repositories::fleets::insert_busy_instance(
-        tx, &agent, &fleet, command.preset_name, command.preset_version,
-        command.target_snapshot, command.at,
+        tx,
+        &agent,
+        &fleet,
+        command.preset_name,
+        command.preset_version,
+        command.target_snapshot,
+        command.at,
     )?;
     crate::repositories::fleets::insert_fulfilled_slot(tx, &fleet, 0, &agent)?;
     crate::repositories::direct::insert_run_tx(tx, &run, &agent, command.prompt, command.at)?;
     crate::repositories::board_transitions::invite_member(
-        tx, &agent, root, command.task, &run, command.at,
+        tx,
+        &agent,
+        root,
+        command.task,
+        &run,
+        command.at,
     )?;
     crate::repositories::energy::balance(tx, root)?;
     crate::repositories::board::set_route(
-        tx, command.task, command.preset_name, command.preset_version, command.reason,
+        tx,
+        command.task,
+        command.preset_name,
+        command.preset_version,
+        command.reason,
     )?;
     crate::repositories::events::append_tx(
         tx,
@@ -136,7 +162,9 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
         &json!({"target":command.preset_name,"capability":"web_fetch","run_id":run}),
         command.at,
     )?;
-    Ok(json!({"task_id":command.task,"instance_id":agent,"run_id":run,"fleet_id":fleet,"state":"awaiting_claim"}))
+    Ok(
+        json!({"task_id":command.task,"instance_id":agent,"run_id":run,"fleet_id":fleet,"state":"awaiting_claim"}),
+    )
 }
 
 impl crate::Database {

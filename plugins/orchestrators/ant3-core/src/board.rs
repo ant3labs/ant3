@@ -31,7 +31,8 @@ impl TaskRequest {
         let mut publication = PublishInput {
             title: String::new(),
             instructions: self.text.trim().to_owned(),
-            acceptance: "Complete the user's request and report the result and any unfinished items.".into(),
+            acceptance:
+                "Complete the user's request and report the result and any unfinished items.".into(),
             verification: self.verification,
             energy_budget: self.energy_budget,
         };

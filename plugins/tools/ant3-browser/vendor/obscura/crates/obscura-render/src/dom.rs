@@ -12,7 +12,7 @@ use std::sync::Arc;
 use obscura_dom::tree::{DomTree, NodeId};
 use taffy::prelude::*;
 
-use crate::{Rect, to_taffy_style};
+use crate::{to_taffy_style, Rect};
 
 /// Text width for layout. With the `paint` feature this is exact (real glyph
 /// metrics from the embedded font, shared with rasterization). Without it
@@ -3499,15 +3499,15 @@ fn add_relational_tree_invalidation(
 
     for invalidation in map.relational_invalidations() {
         let triggered = match mutation {
-                TreeStyleMutation::Remove { .. } => true,
-                TreeStyleMutation::Insert { node, .. } => {
-                    subtree_may_match_relational_path(tree, invalidation, *node)
-                        || invalidation.unkeyed_subject
-                        || invalidation.sibling_side_effect
-                        || invalidation.structural_side_effect
-                }
-                TreeStyleMutation::Text { .. } => invalidation.text_side_effect,
-            };
+            TreeStyleMutation::Remove { .. } => true,
+            TreeStyleMutation::Insert { node, .. } => {
+                subtree_may_match_relational_path(tree, invalidation, *node)
+                    || invalidation.unkeyed_subject
+                    || invalidation.sibling_side_effect
+                    || invalidation.structural_side_effect
+            }
+            TreeStyleMutation::Text { .. } => invalidation.text_side_effect,
+        };
         if !triggered {
             continue;
         }
@@ -4535,17 +4535,17 @@ fn layout_dom_with_web_fonts_pass_limit_at_animation_time(
         .map_or(0, |(retained, _)| retained.styles.len() - retained_fresh);
     let retained_fallback = usize::from(retained_requested != 0 && retained.is_none());
     let (mut laid, _, mut query, mut cascade_time) = layout_dom_once(
-            tree,
-            viewport,
-            intrinsic,
-            fonts,
-            &sheet,
-            &shadow_sheets,
-            None,
-            retained,
-            animation_sample,
-            animation_timeline,
-        );
+        tree,
+        viewport,
+        intrinsic,
+        fonts,
+        &sheet,
+        &shadow_sheets,
+        None,
+        retained,
+        animation_sample,
+        animation_timeline,
+    );
     if !sheet.has_container_queries() {
         if timing {
             let (r, i, c, a, l, u) = sheet.debug_stats();
@@ -4651,17 +4651,17 @@ fn layout_dom_with_web_fonts_pass_limit_at_animation_time(
     let mut needs_fallback = false;
     for pass in 2..=max_passes {
         let (next, signature, pass_query, pass_cascade) = layout_dom_once(
-                tree,
-                viewport,
-                intrinsic,
-                fonts,
-                &sheet,
-                &shadow_sheets,
-                Some(&snapshot),
-                None,
-                animation_sample,
-                animation_timeline,
-            );
+            tree,
+            viewport,
+            intrinsic,
+            fonts,
+            &sheet,
+            &shadow_sheets,
+            Some(&snapshot),
+            None,
+            animation_sample,
+            animation_timeline,
+        );
         passes = pass;
         query.evaluations += pass_query.evaluations;
         query.cache_hits += pass_query.cache_hits;
@@ -4708,17 +4708,17 @@ fn layout_dom_with_web_fonts_pass_limit_at_animation_time(
         // geometry used to choose them. Disable the unstable conditional
         // rules for this render and expose the downgrade in telemetry.
         let (fallback, _, fallback_query, fallback_cascade) = layout_dom_once(
-                tree,
-                viewport,
-                intrinsic,
-                fonts,
-                &sheet,
-                &shadow_sheets,
-                None,
-                None,
-                animation_sample,
-                animation_timeline,
-            );
+            tree,
+            viewport,
+            intrinsic,
+            fonts,
+            &sheet,
+            &shadow_sheets,
+            None,
+            None,
+            animation_sample,
+            animation_timeline,
+        );
         laid = fallback;
         passes += 1;
         query.evaluations += fallback_query.evaluations;
@@ -5384,7 +5384,7 @@ fn layout_dom_once(
                         if inh.cb_height_definite {
                             inh.cb_height
                         } else {
-                        viewport.1
+                            viewport.1
                         }
                     } else {
                         cb_w
@@ -6361,7 +6361,7 @@ fn layout_dom_once(
                     && style.height == crate::Dimension::Auto)
                     .then(|| {
                         reliable_ratio_only_available_width(tree, nid, &styles, initial_cb_width)
-                        .map(|width| (nid, width))
+                            .map(|width| (nid, width))
                     })
                     .flatten()
             })
@@ -6559,8 +6559,8 @@ fn layout_dom_once(
                         );
                         for &(tnode, dom, _) in group {
                             if styles.get(&dom).is_some_and(|style| {
-                                    style.width == crate::Dimension::Auto
-                                        || (style.table_layout_fixed
+                                style.width == crate::Dimension::Auto
+                                    || (style.table_layout_fixed
                                         && matches!(style.width, crate::Dimension::Percent(_)))
                             }) {
                                 if let Ok(layout) = taffy_tree.layout(tnode) {
@@ -10490,15 +10490,15 @@ fn reliable_declared_content_width(
         }
         if let Some(parent_id) = parent {
             reliable_normal_flow_content_width(tree, parent_id, styles, initial_cb_width, depth + 1)
-            .or_else(|| {
-                reliable_declared_content_width(
-                    tree,
-                    parent_id,
-                    styles,
-                    initial_cb_width,
-                    depth + 1,
-                )
-            })
+                .or_else(|| {
+                    reliable_declared_content_width(
+                        tree,
+                        parent_id,
+                        styles,
+                        initial_cb_width,
+                        depth + 1,
+                    )
+                })
         } else {
             Some(initial_cb_width)
         }
@@ -16945,18 +16945,18 @@ mod tests {
             custom_properties: std::mem::take(&mut initial.custom_properties),
         };
         let (incremental, telemetry) = layout_dom_with_web_fonts_pass_limit_at_animation_time(
-                &tree,
-                (800.0, 600.0),
-                &HashMap::new(),
-                &[],
-                None,
-                Some(&mut cache),
-                Some(retained),
-                &[RetainedStyleMutation::Animation { node: animated }],
-                crate::CssMediaType::Screen,
-                crate::AnimationSample::document(500.0),
-                &mut timeline,
-            );
+            &tree,
+            (800.0, 600.0),
+            &HashMap::new(),
+            &[],
+            None,
+            Some(&mut cache),
+            Some(retained),
+            &[RetainedStyleMutation::Animation { node: animated }],
+            crate::CssMediaType::Screen,
+            crate::AnimationSample::document(500.0),
+            &mut timeline,
+        );
         let mut full_timeline = crate::AnimationTimelineState::default();
         let (full, _) = layout_dom_with_web_fonts_pass_limit_at_animation_time(
             &tree,
@@ -18409,7 +18409,7 @@ mod tests {
                 node,
                 old_parent: None,
                 new_parent: list,
-        });
+            });
         finish_retained_tree_batch_case(
             "batched first last only boundaries",
             &tree,

@@ -11,7 +11,11 @@ pub(crate) fn capabilities(app: &App) -> ant3_storage::error::PResult<Value> {
             .is_some(),
     )
 }
-pub(crate) fn local_capabilities(store: &Store, worker_host: &ant3_platform::worker_runtime::Host, model: bool) -> ant3_storage::error::PResult<Value> {
+pub(crate) fn local_capabilities(
+    store: &Store,
+    worker_host: &ant3_platform::worker_runtime::Host,
+    model: bool,
+) -> ant3_storage::error::PResult<Value> {
     let folders = store
         .colony_folders()?
         .into_iter()
@@ -25,7 +29,8 @@ pub(crate) fn local_capabilities(store: &Store, worker_host: &ant3_platform::wor
     let settings = store.settings_config()?;
     let permissions = settings.ant_permissions;
     let cost = settings.energy.unknown_cost.max(1);
-    let effective = store.workshop_permissions(ant3_platform::collaboration::workshop::roles::AntKind::Worker)?;
+    let effective = store
+        .workshop_permissions(ant3_platform::collaboration::workshop::roles::AntKind::Worker)?;
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":ant3_link::device_kind(),

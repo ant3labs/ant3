@@ -6,7 +6,9 @@ use sha2::{Digest, Sha256};
 pub const CHUNK: usize = 1024 * 1024;
 
 pub fn validate_offset(offset: usize) -> PResult<()> {
-    if !offset.is_multiple_of(CHUNK) || offset >= ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES {
+    if !offset.is_multiple_of(CHUNK)
+        || offset >= ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES
+    {
         return Err(fault(400, "invalid_artifact_offset"));
     }
     Ok(())

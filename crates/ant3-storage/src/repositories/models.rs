@@ -41,7 +41,15 @@ pub fn provider_fields_tx(
         .query_row(
             "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?)
 }
@@ -69,7 +77,15 @@ impl Database {
             .query_row(
                 "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()?)
     }
@@ -159,8 +175,15 @@ impl Database {
                 "UPDATE model_services SET protocol=?,name=?,base_url=?,models=?,api_key=?,
                     default_model=?,reasoning=?,options=? WHERE id=?",
                 params![
-                    input.protocol,input.name,input.base_url,input.models,input.api_key,
-                    input.default_model,input.reasoning,input.options,input.id
+                    input.protocol,
+                    input.name,
+                    input.base_url,
+                    input.models,
+                    input.api_key,
+                    input.default_model,
+                    input.reasoning,
+                    input.options,
+                    input.id
                 ],
             )?;
             if updated == 0 {
@@ -170,8 +193,18 @@ impl Database {
                      VALUES(?,?,?,?,?,?,?,?,?, ? AND NOT EXISTS(
                         SELECT 1 FROM model_services WHERE is_default=1))
                      ON CONFLICT(id) DO NOTHING",
-                    params![input.id,input.protocol,input.name,input.base_url,input.models,
-                        input.api_key,input.default_model,input.reasoning,input.options,input.is_default],
+                    params![
+                        input.id,
+                        input.protocol,
+                        input.name,
+                        input.base_url,
+                        input.models,
+                        input.api_key,
+                        input.default_model,
+                        input.reasoning,
+                        input.options,
+                        input.is_default
+                    ],
                 )?;
             }
             Ok(())
@@ -204,7 +237,10 @@ impl Database {
 
     pub fn set_default_model_service(&self, id: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            tx.execute("UPDATE model_services SET is_default=0 WHERE is_default=1", [])?;
+            tx.execute(
+                "UPDATE model_services SET is_default=0 WHERE is_default=1",
+                [],
+            )?;
             if tx.execute("UPDATE model_services SET is_default=1 WHERE id=?", [id])? == 0 {
                 return Err(fault(404, "model_service_missing"));
             }

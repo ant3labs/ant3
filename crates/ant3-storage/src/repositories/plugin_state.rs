@@ -20,7 +20,9 @@ impl crate::Database {
     pub fn core_enabled(&self) -> PResult<bool> {
         let connection = self.lock()?;
         let value: Option<String> = connection
-            .query_row("SELECT value FROM settings WHERE key=?", [KEY], |row| row.get(0))
+            .query_row("SELECT value FROM settings WHERE key=?", [KEY], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(value
             .map(|value| serde_json::from_str::<bool>(&value))

@@ -37,7 +37,8 @@ pub(crate) fn compact_tool_history_v2(input: &mut ModelInput) -> Result<()> {
             let name = item.call.name.as_str();
             let content = &mut item.output.content;
             if !matches!(name, "read" | "grep" | "find" | "bash")
-                || !content.is_object() || content.get("error").is_some()
+                || !content.is_object()
+                || content.get("error").is_some()
                 || content["image_type"].is_string()
             {
                 continue;
@@ -46,7 +47,10 @@ pub(crate) fn compact_tool_history_v2(input: &mut ModelInput) -> Result<()> {
             let mut key = None;
             if encoded.len() >= 2048 && content["success"] != false {
                 let mut hash = Sha256::new();
-                hash.update(serde_json::to_vec(&(name, &item.call.arguments)).map_err(|_| Error::new("protocol"))?);
+                hash.update(
+                    serde_json::to_vec(&(name, &item.call.arguments))
+                        .map_err(|_| Error::new("protocol"))?,
+                );
                 hash.update(&encoded);
                 let digest = hash.finalize();
                 if let Some(first) = seen.get(&digest) {
@@ -101,7 +105,8 @@ pub(crate) fn reuse_web_payloads(input: &mut ModelInput) -> Result<()> {
             if content.get("error").is_some() || content.get(field).is_none() {
                 continue;
             }
-            let encoded = serde_json::to_vec(&content[field]).map_err(|_| Error::new("protocol"))?;
+            let encoded =
+                serde_json::to_vec(&content[field]).map_err(|_| Error::new("protocol"))?;
             if encoded.len() < 512 {
                 continue;
             }
@@ -215,11 +220,11 @@ fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: u
 // Keep the newest exchanges intact. Fold older web results in fixed groups so
 // the prefix does not move on every request. Raw receipts stay in the session.
 pub(crate) fn compact_web_history_v2(input: &mut ModelInput) {
-    project_web(input,false);
+    project_web(input, false);
 }
 
 pub(crate) fn compact_web_history_v3(input: &mut ModelInput) {
-    project_web(input,true);
+    project_web(input, true);
 }
 
 // New receipts have a stable projection from their first appearance. Never
@@ -231,15 +236,20 @@ pub(crate) fn stable_web_history(input: &mut ModelInput) {
             if !matches!(item.call.name.as_str(), "web_fetch" | "web_search") {
                 continue;
             }
-            let c=&mut item.output.content;
-            if c.get("error").is_some() {continue;}
-            let Some(fields)=c.as_object_mut() else {continue};
+            let c = &mut item.output.content;
+            if c.get("error").is_some() {
+                continue;
+            }
+            let Some(fields) = c.as_object_mut() else {
+                continue;
+            };
             fields.remove("attempts");
             fields.remove("reused_at");
-            if let Some(rows)=fields.get_mut("results").and_then(|v|v.as_array_mut()){
+            if let Some(rows) = fields.get_mut("results").and_then(|v| v.as_array_mut()) {
                 for row in rows {
-                    if let Some(snippet)=row["snippet"].as_str().filter(|s|s.len()>300) {
-                        row["snippet"]=json!(format!("{}…",&snippet[..snippet.floor_char_boundary(300)]));
+                    if let Some(snippet) = row["snippet"].as_str().filter(|s| s.len() > 300) {
+                        row["snippet"] =
+                            json!(format!("{}…", &snippet[..snippet.floor_char_boundary(300)]));
                     }
                 }
             }
@@ -257,13 +267,19 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
     for turn in &mut input.turns {
         let Turn::Tools(items) = turn else { continue };
         for item in items {
-            if item.call.name != "web_search" { continue; }
+            if item.call.name != "web_search" {
+                continue;
+            }
             let content = &mut item.output.content;
-            if content["evidence"] != "search_leads_only" || !content["results"].is_array() { continue; }
+            if content["evidence"] != "search_leads_only" || !content["results"].is_array() {
+                continue;
+            }
             let fields = content.as_object_mut().unwrap();
             // The query is already in the call. The search page itself is
             // not citable evidence, only its candidate URLs are useful here.
-            for key in ["source", "digest", "content_type"] { fields.remove(key); }
+            for key in ["source", "digest", "content_type"] {
+                fields.remove(key);
+            }
             let dedup = fields.remove("deduplicate_leads") == Some(json!(true));
             let limit = if searches < 6 { 240 } else { 144 };
             searches += 1;
@@ -271,15 +287,30 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
                 if let Some(obj) = row.as_object_mut() {
                     // Drop only duplicate snippets in this projection. Retain the
                     // citation, changed snippets and the first copy in this window.
-                    if dedup && let (Some(url),Some(text)) = (
-                        obj.get("url").and_then(Value::as_str),obj.get("snippet").and_then(Value::as_str)
-                    ) && !seen.insert((url.to_owned(),text.to_owned())) {
+                    if dedup
+                        && let (Some(url), Some(text)) = (
+                            obj.get("url").and_then(Value::as_str),
+                            obj.get("snippet").and_then(Value::as_str),
+                        )
+                        && !seen.insert((url.to_owned(), text.to_owned()))
+                    {
                         obj.remove("snippet");
                     }
-                    if obj.get("url").is_some_and(|v|v.is_string()) { obj.remove("domain"); }
-                    if obj.get("snippet").is_some_and(|v|v.is_null()) { obj.remove("snippet"); }
-                    if let Some(text) = obj.get("snippet").and_then(|v|v.as_str()).filter(|t|t.len()>limit) {
-                        obj.insert("snippet".into(),json!(format!("{}…",&text[..text.floor_char_boundary(limit)])));
+                    if obj.get("url").is_some_and(|v| v.is_string()) {
+                        obj.remove("domain");
+                    }
+                    if obj.get("snippet").is_some_and(|v| v.is_null()) {
+                        obj.remove("snippet");
+                    }
+                    if let Some(text) = obj
+                        .get("snippet")
+                        .and_then(|v| v.as_str())
+                        .filter(|t| t.len() > limit)
+                    {
+                        obj.insert(
+                            "snippet".into(),
+                            json!(format!("{}…", &text[..text.floor_char_boundary(limit)])),
+                        );
                     }
                 }
             }
@@ -287,8 +318,8 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
     }
 }
 
-fn project_web(input:&mut ModelInput, lean:bool) {
-    let width=if lean {768} else {1536};
+fn project_web(input: &mut ModelInput, lean: bool) {
+    let width = if lean { 768 } else { 1536 };
     let mut batches = Vec::new();
     let mut first = true;
     for (index, turn) in input.turns.iter().enumerate() {
@@ -323,14 +354,21 @@ fn project_web(input:&mut ModelInput, lean:bool) {
             let mut shortened = false;
             if lean {
                 // Transport attempts and extraction hints do not support claims.
-                for key in ["attempts","content_type","next_action","guidance","reused_at","reuse_scope"] {
+                for key in [
+                    "attempts",
+                    "content_type",
+                    "next_action",
+                    "guidance",
+                    "reused_at",
+                    "reuse_scope",
+                ] {
                     c.as_object_mut().unwrap().remove(key);
                 }
             }
             if let Some(rows) = c["results"].as_array_mut() {
-                if lean && rows.len()>4 {
+                if lean && rows.len() > 4 {
                     rows.truncate(4);
-                    shortened=true;
+                    shortened = true;
                 }
                 for row in rows {
                     if let Some(obj) = row.as_object_mut() {
@@ -344,8 +382,8 @@ fn project_web(input:&mut ModelInput, lean:bool) {
                     .as_u64()
                     .unwrap_or(base)
                     .saturating_sub(base) as usize;
-                let start =
-                    text.floor_char_boundary(center.saturating_sub(width/4).min(text.len() - width));
+                let start = text
+                    .floor_char_boundary(center.saturating_sub(width / 4).min(text.len() - width));
                 let end = text.floor_char_boundary(start + width);
                 c["text"] = json!(&text[start..end]);
                 c["preview_start_byte"] = json!(base.saturating_add(start as u64));
@@ -370,7 +408,13 @@ pub(crate) fn estimated_tokens(input: &ModelInput) -> Result<usize> {
 }
 
 pub(crate) trait SessionBudget {
-    fn used_tokens(&self, session: &Session, input: &ModelInput, model: &str, metadata: &Value) -> Result<usize>;
+    fn used_tokens(
+        &self,
+        session: &Session,
+        input: &ModelInput,
+        model: &str,
+        metadata: &Value,
+    ) -> Result<usize>;
     fn plan(&self, session: &Session) -> Result<Option<(usize, ModelInput)>>;
     fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction>;
 }

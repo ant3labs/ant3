@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
-use deno_core::{JsRuntime, RuntimeOptions, v8};
+use deno_core::{v8, JsRuntime, RuntimeOptions};
 use obscura_dom::{DomTree, NodeId};
 #[cfg(feature = "render")]
 use obscura_net::{RequestCredentials, RequestMode, ResourceRequest};
@@ -19,13 +19,13 @@ use crate::import_map::ImportMap;
 use crate::module_loader::{ModuleLoadActivity, ObscuraModuleLoader};
 #[cfg(all(test, feature = "render"))]
 use crate::ops::ensure_prepared_render;
-use crate::ops::{
-    ObscuraState, RuntimeEvent, RuntimeExceptionEvent, StoredNetworkResponseBody, build_extension,
-    node_is_script,
-};
 #[cfg(feature = "render")]
 use crate::ops::{
     begin_animation_task, clamp_scroll_offset, document_base_url, ensure_resolved_scroll,
+};
+use crate::ops::{
+    build_extension, node_is_script, ObscuraState, RuntimeEvent, RuntimeExceptionEvent,
+    StoredNetworkResponseBody,
 };
 
 #[cfg(feature = "render")]
@@ -760,7 +760,7 @@ impl ObscuraJsRuntime {
         &mut self,
         realm: &deno_core::v8::Global<deno_core::v8::Context>,
     ) {
-        use deno_core::{CONTEXT_STATE_SLOT_INDEX, MODULE_MAP_SLOT_INDEX, v8};
+        use deno_core::{v8, CONTEXT_STATE_SLOT_INDEX, MODULE_MAP_SLOT_INDEX};
 
         let main = self.runtime().main_context();
         let mut entered = self.runtime();
@@ -2111,105 +2111,105 @@ impl ObscuraJsRuntime {
             use deno_core::futures::StreamExt as _;
             let loads = deno_core::futures::stream::iter(requests.into_iter().map(
                 |(raw, profile, is_font)| {
-                let http_client = http_client.clone();
-                #[cfg(feature = "stealth")]
-                let stealth_client = stealth_client.clone();
-                let callbacks = callbacks.clone();
-                let initiator = initiator.clone();
-                let limiter = limiter.clone();
-                let fallback = (raw.clone(), profile, is_font);
-                let load = async move {
-                    // Every load of this page waits for the same permits, so
-                    // repeated scans cannot multiply the request rate.
-                    let _permit = limiter.acquire_owned().await.ok();
-                    let parsed = match url::Url::parse(&raw) {
-                        Ok(parsed) => parsed,
-                        Err(_) => {
-                            return crate::ops::RenderResourceLoad {
-                                generation,
-                                url: raw,
-                                profile,
-                                is_font,
-                                response: None,
-                                };
-                        }
-                    };
-                    let kind = if is_font {
-                        obscura_net::ResourceType::Font
-                    } else {
-                        obscura_net::ResourceType::Image
-                    };
-                    let mut request = ResourceRequest::subresource(kind, &initiator);
-                    match profile {
-                        Some(crate::ops::ImageRequestProfile::CorsSameOrigin) => {
-                            request.mode = RequestMode::Cors;
-                            request.credentials = RequestCredentials::SameOrigin;
-                        }
-                        Some(crate::ops::ImageRequestProfile::CorsInclude) => {
-                            request.mode = RequestMode::Cors;
-                            request.credentials = RequestCredentials::Include;
-                        }
-                        _ => {}
-                    }
+                    let http_client = http_client.clone();
                     #[cfg(feature = "stealth")]
-                    let response = match (stealth_client, http_client) {
-                        (Some(stealth_client), _) => stealth_client
+                    let stealth_client = stealth_client.clone();
+                    let callbacks = callbacks.clone();
+                    let initiator = initiator.clone();
+                    let limiter = limiter.clone();
+                    let fallback = (raw.clone(), profile, is_font);
+                    let load = async move {
+                        // Every load of this page waits for the same permits, so
+                        // repeated scans cannot multiply the request rate.
+                        let _permit = limiter.acquire_owned().await.ok();
+                        let parsed = match url::Url::parse(&raw) {
+                            Ok(parsed) => parsed,
+                            Err(_) => {
+                                return crate::ops::RenderResourceLoad {
+                                    generation,
+                                    url: raw,
+                                    profile,
+                                    is_font,
+                                    response: None,
+                                };
+                            }
+                        };
+                        let kind = if is_font {
+                            obscura_net::ResourceType::Font
+                        } else {
+                            obscura_net::ResourceType::Image
+                        };
+                        let mut request = ResourceRequest::subresource(kind, &initiator);
+                        match profile {
+                            Some(crate::ops::ImageRequestProfile::CorsSameOrigin) => {
+                                request.mode = RequestMode::Cors;
+                                request.credentials = RequestCredentials::SameOrigin;
+                            }
+                            Some(crate::ops::ImageRequestProfile::CorsInclude) => {
+                                request.mode = RequestMode::Cors;
+                                request.credentials = RequestCredentials::Include;
+                            }
+                            _ => {}
+                        }
+                        #[cfg(feature = "stealth")]
+                        let response = match (stealth_client, http_client) {
+                            (Some(stealth_client), _) => stealth_client
                                 .fetch_resource_with_callbacks(
                                     &parsed,
                                     request,
                                     callbacks.as_deref(),
                                 )
-                            .await
-                            .ok(),
-                        (None, Some(http_client)) => http_client
+                                .await
+                                .ok(),
+                            (None, Some(http_client)) => http_client
                                 .fetch_resource_with_callbacks(
                                     &parsed,
                                     request,
                                     callbacks.as_deref(),
                                 )
-                            .await
-                            .ok(),
-                        (None, None) => None,
-                    };
-                    #[cfg(not(feature = "stealth"))]
-                    let response = match http_client {
-                        Some(http_client) => http_client
+                                .await
+                                .ok(),
+                            (None, None) => None,
+                        };
+                        #[cfg(not(feature = "stealth"))]
+                        let response = match http_client {
+                            Some(http_client) => http_client
                                 .fetch_resource_with_callbacks(
                                     &parsed,
                                     request,
                                     callbacks.as_deref(),
                                 )
-                            .await
-                            .ok(),
-                        None => None,
-                    };
-                    crate::ops::RenderResourceLoad {
-                        generation,
-                        url: raw,
-                        profile,
-                        is_font,
-                        response: response.map(|response| crate::ops::RenderResourceResponse {
-                            url: response.url.to_string(),
-                            status: response.status,
-                            headers: response.headers,
-                            body: std::sync::Arc::from(response.body),
-                        }),
-                    }
-                };
-                // One failing load must not strand the rest of the batch: an
-                // in-flight entry without a result would keep waiters waiting.
-                use deno_core::futures::FutureExt as _;
-                std::panic::AssertUnwindSafe(load)
-                    .catch_unwind()
-                    .map(move |outcome| {
-                        outcome.unwrap_or_else(|_| crate::ops::RenderResourceLoad {
+                                .await
+                                .ok(),
+                            None => None,
+                        };
+                        crate::ops::RenderResourceLoad {
                             generation,
-                            url: fallback.0,
-                            profile: fallback.1,
-                            is_font: fallback.2,
-                            response: None,
+                            url: raw,
+                            profile,
+                            is_font,
+                            response: response.map(|response| crate::ops::RenderResourceResponse {
+                                url: response.url.to_string(),
+                                status: response.status,
+                                headers: response.headers,
+                                body: std::sync::Arc::from(response.body),
+                            }),
+                        }
+                    };
+                    // One failing load must not strand the rest of the batch: an
+                    // in-flight entry without a result would keep waiters waiting.
+                    use deno_core::futures::FutureExt as _;
+                    std::panic::AssertUnwindSafe(load)
+                        .catch_unwind()
+                        .map(move |outcome| {
+                            outcome.unwrap_or_else(|_| crate::ops::RenderResourceLoad {
+                                generation,
+                                url: fallback.0,
+                                profile: fallback.1,
+                                is_font: fallback.2,
+                                response: None,
+                            })
                         })
-                    })
                 },
             ))
             .buffer_unordered(crate::ops::RENDER_RESOURCE_CONCURRENCY);
@@ -3351,9 +3351,9 @@ impl ObscuraJsRuntime {
     /// has fetch or evaluation work outstanding.
     pub fn has_pending_parser_blocking_scripts(&mut self) -> bool {
         self.evaluate("globalThis.__obscura_hasPendingParserBlockingScripts?.() === true")
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
     }
 
     /// Consume the native signal that the current parser script called
@@ -3382,9 +3382,9 @@ impl ObscuraJsRuntime {
 
     fn next_pending_timeout_delay_ms(&mut self) -> Option<f64> {
         self.evaluate("globalThis.__obscura_nextPendingTimeoutDelay?.() ?? -1")
-        .ok()
-        .and_then(|value| value.as_f64())
-        .filter(|delay| *delay >= 0.0)
+            .ok()
+            .and_then(|value| value.as_f64())
+            .filter(|delay| *delay >= 0.0)
     }
 
     /// Arm a hard wall-clock backstop on synchronous V8 work. A page stuck in a
@@ -3735,7 +3735,7 @@ impl ObscuraJsRuntime {
             );
             let tick =
                 tokio::time::timeout_at(policy_deadline, self.run_cooperative_event_loop_tick())
-            .await;
+                    .await;
             let tick_fired = self.disarm_watchdog(tick_watchdog);
             if tick_fired {
                 break Ok(());
@@ -4425,14 +4425,13 @@ mod tests {
             rt.mark_render_resources_in_flight(requests).len(),
             MAX_PENDING_RENDER_RESOURCES
         );
-        assert!(
-            rt.mark_render_resources_in_flight(vec![(
+        assert!(rt
+            .mark_render_resources_in_flight(vec![(
                 "https://assets.test/extra.png".to_string(),
                 None,
                 false,
             )])
-            .is_empty()
-        );
+            .is_empty());
     }
 
     /// A load that answers after the document was retired (abort is not a
@@ -4509,9 +4508,9 @@ mod tests {
         let mut rt = ObscuraJsRuntime::new();
         rt.set_stealth_client(std::sync::Arc::new(
             obscura_net::StealthHttpClient::with_proxy(
-            std::sync::Arc::new(obscura_net::CookieJar::new()),
-            None,
-            true,
+                std::sync::Arc::new(obscura_net::CookieJar::new()),
+                None,
+                true,
             ),
         ));
         assert!(rt.has_page_transport());
@@ -4927,7 +4926,7 @@ mod tests {
         // reached globalThis.
         let mut rt = setup_runtime("<html><body></body></html>");
         rt.evaluate("setTimeout('var __leaked = 42; function __leakedFn(){ return 7; }', 0)")
-        .unwrap();
+            .unwrap();
         rt.run_event_loop_bounded(100).await.unwrap();
         let v = rt
             .evaluate(
@@ -6538,9 +6537,7 @@ mod tests {
         assert_eq!(
             result,
             serde_json::json!([
-                [
-                    true, true, true, true, true, true, true, true, true, true, true, "rendered"
-                ],
+                [true, true, true, true, true, true, true, true, true, true, true, "rendered"],
                 [true, true, true],
                 [true, true, true],
                 [true, true, "inside", true, true, true],
@@ -7190,9 +7187,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            serde_json::json!([
-                true, false, true, true, false, true, true, false, true, false
-            ])
+            serde_json::json!([true, false, true, true, false, true, true, false, true, false])
         );
     }
 
@@ -7652,9 +7647,7 @@ mod tests {
                 "#,
             )
             .unwrap(),
-            serde_json::json!([
-                "17px", "17px", 1, "17px", "17px", "1.25", "17px", "1.25", true
-            ])
+            serde_json::json!(["17px", "17px", 1, "17px", "17px", "1.25", "17px", "1.25", true])
         );
 
         assert_eq!(
@@ -7799,7 +7792,7 @@ mod tests {
             "clear-zero-interval",
             "clearInterval(globalThis.__zeroInterval)",
         )
-            .unwrap();
+        .unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -7844,7 +7837,7 @@ mod tests {
             "clear-top-interval",
             "clearInterval(globalThis.__topInterval)",
         )
-            .unwrap();
+        .unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -9518,11 +9511,9 @@ mod tests {
         assert_eq!(values[7], values[11]);
         assert_eq!(values[8], values[10]);
         assert_eq!(values[9], values[11]);
-        assert!(
-            values[12..]
+        assert!(values[12..]
             .iter()
-                .all(|value| value == &serde_json::json!(true))
-        );
+            .all(|value| value == &serde_json::json!(true)));
     }
 
     #[cfg(feature = "render")]
@@ -10518,15 +10509,13 @@ mod tests {
                     .count(),
                 1,
             );
-            assert!(
-                state
-                    .pending_style_mutations
-                    .iter()
-                    .any(|mutation| matches!(
-                mutation,
-                obscura_render::RetainedStyleMutation::Attribute(_)
-                    ))
-            );
+            assert!(state
+                .pending_style_mutations
+                .iter()
+                .any(|mutation| matches!(
+                    mutation,
+                    obscura_render::RetainedStyleMutation::Attribute(_)
+                )));
         }
 
         let after = rt
@@ -11140,7 +11129,7 @@ mod tests {
 
         assert!(
             rt.set_animation_sample_time(obscura_render::AnimationSampleTime {
-            milliseconds: 100.0,
+                milliseconds: 100.0,
             })
         );
         let first = rt
@@ -11153,7 +11142,7 @@ mod tests {
 
         assert!(
             rt.set_animation_sample_time(obscura_render::AnimationSampleTime {
-            milliseconds: 250.0,
+                milliseconds: 250.0,
             })
         );
         let second = rt
@@ -11336,7 +11325,7 @@ mod tests {
 
         assert!(
             rt.set_animation_sample_time(obscura_render::AnimationSampleTime {
-            milliseconds: 150.0,
+                milliseconds: 150.0,
             })
         );
         let completed = rt
@@ -11350,7 +11339,7 @@ mod tests {
 
         assert!(
             rt.set_animation_sample_time(obscura_render::AnimationSampleTime {
-            milliseconds: 300.0,
+                milliseconds: 300.0,
             })
         );
         let later = rt
@@ -11410,7 +11399,7 @@ mod tests {
         };
         assert!(
             rt.set_animation_sample_time(obscura_render::AnimationSampleTime {
-            milliseconds: 5_000.0,
+                milliseconds: 5_000.0,
             })
         );
         let later = rt
@@ -11465,7 +11454,7 @@ mod tests {
         rt.evaluate(
             "var box=document.getElementById('box');box.remove();document.body.appendChild(box)",
         )
-            .unwrap();
+        .unwrap();
         assert!(rt.set_animation_sample(obscura_render::AnimationSample::document(1_100.0)));
         rt.screenshot_prepared((200.0, 80.0), Some("http://example.test/page"))
             .unwrap();
@@ -11737,7 +11726,7 @@ mod tests {
         assert!(rt.state.borrow().prepared_render.is_some());
 
         rt.evaluate("document.getElementById('box').setAttributeNS(null, 'class', 'box')")
-        .unwrap();
+            .unwrap();
         assert!(
             rt.state.borrow().prepared_render.is_some(),
             "an identical null-namespace attribute must retain layout"
@@ -12133,7 +12122,7 @@ mod tests {
         rt.run_event_loop_bounded(40).await.unwrap();
         assert_eq!(
             rt.evaluate("__resizeRecords.map(record => [record.content[0], record.border[0]])")
-            .unwrap(),
+                .unwrap(),
             serde_json::json!([[102, 120], [122, 140]])
         );
         assert_eq!(
@@ -14407,12 +14396,10 @@ mod tests {
         assert_eq!(value["labels"], serde_json::json!(["Greek", "English"]));
         assert_eq!(value["selectedIndex"], 1);
         assert_eq!(value["value"], "en");
-        assert!(
-            value["html"]
+        assert!(value["html"]
             .as_str()
             .unwrap()
-                .contains(r#"<option value="en" selected="">English</option>"#)
-        );
+            .contains(r#"<option value="en" selected="">English</option>"#));
     }
 
     /// Regression for #105: `element.querySelector` and `querySelectorAll`
@@ -14706,7 +14693,7 @@ mod tests {
             "require-anonymous-cors",
             r#"image.crossOrigin = "anonymous";"#,
         )
-            .unwrap();
+        .unwrap();
         rt.run_event_loop_bounded(100).await.unwrap();
         assert_eq!(
             rt.evaluate("[image.complete, image.naturalWidth, __profileEvents]")
@@ -15075,7 +15062,7 @@ mod tests {
         rt.run_event_loop_bounded(100).await.unwrap();
         assert_eq!(
             rt.evaluate("[late.complete, late.naturalWidth, late.naturalHeight, __lateEvents]")
-            .unwrap(),
+                .unwrap(),
             serde_json::json!([true, 2, 3, ["load"]])
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -15096,7 +15083,7 @@ mod tests {
             assert!(state.prepared_render.is_some());
         }
         rt.execute_script("reload-retained-image", r#"late.src = "late.png";"#)
-        .unwrap();
+            .unwrap();
         rt.run_event_loop_bounded(100).await.unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(rt.state.borrow().prepared_render.is_some());
@@ -15178,7 +15165,7 @@ mod tests {
         rt.run_event_loop_bounded(100).await.unwrap();
         assert_eq!(
             rt.evaluate("[__stableGetterResizeRecords, __obscura_nextPendingTimeoutDelay()]")
-            .unwrap(),
+                .unwrap(),
             serde_json::json!([1, -1])
         );
 
@@ -15198,7 +15185,7 @@ mod tests {
         // must not enqueue a rendering checkpoint (and its geometry walk).
         assert_eq!(
             rt.evaluate("[__stableGetterResizeRecords, __obscura_nextPendingTimeoutDelay()]")
-            .unwrap(),
+                .unwrap(),
             serde_json::json!([1, -1])
         );
     }
@@ -16279,7 +16266,7 @@ mod tests {
             info.description
         );
     }
-    
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_synchronous_throw_is_reported_when_a_value_was_asked_for() {
         // returnByValue took a different route entirely, through `evaluate`,
@@ -16293,7 +16280,7 @@ mod tests {
         assert!(info.thrown, "a ReferenceError must not serialize to null");
         assert!(info.description.contains("ReferenceError"));
     }
-    
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_throw_statement_is_run_as_a_script_not_wrapped_in_parentheses() {
         // `Runtime.evaluate` takes a script. Pasted into `(...)` a throw is a
@@ -16311,7 +16298,7 @@ mod tests {
             info.description
         );
     }
-    
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_statement_bundle_yields_its_completion_value() {
         // Chrome reports the completion value of the script. The old wrapper
@@ -16332,7 +16319,7 @@ mod tests {
             "the bundle's completion value, not the wrapper's undefined"
         );
     }
-    
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_trailing_semicolon_and_source_url_still_parse() {
         // Both were handled by hand before: the semicolon had to be trimmed or
@@ -16348,7 +16335,7 @@ mod tests {
             info.value.as_ref().and_then(serde_json::Value::as_f64),
             Some(7.0)
         );
-    
+
         let info = rt
             .evaluate_for_cdp(
                 "(() => 8)()\n//# sourceURL=__puppeteer_evaluation_script__",
@@ -16362,7 +16349,7 @@ mod tests {
             Some(8.0)
         );
     }
-    
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_rejection_does_not_leak_into_the_next_call() {
         // `__obscura_await_rejected` is a global, so the success branch has to
@@ -16848,13 +16835,12 @@ mod tests {
         let (mut rt, jar) = setup_runtime_with_cookies("<html><body></body></html>");
         let url = url::Url::parse("http://example.com/test").unwrap();
         rt.evaluate("document.cookie = 'temp=val; Path=/'").unwrap();
-        assert!(
-            rt.evaluate("document.cookie")
+        assert!(rt
+            .evaluate("document.cookie")
             .unwrap()
             .as_str()
             .unwrap()
-                .contains("temp=val")
-        );
+            .contains("temp=val"));
         rt.evaluate("document.cookie = 'temp=; Max-Age=0'").unwrap();
         let result = rt.evaluate("document.cookie").unwrap();
         assert!(
@@ -18053,12 +18039,10 @@ mod tests {
             .unwrap();
 
         let value = result.value.unwrap();
-        assert!(
-            value["url"]
-                .as_str()
-                .unwrap_or_default()
-                .ends_with("/hop/0")
-        );
+        assert!(value["url"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("/hop/0"));
         assert_eq!(value["redirected"], true);
     }
 
@@ -18082,14 +18066,12 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(
-            result
-                .value
-                .unwrap()
-                .as_str()
-                .unwrap_or_default()
-                .ends_with("/hop/0")
-        );
+        assert!(result
+            .value
+            .unwrap()
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("/hop/0"));
     }
 
     async fn assert_post_redirect_method(status: u16, expected_method: &str) {
@@ -18129,12 +18111,10 @@ mod tests {
             .await
             .unwrap();
         let value = result.value.unwrap();
-        assert!(
-            value["url"]
-                .as_str()
-                .unwrap_or_default()
-                .ends_with("/final")
-        );
+        assert!(value["url"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("/final"));
         assert_eq!(value["redirected"], true);
         assert_eq!(
             *request_callbacks.lock().unwrap(),
@@ -18186,12 +18166,10 @@ mod tests {
             .unwrap();
         let value = result.value.unwrap();
         assert_eq!(value["type"], "basic");
-        assert!(
-            value["url"]
-                .as_str()
-                .unwrap_or_default()
-                .ends_with("/hop/0")
-        );
+        assert!(value["url"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("/hop/0"));
         assert_eq!(value["redirected"], true);
     }
 
@@ -19370,11 +19348,9 @@ mod tests {
                     .unwrap()
             })
             .collect::<Vec<_>>();
-        assert!(
-            requests
+        assert!(requests
             .iter()
-                .any(|request| request.starts_with("GET /entry.js "))
-        );
+            .any(|request| request.starts_with("GET /entry.js ")));
         let child = requests
             .iter()
             .find(|request| request.starts_with("GET /child.js "))
@@ -19911,9 +19887,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            serde_json::json!([
-                "function", "function", "function", "function", true, 1, true
-            ])
+            serde_json::json!(["function", "function", "function", "function", true, 1, true])
         );
     }
 
@@ -20188,9 +20162,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            serde_json::json!([
-                true, true, true, 1, 1, 3, "Hello", -2, 80, 1, true, "metadata"
-            ])
+            serde_json::json!([true, true, true, 1, 1, 3, "Hello", -2, 80, 1, true, "metadata"])
         );
     }
 

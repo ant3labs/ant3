@@ -1,6 +1,6 @@
 //! Expiring execution ownership for the Run queue.
-use crate::store::Store;
 use crate::core_host::roles::AntKind;
+use crate::store::Store;
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::permissions;
 use ant3_storage::error::{PResult, fault};
@@ -49,7 +49,14 @@ impl Store {
         worker: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker, duration, true, self.max_concurrent_runs()?, true, true)
+        self.claim_execution(
+            worker,
+            duration,
+            true,
+            self.max_concurrent_runs()?,
+            true,
+            true,
+        )
     }
     fn claim_execution(
         &self,

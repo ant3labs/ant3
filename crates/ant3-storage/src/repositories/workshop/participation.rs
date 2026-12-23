@@ -1,11 +1,7 @@
 use super::*;
 
 impl Database {
-    pub fn workshop_offers(
-        &self,
-        workshop: &str,
-        now: i64,
-    ) -> PResult<Vec<WorkshopOfferRecord>> {
+    pub fn workshop_offers(&self, workshop: &str, now: i64) -> PResult<Vec<WorkshopOfferRecord>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
             "SELECT p.root,p.members,p.input,p.expires
@@ -108,7 +104,10 @@ impl Database {
             .optional()?)
     }
 
-    pub fn insert_workshop_checkpoint(&self, checkpoint: &WorkshopCheckpointInsert<'_>) -> PResult<()> {
+    pub fn insert_workshop_checkpoint(
+        &self,
+        checkpoint: &WorkshopCheckpointInsert<'_>,
+    ) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(
                 "INSERT INTO workshop_successors(workshop,key,run,fingerprint,target,expires,body)
@@ -153,8 +152,8 @@ impl Database {
 
     pub fn workshop_lineage(&self, workshop: &str) -> PResult<Vec<WorkshopLineageRecord>> {
         let connection = self.lock()?;
-        let mut statement =
-            connection.prepare("SELECT task,agent,previous_run FROM workshop_lineage WHERE workshop=?")?;
+        let mut statement = connection
+            .prepare("SELECT task,agent,previous_run FROM workshop_lineage WHERE workshop=?")?;
         Ok(statement
             .query_map([workshop], |row| {
                 Ok(WorkshopLineageRecord {
@@ -168,8 +167,8 @@ impl Database {
 
     pub fn incarnated_agents(&self) -> PResult<Vec<(String, String)>> {
         let connection = self.lock()?;
-        let mut statement =
-            connection.prepare("SELECT instance_id,agent_id FROM swarm_incarnations WHERE epoch>1")?;
+        let mut statement = connection
+            .prepare("SELECT instance_id,agent_id FROM swarm_incarnations WHERE epoch>1")?;
         Ok(statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?)
@@ -198,13 +197,31 @@ impl Database {
     }
 }
 
-pub fn insert_lineage(tx: &rusqlite::Transaction<'_>, workshop: &str, task: &str, agent: &str, previous_run: &str) -> PResult<()> {
-    tx.execute("INSERT INTO workshop_lineage(workshop,task,agent,previous_run) VALUES(?,?,?,?)", rusqlite::params![workshop,task,agent,previous_run])?;
+pub fn insert_lineage(
+    tx: &rusqlite::Transaction<'_>,
+    workshop: &str,
+    task: &str,
+    agent: &str,
+    previous_run: &str,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO workshop_lineage(workshop,task,agent,previous_run) VALUES(?,?,?,?)",
+        rusqlite::params![workshop, task, agent, previous_run],
+    )?;
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn insert_participation(tx: &rusqlite::Transaction<'_>, workshop: &str, root: &str, task: &str, device: &str, members: &str, input: &str, expires: i64) -> PResult<()> {
+pub fn insert_participation(
+    tx: &rusqlite::Transaction<'_>,
+    workshop: &str,
+    root: &str,
+    task: &str,
+    device: &str,
+    members: &str,
+    input: &str,
+    expires: i64,
+) -> PResult<()> {
     tx.execute("INSERT INTO workshop_participation(workshop,root,task,device,members,input,expires) VALUES(?,?,?,?,?,?,?)", rusqlite::params![workshop,root,task,device,members,input,expires])?;
     Ok(())
 }

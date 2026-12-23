@@ -3,8 +3,8 @@
 //! Successes lower a preset's response threshold, definite failures raise it;
 //! outcome-unknown and cancelled Runs are not experience. The selector reads
 //! these statistics as evidence — the threshold model never grants authority.
-use ant3_storage::error::PResult;
 use crate::store::Store;
+use ant3_storage::error::PResult;
 use serde_json::{Value, json};
 
 pub use crate::core_host::algorithms::division::{

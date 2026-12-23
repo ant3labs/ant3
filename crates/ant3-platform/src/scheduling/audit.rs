@@ -3,20 +3,18 @@
 //! A fresh reviewer audits the frozen result. The default Soldier verdict
 //! informs operator review. An explicit verification policy can auto-accept
 //! a pass or request changes under a bounded rework budget.
-use ant3_storage::error::{PResult, fault};
-use ant3_storage::now;
 use crate::core_host::roles::AntKind;
 use crate::identity::new_id;
-use crate::{
-    store::Store,
-};
+use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use serde_json::{Value, json};
 
 pub use crate::core_host::board::BoardVerification;
 
-use crate::core_host::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
-use crate::core_host::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
 use crate::core_host::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
+use crate::core_host::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
+use crate::core_host::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
 
 fn digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -56,8 +54,10 @@ pub(crate) fn maybe_start_storage(
     } else {
         None
     };
-    let Some(crate::core_host::scheduling::audit::AuditPlan { policy, unavailable }) =
-        crate::core_host::scheduling::audit::plan(task, reviewers)?
+    let Some(crate::core_host::scheduling::audit::AuditPlan {
+        policy,
+        unavailable,
+    }) = crate::core_host::scheduling::audit::plan(task, reviewers)?
     else {
         return Ok(false);
     };
@@ -67,8 +67,9 @@ pub(crate) fn maybe_start_storage(
     }
     let evidence = frozen_evidence(store.database(), task)?;
     let id = new_id();
-    store.database().start_audit(
-        ant3_storage::repositories::audit::AuditStartCommand {
+    store
+        .database()
+        .start_audit(ant3_storage::repositories::audit::AuditStartCommand {
             id,
             task: task_id.to_owned(),
             attempt: store.database().audit_next_attempt(task_id)?,
@@ -81,8 +82,7 @@ pub(crate) fn maybe_start_storage(
             created_at: now(),
             expires_at: now() + REVIEW_DEADLINE_MS,
             unavailable: unavailable.map(|(code, reason)| (code.into(), reason.into())),
-        },
-    )
+        })
 }
 
 /// Settle audit jobs whose terminal state can be determined from typed Storage
@@ -96,7 +96,9 @@ pub(crate) fn reconcile_terminal_storage(store: &Store) -> PResult<()> {
         if task["state"] != "completed" {
             outcome = Some(("cancelled", Some("board_task_reopened")));
         } else {
-            let source_digest = store.database().audit_source_digest(job["id"].as_str().unwrap_or_default())?;
+            let source_digest = store
+                .database()
+                .audit_source_digest(job["id"].as_str().unwrap_or_default())?;
             if digest(&task["result"].to_string())
                 != source_digest
                     .as_deref()
@@ -159,7 +161,8 @@ pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
         )?
         .to_string();
         let key = format!("audit-{id}");
-        let fingerprint = serde_json::json!({"audit":id,"preset_name":name,"preset_version":version}).to_string();
+        let fingerprint =
+            serde_json::json!({"audit":id,"preset_name":name,"preset_version":version}).to_string();
         let fleet = store.database().create_fleet(
             ant3_storage::repositories::fleets::FleetCreateCommand {
                 preset_name: name,
@@ -361,8 +364,8 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     ),
                     crate::core_host::algorithms::division::REWORK_CHAIN_LIMIT,
                 )?;
-                let auto_rework = used < job["max_auto_reworks"].as_i64().unwrap_or_default()
-                    && !chain_exhausted;
+                let auto_rework =
+                    used < job["max_auto_reworks"].as_i64().unwrap_or_default() && !chain_exhausted;
                 let feedback = format!(
                     "Independent audit {} requested changes: {}",
                     job["id"].as_str().unwrap_or_default(),
@@ -480,7 +483,8 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     let original = result.to_string();
     let run = task["run_id"].as_str().unwrap_or_default();
     let mut snapshot = json!({"deferred_experience":true,"source_digest":digest(&original),"source_run_id":run,"report":result,"artifacts":[],"updates":[],"contributions":[],"incomplete":false});
-    snapshot["task"] = json!({"instructions":task["instructions"],"attachments":task["attachments"]});
+    snapshot["task"] =
+        json!({"instructions":task["instructions"],"attachments":task["attachments"]});
     if task["verification"].is_null() {
         snapshot["review_level"] = task["review_level"].clone();
     }
@@ -494,14 +498,11 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     if !outlines.is_empty() {
         snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
     }
-    if let Some(summary)=crate::core_host::research::for_audit(result) {
-        snapshot["research_evidence"]=summary;
+    if let Some(summary) = crate::core_host::research::for_audit(result) {
+        snapshot["research_evidence"] = summary;
     }
     let ledger = crate::core_host::workshop::coverage::summary(
-        database.coverage_rows(
-            root,
-            database.workshop_cycle(root)?,
-        )?,
+        database.coverage_rows(root, database.workshop_cycle(root)?)?,
     );
     if !ledger["areas"].as_array().unwrap().is_empty() {
         snapshot["coverage"] = ledger;
@@ -535,55 +536,73 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
             "execution_worker":row.execution_worker,
             "generation":row.generation
         });
-        let result:Value=report.and_then(|r|serde_json::from_str(r).ok()).unwrap_or_default();
+        let result: Value = report
+            .and_then(|r| serde_json::from_str(r).ok())
+            .unwrap_or_default();
         // Include the actual contribution, never the peer's private tool transcript.
-        if let Some(answer)=result["output"].as_str() {
-            let end=answer.floor_char_boundary(4096.min(answer.len()));
-            child["answer"]=json!(&answer[..end]);
-            child["answer_truncated"]=json!(end<answer.len());
+        if let Some(answer) = result["output"].as_str() {
+            let end = answer.floor_char_boundary(4096.min(answer.len()));
+            child["answer"] = json!(&answer[..end]);
+            child["answer_truncated"] = json!(end < answer.len());
         }
-        if child["state"]=="completed" && result["observations"].is_array() {
+        if child["state"] == "completed" && result["observations"].is_array() {
             let projected = crate::board::handoff::for_audit(&result);
-            let samples = projected["evidence_samples"].as_array().into_iter().flatten()
-                .filter(|r|r["tool"]=="web_fetch" && r["excerpt"].is_string()
-                    && r["digest"].is_string() && r["source"].is_string())
-                .take(4).collect::<Vec<_>>();
+            let samples = projected["evidence_samples"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| {
+                    r["tool"] == "web_fetch"
+                        && r["excerpt"].is_string()
+                        && r["digest"].is_string()
+                        && r["source"].is_string()
+                })
+                .take(4)
+                .collect::<Vec<_>>();
             if !samples.is_empty() {
-                child["evidence_samples"]=json!(samples);
+                child["evidence_samples"] = json!(samples);
             }
         }
-        let mut split=None;
-        if let Some(expected)=row.expected_source {
-            child["expected_source"]=json!(expected);
-            child["source_label"]=json!(row.source_label);
-            if child["state"]=="completed" && child["execution_worker"]==expected
-                && result["source"]==expected && ant3_plugin_api::runtime::valid_runtime_sample(&result["runtime_sample"]) {
-                child["runtime_sample"]=result["runtime_sample"].clone();
+        let mut split = None;
+        if let Some(expected) = row.expected_source {
+            child["expected_source"] = json!(expected);
+            child["source_label"] = json!(row.source_label);
+            if child["state"] == "completed"
+                && child["execution_worker"] == expected
+                && result["source"] == expected
+                && ant3_plugin_api::runtime::valid_runtime_sample(&result["runtime_sample"])
+            {
+                child["runtime_sample"] = result["runtime_sample"].clone();
             } else {
-                child["missing_observation"]=true.into();
+                child["missing_observation"] = true.into();
             }
             // The original planner's run outlives the replaceable root task result.
-            if let Some(ids)=row.task_ids {
-                let sample=row.runtime_sample
-                    .and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or_default();
-                let ids:Value=serde_json::from_str(&ids).unwrap_or_default();
+            if let Some(ids) = row.task_ids {
+                let sample = row
+                    .runtime_sample
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .unwrap_or_default();
+                let ids: Value = serde_json::from_str(&ids).unwrap_or_default();
                 if !ant3_plugin_api::runtime::valid_runtime_sample(&sample)
-                    || !ids.as_array().is_some_and(|items|items.contains(&child["task_id"])) {
-                    child["missing_observation"]=true.into();
+                    || !ids
+                        .as_array()
+                        .is_some_and(|items| items.contains(&child["task_id"]))
+                {
+                    child["missing_observation"] = true.into();
                 } else {
-                    split=Some(json!({"runtime_sample":sample,"task_ids":ids,
+                    split = Some(json!({"runtime_sample":sample,"task_ids":ids,
                         "agent_id":row.planner_agent_id,"source":row.local_source}));
                 }
             }
         }
-        if child["missing_observation"]==true {
-            snapshot["incomplete"]=true.into();
+        if child["missing_observation"] == true {
+            snapshot["incomplete"] = true.into();
         }
-        if let Some(split)=split {
-            let key=child["split_run_id"].as_str().unwrap();
+        if let Some(split) = split {
+            let key = child["split_run_id"].as_str().unwrap();
             if snapshot["split_observations"][key].is_null() {
-                remaining=remaining.saturating_sub(key.len()+split.to_string().len()+32);
-                snapshot["split_observations"][key]=split;
+                remaining = remaining.saturating_sub(key.len() + split.to_string().len() + 32);
+                snapshot["split_observations"][key] = split;
             }
         }
         let size = child.to_string().len() + 1;
@@ -598,9 +617,14 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     for row in database.audit_frozen_updates(task["id"].as_str().unwrap(), run, previous_input)? {
         let update = if row.question_id.is_some() {
             json!({"question":row.prompt,"answer":row.text,"resumed":row.resumed})
-        } else { Value::String(row.text) };
-        let size = update.to_string().len()+1;
-        if size > remaining || snapshot["updates"].as_array().unwrap().len() == 32 { snapshot["incomplete"] = true.into(); break; }
+        } else {
+            Value::String(row.text)
+        };
+        let size = update.to_string().len() + 1;
+        if size > remaining || snapshot["updates"].as_array().unwrap().len() == 32 {
+            snapshot["incomplete"] = true.into();
+            break;
+        }
         remaining -= size;
         snapshot["updates"].as_array_mut().unwrap().push(update);
     }
@@ -614,11 +638,16 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     if truncated {
         snapshot["incomplete"] = true.into();
     }
-    let files = rows.into_iter().take(crate::board::delivery::MAX_FILES).map(|(id,name,bytes,digest,source_run,priority)| json!({
-        "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
-        "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
-        "url":format!("ant3-artifact:{id}")
-    }));
+    let files = rows
+        .into_iter()
+        .take(crate::board::delivery::MAX_FILES)
+        .map(|(id, name, bytes, digest, source_run, priority)| {
+            json!({
+                "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
+                "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
+                "url":format!("ant3-artifact:{id}")
+            })
+        });
     for mut file in files {
         file["content"] = Value::Null;
         let size = file.to_string().len() + 1;
@@ -646,23 +675,33 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
         snapshot["incomplete"] = true.into();
     }
     // Freeze the previous version separately. It cannot satisfy delivery.
-    if snapshot["artifacts"].as_array().unwrap().iter().any(|a| a["role"]=="current") {
+    if snapshot["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["role"] == "current")
+    {
         let previous = database.audit_previous_evidence(root)?;
         if let Some(previous) = previous {
-            let prior:Value = serde_json::from_str(&previous)?;
+            let prior: Value = serde_json::from_str(&previous)?;
             let mut baselines = vec![];
-            for old in prior["artifacts"].as_array().into_iter().flatten()
-                .filter(|a| a["role"]=="current").take(4) {
+            for old in prior["artifacts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|a| a["role"] == "current")
+                .take(4)
+            {
                 let mut item = json!({"name":old["name"],"digest":old["digest"]});
                 if old["content"].is_string() && old["content"].to_string().len() <= 16384 {
-                    item["content"]=old["content"].clone();
+                    item["content"] = old["content"].clone();
                 }
                 baselines.push(item);
             }
             if !baselines.is_empty() {
                 let extra = json!(baselines);
-                if snapshot.to_string().len()+extra.to_string().len()+64 < limit {
-                    snapshot["prior_artifacts_for_comparison_only"]=extra;
+                if snapshot.to_string().len() + extra.to_string().len() + 64 < limit {
+                    snapshot["prior_artifacts_for_comparison_only"] = extra;
                 }
             }
         }
@@ -673,7 +712,6 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     Ok(snapshot.to_string())
 }
 
-
 impl Store {
     /// Worker lookup: is this Run an independent board auditor?
     pub fn board_audit_job(&self, run: &str) -> PResult<Option<Value>> {
@@ -683,12 +721,7 @@ impl Store {
     pub fn board_audits(&self, task: &str) -> PResult<Value> {
         Ok(json!({"task_id":task,"audits":self.database().audits_for_task(task)?}))
     }
-    pub fn board_audit_evidence(
-        &self,
-        run: &str,
-        offset: usize,
-        limit: usize,
-    ) -> PResult<Value> {
+    pub fn board_audit_evidence(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         if !(1..=EVIDENCE_LIMIT).contains(&limit) {
             return Err(fault(400, "invalid_evidence_range"));
         }
@@ -700,22 +733,67 @@ impl Store {
         if !["passed", "failed", "unknown"].contains(&status)
             || reason.trim().is_empty()
             || reason.len() > crate::core_host::limits::AUDIT_REASON_BYTES
-            || verdict.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(),"status"|"reason"|"findings"|"objectives"|"source_review"|"memories")))
-            || verdict.get("memories").is_some_and(|v| !crate::colony_knowledge::valid(v))
-            || verdict.get("source_review").is_some_and(|v|v.as_str().is_none_or(|s|s.trim().is_empty() || s.len()>2048))
-            || verdict.get("objectives").is_some_and(|value| value.as_array().is_none_or(|items| {
-                items.len()>12 || items.iter().any(|item| {
-                    item.as_object().is_none_or(|fields| fields.len()!=3)
-                    || !matches!(item["status"].as_str(), Some("passed"|"failed"|"unknown"))
-                    || (status=="passed" && item["status"]!="passed")
-                    || (status=="unknown" && item["status"]=="failed")
-                    || ["goal","evidence"].iter().any(|key| item[*key].as_str()
-                        .is_none_or(|s|s.trim().is_empty() || s.len()>1024))
+            || verdict.as_object().is_none_or(|object| {
+                object.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "status"
+                            | "reason"
+                            | "findings"
+                            | "objectives"
+                            | "source_review"
+                            | "memories"
+                    )
                 })
-            }))
-            || verdict.get("findings").is_some_and(|items| items.as_array().is_none_or(|items| items.len()>12 || items.iter().any(|item| {
-                item.as_object().is_none_or(|object| object.len()!=4) || !matches!(item["severity"].as_str(),Some("blocking"|"correction"|"warning"|"suggestion")) || (status=="passed" && matches!(item["severity"].as_str(),Some("blocking"|"correction"))) || ["evidence","impact","remedy"].iter().any(|field| item[*field].as_str().is_none_or(|text| text.trim().is_empty() || text.len()>1024))
-            })))
+            })
+            || verdict
+                .get("memories")
+                .is_some_and(|v| !crate::colony_knowledge::valid(v))
+            || verdict.get("source_review").is_some_and(|v| {
+                v.as_str()
+                    .is_none_or(|s| s.trim().is_empty() || s.len() > 2048)
+            })
+            || verdict.get("objectives").is_some_and(|value| {
+                value.as_array().is_none_or(|items| {
+                    items.len() > 12
+                        || items.iter().any(|item| {
+                            item.as_object().is_none_or(|fields| fields.len() != 3)
+                                || !matches!(
+                                    item["status"].as_str(),
+                                    Some("passed" | "failed" | "unknown")
+                                )
+                                || (status == "passed" && item["status"] != "passed")
+                                || (status == "unknown" && item["status"] == "failed")
+                                || ["goal", "evidence"].iter().any(|key| {
+                                    item[*key]
+                                        .as_str()
+                                        .is_none_or(|s| s.trim().is_empty() || s.len() > 1024)
+                                })
+                        })
+                })
+            })
+            || verdict.get("findings").is_some_and(|items| {
+                items.as_array().is_none_or(|items| {
+                    items.len() > 12
+                        || items.iter().any(|item| {
+                            item.as_object().is_none_or(|object| object.len() != 4)
+                                || !matches!(
+                                    item["severity"].as_str(),
+                                    Some("blocking" | "correction" | "warning" | "suggestion")
+                                )
+                                || (status == "passed"
+                                    && matches!(
+                                        item["severity"].as_str(),
+                                        Some("blocking" | "correction")
+                                    ))
+                                || ["evidence", "impact", "remedy"].iter().any(|field| {
+                                    item[*field].as_str().is_none_or(|text| {
+                                        text.trim().is_empty() || text.len() > 1024
+                                    })
+                                })
+                        })
+                })
+            })
         {
             return Err(fault(400, "invalid_audit_verdict"));
         }
@@ -728,25 +806,35 @@ impl Store {
             };
         }
         let (job, body) = self.database().audit_submission_context(run)?;
-            if status == "passed" {
-                let evidence = serde_json::from_str::<Value>(&body)?;
-                if job["review_level"] == "L4" && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
-                    return Err(fault(409,"audit_objectives_required"));
-                }
-                if evidence["prior_artifacts_for_comparison_only"].is_array()
-                    && verdict["objectives"].as_array().is_none_or(Vec::is_empty) {
-                    return Err(fault(409,"audit_revision_review_required"));
-                }
-                if evidence["research_evidence"].is_object() && verdict.get("source_review").is_none() {
-                    return Err(fault(409,"audit_source_review_required"));
-                }
-                if evidence["coverage"]["unresolved"].as_array().is_some_and(|gaps| !gaps.is_empty()) {
-                    return Err(fault(409, "audit_coverage_unresolved"));
-                }
-                if evidence["incomplete"] == true || !self.database().audit_evidence_complete(run, body.chars().count())? {
-                    return Err(fault(409, "audit_evidence_incomplete"));
-                }
+        if status == "passed" {
+            let evidence = serde_json::from_str::<Value>(&body)?;
+            if job["review_level"] == "L4"
+                && verdict["objectives"].as_array().is_none_or(Vec::is_empty)
+            {
+                return Err(fault(409, "audit_objectives_required"));
             }
+            if evidence["prior_artifacts_for_comparison_only"].is_array()
+                && verdict["objectives"].as_array().is_none_or(Vec::is_empty)
+            {
+                return Err(fault(409, "audit_revision_review_required"));
+            }
+            if evidence["research_evidence"].is_object() && verdict.get("source_review").is_none() {
+                return Err(fault(409, "audit_source_review_required"));
+            }
+            if evidence["coverage"]["unresolved"]
+                .as_array()
+                .is_some_and(|gaps| !gaps.is_empty())
+            {
+                return Err(fault(409, "audit_coverage_unresolved"));
+            }
+            if evidence["incomplete"] == true
+                || !self
+                    .database()
+                    .audit_evidence_complete(run, body.chars().count())?
+            {
+                return Err(fault(409, "audit_evidence_incomplete"));
+            }
+        }
         self.database().submit_audit_verdict(run, verdict, status)
     }
 }

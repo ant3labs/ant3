@@ -6,12 +6,12 @@
 //! responding peers race to claim atomically. The control plane enforces
 //! only physics: capacity, energy reservation, atomicity. Idle wandering
 //! is unbilled. Presets with failures and no verified success can retire.
+use crate::core_host::roles::AntKind;
 use crate::identity::new_id;
 use crate::{
     settings::{SelfSelectSettings, Settings},
     store::Store,
 };
-use crate::core_host::roles::AntKind;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use serde_json::{Value, json};
@@ -30,11 +30,13 @@ fn wandering_targets(
         .filter(|row| AntKind::takes_ordinary_work(&row.name, &row.version))
         .map(|row| (row.name, row.successes, row.failures))
         .collect::<Vec<_>>();
-    Ok(crate::core_host::algorithms::division::pool_targets_with_limit(
-        &experience,
-        cfg.pool_max as usize,
-        cfg.poor_failures as u32,
-    ))
+    Ok(
+        crate::core_host::algorithms::division::pool_targets_with_limit(
+            &experience,
+            cfg.pool_max as usize,
+            cfg.poor_failures as u32,
+        ),
+    )
 }
 
 struct AssistanceClaimPlan {
@@ -291,8 +293,9 @@ impl Store {
                     agent.energy_spent,
                     2_000,
                 );
-                let threshold =
-                    crate::core_host::algorithms::division::cost_adjusted_threshold(base, efficiency);
+                let threshold = crate::core_host::algorithms::division::cost_adjusted_threshold(
+                    base, efficiency,
+                );
                 if !draw.accepts(stimulus, threshold) {
                     continue;
                 }

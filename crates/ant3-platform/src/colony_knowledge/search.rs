@@ -95,7 +95,9 @@ pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PRes
     let joined = q.split_whitespace().collect::<String>();
     for raw in db.knowledge_ranked_bodies(&expr)? {
         let item = decode(&raw)?;
-        let labels = std::iter::once(&item.topic).chain(item.title.iter()).chain(item.aliases.iter());
+        let labels = std::iter::once(&item.topic)
+            .chain(item.title.iter())
+            .chain(item.aliases.iter());
         let mut exact = false;
         let mut close = false;
         for label in labels {
@@ -113,8 +115,11 @@ pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PRes
             let common = tokens.intersection(&terms).count();
             // A multi-character phrase inside a conversational label can
             // match even when the surrounding question is worded differently.
-            let chars=lower.chars().collect::<Vec<_>>();
-            let interior=chars.windows(4).skip(1).any(|w|w.iter().all(|c|cjk(*c)) && q.contains(&w.iter().collect::<String>()));
+            let chars = lower.chars().collect::<Vec<_>>();
+            let interior = chars
+                .windows(4)
+                .skip(1)
+                .any(|w| w.iter().all(|c| cjk(*c)) && q.contains(&w.iter().collect::<String>()));
             close |= common >= 3 && (common * 4 >= tokens.len() * 3 || interior);
         }
         // Avoid injecting unrelated tasks based solely on generic body words.

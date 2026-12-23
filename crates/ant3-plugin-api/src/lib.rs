@@ -5,21 +5,28 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 pub use tokio_util::sync::CancellationToken;
 
-pub mod tool;
-pub mod model;
-pub mod orchestrator;
-pub mod transport;
+pub mod environment;
+pub mod execution;
+pub mod harness;
 pub mod history;
 pub mod learning;
 pub mod lease;
+pub mod model;
+pub mod orchestrator;
 pub mod runtime;
 pub mod security;
-pub mod execution;
-pub mod environment;
-pub mod harness;
+pub mod tool;
+pub mod transport;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;
@@ -133,7 +140,9 @@ impl Capability {
     {
         Self {
             spec,
-            handler: CapabilityHandler::Json(Arc::new(move |arguments, cancel| Box::pin(handler(arguments, cancel)))),
+            handler: CapabilityHandler::Json(Arc::new(move |arguments, cancel| {
+                Box::pin(handler(arguments, cancel))
+            })),
             revocation: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -143,8 +152,11 @@ impl Capability {
         let spec = tool.spec();
         Self {
             spec: Spec {
-                name: spec.name, description: spec.description, parameters: spec.parameters,
-                mutates: spec.mutates, parallel_safe: tool.parallel_safe(),
+                name: spec.name,
+                description: spec.description,
+                parameters: spec.parameters,
+                mutates: spec.mutates,
+                parallel_safe: tool.parallel_safe(),
             },
             handler: CapabilityHandler::Tool(tool),
             revocation: Arc::new(AtomicBool::new(true)),
@@ -167,21 +179,38 @@ impl Capability {
     }
 
     pub async fn invoke_tool(
-        &self, context: &tool::Context, arguments: Value, cancel: CancellationToken,
+        &self,
+        context: &tool::Context,
+        arguments: Value,
+        cancel: CancellationToken,
         progress: &tool::ToolProgress,
     ) -> tool::Result<tool::ToolOutput> {
-        if !self.active() { return Err(tool::Error::new("plugin_revoked")); }
+        if !self.active() {
+            return Err(tool::Error::new("plugin_revoked"));
+        }
         if let CapabilityHandler::Tool(tool) = &self.handler {
-            if !arguments.is_object() { return Err(tool::Error::new("invalid_tool_arguments")); }
-            if cancel.is_cancelled() { return Err(tool::Error::new("cancelled")); }
-            let output = tool.execute_with_progress(context, arguments, cancel, progress).await?;
+            if !arguments.is_object() {
+                return Err(tool::Error::new("invalid_tool_arguments"));
+            }
+            if cancel.is_cancelled() {
+                return Err(tool::Error::new("cancelled"));
+            }
+            let output = tool
+                .execute_with_progress(context, arguments, cancel, progress)
+                .await?;
             if output.changed && !self.spec.mutates {
                 return Err(tool::Error::new("invalid_read_only_tool_output"));
             }
             return Ok(output);
         }
-        let output = self.invoke(arguments, cancel).await.map_err(tool::Error::new)?;
-        Ok(tool::ToolOutput { content: output.content, changed: output.changed })
+        let output = self
+            .invoke(arguments, cancel)
+            .await
+            .map_err(tool::Error::new)?;
+        Ok(tool::ToolOutput {
+            content: output.content,
+            changed: output.changed,
+        })
     }
 
     pub fn completion(&self, receipt: &tool::Observation) -> Option<String> {
@@ -201,7 +230,9 @@ impl Capability {
     }
 
     pub async fn invoke(&self, arguments: Value, cancel: CancellationToken) -> Result<Output> {
-        if !self.active() { return Err("plugin_revoked".into()); }
+        if !self.active() {
+            return Err("plugin_revoked".into());
+        }
         if !arguments.is_object() {
             return Err("invalid_tool_arguments".into());
         }
@@ -231,13 +262,21 @@ pub trait Plugin: Send + Sync {
     fn manifest(&self) -> &PluginManifest;
     fn capabilities(&self) -> Vec<Capability>;
 
-    fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> { None }
+    fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> {
+        None
+    }
 
-    fn orchestrator(&self) -> Option<Arc<dyn orchestrator::Orchestrator>> { None }
+    fn orchestrator(&self) -> Option<Arc<dyn orchestrator::Orchestrator>> {
+        None
+    }
 
-    fn preset_router(&self) -> Option<Arc<dyn orchestrator::PresetRouter>> { None }
+    fn preset_router(&self) -> Option<Arc<dyn orchestrator::PresetRouter>> {
+        None
+    }
 
-    fn transport_provider(&self) -> Option<Arc<dyn transport::TransportProvider>> { None }
+    fn transport_provider(&self) -> Option<Arc<dyn transport::TransportProvider>> {
+        None
+    }
 
     fn start(&self) -> Result<()> {
         Ok(())
@@ -255,8 +294,10 @@ pub struct StaticPlugin {
 
 impl StaticPlugin {
     pub fn from_tools(id: &str, tools: Vec<Arc<dyn tool::Tool>>) -> Self {
-        Self::new(PluginManifest::new(id, "1.0.0", PluginKind::Tool),
-            tools.into_iter().map(Capability::from_tool).collect())
+        Self::new(
+            PluginManifest::new(id, "1.0.0", PluginKind::Tool),
+            tools.into_iter().map(Capability::from_tool).collect(),
+        )
     }
 
     pub fn new(mut manifest: PluginManifest, capabilities: Vec<Capability>) -> Self {

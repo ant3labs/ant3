@@ -13,23 +13,34 @@ fn new_id() -> String {
 // heartbeat. Dropping the sender on completion, panic or abort stops renewal.
 // Ownership tokens and expiration remain enforced by the database.
 fn heartbeat(
-    store: Host, lease: RunLease, cancel: CancellationToken, period: Duration, ttl: Duration,
+    store: Host,
+    lease: RunLease,
+    cancel: CancellationToken,
+    period: Duration,
+    ttl: Duration,
 ) -> std::io::Result<std::sync::mpsc::Sender<()>> {
     let (stop, receiver) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("ant3-lease".into()).spawn(move || {
-        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(period) {
-            if let Err(error) = store.renew_run_lease(&lease, ttl) {
-                if receiver.try_recv().is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected) {
-                    return;
-                }
-                eprintln!("Cannot renew lease for {}: {error}", lease.run_id);
-                if error.1 == "run_lease_lost" {
-                    cancel.cancel();
-                    return;
+    std::thread::Builder::new()
+        .name("ant3-lease".into())
+        .spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                receiver.recv_timeout(period)
+            {
+                if let Err(error) = store.renew_run_lease(&lease, ttl) {
+                    if receiver
+                        .try_recv()
+                        .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
+                    {
+                        return;
+                    }
+                    eprintln!("Cannot renew lease for {}: {error}", lease.run_id);
+                    if error.1 == "run_lease_lost" {
+                        cancel.cancel();
+                        return;
+                    }
                 }
             }
-        }
-    })?;
+        })?;
     Ok(stop)
 }
 
@@ -64,10 +75,7 @@ async fn run_workers(
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
-    WorkerServices {
-        acp,
-        work_gate,
-    }: WorkerServices,
+    WorkerServices { acp, work_gate }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let worker_id = new_id();
@@ -105,7 +113,10 @@ async fn run_workers(
                 Ok(Some(ClaimedRun { lease, payload })) => {
                     let run = lease.run_id.clone();
                     let cancel = shutdown.child_token();
-                    cancellations.lock().await.insert(run.clone(), cancel.clone());
+                    cancellations
+                        .lock()
+                        .await
+                        .insert(run.clone(), cancel.clone());
                     let store = store.clone();
                     let cancellations = cancellations.clone();
                     let models = active_models;
@@ -121,9 +132,23 @@ async fn run_workers(
                             }
                             Ok(()) => {
                                 let execution_store = store.for_execution(lease.clone());
-                                match heartbeat(store.clone(), lease.clone(), cancel.clone(),
-                                    RUN_LEASE_HEARTBEAT, RUN_LEASE_DURATION) {
-                                    Ok(_guard) => execute(&execution_store, &models, &payload, cancel.clone(), &executors).await,
+                                match heartbeat(
+                                    store.clone(),
+                                    lease.clone(),
+                                    cancel.clone(),
+                                    RUN_LEASE_HEARTBEAT,
+                                    RUN_LEASE_DURATION,
+                                ) {
+                                    Ok(_guard) => {
+                                        execute(
+                                            &execution_store,
+                                            &models,
+                                            &payload,
+                                            cancel.clone(),
+                                            &executors,
+                                        )
+                                        .await
+                                    }
                                     Err(error) => {
                                         eprintln!("Cannot start lease renewal for {run}: {error}");
                                         Err(fault(500, "lease_renewal_unavailable"))

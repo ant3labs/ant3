@@ -116,7 +116,8 @@ impl Store {
             &budget,
         )?;
         validate_required_tools(required_tools, *portable == Some(true))?;
-        let publication = crate::core_host::workshop::swarm::contribution(title, instructions, acceptance);
+        let publication =
+            crate::core_host::workshop::swarm::contribution(title, instructions, acceptance);
         publication.validate()?;
         let scope = format!("swarm:{run}");
         self.database().workshop_open_command(

@@ -3,19 +3,19 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use deno_core::op2;
+use deno_core::v8;
 use deno_core::Extension;
 use deno_core::JsBuffer;
 use deno_core::OpState;
-use deno_core::op2;
-use deno_core::v8;
 use obscura_dom::tree::{AttachShadowError, ShadowRootMode};
 use obscura_dom::{DomTree, NodeData, NodeId};
 #[cfg(feature = "stealth")]
 use obscura_net::StealthHttpClient;
 use obscura_net::{
-    CallbackRegistry, CookieJar, ObscuraHttpClient, RequestInfo, ResourceType, Response,
-    SameSiteContext, same_site,
+    same_site, CallbackRegistry, CookieJar, ObscuraHttpClient, RequestInfo, ResourceType, Response,
+    SameSiteContext,
 };
 #[cfg(feature = "render")]
 use obscura_net::{RequestCredentials, RequestMode, ResourceRequest};
@@ -951,16 +951,16 @@ fn retained_style_mutation(
             let keeps_selector_value = !name.eq_ignore_ascii_case("style");
             Some(
                 obscura_render::AttributeStyleMutation {
-                node,
-                name: name.to_string(),
-                old_value: keeps_selector_value
-                    .then(|| {
+                    node,
+                    name: name.to_string(),
+                    old_value: keeps_selector_value
+                        .then(|| {
                             dom.with_node(node, |node| node.get_attribute(name).map(str::to_owned))
-                        .flatten()
-                    })
-                    .flatten(),
-                new_value: keeps_selector_value.then(|| value.to_string()),
-            }
+                                .flatten()
+                        })
+                        .flatten(),
+                    new_value: keeps_selector_value.then(|| value.to_string()),
+                }
                 .into(),
             )
         }
@@ -973,16 +973,16 @@ fn retained_style_mutation(
             let keeps_selector_value = !arg2.eq_ignore_ascii_case("style");
             Some(
                 obscura_render::AttributeStyleMutation {
-                node,
-                name: arg2.to_string(),
-                old_value: keeps_selector_value
-                    .then(|| {
+                    node,
+                    name: arg2.to_string(),
+                    old_value: keeps_selector_value
+                        .then(|| {
                             dom.with_node(node, |node| node.get_attribute(arg2).map(str::to_owned))
-                        .flatten()
-                    })
-                    .flatten(),
-                new_value: None,
-            }
+                                .flatten()
+                        })
+                        .flatten(),
+                    new_value: None,
+                }
                 .into(),
             )
         }
@@ -3200,8 +3200,8 @@ async fn op_fetch_url(
             );
         }
         let preflight = preflight_request.send().await.map_err(|e| {
-                deno_error::JsErrorBox::generic(format!("CORS preflight failed: {}", e))
-            })?;
+            deno_error::JsErrorBox::generic(format!("CORS preflight failed: {}", e))
+        })?;
 
         // Fetch spec: the preflight response's status must be an ok status
         // before its CORS headers are consulted (#973).
@@ -3232,18 +3232,18 @@ async fn op_fetch_url(
 
         let allowed_methods =
             parse_cors_header_list(preflight.headers(), "access-control-allow-methods")
-        .ok_or_else(|| {
-            deno_error::JsErrorBox::generic(
-                "CORS preflight returned an invalid Access-Control-Allow-Methods value",
-            )
-        })?;
+                .ok_or_else(|| {
+                    deno_error::JsErrorBox::generic(
+                        "CORS preflight returned an invalid Access-Control-Allow-Methods value",
+                    )
+                })?;
         let allowed_headers =
             parse_cors_header_list(preflight.headers(), "access-control-allow-headers")
-        .ok_or_else(|| {
-            deno_error::JsErrorBox::generic(
-                "CORS preflight returned an invalid Access-Control-Allow-Headers value",
-            )
-        })?;
+                .ok_or_else(|| {
+                    deno_error::JsErrorBox::generic(
+                        "CORS preflight returned an invalid Access-Control-Allow-Headers value",
+                    )
+                })?;
         let credentialed = credentials == FetchCredentials::Include;
         if !preflight_allows_method(&req_method, &allowed_methods, credentialed) {
             return Err(deno_error::JsErrorBox::generic(format!(
@@ -3883,10 +3883,10 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        FetchCredentials, ObscuraState, cors_response_allows, cors_unsafe_request_header_names,
-        glob_match, is_cors_safelisted_content_type, is_cors_safelisted_request_header,
-        parse_cors_header_list, preflight_allows_header, preflight_allows_method,
-        sanitize_redirect_headers, validate_fetch_url,
+        cors_response_allows, cors_unsafe_request_header_names, glob_match,
+        is_cors_safelisted_content_type, is_cors_safelisted_request_header, parse_cors_header_list,
+        preflight_allows_header, preflight_allows_method, sanitize_redirect_headers,
+        validate_fetch_url, FetchCredentials, ObscuraState,
     };
     use crate::runtime::ObscuraJsRuntime;
     use obscura_dom::parse_html;
@@ -3946,18 +3946,18 @@ mod tests {
 
     #[cfg(feature = "render")]
     use super::{
-        MAX_PENDING_STYLE_MUTATIONS, ensure_prepared_geometry, ensure_prepared_render,
-        node_is_connected, queue_retained_style_mutation, retained_style_mutation,
-        shadow_including_connected_nodes,
+        ensure_prepared_geometry, ensure_prepared_render, node_is_connected,
+        queue_retained_style_mutation, retained_style_mutation, shadow_including_connected_nodes,
+        MAX_PENDING_STYLE_MUTATIONS,
     };
     #[cfg(feature = "render")]
     use obscura_dom::ShadowRootMode;
 
     use super::read_body_capped;
     use super::url_set_inner;
-    use super::{PBKDF2_MAX_ITERATIONS, PBKDF2_MAX_OUTPUT_BYTES, pbkdf2_derive, push_capped};
     use super::{intercept_fulfill_response, visible_response_headers};
-    use base64::{Engine as _, engine::general_purpose::STANDARD as FULFILL_BASE64};
+    use super::{pbkdf2_derive, push_capped, PBKDF2_MAX_ITERATIONS, PBKDF2_MAX_OUTPUT_BYTES};
+    use base64::{engine::general_purpose::STANDARD as FULFILL_BASE64, Engine as _};
 
     // #1008: URL property setters must follow WHATWG — search/hash keep a bare
     // delimiter as an empty component, and port parses the leading digits.
@@ -4228,7 +4228,7 @@ mod tests {
             1_000,
             PBKDF2_MAX_OUTPUT_BYTES + 1,
         )
-            .expect_err("output length above the cap must be rejected");
+        .expect_err("output length above the cap must be rejected");
         assert!(
             err.to_string().contains("length"),
             "error should name the length cap: {err}"
@@ -4246,7 +4246,7 @@ mod tests {
     // buffer straight from an untrusted u32 length. Each must reject a length
     // above its fixed maximum before allocating, and still work for ordinary
     // inputs. See #910.
-    use super::{HKDF_MAX_OUTPUT_BYTES, RANDOM_BYTES_MAX, hkdf_derive, random_bytes};
+    use super::{hkdf_derive, random_bytes, HKDF_MAX_OUTPUT_BYTES, RANDOM_BYTES_MAX};
 
     #[test]
     fn hkdf_rejects_excessive_output_length() {
@@ -4257,7 +4257,7 @@ mod tests {
             b"info",
             HKDF_MAX_OUTPUT_BYTES + 1,
         )
-            .expect_err("output length above the cap must be rejected");
+        .expect_err("output length above the cap must be rejected");
         assert!(
             err.to_string().contains("exceeds"),
             "error should name the length cap: {err}"
@@ -4746,7 +4746,7 @@ mod tests {
                 &child.index().to_string(),
                 "class\0changed"
             )
-                .is_none(),
+            .is_none(),
             "shadow mutations require a full scoped cascade"
         );
 
@@ -6233,31 +6233,31 @@ fn op_waapi_create(state: &OpState, #[string] input: &str) -> bool {
     state
         .animation_timeline
         .register_waapi(obscura_render::WaapiAnimation {
-        id: input.id,
-        node,
+            id: input.id,
+            node,
             keyframes: input
                 .keyframes
                 .into_iter()
                 .map(|frame| obscura_render::WaapiKeyframe {
-            offset: frame.offset.clamp(0.0, 1.0),
-            opacity: frame.opacity.map(|value| value.clamp(0.0, 1.0)),
-            transform: frame.transform,
+                    offset: frame.offset.clamp(0.0, 1.0),
+                    opacity: frame.opacity.map(|value| value.clamp(0.0, 1.0)),
+                    transform: frame.transform,
                 })
                 .collect(),
-        timing: obscura_render::AnimationTiming {
-            duration_ms: input.duration,
-            delay_ms: input.delay,
-            iteration_count: iterations,
-            direction,
-            fill_mode,
-            play_state: obscura_render::AnimationPlayState::Running,
-        },
-        easing: input.easing_bezier,
-        linear_easing: input.linear_easing,
-        start_time_ms,
-        hold_time_ms: None,
-        play_state: obscura_render::WaapiPlayState::Running,
-    });
+            timing: obscura_render::AnimationTiming {
+                duration_ms: input.duration,
+                delay_ms: input.delay,
+                iteration_count: iterations,
+                direction,
+                fill_mode,
+                play_state: obscura_render::AnimationPlayState::Running,
+            },
+            easing: input.easing_bezier,
+            linear_easing: input.linear_easing,
+            start_time_ms,
+            hold_time_ms: None,
+            play_state: obscura_render::WaapiPlayState::Running,
+        });
     invalidate_waapi_render(&mut state, node);
     true
 }
@@ -7118,8 +7118,8 @@ fn op_resize_observer_measurements(state: &OpState, #[string] nids_json: String)
 
     let style_value = |snapshot: &std::collections::HashMap<&'static str, String>,
                        name: &'static str| {
-            snapshot.get(name).cloned().unwrap_or_default()
-        };
+        snapshot.get(name).cloned().unwrap_or_default()
+    };
     let measurements = nids
         .into_iter()
         .map(|nid| {
@@ -7183,8 +7183,8 @@ fn op_intersection_observer_measurements(state: &OpState, #[string] nids_json: S
 
     let style_value = |snapshot: &std::collections::HashMap<&'static str, String>,
                        name: &'static str| {
-            snapshot.get(name).cloned().unwrap_or_default()
-        };
+        snapshot.get(name).cloned().unwrap_or_default()
+    };
     let measurements = nids
         .into_iter()
         .map(|nid| {

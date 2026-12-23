@@ -35,9 +35,11 @@ impl Database {
     pub fn load_remote_worker_connection(&self) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
-            .query_row("SELECT body FROM remote_worker_connection WHERE id=1", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT body FROM remote_worker_connection WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 

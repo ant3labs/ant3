@@ -1,9 +1,9 @@
-use ant3_plugin_api::lease::RunLease;
-use ant3_storage::error::{Fault, PResult};
 use ant3::{
     Result as HResult,
     session::{Session, SessionStore},
 };
+use ant3_plugin_api::lease::RunLease;
+use ant3_storage::error::{Fault, PResult};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +32,7 @@ impl Store {
         database.prepare_model_experience_views()?;
         let models = super::model_services::load(database.model_service_records()?)?;
         let board_registry = ant3_storage::registry::board::BoardRegistry::new(database.clone());
-        let store=Self {
+        let store = Self {
             database,
             board_registry,
             core_runtime: Arc::new(crate::core_host::CoreRuntime::new()?),
@@ -81,7 +81,9 @@ impl Store {
     pub fn owned_workspace_ids(&self) -> PResult<std::collections::HashSet<String>> {
         self.database.owned_workspace_ids()
     }
-    pub fn desktop_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
+    pub fn desktop_provider_connections(
+        &self,
+    ) -> PResult<std::collections::BTreeMap<String, bool>> {
         self.database.desktop_provider_connections()
     }
     pub fn model_service_records(
@@ -142,7 +144,8 @@ impl Store {
         offset: u64,
         explore: bool,
     ) -> PResult<(Vec<Value>, bool)> {
-        self.database.information_sources(kind, query, limit, offset, explore)
+        self.database
+            .information_sources(kind, query, limit, offset, explore)
     }
     pub fn storage_source_candidates(&self, task: &str, words: &str) -> PResult<Vec<Value>> {
         self.database.source_candidates(task, words)
@@ -177,9 +180,8 @@ impl Store {
         body: &str,
         created_at: i64,
     ) -> PResult<ant3_storage::repositories::workshop::CommandOwner> {
-        self.database.reserve_workshop_command(
-            workshop, key, fingerprint, owner, body, created_at,
-        )
+        self.database
+            .reserve_workshop_command(workshop, key, fingerprint, owner, body, created_at)
     }
     pub fn finish_workshop_command(
         &self,
@@ -200,7 +202,8 @@ impl Store {
         before: i64,
         limit: usize,
     ) -> PResult<Vec<String>> {
-        self.database.stale_workshop_commands(workshop, before, limit)
+        self.database
+            .stale_workshop_commands(workshop, before, limit)
     }
     pub fn touch_workshop_command(&self, workshop: &str, key: &str, at: i64) -> PResult<()> {
         self.database.touch_workshop_command(workshop, key, at)
@@ -252,7 +255,8 @@ impl Store {
             .pending_workshop_checkpoints(workshop, target, now)
     }
     pub fn workshop_lineage_exists(&self, workshop: &str, previous_run: &str) -> PResult<bool> {
-        self.database.workshop_lineage_exists(workshop, previous_run)
+        self.database
+            .workshop_lineage_exists(workshop, previous_run)
     }
     pub fn workshop_lineage(
         &self,
@@ -361,7 +365,8 @@ impl Store {
         peer: &str,
         rows: &[ant3_storage::repositories::workshop::WorkshopKnowledgeRow<'_>],
     ) -> PResult<()> {
-        self.database.replace_workshop_knowledge(workshop, peer, rows)
+        self.database
+            .replace_workshop_knowledge(workshop, peer, rows)
     }
     pub fn workshop_settlement_rows(
         &self,
@@ -408,9 +413,8 @@ impl Store {
         expires: Option<i64>,
         corrected: i64,
     ) -> PResult<bool> {
-        self.database.upsert_learned_memory(
-            id, kind, scope, name, text, observed, expires, corrected,
-        )
+        self.database
+            .upsert_learned_memory(id, kind, scope, name, text, observed, expires, corrected)
     }
     pub fn save_preset_configuration(
         &self,
@@ -422,13 +426,9 @@ impl Store {
         self.database
             .save_preset_configuration(key, instructions, preset, at)
     }
-    pub fn save_workshop_permission_ceiling(
-        &self,
-        peer: &str,
-        body: &str,
-        at: i64,
-    ) -> PResult<()> {
-        self.database.save_workshop_permission_ceiling(peer, body, at)
+    pub fn save_workshop_permission_ceiling(&self, peer: &str, body: &str, at: i64) -> PResult<()> {
+        self.database
+            .save_workshop_permission_ceiling(peer, body, at)
     }
     pub fn replace_workshop_experience(
         &self,
@@ -456,20 +456,18 @@ impl Store {
         version: i64,
         body: &str,
     ) -> PResult<()> {
-        self.database.save_workshop_mirror(workshop, peer, version, body)
+        self.database
+            .save_workshop_mirror(workshop, peer, version, body)
     }
     pub fn workshop_model_started(&self, run: &str) -> PResult<Option<String>> {
         self.database.workshop_model_started(run)
     }
-    pub fn workshop_lineage_agent(
-        &self,
-        workshop: &str,
-        task: &str,
-    ) -> PResult<Option<String>> {
+    pub fn workshop_lineage_agent(&self, workshop: &str, task: &str) -> PResult<Option<String>> {
         self.database.workshop_lineage_agent(workshop, task)
     }
     pub fn mark_workshop_participation_sent(&self, workshop: &str, root: &str) -> PResult<()> {
-        self.database.mark_workshop_participation_sent(workshop, root)
+        self.database
+            .mark_workshop_participation_sent(workshop, root)
     }
     pub fn record_workshop_settlement(
         &self,
@@ -483,7 +481,8 @@ impl Store {
             .record_workshop_settlement(workshop, root, subject, body, at)
     }
     pub fn workshop_root_participation_exists(&self, workshop: &str, task: &str) -> PResult<bool> {
-        self.database.workshop_root_participation_exists(workshop, task)
+        self.database
+            .workshop_root_participation_exists(workshop, task)
     }
     pub fn workshop_activity_rows(
         &self,
@@ -572,12 +571,9 @@ impl Store {
     }
 
     pub(crate) fn session_value(&self, id: &str, session: &Session) -> HResult<Value> {
-        let previous: Session = serde_json::from_value(
-            self.database
-                .load_session_json(id)
-                .map_err(session_error)?,
-        )
-        .map_err(|_| ant3::Error::new("session_storage"))?;
+        let previous: Session =
+            serde_json::from_value(self.database.load_session_json(id).map_err(session_error)?)
+                .map_err(|_| ant3::Error::new("session_storage"))?;
         previous.ensure_supported()?;
         let mut saved = session.clone();
         saved.seal()?;
@@ -594,11 +590,20 @@ impl SessionStore for Store {
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
         let value = self.session_value(id, session)?;
         self.database
-            .save_session_fenced(id, expected_revision, &value, self.execution_lease.as_deref())
-        .map_err(session_error)
+            .save_session_fenced(
+                id,
+                expected_revision,
+                &value,
+                self.execution_lease.as_deref(),
+            )
+            .map_err(session_error)
     }
 }
 
 pub(crate) fn session_error(error: Fault) -> ant3::Error {
-    ant3::Error::new(if error.0 == 409 { error.1.as_str() } else { "session_storage" })
+    ant3::Error::new(if error.0 == 409 {
+        error.1.as_str()
+    } else {
+        "session_storage"
+    })
 }

@@ -3,8 +3,18 @@
 use crate::{Database, PResult};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-pub fn command_response(tx: &Transaction<'_>, scope: &str, key: &str) -> PResult<Option<(String,String)>> {
-    Ok(tx.query_row("SELECT fingerprint,response FROM commands WHERE scope=? AND key=?", params![scope,key], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+pub fn command_response(
+    tx: &Transaction<'_>,
+    scope: &str,
+    key: &str,
+) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT fingerprint,response FROM commands WHERE scope=? AND key=?",
+            params![scope, key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
 
 pub fn set_operation_running(tx: &Transaction<'_>, fleet: &str, at: i64) -> PResult<()> {
@@ -16,24 +26,45 @@ pub fn complete_fleet_operations(tx: &Transaction<'_>, fleet: &str, at: i64) -> 
     Ok(tx.execute("UPDATE commands SET operation_state='completed',operation_finished_at=? WHERE operation_fleet_id=? AND operation_state='running'", params![at,fleet])?)
 }
 
-pub fn insert_platform_command(tx: &Transaction<'_>, key: &str, fingerprint: &str, response: &str) -> PResult<()> {
-    tx.execute("INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)", params![key,fingerprint,response])?;
+pub fn insert_platform_command(
+    tx: &Transaction<'_>,
+    key: &str,
+    fingerprint: &str,
+    response: &str,
+) -> PResult<()> {
+    tx.execute(
+        "INSERT INTO commands(scope,key,fingerprint,response) VALUES('platform',?,?,?)",
+        params![key, fingerprint, response],
+    )?;
     Ok(())
 }
 
-pub fn workspace_command_response(tx: &Transaction<'_>, run: &str, key: &str) -> PResult<Option<(String,String)>> {
-    Ok(tx.query_row("SELECT fingerprint,response FROM commands WHERE scope='workspace:' || ? AND key=?", params![run,key], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+pub fn workspace_command_response(
+    tx: &Transaction<'_>,
+    run: &str,
+    key: &str,
+) -> PResult<Option<(String, String)>> {
+    Ok(tx
+        .query_row(
+            "SELECT fingerprint,response FROM commands WHERE scope='workspace:' || ? AND key=?",
+            params![run, key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
 
-pub fn insert_workspace_command(tx: &Transaction<'_>, run: &str, key: &str, fingerprint: &str, response: &str) -> PResult<()> {
+pub fn insert_workspace_command(
+    tx: &Transaction<'_>,
+    run: &str,
+    key: &str,
+    fingerprint: &str,
+    response: &str,
+) -> PResult<()> {
     tx.execute("INSERT INTO commands(scope,key,fingerprint,response,run_id) VALUES('workspace:' || ?1,?2,?3,?4,?1)", params![run,key,fingerprint,response])?;
     Ok(())
 }
 
-pub fn command_count_for_scope_tx(
-    tx: &rusqlite::Transaction<'_>,
-    scope: &str,
-) -> PResult<usize> {
+pub fn command_count_for_scope_tx(tx: &rusqlite::Transaction<'_>, scope: &str) -> PResult<usize> {
     Ok(tx.query_row(
         "SELECT count(*) FROM commands WHERE scope=?",
         [scope],

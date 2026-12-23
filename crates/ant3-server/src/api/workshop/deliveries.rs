@@ -25,7 +25,12 @@ impl Group {
     fn catalogue(&self, store: &Store, library: Library) -> PResult<Vec<Value>> {
         let local = local(library, store)?;
         Ok(self.with_mirrors(|peers| {
-            ant3_platform::collaboration::workshop::deliveries::catalogue(local, &self.device, library, peers)
+            ant3_platform::collaboration::workshop::deliveries::catalogue(
+                local,
+                &self.device,
+                library,
+                peers,
+            )
         }))
     }
     pub(in crate::api) fn artifacts(&self, store: &Store) -> PResult<Value> {

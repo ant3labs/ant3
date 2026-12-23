@@ -1,4 +1,7 @@
-use crate::{protocol::{ArtifactId, DeviceId, WorkshopId}, transfers::ChunkRange};
+use crate::{
+    protocol::{ArtifactId, DeviceId, WorkshopId},
+    transfers::ChunkRange,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

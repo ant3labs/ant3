@@ -1,10 +1,10 @@
-use ant3_plugin_api::runtime::WorkGate;
 use crate::api::{App, router};
 use crate::desktop_acp;
-use ant3_plugin_api::CancellationToken;
-use ant3_models::Protocol;
 use ant3_models::Models;
+use ant3_models::Protocol;
 use ant3_platform::store::Store;
+use ant3_plugin_api::CancellationToken;
+use ant3_plugin_api::runtime::WorkGate;
 use fs2::FileExt;
 use std::{
     collections::HashMap,
@@ -124,7 +124,15 @@ pub async fn up_with_sharing_report(
     advertised: &[String],
     report: impl FnOnce(&Startup) -> crate::ServerResult<()>,
 ) -> crate::ServerResult<()> {
-    up_with_sharing_until(options,binds,relay,advertised,report,std::future::pending()).await
+    up_with_sharing_until(
+        options,
+        binds,
+        relay,
+        advertised,
+        report,
+        std::future::pending(),
+    )
+    .await
 }
 
 pub async fn up_with_sharing_until(
@@ -275,7 +283,9 @@ pub async fn start_with_desktop_preferences(
     let database = ant3_storage::database::prepare_for_daemon(&data_dir)?;
     let trace_database = database.clone();
     let mut store = Store::open(&database)?;
-    if !kernel.is_empty() { store.apply_kernel_options(&kernel)?; }
+    if !kernel.is_empty() {
+        store.apply_kernel_options(&kernel)?;
+    }
     let acp = match acp_executors {
         Some(path) => ant3_platform::worker_runtime::AcpExecutors::load(&path)?.into(),
         None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,
@@ -294,9 +304,9 @@ pub async fn start_with_desktop_preferences(
         if !path.is_absolute() {
             return Err("ANT3_SHELL_CWD must be an absolute directory".into());
         }
-        let cwd = path
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve ANT3_SHELL_CWD {}: {error}", path.display()))?;
+        let cwd = path.canonicalize().map_err(|error| {
+            format!("cannot resolve ANT3_SHELL_CWD {}: {error}", path.display())
+        })?;
         if !cwd.is_dir() {
             return Err(format!("ANT3_SHELL_CWD {} is not a directory", cwd.display()).into());
         }
@@ -322,7 +332,9 @@ pub async fn start_with_desktop_preferences(
     // daemon has applied workspace and shell settings.
     let worker_host = ant3_platform::worker_runtime::Host::new(Arc::new(store.clone()));
     // Reject incomplete classifier configuration before accepting work.
-    if store.core_enabled()? {ant3_platform::routing::Router::from_env(&configured_models)?;}
+    if store.core_enabled()? {
+        ant3_platform::routing::Router::from_env(&configured_models)?;
+    }
     ant3_platform::worker_runtime::recover_sessions(&worker_host).await?;
     ant3_platform::control_tick::recover(
         &store,
@@ -347,10 +359,8 @@ pub async fn start_with_desktop_preferences(
         work_gate.clone(),
         move || control_acp.snapshot().ids().map(str::to_owned).collect(),
     ));
-    let indexer = ant3_platform::worker_runtime::spawn_colony_indexer(
-        worker_host.clone(),
-        shutdown.clone(),
-    );
+    let indexer =
+        ant3_platform::worker_runtime::spawn_colony_indexer(worker_host.clone(), shutdown.clone());
     let titles = ant3_platform::worker_runtime::spawn_title_generator(
         worker_host.clone(),
         models.clone(),
@@ -376,7 +386,8 @@ pub async fn start_with_desktop_preferences(
     if let Some(group) = crate::api::workshop::start(state, shutdown.clone(), work_gate.clone())? {
         app = app.layer(axum::Extension(group));
     }
-    let app = app.layer(axum::Extension(acp))
+    let app = app
+        .layer(axum::Extension(acp))
         .layer(axum::Extension(work_gate.clone()))
         .layer(axum::Extension(shutdown.clone()));
     let stopped = shutdown.clone();
@@ -386,9 +397,11 @@ pub async fn start_with_desktop_preferences(
         let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
-        control.await.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
-            format!("Control-plane task failed: {error}").into()
-        })?;
+        control
+            .await
+            .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+                format!("Control-plane task failed: {error}").into()
+            })?;
         traces.abort();
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;

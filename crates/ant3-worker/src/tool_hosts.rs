@@ -100,7 +100,11 @@ impl ant3_search::WebHost for ToolHost {
             .mark_useful_site(host, kind, topics)
             .map_err(error)
     }
-    fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<ant3_search::PublicPage>, bool)> {
+    fn public_page(
+        &self,
+        run: &str,
+        url: &str,
+    ) -> Option<(i64, Arc<ant3_search::PublicPage>, bool)> {
         self.store.public_page(run, url)
     }
     fn remember_public_page(&self, run: &str, page: ant3_search::PublicPage) {
@@ -122,7 +126,9 @@ impl ant3_session::SessionHost for ToolHost {
 
 impl ant3_automation::AutomationHost for ToolHost {
     fn execute(&self, name: &str, args: Value) -> Result<Value> {
-        self.store.execute_automation(&self.run, name, args).map_err(error)
+        self.store
+            .execute_automation(&self.run, name, args)
+            .map_err(error)
     }
 }
 

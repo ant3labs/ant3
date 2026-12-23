@@ -43,8 +43,9 @@ pub fn records(tx: &Transaction<'_>) -> PResult<Vec<SkillRecord>> {
 impl Database {
     pub fn user_skill_records(&self) -> PResult<Vec<SkillRecord>> {
         let connection = self.lock()?;
-        let mut statement =
-            connection.prepare("SELECT name,description,instructions,revision FROM user_skills ORDER BY name")?;
+        let mut statement = connection.prepare(
+            "SELECT name,description,instructions,revision FROM user_skills ORDER BY name",
+        )?;
         Ok(statement
             .query_map([], |row| {
                 Ok(SkillRecord {
@@ -160,8 +161,8 @@ impl Database {
 
     pub fn user_skill_summaries(&self) -> PResult<Vec<Value>> {
         let connection = self.lock()?;
-        let mut statement =
-            connection.prepare("SELECT name,description,revision FROM user_skills ORDER BY name")?;
+        let mut statement = connection
+            .prepare("SELECT name,description,revision FROM user_skills ORDER BY name")?;
         statement
             .query_map([], |row| {
                 Ok(json!({

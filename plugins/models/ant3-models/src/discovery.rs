@@ -1,5 +1,5 @@
-use crate::Provider;
 use crate::Protocol;
+use crate::Provider;
 use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 impl Provider {
@@ -16,9 +16,7 @@ impl Provider {
         let mut result: Vec<_> = data
             .iter()
             .filter_map(|model| model["id"].as_str())
-            .filter(|id| {
-                !id.is_empty() && id.len() <= crate::limits::MODEL_SERVICE_MODEL_BYTES
-            })
+            .filter(|id| !id.is_empty() && id.len() <= crate::limits::MODEL_SERVICE_MODEL_BYTES)
             .take(crate::limits::MODEL_SERVICE_MODELS)
             .map(str::to_owned)
             .collect();

@@ -32,9 +32,7 @@ fn recover_running_run(
     let delivery = serde_json::to_string(&("platform", delivery_id(run, resume_count)))?;
     let known = session.as_ref().and_then(|s| s["completed"].get(&delivery));
     if resume_count > 0
-        && known.is_some_and(|report| {
-            report["error"]["code"] == "interrupted_before_dispatch"
-        })
+        && known.is_some_and(|report| report["error"]["code"] == "interrupted_before_dispatch")
         && super::cancel_allowed_tx(tx, run)?
     {
         super::bump_resume_tx(tx, run)?;
@@ -86,4 +84,3 @@ fn delivery_id(run: &str, resume_count: u32) -> String {
         format!("{run}:resume:{resume_count}")
     }
 }
-

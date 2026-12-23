@@ -2,7 +2,9 @@
 //! Observation never dispatches work. Peers may take a check in place or
 //! explicitly recruit through the same atomic opportunity path as open.
 use super::*;
-use crate::core_host::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
+use crate::core_host::algorithms::traces::{
+    TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT, effective_strength_with, penalize, reinforce_with,
+};
 use std::collections::BTreeSet;
 
 pub(crate) use crate::core_host::workshop::demand::trail;
@@ -77,9 +79,7 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
             ))
         })
         .collect::<Vec<_>>();
-    for (seq, query, text, obstacle) in
-        store.database().demand_observations(run, start)?
-    {
+    for (seq, query, text, obstacle) in store.database().demand_observations(run, start)? {
         cursor = seq;
         let amount = if obstacle {
             blocked += 1;
@@ -135,10 +135,7 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
         if current <= 0. || current < settings.traces.perception_threshold || change < 0. {
             continue;
         }
-        if current > 0.
-            && current >= settings.traces.perception_threshold
-            && change >= 0.
-        {
+        if current > 0. && current >= settings.traces.perception_threshold && change >= 0. {
             let signal = json!({
                 "key":key,
                 "objective":a["objective"],
@@ -173,9 +170,9 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
         },
     )?;
     visible.retain(|item| {
-        item["gap_key"].as_str().is_some_and(|key| {
-            result.offered_keys.iter().any(|offered| offered == key)
-        })
+        item["gap_key"]
+            .as_str()
+            .is_some_and(|key| result.offered_keys.iter().any(|offered| offered == key))
     });
     Ok(visible)
 }
@@ -236,7 +233,13 @@ fn probe(
     let mut anchors = terms(&goal);
     let overlaps = |words: &BTreeSet<String>| topics.values().any(|t| !t.words.is_disjoint(words));
     if !overlaps(&anchors) {
-        for prior in store.database().conversation_user_turn(root)?.2.iter().rev() {
+        for prior in store
+            .database()
+            .conversation_user_turn(root)?
+            .2
+            .iter()
+            .rev()
+        {
             anchors = terms(prior);
             if overlaps(&anchors) {
                 break;

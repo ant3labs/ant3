@@ -1,5 +1,5 @@
-use crate::{Models, Provider};
 use crate::Protocol;
+use crate::{Models, Provider};
 use ant3_plugin_api::error::{PResult, fault};
 use serde_json::Value;
 use std::collections::BTreeMap;

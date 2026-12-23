@@ -145,9 +145,14 @@ fn pause_schedule_storage(
     scope_root: &str,
     turn: i64,
 ) -> PResult<Value> {
-    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("pause")
-        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
+        || fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -163,7 +168,9 @@ fn pause_schedule_storage(
     key_valid(&key)?;
     let fingerprint = Value::Object(fields).to_string();
     let scope = format!("platform.schedule.change:{scope_root}:{turn}");
-    store.database().pause_schedule_command(&scope, &key, &fingerprint, &id, now())?;
+    store
+        .database()
+        .pause_schedule_command(&scope, &key, &fingerprint, &id, now())?;
     schedules::list_storage(store, Some(&id))
 }
 
@@ -173,9 +180,14 @@ fn resume_schedule_storage(
     scope_root: &str,
     turn: i64,
 ) -> PResult<Value> {
-    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("resume")
-        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
+        || fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "id" | "command_key"))
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -204,14 +216,9 @@ fn resume_schedule_storage(
         None
     };
     let scope = format!("platform.schedule.change:{scope_root}:{turn}");
-    store.database().resume_schedule_command(
-        &scope,
-        &key,
-        &fingerprint,
-        &id,
-        next_due,
-        at,
-    )?;
+    store
+        .database()
+        .resume_schedule_command(&scope, &key, &fingerprint, &id, next_due, at)?;
     schedules::list_storage(store, Some(&id))
 }
 
@@ -221,10 +228,15 @@ fn update_schedule_reminder_storage(
     scope_root: &str,
     turn: i64,
 ) -> PResult<Value> {
-    let mut fields = args.as_object().cloned().ok_or_else(|| fault(400, "invalid_schedule_change"))?;
+    let mut fields = args
+        .as_object()
+        .cloned()
+        .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("update")
         || fields.get("reminder").and_then(Value::as_bool).is_none()
-        || fields.keys().any(|key| !matches!(key.as_str(), "action" | "id" | "reminder" | "command_key"))
+        || fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "id" | "reminder" | "command_key"))
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -264,12 +276,12 @@ fn update_schedule_fields_storage(
         .cloned()
         .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("update")
-        || fields
-            .keys()
-            .any(|key| !matches!(
+        || fields.keys().any(|key| {
+            !matches!(
                 key.as_str(),
                 "action" | "id" | "title" | "acceptance" | "reminder" | "command_key"
-            ))
+            )
+        })
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -344,12 +356,19 @@ fn update_schedule_rule_storage(
         .cloned()
         .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("update")
-        || fields
-            .keys()
-            .any(|key| !matches!(
+        || fields.keys().any(|key| {
+            !matches!(
                 key.as_str(),
-                "action" | "id" | "title" | "instructions" | "acceptance" | "rule" | "reminder" | "command_key"
-            ))
+                "action"
+                    | "id"
+                    | "title"
+                    | "instructions"
+                    | "acceptance"
+                    | "rule"
+                    | "reminder"
+                    | "command_key"
+            )
+        })
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -396,7 +415,8 @@ fn update_schedule_rule_storage(
     let context = if let Some(instructions) = instructions {
         clear_context = true;
         input.instructions = instructions;
-        let reference = crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference =
+            crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
         store.database().schedule_context(
             &id,
             reference,
@@ -466,12 +486,18 @@ fn update_schedule_instructions_storage(
         .cloned()
         .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("update")
-        || fields
-            .keys()
-            .any(|key| !matches!(
+        || fields.keys().any(|key| {
+            !matches!(
                 key.as_str(),
-                "action" | "id" | "title" | "instructions" | "acceptance" | "reminder" | "command_key"
-            ))
+                "action"
+                    | "id"
+                    | "title"
+                    | "instructions"
+                    | "acceptance"
+                    | "reminder"
+                    | "command_key"
+            )
+        })
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -593,12 +619,18 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
         .cloned()
         .ok_or_else(|| fault(400, "invalid_schedule_change"))?;
     if fields.get("action").and_then(Value::as_str) != Some("create")
-        || fields
-            .keys()
-            .any(|key| !matches!(
+        || fields.keys().any(|key| {
+            !matches!(
                 key.as_str(),
-                "action" | "title" | "instructions" | "acceptance" | "rule" | "reminder" | "command_key"
-            ))
+                "action"
+                    | "title"
+                    | "instructions"
+                    | "acceptance"
+                    | "rule"
+                    | "reminder"
+                    | "command_key"
+            )
+        })
     {
         return Err(fault(400, "invalid_schedule_change"));
     }
@@ -662,10 +694,7 @@ impl Store {
                 "platform.schedule.change" if args["action"].as_str() == Some("create") => {
                     create_schedule_storage(self, args)
                 }
-                "platform.schedule.list" => schedules::list_storage(
-                    self,
-                    args["id"].as_str(),
-                ),
+                "platform.schedule.list" => schedules::list_storage(self, args["id"].as_str()),
                 "platform.schedule.change" if args["action"].as_str() == Some("pause") => {
                     pause_schedule_storage(self, args, &root, turn)
                 }
@@ -700,8 +729,7 @@ impl Store {
                     update_schedule_instructions_storage(self, args, &root, turn)
                 }
                 "platform.schedule.change"
-                    if args["action"].as_str() == Some("update")
-                        && args["rule"].is_object() =>
+                    if args["action"].as_str() == Some("update") && args["rule"].is_object() =>
                 {
                     update_schedule_rule_storage(self, args, &root, turn)
                 }
@@ -712,6 +740,5 @@ impl Store {
             };
         }
         Err(fault(403, "board_claim_required"))
-}
-
+    }
 }

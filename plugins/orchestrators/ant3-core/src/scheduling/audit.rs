@@ -1,5 +1,5 @@
-use crate::{roles::AntKind, board::BoardVerification, collaboration::ReviewLevel};
-use ant3_plugin_api::error::{PResult};
+use crate::{board::BoardVerification, collaboration::ReviewLevel, roles::AntKind};
+use ant3_plugin_api::error::PResult;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Default)]
@@ -30,12 +30,14 @@ pub fn plan(task: &Value, reviewers: Option<Reviewers>) -> PResult<Option<AuditP
         ReviewLevel::L3 | ReviewLevel::L4 => AntKind::Soldier,
     };
     let unavailable = match kind {
-        AntKind::Soldier if !reviewers.soldier => {
-            Some(("soldier_unavailable", "No Soldier reviewer is available, so the L4 professional audit was not completed."))
-        }
-        AntKind::Worker if !reviewers.worker => {
-            Some(("reviewer_unavailable", "No reviewer is available. Human review is required."))
-        }
+        AntKind::Soldier if !reviewers.soldier => Some((
+            "soldier_unavailable",
+            "No Soldier reviewer is available, so the L4 professional audit was not completed.",
+        )),
+        AntKind::Worker if !reviewers.worker => Some((
+            "reviewer_unavailable",
+            "No reviewer is available. Human review is required.",
+        )),
         _ => None,
     };
     let (name, version) = kind.preset();

@@ -12,7 +12,12 @@ use tokio::{
 use crate::limits::ACP_FRAME_BYTES as MAX_FRAME;
 use crate::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
 type ProtocolResult<T> = Result<T, &'static str>;
-type ApprovalContext = (Arc<dyn AcpApprovalProvider>, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>);
+type ApprovalContext = (
+    Arc<dyn AcpApprovalProvider>,
+    String,
+    String,
+    Option<ant3_plugin_api::permissions::ApprovalMode>,
+);
 
 pub(super) struct Session {
     _group: crate::process::Group,
@@ -132,7 +137,16 @@ impl Session {
         changes: Option<&dyn AcpWorkspaceChange>,
         host: &AcpHost,
     ) -> ProtocolResult<Self> {
-        Self::connect(executor, workspace, choice, default_model, changes, host, None).await
+        Self::connect(
+            executor,
+            workspace,
+            choice,
+            default_model,
+            changes,
+            host,
+            None,
+        )
+        .await
     }
 
     pub async fn resume(
@@ -174,17 +188,32 @@ impl Session {
             .current_dir(workspace)
             .env_clear()
             .envs(
-                ["PATH", "HOME", "USER", "TMPDIR", "LANG", "SystemRoot", "USERPROFILE", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA"]
-                    .into_iter()
-                    .chain(executor.inherit_env.iter().map(String::as_str))
-                    .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+                [
+                    "PATH",
+                    "HOME",
+                    "USER",
+                    "TMPDIR",
+                    "LANG",
+                    "SystemRoot",
+                    "USERPROFILE",
+                    "TEMP",
+                    "TMP",
+                    "APPDATA",
+                    "LOCALAPPDATA",
+                ]
+                .into_iter()
+                .chain(executor.inherit_env.iter().map(String::as_str))
+                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        if let Some(change)=changes {change.set_temp(&mut command);}
-        let (mut child, group) = crate::process::spawn(&mut command).map_err(|_| "acp_spawn_failed")?;
+        if let Some(change) = changes {
+            change.set_temp(&mut command);
+        }
+        let (mut child, group) =
+            crate::process::spawn(&mut command).map_err(|_| "acp_spawn_failed")?;
         let mut session = Self {
             _group: group,
             input: child.stdin.take().ok_or("acp_pipe_closed")?,
@@ -226,7 +255,12 @@ impl Session {
             .map(|choice| choice.mcp_servers.clone())
             .unwrap_or_default();
         let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
-        if let Some(resources) = host.context.prepare(supports_http).await.map_err(|_| "colony_memory_bridge_failed")? {
+        if let Some(resources) = host
+            .context
+            .prepare(supports_http)
+            .await
+            .map_err(|_| "colony_memory_bridge_failed")?
+        {
             if let Some(server) = resources.server {
                 servers.retain(|server| server["name"] != "ant3_colony_environment");
                 servers.push(server);
@@ -492,15 +526,24 @@ impl Session {
                     .find(|option| option["kind"] == "reject_once")
                     .and_then(|option| option["optionId"].as_str())
             });
-            let allow = params["options"].as_array().and_then(|options| options.iter().find(|option|option["kind"]=="allow_once")).and_then(|option| option["optionId"].as_str());
+            let allow = params["options"]
+                .as_array()
+                .and_then(|options| options.iter().find(|option| option["kind"] == "allow_once"))
+                .and_then(|option| option["optionId"].as_str());
             let mut choice = reject;
-            if !cancelling && let Some(allow) = allow && Some(allow) != reject
+            if !cancelling
+                && let Some(allow) = allow
+                && Some(allow) != reject
                 && let Some((approval, run, executor, mode)) = &self.approval_context
-                && let Some(title) = params["toolCall"]["title"].as_str().filter(|title| !title.trim().is_empty())
+                && let Some(title) = params["toolCall"]["title"]
+                    .as_str()
+                    .filter(|title| !title.trim().is_empty())
             {
                 let prompt = format!("{executor} · {title}");
                 let kind = params["toolCall"]["kind"].as_str().unwrap_or_default();
-                if mode.is_some_and(|mode| mode.accepts_acp(kind)) || approval.approve(run, &prompt, *mode).await {
+                if mode.is_some_and(|mode| mode.accepts_acp(kind))
+                    || approval.approve(run, &prompt, *mode).await
+                {
                     choice = Some(allow);
                 }
             }

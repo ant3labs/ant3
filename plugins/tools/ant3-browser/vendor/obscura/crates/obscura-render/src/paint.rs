@@ -23,8 +23,9 @@ static FONT_OBLIQUE_BYTES: &[u8] = include_bytes!("../assets/liberation-sans-obl
 static FONT_BOLD_OBLIQUE_BYTES: &[u8] = include_bytes!("../assets/liberation-sans-boldoblique.ttf");
 
 use crate::dom::{
-    RetainedStyleMaps, layout_dom_with_web_fonts_and_retained_styles_with_animation_state,
+    layout_dom_with_web_fonts_and_retained_styles_with_animation_state,
     layout_dom_with_web_fonts_and_stylesheet_cache_for_media_with_animation_state,
+    RetainedStyleMaps,
 };
 
 const DEFAULT_RESOURCE_CACHE_ENTRIES: usize = 512;
@@ -2131,7 +2132,11 @@ fn radius_value_css(value: crate::RadiusValue) -> String {
 fn corner_radius_css(radius: crate::CornerRadius) -> String {
     let x = radius_value_css(radius.x);
     let y = radius_value_css(radius.y);
-    if x == y { x } else { format!("{x} {y}") }
+    if x == y {
+        x
+    } else {
+        format!("{x} {y}")
+    }
 }
 
 fn css_color([r, g, b, a]: [u8; 4]) -> String {
@@ -2734,15 +2739,15 @@ fn prepare_dom_with_dynamic_fonts_and_stylesheet_cache_internal(
     let mut laid = match retained {
         Some((retained, mutations)) => {
             layout_dom_with_web_fonts_and_retained_styles_with_animation_state(
-            tree,
-            viewport,
-            &intrinsic,
-            &fonts,
-            stylesheet_cache,
-            retained,
-            mutations,
-            animation_sample,
-            animation_timeline,
+                tree,
+                viewport,
+                &intrinsic,
+                &fonts,
+                stylesheet_cache,
+                retained,
+                mutations,
+                animation_sample,
+                animation_timeline,
             )
         }
         None => layout_dom_with_web_fonts_and_stylesheet_cache_for_media_with_animation_state(
@@ -4854,7 +4859,7 @@ fn paint_laid_dom_scrolled(
                     (size - 1.0).max(0.0),
                     (size - 1.0).max(0.0),
                 )
-                    .map(PathBuilder::from_rect)
+                .map(PathBuilder::from_rect)
             };
             if let Some(shape) = shape {
                 let mut control_paint = Paint::default();
@@ -6370,10 +6375,10 @@ fn paint_box_shadow(
         ..*rect
     };
     let Some(mut shadow_mask) = rounded_box_clip_mask_radii(
-            shadow_pixmap.width(),
-            shadow_pixmap.height(),
-            &local_rect,
-            border_radii,
+        shadow_pixmap.width(),
+        shadow_pixmap.height(),
+        &local_rect,
+        border_radii,
     ) else {
         return;
     };
@@ -6559,7 +6564,7 @@ pub fn screenshot_png_scrolled_at_animation_time(
     animation_sample_time: crate::AnimationSampleTime,
 ) -> Option<Vec<u8>> {
     paint_dom_scrolled_at_animation_time(tree, viewport, base_url, scroll, animation_sample_time)
-    .and_then(|pixmap| pixmap.encode_png().ok())
+        .and_then(|pixmap| pixmap.encode_png().ok())
 }
 
 pub fn screenshot_png_scrolled_at_animation_time_with_surface_color(
@@ -6634,8 +6639,8 @@ pub fn screenshot_prepared_with_scroll_and_surface_color(
     surface_color: [u8; 4],
 ) -> Option<Vec<u8>> {
     paint_prepared_with_scroll_and_surface_color(tree, prepared, resources, scroll, surface_color)?
-    .encode_png()
-    .ok()
+        .encode_png()
+        .ok()
 }
 
 pub fn screenshot_prepared_with_scroll_and_surface_color_and_canvas_surfaces(
@@ -10058,26 +10063,26 @@ fn svg_image_intrinsic_metadata(bytes: &[u8]) -> Option<crate::ReplacedIntrinsic
             let end = remaining
                 .char_indices()
                 .find_map(|(index, ch)| match quote {
-                Some(open) if ch == open => {
-                    quote = None;
-                    None
-                }
-                Some(_) => None,
-                None if ch == '\'' || ch == '"' => {
-                    quote = Some(ch);
-                    None
-                }
-                None if ch == '[' => {
-                    subset_depth += 1;
-                    None
-                }
-                None if ch == ']' => {
-                    subset_depth = subset_depth.saturating_sub(1);
-                    None
-                }
-                None if ch == '>' && subset_depth == 0 => Some(index),
-                None => None,
-            })?;
+                    Some(open) if ch == open => {
+                        quote = None;
+                        None
+                    }
+                    Some(_) => None,
+                    None if ch == '\'' || ch == '"' => {
+                        quote = Some(ch);
+                        None
+                    }
+                    None if ch == '[' => {
+                        subset_depth += 1;
+                        None
+                    }
+                    None if ch == ']' => {
+                        subset_depth = subset_depth.saturating_sub(1);
+                        None
+                    }
+                    None if ch == '>' && subset_depth == 0 => Some(index),
+                    None => None,
+                })?;
             remaining = remaining[end + 1..].trim_start();
             continue;
         }
@@ -10493,11 +10498,11 @@ fn has_inline_svg_text(tree: &DomTree) -> bool {
     crate::dom::rendered_descendants(tree, tree.document())
         .into_iter()
         .any(|nid| {
-        tree.get_node(nid).is_some_and(|node| {
+            tree.get_node(nid).is_some_and(|node| {
                 node.as_element().is_some_and(|name| {
                     matches!(name.local.as_ref(), "text" | "tspan" | "textPath")
                 })
-        })
+            })
         })
 }
 
@@ -11748,12 +11753,10 @@ mod tests {
         .expect("the real root after a comment");
         assert_eq!(commented.natural_size(), Some((12.0, 8.0)));
 
-        assert!(
-            svg_image_intrinsic_metadata(
+        assert!(svg_image_intrinsic_metadata(
             br#"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='20'><g>"#,
         )
-            .is_none()
-        );
+        .is_none());
     }
 
     #[test]
@@ -12006,11 +12009,9 @@ mod tests {
             cache.get_or_load(font, true).is_none(),
             "a repeated miss is reported once"
         );
-        assert!(
-            cache
+        assert!(cache
             .get_or_load_image(image, ImageRequestProfile::CorsInclude)
-                .is_none()
-        );
+            .is_none());
         assert!(cache.has_sync_misses());
         assert_eq!(
             cache.take_sync_misses(),
@@ -12031,11 +12032,9 @@ mod tests {
         assert!(!cache.has_sync_misses(), "a hit is not a miss");
 
         cache.set_sync_loading_enabled(true);
-        assert!(
-            cache
+        assert!(cache
             .get_or_load("https://example.test/other.png", false)
-                .is_some()
-        );
+            .is_some());
         assert!(
             !cache.has_sync_misses(),
             "the synchronous compatibility loader never reports a miss"
@@ -12051,23 +12050,17 @@ mod tests {
         );
         cache.set_sync_loading_enabled(false);
 
-        assert!(
-            cache
+        assert!(cache
             .get_or_load("https://example.test/first.png", false)
-                .is_none()
-        );
-        assert!(
-            cache
+            .is_none());
+        assert!(cache
             .get_or_load("https://example.test/second.png", false)
-                .is_none()
-        );
+            .is_none());
         assert_eq!(cache.take_sync_misses().len(), 1);
 
-        assert!(
-            cache
+        assert!(cache
             .get_or_load("https://example.test/second.png", false)
-                .is_none()
-        );
+            .is_none());
         assert_eq!(
             cache.take_sync_misses().len(),
             1,
@@ -16168,7 +16161,7 @@ mod tests {
         );
 
         let pixels = paint_prepared_with_scroll(&tree, &mut prepared, &mut resources, &scrolled)
-        .expect("paint");
+            .expect("paint");
         let plain_pixel = pixels.pixel(10, 10).unwrap();
         let percent_pixel = pixels.pixel(130, 65).unwrap();
         let fixed_pixel = pixels.pixel(250, 10).unwrap();
@@ -16242,7 +16235,7 @@ mod tests {
             "a viewport-fixed boundary must clear document-space overflow clips",
         );
         let resolved = paint_prepared_with_scroll(&tree, &mut prepared, &mut resources, &scroll)
-                .expect("resolved paint");
+            .expect("resolved paint");
         let resolved_pixel = resolved.pixel(155, 15).unwrap();
         assert!(
             resolved_pixel.green() > 240 && resolved_pixel.red() < 20 && resolved_pixel.blue() < 20,
@@ -16401,7 +16394,7 @@ mod tests {
         );
 
         let pixels = paint_prepared_with_scroll(&tree, &mut prepared, &mut resources, &scrolled)
-        .expect("paint");
+            .expect("paint");
         let pixel = pixels.pixel(10, 7).unwrap();
         assert!(pixel.green() > 240 && pixel.red() < 20 && pixel.blue() < 20);
     }
@@ -17340,16 +17333,16 @@ mod tests {
         let mut oracle_cache = crate::css::StylesheetCache::default();
         let mut oracle_timeline = make_timeline();
         let mut oracle = prepare_dom_with_dynamic_fonts_and_stylesheet_cache_with_animation_state(
-                &tree,
-                viewport,
-                None,
-                &mut oracle_resources,
-                &[],
-                &mut oracle_cache,
-                crate::AnimationSample::document(500.0),
-                &mut oracle_timeline,
-            )
-            .expect("forced-full oracle");
+            &tree,
+            viewport,
+            None,
+            &mut oracle_resources,
+            &[],
+            &mut oracle_cache,
+            crate::AnimationSample::document(500.0),
+            &mut oracle_timeline,
+        )
+        .expect("forced-full oracle");
 
         assert_eq!(candidate.layout.rects, oracle.layout.rects);
         assert_eq!(
@@ -17369,11 +17362,9 @@ mod tests {
             candidate.scroll_container_nodes().collect::<Vec<_>>(),
             oracle.scroll_container_nodes().collect::<Vec<_>>(),
         );
-        assert!(
-            candidate
-                .scroll_container_nodes()
-                .any(|node| node == scroller)
-        );
+        assert!(candidate
+            .scroll_container_nodes()
+            .any(|node| node == scroller));
         for node in [moving, affine, overflow] {
             assert_eq!(
                 format!("{:?}", candidate.layout.styles[&node]),
@@ -17428,7 +17419,7 @@ mod tests {
         .expect("candidate pixels");
         let oracle_pixels =
             paint_prepared_with_scroll(&tree, &mut oracle, &mut oracle_resources, &oracle_scroll)
-        .expect("oracle pixels");
+                .expect("oracle pixels");
         assert_eq!(candidate_pixels.data(), oracle_pixels.data());
     }
 

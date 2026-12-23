@@ -24,8 +24,14 @@ pub struct ContinueBoardTaskCommand<'a> {
     pub notes_limit: usize,
 }
 
-fn receipt(tx: &Transaction<'_>, task: &str, recent_reviews: usize, notes_limit: usize) -> PResult<Value> {
-    let mut value = crate::repositories::board_view::task_view(tx, task, recent_reviews, notes_limit)?;
+fn receipt(
+    tx: &Transaction<'_>,
+    task: &str,
+    recent_reviews: usize,
+    notes_limit: usize,
+) -> PResult<Value> {
+    let mut value =
+        crate::repositories::board_view::task_view(tx, task, recent_reviews, notes_limit)?;
     value["review_state"] = Value::Null;
     value["verification"] = Value::Null;
     value["trace"] = Value::Null;
@@ -53,7 +59,10 @@ fn receipt(tx: &Transaction<'_>, task: &str, recent_reviews: usize, notes_limit:
 
 fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -> PResult<Value> {
     if let Some(value) = crate::repositories::board_transitions::replay(
-        tx, "publish", command.key, command.fingerprint,
+        tx,
+        "publish",
+        command.key,
+        command.fingerprint,
     )? {
         return Ok(value);
     }
@@ -61,24 +70,38 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
     let previous = crate::repositories::board::task_base(tx, command.task)?
         .ok_or_else(|| fault(404, "board_task_not_found"))?;
     if previous["root_id"] != command.task
-        || !matches!(previous["state"].as_str(), Some("completed" | "failed" | "cancelled" | "interrupted" | "blocked"))
+        || !matches!(
+            previous["state"].as_str(),
+            Some("completed" | "failed" | "cancelled" | "interrupted" | "blocked")
+        )
     {
         return Err(fault(409, "board_task_not_finished"));
     }
     if crate::repositories::board::active_root_count(tx)? >= command.max_active_roots {
         return Err(fault(409, "board_root_limit"));
     }
-    let (attachment_count, attachment_bytes) = crate::registry::board::attachment_usage(tx, command.task)?;
-    let new_bytes = command.attachments.iter().map(|file| file.content.len()).sum::<usize>();
+    let (attachment_count, attachment_bytes) =
+        crate::registry::board::attachment_usage(tx, command.task)?;
+    let new_bytes = command
+        .attachments
+        .iter()
+        .map(|file| file.content.len())
+        .sum::<usize>();
     if attachment_count + command.attachments.len() > command.max_attachments
         || attachment_bytes + new_bytes > command.max_attachment_bytes
     {
         return Err(fault(413, "task_attachments_limit"));
     }
     if !command.attachments.is_empty() {
-        let records = command.attachments.iter().map(|file| crate::registry::board::AttachmentRecord {
-            name: file.name, media_type: file.media_type, content: file.content,
-        }).collect::<Vec<_>>();
+        let records = command
+            .attachments
+            .iter()
+            .map(|file| crate::registry::board::AttachmentRecord {
+                name: file.name,
+                media_type: file.media_type,
+                content: file.content,
+            })
+            .collect::<Vec<_>>();
         crate::registry::board::insert_attachments(tx, command.task, attachment_count, &records)?;
     }
     crate::repositories::board_titles::delete_title_job(tx, command.task)?;
@@ -135,17 +158,23 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
         }),
         command.at,
     )?;
-    let response = receipt(tx, command.task, command.recent_reviews, command.notes_limit)?;
+    let response = receipt(
+        tx,
+        command.task,
+        command.recent_reviews,
+        command.notes_limit,
+    )?;
     crate::repositories::board_transitions::receipt(
-        tx, "publish", command.key, command.fingerprint, response,
+        tx,
+        "publish",
+        command.key,
+        command.fingerprint,
+        response,
     )
 }
 
 impl crate::Database {
-    pub fn continue_board_task(
-        &self,
-        command: ContinueBoardTaskCommand<'_>,
-    ) -> PResult<Value> {
+    pub fn continue_board_task(&self, command: ContinueBoardTaskCommand<'_>) -> PResult<Value> {
         self.immediate_transaction(|tx| continue_task(tx, &command))
     }
 }

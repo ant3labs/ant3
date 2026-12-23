@@ -1,6 +1,6 @@
 //! Workspace messages and task conversations backed by the persistent event ledger.
-use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 
 use crate::language::Language;
@@ -26,7 +26,11 @@ impl Store {
         reply_to: Option<i64>,
     ) -> PResult<Value> {
         let text = text.trim();
-        if key.is_empty() || key.len() > crate::limits::CHAT_COMMAND_KEY_BYTES || text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
+        if key.is_empty()
+            || key.len() > crate::limits::CHAT_COMMAND_KEY_BYTES
+            || text.is_empty()
+            || text.len() > crate::limits::CHAT_MESSAGE_BYTES
+        {
             return Err(fault(400, "invalid_channel_message"));
         }
         let prior = channel_message(self.database().post_channel_message(
@@ -44,7 +48,10 @@ impl Store {
     pub fn channel_messages(&self, before: Option<i64>) -> PResult<Value> {
         let mut messages = self
             .database()
-            .chat_messages_before(before.unwrap_or(i64::MAX), crate::limits::CHAT_MESSAGE_PAGE + 1)?
+            .chat_messages_before(
+                before.unwrap_or(i64::MAX),
+                crate::limits::CHAT_MESSAGE_PAGE + 1,
+            )?
             .into_iter()
             .map(channel_message)
             .collect::<PResult<Vec<_>>>()?;
@@ -125,7 +132,11 @@ impl Store {
         language: Language,
     ) -> PResult<Value> {
         let rows = self.database().chat_activity_rows(
-            root, after, before, milestones, crate::limits::CHAT_EVENT_PAGE + 1,
+            root,
+            after,
+            before,
+            milestones,
+            crate::limits::CHAT_EVENT_PAGE + 1,
         )?;
         let mut events = rows.into_iter().map(|row| {
             let (seq,kind,subject,body,at,root,task,instance,run,preset) = (
@@ -194,15 +205,21 @@ impl Store {
 }
 
 fn acp_activity(kind: &str, mut body: Value, language: Language) -> Value {
-    let executor = body["executor"].as_str().unwrap_or_else(|| language.text("外部智能体"));
+    let executor = body["executor"]
+        .as_str()
+        .unwrap_or_else(|| language.text("外部智能体"));
     let (summary, detail) = match kind {
         "execution.acp_started" => (language.format("正在运行 {}", executor), Value::Null),
         "execution.acp_update" => {
             let update = &body["update"];
-            let update_kind = update["sessionUpdate"].as_str().unwrap_or_else(|| language.text("收到更新"));
+            let update_kind = update["sessionUpdate"]
+                .as_str()
+                .unwrap_or_else(|| language.text("收到更新"));
             let label = match update_kind {
                 "plan" => language.text("执行计划"),
-                "tool_call" | "tool_call_update" => update["title"].as_str().unwrap_or_else(|| language.text("工具执行")),
+                "tool_call" | "tool_call_update" => update["title"]
+                    .as_str()
+                    .unwrap_or_else(|| language.text("工具执行")),
                 "agent_message_chunk" => language.text("回复内容"),
                 "agent_thought_chunk" => language.text("思考内容"),
                 "user_message_chunk" => language.text("输入回显"),
@@ -239,14 +256,21 @@ fn acp_activity(kind: &str, mut body: Value, language: Language) -> Value {
                     }
                 }
             }
-            (format!("{executor} · {}", language.text("执行回执")), result)
+            (
+                format!("{executor} · {}", language.text("执行回执")),
+                result,
+            )
         }
         "execution.acp_error" => {
-            let message = body["error"]["message"].as_str().unwrap_or_else(|| language.text("返回错误"));
+            let message = body["error"]["message"]
+                .as_str()
+                .unwrap_or_else(|| language.text("返回错误"));
             (format!("{executor} · {message}"), body["error"].clone())
         }
         "execution.acp_failed" => {
-            let error = body["error"].as_str().unwrap_or_else(|| language.text("执行未完成"));
+            let error = body["error"]
+                .as_str()
+                .unwrap_or_else(|| language.text("执行未完成"));
             (format!("{executor} · {error}"), Value::Null)
         }
         _ => return body,

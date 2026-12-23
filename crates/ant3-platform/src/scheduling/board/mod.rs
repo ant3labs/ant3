@@ -12,12 +12,9 @@ mod schedules;
 mod titles;
 mod web_pages;
 pub(crate) mod workshop;
-use crate::identity::new_id;
-use crate::{
-    settings::Settings,
-    store::Store,
-};
 use crate::core_host::roles::AntKind;
+use crate::identity::new_id;
+use crate::{settings::Settings, store::Store};
 use ant3_plugin_api::identity::valid_name;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
@@ -75,13 +72,11 @@ pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PR
 fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
     schedules::project_storage(&mut value)?;
     let control = value["_run_control"].take();
-    if !control.is_null()
-    {
+    if !control.is_null() {
         value["run_control"] = control;
     }
     let wait = value["_run_wait"].take();
-    if !wait.is_null()
-    {
+    if !wait.is_null() {
         value["run_wait"] = wait;
     }
     let reviews = value["reviews"].as_array().cloned().unwrap_or_default();
@@ -188,7 +183,6 @@ pub use crate::core_host::protocol::execution::{requires_public_lookup, task_pro
 
 pub(crate) use crate::core_host::protocol::execution::preview;
 
-
 impl Store {
     pub fn execution_prompt(&self, t: &Value) -> PResult<String> {
         let task_id = t["id"]
@@ -223,7 +217,9 @@ impl Store {
                 shared.as_object_mut().unwrap().remove("acceptance");
             }
             if let Some(items) = shared["opportunities"].as_array_mut() {
-                items.sort_by_key(|item| matches!(item["state"].as_str(), Some("completed" | "cancelled")));
+                items.sort_by_key(|item| {
+                    matches!(item["state"].as_str(), Some("completed" | "cancelled"))
+                });
                 let omitted = items.len().saturating_sub(16);
                 items.truncate(16);
                 shared["omitted_opportunities"] = json!(omitted);
@@ -234,8 +230,13 @@ impl Store {
             input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
         }
-        for answer in self.database().prior_answers(task_id, t["root_id"].as_str().unwrap_or_default())? {
-            input.push_str("\nPrior user clarification (newest first, use the answer and do not ask again): ");
+        for answer in self
+            .database()
+            .prior_answers(task_id, t["root_id"].as_str().unwrap_or_default())?
+        {
+            input.push_str(
+                "\nPrior user clarification (newest first, use the answer and do not ask again): ",
+            );
             input.push_str(&answer[..answer.floor_char_boundary(4096)]);
         }
         Ok(input)
@@ -366,7 +367,10 @@ impl Store {
         {
             let instance = self
                 .database()
-                .resolve_resource(ant3_storage::registry::resources::ResourceKind::Instance, instance)?
+                .resolve_resource(
+                    ant3_storage::registry::resources::ResourceKind::Instance,
+                    instance,
+                )?
                 .ok_or_else(|| fault(400, "invalid_reply_target"))?;
             Some(self.database().reply_context(
                 &simple_id,
@@ -391,7 +395,8 @@ impl Store {
         let review_level = review_level
             .as_str()
             .ok_or_else(|| fault(500, "invalid_review_level"))?;
-        let reference = crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference =
+            crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
         let context = if let Some(route) = &reply_route {
             route.context.clone()
         } else if let Some(reference) = reference {
@@ -423,32 +428,41 @@ impl Store {
                 "review_state":Value::Null,
                 "workshop":Value::Null
             }));
-            Some((route.preset_name.clone(), route.preset_version.clone(), target_snapshot, prompt))
+            Some((
+                route.preset_name.clone(),
+                route.preset_version.clone(),
+                target_snapshot,
+                prompt,
+            ))
         } else {
             None
         };
         let max_workers = self.max_concurrent_runs()?;
         let max_agents_per_root = self.max_agents_per_root()?;
-        let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
-            ant3_storage::repositories::board_publish::RoutePublication {
-                name,
-                version,
-                snapshot,
-                prompt,
-                reason: "operator_directed_follow_up",
-                max_workers,
-                max_agents_per_root,
-                max_instances: crate::limits::INSTANCES,
-            }
-        });
+        let route = route_storage
+            .as_ref()
+            .map(|(name, version, snapshot, prompt)| {
+                ant3_storage::repositories::board_publish::RoutePublication {
+                    name,
+                    version,
+                    snapshot,
+                    prompt,
+                    reason: "operator_directed_follow_up",
+                    max_workers,
+                    max_agents_per_root,
+                    max_instances: crate::limits::INSTANCES,
+                }
+            });
         let inline_attachments = match &attachments {
             PublicationFiles::Inline(files) => files
                 .iter()
-                .map(|file| ant3_storage::repositories::board_publish::InlineAttachment {
-                    name: &file.name,
-                    media_type: &file.media_type,
-                    content: &file.content,
-                })
+                .map(
+                    |file| ant3_storage::repositories::board_publish::InlineAttachment {
+                        name: &file.name,
+                        media_type: &file.media_type,
+                        content: &file.content,
+                    },
+                )
                 .collect::<Vec<_>>(),
             PublicationFiles::Preserved(_) => Vec::new(),
         };
@@ -537,55 +551,57 @@ impl Store {
         let fingerprint =
             serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
         let previous = self.board_task(id)?;
-            let mut context = self.database().schedule_context(
+        let mut context = self.database().schedule_context(
+            id,
+            Some(id),
+            crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+            crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
+        )?;
+        let route_storage = if let Some(instance) = reply_to {
+            let (source, _) = crate::core_host::board::task_reference(&input.instructions)
+                .ok_or_else(|| fault(400, "invalid_reply_target"))?;
+            let instance = self
+                .database()
+                .resolve_resource(
+                    ant3_storage::registry::resources::ResourceKind::Instance,
+                    instance,
+                )?
+                .ok_or_else(|| fault(400, "invalid_reply_target"))?;
+            let reply = self.database().reply_context(
                 id,
-                Some(id),
+                source,
+                &instance,
                 crate::core_host::limits::CONVERSATION_RECENT_TURNS,
                 crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
-            let route_storage = if let Some(instance) = reply_to {
-                let (source, _) = crate::core_host::board::task_reference(&input.instructions)
-                    .ok_or_else(|| fault(400, "invalid_reply_target"))?;
-                let instance = self
-                    .database()
-                    .resolve_resource(
-                        ant3_storage::registry::resources::ResourceKind::Instance,
-                        instance,
-                    )?
-                    .ok_or_else(|| fault(400, "invalid_reply_target"))?;
-                let reply = self.database().reply_context(
-                    id,
-                    source,
-                    &instance,
-                    crate::core_host::limits::CONVERSATION_RECENT_TURNS,
-                    crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
-                )?;
-                context = reply.context;
-                let body = self
-                    .database()
-                    .active_definition(&reply.preset_name, &reply.preset_version)?
-                    .ok_or_else(|| fault(404, "preset_not_found"))?;
-                let target = crate::presets::instantiate_configured_storage(
-                    self,
-                    serde_json::from_str(&body)?,
-                    &serde_json::Map::new(),
-                )?;
-                let snapshot = target.to_string();
-                let prompt = crate::core_host::protocol::execution::task_prompt(&json!({
-                    "instructions":request.instructions,
-                    "acceptance":request.acceptance,
-                    "result":Value::Null,
-                    "previous_result":Value::Null,
-                    "review_state":Value::Null,
-                    "workshop":Value::Null
-                }));
-                Some((reply.preset_name, reply.preset_version, snapshot, prompt))
-            } else {
-                None
-            };
-            let max_workers = self.max_concurrent_runs()?;
-            let max_agents_per_root = self.max_agents_per_root()?;
-            let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
+            context = reply.context;
+            let body = self
+                .database()
+                .active_definition(&reply.preset_name, &reply.preset_version)?
+                .ok_or_else(|| fault(404, "preset_not_found"))?;
+            let target = crate::presets::instantiate_configured_storage(
+                self,
+                serde_json::from_str(&body)?,
+                &serde_json::Map::new(),
+            )?;
+            let snapshot = target.to_string();
+            let prompt = crate::core_host::protocol::execution::task_prompt(&json!({
+                "instructions":request.instructions,
+                "acceptance":request.acceptance,
+                "result":Value::Null,
+                "previous_result":Value::Null,
+                "review_state":Value::Null,
+                "workshop":Value::Null
+            }));
+            Some((reply.preset_name, reply.preset_version, snapshot, prompt))
+        } else {
+            None
+        };
+        let max_workers = self.max_concurrent_runs()?;
+        let max_agents_per_root = self.max_agents_per_root()?;
+        let route = route_storage
+            .as_ref()
+            .map(|(name, version, snapshot, prompt)| {
                 ant3_storage::repositories::board_publish::RoutePublication {
                     name,
                     version,
@@ -597,42 +613,48 @@ impl Store {
                     max_instances: crate::limits::INSTANCES,
                 }
             });
-            let attachments = files.iter().map(|file| {
-                ant3_storage::repositories::board_publish::InlineAttachment {
+        let attachments = files
+            .iter()
+            .map(
+                |file| ant3_storage::repositories::board_publish::InlineAttachment {
                     name: &file.name,
                     media_type: &file.media_type,
                     content: &file.content,
-                }
-            }).collect::<Vec<_>>();
-        self.database().continue_board_task(
-                ant3_storage::repositories::board_continuation::ContinueBoardTaskCommand {
-                    key,
-                    fingerprint: &fingerprint,
-                    task: id,
-                    title: &request.title,
-                    instructions: &input.instructions,
-                    acceptance: &input.acceptance,
-                    context: context.as_deref(),
-                    route,
-                    previous: &previous,
-                    attachments: &attachments,
-                    max_attachments: MAX_ATTACHMENTS,
-                    max_attachment_bytes: MAX_ATTACHMENT_BYTES,
-                    at: now(),
-                    max_active_roots: crate::core_host::limits::BOARD_ACTIVE_ROOTS,
-                    max_agents_per_root: self.max_agents_per_root()?,
-                    recent_reviews: crate::core_host::limits::BOARD_RECENT_REVIEWS,
-                    notes_limit: crate::core_host::limits::BOARD_NOTES_PER_ROOT,
                 },
+            )
+            .collect::<Vec<_>>();
+        self.database().continue_board_task(
+            ant3_storage::repositories::board_continuation::ContinueBoardTaskCommand {
+                key,
+                fingerprint: &fingerprint,
+                task: id,
+                title: &request.title,
+                instructions: &input.instructions,
+                acceptance: &input.acceptance,
+                context: context.as_deref(),
+                route,
+                previous: &previous,
+                attachments: &attachments,
+                max_attachments: MAX_ATTACHMENTS,
+                max_attachment_bytes: MAX_ATTACHMENT_BYTES,
+                at: now(),
+                max_active_roots: crate::core_host::limits::BOARD_ACTIVE_ROOTS,
+                max_agents_per_root: self.max_agents_per_root()?,
+                recent_reviews: crate::core_host::limits::BOARD_RECENT_REVIEWS,
+                notes_limit: crate::core_host::limits::BOARD_NOTES_PER_ROOT,
+            },
         )
     }
 
     pub fn board_task(&self, id: &str) -> PResult<Value> {
-        task_from_storage(self, self.database().board_task_view(
-            id,
-            crate::core_host::limits::BOARD_RECENT_REVIEWS,
-            crate::core_host::limits::BOARD_NOTES_PER_ROOT,
-        )?)
+        task_from_storage(
+            self,
+            self.database().board_task_view(
+                id,
+                crate::core_host::limits::BOARD_RECENT_REVIEWS,
+                crate::core_host::limits::BOARD_NOTES_PER_ROOT,
+            )?,
+        )
     }
     /// Page completed tasks independently of the bounded active board.
     pub fn completed_work(&self, before: Option<i64>) -> PResult<Value> {
@@ -667,7 +689,9 @@ impl Store {
             agents.extend(self.database().root_agents(root)?);
         }
         let count = self.database().board_root_count()?;
-        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":crate::core_host::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+        Ok(
+            json!({"tasks":tasks,"agents":agents,"root_limit":crate::core_host::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}),
+        )
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
         self.routing_pending(true)
@@ -678,8 +702,7 @@ impl Store {
         let entries = candidates
             .into_iter()
             .filter(|candidate| {
-                candidate.available_energy > 0
-                    && candidate.cooled_at.is_none_or(|at| at <= now())
+                candidate.available_energy > 0 && candidate.cooled_at.is_none_or(|at| at <= now())
             })
             .map(|candidate| {
                 let strength = candidate
@@ -705,14 +728,13 @@ impl Store {
             settings.traces.exploration,
             now() as u64,
         );
-        order
-            .iter()
-            .map(|id| self.board_task(id))
-            .collect()
+        order.iter().map(|id| self.board_task(id)).collect()
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > crate::core_host::limits::TASK_PROGRESS_BYTES {
+        if message.trim().is_empty()
+            || message.len() > crate::core_host::limits::TASK_PROGRESS_BYTES
+        {
             return Err(fault(400, "invalid_board_progress"));
         }
         let fingerprint = json!({"message":message}).to_string();
@@ -822,33 +844,32 @@ impl Store {
         let recent = self
             .database()
             .peer_web_receipt(run, url, now() - 900_000)?;
-            let Some((at, content)) = recent else {
-                return Ok(None);
+        let Some((at, content)) = recent else {
+            return Ok(None);
+        };
+        let mut page: Value = serde_json::from_str(&content)?;
+        if page["error"].is_string() {
+            let age = now() - at;
+            let retry_after = match (page["error"].as_str(), page["details"]["status"].as_i64()) {
+                (Some("web_http_error"), Some(404 | 410)) => 900_000,
+                (Some("web_http_error"), Some(403 | 429)) => 60_000,
+                (Some("web_timeout" | "web_request_failed" | "web_dns_error"), _) => 10_000,
+                _ => 0,
             };
-            let mut page: Value = serde_json::from_str(&content)?;
-            if page["error"].is_string() {
-                let age = now() - at;
-                let retry_after = match (page["error"].as_str(), page["details"]["status"].as_i64())
-                {
-                    (Some("web_http_error"), Some(404 | 410)) => 900_000,
-                    (Some("web_http_error"), Some(403 | 429)) => 60_000,
-                    (Some("web_timeout" | "web_request_failed" | "web_dns_error"), _) => 10_000,
-                    _ => 0,
-                };
-                if retry_after == 0 || age > retry_after {
-                    return Ok(None);
-                }
-            } else if page["source"] != url
-                || !page["digest"].is_string()
-                || page["needs_render"] == true
-                || page["truncated"] == true
-                || page["source_truncated"] == true
-                || page["text"].as_str().is_none_or(str::is_empty)
-            {
+            if retry_after == 0 || age > retry_after {
                 return Ok(None);
             }
-            page["reused_at"] = json!(at);
-            Ok(Some(page))
+        } else if page["source"] != url
+            || !page["digest"].is_string()
+            || page["needs_render"] == true
+            || page["truncated"] == true
+            || page["source_truncated"] == true
+            || page["text"].as_str().is_none_or(str::is_empty)
+        {
+            return Ok(None);
+        }
+        page["reused_at"] = json!(at);
+        Ok(Some(page))
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
         self.read_board_page(run, 0, crate::core_host::limits::BOARD_TOOL_PAGE)
@@ -894,7 +915,12 @@ impl Store {
         let scope = self.database().active_board_scope(run)?;
         let root = scope["root_id"].as_str().unwrap_or_default();
         let ids = if neighborhood {
-            let mut anchors = vec![scope["target_task_id"].as_str().unwrap_or_default().to_owned()];
+            let mut anchors = vec![
+                scope["target_task_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ];
             if let Some(claimed) = scope["claimed_task_id"].as_str() {
                 anchors.push(claimed.to_owned());
             }
@@ -905,7 +931,9 @@ impl Store {
                     if !visible.insert(id.clone()) {
                         break;
                     }
-                    cursor = self.board_task(&id)?["parent_id"].as_str().map(str::to_owned);
+                    cursor = self.board_task(&id)?["parent_id"]
+                        .as_str()
+                        .map(str::to_owned);
                 }
                 visible.extend(self.database().direct_children_since(&anchor)?);
             }
@@ -928,16 +956,22 @@ impl Store {
             })
             .collect::<PResult<Vec<_>>>()?;
         let next = offset.saturating_add(tasks.len());
-        let target = preview(self.board_task(scope["target_task_id"].as_str().unwrap_or_default())?);
+        let target =
+            preview(self.board_task(scope["target_task_id"].as_str().unwrap_or_default())?);
         let settings = self.settings_config()?;
         let mut field = self.database().board_trace_entries(root)?;
         let at = now();
         for trace in &mut field {
             let strength = trace["strength"].as_f64().unwrap_or_default();
             let updated = trace["updated_at"].as_i64().unwrap_or_default();
-            trace["strength"] = json!(crate::core_host::algorithms::traces::effective_strength_with(
-                strength, updated, at, settings.traces.half_life_ms(),
-            ));
+            trace["strength"] = json!(
+                crate::core_host::algorithms::traces::effective_strength_with(
+                    strength,
+                    updated,
+                    at,
+                    settings.traces.half_life_ms(),
+                )
+            );
         }
         field.sort_by(|a, b| {
             b["strength"]
@@ -961,7 +995,9 @@ impl Store {
             target["depth"].as_i64().unwrap_or_default(),
             settings.energy.unknown_cost,
         );
-        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::core_host::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::core_host::limits::BOARD_SPLIT_DEPTH}))
+        Ok(
+            json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::core_host::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::core_host::limits::BOARD_SPLIT_DEPTH}),
+        )
     }
     pub fn read_board_result(
         &self,
@@ -989,9 +1025,11 @@ impl Store {
             return Err(fault(403, "board_task_outside_scope"));
         }
         if task["result"].is_null() && (task["previous_result"].is_null() || !full_report) {
-            return Ok(json!({"task_id":id,"ready":false,"state":task["state"],"error":task["error"],
+            return Ok(
+                json!({"task_id":id,"ready":false,"state":task["state"],"error":task["error"],
                 "progress":task["progress"],"next_offset":null,
-                "hint":"No current answer. Do not poll. Use workshop updates, continue independent work or yield a checkpoint."}));
+                "hint":"No current answer. Do not poll. Use workshop updates, continue independent work or yield a checkpoint."}),
+            );
         }
         let previous = task["result"].is_null() && !task["previous_result"].is_null();
         let report = if previous {
@@ -1044,7 +1082,9 @@ impl Store {
                 },
             )?;
         }
-        Ok(json!({"task_id":id,"ready":true,"run_id":if previous {&task["previous_run_id"]}else{&task["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}))
+        Ok(
+            json!({"task_id":id,"ready":true,"run_id":if previous {&task["previous_run_id"]}else{&task["run_id"]},"previous_result":previous,"format":"json","content":content,"offset":offset,"total_characters":total,"next_offset":if next<total{Some(next)}else{None}}),
+        )
     }
     /// Only switch a clarification-only run. Its workspace and approvals cannot be inherited.
     pub fn transfer_answered_lookup(
@@ -1096,7 +1136,10 @@ impl Store {
         {
             return Ok(false);
         }
-        if self.database().board_clarification_answer(run, id)?.is_none()
+        if self
+            .database()
+            .board_clarification_answer(run, id)?
+            .is_none()
             || !requires_public_lookup(&task)
         {
             return Ok(false);
@@ -1210,9 +1253,9 @@ impl Store {
         let task = self.board_task(task_id)?;
         crate::core_host::scheduling::board::validate_claim(&scope, &task)?;
         if task["required_tools"].is_array() {
-            let raw = self.database().instance_snapshot(
-                scope["instance_id"].as_str().unwrap_or_default(),
-            )?;
+            let raw = self
+                .database()
+                .instance_snapshot(scope["instance_id"].as_str().unwrap_or_default())?;
             let kind = AntKind::from_preset(
                 scope["preset_name"].as_str().unwrap_or_default(),
                 scope["preset_version"].as_str().unwrap_or_default(),
@@ -1333,7 +1376,12 @@ impl Store {
         requirements: &[(usize, Vec<String>)],
     ) -> PResult<Value> {
         key_valid(key)?;
-        crate::core_host::scheduling::board::validate_split(input, portable, sources, requirements)?;
+        crate::core_host::scheduling::board::validate_split(
+            input,
+            portable,
+            sources,
+            requirements,
+        )?;
         let scope = self.database().active_board_scope(run)?;
         if self
             .database()
@@ -1357,7 +1405,10 @@ impl Store {
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let parent_task = self.board_task(parent)?;
         let depth = crate::core_host::scheduling::board::split_depth(&parent_task, run)?;
-        if self.database().split_exists(parent, parent_task["created_at"].as_i64().unwrap_or_default())? {
+        if self.database().split_exists(
+            parent,
+            parent_task["created_at"].as_i64().unwrap_or_default(),
+        )? {
             return Err(fault(409, "board_task_already_split"));
         }
         if !sources.is_empty()
@@ -1382,21 +1433,23 @@ impl Store {
             .tasks
             .iter()
             .enumerate()
-            .map(|(index, child)| ant3_storage::repositories::splits::SplitChild {
-                id: new_id(),
-                title: child.title.clone(),
-                instructions: child.instructions.clone(),
-                acceptance: child.acceptance.clone(),
-                required_tools: requirements
-                    .iter()
-                    .find(|(i, _)| *i == index)
-                    .map(|(_, required)| required.clone()),
-                portable: portable_set.contains(&index),
-                source: sources
-                    .iter()
-                    .find(|(i, _)| *i == index)
-                    .map(|(_, source)| source.clone()),
-            })
+            .map(
+                |(index, child)| ant3_storage::repositories::splits::SplitChild {
+                    id: new_id(),
+                    title: child.title.clone(),
+                    instructions: child.instructions.clone(),
+                    acceptance: child.acceptance.clone(),
+                    required_tools: requirements
+                        .iter()
+                        .find(|(i, _)| *i == index)
+                        .map(|(_, required)| required.clone()),
+                    portable: portable_set.contains(&index),
+                    source: sources
+                        .iter()
+                        .find(|(i, _)| *i == index)
+                        .map(|(_, source)| source.clone()),
+                },
+            )
             .collect();
         self.database().split_board_task(
             ant3_storage::repositories::splits::SplitBoardTaskCommand {
@@ -1469,19 +1522,21 @@ impl Store {
                 settings.traces.max_strength,
             )
         };
-        Ok(ant3_storage::repositories::board_reconcile::BoardMutation::Trace {
-            root: root.to_owned(),
-            key: key.to_owned(),
-            kind: if reason == "recruitment" {
-                "recruitment".into()
-            } else {
-                crate::core_host::algorithms::traces::RESULT_TRACE_KIND.into()
+        Ok(
+            ant3_storage::repositories::board_reconcile::BoardMutation::Trace {
+                root: root.to_owned(),
+                key: key.to_owned(),
+                kind: if reason == "recruitment" {
+                    "recruitment".into()
+                } else {
+                    crate::core_host::algorithms::traces::RESULT_TRACE_KIND.into()
+                },
+                amount,
+                strength,
+                reason: reason.to_owned(),
+                run: run.map(str::to_owned),
             },
-            amount,
-            strength,
-            reason: reason.to_owned(),
-            run: run.map(str::to_owned),
-        })
+        )
     }
 
     fn park_mutations(
@@ -1596,16 +1651,14 @@ impl Store {
                             .board_settled_cost(&member.run)?
                             .unwrap_or(settings.energy.unknown_cost);
                         if task["collaboration"] == true {
-                            mutations.push(
-                                self.reconcile_trace(
-                                    &settings,
-                                    task["root_id"].as_str().unwrap_or_default(),
-                                    claimed,
-                                    crate::core_host::algorithms::traces::TRACE_COMPLETION_AMOUNT,
-                                    "completion",
-                                    Some(&member.run),
-                                )?,
-                            );
+                            mutations.push(self.reconcile_trace(
+                                &settings,
+                                task["root_id"].as_str().unwrap_or_default(),
+                                claimed,
+                                crate::core_host::algorithms::traces::TRACE_COMPLETION_AMOUNT,
+                                "completion",
+                                Some(&member.run),
+                            )?);
                             for key in self.database().board_trace_agent_keys(&member.run)? {
                                 mutations.push(self.reconcile_trace(
                                     &settings,
@@ -1725,7 +1778,10 @@ impl Store {
                                 )?);
                             }
                         }
-                        if crate::core_host::scheduling::settlement::retry_claimed(&disposition, &task) {
+                        if crate::core_host::scheduling::settlement::retry_claimed(
+                            &disposition,
+                            &task,
+                        ) {
                             mutations.push(BoardMutation::RequeueFailed {
                                 task: claimed.clone(),
                                 run: member.run.clone(),
@@ -1826,14 +1882,13 @@ impl Store {
                 false
             };
             if let Some((preset_name, preset_version, energy)) = outcome {
-                self.database().board_reconcile_mutations(vec![
-                    BoardMutation::RecordOutcome {
+                self.database()
+                    .board_reconcile_mutations(vec![BoardMutation::RecordOutcome {
                         preset_name,
                         preset_version,
                         success: (!awaiting_review).then_some(true),
                         energy,
-                    },
-                ])?;
+                    }])?;
             }
         }
 
@@ -1882,5 +1937,4 @@ impl Store {
         }
         Ok(())
     }
-
 }

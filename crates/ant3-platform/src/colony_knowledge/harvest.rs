@@ -53,7 +53,8 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         } else {
             return None;
         };
-        if c["needs_render"] == true || (!browser && !c["digest"].is_string())
+        if c["needs_render"] == true
+            || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))
             || c["found"] == false
             || !c["text"]
@@ -94,18 +95,26 @@ pub(super) fn identity(topic: &str, aspect: &str) -> String {
 // Separate Latin/CJK names can also appear as a parenthesized pair in reverse.
 fn observed_label(label: &str, text: &str) -> bool {
     let label = label.to_lowercase();
-    if text.contains(&label) { return true; }
-    if !label.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {return false;}
-    let compact = |s:&str| s.chars().filter(|c| !c.is_whitespace()
-        && !matches!(c,'(' | ')' | '（' | '）' | '*')).collect::<String>();
+    if text.contains(&label) {
+        return true;
+    }
+    if !label.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {
+        return false;
+    }
+    let compact = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '(' | ')' | '（' | '）' | '*'))
+            .collect::<String>()
+    };
     let haystack = compact(text);
-    if haystack.contains(&compact(&label)) {return true;}
+    if haystack.contains(&compact(&label)) {
+        return true;
+    }
     let parts = label.split_whitespace().collect::<Vec<_>>();
     matches!(parts.as_slice(), [a,b] if a.is_ascii()!=b.is_ascii()
         && a.chars().count()>=2 && b.chars().count()>=2
         && haystack.contains(&format!("{b}{a}")))
 }
-
 
 fn ingest_storage(
     database: &ant3_storage::Database,
@@ -119,106 +128,187 @@ fn ingest_storage(
     let bounded = |s: &str, n| {
         !s.trim().is_empty() && s.chars().count() <= n && !s.contains(char::is_control)
     };
-    if run.is_empty() || !bounded(topic, 96) || topic.chars().count() < 2
-        || !bounded(aspect, 160) || !bounded(&c.text, 340)
+    if run.is_empty()
+        || !bounded(topic, 96)
+        || topic.chars().count() < 2
+        || !bounded(aspect, 160)
+        || !bounded(&c.text, 340)
     {
         return Ok(());
     }
-    let task = snapshot["task"]["instructions"].as_str().unwrap_or_default().to_lowercase();
-    let answer = snapshot["report"]["output"].as_str().unwrap_or_default().to_lowercase();
+    let task = snapshot["task"]["instructions"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    let answer = snapshot["report"]["output"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
     let observed = |label: &str| observed_label(label, &task) || observed_label(label, &answer);
-    if !observed(topic) { return Ok(()); }
+    if !observed(topic) {
+        return Ok(());
+    }
     let parts = topic.split_whitespace().collect::<Vec<_>>();
-    if let [a,b] = parts.as_slice()
-        && a.is_ascii()!=b.is_ascii() && observed(a) && observed(b)
+    if let [a, b] = parts.as_slice()
+        && a.is_ascii() != b.is_ascii()
+        && observed(a)
+        && observed(b)
         && (answer.contains(&format!("{a}（{b}）").to_lowercase())
             || answer.contains(&format!("{b}（{a}）").to_lowercase())
             || answer.contains(&format!("{a} ({b})").to_lowercase())
             || answer.contains(&format!("{b} ({a})").to_lowercase()))
     {
-        for name in [a,b] {
-            if !c.aliases.iter().any(|s| s == *name) { c.aliases.push(name.to_string()); }
+        for name in [a, b] {
+            if !c.aliases.iter().any(|s| s == *name) {
+                c.aliases.push(name.to_string());
+            }
         }
     }
-    c.aliases.retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
+    c.aliases
+        .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
     c.aliases.truncate(4);
     let id = identity(topic, aspect);
     let old = database.knowledge_body_by_id(&id)?;
     let mut revision = 1;
     let quote = c.quote.trim();
     let source = passage(&snapshot["report"], quote)
-        .or_else(|| snapshot["contributions"].as_array()?.iter().filter(|child| child["state"] == "completed").find_map(|child| passage(child, quote)))
+        .or_else(|| {
+            snapshot["contributions"]
+                .as_array()?
+                .iter()
+                .filter(|child| child["state"] == "completed")
+                .find_map(|child| passage(child, quote))
+        })
         .unwrap_or_default();
     if source.is_empty() {
         c.quote.clear();
-        if c.state == State::Known { c.state = State::Review; }
+        if c.state == State::Known {
+            c.state = State::Review;
+        }
     }
     let mut prev_title = None;
     if let Some(raw) = old {
         let Some(raw) = raw else { return Ok(()) };
         let prev = decode(&raw)?;
-        if prev.corrected || prev.source_run == run { return Ok(()) }
+        if prev.corrected || prev.source_run == run {
+            return Ok(());
+        }
         prev_title = prev.title;
         for label in prev.aliases {
-            if c.aliases.len() < 4 && !c.aliases.contains(&label) { c.aliases.push(label); }
+            if c.aliases.len() < 4 && !c.aliases.contains(&label) {
+                c.aliases.push(label);
+            }
         }
         if prev.state == State::Known {
-            if c.state == State::Open { return Ok(()) }
-            if prev.text != c.text { c.state = State::Review; }
+            if c.state == State::Open {
+                return Ok(());
+            }
+            if prev.text != c.text {
+                c.state = State::Review;
+            }
         }
         revision = prev.revision + 1;
     }
     let at = now();
-    let expires_at = (c.state == State::Known)
-        .then(|| at + c.days.unwrap_or(30).clamp(1, 365) * 86_400_000);
-    database.save_knowledge(super::storage_write(&super::Item {
-        id,
-        topic: topic.to_owned(),
-        title: prev_title,
-        aliases: c.aliases,
-        aspect: aspect.to_owned(),
-        text: c.text,
-        state: c.state,
-        source_task: root.into(),
-        source_run: run.into(),
-        source,
-        quote: c.quote,
-        updated_at: at,
-        expires_at,
-        revision,
-        corrected: false,
-    }, None)?)
+    let expires_at =
+        (c.state == State::Known).then(|| at + c.days.unwrap_or(30).clamp(1, 365) * 86_400_000);
+    database.save_knowledge(super::storage_write(
+        &super::Item {
+            id,
+            topic: topic.to_owned(),
+            title: prev_title,
+            aliases: c.aliases,
+            aspect: aspect.to_owned(),
+            text: c.text,
+            state: c.state,
+            source_task: root.into(),
+            source_run: run.into(),
+            source,
+            quote: c.quote,
+            updated_at: at,
+            expires_at,
+            revision,
+            corrected: false,
+        },
+        None,
+    )?)
 }
 
-pub(crate) fn settled_storage(
-    database: &ant3_storage::Database,
-    job: &Value,
-) -> PResult<()> {
+pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) -> PResult<()> {
     let root = job["task_id"].as_str().unwrap_or_default();
     let raw = database.audit_evidence(job["id"].as_str().unwrap_or_default())?;
     let frozen: Value = serde_json::from_str(&raw)?;
-    if frozen["incomplete"] == true { return Ok(()) }
-    let candidates = job["verdict"]["memories"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if frozen["incomplete"] == true {
+        return Ok(());
+    }
+    let candidates = job["verdict"]["memories"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     for candidate in candidates {
-        ingest_storage(database, root, &frozen, serde_json::from_value(candidate.clone())?)?;
+        ingest_storage(
+            database,
+            root,
+            &frozen,
+            serde_json::from_value(candidate.clone())?,
+        )?;
     }
     if let Some(areas) = frozen["coverage"]["areas"].as_array() {
         let title = database.knowledge_task_title(root)?;
-        let (topic, aliases) = if let Some(candidate) = candidates.iter().find(|v| v["topic"].as_str().is_some_and(|t| title.contains(t))) {
-            (candidate["topic"].as_str().unwrap().to_owned(), serde_json::from_value(candidate["aliases"].clone()).unwrap_or_default())
+        let (topic, aliases) = if let Some(candidate) = candidates
+            .iter()
+            .find(|v| v["topic"].as_str().is_some_and(|t| title.contains(t)))
+        {
+            (
+                candidate["topic"].as_str().unwrap().to_owned(),
+                serde_json::from_value(candidate["aliases"].clone()).unwrap_or_default(),
+            )
         } else {
             super::subject::infer(&title, &frozen)
         };
         for area in areas.iter().take(8) {
-            if !candidates.is_empty() && (area["status"] == "supported" || candidates.iter().any(|c| c.get("coverage_key").is_some() && c["coverage_key"] == area["key"])) { continue; }
+            if !candidates.is_empty()
+                && (area["status"] == "supported"
+                    || candidates.iter().any(|c| {
+                        c.get("coverage_key").is_some() && c["coverage_key"] == area["key"]
+                    }))
+            {
+                continue;
+            }
             let aspect = area["objective"].as_str().unwrap_or_default().to_owned();
-            let text = area["evidence"].as_str().filter(|s| !s.is_empty()).unwrap_or(&aspect).to_owned();
-            let state = if area["status"] == "supported" { State::Review } else { State::Open };
-            ingest_storage(database, root, &frozen, Candidate { topic:topic.clone(), aliases:aliases.clone(), aspect, text, state, quote:String::new(), days:None, _coverage_key:None })?;
+            let text = area["evidence"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&aspect)
+                .to_owned();
+            let state = if area["status"] == "supported" {
+                State::Review
+            } else {
+                State::Open
+            };
+            ingest_storage(
+                database,
+                root,
+                &frozen,
+                Candidate {
+                    topic: topic.clone(),
+                    aliases: aliases.clone(),
+                    aspect,
+                    text,
+                    state,
+                    quote: String::new(),
+                    days: None,
+                    _coverage_key: None,
+                },
+            )?;
         }
     }
     if let (Some(audit), Some(run)) = (job["run_id"].as_str(), frozen["source_run_id"].as_str()) {
-        database.append_event("knowledge.write", audit, database.knowledge_source_counts(run)?)?;
+        database.append_event(
+            "knowledge.write",
+            audit,
+            database.knowledge_source_counts(run)?,
+        )?;
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
-use ant3_platform::storage::ids::ResourceId;
 use super::*;
+use ant3_platform::storage::ids::ResourceId;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::unfold;
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
@@ -16,18 +16,23 @@ pub(super) async fn history(
     axum::Extension(language): axum::Extension<Language>,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Json<Value>> {
-    let root_id = q.root_id.map(|id| app.store.canonical_id(ResourceId::Task, id)).transpose()?;
+    let root_id = q
+        .root_id
+        .map(|id| app.store.canonical_id(ResourceId::Task, id))
+        .transpose()?;
     let after = q.after.filter(|cursor| *cursor >= 0 && q.before.is_none());
     let milestones = q.milestones.unwrap_or_default();
-    let mut page = app
-        .store
-        .chat_activity_in(root_id.as_deref(), after, q.before, milestones, language)?;
+    let mut page =
+        app.store
+            .chat_activity_in(root_id.as_deref(), after, q.before, milestones, language)?;
     if let Some(after) = after {
-        let incremental = page["cursor"].as_i64().is_some_and(|cursor| cursor >= after);
+        let incremental = page["cursor"]
+            .as_i64()
+            .is_some_and(|cursor| cursor >= after);
         if !incremental {
-            page = app
-                .store
-                .chat_activity_in(root_id.as_deref(), None, None, milestones, language)?;
+            page =
+                app.store
+                    .chat_activity_in(root_id.as_deref(), None, None, milestones, language)?;
         }
         page["incremental"] = json!(incremental);
     }
@@ -40,7 +45,10 @@ pub(super) async fn stream(
     headers: HeaderMap,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Response> {
-    let root_id = q.root_id.map(|id| app.store.canonical_id(ResourceId::Task, id)).transpose()?;
+    let root_id = q
+        .root_id
+        .map(|id| app.store.canonical_id(ResourceId::Task, id))
+        .transpose()?;
     let cursor = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -75,7 +83,13 @@ pub(super) async fn stream(
                         (store, root, cursor, queue, stop),
                     ));
                 }
-                match store.chat_activity_in(root.as_deref(), Some(cursor), None, milestones, language) {
+                match store.chat_activity_in(
+                    root.as_deref(),
+                    Some(cursor),
+                    None,
+                    milestones,
+                    language,
+                ) {
                     Ok(chunk) => {
                         queue.extend(chunk["events"].as_array().into_iter().flatten().cloned());
                         if !queue.is_empty() {

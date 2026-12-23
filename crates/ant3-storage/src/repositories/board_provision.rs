@@ -22,7 +22,10 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand<'_>) -> PResult<Value> {
+pub fn provision_in_tx(
+    tx: &Transaction<'_>,
+    command: &ProvisionBoardTaskCommand<'_>,
+) -> PResult<Value> {
     crate::repositories::plugin_state::require_enabled(tx)?;
     if command.reason.len() > 512 {
         return Err(fault(400, "invalid_board_route"));
@@ -44,7 +47,9 @@ pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand
     if active >= command.max_workers {
         return Err(fault(409, "board_worker_capacity"));
     }
-    let root = task["root_id"].as_str().ok_or_else(|| fault(500, "invalid_board_task"))?;
+    let root = task["root_id"]
+        .as_str()
+        .ok_or_else(|| fault(500, "invalid_board_task"))?;
     let root_active: usize = tx.query_row(
         "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
         [root],
@@ -57,8 +62,7 @@ pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand
     if used >= command.max_instances {
         return Err(fault(409, "instance_quota_exceeded"));
     }
-    let (budget, reserved, spent, refunded) =
-        crate::repositories::energy::balance(tx, root)?;
+    let (budget, reserved, spent, refunded) = crate::repositories::energy::balance(tx, root)?;
     if budget + refunded - spent - reserved <= 0 {
         return Err(fault(409, "energy_exhausted"));
     }
@@ -91,7 +95,12 @@ pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand
     crate::repositories::fleets::insert_fulfilled_slot(tx, &fleet, 0, &agent)?;
     crate::repositories::direct::insert_run_tx(tx, &run, &agent, command.prompt, command.at)?;
     crate::repositories::board_transitions::invite_member(
-        tx, &agent, root, command.task, &run, command.at,
+        tx,
+        &agent,
+        root,
+        command.task,
+        &run,
+        command.at,
     )?;
     crate::repositories::board::set_route(
         tx,
@@ -131,11 +140,7 @@ pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand
 }
 
 impl crate::Database {
-    pub fn provision_board_task(
-        &self,
-        command: ProvisionBoardTaskCommand<'_>,
-    ) -> PResult<Value> {
+    pub fn provision_board_task(&self, command: ProvisionBoardTaskCommand<'_>) -> PResult<Value> {
         self.immediate_transaction(|tx| provision_in_tx(tx, &command))
     }
 }
-

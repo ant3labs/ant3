@@ -478,13 +478,23 @@ pub async fn recover_before_dispatch(store: &dyn SessionStore, id: &str, run: &s
     recover_interrupted_with(store, id, run, true).await
 }
 
-async fn recover_interrupted_with(store: &dyn SessionStore, id: &str, run: &str, retry_safe: bool) -> Result<()> {
+async fn recover_interrupted_with(
+    store: &dyn SessionStore,
+    id: &str,
+    run: &str,
+    retry_safe: bool,
+) -> Result<()> {
     let mut session = store.load(id).await?;
     session.ensure_supported()?;
     if session.active_run.as_deref() != Some(run) {
         return Err(Error::new("session_conflict"));
     }
-    let error = if retry_safe && !session.dispatches.iter().any(|dispatch| dispatch.run_id == run) {
+    let error = if retry_safe
+        && !session
+            .dispatches
+            .iter()
+            .any(|dispatch| dispatch.run_id == run)
+    {
         "interrupted_before_dispatch"
     } else {
         "interrupted_outcome_unknown"

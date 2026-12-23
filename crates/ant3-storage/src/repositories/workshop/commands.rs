@@ -50,11 +50,7 @@ impl Database {
         })
     }
 
-    pub fn workshop_command_owner(
-        &self,
-        workshop: &str,
-        key: &str,
-    ) -> PResult<Option<String>> {
+    pub fn workshop_command_owner(&self, workshop: &str, key: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
             .query_row(

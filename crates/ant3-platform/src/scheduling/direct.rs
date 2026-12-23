@@ -1,7 +1,7 @@
 //! Direct execution requests that deliberately bypass the task board.
-use ant3_storage::error::{PResult, fault};
 use crate::identity::new_id;
 use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
 use serde_json::Value;
 
 /// Queue one execution on an already provisioned local instance.
@@ -16,6 +16,7 @@ impl Store {
         if input.is_empty() || input.len() > crate::limits::RUN_INPUT_BYTES {
             return Err(fault(400, "invalid_direct_input"));
         }
-        self.database().queue_direct_run(instance, input, key, &new_id())
+        self.database()
+            .queue_direct_run(instance, input, key, &new_id())
     }
 }

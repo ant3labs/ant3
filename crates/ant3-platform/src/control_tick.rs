@@ -3,9 +3,9 @@
 //! Worker starts this service, but the control-plane decisions belong to
 //! Platform. Worker remains responsible for claiming and executing Runs.
 
+use crate::core_host::roles::AntKind;
 use crate::{audit::Reviewers, routing::Router, store::Store};
 use ant3::CancellationToken;
-use crate::core_host::roles::AntKind;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
 
@@ -51,16 +51,13 @@ impl ControlPlaneTick {
         {
             self.router = Some((
                 revision,
-                Router::from_env(&active_models)?.with_acp_executors(
-                    acp_executors.iter().map(String::as_str),
-                ),
+                Router::from_env(&active_models)?
+                    .with_acp_executors(acp_executors.iter().map(String::as_str)),
             ));
         }
         if let Some((_, router)) = &self.router {
             router.dispatch_roots(store, &active_models)?;
-            router
-                .route_pending(store, &active_models, cancel)
-                .await?;
+            router.route_pending(store, &active_models, cancel).await?;
         }
         Ok(())
     }
@@ -104,13 +101,7 @@ pub async fn run<F>(
         match store.begin_core_operation() {
             Ok(Some(core)) => {
                 if let Err(error) = tick
-                    .run_once(
-                        &store,
-                        &models,
-                        &acp_executors,
-                        reviewers,
-                        shutdown.clone(),
-                    )
+                    .run_once(&store, &models, &acp_executors, reviewers, shutdown.clone())
                     .await
                 {
                     eprintln!("Control-plane tick failed: {error}");
@@ -135,7 +126,12 @@ pub fn recover(store: &Store, models: &Models, acp_executors: &[String]) -> PRes
     ControlPlaneTick::default().reconcile(store, reviewers)
 }
 
-fn reviewer_available(store: &Store, models: &Models, acp_executors: &[String], kind: AntKind) -> bool {
+fn reviewer_available(
+    store: &Store,
+    models: &Models,
+    acp_executors: &[String],
+    kind: AntKind,
+) -> bool {
     let (name, version) = kind.preset();
     let Ok(configuration) = store.preset_configuration(name, version) else {
         return false;
@@ -145,7 +141,10 @@ fn reviewer_available(store: &Store, models: &Models, acp_executors: &[String], 
         |choice| store.preset_model(choice).is_ok(),
     );
     (harness && !configuration.agent_only)
-        || (configuration.agent.as_ref().is_some_and(|agent| acp_executors.iter().any(|id| id == &agent.executor))
+        || (configuration
+            .agent
+            .as_ref()
+            .is_some_and(|agent| acp_executors.iter().any(|id| id == &agent.executor))
             && store
                 .workshop_permissions(kind)
                 .is_ok_and(|rights| rights.allows_external()))

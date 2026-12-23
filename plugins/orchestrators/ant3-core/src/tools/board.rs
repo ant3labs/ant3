@@ -1,6 +1,6 @@
 use super::{Command, CoreHost};
-use crate::protocol::board::REQUIRED_TOOLS;
 use crate::board::{PublishInput, SplitInput};
+use crate::protocol::board::REQUIRED_TOOLS;
 use crate::traces::TraceInput;
 use ant3_plugin_api::{
     CancellationToken,

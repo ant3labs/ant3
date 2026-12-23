@@ -1,14 +1,14 @@
 //! Preset selection is a control-plane decision; it grants no Agent authority.
-use ant3_storage::error::{Fault, PResult, fault};
-use ant3_storage::now;
 use crate::core_host::roles::AntKind;
-use ant3_models::Protocol;
 use crate::{
     models::{Models, Provider},
     store::Store,
 };
 use ant3::{CancellationToken, LiveOutput, Model};
+use ant3_models::Protocol;
 use ant3_plugin_api::orchestrator::{ExecutionRequest, PresetRouter, RoutePlan};
+use ant3_storage::error::{Fault, PResult, fault};
+use ant3_storage::now;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -59,7 +59,10 @@ impl Router {
         }
         match models.default_provider() {
             Some(model) => Self::with_model(model),
-            None => Ok(Self { acp_executors:Default::default(),model:None }),
+            None => Ok(Self {
+                acp_executors: Default::default(),
+                model: None,
+            }),
         }
     }
     pub fn describe(&self) -> Value {
@@ -75,9 +78,13 @@ impl Router {
         })
     }
     pub fn with_model(model: Arc<dyn Model>) -> PResult<Self> {
-        let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "preset-router")
-            .map_err(|error| fault(500,&error))?;
-        Ok(Self {model:Some(Arc::new(hosted)),acp_executors:Default::default()})
+        let hosted =
+            ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "preset-router")
+                .map_err(|error| fault(500, &error))?;
+        Ok(Self {
+            model: Some(Arc::new(hosted)),
+            acp_executors: Default::default(),
+        })
     }
 
     pub fn with_acp_executors<'a>(mut self, executors: impl Iterator<Item = &'a str>) -> Self {
@@ -100,11 +107,13 @@ impl Router {
             let preset = crate::presets::runtime_preset(&snapshot)?;
             let identity = (preset.name.as_str(), preset.version.as_str());
             let kind = AntKind::from_preset(identity.0, identity.1);
-            let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
+            let configuration =
+                ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
             let agent = kind.is_none_or(|kind| permissions.for_kind(kind).allows_external())
-                && configuration.agent.as_ref().is_some_and(|agent| {
-                    self.acp_executors.contains(&agent.executor)
-                });
+                && configuration
+                    .agent
+                    .as_ref()
+                    .is_some_and(|agent| self.acp_executors.contains(&agent.executor));
             let harness = store
                 .configured_preset_provider(
                     &configuration,
@@ -119,13 +128,16 @@ impl Router {
                 continue;
             }
             let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
-            let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind == Some(AntKind::Queen), execution, name);
+            let allows = |name: &str| {
+                !use_external_agent
+                    && configuration.allows_tool(kind == Some(AntKind::Queen), execution, name)
+            };
             let mut capabilities = Vec::new();
             let ordinary_tools = orchestrator.ordinary_tools();
             capabilities.extend(
-                ordinary_tools.into_iter().filter(|tool| {
-                    tool["name"].as_str().is_some_and(allows)
-                }),
+                ordinary_tools
+                    .into_iter()
+                    .filter(|tool| tool["name"].as_str().is_some_and(allows)),
             );
             if store.workspace_root().is_ok() {
                 for (name, description) in [
@@ -187,12 +199,17 @@ impl Router {
         catalog: &[Value],
         cancel: CancellationToken,
     ) -> PResult<ExecutionRequest> {
-        let input = match orchestrator.plan_preset(task, catalog, self.model.is_some())
-            .map_err(|error| fault(error.status, &error.code))? {
+        let input = match orchestrator
+            .plan_preset(task, catalog, self.model.is_some())
+            .map_err(|error| fault(error.status, &error.code))?
+        {
             RoutePlan::Execute(request) => return Ok(request),
             RoutePlan::Classify(input) => input,
         };
-        let model = self.model.as_ref().ok_or_else(|| fault(400, "model_not_configured"))?;
+        let model = self
+            .model
+            .as_ref()
+            .ok_or_else(|| fault(400, "model_not_configured"))?;
         let child = cancel.child_token();
         let output = LiveOutput::internal();
         let result = tokio::select! {
@@ -207,7 +224,9 @@ impl Router {
         result
     }
     pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
-        if !store.core_enabled()? { return Ok(()); }
+        if !store.core_enabled()? {
+            return Ok(());
+        }
         let settings = store.settings_config()?;
         let role = settings.default_work_kind()?;
         let (name, version) = role.preset();
@@ -234,8 +253,12 @@ impl Router {
         let Some(attempt) = store.begin_board_route(id, &route)? else {
             return Ok(());
         };
-        let result = store.core_preset_router(id)
-            .and_then(|core|core.default_execution(id, name, version, catalog, self.model.is_some()).map_err(|error|fault(error.status,&error.code)))
+        let result = store
+            .core_preset_router(id)
+            .and_then(|core| {
+                core.default_execution(id, name, version, catalog, self.model.is_some())
+                    .map_err(|error| fault(error.status, &error.code))
+            })
             .and_then(|request| store.submit_core_execution(request));
         store.finish_board_route(id, attempt, result.err().as_ref())
     }
@@ -246,7 +269,9 @@ impl Router {
         models: &Models,
         cancel: CancellationToken,
     ) -> PResult<()> {
-        if !store.core_enabled()? { return Ok(()); }
+        if !store.core_enabled()? {
+            return Ok(());
+        }
         let settings = store.settings_config()?;
         let pending = store.routing_pending(!settings.self_select.enabled)?;
         if pending.is_empty() {
@@ -313,8 +338,8 @@ impl Router {
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();
                 let orchestrator = match store.core_preset_router(id) {
-                    Ok(core)=>core,
-                    Err(error)=>return store.finish_board_route(id,attempt,Some(&error)),
+                    Ok(core) => core,
+                    Err(error) => return store.finish_board_route(id, attempt, Some(&error)),
                 };
                 let selection = router.select(orchestrator.as_ref(), &task, &catalog, cancel);
                 tokio::pin!(selection);
@@ -353,14 +378,17 @@ impl Store {
         )
     }
     fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
-        self.database().renew_board_route(task, attempt, now() + 35000)
+        self.database()
+            .renew_board_route(task, attempt, now() + 35000)
     }
     fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
         let detail = error.map(|e| e.1.as_str());
-        let (code,reason) = match detail {
-            Some("routing_reason_empty" | "routing_reason_too_long") => (Some("routing_selection_not_allowed"),detail),
-            Some("routing_selection_not_allowed") => (detail,Some("preset_not_in_catalog")),
-            _ => (detail,None),
+        let (code, reason) = match detail {
+            Some("routing_reason_empty" | "routing_reason_too_long") => {
+                (Some("routing_selection_not_allowed"), detail)
+            }
+            Some("routing_selection_not_allowed") => (detail, Some("preset_not_in_catalog")),
+            _ => (detail, None),
         };
         let delay = if error.is_some() {
             (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)

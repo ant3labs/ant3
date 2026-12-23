@@ -1,9 +1,9 @@
 //! Derive research checks from observed work, even if an agent never used
 //! planning tools. Candidate links are leads only and never authorize a fetch.
 use ant3_plugin_api::model::Turn;
-use url::Url;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use url::Url;
 
 #[derive(Default)]
 struct Lead {
@@ -67,7 +67,9 @@ impl Evidence {
                 }
                 self.searches.insert(query.clone());
                 // Duplicate pages and weak batches do not corroborate a lead.
-                if out["weak_match"]==true || out["new_urls"]==0 { return; }
+                if out["weak_match"] == true || out["new_urls"] == 0 {
+                    return;
+                }
                 for row in out["results"].as_array().into_iter().flatten().take(12) {
                     let Some(url) = link(&row["url"]) else {
                         continue;

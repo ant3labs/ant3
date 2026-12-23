@@ -143,7 +143,8 @@ impl Database {
                  VALUES(?,?,?) ON CONFLICT(workshop,peer) DO UPDATE SET seq=excluded.seq
                  WHERE excluded.seq>workshop_activity_cursor.seq",
                 params![workshop, peer, seq],
-            )? == 0 {
+            )? == 0
+            {
                 return Ok(false);
             }
             tx.execute(

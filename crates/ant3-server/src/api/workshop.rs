@@ -52,7 +52,7 @@ struct Mirror {
 }
 impl Mirror {
     fn replace(&mut self, version: i64, board: Value) {
-        self.hashes=ant3_platform::collaboration::workshop::mirrors::task_hashes(&board);
+        self.hashes = ant3_platform::collaboration::workshop::mirrors::task_hashes(&board);
         self.board = board;
         self.version = version;
     }
@@ -76,7 +76,7 @@ fn shares(key: &str, member: &Member) -> bool {
 mod capabilities;
 pub(super) use capabilities::{capabilities, local_capabilities};
 mod sync;
-pub(super) use sync::{snapshot, Cursor};
+pub(super) use sync::{Cursor, snapshot};
 fn private(addr: SocketAddr) -> bool {
     matches!(addr.ip(),IpAddr::V4(ip) if ip.octets()[0]==100 && (64..128).contains(&ip.octets()[1]))
 }
@@ -108,7 +108,11 @@ pub(crate) fn start(
         .connect_timeout(Duration::from_secs(5))
         .build()?;
     app.store.prepare_workshop_knowledge()?;
-    let peer_ids = config.peers.iter().map(|member| member.id.clone()).collect::<Vec<_>>();
+    let peer_ids = config
+        .peers
+        .iter()
+        .map(|member| member.id.clone())
+        .collect::<Vec<_>>();
     app.store.cleanup_workshop_ceilings(&peer_ids)?;
     for member in config.peers {
         let saved = app.store.workshop_mirror(&group.workshop, &member.id)?;
@@ -155,7 +159,7 @@ pub(crate) fn start(
             "/api/v1/workspace-artifacts/{id}",
             get(handlers::workspace_artifact),
         )
-        .layer(middleware::from_fn_with_state(app.clone(),core_requests))
+        .layer(middleware::from_fn_with_state(app.clone(), core_requests))
         .layer(middleware::from_fn_with_state(group.clone(), authorize))
         .layer(middleware::from_fn(localize))
         .layer(Extension(group.clone()))
@@ -187,11 +191,12 @@ pub(crate) fn start(
         tokio::spawn(async move {
             let run = async {
                 loop {
-                    if let Ok(Some(_core))=state.store.begin_core_operation()
-                        && let Err(err)=peer.pull(&group,&state.store).await && peer.online()
+                    if let Ok(Some(_core)) = state.store.begin_core_operation()
+                        && let Err(err) = peer.pull(&group, &state.store).await
+                        && peer.online()
                     {
-                        peer.mirror.write().unwrap().last_seen=0;
-                        eprintln!("Workshop peer {} unavailable: {err}",peer.member.id);
+                        peer.mirror.write().unwrap().last_seen = 0;
+                        eprintln!("Workshop peer {} unavailable: {err}", peer.member.id);
                     }
                     tokio::time::sleep(Duration::from_secs(3)).await;
                 }
@@ -220,15 +225,18 @@ pub(crate) fn start(
                     .ok()
                     .and_then(|c| c["free"].as_u64())
                     .unwrap_or(0) as usize;
-                if let Ok(Some(_core))=app.store.begin_core_operation()
-                    && let Err(e) = participation::settle(&app.store, &group_for_settlement) {
+                if let Ok(Some(_core)) = app.store.begin_core_operation()
+                    && let Err(e) = participation::settle(&app.store, &group_for_settlement)
+                {
                     eprintln!("Workshop settlement: {e}");
                 }
                 for peer in &workers {
                     if !peer.online() || running.len() >= free {
                         continue;
                     }
-                    let Ok(Some(core))=app.store.begin_core_operation() else {continue;};
+                    let Ok(Some(core)) = app.store.begin_core_operation() else {
+                        continue;
+                    };
                     let Some(model) = app
                         .store
                         .configured_models(&app.models)
@@ -240,20 +248,31 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    let workspace=ant3_platform::worker_runtime::scratch_enabled(&app.worker_host) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
-                    let offer=if workspace {worker::Operation::OfferWorkspace} else {worker::Operation::Offer};
+                    let workspace =
+                        ant3_platform::worker_runtime::scratch_enabled(&app.worker_host)
+                            && peer.mirror.read().unwrap().capabilities["scratch_v1"] == true;
+                    let offer = if workspace {
+                        worker::Operation::OfferWorkspace
+                    } else {
+                        worker::Operation::Offer
+                    };
                     if let Ok(value) = peer.worker(&offer).await
                         && !value.is_null()
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
                         let peer = peer.clone();
-                        let store=workspace.then(||app.worker_host.clone());
+                        let store = workspace.then(|| app.worker_host.clone());
                         running.spawn(async move {
                             let _permit = permit;
-                            let _core=core;
-                            let transport = remote_worker::Transport::workshop(&peer,store.as_ref());
-                            if let Err(err) =
-                                ant3_platform::worker_runtime::execute_remote(&transport, model.clone(), assignment).await
+                            let _core = core;
+                            let transport =
+                                remote_worker::Transport::workshop(&peer, store.as_ref());
+                            if let Err(err) = ant3_platform::worker_runtime::execute_remote(
+                                &transport,
+                                model.clone(),
+                                assignment,
+                            )
+                            .await
                             {
                                 eprintln!("Workshop execution: {err}");
                             }
@@ -268,15 +287,21 @@ pub(crate) fn start(
     Ok(Some(group))
 }
 
-async fn core_requests(State(app):State<App>,req:Request,next:Next)->Response {
-    let path=req.uri().path();
-    let new_core_work=matches!(path,"/sync"|"/knowledge"|"/reserve")
-        || path.starts_with("/part/") || path.starts_with("/forward/") || path.starts_with("/receive/")
-        || (req.method()==Method::POST && matches!(path,"/api/v1/board/tasks"|"/api/v1/board/tasks/with-attachments"));
+async fn core_requests(State(app): State<App>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let new_core_work = matches!(path, "/sync" | "/knowledge" | "/reserve")
+        || path.starts_with("/part/")
+        || path.starts_with("/forward/")
+        || path.starts_with("/receive/")
+        || (req.method() == Method::POST
+            && matches!(
+                path,
+                "/api/v1/board/tasks" | "/api/v1/board/tasks/with-attachments"
+            ));
     if new_core_work {
-        let _core=match app.store.require_core_operation() {
-            Ok(core)=>core,
-            Err(error)=>return ApiError::from(error).into_response(),
+        let _core = match app.store.require_core_operation() {
+            Ok(core) => core,
+            Err(error) => return ApiError::from(error).into_response(),
         };
         return next.run(req).await;
     }
@@ -330,25 +355,55 @@ impl Group {
     // Pool entries are ants. A runtime contributes a roster and a connectivity
     // observation, never a participant of its own. Keep disconnected ants
     // visible but unavailable, including after restoring a cached mirror.
-    fn with_mirrors<T>(&self, project: impl FnOnce(&[ant3_platform::collaboration::workshop::mirrors::MirrorView<'_>])->T) -> T {
-        let mirrors:Vec<_>=self.peers.iter().map(|peer| {
-            let online=peer.online();
-            (peer,online,peer.mirror.read().unwrap())
-        }).collect();
-        let views:Vec<_>=mirrors.iter().map(|(peer,online,mirror)| ant3_platform::collaboration::workshop::mirrors::MirrorView{
-            id:&peer.member.id,name:&peer.member.name,online:*online,version:mirror.version,
-            capabilities:&mirror.capabilities,board:&mirror.board,
-        }).collect();
+    fn with_mirrors<T>(
+        &self,
+        project: impl FnOnce(&[ant3_platform::collaboration::workshop::mirrors::MirrorView<'_>]) -> T,
+    ) -> T {
+        let mirrors: Vec<_> = self
+            .peers
+            .iter()
+            .map(|peer| {
+                let online = peer.online();
+                (peer, online, peer.mirror.read().unwrap())
+            })
+            .collect();
+        let views: Vec<_> = mirrors
+            .iter()
+            .map(|(peer, online, mirror)| {
+                ant3_platform::collaboration::workshop::mirrors::MirrorView {
+                    id: &peer.member.id,
+                    name: &peer.member.name,
+                    online: *online,
+                    version: mirror.version,
+                    capabilities: &mirror.capabilities,
+                    board: &mirror.board,
+                }
+            })
+            .collect();
         project(&views)
     }
 
     pub(super) fn pool(&self, local: Value) -> Value {
-        self.with_mirrors(|peers|ant3_platform::collaboration::workshop::mirrors::pool(&self.workshop,&self.device,local,peers))
+        self.with_mirrors(|peers| {
+            ant3_platform::collaboration::workshop::mirrors::pool(
+                &self.workshop,
+                &self.device,
+                local,
+                peers,
+            )
+        })
     }
 
     pub(super) fn merge(&self, board: &mut Value) {
-        self.with_mirrors(|peers|ant3_platform::collaboration::workshop::mirrors::merge(&self.workshop,&self.device,board,peers));
-        participation::project(self,board);
+        self.with_mirrors(|peers| {
+            ant3_platform::collaboration::workshop::mirrors::merge(
+                &self.workshop,
+                &self.device,
+                board,
+                peers,
+            )
+        });
+        participation::project(self, board);
     }
 
     fn owner(&self, id: &str) -> Option<&Peer> {
@@ -373,12 +428,18 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
         }
         return next.run(req).await;
     };
-    let _core=if req.method()==Method::POST && matches!(req.uri().path(),"/api/v1/board/tasks"|"/api/v1/board/tasks/with-attachments") {
+    let _core = if req.method() == Method::POST
+        && matches!(
+            req.uri().path(),
+            "/api/v1/board/tasks" | "/api/v1/board/tasks/with-attachments"
+        ) {
         match app.store.require_core_operation() {
-            Ok(core)=>Some(core),
-            Err(error)=>return ApiError::from(error).into_response(),
+            Ok(core) => Some(core),
+            Err(error) => return ApiError::from(error).into_response(),
         }
-    } else {None};
+    } else {
+        None
+    };
     let (parts, body) = req.into_parts();
     let path = parts.uri.path();
     let mut id = path
@@ -407,8 +468,7 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
     let mut target = None;
     let multipart = path == "/api/v1/board/tasks/with-attachments";
     let max_body = if multipart {
-        ant3_platform::board::MAX_ATTACHMENT_BYTES
-            + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES
+        ant3_platform::board::MAX_ATTACHMENT_BYTES + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES
     } else {
         crate::limits::HTTP_JSON_BYTES
     };
@@ -429,8 +489,10 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
                         id = v[if live { "task_id" } else { "continue_task_id" }]
                             .as_str()
                             .or_else(|| {
-                                ant3_platform::collaboration::workshop::board::task_reference(v["instructions"].as_str()?)
-                                    .map(|x| x.0)
+                                ant3_platform::collaboration::workshop::board::task_reference(
+                                    v["instructions"].as_str()?,
+                                )
+                                .map(|x| x.0)
                             })
                             .map(str::to_owned);
                     }
@@ -463,7 +525,10 @@ pub(super) async fn route(State(app): State<App>, req: Request, next: Next) -> R
             id = v["continue_task_id"]
                 .as_str()
                 .or_else(|| {
-                    ant3_platform::collaboration::workshop::board::task_reference(v["instructions"].as_str()?).map(|x| x.0)
+                    ant3_platform::collaboration::workshop::board::task_reference(
+                        v["instructions"].as_str()?,
+                    )
+                    .map(|x| x.0)
                 })
                 .map(str::to_owned);
             if let Some(device) = v.as_object_mut().and_then(|o| o.remove("execution_device")) {
@@ -604,11 +669,9 @@ fn validate(config: &Config) -> ServerResult<()> {
             || m.addr.ip() == config.bind.ip()
             || m.secret.len() != 64
             || !m.secret.bytes().all(|b| b.is_ascii_hexdigit())
-            || config.peers[..i].iter().any(|p| {
-                p.id == m.id
-                    || p.addr.ip() == m.addr.ip()
-                    || p.secret == m.secret
-            })
+            || config.peers[..i]
+                .iter()
+                .any(|p| p.id == m.id || p.addr.ip() == m.addr.ip() || p.secret == m.secret)
         {
             return Err("Invalid workshop member".into());
         }

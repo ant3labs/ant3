@@ -68,7 +68,10 @@ pub(super) async fn browse(Json(input): Json<Browse>) -> PResult<Json<Value>> {
     tokio::task::spawn_blocking(move || {
         const PAGE: usize = 200;
         let unavailable = || fault(400, "colony_folder_unavailable");
-        let path = input.path.or_else(std::env::home_dir).ok_or_else(unavailable)?;
+        let path = input
+            .path
+            .or_else(std::env::home_dir)
+            .ok_or_else(unavailable)?;
         if !path.is_absolute() {
             return Err(fault(400, "invalid_colony_folder"));
         }
@@ -101,9 +104,11 @@ pub(super) async fn add(
     State(app): State<App>,
     Json(input): Json<Add>,
 ) -> PResult<Json<Vec<Folder>>> {
-    let folders = tokio::task::spawn_blocking(move || ant3_platform::worker_runtime::add_colony_folders(&app.worker_host, input.paths))
-        .await
-        .map_err(|_| fault(500, "colony_folder_unavailable"))??;
+    let folders = tokio::task::spawn_blocking(move || {
+        ant3_platform::worker_runtime::add_colony_folders(&app.worker_host, input.paths)
+    })
+    .await
+    .map_err(|_| fault(500, "colony_folder_unavailable"))??;
     Ok(Json(folders))
 }
 
@@ -142,7 +147,9 @@ pub(super) async fn colony_memory_entries(
     State(app): State<App>,
     Query(input): Query<KnowledgeQuery>,
 ) -> PResult<Json<Vec<ant3_platform::colony_knowledge::MemoryEntry>>> {
-    Ok(Json(app.store.colony_memory_entries(&input.q, input.offset)?))
+    Ok(Json(
+        app.store.colony_memory_entries(&input.q, input.offset)?,
+    ))
 }
 
 pub(super) async fn knowledge(

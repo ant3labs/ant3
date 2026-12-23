@@ -138,9 +138,11 @@ fn native_tool(kind: &str, data: &Value) -> Action {
         "running"
     };
     let action = if name == "web_fetch" && arguments["url"].is_string() {
-        Action::new("fetch", "执行 {} 命令")
-            .argument(name)
-            .section("URL", arguments["url"].as_str(), false)
+        Action::new("fetch", "执行 {} 命令").argument(name).section(
+            "URL",
+            arguments["url"].as_str(),
+            false,
+        )
     } else {
         tool_action(name)
     };
@@ -166,7 +168,13 @@ fn native_tool(kind: &str, data: &Value) -> Action {
                 .or_else(|| output["content"].as_str()),
             true,
         )
-        .section("标准错误", output["stderr"].as_str().or_else(|| output["stderr"]["text"].as_str()), true)
+        .section(
+            "标准错误",
+            output["stderr"]
+                .as_str()
+                .or_else(|| output["stderr"]["text"].as_str()),
+            true,
+        )
         .section(
             "错误",
             reason.or_else(|| {
@@ -315,11 +323,9 @@ fn available_commands(update: &Value) -> Action {
         };
         commands.push(entry);
     }
-    Action::new("commands", "可用命令（{}）").argument(commands.len()).section(
-        "命令",
-        Some(&commands.join("\n\n")),
-        false,
-    )
+    Action::new("commands", "可用命令（{}）")
+        .argument(commands.len())
+        .section("命令", Some(&commands.join("\n\n")), false)
 }
 
 pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Action> {

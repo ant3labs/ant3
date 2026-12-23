@@ -19,12 +19,20 @@ fn open(path: &Path) -> PResult<Option<Connection>> {
 }
 
 pub fn has(path: &Path) -> PResult<bool> {
-    let Some(db) = open(path)? else { return Ok(false) };
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM agent_imported_sessions)", [], |row| row.get(0))?)
+    let Some(db) = open(path)? else {
+        return Ok(false);
+    };
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_imported_sessions)",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn search(path: &Path, query: &str, project: Option<&str>) -> PResult<Option<Value>> {
-    let Some(db) = open(path)? else { return Ok(None) };
+    let Some(db) = open(path)? else {
+        return Ok(None);
+    };
     let mut statement = db.prepare(
         "WITH matches AS (
             SELECT s.provider_id,s.source,s.session_id,s.title,s.project,s.modified_at,
@@ -52,7 +60,9 @@ pub fn search(path: &Path, query: &str, project: Option<&str>) -> PResult<Option
             "role":row.get::<_,String>(7)?,"excerpt":row.get::<_,String>(8)?,
         }))
     })?;
-    Ok(Some(json!({"matches":rows.collect::<rusqlite::Result<Vec<_>>>()?})))
+    Ok(Some(
+        json!({"matches":rows.collect::<rusqlite::Result<Vec<_>>>()?}),
+    ))
 }
 
 pub fn read(
@@ -62,7 +72,9 @@ pub fn read(
     session_id: &str,
     message_index: u32,
 ) -> PResult<Option<Value>> {
-    let Some(db) = open(path)? else { return Ok(None) };
+    let Some(db) = open(path)? else {
+        return Ok(None);
+    };
     let mut statement = db.prepare(
         "SELECT s.title,s.project,m.key,m.value->>'role',substr(m.value->>'text',1,1600),
                 length(m.value->>'text')>1600
@@ -71,8 +83,13 @@ pub fn read(
          WHERE s.provider_id=?1 AND s.source=?2 AND s.session_id=?3
            AND m.key BETWEEN ?4 AND ?5 ORDER BY m.key",
     )?;
-    let mut rows = statement.query(params![provider_id, source, session_id,
-        message_index.saturating_sub(2), message_index.saturating_add(2)])?;
+    let mut rows = statement.query(params![
+        provider_id,
+        source,
+        session_id,
+        message_index.saturating_sub(2),
+        message_index.saturating_add(2)
+    ])?;
     let mut result = json!({"messages":[]});
     while let Some(row) = rows.next()? {
         result["title"] = row.get::<_, String>(0)?.into();

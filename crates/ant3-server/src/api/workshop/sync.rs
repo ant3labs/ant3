@@ -1,6 +1,6 @@
 use super::*;
 
-use ant3_platform::collaboration::workshop::records::{Record, Records, Mutation};
+use ant3_platform::collaboration::workshop::records::{Mutation, Record, Records};
 fn records(
     store: &Store,
     group: &Group,
@@ -22,32 +22,64 @@ fn records(
         store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
     };
     let defaults = ant3_platform::settings::Settings::default().to_json();
-    for (key,rec) in ant3_platform::collaboration::workshop::records::local_changes(&stored,local,&defaults,&group.device) {
-        save(&key,&rec)?;
-        stored.insert(key,rec);
+    for (key, rec) in ant3_platform::collaboration::workshop::records::local_changes(
+        &stored,
+        local,
+        &defaults,
+        &group.device,
+    ) {
+        save(&key, &rec)?;
+        stored.insert(key, rec);
     }
-    for (key,rec) in incoming {
-        let Some(mutation)=ant3_platform::collaboration::workshop::records::incoming(&key,&rec,stored.get(&key)) else {continue;};
+    for (key, rec) in incoming {
+        let Some(mutation) =
+            ant3_platform::collaboration::workshop::records::incoming(&key, &rec, stored.get(&key))
+        else {
+            continue;
+        };
         match mutation {
             Mutation::Policy(section) => {
-                if !store.apply_workshop_section(section,&rec.value)? {continue;}
+                if !store.apply_workshop_section(section, &rec.value)? {
+                    continue;
+                }
             }
-            Mutation::DeleteDocument(id) => {store.delete_colony_memory_document(id)?;}
-            Mutation::SaveDocument{id,name,text} => {
-                if !store.colony_memory_document_fits(id,name,text.len()+name.len())? {continue;}
-                store.upsert_colony_memory_document(id,name,text)?;
+            Mutation::DeleteDocument(id) => {
+                store.delete_colony_memory_document(id)?;
             }
-            Mutation::DeleteMemory{id,user,scope} => {store.clear_learned_memory(id,user,scope)?;}
-            Mutation::SaveMemory{id,kind,scope,name,text,observed,expires,corrected} => {
-                if !store.upsert_learned_memory(id,kind,scope,name,text,observed,expires,corrected)? {continue;}
+            Mutation::SaveDocument { id, name, text } => {
+                if !store.colony_memory_document_fits(id, name, text.len() + name.len())? {
+                    continue;
+                }
+                store.upsert_colony_memory_document(id, name, text)?;
             }
-            Mutation::Preset{preset,body} => {
-                if !store.save_preset_configuration(&key,body,preset,now())? {continue;}
+            Mutation::DeleteMemory { id, user, scope } => {
+                store.clear_learned_memory(id, user, scope)?;
+            }
+            Mutation::SaveMemory {
+                id,
+                kind,
+                scope,
+                name,
+                text,
+                observed,
+                expires,
+                corrected,
+            } => {
+                if !store.upsert_learned_memory(
+                    id, kind, scope, name, text, observed, expires, corrected,
+                )? {
+                    continue;
+                }
+            }
+            Mutation::Preset { preset, body } => {
+                if !store.save_preset_configuration(&key, body, preset, now())? {
+                    continue;
+                }
             }
             Mutation::Tombstone => {}
         }
-        save(&key,&rec)?;
-        stored.insert(key,rec);
+        save(&key, &rec)?;
+        stored.insert(key, rec);
     }
     Ok(stored)
 }
@@ -101,9 +133,9 @@ pub(crate) async fn snapshot(
         let mut board = app.store.board_snapshot()?;
         participation::annotate(&app.store, &group, &mut board)?;
         board["swarm_pool"] = app.store.swarm_pool()?;
-        board["artifacts"] = Value::Array(deliveries::local(Library::Files,&app.store)?);
-        board["completed_work"] = Value::Array(deliveries::local(Library::Work,&app.store)?);
-        ant3_platform::collaboration::workshop::mirrors::compress(&mut board,&cursor.tasks);
+        board["artifacts"] = Value::Array(deliveries::local(Library::Files, &app.store)?);
+        board["completed_work"] = Value::Array(deliveries::local(Library::Work, &app.store)?);
+        ant3_platform::collaboration::workshop::mirrors::compress(&mut board, &cursor.tasks);
         Some(board)
     } else {
         None
@@ -111,9 +143,24 @@ pub(crate) async fn snapshot(
     let presets = {
         let mut items = vec![];
         for row in app.store.workshop_public_presets()? {
-            let mut value:Value=serde_json::from_str(&row)?;
-            if let Some(o)=value.as_object_mut(){
-                o.retain(|k,v|!v.is_null() && matches!(k.as_str(),"name"|"version"|"purpose"|"objective"|"instructions"|"protocol"|"parameters_schema"|"parameter_defaults"|"plugins"|"plugin"));
+            let mut value: Value = serde_json::from_str(&row)?;
+            if let Some(o) = value.as_object_mut() {
+                o.retain(|k, v| {
+                    !v.is_null()
+                        && matches!(
+                            k.as_str(),
+                            "name"
+                                | "version"
+                                | "purpose"
+                                | "objective"
+                                | "instructions"
+                                | "protocol"
+                                | "parameters_schema"
+                                | "parameter_defaults"
+                                | "plugins"
+                                | "plugin"
+                        )
+                });
                 items.push(value);
             }
         }
@@ -200,27 +247,25 @@ impl Peer {
                 let _ = store.publish_definition(definition);
             }
         }
-        if let Some(board)=snapshot.board.as_mut() {
-            let mirror=self.mirror.read().unwrap();
-            ant3_platform::collaboration::workshop::mirrors::expand(board,&mirror.board)?;
+        if let Some(board) = snapshot.board.as_mut() {
+            let mirror = self.mirror.read().unwrap();
+            ant3_platform::collaboration::workshop::mirrors::expand(board, &mirror.board)?;
         }
         let body = snapshot
             .board
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        knowledge::replace(store,group,&self.member,&snapshot.knowledge)?;
+        knowledge::replace(store, group, &self.member, &snapshot.knowledge)?;
         participation::import_activity(store, group, id, &snapshot.activity)?;
-        snapshot.records.retain(|key,r|shares(key,&self.member) && (!key.starts_with("project/") || r.author==*id));
+        snapshot.records.retain(|key, r| {
+            shares(key, &self.member) && (!key.starts_with("project/") || r.author == *id)
+        });
         records(store, group, snapshot.records)?;
         if let Some(value) = snapshot.capabilities.get("permissions") {
             let rights: ant3_platform::collaboration::workshop::roles::AntPermissions =
                 serde_json::from_value(value.clone())?;
-            store.save_workshop_permission_ceiling(
-                id,
-                &serde_json::to_string(&rights)?,
-                now(),
-            )?;
+            store.save_workshop_permission_ceiling(id, &serde_json::to_string(&rights)?, now())?;
         }
         store.replace_workshop_experience(id, &snapshot.experience)?;
         for (seq, at, message_body) in snapshot.messages {
@@ -256,5 +301,3 @@ impl Peer {
         Ok(())
     }
 }
-
-

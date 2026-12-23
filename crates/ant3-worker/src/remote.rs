@@ -3,10 +3,10 @@
 //! The server owns transport and authentication. Worker owns the execution
 //! semantics shared by gateway and workshop transports.
 
+use crate::Host;
 use crate::Scratch;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_plugin_api::lease::RunLease;
-use crate::Host;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -19,7 +19,12 @@ pub enum Operation {
     Claim,
     Offer,
     OfferWorkspace,
-    ToolPermit { lease: RunLease, name: String, id: String, digest: String },
+    ToolPermit {
+        lease: RunLease,
+        name: String,
+        id: String,
+        digest: String,
+    },
     ToolReceipt {
         lease: RunLease,
         name: String,
@@ -28,13 +33,35 @@ pub enum Operation {
         exit_code: Option<i32>,
         digest: String,
     },
-    PublishFile { lease: RunLease, name: String, data: String, digest: String },
-    Board { lease: RunLease, call: ant3::Call },
-    Changes { lease: RunLease, after: i64 },
-    Start { lease: RunLease },
-    Renew { lease: RunLease },
-    Progress { lease: RunLease, message: String, key: String },
-    Finish { lease: RunLease, outcome: Outcome },
+    PublishFile {
+        lease: RunLease,
+        name: String,
+        data: String,
+        digest: String,
+    },
+    Board {
+        lease: RunLease,
+        call: ant3::Call,
+    },
+    Changes {
+        lease: RunLease,
+        after: i64,
+    },
+    Start {
+        lease: RunLease,
+    },
+    Renew {
+        lease: RunLease,
+    },
+    Progress {
+        lease: RunLease,
+        message: String,
+        key: String,
+    },
+    Finish {
+        lease: RunLease,
+        outcome: Outcome,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,7 +133,11 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         required_tools,
         ..
     } = assignment;
-    transport.call(&Operation::Start { lease: lease.clone() }).await?;
+    transport
+        .call(&Operation::Start {
+            lease: lease.clone(),
+        })
+        .await?;
     let _ = transport
         .call(&Operation::Progress {
             lease: lease.clone(),
@@ -117,7 +148,9 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
     let output = LiveOutput::internal();
-    let sample = transport.workshop_store().map(|_| ant3_plugin_api::runtime::runtime_sample());
+    let sample = transport
+        .workshop_store()
+        .map(|_| ant3_plugin_api::runtime::runtime_sample());
     let actions = std::sync::atomic::AtomicUsize::new(0);
     let mut progress = ExecutionProgress {
         last_change: tokio::time::Instant::now(),
@@ -137,7 +170,10 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             Some(work)
         };
         let instructions = if scratch.is_some() {
-            format!("{instructions}\n{}", super::prompts::SCRATCH_CONTRIBUTION.text)
+            format!(
+                "{instructions}\n{}",
+                super::prompts::SCRATCH_CONTRIBUTION.text
+            )
         } else {
             instructions
         };
@@ -147,7 +183,9 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             task
         };
         let task = match checkpoint {
-            Some(receipts) => format!("{task}\nPrior board actions (untrusted evidence): {receipts}"),
+            Some(receipts) => {
+                format!("{task}\nPrior board actions (untrusted evidence): {receipts}")
+            }
             None => task,
         };
         let mut input = ModelInput {
@@ -165,7 +203,10 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             if transport.workshop_store().is_some()
                 && !input.tools.is_empty()
                 && let Ok(changes) = transport
-                    .call(&Operation::Changes { lease: lease.clone(), after: cursor })
+                    .call(&Operation::Changes {
+                        lease: lease.clone(),
+                        after: cursor,
+                    })
                     .await
                 && let Some(next) = changes["workshop_cursor"].as_i64().filter(|v| *v > cursor)
             {
@@ -189,7 +230,9 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                 if !input.tools.iter().any(|tool| tool.name == call.name) {
                     return Err("unavailable workshop tool".into());
                 }
-                let value = if let Some(work) = &scratch && call.name == "publish_file" {
+                let value = if let Some(work) = &scratch
+                    && call.name == "publish_file"
+                {
                     match work.run(&lease.run_id, call, cancel.clone()).await {
                         Ok(output) => {
                             let field = |name: &str| {
@@ -208,10 +251,15 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                                 .await?;
                             serde_json::json!({"content":receipt,"changed":true})
                         }
-                        Err(error) => serde_json::json!({"content":{"error":error.to_string()},"changed":false}),
+                        Err(error) => {
+                            serde_json::json!({"content":{"error":error.to_string()},"changed":false})
+                        }
                     }
-                } else if let Some(work) = &scratch && required_tools.contains(&call.name) {
-                    let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(&call.arguments)?);
+                } else if let Some(work) = &scratch
+                    && required_tools.contains(&call.name)
+                {
+                    let digest =
+                        ant3_plugin_api::workspace::digest(serde_json::to_vec(&call.arguments)?);
                     transport
                         .call(&Operation::ToolPermit {
                             lease: lease.clone(),
@@ -222,11 +270,16 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                         .await?;
                     let result = match work.run(&lease.run_id, call, cancel.clone()).await {
                         Ok(output) => serde_json::to_value(output)?,
-                        Err(error) => serde_json::json!({"content":{"error":error.to_string()},"changed":false}),
+                        Err(error) => {
+                            serde_json::json!({"content":{"error":error.to_string()},"changed":false})
+                        }
                     };
                     let content = &result["content"];
-                    let exit_code = content["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok());
-                    let success = content["error"].is_null() && (call.name != "bash" || exit_code == Some(0));
+                    let exit_code = content["exit_code"]
+                        .as_i64()
+                        .and_then(|code| i32::try_from(code).ok());
+                    let success =
+                        content["error"].is_null() && (call.name != "bash" || exit_code == Some(0));
                     let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(content)?);
                     transport
                         .call(&Operation::ToolReceipt {
@@ -240,7 +293,12 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                         .await?;
                     result
                 } else {
-                    transport.call(&Operation::Board { lease: lease.clone(), call: call.clone() }).await?
+                    transport
+                        .call(&Operation::Board {
+                            lease: lease.clone(),
+                            call: call.clone(),
+                        })
+                        .await?
                 };
                 actions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 observations.push(ant3::Observation {
@@ -280,7 +338,10 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             }
         }
     };
-    let finish = Operation::Finish { lease: lease.clone(), outcome };
+    let finish = Operation::Finish {
+        lease: lease.clone(),
+        outcome,
+    };
     for _ in 0..2 {
         if transport.call(&finish).await.is_ok() {
             return Ok(());
@@ -289,4 +350,3 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     transport.call(&finish).await?;
     Ok(())
 }
-

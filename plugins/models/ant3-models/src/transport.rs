@@ -1,10 +1,10 @@
+use crate::Protocol;
 use crate::{
     Provider,
     errors::{network_error, rejects_cache_key},
     streaming,
     wire::wire_tool_name,
 };
-use crate::Protocol;
 use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,

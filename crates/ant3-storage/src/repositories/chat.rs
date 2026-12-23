@@ -2,13 +2,16 @@
 use crate::PResult;
 use rusqlite::{OptionalExtension, Transaction, params};
 
-pub type ChatEventRow = (i64,i64,String);
+pub type ChatEventRow = (i64, i64, String);
 
 pub fn message_by_key(tx: &Transaction<'_>, key: &str) -> PResult<Option<ChatEventRow>> {
-    Ok(tx.query_row(
-        "SELECT seq,at,body FROM events WHERE kind='chat.message' AND subject=?",
-        [key], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-    ).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT seq,at,body FROM events WHERE kind='chat.message' AND subject=?",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
 }
 
 pub fn message_quote(tx: &Transaction<'_>, seq: i64) -> PResult<Option<String>> {
@@ -18,19 +21,31 @@ pub fn message_quote(tx: &Transaction<'_>, seq: i64) -> PResult<Option<String>> 
     ).optional()?)
 }
 
-pub fn messages_before(tx: &Transaction<'_>, before: i64, limit: usize) -> PResult<Vec<ChatEventRow>> {
+pub fn messages_before(
+    tx: &Transaction<'_>,
+    before: i64,
+    limit: usize,
+) -> PResult<Vec<ChatEventRow>> {
     let mut statement = tx.prepare(
         "SELECT seq,at,body FROM events WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT ?",
     )?;
-    statement.query_map(params![before,limit], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(params![before, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn latest_seq(tx: &Transaction<'_>) -> PResult<i64> {
-    Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM events", [], |row| row.get(0))?)
+    Ok(
+        tx.query_row("SELECT coalesce(max(seq),0) FROM events", [], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
-pub type ConversationRow = (i64,i64,String,String,String);
+pub type ConversationRow = (i64, i64, String, String, String);
 
 pub fn conversation_rows(
     tx: &Transaction<'_>,
@@ -47,12 +62,26 @@ pub fn conversation_rows(
          ORDER BY e.seq {direction} LIMIT ?3"
     );
     let mut statement = tx.prepare(&sql)?;
-    statement.query_map(params![before,after,limit], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(params![before, after, limit], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn latest_public_seq(tx: &Transaction<'_>) -> PResult<i64> {
-    Ok(tx.query_row("SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0", [], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT coalesce(max(seq),0) FROM events WHERE ledger_internal=0",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 impl crate::Database {
@@ -69,13 +98,7 @@ impl crate::Database {
             } else {
                 None
             };
-            let rows = conversation_rows(
-                tx,
-                before,
-                after.unwrap_or(0),
-                limit,
-                after.is_some(),
-            )?;
+            let rows = conversation_rows(tx, before, after.unwrap_or(0), limit, after.is_some())?;
             Ok((rows, after.is_some()))
         })
     }
@@ -107,7 +130,10 @@ impl crate::Database {
                 return Ok(row);
             }
             let quote = reply_to
-                .map(|seq| message_quote(tx, seq)?.ok_or_else(|| crate::fault(404, "channel_message_missing")))
+                .map(|seq| {
+                    message_quote(tx, seq)?
+                        .ok_or_else(|| crate::fault(404, "channel_message_missing"))
+                })
                 .transpose()?;
             crate::repositories::events::append_tx(
                 tx,
@@ -174,8 +200,21 @@ pub fn activity_rows(
         ORDER BY e.seq {direction},root_id"
     );
     let mut statement = tx.prepare(&sql)?;
-    statement.query_map(params![root,after,before,milestones,limit], |row| Ok(ActivityRow {
-        seq: row.get(0)?, kind: row.get(1)?, subject: row.get(2)?, body: row.get(3)?, at: row.get(4)?,
-        root: row.get(5)?, task: row.get(6)?, instance: row.get(7)?, run: row.get(8)?, preset: row.get(9)?,
-    }))?.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(params![root, after, before, milestones, limit], |row| {
+            Ok(ActivityRow {
+                seq: row.get(0)?,
+                kind: row.get(1)?,
+                subject: row.get(2)?,
+                body: row.get(3)?,
+                at: row.get(4)?,
+                root: row.get(5)?,
+                task: row.get(6)?,
+                instance: row.get(7)?,
+                run: row.get(8)?,
+                preset: row.get(9)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }

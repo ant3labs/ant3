@@ -11,23 +11,57 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
     for (index, observation) in report.observations.iter().enumerate().rev() {
         let tool = observation.call.name.as_str();
         let output = &observation.output.content;
-        if !matches!(tool, "read" | "find" | "grep" | "bash" | "exec_command" | "write_stdin" | "web_fetch" | "web_search" | "browser")
-            || output["running"] == true { continue; }
+        if !matches!(
+            tool,
+            "read"
+                | "find"
+                | "grep"
+                | "bash"
+                | "exec_command"
+                | "write_stdin"
+                | "web_fetch"
+                | "web_search"
+                | "browser"
+        ) || output["running"] == true
+        {
+            continue;
+        }
         let error = output["error"].as_str();
-        if matches!(error, Some("cancelled" | "superseded_by_user_input" | "approval_denied")) { continue; }
+        if matches!(
+            error,
+            Some("cancelled" | "superseded_by_user_input" | "approval_denied")
+        ) {
+            continue;
+        }
         let exit = output["exit_code"].as_i64();
-        let failed = error.is_some() || exit.is_some_and(|value| value != 0) || output["success"] == false;
-        if !failed && matches!(tool, "web_fetch" | "web_search" | "browser") { continue; }
-        if !failed && matches!(tool, "bash" | "exec_command" | "write_stdin") && exit != Some(0) { continue; }
+        let failed =
+            error.is_some() || exit.is_some_and(|value| value != 0) || output["success"] == false;
+        if !failed && matches!(tool, "web_fetch" | "web_search" | "browser") {
+            continue;
+        }
+        if !failed && matches!(tool, "bash" | "exec_command" | "write_stdin") && exit != Some(0) {
+            continue;
+        }
         let mut entry = json!({"index": index, "tool": tool, "failed": failed, "exit": exit, "error": error.filter(|value| safe(value, 80))});
         for field in ["workdir", "command"] {
-            if let Some(value) = observation.call.arguments[field].as_str().filter(|value| safe(value, 180)) { entry[field] = json!(value); }
+            if let Some(value) = observation.call.arguments[field]
+                .as_str()
+                .filter(|value| safe(value, 180))
+            {
+                entry[field] = json!(value);
+            }
         }
         receipts.push(entry);
-        if receipts.len() == 12 { break; }
+        if receipts.len() == 12 {
+            break;
+        }
     }
     receipts.reverse();
-    Evidence { requests, receipts, successful: report.error.is_none() }
+    Evidence {
+        requests,
+        receipts,
+        successful: report.error.is_none(),
+    }
 }
 
 pub(super) async fn extract(

@@ -1,11 +1,15 @@
 //! Board decisions over snapshots collected under the host write transaction.
-use crate::{board::{PublishInput, ReviewDecision, ReviewInput, SplitInput}, collaboration::ReviewLevel};
+use crate::{
+    board::{PublishInput, ReviewDecision, ReviewInput, SplitInput},
+    collaboration::ReviewLevel,
+};
 use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 
 pub fn publication(input: &PublishInput) -> PResult<(PublishInput, bool)> {
     let mut publication = input.clone();
-    let automatic = input.uses_automatic_title() && input.title.len() <= crate::limits::TASK_TITLE_BYTES;
+    let automatic =
+        input.uses_automatic_title() && input.title.len() <= crate::limits::TASK_TITLE_BYTES;
     if automatic {
         publication.title = input.automatic_title(None);
     }

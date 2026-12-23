@@ -113,7 +113,11 @@ impl Database {
             .map_err(Into::into)
     }
 
-    pub fn telemetry_next_run(&self, enabled_at: i64, debug: bool) -> PResult<Option<TelemetryRun>> {
+    pub fn telemetry_next_run(
+        &self,
+        enabled_at: i64,
+        debug: bool,
+    ) -> PResult<Option<TelemetryRun>> {
         let connection = self.lock()?;
         connection
             .query_row(

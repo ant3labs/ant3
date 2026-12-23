@@ -2,8 +2,8 @@
 pub mod collaboration;
 pub mod colony_environment;
 pub mod colony_knowledge;
-pub mod control_tick;
 pub mod control;
+pub mod control_tick;
 pub mod core_host;
 pub mod imported_history;
 pub mod language;
@@ -14,14 +14,16 @@ pub mod scheduling;
 pub mod settings;
 pub mod sources;
 pub mod storage;
-pub mod workspaces;
-pub mod worker_runtime;
 mod worker_host;
+pub mod worker_runtime;
+pub mod workspaces;
 
 // Preserve existing module paths while implementations move behind their boundaries.
 pub use collaboration::messaging;
 pub use control::{fleets, lifecycle, organization, presets};
-pub use scheduling::{audit, board, decision, direct, division, energy, notes, routing, selfselect, traces};
+pub use scheduling::{
+    audit, board, decision, direct, division, energy, notes, routing, selfselect, traces,
+};
 pub use storage::sqlite as store;
 
 pub mod identity;

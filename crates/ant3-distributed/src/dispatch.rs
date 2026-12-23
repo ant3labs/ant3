@@ -1,4 +1,7 @@
-use crate::{leases::Lease, protocol::{DeviceId, RunId, TaskId, WorkshopId}};
+use crate::{
+    leases::Lease,
+    protocol::{DeviceId, RunId, TaskId, WorkshopId},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

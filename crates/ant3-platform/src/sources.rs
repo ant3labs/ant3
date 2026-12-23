@@ -1,6 +1,6 @@
 //! Public origins and observed availability, separate from task and page contents.
-use ant3_storage::error::{PResult, fault};
 use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 
 impl Store {
@@ -9,10 +9,11 @@ impl Store {
         let kind = args["kind"].as_str().unwrap_or("");
         let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50);
         let offset = args["offset"].as_u64().unwrap_or(0).min(u32::MAX as u64);
-        let (entries, more) = self.storage_information_sources(
-            kind, query, limit, offset, args["explore"] == true,
-        )?;
-        Ok(json!({"sources":entries,"next_offset":more.then_some(offset+limit),"untrusted_content":true}))
+        let (entries, more) =
+            self.storage_information_sources(kind, query, limit, offset, args["explore"] == true)?;
+        Ok(
+            json!({"sources":entries,"next_offset":more.then_some(offset+limit),"untrusted_content":true}),
+        )
     }
 
     /// Keep the small built-in directory visible even without a lexical match.
@@ -21,7 +22,10 @@ impl Store {
         let task = task.to_lowercase();
         // Match ASCII labels as words, including when adjacent to Chinese text.
         let mut words = String::from(" ");
-        for word in task.split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()) {
+        for word in task
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty())
+        {
             words.push_str(word);
             words.push(' ');
         }
@@ -36,7 +40,13 @@ impl Store {
         self.record_site(host, "useful", kind, topics)
     }
 
-    fn record_site(&self, host: &str, outcome: &str, kind: Option<&str>, topics: &[&str]) -> PResult<()> {
+    fn record_site(
+        &self,
+        host: &str,
+        outcome: &str,
+        kind: Option<&str>,
+        topics: &[&str],
+    ) -> PResult<()> {
         if host.len() > 253
             || !host.contains('.')
             || !host

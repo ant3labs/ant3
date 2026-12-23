@@ -16,7 +16,10 @@ pub(super) enum Plan {
     Solo,
     Fallback(&'static str),
     Observations(Vec<String>),
-    Contributions(crate::orchestration::board::SplitInput, Vec<(usize, Vec<String>)>),
+    Contributions(
+        crate::orchestration::board::SplitInput,
+        Vec<(usize, Vec<String>)>,
+    ),
 }
 
 #[derive(serde::Deserialize)]
@@ -33,19 +36,25 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
     if let Some(keys) = fields(text) {
         return Some(Plan::Observations(keys));
     }
-    let mut requirements=Vec::new();
+    let mut requirements = Vec::new();
     let input = if let Ok(briefs) = serde_json::from_str::<Briefs>(text) {
         if briefs.context.len() > crate::orchestration::limits::TASK_INSTRUCTIONS_BYTES {
             return None;
         }
-        let mut tasks=Vec::new();
-        for (index,mut task) in briefs.tasks.into_iter().enumerate() {
-            if let Some(raw)=task.as_object_mut()?.remove("required_tools") {
-                let required=serde_json::from_value::<Vec<String>>(raw).ok()?;
-                if !crate::orchestration::protocol::board::portable_tools(&required) {return None;}
-                if !required.is_empty() {requirements.push((index,required));}
+        let mut tasks = Vec::new();
+        for (index, mut task) in briefs.tasks.into_iter().enumerate() {
+            if let Some(raw) = task.as_object_mut()?.remove("required_tools") {
+                let required = serde_json::from_value::<Vec<String>>(raw).ok()?;
+                if !crate::orchestration::protocol::board::portable_tools(&required) {
+                    return None;
+                }
+                if !required.is_empty() {
+                    requirements.push((index, required));
+                }
             }
-            tasks.push(serde_json::from_value::<crate::orchestration::board::PublishInput>(task).ok()?);
+            tasks.push(
+                serde_json::from_value::<crate::orchestration::board::PublishInput>(task).ok()?,
+            );
         }
         for task in &mut tasks {
             if task.instructions.trim().is_empty() {
@@ -75,7 +84,7 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
     {
         return None;
     }
-    Some(Plan::Contributions(input,requirements))
+    Some(Plan::Contributions(input, requirements))
 }
 
 pub(super) async fn plan(

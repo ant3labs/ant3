@@ -743,8 +743,7 @@ impl ShapeWord {
     ) {
         let soft_breaks = self.glyph_indices_for_offsets(soft_offsets.collect());
         let emergency_breaks = self.glyph_indices_for_offsets(emergency_offsets.collect());
-        let min_content_breaks =
-            self.glyph_indices_for_offsets(min_content_offsets.collect());
+        let min_content_breaks = self.glyph_indices_for_offsets(min_content_offsets.collect());
         self.custom_line_breaks = custom;
         self.soft_breaks = soft_breaks;
         self.emergency_breaks = emergency_breaks;
@@ -987,25 +986,15 @@ fn break_all_pair(before: GraphemeBreakData, after: GraphemeBreakData) -> bool {
         CloseParenthesis => {
             matches!(
                 after_class,
-                Ambiguous
-                    | Alphabetic
-                    | Hyphen
-                    | Numeric
-                    | Prefix
-                    | ComplexContext
-                    | HebrewLetter
+                Ambiguous | Alphabetic | Hyphen | Numeric | Prefix | ComplexContext | HebrewLetter
             ) || after_vertical_line
         }
-        Exclamation | Postfix => matches!(
-            after_class,
-            Ambiguous
-                | Alphabetic
-                | Hyphen
-                | Numeric
-                | Postfix
-                | Prefix
-                | HebrewLetter
-        ) || after_vertical_line,
+        Exclamation | Postfix => {
+            matches!(
+                after_class,
+                Ambiguous | Alphabetic | Hyphen | Numeric | Postfix | Prefix | HebrewLetter
+            ) || after_vertical_line
+        }
         InfixSeparator => {
             matches!(
                 after_class,
@@ -1209,14 +1198,12 @@ impl ShapeSpan {
                     shaping,
                 );
                 let absolute = (span_range.start + start_word)..(span_range.start + start_lb);
-                let custom = line[absolute.clone()]
-                    .char_indices()
-                    .any(|(offset, _)| {
-                        attrs_list
-                            .get_span(absolute.start + offset)
-                            .css_line_break
-                            .is_some()
-                    });
+                let custom = line[absolute.clone()].char_indices().any(|(offset, _)| {
+                    attrs_list
+                        .get_span(absolute.start + offset)
+                        .css_line_break
+                        .is_some()
+                });
                 let soft_start = breaks
                     .soft_breaks
                     .partition_point(|offset| *offset <= absolute.start);
@@ -1263,10 +1250,7 @@ impl ShapeSpan {
                     );
                     let absolute = (span_range.start + start_lb + i)
                         ..(span_range.start + start_lb + i + c.len_utf8());
-                    let custom = attrs_list
-                        .get_span(absolute.start)
-                        .css_line_break
-                        .is_some();
+                    let custom = attrs_list.get_span(absolute.start).css_line_break.is_some();
                     word.set_line_breaks(
                         custom,
                         core::iter::empty(),
@@ -1707,92 +1691,15 @@ impl ShapeLine {
                                 ) && word_width > width_opt.unwrap_or(f32::INFINITY));
                             let break_indices = word.break_indices(wrap, emergency);
                             if !break_indices.is_empty() {
-                            // Commit the current line so that the word starts on the next line.
-                            if word_range_width > 0.
-                                && word.soft_breaks.is_empty()
-                                && matches!(
-                                    wrap,
-                                    Wrap::WordOrGlyph | Wrap::WordOrGlyphMinContent
-                                )
-                                && word_width > width_opt.unwrap_or(f32::INFINITY)
-                            {
-                                add_to_visual_line(
-                                    &mut current_visual_line,
-                                    span_index,
-                                    (i + 1, 0),
-                                    fitting_start,
-                                    word_range_width,
-                                    number_of_blanks,
-                                );
-
-                                visual_lines.push(current_visual_line);
-                                current_visual_line = cached_visual_lines.pop().unwrap_or_default();
-
-                                number_of_blanks = 0;
-                                word_range_width = 0.;
-
-                                fitting_start = (i, 0);
-                            }
-
-                            let mut boundaries = Vec::with_capacity(break_indices.len() + 2);
-                            boundaries.push(0);
-                            boundaries.extend(break_indices);
-                            boundaries.push(word.glyphs.len());
-                            for chunk in boundaries.windows(2).rev() {
-                                let start = chunk[0];
-                                let end = chunk[1];
-                                let chunk_width = word.glyphs[start..end]
-                                    .iter()
-                                    .map(|glyph| glyph.width(font_size))
-                                    .sum::<f32>();
-                                if current_visual_line.w + (word_range_width + chunk_width)
-                                    <= width_opt.unwrap_or(f32::INFINITY)
-                                    || (current_visual_line.ranges.is_empty()
-                                        && word_range_width == 0.)
+                                // Commit the current line so that the word starts on the next line.
+                                if word_range_width > 0.
+                                    && word.soft_breaks.is_empty()
+                                    && matches!(
+                                        wrap,
+                                        Wrap::WordOrGlyph | Wrap::WordOrGlyphMinContent
+                                    )
+                                    && word_width > width_opt.unwrap_or(f32::INFINITY)
                                 {
-                                    word_range_width += chunk_width;
-                                    continue;
-                                } else {
-                                    add_to_visual_line(
-                                        &mut current_visual_line,
-                                        span_index,
-                                        (i, end),
-                                        fitting_start,
-                                        word_range_width,
-                                        number_of_blanks,
-                                    );
-                                    visual_lines.push(current_visual_line);
-                                    current_visual_line =
-                                        cached_visual_lines.pop().unwrap_or_default();
-
-                                    number_of_blanks = 0;
-                                    word_range_width = chunk_width;
-                                    fitting_start = (i, end);
-                                }
-                            }
-                        } else {
-                            // Wrap::Word, Wrap::WordOrGlyph
-
-                            // If we had a previous range, commit that line before the next word.
-                            if word_range_width > 0. {
-                                // Current word causing a wrap is not whitespace, so we ignore the
-                                // previous word if it's a whitespace
-                                let trailing_blank = span
-                                    .words
-                                    .get(i + 1)
-                                    .is_some_and(|previous_word| previous_word.blank);
-
-                                if trailing_blank {
-                                    number_of_blanks = number_of_blanks.saturating_sub(1);
-                                    add_to_visual_line(
-                                        &mut current_visual_line,
-                                        span_index,
-                                        (i + 2, 0),
-                                        fitting_start,
-                                        width_before_last_blank,
-                                        number_of_blanks,
-                                    );
-                                } else {
                                     add_to_visual_line(
                                         &mut current_visual_line,
                                         span_index,
@@ -1801,20 +1708,99 @@ impl ShapeLine {
                                         word_range_width,
                                         number_of_blanks,
                                     );
+
+                                    visual_lines.push(current_visual_line);
+                                    current_visual_line =
+                                        cached_visual_lines.pop().unwrap_or_default();
+
+                                    number_of_blanks = 0;
+                                    word_range_width = 0.;
+
+                                    fitting_start = (i, 0);
                                 }
 
-                                visual_lines.push(current_visual_line);
-                                current_visual_line = cached_visual_lines.pop().unwrap_or_default();
-                                number_of_blanks = 0;
-                            }
+                                let mut boundaries = Vec::with_capacity(break_indices.len() + 2);
+                                boundaries.push(0);
+                                boundaries.extend(break_indices);
+                                boundaries.push(word.glyphs.len());
+                                for chunk in boundaries.windows(2).rev() {
+                                    let start = chunk[0];
+                                    let end = chunk[1];
+                                    let chunk_width = word.glyphs[start..end]
+                                        .iter()
+                                        .map(|glyph| glyph.width(font_size))
+                                        .sum::<f32>();
+                                    if current_visual_line.w + (word_range_width + chunk_width)
+                                        <= width_opt.unwrap_or(f32::INFINITY)
+                                        || (current_visual_line.ranges.is_empty()
+                                            && word_range_width == 0.)
+                                    {
+                                        word_range_width += chunk_width;
+                                        continue;
+                                    } else {
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            (i, end),
+                                            fitting_start,
+                                            word_range_width,
+                                            number_of_blanks,
+                                        );
+                                        visual_lines.push(current_visual_line);
+                                        current_visual_line =
+                                            cached_visual_lines.pop().unwrap_or_default();
 
-                            if word.blank {
-                                word_range_width = 0.;
-                                fitting_start = (i, 0);
+                                        number_of_blanks = 0;
+                                        word_range_width = chunk_width;
+                                        fitting_start = (i, end);
+                                    }
+                                }
                             } else {
-                                word_range_width = word_width;
-                                fitting_start = (i + 1, 0);
-                            }
+                                // Wrap::Word, Wrap::WordOrGlyph
+
+                                // If we had a previous range, commit that line before the next word.
+                                if word_range_width > 0. {
+                                    // Current word causing a wrap is not whitespace, so we ignore the
+                                    // previous word if it's a whitespace
+                                    let trailing_blank = span
+                                        .words
+                                        .get(i + 1)
+                                        .is_some_and(|previous_word| previous_word.blank);
+
+                                    if trailing_blank {
+                                        number_of_blanks = number_of_blanks.saturating_sub(1);
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            (i + 2, 0),
+                                            fitting_start,
+                                            width_before_last_blank,
+                                            number_of_blanks,
+                                        );
+                                    } else {
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            (i + 1, 0),
+                                            fitting_start,
+                                            word_range_width,
+                                            number_of_blanks,
+                                        );
+                                    }
+
+                                    visual_lines.push(current_visual_line);
+                                    current_visual_line =
+                                        cached_visual_lines.pop().unwrap_or_default();
+                                    number_of_blanks = 0;
+                                }
+
+                                if word.blank {
+                                    word_range_width = 0.;
+                                    fitting_start = (i, 0);
+                                } else {
+                                    word_range_width = word_width;
+                                    fitting_start = (i + 1, 0);
+                                }
                             }
                         }
                     }
@@ -1853,89 +1839,15 @@ impl ShapeLine {
                                 ) && word_width > width_opt.unwrap_or(f32::INFINITY));
                             let break_indices = word.break_indices(wrap, emergency);
                             if !break_indices.is_empty() {
-                            // Commit the current line so that the word starts on the next line.
-                            if word_range_width > 0.
-                                && word.soft_breaks.is_empty()
-                                && matches!(
-                                    wrap,
-                                    Wrap::WordOrGlyph | Wrap::WordOrGlyphMinContent
-                                )
-                                && word_width > width_opt.unwrap_or(f32::INFINITY)
-                            {
-                                add_to_visual_line(
-                                    &mut current_visual_line,
-                                    span_index,
-                                    fitting_start,
-                                    (i, 0),
-                                    word_range_width,
-                                    number_of_blanks,
-                                );
-
-                                visual_lines.push(current_visual_line);
-                                current_visual_line = cached_visual_lines.pop().unwrap_or_default();
-
-                                number_of_blanks = 0;
-                                word_range_width = 0.;
-
-                                fitting_start = (i, 0);
-                            }
-
-                            let mut boundaries = Vec::with_capacity(break_indices.len() + 2);
-                            boundaries.push(0);
-                            boundaries.extend(break_indices);
-                            boundaries.push(word.glyphs.len());
-                            for chunk in boundaries.windows(2) {
-                                let start = chunk[0];
-                                let end = chunk[1];
-                                let chunk_width = word.glyphs[start..end]
-                                    .iter()
-                                    .map(|glyph| glyph.width(font_size))
-                                    .sum::<f32>();
-                                if current_visual_line.w + (word_range_width + chunk_width)
-                                    <= width_opt.unwrap_or(f32::INFINITY)
-                                    || (current_visual_line.ranges.is_empty()
-                                        && word_range_width == 0.)
+                                // Commit the current line so that the word starts on the next line.
+                                if word_range_width > 0.
+                                    && word.soft_breaks.is_empty()
+                                    && matches!(
+                                        wrap,
+                                        Wrap::WordOrGlyph | Wrap::WordOrGlyphMinContent
+                                    )
+                                    && word_width > width_opt.unwrap_or(f32::INFINITY)
                                 {
-                                    word_range_width += chunk_width;
-                                    continue;
-                                } else {
-                                    add_to_visual_line(
-                                        &mut current_visual_line,
-                                        span_index,
-                                        fitting_start,
-                                        (i, start),
-                                        word_range_width,
-                                        number_of_blanks,
-                                    );
-                                    visual_lines.push(current_visual_line);
-                                    current_visual_line =
-                                        cached_visual_lines.pop().unwrap_or_default();
-
-                                    number_of_blanks = 0;
-                                    word_range_width = chunk_width;
-                                    fitting_start = (i, start);
-                                }
-                            }
-                        } else {
-                            // Wrap::Word, Wrap::WordOrGlyph
-
-                            // If we had a previous range, commit that line before the next word.
-                            if word_range_width > 0. {
-                                // Current word causing a wrap is not whitespace, so we ignore the
-                                // previous word if it's a whitespace.
-                                let trailing_blank = i > 0 && span.words[i - 1].blank;
-
-                                if trailing_blank {
-                                    number_of_blanks = number_of_blanks.saturating_sub(1);
-                                    add_to_visual_line(
-                                        &mut current_visual_line,
-                                        span_index,
-                                        fitting_start,
-                                        (i - 1, 0),
-                                        width_before_last_blank,
-                                        number_of_blanks,
-                                    );
-                                } else {
                                     add_to_visual_line(
                                         &mut current_visual_line,
                                         span_index,
@@ -1944,20 +1856,96 @@ impl ShapeLine {
                                         word_range_width,
                                         number_of_blanks,
                                     );
+
+                                    visual_lines.push(current_visual_line);
+                                    current_visual_line =
+                                        cached_visual_lines.pop().unwrap_or_default();
+
+                                    number_of_blanks = 0;
+                                    word_range_width = 0.;
+
+                                    fitting_start = (i, 0);
                                 }
 
-                                visual_lines.push(current_visual_line);
-                                current_visual_line = cached_visual_lines.pop().unwrap_or_default();
-                                number_of_blanks = 0;
-                            }
+                                let mut boundaries = Vec::with_capacity(break_indices.len() + 2);
+                                boundaries.push(0);
+                                boundaries.extend(break_indices);
+                                boundaries.push(word.glyphs.len());
+                                for chunk in boundaries.windows(2) {
+                                    let start = chunk[0];
+                                    let end = chunk[1];
+                                    let chunk_width = word.glyphs[start..end]
+                                        .iter()
+                                        .map(|glyph| glyph.width(font_size))
+                                        .sum::<f32>();
+                                    if current_visual_line.w + (word_range_width + chunk_width)
+                                        <= width_opt.unwrap_or(f32::INFINITY)
+                                        || (current_visual_line.ranges.is_empty()
+                                            && word_range_width == 0.)
+                                    {
+                                        word_range_width += chunk_width;
+                                        continue;
+                                    } else {
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            fitting_start,
+                                            (i, start),
+                                            word_range_width,
+                                            number_of_blanks,
+                                        );
+                                        visual_lines.push(current_visual_line);
+                                        current_visual_line =
+                                            cached_visual_lines.pop().unwrap_or_default();
 
-                            if word.blank {
-                                word_range_width = 0.;
-                                fitting_start = (i + 1, 0);
+                                        number_of_blanks = 0;
+                                        word_range_width = chunk_width;
+                                        fitting_start = (i, start);
+                                    }
+                                }
                             } else {
-                                word_range_width = word_width;
-                                fitting_start = (i, 0);
-                            }
+                                // Wrap::Word, Wrap::WordOrGlyph
+
+                                // If we had a previous range, commit that line before the next word.
+                                if word_range_width > 0. {
+                                    // Current word causing a wrap is not whitespace, so we ignore the
+                                    // previous word if it's a whitespace.
+                                    let trailing_blank = i > 0 && span.words[i - 1].blank;
+
+                                    if trailing_blank {
+                                        number_of_blanks = number_of_blanks.saturating_sub(1);
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            fitting_start,
+                                            (i - 1, 0),
+                                            width_before_last_blank,
+                                            number_of_blanks,
+                                        );
+                                    } else {
+                                        add_to_visual_line(
+                                            &mut current_visual_line,
+                                            span_index,
+                                            fitting_start,
+                                            (i, 0),
+                                            word_range_width,
+                                            number_of_blanks,
+                                        );
+                                    }
+
+                                    visual_lines.push(current_visual_line);
+                                    current_visual_line =
+                                        cached_visual_lines.pop().unwrap_or_default();
+                                    number_of_blanks = 0;
+                                }
+
+                                if word.blank {
+                                    word_range_width = 0.;
+                                    fitting_start = (i + 1, 0);
+                                } else {
+                                    word_range_width = word_width;
+                                    fitting_start = (i, 0);
+                                }
                             }
                         }
                     }

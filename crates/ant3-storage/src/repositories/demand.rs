@@ -152,10 +152,7 @@ pub struct DemandSweepResult {
     pub offered_keys: Vec<String>,
 }
 
-fn apply_sweep(
-    tx: &Transaction<'_>,
-    command: &DemandSweepCommand,
-) -> PResult<DemandSweepResult> {
+fn apply_sweep(tx: &Transaction<'_>, command: &DemandSweepCommand) -> PResult<DemandSweepResult> {
     if let Some(probe) = &command.probe
         && !upsert_probe(
             tx,

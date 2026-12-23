@@ -1,7 +1,7 @@
 //! Ant³ colony rules, collaboration protocol and optional orchestration plugin.
 pub mod algorithms;
-pub mod protocol;
 pub mod prompts;
+pub mod protocol;
 pub mod scheduling;
 pub mod tools;
 pub mod workshop;
@@ -12,16 +12,15 @@ pub mod energy;
 pub mod limits;
 pub mod messaging;
 pub mod notes;
+pub mod research;
 pub mod roles;
 pub mod traces;
-pub mod research;
 use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
     model::ModelReply,
     orchestrator::{
         DeviceCandidate, ExecutionRequest, OrchestrationResult, Orchestrator, PresetRouter,
-        RoutePlan,
-        RunDisposition,
+        RoutePlan, RunDisposition,
     },
 };
 use serde_json::Value;

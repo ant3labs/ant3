@@ -18,52 +18,103 @@ struct InteractionContext {
 fn frame_sink(frames: &Frames) -> FrameSink {
     let frames = frames.clone();
     Arc::new(move |content, mime_type, data_base64| {
-        frames.put(content, Image { mime_type, data_base64 });
+        frames.put(
+            content,
+            Image {
+                mime_type,
+                data_base64,
+            },
+        );
     })
 }
 
 fn directory() -> &'static PluginDirectory<InteractionContext, StaticPlugin> {
     static DIRECTORY: OnceLock<PluginDirectory<InteractionContext, StaticPlugin>> = OnceLock::new();
     DIRECTORY.get_or_init(|| {
-        let mut directory: PluginDirectory<InteractionContext, StaticPlugin> = PluginDirectory::default();
-        directory.register("ant3-browser", |context| {
-            let sink = frame_sink(&context.frames);
-            let host = Arc::new(crate::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() });
-            Ok(ant3_browser::plugin_with_web(
-                Arc::new(BrowserHost { store: context.store.clone(), root: context.root.clone() }),
-                sink,
-                host,
-                &context.run,
-            ))
-        }).expect("valid browser plugin factory");
-        directory.register("ant3-documents", |context| {
-            let sink = frame_sink(&context.frames);
-            let host = Arc::new(crate::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() });
-            Ok(ant3_documents::plugin(sink, host, context.root.clone()))
-        }).expect("valid documents plugin factory");
-        directory.register("ant3-media", |context| {
-            let sink = frame_sink(&context.frames);
-            let host = Arc::new(crate::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() });
-            Ok(ant3_media::plugin(sink, host, context.root.clone()))
-        }).expect("valid media plugin factory");
-        directory.register("ant3-image", |context| {
-            let sink = frame_sink(&context.frames);
-            let host = Arc::new(crate::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() });
-            Ok(ant3_image::plugin(sink, host, context.root.clone()))
-        }).expect("valid image plugin factory");
-        directory.register("ant3-analysis", |context| {
-            let sink = frame_sink(&context.frames);
-            let host = Arc::new(crate::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() });
-            Ok(ant3_analysis::plugin(sink, host, context.root.clone()))
-        }).expect("valid analysis plugin factory");
+        let mut directory: PluginDirectory<InteractionContext, StaticPlugin> =
+            PluginDirectory::default();
+        directory
+            .register("ant3-browser", |context| {
+                let sink = frame_sink(&context.frames);
+                let host = Arc::new(crate::tool_hosts::ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                });
+                Ok(ant3_browser::plugin_with_web(
+                    Arc::new(BrowserHost {
+                        store: context.store.clone(),
+                        root: context.root.clone(),
+                    }),
+                    sink,
+                    host,
+                    &context.run,
+                ))
+            })
+            .expect("valid browser plugin factory");
+        directory
+            .register("ant3-documents", |context| {
+                let sink = frame_sink(&context.frames);
+                let host = Arc::new(crate::tool_hosts::ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                });
+                Ok(ant3_documents::plugin(sink, host, context.root.clone()))
+            })
+            .expect("valid documents plugin factory");
+        directory
+            .register("ant3-media", |context| {
+                let sink = frame_sink(&context.frames);
+                let host = Arc::new(crate::tool_hosts::ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                });
+                Ok(ant3_media::plugin(sink, host, context.root.clone()))
+            })
+            .expect("valid media plugin factory");
+        directory
+            .register("ant3-image", |context| {
+                let sink = frame_sink(&context.frames);
+                let host = Arc::new(crate::tool_hosts::ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                });
+                Ok(ant3_image::plugin(sink, host, context.root.clone()))
+            })
+            .expect("valid image plugin factory");
+        directory
+            .register("ant3-analysis", |context| {
+                let sink = frame_sink(&context.frames);
+                let host = Arc::new(crate::tool_hosts::ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                });
+                Ok(ant3_analysis::plugin(sink, host, context.root.clone()))
+            })
+            .expect("valid analysis plugin factory");
         #[cfg(all(target_os = "macos", feature = "desktop"))]
-        directory.register("ant3-computer-use", |context| Ok(ant3_computer_use::plugin(frame_sink(&context.frames)))).expect("valid computer-use plugin factory");
+        directory
+            .register("ant3-computer-use", |context| {
+                Ok(ant3_computer_use::plugin(frame_sink(&context.frames)))
+            })
+            .expect("valid computer-use plugin factory");
         directory
     })
 }
 
-pub(super) fn plugins(frames: Frames, store: &Host, run: &str, root: std::path::PathBuf) -> Vec<StaticPlugin> {
-    directory().build_all(&InteractionContext { frames, store: store.clone(), run: run.into(), root }).unwrap_or_default()
+pub(super) fn plugins(
+    frames: Frames,
+    store: &Host,
+    run: &str,
+    root: std::path::PathBuf,
+) -> Vec<StaticPlugin> {
+    directory()
+        .build_all(&InteractionContext {
+            frames,
+            store: store.clone(),
+            run: run.into(),
+            root,
+        })
+        .unwrap_or_default()
 }
 
 struct BrowserHost {

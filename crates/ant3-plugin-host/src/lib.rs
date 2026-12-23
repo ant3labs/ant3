@@ -4,12 +4,21 @@
 //! code receives only the capability handler and cannot grant itself a new
 //! capability or permission.
 
-use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginKind, PluginState, Result, model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError}};
-use serde::{Deserialize, Serialize};
-use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
-use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 pub use ant3_plugin_api::CancellationToken;
+use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
+use ant3_plugin_api::{
+    API_VERSION, Capability, Plugin, PluginKind, PluginManifest, PluginState, Result,
+    model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 pub use ant3_plugin_api::{Output, StaticPlugin};
 
@@ -28,7 +37,11 @@ pub struct PluginDirectory<C, P> {
 }
 
 impl<C, P> Default for PluginDirectory<C, P> {
-    fn default() -> Self { Self { factories: BTreeMap::new() } }
+    fn default() -> Self {
+        Self {
+            factories: BTreeMap::new(),
+        }
+    }
 }
 
 impl<C, P> PluginDirectory<C, P> {
@@ -49,7 +62,10 @@ impl<C, P> PluginDirectory<C, P> {
     }
 
     pub fn build_all(&self, context: &C) -> Result<Vec<P>> {
-        self.factories.values().map(|factory| factory(context)).collect()
+        self.factories
+            .values()
+            .map(|factory| factory(context))
+            .collect()
     }
 
     pub fn build(&self, id: &str, context: &C) -> Result<P> {
@@ -82,7 +98,12 @@ impl CapabilityRegistry {
         self.0.values()
     }
 
-    pub async fn invoke(&self, name: &str, arguments: Value, cancel: CancellationToken) -> Result<Output> {
+    pub async fn invoke(
+        &self,
+        name: &str,
+        arguments: Value,
+        cancel: CancellationToken,
+    ) -> Result<Output> {
         self.get(name)
             .ok_or_else(|| "unknown_capability".to_owned())?
             .invoke(arguments, cancel)
@@ -253,11 +274,20 @@ impl PluginHost {
         if !grant.plugins.contains(id) {
             return Err("plugin_permission_denied".into());
         }
-        let plugin = self.plugins.get(id).ok_or_else(|| "plugin_not_found".to_owned())?;
+        let plugin = self
+            .plugins
+            .get(id)
+            .ok_or_else(|| "plugin_not_found".to_owned())?;
         if plugin.state != PluginState::Ready {
             return Err("plugin_not_ready".into());
         }
-        if plugin.plugin.manifest().permissions.iter().any(|permission| !grant.permissions.contains(permission)) {
+        if plugin
+            .plugin
+            .manifest()
+            .permissions
+            .iter()
+            .any(|permission| !grant.permissions.contains(permission))
+        {
             return Err("plugin_permission_denied".into());
         }
         Ok(plugin)
@@ -270,10 +300,17 @@ impl PluginHost {
         if !grant.capabilities.is_empty() {
             return Err("plugin_model_permission_denied".into());
         }
-        plugin.plugin.model_backend().ok_or_else(|| "plugin_model_backend_missing".into())
+        plugin
+            .plugin
+            .model_backend()
+            .ok_or_else(|| "plugin_model_backend_missing".into())
     }
 
-    pub fn activate_model(&mut self, plugin: Arc<dyn Plugin>, run: &str) -> Result<Arc<dyn ModelBackend>> {
+    pub fn activate_model(
+        &mut self,
+        plugin: Arc<dyn Plugin>,
+        run: &str,
+    ) -> Result<Arc<dyn ModelBackend>> {
         if run.trim().is_empty() {
             return Err("invalid_plugin_run_id".into());
         }
@@ -281,36 +318,62 @@ impl PluginHost {
         let grant = PluginGrant::for_run(run).plugin(&id);
         self.register(plugin)?;
         self.start(&id)?;
-        self.authorize_model(&grant,&id)
+        self.authorize_model(&grant, &id)
     }
 
-    pub fn authorize_orchestrator(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn Orchestrator>> {
-        let plugin=self.authorized_plugin(grant,id)?;
+    pub fn authorize_orchestrator(
+        &self,
+        grant: &PluginGrant,
+        id: &str,
+    ) -> Result<Arc<dyn Orchestrator>> {
+        let plugin = self.authorized_plugin(grant, id)?;
         if !grant.capabilities.is_empty() {
             return Err("plugin_orchestrator_permission_denied".into());
         }
-        plugin.plugin.orchestrator().ok_or_else(|| "plugin_orchestrator_missing".into())
+        plugin
+            .plugin
+            .orchestrator()
+            .ok_or_else(|| "plugin_orchestrator_missing".into())
     }
 
-    pub fn authorize_preset_router(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn PresetRouter>> {
+    pub fn authorize_preset_router(
+        &self,
+        grant: &PluginGrant,
+        id: &str,
+    ) -> Result<Arc<dyn PresetRouter>> {
         let plugin = self.authorized_plugin(grant, id)?;
         if !grant.capabilities.is_empty() {
             return Err("plugin_preset_router_permission_denied".into());
         }
-        plugin.plugin.preset_router().ok_or_else(|| "plugin_preset_router_missing".into())
+        plugin
+            .plugin
+            .preset_router()
+            .ok_or_else(|| "plugin_preset_router_missing".into())
     }
 
-    pub fn activate_orchestrator(&mut self, plugin: Arc<dyn Plugin>, scope: &str) -> Result<Arc<dyn Orchestrator>> {
-        if scope.trim().is_empty() { return Err("invalid_plugin_run_id".into()); }
-        let id=plugin.manifest().id.clone();
-        let grant=PluginGrant::for_run(scope).plugin(&id);
+    pub fn activate_orchestrator(
+        &mut self,
+        plugin: Arc<dyn Plugin>,
+        scope: &str,
+    ) -> Result<Arc<dyn Orchestrator>> {
+        if scope.trim().is_empty() {
+            return Err("invalid_plugin_run_id".into());
+        }
+        let id = plugin.manifest().id.clone();
+        let grant = PluginGrant::for_run(scope).plugin(&id);
         self.register(plugin)?;
         self.start(&id)?;
-        self.authorize_orchestrator(&grant,&id)
+        self.authorize_orchestrator(&grant, &id)
     }
 
-    pub fn activate_preset_router(&mut self, plugin: Arc<dyn Plugin>, scope: &str) -> Result<Arc<dyn PresetRouter>> {
-        if scope.trim().is_empty() { return Err("invalid_plugin_run_id".into()); }
+    pub fn activate_preset_router(
+        &mut self,
+        plugin: Arc<dyn Plugin>,
+        scope: &str,
+    ) -> Result<Arc<dyn PresetRouter>> {
+        if scope.trim().is_empty() {
+            return Err("invalid_plugin_run_id".into());
+        }
         let id = plugin.manifest().id.clone();
         let grant = PluginGrant::for_run(scope).plugin(&id);
         self.register(plugin)?;
@@ -401,7 +464,12 @@ impl AuthorizedRegistry {
         self.registry
     }
 
-    pub async fn invoke(&self, name: &str, arguments: Value, cancel: CancellationToken) -> Result<Output> {
+    pub async fn invoke(
+        &self,
+        name: &str,
+        arguments: Value,
+        cancel: CancellationToken,
+    ) -> Result<Output> {
         let context = ant3_plugin_api::tool::Context {
             run_id: self.run_id.clone(),
             source: "plugin".into(),
@@ -410,17 +478,27 @@ impl AuthorizedRegistry {
             original_text: String::new(),
             metadata: Value::Null,
         };
-        let output = self.get(name).ok_or_else(|| "unknown_capability".to_owned())?
-            .invoke_tool(&context, arguments, cancel, &Default::default()).await
+        let output = self
+            .get(name)
+            .ok_or_else(|| "unknown_capability".to_owned())?
+            .invoke_tool(&context, arguments, cancel, &Default::default())
+            .await
             .map_err(|error| error.code)?;
-        Ok(Output {content: output.content, changed: output.changed})
+        Ok(Output {
+            content: output.content,
+            changed: output.changed,
+        })
     }
 }
 
 fn validate_manifest(manifest: &PluginManifest) -> Result<()> {
     validate_name(&manifest.id, "invalid_plugin_id")?;
     validate_name(&manifest.version, "invalid_plugin_version")?;
-    if manifest.capabilities.iter().any(|name| name.trim().is_empty()) {
+    if manifest
+        .capabilities
+        .iter()
+        .any(|name| name.trim().is_empty())
+    {
         return Err("invalid_plugin_capability".into());
     }
     if manifest.capabilities.len() != manifest.capabilities.iter().collect::<BTreeSet<_>>().len() {
@@ -440,7 +518,6 @@ fn validate_name(name: &str, error: &str) -> Result<()> {
     Ok(())
 }
 
-
 /// Owns the host lifetime for a model capability used by a background service
 /// or a single settings request outside the normal Worker run.
 pub struct HostedModel {
@@ -451,21 +528,42 @@ pub struct HostedModel {
 impl HostedModel {
     pub fn new(plugin: Arc<dyn Plugin>, scope: &str) -> Result<Self> {
         let mut host = PluginHost::default();
-        let backend = host.activate_model(plugin,scope)?;
-        Ok(Self {_host:host,backend})
+        let backend = host.activate_model(plugin, scope)?;
+        Ok(Self {
+            _host: host,
+            backend,
+        })
     }
 }
 
 #[async_trait::async_trait]
 impl ModelBackend for HostedModel {
-    fn context_budget(&self) -> ContextBudget { self.backend.context_budget() }
-    fn metadata(&self) -> Value { self.backend.metadata() }
-    async fn complete(&self,input:ModelInput,live:&LiveOutput,cancel:CancellationToken) -> ant3_plugin_api::tool::Result<ModelReply> {
-        self.backend.complete(input,live,cancel).await
+    fn context_budget(&self) -> ContextBudget {
+        self.backend.context_budget()
     }
-    async fn complete_streamed(&self,input:ModelInput,live:&LiveOutput,cancel:CancellationToken) -> ant3_plugin_api::tool::Result<ModelReply> {
-        self.backend.complete_streamed(input,live,cancel).await
+    fn metadata(&self) -> Value {
+        self.backend.metadata()
     }
-    async fn discover_models(&self) -> std::result::Result<Vec<String>,ModelServiceError> { self.backend.discover_models().await }
-    async fn test_connection(&self) -> std::result::Result<(),ModelServiceError> { self.backend.test_connection().await }
+    async fn complete(
+        &self,
+        input: ModelInput,
+        live: &LiveOutput,
+        cancel: CancellationToken,
+    ) -> ant3_plugin_api::tool::Result<ModelReply> {
+        self.backend.complete(input, live, cancel).await
+    }
+    async fn complete_streamed(
+        &self,
+        input: ModelInput,
+        live: &LiveOutput,
+        cancel: CancellationToken,
+    ) -> ant3_plugin_api::tool::Result<ModelReply> {
+        self.backend.complete_streamed(input, live, cancel).await
+    }
+    async fn discover_models(&self) -> std::result::Result<Vec<String>, ModelServiceError> {
+        self.backend.discover_models().await
+    }
+    async fn test_connection(&self) -> std::result::Result<(), ModelServiceError> {
+        self.backend.test_connection().await
+    }
 }

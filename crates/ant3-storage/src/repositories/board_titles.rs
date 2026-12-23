@@ -32,9 +32,8 @@ impl Database {
         else {
             return Ok(None);
         };
-        let mut statement = connection.prepare(
-            "SELECT name FROM board_task_attachments WHERE task_id=? ORDER BY position",
-        )?;
+        let mut statement = connection
+            .prepare("SELECT name FROM board_task_attachments WHERE task_id=? ORDER BY position")?;
         let attachments = statement
             .query_map([&task], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -47,12 +46,7 @@ impl Database {
         }))
     }
 
-    pub fn finish_board_title(
-        &self,
-        task: &str,
-        initial_title: &str,
-        title: &str,
-    ) -> PResult<()> {
+    pub fn finish_board_title(&self, task: &str, initial_title: &str, title: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
             let pending = tx.execute("DELETE FROM board_title_jobs WHERE task_id=?", [task])?;
             if pending != 0 && title != initial_title {
@@ -78,7 +72,10 @@ impl Database {
 }
 
 pub fn insert_title_job(tx: &rusqlite::Transaction<'_>, task: &str, title: &str) -> PResult<()> {
-    tx.execute("INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)", rusqlite::params![task,title])?;
+    tx.execute(
+        "INSERT INTO board_title_jobs(task_id,initial_title) VALUES(?,?)",
+        rusqlite::params![task, title],
+    )?;
     Ok(())
 }
 

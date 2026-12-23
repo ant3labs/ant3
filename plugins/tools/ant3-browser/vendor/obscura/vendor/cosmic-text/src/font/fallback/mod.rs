@@ -22,7 +22,6 @@ mod platform;
 #[path = "unix.rs"]
 mod platform;
 
-
 /// The `Fallback` trait allows for configurable font fallback lists to be set during construction of the [`FontSystem`].
 ///
 /// A custom fallback list can be added via the [`FontSystem::new_with_locale_and_db_and_fallback`] constructor.

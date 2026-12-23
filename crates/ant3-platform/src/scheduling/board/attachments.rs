@@ -1,6 +1,6 @@
-use ant3_storage::error::{PResult, fault};
 use super::PublishInput;
 use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -134,6 +134,4 @@ impl PublicationFiles<'_> {
             }
         }
     }
-
-
 }

@@ -74,4 +74,3 @@ fn digest(body: &str) -> String {
             .collect::<String>()
     )
 }
-

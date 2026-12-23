@@ -21,14 +21,25 @@ impl HarnessSessionStore for PluginSessionStore {
         expected_revision: u64,
         session: &serde_json::Value,
     ) -> ant3_plugin_api::Result<()> {
-        let session = serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
-        self.0.save(id, expected_revision, &session).await.map_err(|error| error.code)
+        let session =
+            serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
+        self.0
+            .save(id, expected_revision, &session)
+            .await
+            .map_err(|error| error.code)
     }
 
-    async fn peer_context(&self, history: &[serde_json::Value]) -> ant3_plugin_api::Result<Option<serde_json::Value>> {
-        let history: Vec<ant3::Turn> = serde_json::from_value(serde_json::Value::Array(history.to_vec()))
-            .map_err(|_| "session_storage".to_owned())?;
-        self.0.peer_context(&history).await.map_err(|error| error.code)
+    async fn peer_context(
+        &self,
+        history: &[serde_json::Value],
+    ) -> ant3_plugin_api::Result<Option<serde_json::Value>> {
+        let history: Vec<ant3::Turn> =
+            serde_json::from_value(serde_json::Value::Array(history.to_vec()))
+                .map_err(|_| "session_storage".to_owned())?;
+        self.0
+            .peer_context(&history)
+            .await
+            .map_err(|error| error.code)
     }
 
     async fn operator_input(&self) -> ant3_plugin_api::Result<serde_json::Value> {
@@ -44,8 +55,12 @@ impl HarnessSessionStore for PluginSessionStore {
         cursor: i64,
         closed: bool,
     ) -> ant3_plugin_api::Result<bool> {
-        let session = serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
-        self.0.save_with_input(id, expected_revision, &session, cursor, closed).await.map_err(|error| error.code)
+        let session =
+            serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
+        self.0
+            .save_with_input(id, expected_revision, &session, cursor, closed)
+            .await
+            .map_err(|error| error.code)
     }
 }
 
@@ -58,8 +73,11 @@ pub(super) fn plugin_session_store(
 pub(super) fn native_report(
     report: ant3_plugin_api::harness::HarnessReport,
 ) -> ant3::Result<ant3::Report> {
-    serde_json::from_value(serde_json::to_value(report).map_err(|_| ant3::Error::new("harness_report_serialization"))?)
-        .map_err(|_| ant3::Error::new("harness_report_serialization"))
+    serde_json::from_value(
+        serde_json::to_value(report)
+            .map_err(|_| ant3::Error::new("harness_report_serialization"))?,
+    )
+    .map_err(|_| ant3::Error::new("harness_report_serialization"))
 }
 
 fn role_name(kind: Option<AntKind>) -> Option<&'static str> {
@@ -97,16 +115,23 @@ pub(super) fn register(
     for mut bundle in skill_bundles()? {
         for skill in bundle.skills()? {
             let name = skill.info().name;
-            let policy = bundle.manifest.policies.get(&name).cloned().unwrap_or_default();
-            let role_allowed = role_name(kind)
-                .is_none_or(|role| policy.roles.is_empty() || policy.roles.iter().any(|item| item == role));
+            let policy = bundle
+                .manifest
+                .policies
+                .get(&name)
+                .cloned()
+                .unwrap_or_default();
+            let role_allowed = role_name(kind).is_none_or(|role| {
+                policy.roles.is_empty() || policy.roles.iter().any(|item| item == role)
+            });
             if (audit != policy.audit_only)
                 || !role_allowed
                 || (policy.requires_collaboration && !collaboration)
-                || policy
-                    .required_tools
-                    .iter()
-                    .any(|required| !available_tools.iter().any(|available| available == required))
+                || policy.required_tools.iter().any(|required| {
+                    !available_tools
+                        .iter()
+                        .any(|available| available == required)
+                })
                 || configuration
                     .skills
                     .as_ref()
@@ -124,7 +149,10 @@ pub(super) fn register(
             .filter(|(name, _)| enabled.iter().any(|enabled_name| enabled_name == *name))
             .flat_map(|(_, workflow)| workflow.resources.iter().cloned())
             .collect();
-        bundle.manifest.resources.retain(|resource| resource_ids.contains(&resource.id));
+        bundle
+            .manifest
+            .resources
+            .retain(|resource| resource_ids.contains(&resource.id));
         if !bundle.manifest.resources.is_empty() {
             let name = bundle.resource_tool_name();
             registry.tool(bundle.resource_tool())?;

@@ -1,7 +1,10 @@
 //! Shared query contract for the indexed execution environment.
 
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub const DIRECTORY_ROOTS: usize = 512;
 pub const INDEX_ENTRIES: usize = 250_000;
@@ -58,6 +61,22 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
 pub fn skip_directory(path: &Path) -> bool {
     matches!(
         path.file_name().and_then(|name| name.to_str()),
-        Some("node_modules" | "bower_components" | ".pnpm-store" | "vendor" | "target" | ".git" | ".hg" | ".svn" | ".venv" | "__pycache__" | ".gradle" | ".build" | "DerivedData" | "Pods" | ".next")
+        Some(
+            "node_modules"
+                | "bower_components"
+                | ".pnpm-store"
+                | "vendor"
+                | "target"
+                | ".git"
+                | ".hg"
+                | ".svn"
+                | ".venv"
+                | "__pycache__"
+                | ".gradle"
+                | ".build"
+                | "DerivedData"
+                | "Pods"
+                | ".next"
+        )
     )
 }

@@ -1,8 +1,5 @@
 //! Command-line execution device connected to a colony's sharing gateway.
-use crate::{
-    ServerResult,
-    api::worker::Operation,
-};
+use crate::{ServerResult, api::worker::Operation};
 use ant3_link::{Connector, Invitation, Routes};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
@@ -22,7 +19,8 @@ pub async fn join(data_dir: &Path, invitation: &str, name: String) -> ServerResu
         .host_id
         .clone()
         .ok_or("Worker invitations require a colony identity")?;
-    let pair = Connector::pair_worker(&invitation, name, crate::sharing::transport_providers()?).await?;
+    let pair =
+        Connector::pair_worker(&invitation, name, crate::sharing::transport_providers()?).await?;
     let connection = Connection {
         token: pair.token,
         host,
@@ -141,25 +139,37 @@ pub async fn leave(data_dir: &Path) -> ServerResult<()> {
 
 pub(crate) struct Transport<'a> {
     connector: Option<(&'a Connector, &'a str)>,
-    workshop: Option<(&'a crate::api::workshop::Peer, Option<&'a ant3_platform::worker_runtime::Host>)>,
+    workshop: Option<(
+        &'a crate::api::workshop::Peer,
+        Option<&'a ant3_platform::worker_runtime::Host>,
+    )>,
 }
 
 impl<'a> Transport<'a> {
     pub(crate) fn gateway(connector: &'a Connector, token: &'a str) -> Self {
-        Self { connector: Some((connector, token)), workshop: None }
+        Self {
+            connector: Some((connector, token)),
+            workshop: None,
+        }
     }
 
     pub(crate) fn workshop(
         peer: &'a crate::api::workshop::Peer,
         store: Option<&'a ant3_platform::worker_runtime::Host>,
     ) -> Self {
-        Self { connector: None, workshop: Some((peer, store)) }
+        Self {
+            connector: None,
+            workshop: Some((peer, store)),
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl ant3_platform::worker_runtime::RemoteTransport for Transport<'_> {
-    async fn call(&self, operation: &Operation) -> ant3_platform::worker_runtime::RemoteResult<Value> {
+    async fn call(
+        &self,
+        operation: &Operation,
+    ) -> ant3_platform::worker_runtime::RemoteResult<Value> {
         match (self.connector, self.workshop) {
             (Some((connector, token)), None) => rpc(connector, token, operation).await,
             (None, Some((peer, _))) => Ok(peer.worker(operation).await?),

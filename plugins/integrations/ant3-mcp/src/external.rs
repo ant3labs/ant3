@@ -20,7 +20,10 @@ use rmcp::{
     },
 };
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet}, sync::{Arc, Mutex}};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
@@ -159,11 +162,7 @@ async fn connect_transport(
                 .await
                 .map_err(|error| format!("external_mcp_http_connect_failed: {error}"))
         }
-        ExternalMcpTransport::Stdio {
-            command,
-            args,
-            env,
-        } => {
+        ExternalMcpTransport::Stdio { command, args, env } => {
             let mut command = Command::new(command);
             command.args(args).envs(env);
             let command = command.configure(|command| {
@@ -237,7 +236,10 @@ fn output_from_remote(result: CallToolResult, mutates: bool) -> Result<Output> {
     if result.is_error == Some(true) {
         return Err(format!("external_mcp_tool_error: {content}"));
     }
-    Ok(Output { content, changed: mutates })
+    Ok(Output {
+        content,
+        changed: mutates,
+    })
 }
 
 fn sanitize_name(name: &str) -> String {

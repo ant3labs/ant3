@@ -2,9 +2,9 @@
 mod harvest;
 mod search;
 mod subject;
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::store::Store;
 pub(crate) use harvest::{schema, settled_storage, valid};
 pub(crate) use search::tokens;
 use serde::{Deserialize, Serialize};
@@ -66,14 +66,23 @@ fn decode(raw: &str) -> PResult<Item> {
     Ok(item)
 }
 
-fn storage_write(item: &Item, expected_revision: Option<i64>)
-    -> PResult<ant3_storage::repositories::knowledge::KnowledgeWrite>
-{
+fn storage_write(
+    item: &Item,
+    expected_revision: Option<i64>,
+) -> PResult<ant3_storage::repositories::knowledge::KnowledgeWrite> {
     let body = serde_json::to_string(item)?;
-    let labels = format!("{} {} {}", item.topic, item.title.as_deref().unwrap_or_default(), item.aliases.join(" "));
+    let labels = format!(
+        "{} {} {}",
+        item.topic,
+        item.title.as_deref().unwrap_or_default(),
+        item.aliases.join(" ")
+    );
     Ok(ant3_storage::repositories::knowledge::KnowledgeWrite {
-        id: item.id.clone(), expected_revision, revision: item.revision,
-        updated_at: item.updated_at, body,
+        id: item.id.clone(),
+        expected_revision,
+        revision: item.revision,
+        updated_at: item.updated_at,
+        body,
         topic: search::tokens(&labels).join(" "),
         aspect: search::tokens(&item.aspect).join(" "),
         content: search::tokens(&item.text).join(" "),
@@ -161,8 +170,11 @@ impl Store {
             0
         };
         let mut items = if query.is_empty() {
-            self.database().knowledge_list_bodies(30 + shared.len(), start)?
-                .into_iter().map(|raw| decode(&raw)).collect::<PResult<Vec<_>>>()?
+            self.database()
+                .knowledge_list_bodies(30 + shared.len(), start)?
+                .into_iter()
+                .map(|raw| decode(&raw))
+                .collect::<PResult<Vec<_>>>()?
         } else {
             search::ranked(self.database(), q, false)?
         };
@@ -217,14 +229,18 @@ impl Store {
         let mut result = Vec::new();
         let mut remaining = 4096;
         for item in search::ranked(self.database(), q, true)? {
-                let v = json!({"topic":item.topic,"aspect":item.aspect,"text":item.text,"state":item.state,
+            let v = json!({"topic":item.topic,"aspect":item.aspect,"text":item.text,"state":item.state,
                     "as_of_ms":item.updated_at,"source":item.source,"task":item.source_task,"owner_correction":item.corrected});
-                let bytes = v.to_string().len() + 1;
-                if bytes > remaining { continue; }
-                remaining -= bytes;
-                result.push(v);
-                if result.len() == 6 { break; }
+            let bytes = v.to_string().len() + 1;
+            if bytes > remaining {
+                continue;
             }
+            remaining -= bytes;
+            result.push(v);
+            if result.len() == 6 {
+                break;
+            }
+        }
         Ok(result)
     }
 
@@ -250,49 +266,76 @@ impl Store {
                 return Err(fault(409, "knowledge_changed"));
             }
             let item = Item {
-                id: id.into(), title: Some(title.clone()), topic: title,
-                aliases: vec![], aspect: String::new(), text: text.trim().into(),
-                state: State::Known, source_task: String::new(), source_run: String::new(),
-                source: String::new(), quote: String::new(), updated_at: now(),
-                expires_at: None, revision: 1, corrected: true,
+                id: id.into(),
+                title: Some(title.clone()),
+                topic: title,
+                aliases: vec![],
+                aspect: String::new(),
+                text: text.trim().into(),
+                state: State::Known,
+                source_task: String::new(),
+                source_run: String::new(),
+                source: String::new(),
+                quote: String::new(),
+                updated_at: now(),
+                expires_at: None,
+                revision: 1,
+                corrected: true,
             };
             return self.database().save_knowledge(storage_write(&item, None)?);
         }
-        let raw = self.database().knowledge_body_by_id(id)?.flatten()
-            .ok_or_else(||fault(404,"knowledge_not_found"))?;
-        let mut i=decode(&raw)?;
+        let raw = self
+            .database()
+            .knowledge_body_by_id(id)?
+            .flatten()
+            .ok_or_else(|| fault(404, "knowledge_not_found"))?;
+        let mut i = decode(&raw)?;
         let expected_revision = i.revision;
         match change {
             Change::Create { .. } => unreachable!(),
-            Change::Correct { revision, .. } | Change::Review { revision } | Change::Forget { revision }
-                if revision != expected_revision => return Err(fault(409, "knowledge_changed")),
-            Change::Forget{..}=>{
+            Change::Correct { revision, .. }
+            | Change::Review { revision }
+            | Change::Forget { revision }
+                if revision != expected_revision =>
+            {
+                return Err(fault(409, "knowledge_changed"));
+            }
+            Change::Forget { .. } => {
                 // A hash-only tombstone prevents late or repeated audits from resurrecting this key.
-                return self.database().forget_knowledge(id, expected_revision, now());
+                return self
+                    .database()
+                    .forget_knowledge(id, expected_revision, now());
             }
             Change::Correct { title, text, .. } => {
                 if let Some(title) = title {
                     let title = validate_title(&title)?;
-                    if i.source_task.is_empty() { i.topic = title.clone(); }
+                    if i.source_task.is_empty() {
+                        i.topic = title.clone();
+                    }
                     i.title = Some(title);
                     if text.trim() == i.text {
                         // A rename alone does not confirm or invalidate task evidence.
                         i.updated_at = now();
                         i.revision += 1;
-                        return self.database().save_knowledge(storage_write(&i, Some(expected_revision))?);
+                        return self
+                            .database()
+                            .save_knowledge(storage_write(&i, Some(expected_revision))?);
                     }
                 }
-                i.text=text.trim().to_string();
-                i.state=State::Known;
-                i.corrected=true;
+                i.text = text.trim().to_string();
+                i.state = State::Known;
+                i.corrected = true;
                 i.source.clear();
                 i.quote.clear();
-                i.expires_at=None;
+                i.expires_at = None;
             }
-            Change::Review{..}=>{i.state=State::Review;}
+            Change::Review { .. } => {
+                i.state = State::Review;
+            }
         }
-        i.updated_at=now();
-        i.revision+=1;
-        self.database().save_knowledge(storage_write(&i, Some(expected_revision))?)
+        i.updated_at = now();
+        i.revision += 1;
+        self.database()
+            .save_knowledge(storage_write(&i, Some(expected_revision))?)
     }
 }

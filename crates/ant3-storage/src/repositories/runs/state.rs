@@ -1,13 +1,12 @@
 use super::*;
 
-pub fn run_state_instance_tx(
-    tx: &Transaction<'_>,
-    run: &str,
-) -> PResult<Option<(String, String)>> {
+pub fn run_state_instance_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<(String, String)>> {
     Ok(tx
-        .query_row("SELECT state,instance_id FROM runs WHERE id=?", [run], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        .query_row(
+            "SELECT state,instance_id FROM runs WHERE id=?",
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()?)
 }
 
@@ -39,7 +38,11 @@ impl crate::Database {
             let parked = matches!(state.as_str(), "queued" | "waiting");
             if parked {
                 crate::repositories::lifecycle::cancel_parked_run_tx(
-                    tx, run, &agent, at, unknown_cost,
+                    tx,
+                    run,
+                    &agent,
+                    at,
+                    unknown_cost,
                 )?;
             } else if state == "running" {
                 set_run_cancelled_tx(tx, run)?;
@@ -140,7 +143,9 @@ pub fn running_runs_tx(tx: &Transaction<'_>) -> PResult<Vec<(String, String, u32
 
 pub fn session_body_tx(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
     Ok(tx
-        .query_row("SELECT body FROM sessions WHERE id=?", [agent], |row| row.get(0))
+        .query_row("SELECT body FROM sessions WHERE id=?", [agent], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -153,7 +158,10 @@ pub fn cancel_allowed_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
 }
 
 pub fn bump_resume_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?", [run])?;
+    tx.execute(
+        "UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?",
+        [run],
+    )?;
     Ok(())
 }
 
@@ -163,7 +171,10 @@ pub fn queue_run_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
 }
 
 pub fn reopen_input_cursor_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [run])?;
+    tx.execute(
+        "UPDATE run_input_cursors SET closed=0 WHERE run_id=?",
+        [run],
+    )?;
     Ok(())
 }
 
@@ -261,7 +272,10 @@ pub fn ensure_wait_tx(tx: &Transaction<'_>, run: &str, wake_at: Option<i64>) -> 
 }
 
 pub fn close_cursor_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE run_input_cursors SET closed=0 WHERE run_id=?", [run])?;
+    tx.execute(
+        "UPDATE run_input_cursors SET closed=0 WHERE run_id=?",
+        [run],
+    )?;
     Ok(())
 }
 
@@ -274,7 +288,10 @@ pub fn set_waiting_report_tx(tx: &Transaction<'_>, run: &str, report: &Value) ->
 }
 
 pub fn clear_expired_leases_tx(tx: &Transaction<'_>) -> PResult<()> {
-    tx.execute("UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL", [])?;
+    tx.execute(
+        "UPDATE run_leases SET expires_at=NULL WHERE expires_at IS NOT NULL",
+        [],
+    )?;
     Ok(())
 }
 
@@ -343,7 +360,11 @@ pub fn settle_run_tx(
 }
 
 pub fn dispatch_generation_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
-    Ok(tx.query_row(
-        "SELECT generation FROM remote_run_dispatches WHERE run_id=?", [run], |row| row.get(0),
-    ).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT generation FROM remote_run_dispatches WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
 }

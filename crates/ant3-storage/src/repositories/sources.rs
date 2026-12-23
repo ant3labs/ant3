@@ -78,8 +78,13 @@ impl Database {
         while let Some(row) = rows.next()? {
             let text = |index: usize| row.get::<_, String>(index);
             candidates.push(json!([
-                text(0)?, text(1)?, serde_json::from_str::<Value>(&text(2)?)?,
-                row.get::<_, i64>(3)?, row.get::<_, i64>(4)?, text(5)?, text(6)?
+                text(0)?,
+                text(1)?,
+                serde_json::from_str::<Value>(&text(2)?)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                text(5)?,
+                text(6)?
             ]));
         }
         Ok(candidates)
@@ -94,7 +99,9 @@ impl Database {
     ) -> PResult<bool> {
         if host.len() > 253
             || !host.contains('.')
-            || !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            || !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
         {
             return Err(fault(400, "invalid_public_origin"));
         }

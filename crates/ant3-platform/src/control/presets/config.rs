@@ -1,6 +1,6 @@
 use super::*;
-use std::sync::Arc;
 use ant3_plugin_api::execution::{Configuration, ModelChoice};
+use std::sync::Arc;
 
 /// Settings clients may save the shared instructions, local runtime, or both.
 /// Absent sections are preserved, including changes arriving from a peer.
@@ -27,28 +27,37 @@ impl Store {
         let mut current: Configuration = self
             .database()
             .preset_configuration(&key(name, version))?
-                .map(|body| serde_json::from_str(&body)).transpose()?.unwrap_or_default();
+            .map(|body| serde_json::from_str(&body))
+            .transpose()?
+            .unwrap_or_default();
         let execution_changed = patch.execution.is_some();
         if let Some(instructions) = patch.instructions {
             if instructions.trim().is_empty() || instructions.len() > 8192 {
                 return Err(fault(400, "invalid_preset_instructions"));
             }
             let definition: Value = serde_json::from_str(&template)?;
-            current.instructions = (definition["instructions"] != instructions).then_some(instructions);
+            current.instructions =
+                (definition["instructions"] != instructions).then_some(instructions);
         }
         if let Some(mut execution) = patch.execution {
             // Local plugin bindings and MCP credentials are never copied from another device.
             if let Some(agent) = &mut execution.agent {
-                agent.mcp_servers = current.agent.filter(|old| old.executor == agent.executor)
-                    .map(|old| old.mcp_servers).unwrap_or_default();
+                agent.mcp_servers = current
+                    .agent
+                    .filter(|old| old.executor == agent.executor)
+                    .map(|old| old.mcp_servers)
+                    .unwrap_or_default();
             }
             execution.instructions = current.instructions;
             execution.plugins = current.plugins;
             current = execution;
         }
         if let Some(rights) = patch.permissions {
-            let kind = AntKind::from_preset(name, version).ok_or_else(|| fault(400, "invalid_preset"))?;
-            if !rights.is_object() { return Err(fault(400, "invalid_settings")); }
+            let kind =
+                AntKind::from_preset(name, version).ok_or_else(|| fault(400, "invalid_preset"))?;
+            if !rights.is_object() {
+                return Err(fault(400, "invalid_settings"));
+            }
             let mut changes = json!({"ant_permissions": {}});
             let permission_key = match kind {
                 AntKind::Queen => "queen",
@@ -57,7 +66,11 @@ impl Store {
             };
             changes["ant_permissions"][permission_key] = rights;
             let next = Settings::merged(&self.settings_config()?, &changes)?;
-            self.database().save_platform_settings(next.core_enabled, &next.storage_rows()?, now())?;
+            self.database().save_platform_settings(
+                next.core_enabled,
+                &next.storage_rows()?,
+                now(),
+            )?;
         }
         if execution_changed {
             return save_configuration_storage(self, name, version, &template, current);
@@ -82,8 +95,9 @@ impl Store {
     ) -> PResult<Arc<ant3_models::Provider>> {
         match &configuration.model {
             Some(choice) => self.preset_model(choice),
-            None if AntKind::from_preset(preset_name, preset_version).is_some() =>
-                models.default_provider().ok_or_else(|| fault(400,"model_not_configured")),
+            None if AntKind::from_preset(preset_name, preset_version).is_some() => models
+                .default_provider()
+                .ok_or_else(|| fault(400, "model_not_configured")),
             None => Ok(models.get(preset_protocol)?),
         }
     }
@@ -122,10 +136,7 @@ fn key(name: &str, version: &str) -> String {
     format!("preset-configuration:{name}@{version}")
 }
 
-fn model_provider(
-    store: &Store,
-    choice: &ModelChoice,
-) -> PResult<Arc<ant3_models::Provider>> {
+fn model_provider(store: &Store, choice: &ModelChoice) -> PResult<Arc<ant3_models::Provider>> {
     let saved = store.database().provider_fields(&choice.service)?;
     model_provider_from_fields(store, choice, saved)
 }
@@ -228,13 +239,8 @@ pub(super) fn save_configuration_storage(
     template: &str,
     configuration: Configuration,
 ) -> PResult<Configuration> {
-    let (configuration, body) = prepare_configuration_storage(
-        store,
-        name,
-        version,
-        template,
-        configuration,
-    )?;
+    let (configuration, body) =
+        prepare_configuration_storage(store, name, version, template, configuration)?;
     store
         .database()
         .save_preset_runtime_configuration(&key(name, version), &body, now())?;
@@ -289,7 +295,11 @@ pub(super) fn prepare_configuration_storage(
             || skills
                 .iter()
                 .any(|skill| !options.contains(&skill.as_str()) && !custom.contains(skill))
-            || skills.iter().collect::<std::collections::BTreeSet<_>>().len() != skills.len()
+            || skills
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != skills.len()
     }) {
         return Err(fault(400, "invalid_preset_skills"));
     }

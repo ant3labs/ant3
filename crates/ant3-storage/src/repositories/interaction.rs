@@ -54,7 +54,12 @@ pub fn insert_approval_context(
     Ok(())
 }
 
-pub fn approval_decision(tx: &Transaction<'_>, run: &str, id: &str, at: i64) -> PResult<Option<bool>> {
+pub fn approval_decision(
+    tx: &Transaction<'_>,
+    run: &str,
+    id: &str,
+    at: i64,
+) -> PResult<Option<bool>> {
     Ok(tx
         .query_row(
             "SELECT CASE WHEN a.expires_at<=?3 OR r.state!='running' OR r.cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) THEN 0 ELSE a.decision END FROM run_approvals a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.id=?2",
@@ -92,12 +97,18 @@ pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64)
 }
 
 pub fn close_run_approvals(tx: &Transaction<'_>, run: &str) -> PResult<()> {
-    tx.execute("UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL", [run])?;
+    tx.execute(
+        "UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL",
+        [run],
+    )?;
     Ok(())
 }
 
 pub fn wake_run(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
-    tx.execute("UPDATE run_waits SET wake_at=? WHERE run_id=?", params![at, run])?;
+    tx.execute(
+        "UPDATE run_waits SET wake_at=? WHERE run_id=?",
+        params![at, run],
+    )?;
     Ok(())
 }
 
@@ -116,8 +127,10 @@ pub fn execution_status_rows(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Va
           'last_event',(SELECT json_object('kind',e.kind,'at',e.at,'tool',coalesce(json_extract(e.body,'$.data.name'),json_extract(e.body,'$.data.call.name')),'error',json_extract(e.body,'$.data.output.content.error'),'exit_code',json_extract(e.body,'$.data.output.content.exit_code'),'elapsed_secs',json_extract(e.body,'$.data.data.elapsed_secs'),'quiet_secs',json_extract(e.body,'$.data.data.quiet_secs'),'output_bytes',json_extract(e.body,'$.data.data.output_bytes'),'answer',json_extract(e.body,'$.data.data.answer')) FROM events e WHERE e.subject=r.id AND e.kind IN ('run.started','run.waiting','run.question','run.input_applied','run.resumed','run.settled','execution.model_started','execution.model_progress','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.command_update') ORDER BY e.seq DESC LIMIT 1))
          FROM board_members m JOIN runs r ON r.id=m.run_id WHERE m.root_id=? ORDER BY r.created_at DESC,r.rowid DESC LIMIT 64",
     )?;
-    statement.query_map([root], |row| row.get::<_,String>(0))?
-        .map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    statement
+        .query_map([root], |row| row.get::<_, String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
 }
 
 pub type ApprovalRecord = (String, Option<String>, Option<bool>, bool);
@@ -151,13 +164,20 @@ pub fn apply_approval(
     )? == 1)
 }
 
-pub fn allow_task_approvals(tx: &Transaction<'_>, id: &str, root: &str, at: i64) -> PResult<(bool, Vec<(String, String)>)> {
+pub fn allow_task_approvals(
+    tx: &Transaction<'_>,
+    id: &str,
+    root: &str,
+    at: i64,
+) -> PResult<(bool, Vec<(String, String)>)> {
     let changed = tx.execute(
         "UPDATE task_approval_context SET task_scope=1 WHERE approval_id=? AND root_id=?
          AND EXISTS(SELECT 1 FROM board_tasks WHERE id=? AND state IN ('pending','running','waiting'))",
         params![id, root, root],
     )?;
-    if changed != 1 { return Ok((false, Vec::new())) }
+    if changed != 1 {
+        return Ok((false, Vec::new()));
+    }
     let mut statement = tx.prepare(
         "UPDATE run_approvals SET decision=1 WHERE decision IS NULL AND expires_at>?
          AND run_id IN (SELECT r.id FROM runs r JOIN board_members m ON m.run_id=r.id
@@ -212,7 +232,11 @@ pub fn run_should_stop(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
 
 pub fn task_root(tx: &Transaction<'_>, task: &str) -> PResult<Option<String>> {
     Ok(tx
-        .query_row("SELECT root_id FROM board_tasks WHERE id=?", [task], |row| row.get(0))
+        .query_row(
+            "SELECT root_id FROM board_tasks WHERE id=?",
+            [task],
+            |row| row.get(0),
+        )
         .optional()?)
 }
 
@@ -295,11 +319,7 @@ pub fn question_run(
         .optional()?)
 }
 
-pub fn active_input_run(
-    tx: &Transaction<'_>,
-    root: &str,
-    run: Option<&str>,
-) -> PResult<bool> {
+pub fn active_input_run(tx: &Transaction<'_>, root: &str, run: Option<&str>) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs r JOIN board_members m ON m.run_id=r.id
          JOIN run_input_cursors c ON c.run_id=r.id
@@ -350,7 +370,11 @@ pub fn enable_operator_input(tx: &Transaction<'_>, run: &str) -> PResult<()> {
 
 pub fn input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
     Ok(tx
-        .query_row("SELECT seq FROM run_input_cursors WHERE run_id=?", [run], |row| row.get(0))
+        .query_row(
+            "SELECT seq FROM run_input_cursors WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
         .optional()?
         .unwrap_or(0))
 }
@@ -539,9 +563,14 @@ impl crate::Database {
                     {
                         return Err(crate::fault(409, "idempotency_conflict"));
                     }
-                    return Ok(TaskInputResult { response: Value::Null, task_view: true });
+                    return Ok(TaskInputResult {
+                        response: Value::Null,
+                        task_view: true,
+                    });
                 }
-            } else if let Some((seq, previous, question, run)) = task_input_record(tx, &root, command.key)? {
+            } else if let Some((seq, previous, question, run)) =
+                task_input_record(tx, &root, command.key)?
+            {
                 if previous != command.text
                     || question.as_deref() != command.question_id
                     || (question.is_none() && run.as_deref() != command.run_id)
@@ -560,13 +589,18 @@ impl crate::Database {
                     return Err(crate::fault(409, "idempotency_conflict"));
                 }
                 let (count, bytes) = crate::registry::board::attachment_usage(tx, &root)?;
-                let added_bytes = command.attachments.iter().map(|item| item.content.len()).sum::<usize>();
+                let added_bytes = command
+                    .attachments
+                    .iter()
+                    .map(|item| item.content.len())
+                    .sum::<usize>();
                 if count + command.attachments.len() > command.max_attachments
                     || bytes + added_bytes > command.max_attachment_bytes
                 {
                     return Err(crate::fault(413, "task_attachments_limit"));
                 }
-                let records = command.attachments
+                let records = command
+                    .attachments
                     .iter()
                     .map(|item| crate::registry::board::AttachmentRecord {
                         name: item.name,
@@ -588,7 +622,8 @@ impl crate::Database {
             if command.queued {
                 let task_view = crate::repositories::board::task_base(tx, command.task)?
                     .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
-                let run = command.run_id
+                let run = command
+                    .run_id
                     .or_else(|| task_view["run_id"].as_str())
                     .ok_or_else(|| crate::fault(409, "task_not_running"))?;
                 if !insert_followup(tx, &root, run, command.key, command.text)? {
@@ -603,7 +638,10 @@ impl crate::Database {
                     &body,
                     command.at,
                 )?;
-                return Ok(TaskInputResult { response: Value::Null, task_view: true });
+                return Ok(TaskInputResult {
+                    response: Value::Null,
+                    task_view: true,
+                });
             }
             let run = if let Some(question_id) = command.question_id {
                 let run = question_run(tx, &root, question_id, command.at)?
@@ -622,7 +660,15 @@ impl crate::Database {
                 }
                 command.run_id.map(str::to_owned)
             };
-            let seq = insert_task_input(tx, &root, run.as_deref(), command.question_id, command.key, command.text, command.at)?;
+            let seq = insert_task_input(
+                tx,
+                &root,
+                run.as_deref(),
+                command.question_id,
+                command.key,
+                command.text,
+                command.at,
+            )?;
             body["seq"] = serde_json::json!(seq);
             body["question_id"] = serde_json::json!(command.question_id);
             body["run_id"] = serde_json::json!(run);
@@ -731,10 +777,7 @@ impl crate::Database {
         })
     }
 
-    pub fn operator_input_snapshot(
-        &self,
-        run: &str,
-    ) -> PResult<(i64, Vec<OperatorInputRow>)> {
+    pub fn operator_input_snapshot(&self, run: &str) -> PResult<(i64, Vec<OperatorInputRow>)> {
         self.transaction(|tx| {
             let cursor = input_cursor(tx, run)?;
             Ok((cursor, operator_input_rows(tx, run, cursor)?))
@@ -759,9 +802,7 @@ impl crate::Database {
             crate::Database::save_session(tx, command.agent, command.revision, command.session)
                 .map_err(|error| crate::fault(409, &error.1))?;
             let mut closed = command.closed;
-            if closed
-                && let Some((seq, root, text, key)) = pending_followup(tx, command.run)?
-            {
+            if closed && let Some((seq, root, text, key)) = pending_followup(tx, command.run)? {
                 let command_key = key.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
                 insert_delivered_input(tx, &root, command.run, &command_key, &text, command.at)?;
                 mark_followup_delivered(tx, seq)?;
@@ -782,12 +823,7 @@ impl crate::Database {
         })
     }
 
-    pub fn approval_decision(
-        &self,
-        run: &str,
-        id: &str,
-        at: i64,
-    ) -> PResult<Option<bool>> {
+    pub fn approval_decision(&self, run: &str, id: &str, at: i64) -> PResult<Option<bool>> {
         self.transaction(|tx| approval_decision(tx, run, id, at))
     }
 
@@ -848,7 +884,11 @@ pub fn mark_followup_delivered(tx: &Transaction<'_>, seq: i64) -> PResult<()> {
 
 pub fn cursor_value(tx: &Transaction<'_>, run: &str) -> PResult<Option<i64>> {
     Ok(tx
-        .query_row("SELECT seq FROM run_input_cursors WHERE run_id=?", [run], |row| row.get(0))
+        .query_row(
+            "SELECT seq FROM run_input_cursors WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
         .optional()?)
 }
 

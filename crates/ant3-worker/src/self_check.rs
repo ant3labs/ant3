@@ -75,9 +75,16 @@ pub async fn check_harness(
     registry.source(Arc::new(InputSource))?;
     registry.model("self-check", Arc::new(CheckModel))?;
     let mut plugin_host = ant3_plugin_host::PluginHost::default();
-    for tool in crate::local::local_tools(&mut plugin_host, &store, "self-check", scratch.0.clone(),
-        workspace.map(|_| cwd.clone()), |name| matches!(name, "bash" | "read"))
-        .map_err(|e| Error::new(e.1))? {
+    for tool in crate::local::local_tools(
+        &mut plugin_host,
+        &store,
+        "self-check",
+        scratch.0.clone(),
+        workspace.map(|_| cwd.clone()),
+        |name| matches!(name, "bash" | "read"),
+    )
+    .map_err(|e| Error::new(e.1))?
+    {
         registry.tool(tool)?;
     }
     registry.task(AgentProfile {

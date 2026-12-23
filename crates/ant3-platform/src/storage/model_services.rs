@@ -1,7 +1,7 @@
 //! Persisted model services and the revisioned runtime provider cache.
-use ant3_storage::error::{PResult, fault};
-use ant3_models::Protocol;
 use crate::store::Store;
+use ant3_models::Protocol;
+use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -64,12 +64,7 @@ pub(super) fn load(
     Ok(models)
 }
 
-fn inherited_key(
-    store: &Store,
-    id: Option<&str>,
-    protocol: &str,
-    base: &str,
-) -> PResult<String> {
+fn inherited_key(store: &Store, id: Option<&str>, protocol: &str, base: &str) -> PResult<String> {
     store.model_service_key(id, protocol, base)
 }
 
@@ -202,7 +197,8 @@ impl Store {
             || models.is_empty()
             || models.len() > ant3_models::limits::MODEL_SERVICE_MODELS
             || models.iter().any(|model| {
-                model.trim().is_empty() || model.len() > ant3_models::limits::MODEL_SERVICE_MODEL_BYTES
+                model.trim().is_empty()
+                    || model.len() > ant3_models::limits::MODEL_SERVICE_MODEL_BYTES
             })
         {
             return Err(fault(400, "invalid_model_service"));
@@ -247,15 +243,33 @@ impl Store {
         };
         let default_model = selected
             .as_deref()
-            .or_else(|| existing_default.as_ref().filter(|model| models.contains(model)).map(String::as_str))
+            .or_else(|| {
+                existing_default
+                    .as_ref()
+                    .filter(|model| models.contains(model))
+                    .map(String::as_str)
+            })
             .unwrap_or(&models[0]);
         let key = match input.api_key.clone() {
             Some(key) => key,
-            None => inherited_key(self, input.id.as_deref(), protocol.as_str().unwrap_or_default(), base)?,
+            None => inherited_key(
+                self,
+                input.id.as_deref(),
+                protocol.as_str().unwrap_or_default(),
+                base,
+            )?,
         };
-        let mut options = input.options.get(default_model).cloned().unwrap_or_default();
+        let mut options = input
+            .options
+            .get(default_model)
+            .cloned()
+            .unwrap_or_default();
         if options.reasoning.is_empty() {
-            options.reasoning = input.reasoning.get(default_model).cloned().unwrap_or_default();
+            options.reasoning = input
+                .reasoning
+                .get(default_model)
+                .cloned()
+                .unwrap_or_default();
         }
         ant3_models::Provider::new_with_options(
             input.protocol,
@@ -264,10 +278,11 @@ impl Store {
             key.clone(),
             options,
         )?;
-        let id = input
-            .id
-            .clone()
-            .unwrap_or_else(|| startup_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()));
+        let id = input.id.clone().unwrap_or_else(|| {
+            startup_id
+                .map(str::to_owned)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+        });
         if input.id.is_some() && !self.model_service_exists(&id)? {
             return Err(fault(404, "model_service_missing"));
         }
@@ -355,10 +370,12 @@ impl Store {
                     serde_json::from_str(&record.reasoning).unwrap_or_default();
                 let options: BTreeMap<String, ant3_models::ModelOptions> =
                     serde_json::from_str(&record.options).unwrap_or_default();
-                Ok(json!({"id":record.id,"protocol":record.protocol,"name":record.name,
+                Ok(
+                    json!({"id":record.id,"protocol":record.protocol,"name":record.name,
                     "base_url":record.base_url,"models":models,"has_key":record.has_key,
                     "is_default":record.is_default,"default_model":record.default_model,
-                    "reasoning":reasoning,"options":options}))
+                    "reasoning":reasoning,"options":options}),
+                )
             })
             .collect()
     }

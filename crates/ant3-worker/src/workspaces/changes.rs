@@ -117,7 +117,8 @@ impl CommandChange {
         }
         let run = delivery.split(":resume:").next().unwrap();
         let instance = store.workspace_instance_for_run(run).map_err(error)?;
-        let temporary = resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
+        let temporary =
+            resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
         fs::create_dir_all(&temporary).map_err(io).map_err(error)?;
         let mut change = Self {
             temporary,

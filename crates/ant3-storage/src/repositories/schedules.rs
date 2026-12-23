@@ -31,7 +31,9 @@ pub fn clear_file_watch(tx: &Transaction<'_>, task: &str) -> PResult<()> {
 
 pub fn folder_for_path(tx: &Transaction<'_>, path: &str) -> PResult<Option<String>> {
     let mut statement = tx.prepare("SELECT id,path FROM colony_environment_folders")?;
-    for row in statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+    for row in statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
         let (id, folder) = row?;
         if std::path::Path::new(path).starts_with(folder) {
             return Ok(Some(id));
@@ -40,7 +42,13 @@ pub fn folder_for_path(tx: &Transaction<'_>, path: &str) -> PResult<Option<Strin
     Ok(None)
 }
 
-pub fn insert_file_watch(tx: &Transaction<'_>, task: &str, folder: &str, path: &str, version: &str) -> PResult<()> {
+pub fn insert_file_watch(
+    tx: &Transaction<'_>,
+    task: &str,
+    folder: &str,
+    path: &str,
+    version: &str,
+) -> PResult<()> {
     tx.execute(
         "INSERT INTO board_file_watches(task_id,folder_id,path,version) VALUES(?,?,?,?)",
         params![task, folder, path, version],
@@ -98,19 +106,27 @@ pub struct DueScheduleAction {
 }
 
 pub fn mark_scheduled(tx: &Transaction<'_>, task: &str) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET state='scheduled' WHERE id=?", [task])?;
+    tx.execute(
+        "UPDATE board_tasks SET state='scheduled' WHERE id=?",
+        [task],
+    )?;
     Ok(())
 }
 
 pub fn schedule_timing(tx: &Transaction<'_>, task: &str) -> PResult<(i64, Option<i64>)> {
     Ok(tx.query_row(
         "SELECT due_at,interval_ms FROM board_schedules WHERE task_id=?",
-        [task], |row| Ok((row.get(0)?, row.get(1)?)),
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
 }
 
 pub fn schedule_publication(tx: &Transaction<'_>, task: &str) -> PResult<String> {
-    Ok(tx.query_row("SELECT publication FROM board_schedules WHERE task_id=?", [task], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT publication FROM board_schedules WHERE task_id=?",
+        [task],
+        |row| row.get(0),
+    )?)
 }
 
 pub struct UpdateScheduleFieldsCommand<'a> {
@@ -161,8 +177,15 @@ pub struct UpdateScheduleInstructionsCommand<'a> {
     pub at: i64,
 }
 
-pub fn set_schedule_publication(tx: &Transaction<'_>, task: &str, publication: &str) -> PResult<()> {
-    tx.execute("UPDATE board_schedules SET publication=? WHERE task_id=?", params![publication, task])?;
+pub fn set_schedule_publication(
+    tx: &Transaction<'_>,
+    task: &str,
+    publication: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_schedules SET publication=? WHERE task_id=?",
+        params![publication, task],
+    )?;
     Ok(())
 }
 
@@ -177,11 +200,18 @@ pub fn set_schedule_reminder(tx: &Transaction<'_>, task: &str, reminder: bool) -
 }
 
 pub fn schedule_due(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
-    Ok(tx.query_row("SELECT due_at FROM board_schedules WHERE task_id=?", [task], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT due_at FROM board_schedules WHERE task_id=?",
+        [task],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn set_schedule_due(tx: &Transaction<'_>, task: &str, due: i64) -> PResult<()> {
-    tx.execute("UPDATE board_schedules SET due_at=? WHERE task_id=?", params![due, task])?;
+    tx.execute(
+        "UPDATE board_schedules SET due_at=? WHERE task_id=?",
+        params![due, task],
+    )?;
     Ok(())
 }
 
@@ -200,7 +230,10 @@ pub fn set_task_publication_fields(
 }
 
 pub fn clear_conversation_context(tx: &Transaction<'_>, task: &str) -> PResult<()> {
-    tx.execute("DELETE FROM board_conversation_context WHERE task_id=?", [task])?;
+    tx.execute(
+        "DELETE FROM board_conversation_context WHERE task_id=?",
+        [task],
+    )?;
     Ok(())
 }
 
@@ -212,7 +245,16 @@ pub fn set_reminder_result(tx: &Transaction<'_>, task: &str, at: i64) -> PResult
     Ok(())
 }
 
-pub type ScheduleRecord = (i64, Option<i64>, Option<String>, bool, Option<String>, String, Option<String>, bool);
+pub type ScheduleRecord = (
+    i64,
+    Option<i64>,
+    Option<String>,
+    bool,
+    Option<String>,
+    String,
+    Option<String>,
+    bool,
+);
 
 pub fn schedule_record(tx: &Transaction<'_>, task: &str) -> PResult<Option<ScheduleRecord>> {
     Ok(tx.query_row(
@@ -402,11 +444,9 @@ impl crate::Database {
                 set_schedule_reminder(tx, command.id, true)?;
             }
             clear_file_watch(tx, command.id)?;
-            if let (Some(folder), Some(path), Some(version)) = (
-                command.file_folder,
-                command.file_path,
-                command.file_version,
-            ) {
+            if let (Some(folder), Some(path), Some(version)) =
+                (command.file_folder, command.file_path, command.file_version)
+            {
                 insert_file_watch(tx, command.id, folder, path, version)?;
             }
             if let Some(snapshot) = crate::repositories::conversation::schedule_context(
@@ -492,16 +532,12 @@ impl crate::Database {
         at: i64,
     ) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
-            if let Some(value) = crate::repositories::board_transitions::replay(
-                tx,
-                scope,
-                key,
-                fingerprint,
-            )? {
+            if let Some(value) =
+                crate::repositories::board_transitions::replay(tx, scope, key, fingerprint)?
+            {
                 return Ok(value);
             }
-            schedule_record(tx, task)?
-                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            schedule_record(tx, task)?.ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
             set_schedule_paused(tx, task, true)?;
             let response = serde_json::json!({"id":task,"paused":true});
             crate::repositories::events::append_tx(
@@ -511,13 +547,7 @@ impl crate::Database {
                 &serde_json::json!({"action":"pause","schedule":response}),
                 at,
             )?;
-            crate::repositories::board_transitions::receipt(
-                tx,
-                scope,
-                key,
-                fingerprint,
-                response,
-            )
+            crate::repositories::board_transitions::receipt(tx, scope, key, fingerprint, response)
         })
     }
 
@@ -531,16 +561,12 @@ impl crate::Database {
         at: i64,
     ) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
-            if let Some(value) = crate::repositories::board_transitions::replay(
-                tx,
-                scope,
-                key,
-                fingerprint,
-            )? {
+            if let Some(value) =
+                crate::repositories::board_transitions::replay(tx, scope, key, fingerprint)?
+            {
                 return Ok(value);
             }
-            schedule_record(tx, task)?
-                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            schedule_record(tx, task)?.ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
             if let Some(due) = due {
                 set_schedule_due(tx, task, due)?;
             }
@@ -553,13 +579,7 @@ impl crate::Database {
                 &serde_json::json!({"action":"resume","schedule":response}),
                 at,
             )?;
-            crate::repositories::board_transitions::receipt(
-                tx,
-                scope,
-                key,
-                fingerprint,
-                response,
-            )
+            crate::repositories::board_transitions::receipt(tx, scope, key, fingerprint, response)
         })
     }
 
@@ -573,16 +593,12 @@ impl crate::Database {
         at: i64,
     ) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
-            if let Some(value) = crate::repositories::board_transitions::replay(
-                tx,
-                scope,
-                key,
-                fingerprint,
-            )? {
+            if let Some(value) =
+                crate::repositories::board_transitions::replay(tx, scope, key, fingerprint)?
+            {
                 return Ok(value);
             }
-            schedule_record(tx, task)?
-                .ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
+            schedule_record(tx, task)?.ok_or_else(|| crate::fault(404, "schedule_not_found"))?;
             set_schedule_reminder(tx, task, reminder)?;
             let response = serde_json::json!({"id":task,"reminder":reminder});
             crate::repositories::events::append_tx(
@@ -592,13 +608,7 @@ impl crate::Database {
                 &serde_json::json!({"action":"update","schedule":response}),
                 at,
             )?;
-            crate::repositories::board_transitions::receipt(
-                tx,
-                scope,
-                key,
-                fingerprint,
-                response,
-            )
+            crate::repositories::board_transitions::receipt(tx, scope, key, fingerprint, response)
         })
     }
 
@@ -682,11 +692,9 @@ impl crate::Database {
                 command.calendar,
             )?;
             clear_file_watch(tx, command.task)?;
-            if let (Some(folder), Some(path), Some(version)) = (
-                command.file_folder,
-                command.file_path,
-                command.file_version,
-            ) {
+            if let (Some(folder), Some(path), Some(version)) =
+                (command.file_folder, command.file_path, command.file_version)
+            {
                 insert_file_watch(tx, command.task, folder, path, version)?;
             }
             if command.clear_context {
@@ -767,10 +775,7 @@ impl crate::Database {
 
 pub type ScheduleProjection = (i64, Option<i64>, Option<String>, bool, bool, bool);
 
-pub fn schedule_projection(
-    tx: &Transaction<'_>,
-    task: &str,
-) -> PResult<ScheduleProjection> {
+pub fn schedule_projection(tx: &Transaction<'_>, task: &str) -> PResult<ScheduleProjection> {
     Ok(tx.query_row(
         "SELECT s.due_at,s.interval_ms,o.calendar,coalesce(o.paused,0),w.task_id IS NOT NULL,coalesce(o.reminder,0)
          FROM board_schedules s LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
@@ -786,17 +791,22 @@ pub fn schedule_fire_record(
     tx: &Transaction<'_>,
     task: &str,
 ) -> PResult<Option<ScheduleFireRecord>> {
-    Ok(tx.query_row(
-        "SELECT schedule_id,due_at,fired_at,reminder FROM board_schedule_fires WHERE task_id=?",
-        [task],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    ).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT schedule_id,due_at,fired_at,reminder FROM board_schedule_fires WHERE task_id=?",
+            [task],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?)
 }
 
 pub fn scheduled_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare("SELECT task_id FROM board_schedules ORDER BY due_at,task_id")?;
-    statement.query_map([], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    let mut statement =
+        tx.prepare("SELECT task_id FROM board_schedules ORDER BY due_at,task_id")?;
+    statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn watched_samples(tx: &Transaction<'_>, at: i64) -> PResult<Vec<(String, String)>> {
@@ -807,8 +817,10 @@ pub fn watched_samples(tx: &Transaction<'_>, at: i64) -> PResult<Vec<(String, St
          LEFT JOIN board_schedule_options o ON o.task_id=s.task_id
          WHERE coalesce(o.paused,0)=0 AND w.checked_at<=? AND s.due_at<=? ORDER BY w.checked_at LIMIT 16",
     )?;
-    statement.query_map(params![at - 1000, at], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(params![at - 1000, at], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 impl crate::Database {
@@ -853,7 +865,12 @@ impl crate::Database {
     }
 }
 
-pub fn update_watch_check(tx: &Transaction<'_>, task: &str, at: i64, stamp: Option<&str>) -> PResult<()> {
+pub fn update_watch_check(
+    tx: &Transaction<'_>,
+    task: &str,
+    at: i64,
+    stamp: Option<&str>,
+) -> PResult<()> {
     tx.execute(
         "UPDATE board_file_watches SET checked_at=?1,
          changed_at=CASE WHEN ?2 IS NULL OR version=?2 THEN NULL WHEN candidate IS ?2 THEN changed_at ELSE ?1 END,
@@ -873,8 +890,19 @@ pub fn due_schedules(tx: &Transaction<'_>, at: i64, limit: usize) -> PResult<Vec
          WHERE coalesce(o.paused,0)=0 AND s.due_at<=? AND (w.task_id IS NULL OR (w.checked_at=?1 AND w.changed_at<=?1-1000 AND f.id IS NOT NULL))
            AND (last.id IS NULL OR last.state NOT IN ('pending','running','waiting')) ORDER BY s.due_at,s.task_id LIMIT ?",
     )?;
-    statement.query_map(params![at, limit], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map(params![at, limit], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn promote_watch(tx: &Transaction<'_>, schedule: &str) -> PResult<()> {
@@ -882,13 +910,24 @@ pub fn promote_watch(tx: &Transaction<'_>, schedule: &str) -> PResult<()> {
     Ok(())
 }
 
-pub fn update_schedule_next(tx: &Transaction<'_>, schedule: &str, due: i64, task: &str) -> PResult<()> {
-    tx.execute("UPDATE board_schedules SET due_at=?,last_task_id=? WHERE task_id=?", params![due, task, schedule])?;
+pub fn update_schedule_next(
+    tx: &Transaction<'_>,
+    schedule: &str,
+    due: i64,
+    task: &str,
+) -> PResult<()> {
+    tx.execute(
+        "UPDATE board_schedules SET due_at=?,last_task_id=? WHERE task_id=?",
+        params![due, task, schedule],
+    )?;
     Ok(())
 }
 
 pub fn mark_task_pending_if_scheduled(tx: &Transaction<'_>, task: &str) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET state='pending' WHERE id=? AND state='scheduled'", [task])?;
+    tx.execute(
+        "UPDATE board_tasks SET state='pending' WHERE id=? AND state='scheduled'",
+        [task],
+    )?;
     Ok(())
 }
 
@@ -897,7 +936,14 @@ pub fn delete_schedule(tx: &Transaction<'_>, task: &str) -> PResult<()> {
     Ok(())
 }
 
-pub fn insert_fire(tx: &Transaction<'_>, task: &str, schedule: &str, due: i64, at: i64, reminder: bool) -> PResult<()> {
+pub fn insert_fire(
+    tx: &Transaction<'_>,
+    task: &str,
+    schedule: &str,
+    due: i64,
+    at: i64,
+    reminder: bool,
+) -> PResult<()> {
     tx.execute("INSERT INTO board_schedule_fires(task_id,schedule_id,due_at,fired_at,reminder) VALUES(?,?,?,?,?)", params![task, schedule, due, at, reminder])?;
     Ok(())
 }
@@ -908,6 +954,9 @@ pub fn complete_reminder_result(tx: &Transaction<'_>, task: &str) -> PResult<()>
 }
 
 pub fn set_reminder_completed(tx: &Transaction<'_>, task: &str, at: i64) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET result=json_set(result,'$.reminder_completed_at',?) WHERE id=?", params![at, task])?;
+    tx.execute(
+        "UPDATE board_tasks SET result=json_set(result,'$.reminder_completed_at',?) WHERE id=?",
+        params![at, task],
+    )?;
     Ok(())
 }

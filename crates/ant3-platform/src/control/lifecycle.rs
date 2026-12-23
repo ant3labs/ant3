@@ -1,14 +1,13 @@
 //! Persisted deadlines and graceful retirement, independent of live cancellation tokens.
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::store::Store;
 use serde_json::Value;
 
 impl Store {
     pub fn reconcile_lifecycle(&self) -> PResult<()> {
         let unknown_cost = self.settings_config()?.energy.unknown_cost;
-        self.database()
-            .reconcile_lifecycle(now(), unknown_cost)
+        self.database().reconcile_lifecycle(now(), unknown_cost)
     }
 }
 

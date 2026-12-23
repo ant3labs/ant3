@@ -1,8 +1,10 @@
 //! Opt-in preservation and task handoff for published artifacts. Each verified
 //! chunk is committed separately so a retry only requests missing pieces.
 use super::*;
-use ant3_platform::collaboration::workshop::transfers::{self, CHUNK, Chunk, TransferHost, checksum};
 use ant3_platform::board::PreservedAttachment;
+use ant3_platform::collaboration::workshop::transfers::{
+    self, CHUNK, Chunk, TransferHost, checksum,
+};
 use axum::body::Bytes;
 
 #[derive(Deserialize)]
@@ -79,7 +81,8 @@ impl TransferHost for ArtifactHost<'_> {
                 artifact: self.id,
                 digest,
                 offset,
-            }).map_err(Into::into)
+            })
+            .map_err(Into::into)
     }
 
     async fn fetch(
@@ -125,43 +128,47 @@ impl TransferHost for ArtifactHost<'_> {
         offset: usize,
         chunk: &Chunk,
     ) -> ant3_plugin_api::error::PResult<()> {
-        self.store.save_workshop_chunk(
-            &ant3_storage::repositories::workshop::WorkshopChunkKey {
-                workshop: &self.group.workshop,
-                artifact: self.id,
-                digest,
-                offset,
-            },
-            &chunk.bytes,
-            &chunk.digest,
-        ).map_err(Into::into)
+        self.store
+            .save_workshop_chunk(
+                &ant3_storage::repositories::workshop::WorkshopChunkKey {
+                    workshop: &self.group.workshop,
+                    artifact: self.id,
+                    digest,
+                    offset,
+                },
+                &chunk.bytes,
+                &chunk.digest,
+            )
+            .map_err(Into::into)
     }
 
     fn discard(&self, digest: &str) -> ant3_plugin_api::error::PResult<()> {
-        self.store.discard_workshop_artifact(
-            &ant3_storage::repositories::workshop::WorkshopChunkKey {
+        self.store
+            .discard_workshop_artifact(&ant3_storage::repositories::workshop::WorkshopChunkKey {
                 workshop: &self.group.workshop,
                 artifact: self.id,
                 digest,
                 offset: 0,
-            },
-        ).map_err(Into::into)
+            })
+            .map_err(Into::into)
     }
 
     fn complete(&self, digest: &str, size: usize) -> ant3_plugin_api::error::PResult<()> {
-        self.store.save_workshop_replica(
-            &self.group.workshop,
-            &self.peer.member.id,
-            self.id,
-            digest,
-            size,
-            now(),
-        ).map_err(Into::into)
+        self.store
+            .save_workshop_replica(
+                &self.group.workshop,
+                &self.peer.member.id,
+                self.id,
+                digest,
+                size,
+                now(),
+            )
+            .map_err(Into::into)
     }
 }
 
 async fn transfer(store: &Store, g: &Group, id: &str) -> PResult<(Value, usize)> {
-    let _core=store.require_core_operation()?;
+    let _core = store.require_core_operation()?;
     let metadata = manifest(g, id)?;
     let peer = g
         .owner(id)
@@ -254,7 +261,9 @@ pub(super) async fn maintain(store: Store, g: Group, stop: ant3_plugin_api::Canc
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;
-            if !store.core_enabled().unwrap_or(false) {continue;}
+            if !store.core_enabled().unwrap_or(false) {
+                continue;
+            }
             if let Err(e) = preserve_next(&store, &g).await {
                 eprintln!("Workshop preserve: {e:?}");
             }

@@ -1,6 +1,10 @@
 //! Execution-side configuration selected by a control-plane preset.
 
-use crate::{error::{PResult, fault}, identity::valid_name, permissions::ExecutionPermissions};
+use crate::{
+    error::{PResult, fault},
+    identity::valid_name,
+    permissions::ExecutionPermissions,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -45,10 +49,19 @@ pub struct AgentChoice {
 impl Configuration {
     pub const WORKSPACE_TOOLS: &'static [&'static str] = &["read", "write", "edit", "bash"];
     pub const TOOL_GROUPS: &'static [(&'static str, &'static str)] = &[
-        ("read", "read"), ("write", "write"), ("edit", "edit"), ("bash", "bash"),
-        ("web", "read"), ("browser", "bash"), ("computer_use", "bash"), ("visual", "read"),
-        ("documents_read", "read"), ("export", "write"), ("analysis", "read"),
-        ("media", "read"), ("image_create", "write"),
+        ("read", "read"),
+        ("write", "write"),
+        ("edit", "edit"),
+        ("bash", "bash"),
+        ("web", "read"),
+        ("browser", "bash"),
+        ("computer_use", "bash"),
+        ("visual", "read"),
+        ("documents_read", "read"),
+        ("export", "write"),
+        ("analysis", "read"),
+        ("media", "read"),
+        ("image_create", "write"),
     ];
 
     fn group<'a>(name: &'a str, legacy: &'a str) -> &'a str {
@@ -68,10 +81,21 @@ impl Configuration {
         match name {
             "platform.schedule.list" | "platform.skill.list" => Some("read"),
             "platform.schedule.change" | "platform.skill.save" => Some("write"),
-            "platform.workspace.read" | "find" | "grep" | "platform.workspace.list"
-            | "visual_inspect" | "render_preview" | "document_read" | "data_analysis"
-            | "media_inspect" | "web_fetch" | "web_search" | "information_sources" => Some("read"),
-            "media_export" | "image_create" | "document_export" | "information_source_record" => Some("write"),
+            "platform.workspace.read"
+            | "find"
+            | "grep"
+            | "platform.workspace.list"
+            | "visual_inspect"
+            | "render_preview"
+            | "document_read"
+            | "data_analysis"
+            | "media_inspect"
+            | "web_fetch"
+            | "web_search"
+            | "information_sources" => Some("read"),
+            "media_export" | "image_create" | "document_export" | "information_source_record" => {
+                Some("write")
+            }
             "apply_patch" => Some("edit"),
             "exec_command" | "write_stdin" | "browser" | "computer_use" => Some("bash"),
             "platform.workspace.write" => Some("write"),
@@ -81,12 +105,19 @@ impl Configuration {
 
     pub fn allows_tool(&self, queen: bool, permissions: ExecutionPermissions, name: &str) -> bool {
         if (queen && !crate::permissions::queen_tool(name, Self::workspace_tool(name).is_some()))
-            || !permissions.allows(name) { return false; }
+            || !permissions.allows(name)
+        {
+            return false;
+        }
         Self::workspace_tool(name).is_none_or(|local| {
-            permissions.allows(local) && match &self.tool_groups {
-                Some(groups) => groups.iter().any(|tool| tool == Self::group(name, local)),
-                None => self.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == local)),
-            }
+            permissions.allows(local)
+                && match &self.tool_groups {
+                    Some(groups) => groups.iter().any(|tool| tool == Self::group(name, local)),
+                    None => self
+                        .tools
+                        .as_ref()
+                        .is_none_or(|tools| tools.iter().any(|tool| tool == local)),
+                }
         })
     }
 
@@ -95,13 +126,21 @@ impl Configuration {
     }
 
     pub fn from_snapshot(snapshot: &Value) -> PResult<Self> {
-        snapshot.get("configuration").cloned().map(serde_json::from_value)
-            .transpose().map(|value| value.unwrap_or_default()).map_err(Into::into)
+        snapshot
+            .get("configuration")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map(|value| value.unwrap_or_default())
+            .map_err(Into::into)
     }
 
     pub fn validate_plugin_reference(reference: &PluginRef) -> PResult<()> {
-        if valid_name(&reference.id) && valid_name(&reference.version) { Ok(()) }
-        else { Err(fault(400, "invalid_plugin_reference")) }
+        if valid_name(&reference.id) && valid_name(&reference.version) {
+            Ok(())
+        } else {
+            Err(fault(400, "invalid_plugin_reference"))
+        }
     }
 }
 
@@ -121,7 +160,10 @@ pub fn bindings(snapshot: &Value) -> Vec<Value> {
         .into_iter()
         .filter(|plugin| {
             !(plugin["kind"] == "organization"
-                && matches!(plugin["id"].as_str(), Some("text" | "web.fetch" | "web.search")))
+                && matches!(
+                    plugin["id"].as_str(),
+                    Some("text" | "web.fetch" | "web.search")
+                ))
         })
         .collect()
 }

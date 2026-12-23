@@ -55,12 +55,12 @@ pub fn cost_adjusted_threshold(threshold: f64, efficiency: f64) -> f64 {
 /// A preset with this many consecutive failures and no recent success is
 /// retired from the wandering pool.
 pub use crate::limits::POOR_PRESET_FAILURES;
+pub use crate::limits::SELF_SELECT_POOL_DEFAULT;
 /// Self-selection mode: idle peers scan the open board and claim work
 /// themselves; the control plane keeps only physics (capacity, energy,
 /// atomicity). The wandering pool reproduces toward successful presets and
 /// starves out wasteful ones — colony composition emerges from experience.
 pub use crate::limits::SELF_SELECT_POOL_MAX;
-pub use crate::limits::SELF_SELECT_POOL_DEFAULT;
 
 /// Whether an idle peer responds to a task: probability s²/(s²+θ²) drawn
 /// against a uniform sample in [0,1). Deterministic given the sample.

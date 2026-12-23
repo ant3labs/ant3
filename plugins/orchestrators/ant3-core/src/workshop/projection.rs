@@ -119,7 +119,9 @@ pub fn project(members: &[(&str, &str)], board: &mut Value, at: i64) {
                     });
                 if all_terminal || task["participation_state"] == "expired" {
                     task["state"] = json!("failed");
-                    task["error"] = json!(format!("Workshop task did not complete all participants ({complete}/{expected})."));
+                    task["error"] = json!(format!(
+                        "Workshop task did not complete all participants ({complete}/{expected})."
+                    ));
                 } else {
                     task["state"] = json!("waiting");
                     task["finished_at"] = Value::Null;

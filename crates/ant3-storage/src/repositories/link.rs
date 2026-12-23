@@ -1,5 +1,5 @@
-use crate::{Database, PResult};
 use crate::repositories::types::{PairingAccess, PairingRedemption};
+use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 
 impl Database {
@@ -31,7 +31,11 @@ impl Database {
                 "INSERT OR IGNORE INTO identity(id,host_id) VALUES(1,?)",
                 [uuid::Uuid::new_v4().to_string()],
             )?;
-            Ok(tx.query_row("SELECT host_id FROM identity WHERE id=1", [], |row| row.get(0))?)
+            Ok(
+                tx.query_row("SELECT host_id FROM identity WHERE id=1", [], |row| {
+                    row.get(0)
+                })?,
+            )
         })
     }
 
@@ -41,7 +45,11 @@ impl Database {
                 "INSERT OR IGNORE INTO route_identity(id,seed) VALUES(1,?)",
                 [candidate.as_slice()],
             )?;
-            Ok(tx.query_row("SELECT seed FROM route_identity WHERE id=1", [], |row| row.get(0))?)
+            Ok(
+                tx.query_row("SELECT seed FROM route_identity WHERE id=1", [], |row| {
+                    row.get(0)
+                })?,
+            )
         })
     }
 
@@ -85,7 +93,10 @@ impl Database {
 
     pub fn delete_pairing_client(&self, secret_hash: &str) -> PResult<bool> {
         self.immediate_transaction(|tx| {
-            Ok(tx.execute("DELETE FROM paired_clients WHERE secret_hash=?", [secret_hash])? == 1)
+            Ok(tx.execute(
+                "DELETE FROM paired_clients WHERE secret_hash=?",
+                [secret_hash],
+            )? == 1)
         })
     }
 
@@ -142,7 +153,11 @@ impl Database {
     }
 
     pub fn delete_pairing_link(&self, id: &str, client: bool) -> PResult<bool> {
-        let table = if client { "paired_clients" } else { "pairing_links" };
+        let table = if client {
+            "paired_clients"
+        } else {
+            "pairing_links"
+        };
         self.immediate_transaction(|tx| {
             Ok(tx.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])? == 1)
         })

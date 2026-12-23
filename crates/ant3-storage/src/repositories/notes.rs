@@ -36,7 +36,18 @@ pub fn insert_note_tx(
     tx.execute(
         "INSERT INTO board_notes(root_id,key,revision,body,status,support,support_score,
             source_run_id,superseded_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-        params![root, key, revision, body, status, support, score, run, superseded_by, at],
+        params![
+            root,
+            key,
+            revision,
+            body,
+            status,
+            support,
+            score,
+            run,
+            superseded_by,
+            at
+        ],
     )?;
     Ok(())
 }
@@ -130,9 +141,9 @@ impl crate::Database {
         at: i64,
     ) -> PResult<Value> {
         self.immediate_transaction(|tx| {
-            if let Some(value) = crate::repositories::board_transitions::replay(
-                tx, scope, command_key, fingerprint,
-            )? {
+            if let Some(value) =
+                crate::repositories::board_transitions::replay(tx, scope, command_key, fingerprint)?
+            {
                 return Ok(value);
             }
             if crate::repositories::commands::command_count_for_scope_tx(
@@ -143,14 +154,14 @@ impl crate::Database {
                 return Err(crate::fault(409, "board_note_quota"));
             }
             let current = active_note_tx(tx, root, note_key)?;
-            let actual_revision = current.as_ref().and_then(|value| value["revision"].as_i64());
+            let actual_revision = current
+                .as_ref()
+                .and_then(|value| value["revision"].as_i64());
             let actual_status = current.as_ref().and_then(|value| value["status"].as_str());
             if actual_revision != expected_active_revision || actual_status != expected_status {
                 return Err(crate::fault(409, "note_revision_conflict"));
             }
-            if expected_active_revision.is_none()
-                && note_key_count_tx(tx, root)? >= max_notes
-            {
+            if expected_active_revision.is_none() && note_key_count_tx(tx, root)? >= max_notes {
                 return Err(crate::fault(409, "board_note_capacity"));
             }
             insert_note_tx(
@@ -166,7 +177,9 @@ impl crate::Database {
                 superseded_by,
                 at,
             )?;
-            if status == "active" && let Some(previous) = expected_active_revision {
+            if status == "active"
+                && let Some(previous) = expected_active_revision
+            {
                 supersede_tx(tx, root, note_key, previous, revision)?;
             }
             crate::repositories::events::append_tx(tx, event_kind, root, event_body, at)?;

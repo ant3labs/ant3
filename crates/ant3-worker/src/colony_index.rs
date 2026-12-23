@@ -1,8 +1,11 @@
 //! Directory registration and scanning on the device that owns the files.
-use ant3_storage::error::{Fault, PResult, fault};
-use ant3::CancellationToken;
-use ant3_plugin_api::environment::{skip_directory, timestamp, Entry, Folder, Scan, DIRECTORY_ROOTS as MAX_ROOTS, INDEX_ENTRIES as MAX_ENTRIES};
 use crate::Host;
+use ant3::CancellationToken;
+use ant3_plugin_api::environment::{
+    DIRECTORY_ROOTS as MAX_ROOTS, Entry, Folder, INDEX_ENTRIES as MAX_ENTRIES, Scan,
+    skip_directory, timestamp,
+};
+use ant3_storage::error::{Fault, PResult, fault};
 use std::{
     fs,
     path::{Path, PathBuf},

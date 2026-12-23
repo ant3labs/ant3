@@ -1,6 +1,6 @@
 //! Collaboration opportunity and convergence policy.
+use crate::board::PublishInput;
 use crate::protocol::board::SwarmAction;
-use crate::{board::PublishInput};
 use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 

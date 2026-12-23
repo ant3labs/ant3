@@ -1,12 +1,15 @@
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::store::Store;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use uuid::Uuid;
 
-use ant3_plugin_api::environment::DIRECTORY_ROOTS as MAX_ROOTS;
 use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
+use ant3_plugin_api::environment::DIRECTORY_ROOTS as MAX_ROOTS;
 
 const MEMORY_BYTES: usize = 8 * 1024;
 const TOTAL_MEMORY_BYTES: usize = 32 * 1024;
@@ -40,9 +43,16 @@ fn validate_memory(input: MemoryUpdate) -> PResult<(String, String)> {
     Ok((name.to_owned(), input.text))
 }
 
-fn documents(rows: Vec<ant3_storage::repositories::colony_environment::MemoryDocumentRecord>) -> Vec<MemoryDocument> {
+fn documents(
+    rows: Vec<ant3_storage::repositories::colony_environment::MemoryDocumentRecord>,
+) -> Vec<MemoryDocument> {
     rows.into_iter()
-        .map(|row| MemoryDocument { id: row.id, name: row.name, text: row.text, revision: row.revision })
+        .map(|row| MemoryDocument {
+            id: row.id,
+            name: row.name,
+            text: row.text,
+            revision: row.revision,
+        })
         .collect()
 }
 
@@ -81,26 +91,37 @@ impl Store {
     }
 
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
-        Ok(documents(self.database().remove_memory_document(id, revision, now())?))
+        Ok(documents(self.database().remove_memory_document(
+            id,
+            revision,
+            now(),
+        )?))
     }
 
     pub fn colony_memory(&self) -> PResult<String> {
-        Ok(self.database().legacy_memory(LEGACY_MEMORY_ID)?.unwrap_or_default())
+        Ok(self
+            .database()
+            .legacy_memory(LEGACY_MEMORY_ID)?
+            .unwrap_or_default())
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
         let docs = self.colony_memory_documents()?;
         let name = docs
-                .iter()
-                .find(|document| document.id == LEGACY_MEMORY_ID)
-                .map(|document| document.name.clone())
-                .unwrap_or_else(|| {
-                    std::iter::once("记忆".to_owned())
-                        .chain((2..).map(|index| format!("记忆 {index}")))
+            .iter()
+            .find(|document| document.id == LEGACY_MEMORY_ID)
+            .map(|document| document.name.clone())
+            .unwrap_or_else(|| {
+                std::iter::once("记忆".to_owned())
+                    .chain((2..).map(|index| format!("记忆 {index}")))
                     .find(|name| !docs.iter().any(|document| document.name == *name))
-                        .unwrap()
-                });
-        let (name, text) = validate_memory(MemoryUpdate { name, text: text.into(), revision: None })?;
+                    .unwrap()
+            });
+        let (name, text) = validate_memory(MemoryUpdate {
+            name,
+            text: text.into(),
+            revision: None,
+        })?;
         self.database().write_memory_document(
             LEGACY_MEMORY_ID,
             &name,
@@ -128,7 +149,19 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
 
 impl Store {
     pub fn colony_folders(&self) -> PResult<Vec<Folder>> {
-        Ok(self.database().colony_folders()?.into_iter().map(|row| Folder { id: row.id, path: row.path, state: row.state, indexed_at: row.indexed_at, entry_count: row.entry_count, error: row.error }).collect())
+        Ok(self
+            .database()
+            .colony_folders()?
+            .into_iter()
+            .map(|row| Folder {
+                id: row.id,
+                path: row.path,
+                state: row.state,
+                indexed_at: row.indexed_at,
+                entry_count: row.entry_count,
+                error: row.error,
+            })
+            .collect())
     }
 
     pub fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<Folder>> {
@@ -136,7 +169,9 @@ impl Store {
             return Err(fault(400, "invalid_colony_folder_count"));
         }
         let count = self.database().register_colony_folders(&paths)?;
-        if count > MAX_ROOTS { return Err(fault(400, "colony_folder_limit")); }
+        if count > MAX_ROOTS {
+            return Err(fault(400, "colony_folder_limit"));
+        }
         self.colony_folders()
     }
 
@@ -155,20 +190,38 @@ impl Store {
 
     pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
         if search.extensions.len() > 64
-            || search.extensions.iter().any(|ext| ext.is_empty() || ext.len()>32 || ext.contains('/'))
-            || search.kind.as_deref().is_some_and(|kind| !matches!(kind, "directory" | "file"))
+            || search
+                .extensions
+                .iter()
+                .any(|ext| ext.is_empty() || ext.len() > 32 || ext.contains('/'))
+            || search
+                .kind
+                .as_deref()
+                .is_some_and(|kind| !matches!(kind, "directory" | "file"))
             || search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES
             || search.offset > i64::MAX as usize - PAGE_SIZE
         {
             return Err(fault(400, "invalid_colony_search"));
         }
-        let extensions: Vec<_> = search.extensions.iter().map(|s| s.trim_start_matches('.').to_ascii_lowercase()).collect();
-        if extensions.iter().any(String::is_empty) { return Err(fault(400, "invalid_colony_search")); }
+        let extensions: Vec<_> = search
+            .extensions
+            .iter()
+            .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
+            .collect();
+        if extensions.iter().any(String::is_empty) {
+            return Err(fault(400, "invalid_colony_search"));
+        }
         let extensions = serde_json::to_string(&extensions)?;
         self.database().colony_search(
-            search.folder_id.as_deref(), search.query.trim(), search.kind.as_deref(),
-            search.modified_since, search.modified_before, &extensions, search.count_only,
-            PAGE_SIZE, search.offset,
+            search.folder_id.as_deref(),
+            search.query.trim(),
+            search.kind.as_deref(),
+            search.modified_since,
+            search.modified_before,
+            &extensions,
+            search.count_only,
+            PAGE_SIZE,
+            search.offset,
         )
     }
 
@@ -186,10 +239,18 @@ impl Store {
     }
 
     pub fn take_colony_scan(&self) -> PResult<Option<ScanJob>> {
-        Ok(self.database().take_colony_scan()?.map(|row| ScanJob { id: row.id, root: row.root, generation: row.generation }))
+        Ok(self.database().take_colony_scan()?.map(|row| ScanJob {
+            id: row.id,
+            root: row.root,
+            generation: row.generation,
+        }))
     }
 
-    pub fn finish_colony_scan(&self, job: ScanJob, result: Result<Scan, &'static str>) -> PResult<()> {
+    pub fn finish_colony_scan(
+        &self,
+        job: ScanJob,
+        result: Result<Scan, &'static str>,
+    ) -> PResult<()> {
         let (state, error) = match &result {
             Ok(scan) if scan.incomplete => ("partial", Some("colony_scan_incomplete")),
             Ok(_) => ("ready", None),
@@ -198,13 +259,18 @@ impl Store {
         let (indexed_at, entries) = match &result {
             Ok(scan) => (
                 Some(timestamp(SystemTime::now())),
-                scan.entries.iter().map(|entry| (entry.path.clone(), entry.kind, entry.modified_at)).collect::<Vec<_>>(),
+                scan.entries
+                    .iter()
+                    .map(|entry| (entry.path.clone(), entry.kind, entry.modified_at))
+                    .collect::<Vec<_>>(),
             ),
             Err(_) => (None, Vec::new()),
         };
         self.database().finish_colony_scan(
             &ant3_storage::repositories::colony_environment::ScanJobRecord {
-                id: job.id.clone(), root: job.root.clone(), generation: job.generation,
+                id: job.id.clone(),
+                root: job.root.clone(),
+                generation: job.generation,
             },
             state,
             error,

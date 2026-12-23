@@ -7,7 +7,9 @@ use std::{net::SocketAddr, path::Path, time::Duration};
 use tokio::time::{Instant, sleep};
 
 fn open(dir: &Path) -> ClientResult<ant3_storage::Database> {
-    Ok(ant3_storage::Database::open(&ant3_storage::database::path(dir))?)
+    Ok(ant3_storage::Database::open(
+        &ant3_storage::database::path(dir),
+    )?)
 }
 
 struct Registration(ant3_storage::Database, String);

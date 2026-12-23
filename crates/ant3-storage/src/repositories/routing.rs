@@ -98,13 +98,7 @@ impl crate::Database {
                 return Ok(None);
             }
             let attempt = begin_tx(tx, task, model, retry_at)?;
-            crate::repositories::events::append_tx(
-                tx,
-                "board.routing_started",
-                task,
-                model,
-                now,
-            )?;
+            crate::repositories::events::append_tx(tx, "board.routing_started", task, model, now)?;
             Ok(Some(attempt))
         })
     }

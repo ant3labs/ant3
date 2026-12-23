@@ -210,11 +210,7 @@ pub fn task_rework_state(tx: &Transaction<'_>, task: &str) -> PResult<usize> {
 }
 
 impl crate::Database {
-    pub fn board_clarification_answer(
-        &self,
-        run: &str,
-        task: &str,
-    ) -> PResult<Option<String>> {
+    pub fn board_clarification_answer(&self, run: &str, task: &str) -> PResult<Option<String>> {
         self.transaction(|tx| clarification_answer(tx, run, task))
     }
 
@@ -540,7 +536,10 @@ pub struct RoutingCandidate {
 }
 
 impl crate::Database {
-    pub fn routing_candidates(&self, include_collaborative: bool) -> PResult<Vec<RoutingCandidate>> {
+    pub fn routing_candidates(
+        &self,
+        include_collaborative: bool,
+    ) -> PResult<Vec<RoutingCandidate>> {
         self.transaction(|tx| {
             pending_candidates(tx, include_collaborative)?
                 .into_iter()
@@ -953,8 +952,8 @@ impl Database {
             if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
                 return Err(crate::fault(403, "board_root_not_active"));
             }
-            let task_view = task_base(tx, task)?
-                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+            let task_view =
+                task_base(tx, task)?.ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
             let required_tools = task_tools(tx, task)?;
             let snapshot = instance_snapshot(tx, &scope.agent)?;
             Ok(RemoteClaimContext {
@@ -978,7 +977,8 @@ impl Database {
 
     pub fn active_board_scope(&self, run: &str) -> PResult<Value> {
         self.transaction(|tx| {
-            let scope = scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            let scope =
+                scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
             if scope.state != "running" || scope.cancelled {
                 return Err(crate::fault(403, "board_run_not_active"));
             }
@@ -1009,7 +1009,8 @@ impl Database {
         since: i64,
     ) -> PResult<Option<(i64, String)>> {
         self.transaction(|tx| {
-            let scope = scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
+            let scope =
+                scope(tx, run)?.ok_or_else(|| crate::fault(403, "board_run_not_authorized"))?;
             if scope.state != "running" || scope.cancelled {
                 return Err(crate::fault(403, "board_run_not_active"));
             }

@@ -1,11 +1,11 @@
 //! Offline model → tool → model execution and duplicate-delivery handling.
 //! Run with `cargo run --locked --example quickstart`.
-use async_trait::async_trait;
 use ant3_harness::{
-    AgentProfile, Call, CancellationToken, Context, Error, Ant, InboundEvent, Limits,
-    LiveOutput, Model, ModelInput, ModelReply, Registry, Request, Result, Source, Tool, ToolOutput,
-    ToolSpec, Turn, session::MemorySessionStore,
+    AgentProfile, Ant, Call, CancellationToken, Context, Error, InboundEvent, Limits, LiveOutput,
+    Model, ModelInput, ModelReply, Registry, Request, Result, Source, Tool, ToolOutput, ToolSpec,
+    Turn, session::MemorySessionStore,
 };
+use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 

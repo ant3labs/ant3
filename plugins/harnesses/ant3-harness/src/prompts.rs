@@ -107,10 +107,15 @@ pub(crate) const CATALOG: &[Spec] = &[
 ];
 
 pub(crate) fn catalog_value() -> Value {
-    json!(CATALOG.iter().map(|spec| json!({
-        "id": spec.id,
-        "purpose": spec.purpose,
-        "stage": spec.stage,
-        "contains_user_data": spec.contains_user_data,
-    })).collect::<Vec<_>>())
+    json!(
+        CATALOG
+            .iter()
+            .map(|spec| json!({
+                "id": spec.id,
+                "purpose": spec.purpose,
+                "stage": spec.stage,
+                "contains_user_data": spec.contains_user_data,
+            }))
+            .collect::<Vec<_>>()
+    )
 }

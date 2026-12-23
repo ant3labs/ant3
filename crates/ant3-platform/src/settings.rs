@@ -4,17 +4,16 @@
 //! or settlement without a restart. Defaults honour the legacy environment
 //! switches (`ANT3_SELF_SELECT`, `ANT3_BOARD_EXPLORATION`) on first boot; once
 //! saved, the stored value wins.
-use ant3_storage::error::{PResult, fault};
-use ant3_storage::now;
-use crate::core_host::roles::AntKind;
-use ant3_plugin_api::identity::valid_name;
-use crate::store::Store;
 use crate::core_host::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
 use crate::core_host::energy::{
-    ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
-    ENERGY_UNKNOWN_COST,
+    ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT, ENERGY_UNKNOWN_COST,
 };
+use crate::core_host::roles::AntKind;
 use crate::core_host::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
+use crate::store::Store;
+use ant3_plugin_api::identity::valid_name;
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -190,18 +189,30 @@ impl Settings {
     }
 
     pub(crate) fn default_work_kind(&self) -> PResult<AntKind> {
-        AntKind::ALL.into_iter().find(|kind| kind.preset().0 == self.default_work_ant)
+        AntKind::ALL
+            .into_iter()
+            .find(|kind| kind.preset().0 == self.default_work_ant)
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
     }
 
-    fn workshop_sections_from_rows(rows: &[(String, String)]) -> PResult<Vec<(&'static str, Value)>> {
+    fn workshop_sections_from_rows(
+        rows: &[(String, String)],
+    ) -> PResult<Vec<(&'static str, Value)>> {
         let mut settings = Self::from_rows(rows)?.to_json();
-        Ok(Self::SHARED.iter().map(|&key| (key, settings[key].take())).collect())
+        Ok(Self::SHARED
+            .iter()
+            .map(|&key| (key, settings[key].take()))
+            .collect())
     }
 
     const SHARED: &'static [&'static str] = &[
-        "review_level", "collaboration", "collaboration_preferences", "default_work_ant",
-        "traces", "self_select", "energy",
+        "review_level",
+        "collaboration",
+        "collaboration_preferences",
+        "default_work_ant",
+        "traces",
+        "self_select",
+        "energy",
     ];
 
     fn from_rows(rows: &[(String, String)]) -> PResult<Self> {
@@ -211,7 +222,9 @@ impl Settings {
                 "core_enabled" => settings.core_enabled = serde_json::from_str(body)?,
                 "review_level" => settings.review_level = serde_json::from_str(body)?,
                 "collaboration" => settings.collaboration = serde_json::from_str(body)?,
-                "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(body)?,
+                "collaboration_preferences" => {
+                    settings.collaboration_preferences = serde_json::from_str(body)?
+                }
                 "default_work_ant" => settings.default_work_ant = serde_json::from_str(body)?,
                 "concurrency" => settings.concurrency = serde_json::from_str(body)?,
                 "traces" => settings.traces = serde_json::from_str(body)?,
@@ -231,13 +244,19 @@ impl Settings {
         Ok([
             ("review_level", json!(self.review_level)),
             ("collaboration", json!(self.collaboration)),
-            ("collaboration_preferences", json!(self.collaboration_preferences)),
+            (
+                "collaboration_preferences",
+                json!(self.collaboration_preferences),
+            ),
             ("default_work_ant", json!(self.default_work_ant)),
             ("concurrency", serde_json::to_value(&self.concurrency)?),
             ("traces", serde_json::to_value(&self.traces)?),
             ("self_select", serde_json::to_value(&self.self_select)?),
             ("energy", serde_json::to_value(&self.energy)?),
-            ("ant_permissions", serde_json::to_value(self.ant_permissions)?),
+            (
+                "ant_permissions",
+                serde_json::to_value(self.ant_permissions)?,
+            ),
             (
                 "acp_default_models",
                 serde_json::to_value(&self.acp_default_models)?,
@@ -250,7 +269,8 @@ impl Settings {
     pub(crate) fn merged(base: &Self, patch: &Value) -> PResult<Self> {
         let mut current = serde_json::to_value(base)?;
         merge(&mut current, patch);
-        let mut next: Self = serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))?;
+        let mut next: Self =
+            serde_json::from_value(current).map_err(|_| fault(400, "invalid_settings"))?;
         next.ant_permissions = next.ant_permissions.resolved();
         Ok(next)
     }
@@ -266,8 +286,10 @@ impl Settings {
             return Err(fault(400, "invalid_acp_default_model"));
         }
         let t = &self.traces;
-        if !(1..=crate::core_host::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
-            || !(1.0..=crate::core_host::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
+        if !(1..=crate::core_host::limits::TRACE_MAX_HALF_LIFE_MINUTES)
+            .contains(&t.half_life_minutes)
+            || !(1.0..=crate::core_host::limits::TRACE_STRENGTH_CONFIG_MAX)
+                .contains(&t.max_strength)
             || !(0.0..=t.max_strength).contains(&t.perception_threshold)
         {
             return Err(fault(400, "invalid_settings"));
@@ -279,8 +301,10 @@ impl Settings {
             return Err(fault(400, "invalid_settings"));
         }
         let c = &self.concurrency;
-        if !(1..=crate::core_host::limits::MAX_CONCURRENT_RUNS as i64).contains(&c.max_concurrent_runs)
-            || !(1..=crate::core_host::limits::MAX_AGENTS_PER_ROOT as i64).contains(&c.max_agents_per_root)
+        if !(1..=crate::core_host::limits::MAX_CONCURRENT_RUNS as i64)
+            .contains(&c.max_concurrent_runs)
+            || !(1..=crate::core_host::limits::MAX_AGENTS_PER_ROOT as i64)
+                .contains(&c.max_agents_per_root)
         {
             return Err(fault(400, "invalid_settings"));
         }
@@ -334,10 +358,8 @@ impl Store {
     /// effective grants back to local configuration, even while a peer is offline.
     pub fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions> {
         let settings = Settings::from_rows(&self.database().settings_rows()?)?;
-        settings.effective_permissions_from_values(
-            &self.database().workshop_ceiling_values()?,
-            kind,
-        )
+        settings
+            .effective_permissions_from_values(&self.database().workshop_ceiling_values()?, kind)
     }
 
     pub fn settings_config(&self) -> PResult<Settings> {

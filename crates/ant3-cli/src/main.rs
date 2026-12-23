@@ -368,7 +368,8 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             if !leave {
                 std::io::stdin().take(65537).read_to_string(&mut input)?;
             }
-            let result = ant3_server::configure_workshop(&data_dir, (!leave).then_some(input.as_str()))?;
+            let result =
+                ant3_server::configure_workshop(&data_dir, (!leave).then_some(input.as_str()))?;
             mode.detail("Restart to apply workshop membership", result)?;
         }
         Command::Worker { command } => {

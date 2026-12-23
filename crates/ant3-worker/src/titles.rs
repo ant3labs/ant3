@@ -1,7 +1,7 @@
-use ant3_storage::error::PResult;
+use crate::Host;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_models::Models;
-use crate::Host;
+use ant3_storage::error::PResult;
 use serde_json::json;
 use std::time::Duration;
 
@@ -25,7 +25,9 @@ pub async fn generate_board_titles(store: Host, models: Models, shutdown: Cancel
 }
 
 async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
-    if !store.core_enabled()? { return Ok(false); }
+    if !store.core_enabled()? {
+        return Ok(false);
+    }
     let Some(job) = store.next_board_title()? else {
         return Ok(false);
     };
@@ -35,10 +37,11 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
         [..request.floor_char_boundary(crate::orchestration::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
         Some(model) => {
-            let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")
-                .map_err(|error| ant3_storage::error::fault(500,&error))?;
+            let hosted =
+                ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")
+                    .map_err(|error| ant3_storage::error::fault(500, &error))?;
             generate(&hosted, request, &job.attachments).await
-        },
+        }
         None => None,
     };
     store.finish_board_title(job, generated.as_deref())?;

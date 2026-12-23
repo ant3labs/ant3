@@ -44,7 +44,8 @@ impl Database {
 
     pub fn workshop_ceiling_values(&self) -> PResult<Vec<String>> {
         let connection = self.lock()?;
-        let mut statement = connection.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
+        let mut statement =
+            connection.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
         statement
             .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()
@@ -64,7 +65,8 @@ impl Database {
 }
 
 pub fn workshop_ceiling_values(tx: &rusqlite::Transaction<'_>) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
+    let mut statement =
+        tx.prepare("SELECT value FROM settings WHERE key LIKE 'workshop-ceiling:%'")?;
     Ok(statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
@@ -132,9 +134,11 @@ impl Database {
     pub fn desktop_preference(&self, key: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
-            .query_row("SELECT value FROM desktop_preferences WHERE key=?", [key], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM desktop_preferences WHERE key=?",
+                [key],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 

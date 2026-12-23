@@ -1,5 +1,5 @@
-use crate::errors::network_error;
 use crate::Protocol;
+use crate::errors::network_error;
 use ant3_plugin_api::{
     CancellationToken,
     model::{LiveOutput, ModelReply},

@@ -7,6 +7,9 @@ impl Store {
         resource: ResourceId,
         id: String,
     ) -> ant3_storage::error::PResult<String> {
-        Ok(self.database().resolve_resource(resource, &id)?.unwrap_or(id))
+        Ok(self
+            .database()
+            .resolve_resource(resource, &id)?
+            .unwrap_or(id))
     }
 }

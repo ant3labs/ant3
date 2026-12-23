@@ -13,7 +13,12 @@ impl Store {
             return Ok(());
         }
         self.database().record_workspace_change(
-            path, run, previous.as_deref(), after, now(), before,
+            path,
+            run,
+            previous.as_deref(),
+            after,
+            now(),
+            before,
         )
     }
 

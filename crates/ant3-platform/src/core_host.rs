@@ -1,9 +1,5 @@
 //! Host service adapter for the Core collaboration plugin.
-use ant3_storage::error::{PResult, fault};
-use crate::{
-
-    store::Store,
-};
+use crate::store::Store;
 use ant3_core::tools::{Command, CoreHost};
 use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
 use ant3_plugin_api::{
@@ -11,6 +7,7 @@ use ant3_plugin_api::{
     tool::{Error, Result},
 };
 use ant3_plugin_host::{PluginGrant, PluginHost};
+use ant3_storage::error::{PResult, fault};
 use ant3_storage::repositories::plugin_state;
 use serde_json::Value;
 use std::sync::{
@@ -20,11 +17,11 @@ use std::sync::{
 
 // The built-in Core implementation is wired here once. Other Platform
 // modules consume the host boundary instead of importing Core directly.
-pub(crate) use ant3_core::{
-    algorithms, board, collaboration, energy, limits, messaging, notes, protocol, research,
-    roles, scheduling, traces, workshop,
-};
 pub(crate) use ant3_core::tools;
+pub(crate) use ant3_core::{
+    algorithms, board, collaboration, energy, limits, messaging, notes, protocol, research, roles,
+    scheduling, traces, workshop,
+};
 
 struct BoardHost {
     store: Store,

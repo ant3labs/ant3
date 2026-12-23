@@ -250,7 +250,20 @@ impl crate::Database {
         page_size: usize,
         offset: usize,
     ) -> PResult<Value> {
-        self.transaction(|tx| search(tx, folder_id, query, kind, modified_since, modified_before, extensions, count_only, page_size, offset))
+        self.transaction(|tx| {
+            search(
+                tx,
+                folder_id,
+                query,
+                kind,
+                modified_since,
+                modified_before,
+                extensions,
+                count_only,
+                page_size,
+                offset,
+            )
+        })
     }
 
     pub fn register_colony_folders(&self, paths: &[String]) -> PResult<usize> {
@@ -332,9 +345,18 @@ pub fn search(
            AND (?4 IS NULL OR e.modified_at>=?4) AND (?5 IS NULL OR e.modified_at<?5)
            AND (?6='[]' OR (e.kind='file' AND EXISTS
                 (SELECT 1 FROM json_each(?6) WHERE lower(substr(e.path,-length(value)-1))='.'||value)))";
-    let filters = params![folder_id, query, kind, modified_since, modified_before, extensions];
+    let filters = params![
+        folder_id,
+        query,
+        kind,
+        modified_since,
+        modified_before,
+        extensions
+    ];
     if count_only {
-        let count: i64 = tx.query_row(&format!("SELECT count(*) {filter}"), filters, |row| row.get(0))?;
+        let count: i64 = tx.query_row(&format!("SELECT count(*) {filter}"), filters, |row| {
+            row.get(0)
+        })?;
         let incomplete: i64 = tx.query_row(
             "SELECT count(*) FROM colony_environment_folders WHERE (?1 IS NULL OR id=?1) AND state!='ready'",
             [folder_id],
@@ -347,7 +369,16 @@ pub fn search(
          ORDER BY e.folder_id,e.path LIMIT ?7 OFFSET ?8"
     ))?;
     let rows = statement.query_map(
-        params![folder_id, query, kind, modified_since, modified_before, extensions, page_size + 1, offset],
+        params![
+            folder_id,
+            query,
+            kind,
+            modified_since,
+            modified_before,
+            extensions,
+            page_size + 1,
+            offset
+        ],
         |row| {
             let path: String = row.get(2)?;
             Ok(json!({
@@ -410,7 +441,10 @@ pub fn finish_scan(
         return Ok(false);
     }
     if indexed_at.is_some() {
-        tx.execute("DELETE FROM colony_environment_entries WHERE folder_id=?1", [&job.id])?;
+        tx.execute(
+            "DELETE FROM colony_environment_entries WHERE folder_id=?1",
+            [&job.id],
+        )?;
         let mut insert = tx.prepare(
             "INSERT INTO colony_environment_entries(folder_id,path,kind,modified_at) VALUES(?1,?2,?3,?4)",
         )?;

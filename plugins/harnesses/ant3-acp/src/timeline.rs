@@ -1,8 +1,8 @@
 use super::transport::{Reply, TurnError, TurnEvent};
-use crate::limits::ACP_OUTPUT_BYTES;
 use crate::AcpEventSink;
-use std::sync::Arc;
+use crate::limits::ACP_OUTPUT_BYTES;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -16,7 +16,11 @@ pub(super) struct Timeline<'a> {
 }
 
 impl<'a> Timeline<'a> {
-    pub(super) fn start(events: Arc<dyn AcpEventSink>, run: &'a str, executor: &'a str) -> Result<Self> {
+    pub(super) fn start(
+        events: Arc<dyn AcpEventSink>,
+        run: &'a str,
+        executor: &'a str,
+    ) -> Result<Self> {
         let timeline = Self {
             events,
             run,
@@ -66,7 +70,9 @@ impl<'a> Timeline<'a> {
                 data["method"] = json!(method);
                 data["params"] = if method == "session/request_permission" {
                     json!({"toolCall":{"title":params["toolCall"]["title"]}})
-                } else { params.clone() };
+                } else {
+                    params.clone()
+                };
                 if matches!(event, TurnEvent::Request { .. }) {
                     "execution.acp_request"
                 } else {

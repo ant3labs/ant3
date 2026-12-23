@@ -8,17 +8,23 @@ pub fn checkpoint_receipts_tx(tx: &Transaction<'_>, run: &str) -> PResult<Vec<St
          FROM commands WHERE scope IN ('board:progress:'||?1,'board:trace:'||?1,'board:note:'||?1)
            AND key!='remote-started' ORDER BY rowid DESC LIMIT 33",
     )?;
-    Ok(statement.query_map([run], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?)
+    Ok(statement
+        .query_map([run], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 pub fn published_artifacts_for_run_tx(
-    tx: &Transaction<'_>, run: &str,
+    tx: &Transaction<'_>,
+    run: &str,
 ) -> PResult<Vec<(String, String, String, i64)>> {
     let mut statement = tx.prepare(
         "SELECT id,name,digest,bytes FROM workspace_artifacts
          WHERE run_id=? ORDER BY created_at DESC LIMIT 16",
     )?;
-    Ok(statement.query_map([run], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+    Ok(statement
+        .query_map([run], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?)
 }
 

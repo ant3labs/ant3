@@ -27,9 +27,7 @@ pub(super) async fn guard(State(app): State<App>, request: Request, next: Next) 
     {
         return fault(403, "cross_origin_denied").into_response();
     }
-    if request.uri().path().starts_with("/api/")
-        && !authorized(headers, &app.token)
-    {
+    if request.uri().path().starts_with("/api/") && !authorized(headers, &app.token) {
         return fault(401, "authentication_required").into_response();
     }
     let mut response = next.run(request).await;

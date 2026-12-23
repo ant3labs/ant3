@@ -5,12 +5,15 @@ pub(crate) const MAX_FILES: usize = 64;
 
 /// A continuation reuses the root ID but advances created_at. A revision keeps
 fn manifest_rows(rows: Vec<ant3_storage::repositories::delivery::ManifestRow>) -> Vec<Value> {
-    rows
-        .into_iter().map(|(id,name,bytes,digest,source_run,priority)| json!({
-            "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
-            "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
-            "url":format!("ant3-artifact:{id}")
-        })).collect()
+    rows.into_iter()
+        .map(|(id, name, bytes, digest, source_run, priority)| {
+            json!({
+                "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
+                "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
+                "url":format!("ant3-artifact:{id}")
+            })
+        })
+        .collect()
 }
 
 fn index_from_files(mut files: Vec<Value>, mut truncated: bool) -> Value {
@@ -42,7 +45,9 @@ pub(super) fn prior_workspaces_storage(
     let mut files = Vec::new();
     for (run, instance, id, name, path) in rows {
         if current_run.as_deref() != Some(run.as_str()) {
-            if let Some(run) = current_run.take() && !files.is_empty() {
+            if let Some(run) = current_run.take()
+                && !files.is_empty()
+            {
                 result.push(json!({"source_workspace":current_instance,"run_id":run,"files":std::mem::take(&mut files)}));
             }
             current_run = Some(run);
@@ -55,7 +60,9 @@ pub(super) fn prior_workspaces_storage(
             files.push(file);
         }
     }
-    if let Some(run) = current_run && !files.is_empty() {
+    if let Some(run) = current_run
+        && !files.is_empty()
+    {
         result.push(json!({"source_workspace":current_instance,"run_id":run,"files":files}));
     }
     Ok(result)
@@ -67,11 +74,13 @@ pub(super) fn index_storage(store: &Store, task: &str) -> PResult<Value> {
     let files = files
         .into_iter()
         .take(MAX_FILES)
-        .map(|(id, name, bytes, digest, source_run, priority)| json!({
-            "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
-            "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
-            "url":format!("ant3-artifact:{id}")
-        }))
+        .map(|(id, name, bytes, digest, source_run, priority)| {
+            json!({
+                "id":id,"name":name,"bytes":bytes,"digest":digest,"source_run_id":source_run,
+                "role":(["current","contribution","previous"].get(priority).unwrap_or(&"previous")),
+                "url":format!("ant3-artifact:{id}")
+            })
+        })
         .collect();
     Ok(index_from_files(files, truncated))
 }
@@ -81,20 +90,30 @@ pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
     let mut remaining = 8192;
     let mut truncated = false;
     for row in store.database().brief_rows(task)? {
-        let full = row.answer.as_ref().is_some_and(|s| s.chars().count() <= 400);
-        let mut item=json!({"task_id":row.id,"title":row.title,
+        let full = row
+            .answer
+            .as_ref()
+            .is_some_and(|s| s.chars().count() <= 400);
+        let mut item = json!({"task_id":row.id,"title":row.title,
             "complete_answer":full,"answer":row.answer.unwrap_or_default()});
-        if let Some(label)=row.label {
-            item["source_label"]=json!(label);
-            item["source"]=json!(row.source);
-            if let Some(facts)=row.runtime { item["runtime_sample"]=serde_json::from_str(&facts).unwrap_or_default(); }
+        if let Some(label) = row.label {
+            item["source_label"] = json!(label);
+            item["source"] = json!(row.source);
+            if let Some(facts) = row.runtime {
+                item["runtime_sample"] = serde_json::from_str(&facts).unwrap_or_default();
+            }
         }
         let size = item.to_string().len() + 1;
-        if size > remaining || children.len() == 16 { truncated=true; break; }
+        if size > remaining || children.len() == 16 {
+            truncated = true;
+            break;
+        }
         remaining -= size;
         children.push(item);
     }
-    Ok(json!({"latest_children":children,"more_children":truncated,"publications":index_storage(store,task)?}))
+    Ok(
+        json!({"latest_children":children,"more_children":truncated,"publications":index_storage(store,task)?}),
+    )
 }
 
 pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
@@ -114,7 +133,9 @@ pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult
         receipt["preflight"]["coverage"] = coverage::compact(&ledger);
         if !ledger["unresolved"].as_array().unwrap().is_empty() {
             receipt.as_object_mut().unwrap().remove("kind");
-            receipt["next_action"] = json!("Assess unresolved areas before delivery. If waiting on active peers, yield a checkpoint.");
+            receipt["next_action"] = json!(
+                "Assess unresolved areas before delivery. If waiting on active peers, yield a checkpoint."
+            );
         }
     }
     Ok(receipt)

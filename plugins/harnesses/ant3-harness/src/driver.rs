@@ -1,6 +1,6 @@
 //! A host-facing driver seam. Hosts can replace the loop without changing
 //! channels, stores or callers. A driver owns its turn until it has settled.
-use crate::{CancellationToken, Ant, InboundEvent, Report, Result, session::SessionStore};
+use crate::{Ant, CancellationToken, InboundEvent, Report, Result, session::SessionStore};
 use async_trait::async_trait;
 #[async_trait]
 pub trait AgentDriver: Send + Sync {

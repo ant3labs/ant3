@@ -134,11 +134,11 @@ impl Database {
 
     pub fn workshop_snapshot_version(&self) -> PResult<i64> {
         let connection = self.lock()?;
-        Ok(connection.query_row(
-            "SELECT coalesce(max(seq),0) FROM events",
-            [],
-            |row| row.get(0),
-        )?)
+        Ok(
+            connection.query_row("SELECT coalesce(max(seq),0) FROM events", [], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     pub fn workshop_messages_after(&self, after: i64) -> PResult<Vec<WorkshopMessage>> {
@@ -179,7 +179,13 @@ impl Database {
         )?;
         Ok(statement
             .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?)
     }
@@ -238,7 +244,10 @@ impl Database {
 
     pub fn clear_workshop_membership(&self) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            tx.execute("DELETE FROM settings WHERE key LIKE 'workshop-ceiling:%'", [])?;
+            tx.execute(
+                "DELETE FROM settings WHERE key LIKE 'workshop-ceiling:%'",
+                [],
+            )?;
             tx.execute("DELETE FROM workshop_membership WHERE id=1", [])?;
             Ok(())
         })

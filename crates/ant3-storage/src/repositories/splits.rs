@@ -62,10 +62,7 @@ impl crate::Database {
                 }
                 if let Some(source) = &child.source
                     && crate::repositories::board::insert_evidence_sources(
-                        tx,
-                        &child.id,
-                        source,
-                        command.at,
+                        tx, &child.id, source, command.at,
                     )? == 0
                 {
                     return Err(fault(409, "evidence_source_unavailable"));

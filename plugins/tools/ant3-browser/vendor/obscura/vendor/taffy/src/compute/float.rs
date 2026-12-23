@@ -73,7 +73,12 @@ struct Segment {
 
 impl Segment {
     /// Whether the segment can fit the passed floated box (in the horizontal axis)
-    fn fits_float_width(&self, floated_box: Size<f32>, direction: FloatDirection, bfc_width: f32) -> bool {
+    fn fits_float_width(
+        &self,
+        floated_box: Size<f32>,
+        direction: FloatDirection,
+        bfc_width: f32,
+    ) -> bool {
         let slot = direction as usize;
         self.insets[slot] == 0.0 || (bfc_width - floated_box.width - self.inset_sum()) >= 0.0
     }
@@ -116,7 +121,6 @@ impl FloatFitter {
     fn fits_horiontally(&self, width: f32) -> bool {
         self.insets == [0.0, 0.0] || self.bfc_width - self.insets[0] - self.insets[1] - width >= 0.0
     }
-
 }
 
 /// A context for placing floated boxes
@@ -197,7 +201,10 @@ impl FloatContext {
     /// vertical start and end at exact segment boundaries
     fn subdivide_segment(&mut self, idx: usize, divide_at_y: f32) {
         let old_segment = &mut self.segments[idx];
-        let new_segment = Segment { insets: old_segment.insets, y: divide_at_y..old_segment.y.end };
+        let new_segment = Segment {
+            insets: old_segment.insets,
+            y: divide_at_y..old_segment.y.end,
+        };
         if !old_segment.y.contains(&divide_at_y) || old_segment.y.start == divide_at_y {
             debug_log!("old_segment", dbg:&mut *old_segment);
             debug_log!("divide_at_y", dbg:divide_at_y);
@@ -205,7 +212,8 @@ impl FloatContext {
         }
         old_segment.y.end = divide_at_y;
 
-        self.segments.splice((idx + 1)..(idx + 1), core::iter::once(new_segment));
+        self.segments
+            .splice((idx + 1)..(idx + 1), core::iter::once(new_segment));
     }
 
     /// Position a floated box with the context, returning the (x, y) coordinates
@@ -219,17 +227,21 @@ impl FloatContext {
     ) -> Point<f32> {
         self.has_floats = true;
 
-        let placed_floated_box =
-            self.place_floated_box_inner(floated_box, min_y, containing_block_insets, direction, clear);
+        let placed_floated_box = self.place_floated_box_inner(
+            floated_box,
+            min_y,
+            containing_block_insets,
+            direction,
+            clear,
+        );
 
         let x_inset = placed_floated_box.x_inset;
         let y = placed_floated_box.y;
         self.last_float_top = Some(self.last_float_top.map_or(y, |previous| previous.max(y)));
         let slot = direction as usize;
         let bottom = y + placed_floated_box.height;
-        self.lowest_float_bottoms[slot] = Some(
-            self.lowest_float_bottoms[slot].map_or(bottom, |previous| previous.max(bottom)),
-        );
+        self.lowest_float_bottoms[slot] =
+            Some(self.lowest_float_bottoms[slot].map_or(bottom, |previous| previous.max(bottom)));
         match direction {
             FloatDirection::Left => {
                 self.left_floats.push(placed_floated_box);
@@ -237,7 +249,10 @@ impl FloatContext {
             }
             FloatDirection::Right => {
                 self.right_floats.push(placed_floated_box);
-                Point { x: self.available_width - x_inset - floated_box.width, y }
+                Point {
+                    x: self.available_width - x_inset - floated_box.width,
+                    y,
+                }
             }
         }
     }
@@ -252,8 +267,12 @@ impl FloatContext {
         clear: Clear,
     ) -> PlacedFloatedBox {
         let slot = direction as usize;
-        let min_y = self.cleared_threshold(clear).map_or(min_y, |threshold| min_y.max(threshold));
-        let min_y = self.last_float_top.map_or(min_y, |last_top| min_y.max(last_top));
+        let min_y = self
+            .cleared_threshold(clear)
+            .map_or(min_y, |threshold| min_y.max(threshold));
+        let min_y = self
+            .last_float_top
+            .map_or(min_y, |last_top| min_y.max(last_top));
 
         // Ensure that float:
         //    - Starts at or after the last float placed in source order
@@ -355,14 +374,20 @@ impl FloatContext {
         if start.is_none() {
             let last_y_end = self.segments.last().map(|seg| seg.y.end).unwrap_or(0.0);
             if start_y > last_y_end {
-                self.segments.push(Segment { y: last_y_end..start_y, insets: [0.0, 0.0] });
+                self.segments.push(Segment {
+                    y: last_y_end..start_y,
+                    insets: [0.0, 0.0],
+                });
             }
 
             let start_y = last_y_end.max(start_y);
 
             let mut insets = containing_block_insets;
             insets[slot] += floated_box.width;
-            self.segments.push(Segment { y: start_y..(start_y + floated_box.height), insets });
+            self.segments.push(Segment {
+                y: start_y..(start_y + floated_box.height),
+                insets,
+            });
 
             return PlacedFloatedBox {
                 width: floated_box.width,
@@ -390,7 +415,10 @@ impl FloatContext {
             None => {
                 let last_y_end = self.segments.last().map(|seg| seg.y.end).unwrap_or(0.0);
                 if min_y > last_y_end {
-                    self.segments.push(Segment { y: last_y_end..min_y, insets: [0.0, 0.0] });
+                    self.segments.push(Segment {
+                        y: last_y_end..min_y,
+                        insets: [0.0, 0.0],
+                    });
                 }
                 self.segments.len() - 1
             }
@@ -410,7 +438,12 @@ impl FloatContext {
             segment.insets[slot] = placed_inset_plus_width;
         }
 
-        PlacedFloatedBox { width: floated_box.width, height: floated_box.height, y: start_y, x_inset: placed_inset }
+        PlacedFloatedBox {
+            width: floated_box.width,
+            height: floated_box.height,
+            y: start_y,
+            x_inset: placed_inset,
+        }
     }
 
     /// Get the bottom of lowest relevant float for the specific clear property
@@ -434,13 +467,17 @@ impl FloatContext {
         clear: Clear,
         after: Option<usize>,
     ) -> ContentSlot {
-        let min_y = self.cleared_threshold(clear).map_or(min_y, |threshold| min_y.max(threshold));
+        let min_y = self
+            .cleared_threshold(clear)
+            .map_or(min_y, |threshold| min_y.max(threshold));
         if !self.has_active_floats(min_y) {
             return ContentSlot {
                 segment_id: None,
                 x: containing_block_insets[0],
                 y: min_y,
-                width: self.available_width - containing_block_insets[0] - containing_block_insets[1],
+                width: self.available_width
+                    - containing_block_insets[0]
+                    - containing_block_insets[1],
                 height: f32::INFINITY,
             };
         }
@@ -448,12 +485,12 @@ impl FloatContext {
         // The min starting segment index
         let at_least = after.map(|idx| idx + 1).unwrap_or(0);
 
-        let start_idx = self
-            .segments
-            .get(at_least..)
-            .and_then(|segments| {
-                segments.iter().position(|segment| segment.y.end > min_y).map(|idx| idx + at_least)
-            });
+        let start_idx = self.segments.get(at_least..).and_then(|segments| {
+            segments
+                .iter()
+                .position(|segment| segment.y.end > min_y)
+                .map(|idx| idx + at_least)
+        });
         let start_idx = start_idx.unwrap_or(self.segments.len());
         let segment = self.segments.get(start_idx);
         match segment {
@@ -472,7 +509,9 @@ impl FloatContext {
                 segment_id: None,
                 x: containing_block_insets[0],
                 y: min_y,
-                width: self.available_width - containing_block_insets[0] - containing_block_insets[1],
+                width: self.available_width
+                    - containing_block_insets[0]
+                    - containing_block_insets[1],
                 height: f32::INFINITY,
             },
         }
@@ -490,7 +529,10 @@ pub struct FloatIntrinsicWidthCalculator {
 impl FloatIntrinsicWidthCalculator {
     /// Create a new `FloatIntrinsicWidthCalculator`
     pub fn new(available_width: AvailableSpace) -> Self {
-        Self { available_width, contribution: 0.0 }
+        Self {
+            available_width,
+            contribution: 0.0,
+        }
     }
 
     /// Add a float to the computation
@@ -578,7 +620,10 @@ mod tests {
         assert_eq!(slot.y, 100.0);
 
         let cleared = context.place_floated_box(
-            Size { width: 100.0, height: 20.0 },
+            Size {
+                width: 100.0,
+                height: 20.0,
+            },
             0.0,
             [0.0, 0.0],
             FloatDirection::Right,

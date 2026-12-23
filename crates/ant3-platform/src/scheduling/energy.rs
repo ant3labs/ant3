@@ -4,25 +4,31 @@
 //! billed conservatively); acceptance and completion refund energy. A root
 //! whose available energy cannot cover a reservation is starved: it stops
 //! being offered and its pending tasks are culled with an explicit reason.
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::store::Store;
 use serde_json::{Value, json};
 
-pub use crate::core_host::energy::*;
 pub use crate::core_host::algorithms::energy::usage_cost;
+pub use crate::core_host::energy::*;
 
 impl Store {
-    pub fn run_energy_root(&self,run:&str)->PResult<Option<String>> {
-        if let Some(scope)=self.board_run(run)? {return Ok(scope["root_id"].as_str().map(str::to_owned));}
+    pub fn run_energy_root(&self, run: &str) -> PResult<Option<String>> {
+        if let Some(scope) = self.board_run(run)? {
+            return Ok(scope["root_id"].as_str().map(str::to_owned));
+        }
         self.database().energy_root_for_run(run)
     }
-    pub fn energy_available(&self,root:&str)->PResult<i64>{self.database().energy_available(root)}
-    pub fn charge_turn(&self,root:&str,run:&str,cost:i64)->PResult<()> {
+    pub fn energy_available(&self, root: &str) -> PResult<i64> {
+        self.database().energy_available(root)
+    }
+    pub fn charge_turn(&self, root: &str, run: &str, cost: i64) -> PResult<()> {
         self.database().charge_turn(root, run, cost, now())
     }
-    pub fn top_up_energy(&self,root:&str,amount:i64,key:&str)->PResult<Value>{
-        if amount<=0 || key.is_empty() || key.len()>160{return Err(fault(400,"invalid_top_up"));}
+    pub fn top_up_energy(&self, root: &str, amount: i64, key: &str) -> PResult<Value> {
+        if amount <= 0 || key.is_empty() || key.len() > 160 {
+            return Err(fault(400, "invalid_top_up"));
+        }
         self.database()
             .top_up_energy(root, amount, key, ENERGY_MAX, now())
     }

@@ -7,7 +7,11 @@ pub(crate) fn compact(report: &Value) -> Value {
 }
 
 pub(crate) fn for_audit(report: &Value) -> Value {
-    project(report, crate::core_host::limits::AUDIT_EVIDENCE_BYTES / 6, true)
+    project(
+        report,
+        crate::core_host::limits::AUDIT_EVIDENCE_BYTES / 6,
+        true,
+    )
 }
 
 fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
@@ -43,10 +47,15 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                 // Preserve distinct passages from the same source. Repeated
                 // reads and failed literal searches add no supporting text.
                 if excerpts {
-                    if content["found"] == false || content["needs_render"] == true { continue; }
-                    if let (Some(source), Some(digest), Some(text)) =
-                        (content["source"].as_str(), content["digest"].as_str(), content["text"].as_str())
-                        && (text.is_empty() || !seen_passages.insert((source,digest,text))) {
+                    if content["found"] == false || content["needs_render"] == true {
+                        continue;
+                    }
+                    if let (Some(source), Some(digest), Some(text)) = (
+                        content["source"].as_str(),
+                        content["digest"].as_str(),
+                        content["text"].as_str(),
+                    ) && (text.is_empty() || !seen_passages.insert((source, digest, text)))
+                    {
                         continue;
                     }
                 }

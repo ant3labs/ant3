@@ -1,24 +1,35 @@
-use ant3_platform::storage::ids::ResourceId;
 use super::*;
-use sha2::{Digest, Sha256};
+use ant3_platform::storage::ids::ResourceId;
 use ant3_platform::worker_runtime::{AcpExecutors, AcpSource};
+use sha2::{Digest, Sha256};
 
 fn tool_options() -> Value {
     let files = ant3_platform::worker_runtime::file_runtime_available();
-    json!(ant3_plugin_api::execution::Configuration::TOOL_GROUPS.iter()
-        .map(|&(id, legacy)| {
-            let supported = match id {
-                "visual" | "documents_read" | "analysis" | "media" | "export" | "image_create" => files,
-                "computer_use" => cfg!(target_os = "macos"),
-                _ => true,
-            };
-            json!({"id":id,"legacy":legacy,"supported":supported})
-        }).collect::<Vec<_>>())
+    json!(
+        ant3_plugin_api::execution::Configuration::TOOL_GROUPS
+            .iter()
+            .map(|&(id, legacy)| {
+                let supported = match id {
+                    "visual" | "documents_read" | "analysis" | "media" | "export"
+                    | "image_create" => files,
+                    "computer_use" => cfg!(target_os = "macos"),
+                    _ => true,
+                };
+                json!({"id":id,"legacy":legacy,"supported":supported})
+            })
+            .collect::<Vec<_>>()
+    )
 }
 
 fn skill_options(custom: &[String]) -> Value {
     use ant3_platform::collaboration::workshop::roles::AntKind;
-    let options = |kind| ant3_platform::collaboration::workshop::roles::skill_options(kind).iter().copied().chain(custom.iter().map(String::as_str)).collect::<Vec<_>>();
+    let options = |kind| {
+        ant3_platform::collaboration::workshop::roles::skill_options(kind)
+            .iter()
+            .copied()
+            .chain(custom.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+    };
     json!({
         "queen": options(Some(AntKind::Queen)),
         "worker": options(Some(AntKind::Worker)),
@@ -35,7 +46,7 @@ pub(super) async fn snapshot(
 ) -> PResult<Json<Value>> {
     let settings = app.store.settings_config()?;
     let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":settings.concurrency.max_concurrent_runs,"max_agents_per_root":settings.concurrency.max_agents_per_root,"max_concurrent_runs":ant3_platform::collaboration::workshop::limits::MAX_CONCURRENT_RUNS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_CHILDREN},"settings":settings.to_json(),"version":env!("CARGO_PKG_VERSION")});
-    value["core_plugin"]=app.store.core_status()?;
+    value["core_plugin"] = app.store.core_status()?;
     value["tool_options"] = tool_options();
     value["skill_options"] = skill_options(&app.store.user_skill_names()?);
 
@@ -64,11 +75,17 @@ pub(super) async fn snapshot(
         "fleet_ttl_minutes": ant3_platform::limits::FLEET_MAX_TTL_SECONDS / 60,
     });
     value["model_services"] = json!(app.store.model_services()?);
-    let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
+    let executors = executors
+        .as_deref()
+        .map(AcpSource::snapshot)
+        .unwrap_or_default();
     value["agent_executors"] = json!(executors.ids().collect::<Vec<_>>());
     value["agents"] = json!(executors.display());
     value["board"] = board_value(&app, &executors)?;
-    if let Some(group) = group { super::workshop::participation::annotate(&app.store,&group,&mut value["board"])?; group.merge(&mut value["board"]); }
+    if let Some(group) = group {
+        super::workshop::participation::annotate(&app.store, &group, &mut value["board"])?;
+        group.merge(&mut value["board"]);
+    }
     Ok(Json(value))
 }
 fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
@@ -78,13 +95,24 @@ fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
     board["model_configured"] = json!(models.default_provider().is_some());
     let (name, version) = AntKind::Worker.preset();
     let worker = app.store.preset_configuration(name, version)?;
-    let external_allowed = app.store.settings_config()?.ant_permissions.worker.allows_external();
-    let external = worker.agent.filter(|agent| external_allowed && executors.contains(&agent.executor));
+    let external_allowed = app
+        .store
+        .settings_config()?
+        .ant_permissions
+        .worker
+        .allows_external();
+    let external = worker
+        .agent
+        .filter(|agent| external_allowed && executors.contains(&agent.executor));
     board["worker_external_agent"] = json!(external.map(|agent| agent.executor));
-    board["router"] = if !app.store.core_enabled()? {json!({"mode":"disabled"})} else {match ant3_platform::routing::Router::from_env(&models) {
-        Ok(router) => router.describe(),
-        Err(error) => json!({"mode":"unavailable","error":error.1}),
-    }};
+    board["router"] = if !app.store.core_enabled()? {
+        json!({"mode":"disabled"})
+    } else {
+        match ant3_platform::routing::Router::from_env(&models) {
+            Ok(router) => router.describe(),
+            Err(error) => json!({"mode":"unavailable","error":error.1}),
+        }
+    };
     board["routing"] = json!(app.store.board_routing_status()?);
     Ok(board)
 }
@@ -113,14 +141,20 @@ impl MobileBoards {
             current.insert(id.to_owned(), Sha256::digest(task.to_string()).into());
         }
         let mut history = self.0.lock().ok()?;
-        let order = history.iter().find(|(key, _)| Some(key.as_str()) == base).map(|(_, old)| {
-            let order = tasks.iter().map(|task| task["id"].as_str().unwrap().to_owned()).collect();
-            tasks.retain(|task| {
-                let id = task["id"].as_str().unwrap();
-                old.get(id) != current.get(id)
+        let order = history
+            .iter()
+            .find(|(key, _)| Some(key.as_str()) == base)
+            .map(|(_, old)| {
+                let order = tasks
+                    .iter()
+                    .map(|task| task["id"].as_str().unwrap().to_owned())
+                    .collect();
+                tasks.retain(|task| {
+                    let id = task["id"].as_str().unwrap();
+                    old.get(id) != current.get(id)
+                });
+                order
             });
-            order
-        });
         if !history.iter().any(|(key, _)| key == version) {
             history.push_front((version.to_owned(), current));
             history.truncate(16);
@@ -136,9 +170,15 @@ pub(super) async fn board_list(
     Query(query): Query<BoardQuery>,
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
-    let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
+    let executors = executors
+        .as_deref()
+        .map(AcpSource::snapshot)
+        .unwrap_or_default();
     let mut board = board_value(&app, &executors)?;
-    if let Some(group) = group { super::workshop::participation::annotate(&app.store,&group,&mut board)?; group.merge(&mut board); }
+    if let Some(group) = group {
+        super::workshop::participation::annotate(&app.store, &group, &mut board)?;
+        group.merge(&mut board);
+    }
     if query.mobile_sync != Some(true) {
         return Ok(Json(board));
     }
@@ -156,18 +196,38 @@ pub(super) async fn board_list(
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let mut conversation = app.store.channel_conversation_page(None, query.after)?;
-    if let Some(tasks)=conversation["tasks"].as_array_mut(){
-        let children:std::collections::HashSet<_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["participation_root"].is_string() && t["parent_id"].is_string()).map(|t|&t["id"]).collect();
-        tasks.retain(|t|!children.contains(&t["id"]));
-        let shared:std::collections::HashMap<_,_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["responses"].is_array()).map(|t|(&t["id"],t)).collect();
+    if let Some(tasks) = conversation["tasks"].as_array_mut() {
+        let children: std::collections::HashSet<_> = board["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["participation_root"].is_string() && t["parent_id"].is_string())
+            .map(|t| &t["id"])
+            .collect();
+        tasks.retain(|t| !children.contains(&t["id"]));
+        let shared: std::collections::HashMap<_, _> = board["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["responses"].is_array())
+            .map(|t| (&t["id"], t))
+            .collect();
         for task in tasks {
-            if let Some(current)=shared.get(&task["id"]) { *task=(*current).clone(); }
+            if let Some(current) = shared.get(&task["id"]) {
+                *task = (*current).clone();
+            }
         }
     }
     // A collected contribution already appears in the task result. Keep
     // the underlying receipts available in the message log.
-    if let Some(messages)=conversation["messages"].as_array_mut(){
-        let complete:std::collections::HashSet<_>=board["tasks"].as_array().into_iter().flatten().filter(|t|t["participation_state"]=="completed").map(|t|&t["id"]).collect();
+    if let Some(messages) = conversation["messages"].as_array_mut() {
+        let complete: std::collections::HashSet<_> = board["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["participation_state"] == "completed")
+            .map(|t| &t["id"])
+            .collect();
         messages.retain(|m| !complete.contains(&m["participation_root"]));
     }
     let changed = query.board_version.as_deref() != Some(&version);
@@ -190,9 +250,12 @@ pub(super) async fn task_execution_status(
     Path(task): Path<String>,
 ) -> PResult<Json<Value>> {
     let task = app.store.canonical_id(ResourceId::Task, task)?;
-    let mut status=app.store.task_execution_status_in(&task, language)?;
-    if let Some(group)=group && let Some(view)=super::workshop::participation::root_view(&app.store,&group,&task)? && view["questions"].is_array() {
-        status["questions"]=view["questions"].clone();
+    let mut status = app.store.task_execution_status_in(&task, language)?;
+    if let Some(group) = group
+        && let Some(view) = super::workshop::participation::root_view(&app.store, &group, &task)?
+        && view["questions"].is_array()
+    {
+        status["questions"] = view["questions"].clone();
     }
     Ok(Json(status))
 }
@@ -206,23 +269,64 @@ pub(super) struct ApprovalDecision {
     allow_task: bool,
 }
 
-pub(super) async fn decide_approval(group: Option<axum::Extension<super::workshop::Group>>, State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(input):Json<ApprovalDecision>) -> PResult<Json<Value>> {
-    let task=app.store.canonical_id(ResourceId::Task,task)?;
-    if let Some(group)=group {
-        if input.id.starts_with("member/"){
-            if input.allow_task{return Err(fault(400,"invalid_approval"));}
-            return super::workshop::participation::approve(&app,&group,&task,&input.id,input.allow,key(&headers)?).await;
+pub(super) async fn decide_approval(
+    group: Option<axum::Extension<super::workshop::Group>>,
+    State(app): State<App>,
+    Path(task): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<ApprovalDecision>,
+) -> PResult<Json<Value>> {
+    let task = app.store.canonical_id(ResourceId::Task, task)?;
+    if let Some(group) = group {
+        if input.id.starts_with("member/") {
+            if input.allow_task {
+                return Err(fault(400, "invalid_approval"));
+            }
+            return super::workshop::participation::approve(
+                &app,
+                &group,
+                &task,
+                &input.id,
+                input.allow,
+                key(&headers)?,
+            )
+            .await;
         }
-        let local=app.store.decide_scoped_approval(&task,&input.id,input.allow,input.allow_task,key(&headers)?)?;
-        return Ok(Json(super::workshop::participation::root_view(&app.store,&group,&task)?.unwrap_or(local)));
+        let local = app.store.decide_scoped_approval(
+            &task,
+            &input.id,
+            input.allow,
+            input.allow_task,
+            key(&headers)?,
+        )?;
+        return Ok(Json(
+            super::workshop::participation::root_view(&app.store, &group, &task)?.unwrap_or(local),
+        ));
     }
-    Ok(Json(app.store.decide_scoped_approval(&task,&input.id,input.allow,input.allow_task,key(&headers)?)?))
+    Ok(Json(app.store.decide_scoped_approval(
+        &task,
+        &input.id,
+        input.allow,
+        input.allow_task,
+        key(&headers)?,
+    )?))
 }
 
-pub(super) async fn queue_followup(State(app):State<App>,Path(task):Path<String>,headers:HeaderMap,Json(mut input):Json<ant3_platform::scheduling::interaction::TaskInput>) -> PResult<Json<Value>> {
-    let task=app.store.canonical_id(ResourceId::Task,task)?;
-    if let Some(run)=input.run_id.take() {input.run_id=Some(app.store.canonical_id(ResourceId::Run,run)?);}
-    Ok(Json(app.store.queue_followup(&task,&input,key(&headers)?)?))
+pub(super) async fn queue_followup(
+    State(app): State<App>,
+    Path(task): Path<String>,
+    headers: HeaderMap,
+    Json(mut input): Json<ant3_platform::scheduling::interaction::TaskInput>,
+) -> PResult<Json<Value>> {
+    let task = app.store.canonical_id(ResourceId::Task, task)?;
+    if let Some(run) = input.run_id.take() {
+        input.run_id = Some(app.store.canonical_id(ResourceId::Run, run)?);
+    }
+    Ok(Json(app.store.queue_followup(
+        &task,
+        &input,
+        key(&headers)?,
+    )?))
 }
 
 pub(super) async fn post_task_input(
@@ -247,10 +351,16 @@ pub(super) async fn control_task_run(
 ) -> PResult<Json<Value>> {
     input.run_id = app.store.canonical_id(ResourceId::Run, input.run_id)?;
     let task = app.store.canonical_id(ResourceId::Task, task)?;
-    Ok(Json(app.store.control_task_run(&task, &input, key(&headers)?)?))
+    Ok(Json(app.store.control_task_run(
+        &task,
+        &input,
+        key(&headers)?,
+    )?))
 }
 
-fn require_worker(shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>) -> PResult<()> {
+fn require_worker(
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
+) -> PResult<()> {
     if shutdown.is_some_and(|token| token.is_cancelled()) {
         return Err(fault(503, "worker_unavailable"));
     }
@@ -312,7 +422,10 @@ pub(super) async fn board_create(
 ) -> PResult<(StatusCode, Json<Value>)> {
     require_worker(shutdown)?;
     let key = key(&headers)?;
-    Ok((StatusCode::CREATED, Json(publish_board(&app.store, key, publication)?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(publish_board(&app.store, key, publication)?),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -330,7 +443,9 @@ pub(super) async fn board_show(
     if let Some(position) = query.attachment {
         return download(move || app.store.board_attachment(&id, position)).await;
     }
-    if let Some(group)=group && let Some(task)=super::workshop::participation::root_view(&app.store,&group,&id)? {
+    if let Some(group) = group
+        && let Some(task) = super::workshop::participation::root_view(&app.store, &group, &id)?
+    {
         return Ok(Json(task).into_response());
     }
     Ok(Json(app.store.board_task(&id)?).into_response())
@@ -365,7 +480,9 @@ pub(super) async fn board_create_with_attachments(
     let mut remaining = MAX_ATTACHMENT_BYTES;
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         match field.name() {
-            Some(kind @ ("task" | "interaction")) if input.is_none() && interaction.is_none() && field.file_name().is_none() => {
+            Some(kind @ ("task" | "interaction"))
+                if input.is_none() && interaction.is_none() && field.file_name().is_none() =>
+            {
                 let live = kind == "interaction";
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
@@ -375,11 +492,15 @@ pub(super) async fn board_create_with_attachments(
                     data.extend_from_slice(&chunk);
                 }
                 if live {
-                    interaction = Some(serde_json::from_slice::<AttachedInteraction>(&data)
-                        .map_err(|_| fault(400, "invalid_task_input"))?);
+                    interaction = Some(
+                        serde_json::from_slice::<AttachedInteraction>(&data)
+                            .map_err(|_| fault(400, "invalid_task_input"))?,
+                    );
                 } else {
-                    input = Some(serde_json::from_slice::<BoardPublication>(&data)
-                        .map_err(|_| fault(400, "invalid_task_input"))?);
+                    input = Some(
+                        serde_json::from_slice::<BoardPublication>(&data)
+                            .map_err(|_| fault(400, "invalid_task_input"))?,
+                    );
                 }
             }
             Some("attachment") => {
@@ -387,12 +508,19 @@ pub(super) async fn board_create_with_attachments(
                     return Err(fault(413, "task_attachments_limit"));
                 }
                 let mut item = AttachmentInput {
-                    name: field.file_name().ok_or_else(|| fault(400, "invalid_task_attachment"))?.into(),
-                    media_type: field.content_type().unwrap_or("application/octet-stream").into(),
+                    name: field
+                        .file_name()
+                        .ok_or_else(|| fault(400, "invalid_task_attachment"))?
+                        .into(),
+                    media_type: field
+                        .content_type()
+                        .unwrap_or("application/octet-stream")
+                        .into(),
                     content: Vec::new(),
                 };
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
-                    remaining = remaining.checked_sub(chunk.len())
+                    remaining = remaining
+                        .checked_sub(chunk.len())
                         .ok_or_else(|| fault(413, "task_attachments_limit"))?;
                     item.content.extend_from_slice(&chunk);
                 }
@@ -407,9 +535,12 @@ pub(super) async fn board_create_with_attachments(
             if let Some(run) = message.input.run_id.take() {
                 message.input.run_id = Some(app.store.canonical_id(ResourceId::Run, run)?);
             }
-            app.store.submit_task_input(&id, &message.input, &key, message.queued, &attachments)?;
+            app.store
+                .submit_task_input(&id, &message.input, &key, message.queued, &attachments)?;
             Ok(app.store.board_task(&id)?)
-        }).await.map_err(|_| fault(500, "task_input_failed"))??;
+        })
+        .await
+        .map_err(|_| fault(500, "task_input_failed"))??;
         return Ok((StatusCode::OK, Json(task)));
     }
     require_worker(shutdown)?;
@@ -418,16 +549,31 @@ pub(super) async fn board_create_with_attachments(
         return Err(fault(400, "invalid_task_input"));
     }
     let publication = input.request.publication();
-    if input.continue_task_id.is_none() && ant3_platform::board::Schedule::from_message(&publication.instructions)?.is_some() {
+    if input.continue_task_id.is_none()
+        && ant3_platform::board::Schedule::from_message(&publication.instructions)?.is_some()
+    {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));
     }
     let task = tokio::task::spawn_blocking(move || {
         if let Some(id) = input.continue_task_id {
             let id = app.store.canonical_id(ResourceId::Task, id)?;
-            return app.store.continue_board_task(&id, &publication, &key, &attachments, input.reply_to_instance_id.as_deref());
+            return app.store.continue_board_task(
+                &id,
+                &publication,
+                &key,
+                &attachments,
+                input.reply_to_instance_id.as_deref(),
+            );
         }
-        app.store.publish_board_request(&publication, &key, &attachments, input.reply_to_instance_id.as_deref())
-    }).await.map_err(|_| fault(500, "task_publish_failed"))??;
+        app.store.publish_board_request(
+            &publication,
+            &key,
+            &attachments,
+            input.reply_to_instance_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|_| fault(500, "task_publish_failed"))??;
     Ok((StatusCode::CREATED, Json(task)))
 }
 pub(super) async fn board_complete_reminder(
@@ -476,9 +622,16 @@ pub(super) async fn board_energy(
     let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.board_energy(&id)?))
 }
-pub(super) async fn swarm_pool(group:Option<axum::Extension<super::workshop::Group>>,State(app): State<App>) -> PResult<Json<Value>> {
-    let pool=app.store.swarm_pool()?;
-    Ok(Json(if let Some(group)=group{group.pool(pool)}else{pool}))
+pub(super) async fn swarm_pool(
+    group: Option<axum::Extension<super::workshop::Group>>,
+    State(app): State<App>,
+) -> PResult<Json<Value>> {
+    let pool = app.store.swarm_pool()?;
+    Ok(Json(if let Some(group) = group {
+        group.pool(pool)
+    } else {
+        pool
+    }))
 }
 pub(super) async fn preset_experience(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(json!({"experience":app.store.preset_experience()?})))
@@ -580,10 +733,15 @@ pub(super) async fn direct_run(
     headers: HeaderMap,
     Json(input): Json<DirectRunRequest>,
 ) -> PResult<(StatusCode, Json<Value>)> {
-    let instance = app.store.canonical_id(ResourceId::Instance, input.instance_id)?;
+    let instance = app
+        .store
+        .canonical_id(ResourceId::Instance, input.instance_id)?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(app.store.queue_direct_run(&instance, &input.input, key(&headers)?)?),
+        Json(
+            app.store
+                .queue_direct_run(&instance, &input.input, key(&headers)?)?,
+        ),
     ))
 }
 
@@ -614,7 +772,10 @@ pub(super) async fn preset_configuration(
     Path((name, version)): Path<(String, String)>,
     Json(input): Json<ant3_plugin_api::execution::Configuration>,
 ) -> PResult<Json<ant3_plugin_api::execution::Configuration>> {
-    Ok(Json(app.store.update_preset_configuration(&name, &version, input)?))
+    Ok(Json(
+        app.store
+            .update_preset_configuration(&name, &version, input)?,
+    ))
 }
 
 pub(super) async fn preset_delete(
@@ -632,8 +793,16 @@ pub(super) struct ProviderForm {
     base_url: String,
     api_key: Option<String>,
 }
-pub(super) async fn save_provider(State(app): State<App>, Json(input):Json<ProviderForm>) -> PResult<Json<Value>> {
-    app.store.save_model_provider(input.protocol,input.model.trim().to_owned(),input.base_url.trim().to_owned(),input.api_key)?;
+pub(super) async fn save_provider(
+    State(app): State<App>,
+    Json(input): Json<ProviderForm>,
+) -> PResult<Json<Value>> {
+    app.store.save_model_provider(
+        input.protocol,
+        input.model.trim().to_owned(),
+        input.base_url.trim().to_owned(),
+        input.api_key,
+    )?;
     Ok(Json(json!({"saved":true})))
 }
 use ant3_platform::storage::sqlite::ModelServiceInput;
@@ -655,29 +824,48 @@ pub(super) enum ServiceChange {
     Import { import_startup: String },
 }
 
-pub(super) async fn save_model_service(State(app): State<App>, Json(input): Json<ServiceChange>) -> PResult<Json<Value>> {
+pub(super) async fn save_model_service(
+    State(app): State<App>,
+    Json(input): Json<ServiceChange>,
+) -> PResult<Json<Value>> {
     match input {
         ServiceChange::Save(input) => app.store.save_model_service(input)?,
-        ServiceChange::Import { import_startup } => app.store.import_startup_model(&import_startup)?,
+        ServiceChange::Import { import_startup } => {
+            app.store.import_startup_model(&import_startup)?
+        }
     }
     model_services(State(app)).await
 }
 
-pub(super) async fn default_model_service(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+pub(super) async fn default_model_service(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> PResult<Json<Value>> {
     app.store.update_model_service(&id, false)?;
     model_services(State(app)).await
 }
 
-pub(super) async fn delete_model_service(State(app): State<App>, Path(id): Path<String>) -> PResult<Json<Value>> {
+pub(super) async fn delete_model_service(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> PResult<Json<Value>> {
     app.store.update_model_service(&id, true)?;
     model_services(State(app)).await
 }
 
-pub(super) async fn discover_service_models(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Vec<String>>> {
-    Ok(Json(ant3_platform::worker_runtime::discover_model_service(&app.store, input).await?))
+pub(super) async fn discover_service_models(
+    State(app): State<App>,
+    Json(input): Json<ModelServiceInput>,
+) -> PResult<Json<Vec<String>>> {
+    Ok(Json(
+        ant3_platform::worker_runtime::discover_model_service(&app.store, input).await?,
+    ))
 }
 
-pub(super) async fn test_model_service(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Value>> {
+pub(super) async fn test_model_service(
+    State(app): State<App>,
+    Json(input): Json<ModelServiceInput>,
+) -> PResult<Json<Value>> {
     ant3_platform::worker_runtime::test_model_service(&app.store, input).await?;
     Ok(Json(json!({"connected":true})))
 }
@@ -687,7 +875,10 @@ pub(super) async fn settings_catalog(
     axum::Extension(language): axum::Extension<Language>,
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
-    let executors = executors.as_deref().map(AcpSource::snapshot).unwrap_or_default();
+    let executors = executors
+        .as_deref()
+        .map(AcpSource::snapshot)
+        .unwrap_or_default();
     let managed = app.store.model_services()?;
     Ok(Json(json!({
         "presets": app.store.preset_catalog(language)?,
@@ -721,14 +912,20 @@ pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CoreActivation { enabled: bool }
+pub(super) struct CoreActivation {
+    enabled: bool,
+}
 
-pub(super) async fn core_plugin(State(app):State<App>) -> PResult<Json<Value>> {
+pub(super) async fn core_plugin(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(app.store.core_status()?))
 }
 
-pub(super) async fn set_core_plugin(State(app):State<App>,Json(input):Json<CoreActivation>) -> PResult<Json<Value>> {
-    app.store.update_settings(json!({"core_enabled":input.enabled}))?;
+pub(super) async fn set_core_plugin(
+    State(app): State<App>,
+    Json(input): Json<CoreActivation>,
+) -> PResult<Json<Value>> {
+    app.store
+        .update_settings(json!({"core_enabled":input.enabled}))?;
     Ok(Json(app.store.core_status()?))
 }
 
@@ -825,11 +1022,21 @@ pub(super) struct ChangesQuery {
     path: Option<String>,
     before: Option<i64>,
 }
-pub(super) async fn workspace_changes(State(app): State<App>, Query(q): Query<ChangesQuery>) -> PResult<Json<Value>> {
-    Ok(Json(app.store.workspace_changes(q.task_id.as_deref(),q.path.as_deref(),q.before)?))
+pub(super) async fn workspace_changes(
+    State(app): State<App>,
+    Query(q): Query<ChangesQuery>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.workspace_changes(
+        q.task_id.as_deref(),
+        q.path.as_deref(),
+        q.before,
+    )?))
 }
-pub(super) async fn workspace_previous(State(app): State<App>, Path(seq): Path<i64>) -> PResult<Response> {
-    download(move ||app.store.workspace_previous_bytes(seq)).await
+pub(super) async fn workspace_previous(
+    State(app): State<App>,
+    Path(seq): Path<i64>,
+) -> PResult<Response> {
+    download(move || app.store.workspace_previous_bytes(seq)).await
 }
 
 pub(super) async fn workspace_catalog(State(app): State<App>) -> PResult<Json<Value>> {
@@ -841,7 +1048,12 @@ pub(super) async fn workspace_files(
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
     let id = app.store.canonical_id(ResourceId::Instance, id)?;
-    Ok(Json(ant3_platform::worker_runtime::workspace_page(&app.worker_host, &id, &q.path, q.offset)?))
+    Ok(Json(ant3_platform::worker_runtime::workspace_page(
+        &app.worker_host,
+        &id,
+        &q.path,
+        q.offset,
+    )?))
 }
 pub(super) async fn workspace_file(
     State(app): State<App>,
@@ -849,7 +1061,11 @@ pub(super) async fn workspace_file(
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
     let id = app.store.canonical_id(ResourceId::Instance, id)?;
-    Ok(Json(ant3_platform::worker_runtime::workspace_read(&app.worker_host, &id, &q.path)?))
+    Ok(Json(ant3_platform::worker_runtime::workspace_read(
+        &app.worker_host,
+        &id,
+        &q.path,
+    )?))
 }
 #[derive(Deserialize)]
 pub(super) struct DeliveryQuery {
@@ -862,7 +1078,11 @@ pub(super) async fn completed_work(
     Query(query): Query<DeliveryQuery>,
 ) -> PResult<Json<Value>> {
     if let Some(group) = group {
-        return Ok(Json(group.deliveries(&app.store, super::workshop::Library::Work, query.before)?));
+        return Ok(Json(group.deliveries(
+            &app.store,
+            super::workshop::Library::Work,
+            query.before,
+        )?));
     }
     Ok(Json(app.store.completed_work(query.before)?))
 }
@@ -873,7 +1093,11 @@ pub(super) async fn published_files(
     Query(query): Query<DeliveryQuery>,
 ) -> PResult<Json<Value>> {
     if let Some(group) = group {
-        return Ok(Json(group.deliveries(&app.store, super::workshop::Library::Files, query.before)?));
+        return Ok(Json(group.deliveries(
+            &app.store,
+            super::workshop::Library::Files,
+            query.before,
+        )?));
     }
     Ok(Json(app.store.published_files(query.before)?))
 }
@@ -882,7 +1106,9 @@ pub(super) async fn workspace_artifacts(
     group: Option<axum::Extension<super::workshop::Group>>,
     State(app): State<App>,
 ) -> PResult<Json<Value>> {
-    if let Some(group) = group { return Ok(Json(group.artifacts(&app.store)?)); }
+    if let Some(group) = group {
+        return Ok(Json(group.artifacts(&app.store)?));
+    }
     Ok(Json(app.store.workspace_artifacts()?))
 }
 

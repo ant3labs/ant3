@@ -4,15 +4,14 @@
 //! weights; Agents may add low-bandwidth signals under a per-Run quota.
 //! Strength is always evaporated to `now` before reinforcement, so stale
 //! trails cannot be amplified by fresh deposits.
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::store::Store;
 use serde_json::{Value, json};
 
-use crate::core_host::traces::*;
 use crate::core_host::algorithms::traces::*;
 pub use crate::core_host::traces::TraceInput;
-
+use crate::core_host::traces::*;
 
 impl Store {
     /// Operator view of a root task's trace field.
@@ -92,12 +91,7 @@ impl Store {
         Ok(view)
     }
     /// Bounded agent signal deposit with idempotent retries.
-    pub fn deposit_board_trace(
-        &self,
-        run: &str,
-        input: &TraceInput,
-        key: &str,
-    ) -> PResult<Value> {
+    pub fn deposit_board_trace(&self, run: &str, input: &TraceInput, key: &str) -> PResult<Value> {
         input.validate()?;
         if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));

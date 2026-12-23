@@ -31,12 +31,11 @@ pub fn active_definition_tx(
         .optional()?)
 }
 
-pub fn saved_configuration_tx(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> PResult<Option<String>> {
+pub fn saved_configuration_tx(tx: &Transaction<'_>, key: &str) -> PResult<Option<String>> {
     Ok(tx
-        .query_row("SELECT value FROM settings WHERE key=?", [key], |row| row.get(0))
+        .query_row("SELECT value FROM settings WHERE key=?", [key], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -161,7 +160,10 @@ pub fn copy_configuration(tx: &Transaction<'_>, target: &str, source: &str) -> P
 }
 
 pub fn delete_preset(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
-    tx.execute("DELETE FROM presets WHERE name=? AND version=?", params![name, version])?;
+    tx.execute(
+        "DELETE FROM presets WHERE name=? AND version=?",
+        params![name, version],
+    )?;
     Ok(())
 }
 
@@ -210,16 +212,15 @@ impl crate::Database {
             }
             insert_preset(tx, name, version, body, at)?;
             if let Some(configuration) = configuration {
-                upsert_configuration_tx(tx, &format!("preset-configuration:{name}@{version}"), configuration, at)?;
+                upsert_configuration_tx(
+                    tx,
+                    &format!("preset-configuration:{name}@{version}"),
+                    configuration,
+                    at,
+                )?;
                 refresh_wandering_models_tx(tx)?;
             }
-            crate::repositories::events::append_tx(
-                tx,
-                "preset.published",
-                name,
-                event_body,
-                at,
-            )?;
+            crate::repositories::events::append_tx(tx, "preset.published", name, event_body, at)?;
             Ok(PresetPublishResult {
                 body: body.to_owned(),
                 retired: false,

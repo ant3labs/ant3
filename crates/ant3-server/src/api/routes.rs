@@ -15,21 +15,36 @@ pub fn router(app: App) -> Router {
             axum::routing::put(preset_configuration).patch(patch_preset),
         )
         .route(ant3_link::WORKER_PATH, post(super::worker::service))
-        .route("/api/v1/board", get(board_list).layer(axum::Extension(MobileBoards::default())))
-        .route("/api/v1/workshop/artifacts/{id}/preserve",post(super::workshop::transfers::preserve))
-        .route("/api/v1/workshop/artifacts/{id}/handoff",post(super::workshop::transfers::handoff))
-        .route("/api/v1/workshop/tasks/{id}/resume",post(super::workshop::checkpoints::publish))
-        .route("/api/v1/workshop/knowledge",post(super::workshop::knowledge::search))
+        .route(
+            "/api/v1/board",
+            get(board_list).layer(axum::Extension(MobileBoards::default())),
+        )
+        .route(
+            "/api/v1/workshop/artifacts/{id}/preserve",
+            post(super::workshop::transfers::preserve),
+        )
+        .route(
+            "/api/v1/workshop/artifacts/{id}/handoff",
+            post(super::workshop::transfers::handoff),
+        )
+        .route(
+            "/api/v1/workshop/tasks/{id}/resume",
+            post(super::workshop::checkpoints::publish),
+        )
+        .route(
+            "/api/v1/workshop/knowledge",
+            post(super::workshop::knowledge::search),
+        )
         .merge(task_routes())
         .route("/api/v1/board/traces", get(board_traces))
         .route("/api/v1/presets/experience", get(preset_experience))
         .route("/api/v1/swarm/pool", get(swarm_pool))
-        .route(
-            "/health",
-            get(health),
-        )
+        .route("/health", get(health))
         .route("/api/v1/snapshot", get(snapshot))
-        .route("/api/v1/diagnostics/capabilities", get(super::status::capabilities))
+        .route(
+            "/api/v1/diagnostics/capabilities",
+            get(super::status::capabilities),
+        )
         .route("/api/v1/agent-instances/{id}/messages", post(send_message))
         .route("/api/v1/messages", get(messages))
         .route("/api/v1/messages/{id}", get(message))
@@ -45,10 +60,16 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/runs/{id}", get(run))
         .route("/api/v1/direct/runs", post(super::handlers::direct_run))
         .route("/api/v1/runs/{id}/cancel", post(cancel))
-        .route("/api/v1/runs/{id}/approval", post(super::handlers::run_approval))
+        .route(
+            "/api/v1/runs/{id}/approval",
+            post(super::handlers::run_approval),
+        )
         .route("/api/v1/workspaces", get(workspace_catalog))
         .route("/api/v1/workspaces/changes", get(workspace_changes))
-        .route("/api/v1/workspaces/changes/{seq}/previous", get(workspace_previous))
+        .route(
+            "/api/v1/workspaces/changes/{seq}/previous",
+            get(workspace_previous),
+        )
         .route(
             "/api/v1/agent-instances/{id}/workspace",
             get(workspace_files),
@@ -78,39 +99,84 @@ pub fn router(app: App) -> Router {
             "/api/v1/colony/environment/folders/{id}/scan",
             post(super::colony_environment::rescan),
         )
-        .route("/api/v1/colony/environment/search", get(super::colony_environment::search))
-        .route("/api/v1/memory/personal", get(super::colony_environment::memory_documents))
-        .route("/api/v1/memory/personal/{id}",
+        .route(
+            "/api/v1/colony/environment/search",
+            get(super::colony_environment::search),
+        )
+        .route(
+            "/api/v1/memory/personal",
+            get(super::colony_environment::memory_documents),
+        )
+        .route(
+            "/api/v1/memory/personal/{id}",
             axum::routing::put(super::colony_environment::update_memory_document)
-                .delete(super::colony_environment::delete_memory_document))
-        .route("/api/v1/memory/colony", get(super::colony_environment::colony_memory_entries))
-        .route("/api/v1/memory/colony/{id}", axum::routing::put(super::colony_environment::change_knowledge))
+                .delete(super::colony_environment::delete_memory_document),
+        )
+        .route(
+            "/api/v1/memory/colony",
+            get(super::colony_environment::colony_memory_entries),
+        )
+        .route(
+            "/api/v1/memory/colony/{id}",
+            axum::routing::put(super::colony_environment::change_knowledge),
+        )
         // Older clients still manage local evidence through the environment routes.
-        .route("/api/v1/colony/environment/knowledge", get(super::colony_environment::knowledge))
-        .route("/api/v1/colony/environment/knowledge/{id}", axum::routing::put(super::colony_environment::change_knowledge))
-        .route("/api/v1/colony/environment/memory",
-            get(super::colony_environment::memory).put(super::colony_environment::save_memory))
-        .route("/api/v1/colony/environment/memory/documents",
-            get(super::colony_environment::memory_documents))
-        .route("/api/v1/colony/environment/memory/documents/{id}",
+        .route(
+            "/api/v1/colony/environment/knowledge",
+            get(super::colony_environment::knowledge),
+        )
+        .route(
+            "/api/v1/colony/environment/knowledge/{id}",
+            axum::routing::put(super::colony_environment::change_knowledge),
+        )
+        .route(
+            "/api/v1/colony/environment/memory",
+            get(super::colony_environment::memory).put(super::colony_environment::save_memory),
+        )
+        .route(
+            "/api/v1/colony/environment/memory/documents",
+            get(super::colony_environment::memory_documents),
+        )
+        .route(
+            "/api/v1/colony/environment/memory/documents/{id}",
             axum::routing::put(super::colony_environment::update_memory_document)
-                .delete(super::colony_environment::delete_memory_document))
+                .delete(super::colony_environment::delete_memory_document),
+        )
         .route("/api/v1/settings/model-provider", post(save_provider))
-        .route("/api/v1/settings/model-services", get(model_services).post(save_model_service))
-        .route("/api/v1/settings/model-services/discover", post(discover_service_models))
-        .route("/api/v1/settings/model-services/test", post(test_model_service))
-        .route("/api/v1/settings/model-services/{id}", delete(delete_model_service).post(default_model_service))
+        .route(
+            "/api/v1/settings/model-services",
+            get(model_services).post(save_model_service),
+        )
+        .route(
+            "/api/v1/settings/model-services/discover",
+            post(discover_service_models),
+        )
+        .route(
+            "/api/v1/settings/model-services/test",
+            post(test_model_service),
+        )
+        .route(
+            "/api/v1/settings/model-services/{id}",
+            delete(delete_model_service).post(default_model_service),
+        )
         .route("/api/v1/settings/catalog", get(settings_catalog))
         .route("/api/v1/settings", get(settings).post(update_settings))
-        .route("/api/v1/plugins/ant3-core",get(core_plugin).put(set_core_plugin))
+        .route(
+            "/api/v1/plugins/ant3-core",
+            get(core_plugin).put(set_core_plugin),
+        )
         .layer(DefaultBodyLimit::max(crate::limits::HTTP_JSON_BYTES))
         .route(
             "/api/v1/board/tasks/with-attachments",
             post(board_create_with_attachments).layer(DefaultBodyLimit::max(
-                ant3_platform::board::MAX_ATTACHMENT_BYTES + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
+                ant3_platform::board::MAX_ATTACHMENT_BYTES
+                    + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),
         )
-        .layer(middleware::from_fn_with_state(app.clone(),super::workshop::route))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            super::workshop::route,
+        ))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .layer(middleware::from_fn(localize))
         .with_state(app)
@@ -127,10 +193,16 @@ pub(super) fn task_routes() -> Router<App> {
     Router::new()
         .route("/api/v1/board/tasks", post(board_create))
         .route("/api/v1/board/tasks/{id}", get(board_show))
-        .route("/api/v1/board/tasks/{id}/complete-reminder", post(board_complete_reminder))
+        .route(
+            "/api/v1/board/tasks/{id}/complete-reminder",
+            post(board_complete_reminder),
+        )
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
-        .route("/api/v1/board/tasks/{id}/interaction", get(task_execution_status).post(post_task_input))
+        .route(
+            "/api/v1/board/tasks/{id}/interaction",
+            get(task_execution_status).post(post_task_input),
+        )
         .route("/api/v1/board/tasks/{id}/follow-up", post(queue_followup))
         .route("/api/v1/board/tasks/{id}/approval", post(decide_approval))
         .route("/api/v1/board/tasks/{id}/control", post(control_task_run))

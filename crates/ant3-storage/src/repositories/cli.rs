@@ -1,5 +1,5 @@
-use crate::{Database, PResult};
 use crate::repositories::types::CliServerStatus;
+use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 
 impl Database {

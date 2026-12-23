@@ -22,8 +22,10 @@ pub(super) async fn service(
     let store = &app.store;
     let lease = match &mut operation {
         Operation::Claim | Operation::Offer | Operation::OfferWorkspace => None,
-        Operation::ToolPermit {lease,..} | Operation::ToolReceipt {lease,..} | Operation::PublishFile {lease,..} |
-        Operation::Board { lease, .. }
+        Operation::ToolPermit { lease, .. }
+        | Operation::ToolReceipt { lease, .. }
+        | Operation::PublishFile { lease, .. }
+        | Operation::Board { lease, .. }
         | Operation::Changes { lease, .. }
         | Operation::Start { lease }
         | Operation::Renew { lease }
@@ -42,7 +44,9 @@ pub(super) async fn service(
     let result = match operation {
         Operation::Claim | Operation::Offer | Operation::OfferWorkspace => {
             if matches!(operation, Operation::Offer | Operation::OfferWorkspace) {
-                let peer = member.as_ref().ok_or_else(|| fault(403, "workshop_required"))?;
+                let peer = member
+                    .as_ref()
+                    .ok_or_else(|| fault(403, "workshop_required"))?;
                 store.offer_source(worker, &peer.name)?;
             }
             let _gate = if let Some(gate) = work_gate.as_deref() {
@@ -56,8 +60,10 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_platform::worker_runtime::scratch_enabled(&app.worker_host) {
-                store.claim_workspace_run(worker,LEASE_DURATION)?
+            let claim = if matches!(operation, Operation::OfferWorkspace)
+                && ant3_platform::worker_runtime::scratch_enabled(&app.worker_host)
+            {
+                store.claim_workspace_run(worker, LEASE_DURATION)?
             } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?
             } else {
@@ -73,20 +79,30 @@ pub(super) async fn service(
                 preset.instructions, preset.purpose, preset.objective
             );
             let tools = if member.is_some() {
-                let (_host,tools)=ant3_platform::worker_runtime::workshop_tools(store,&claim.lease)?;
-                tools.iter().map(|cap| {
-                    let spec=cap.spec();
-                    ant3_plugin_api::tool::ToolSpec{name:spec.name.clone(),description:spec.description.clone(),
-                        parameters:spec.parameters.clone(),mutates:spec.mutates}
-                })
+                let (_host, tools) =
+                    ant3_platform::worker_runtime::workshop_tools(store, &claim.lease)?;
+                tools
+                    .iter()
+                    .map(|cap| {
+                        let spec = cap.spec();
+                        ant3_plugin_api::tool::ToolSpec {
+                            name: spec.name.clone(),
+                            description: spec.description.clone(),
+                            parameters: spec.parameters.clone(),
+                            mutates: spec.mutates,
+                        }
+                    })
                     .collect()
             } else {
                 vec![]
             };
             json!(Assignment {
-                required_tools:serde_json::from_value(claim.payload["required_tools"].clone()).unwrap_or_default(),
+                required_tools: serde_json::from_value(claim.payload["required_tools"].clone())
+                    .unwrap_or_default(),
                 tools,
-                checkpoint: claim.payload["checkpoint"].as_object().map(|_| claim.payload["checkpoint"].clone()),
+                checkpoint: claim.payload["checkpoint"]
+                    .as_object()
+                    .map(|_| claim.payload["checkpoint"].clone()),
                 lease: claim.lease,
                 agent_id: claim.payload["agent_id"].as_str().map(str::to_owned),
                 task_id: claim.payload["task_id"].as_str().map(str::to_owned),
@@ -98,40 +114,93 @@ pub(super) async fn service(
                 instructions,
             })
         }
-        Operation::ToolPermit {lease,name,id,digest} => {
-            if member.is_none() {return Err(fault(403,"workshop_required"));}
-            store.remote_tool_permit(&lease,&name,&id,&digest)?;
+        Operation::ToolPermit {
+            lease,
+            name,
+            id,
+            digest,
+        } => {
+            if member.is_none() {
+                return Err(fault(403, "workshop_required"));
+            }
+            store.remote_tool_permit(&lease, &name, &id, &digest)?;
             json!({})
         }
-        Operation::ToolReceipt {lease,name,id,success,exit_code,digest} => {
-            if member.is_none() {return Err(fault(403,"workshop_required"));}
-            record_tool(store,&lease,worker,&name,&id,json!({"success":success,"exit_code":exit_code,"digest":digest}))?;
+        Operation::ToolReceipt {
+            lease,
+            name,
+            id,
+            success,
+            exit_code,
+            digest,
+        } => {
+            if member.is_none() {
+                return Err(fault(403, "workshop_required"));
+            }
+            record_tool(
+                store,
+                &lease,
+                worker,
+                &name,
+                &id,
+                json!({"success":success,"exit_code":exit_code,"digest":digest}),
+            )?;
             json!({})
         }
-        Operation::PublishFile {lease,name,data,digest} => {
-            use base64::{Engine as _,engine::general_purpose::STANDARD};
+        Operation::PublishFile {
+            lease,
+            name,
+            data,
+            digest,
+        } => {
             use ant3_platform::workspaces;
-            if member.is_none() {return Err(fault(403,"workshop_required"));}
-            if name.is_empty() || name.len()>200 || name.contains(['/','\\']) || name.chars().any(char::is_control) || matches!(name.as_str(),"."|".."){
-                return Err(fault(400,"invalid_workspace_publication"));
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            if member.is_none() {
+                return Err(fault(403, "workshop_required"));
             }
-            let bytes=STANDARD.decode(data).map_err(|_|fault(400,"invalid_artifact"))?;
-            if bytes.len()>ant3_platform::worker_runtime::SCRATCH_FILE_LIMIT || workspaces::digest(&bytes)!=digest {
-                return Err(fault(400,"invalid_artifact"));
+            if name.is_empty()
+                || name.len() > 200
+                || name.contains(['/', '\\'])
+                || name.chars().any(char::is_control)
+                || matches!(name.as_str(), "." | "..")
+            {
+                return Err(fault(400, "invalid_workspace_publication"));
             }
-            let id=workspaces::digest(serde_json::to_vec(&(&name,&digest))?);
-            store.remote_tool_permit(&lease,"publish_file",&id,&digest)?;
-            let input=ant3_plugin_api::workspace::PublishInput{name:name.clone(),path:Some(name),value:None};
-            let receipt=store.for_execution(lease.clone()).publish_workspace_artifact(&lease.run_id,&input,&id,|_,_|Ok(bytes))?;
-            record_tool(store,&lease,worker,"publish_file",&id,json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}))?;
+            let bytes = STANDARD
+                .decode(data)
+                .map_err(|_| fault(400, "invalid_artifact"))?;
+            if bytes.len() > ant3_platform::worker_runtime::SCRATCH_FILE_LIMIT
+                || workspaces::digest(&bytes) != digest
+            {
+                return Err(fault(400, "invalid_artifact"));
+            }
+            let id = workspaces::digest(serde_json::to_vec(&(&name, &digest))?);
+            store.remote_tool_permit(&lease, "publish_file", &id, &digest)?;
+            let input = ant3_plugin_api::workspace::PublishInput {
+                name: name.clone(),
+                path: Some(name),
+                value: None,
+            };
+            let receipt = store
+                .for_execution(lease.clone())
+                .publish_workspace_artifact(&lease.run_id, &input, &id, |_, _| Ok(bytes))?;
+            record_tool(
+                store,
+                &lease,
+                worker,
+                "publish_file",
+                &id,
+                json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}),
+            )?;
             receipt
         }
         Operation::Board { lease, call } => {
             if member.is_none() {
                 return Err(fault(403, "workshop_required"));
             }
-            let (_host,tools)=ant3_platform::worker_runtime::workshop_tools(store,&lease)?;
-            let tool = tools.get(&call.name)
+            let (_host, tools) = ant3_platform::worker_runtime::workshop_tools(store, &lease)?;
+            let tool = tools
+                .get(&call.name)
                 .ok_or_else(|| fault(403, "workshop_tool_denied"))?;
             if store.run_should_stop(&lease.run_id)? {
                 return Err(fault(409, "run_stopping"));
@@ -145,14 +214,24 @@ pub(super) async fn service(
                 metadata: Value::Null,
             };
             let output = tool
-                .invoke_tool(&ctx, call.arguments, ant3_plugin_api::CancellationToken::new(), &Default::default())
+                .invoke_tool(
+                    &ctx,
+                    call.arguments,
+                    ant3_plugin_api::CancellationToken::new(),
+                    &Default::default(),
+                )
                 .await
                 .map_err(|_| fault(409, "workshop_tool_failed"))?;
             json!(output)
         }
         Operation::Changes { lease, after } => {
-            if member.is_none() {return Err(fault(403,"workshop_required"));}
-            store.for_execution(lease.clone()).peer_changes(&lease.run_id,after)?.unwrap_or(Value::Null)
+            if member.is_none() {
+                return Err(fault(403, "workshop_required"));
+            }
+            store
+                .for_execution(lease.clone())
+                .peer_changes(&lease.run_id, after)?
+                .unwrap_or(Value::Null)
         }
         Operation::Start { lease } => {
             store.begin_remote_dispatch(&lease)?;
@@ -177,11 +256,17 @@ pub(super) async fn service(
         Operation::Finish { lease, outcome } => {
             let (state, report) = match outcome {
                 Outcome::Observation { text, facts } => {
-                    if member.is_none() || text.trim().is_empty() || text.len() > OUTPUT_BYTES
-                        || !ant3_plugin_api::runtime::valid_runtime_sample(&facts) {
+                    if member.is_none()
+                        || text.trim().is_empty()
+                        || text.len() > OUTPUT_BYTES
+                        || !ant3_plugin_api::runtime::valid_runtime_sample(&facts)
+                    {
                         return Err(fault(400, "invalid_worker_observation"));
                     }
-                    ("completed", json!({"output":text,"runtime_sample":facts,"source":worker}))
+                    (
+                        "completed",
+                        json!({"output":text,"runtime_sample":facts,"source":worker}),
+                    )
                 }
                 Outcome::Answer { text }
                     if !text.trim().is_empty() && text.len() <= OUTPUT_BYTES =>
@@ -200,15 +285,27 @@ pub(super) async fn service(
 }
 
 // Return bounded evidence to the task timeline, never raw command arguments or stdout.
-fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,name:&str,id:&str,mut content:Value)->ant3_storage::error::PResult<()> {
-    let run=&lease.run_id;
-    let key=ant3_platform::workspaces::digest(serde_json::to_vec(&(run,id))?);
-    if content["success"]!=true {content["error"]=json!("remote_tool_failed");}
-    let digest=content["digest"].as_str().unwrap_or_default();
-    if digest.len()!=71 || !digest.starts_with("sha256:") || !digest[7..].bytes().all(|b|b.is_ascii_hexdigit()) {
-        return Err(ant3_storage::error::fault(400,"invalid_digest"));
+fn record_tool(
+    store: &ant3_platform::store::Store,
+    lease: &RunLease,
+    worker: &str,
+    name: &str,
+    id: &str,
+    mut content: Value,
+) -> ant3_storage::error::PResult<()> {
+    let run = &lease.run_id;
+    let key = ant3_platform::workspaces::digest(serde_json::to_vec(&(run, id))?);
+    if content["success"] != true {
+        content["error"] = json!("remote_tool_failed");
     }
-    let body=json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
+    let digest = content["digest"].as_str().unwrap_or_default();
+    if digest.len() != 71
+        || !digest.starts_with("sha256:")
+        || !digest[7..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(ant3_storage::error::fault(400, "invalid_digest"));
+    }
+    let body = json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
     store
         .for_execution(lease.clone())
         .record_remote_tool_completion(run, worker, name, &key, body)

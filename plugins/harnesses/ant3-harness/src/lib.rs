@@ -22,14 +22,16 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
-pub mod limits;
 mod engine;
+pub mod limits;
 mod registry;
+pub use ant3_plugin_api::tool::{
+    Call, Context, Error, Observation, Result, Tool, ToolOutput, ToolProgress, ToolSpec,
+};
 pub use engine::Ant;
 pub use registry::Registry;
 pub(crate) use registry::name;
 pub use tokio_util::sync::CancellationToken;
-pub use ant3_plugin_api::tool::{Call, Context, Error, Observation, Result, Tool, ToolOutput, ToolProgress, ToolSpec};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct InboundEvent {
@@ -42,7 +44,9 @@ pub struct Request {
     pub task: String,
     pub text: String,
 }
-pub use ant3_plugin_api::model::{LiveOutput, ModelBackend as Model, ModelInput, ModelReply, TokenUsage, Turn};
+pub use ant3_plugin_api::model::{
+    LiveOutput, ModelBackend as Model, ModelInput, ModelReply, TokenUsage, Turn,
+};
 pub trait Source: Send + Sync {
     fn name(&self) -> &str;
     fn decode(&self, event: &InboundEvent) -> Result<Request>;
@@ -109,7 +113,9 @@ pub struct Report {
     pub metadata: Value,
 }
 
-use ant3_plugin_api::harness::{HarnessBackend, HarnessCapabilities, HarnessReport, HarnessRequest};
+use ant3_plugin_api::harness::{
+    HarnessBackend, HarnessCapabilities, HarnessReport, HarnessRequest,
+};
 
 struct JsonSessionStore<'a> {
     store: &'a dyn ant3_plugin_api::harness::HarnessSessionStore,
@@ -122,9 +128,17 @@ impl session::SessionStore for JsonSessionStore<'_> {
         serde_json::from_value(value).map_err(|_| Error::new("session_storage"))
     }
 
-    async fn save(&self, id: &str, expected_revision: u64, session: &session::Session) -> Result<()> {
+    async fn save(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &session::Session,
+    ) -> Result<()> {
         let value = serde_json::to_value(session).map_err(|_| Error::new("session_storage"))?;
-        self.store.save(id, expected_revision, &value).await.map_err(Error::new)
+        self.store
+            .save(id, expected_revision, &value)
+            .await
+            .map_err(Error::new)
     }
 
     async fn peer_context(&self, history: &[Turn]) -> Result<Option<Value>> {
@@ -202,8 +216,8 @@ impl HarnessBackend for NativeHarnessBackend {
                 timeout: request.limits.timeout,
             },
         )
-            .with_task_context(request.task_context)
-            .with_cache_scope(request.cache_scope.as_deref());
+        .with_task_context(request.task_context)
+        .with_cache_scope(request.cache_scope.as_deref());
         if request.provider_managed_context {
             harness = harness.with_provider_managed_context();
         }
@@ -221,11 +235,21 @@ impl HarnessBackend for NativeHarnessBackend {
             id: request.event.id,
             payload: request.event.payload,
         };
-        let store = JsonSessionStore { store: request.session_store.as_ref() };
+        let store = JsonSessionStore {
+            store: request.session_store.as_ref(),
+        };
         let report = harness
-            .run_session(&store, &request.session_id, event, &request.model, request.cancel)
+            .run_session(
+                &store,
+                &request.session_id,
+                event,
+                &request.model,
+                request.cancel,
+            )
             .await?;
-        serde_json::from_value(serde_json::to_value(report).map_err(|_| Error::new("harness_report_serialization"))?)
-            .map_err(|_| Error::new("harness_report_serialization"))
+        serde_json::from_value(
+            serde_json::to_value(report).map_err(|_| Error::new("harness_report_serialization"))?,
+        )
+        .map_err(|_| Error::new("harness_report_serialization"))
     }
 }

@@ -12,9 +12,12 @@ pub fn detail(tx: &Transaction<'_>, id: &str) -> PResult<Value> {
 }
 
 pub fn ids_for_task(tx: &Transaction<'_>, task: &str) -> PResult<Vec<String>> {
-    let mut statement = tx.prepare("SELECT id FROM board_verifications WHERE task_id=? ORDER BY attempt")?;
-    statement.query_map([task], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    let mut statement =
+        tx.prepare("SELECT id FROM board_verifications WHERE task_id=? ORDER BY attempt")?;
+    statement
+        .query_map([task], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn turn_counts(tx: &Transaction<'_>, task: &str, start: i64) -> PResult<(i64, i64)> {
@@ -26,7 +29,11 @@ pub fn turn_counts(tx: &Transaction<'_>, task: &str, start: i64) -> PResult<(i64
 }
 
 pub fn next_attempt(tx: &Transaction<'_>, task: &str) -> PResult<i64> {
-    Ok(tx.query_row("SELECT count(*)+1 FROM board_verifications WHERE task_id=?", [task], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT count(*)+1 FROM board_verifications WHERE task_id=?",
+        [task],
+        |row| row.get(0),
+    )?)
 }
 
 pub struct VerificationInsert<'a> {
@@ -113,7 +120,10 @@ pub fn insert_verification(tx: &Transaction<'_>, input: VerificationInsert<'_>) 
 }
 
 pub fn set_verdict(tx: &Transaction<'_>, id: &str, verdict: &Value) -> PResult<()> {
-    tx.execute("UPDATE board_verifications SET verdict=? WHERE id=?", params![verdict.to_string(), id])?;
+    tx.execute(
+        "UPDATE board_verifications SET verdict=? WHERE id=?",
+        params![verdict.to_string(), id],
+    )?;
     Ok(())
 }
 
@@ -121,28 +131,36 @@ pub fn pending_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT id FROM board_verifications WHERE state='pending' AND expires_at<=? ORDER BY expires_at,id LIMIT 32",
     )?;
-    statement.query_map([crate::now()], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([crate::now()], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn active_ids(tx: &Transaction<'_>) -> PResult<Vec<String>> {
     let mut statement = tx.prepare("SELECT id FROM board_verifications WHERE state IN ('pending','running') ORDER BY created_at,rowid")?;
-    statement.query_map([], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn source_digest(tx: &Transaction<'_>, id: &str) -> PResult<Option<String>> {
     Ok(tx.query_row(
         "SELECT json_extract(evidence,'$.source_digest') FROM board_verifications WHERE id=?",
-        [id], |row| row.get(0),
+        [id],
+        |row| row.get(0),
     )?)
 }
 
 pub fn authorized_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row(
-        "SELECT id FROM board_verifications WHERE run_id=? AND state='running'",
-        [run], |row| row.get(0),
-    ).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT id FROM board_verifications WHERE run_id=? AND state='running'",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub fn read_ranges(tx: &Transaction<'_>, verification: &str) -> PResult<Vec<(usize, usize)>> {
@@ -161,7 +179,10 @@ pub fn verification_total(tx: &Transaction<'_>, verification: &str) -> PResult<u
 }
 
 pub fn set_rework_reset(tx: &Transaction<'_>, task: &str) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?", [task])?;
+    tx.execute(
+        "UPDATE board_tasks SET rework_chain=0,rework_not_before=NULL WHERE id=?",
+        [task],
+    )?;
     Ok(())
 }
 
@@ -173,11 +194,19 @@ pub fn fleet_member(tx: &Transaction<'_>, fleet: &str) -> PResult<Option<(String
 }
 
 pub fn fleet_terminal(tx: &Transaction<'_>, fleet: &str) -> PResult<bool> {
-    Ok(tx.query_row("SELECT state IN ('draining','terminated','completed') FROM fleets WHERE id=?", [fleet], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT state IN ('draining','terminated','completed') FROM fleets WHERE id=?",
+        [fleet],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn instance_used(tx: &Transaction<'_>, instance: &str) -> PResult<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=?)", [instance], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE instance_id=?)",
+        [instance],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn dispatch_run(
@@ -188,14 +217,24 @@ pub fn dispatch_run(
     verification: &str,
     at: i64,
 ) -> PResult<()> {
-    tx.execute("INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)", params![run, instance, input, at])?;
+    tx.execute(
+        "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
+        params![run, instance, input, at],
+    )?;
     tx.execute("UPDATE instances SET state='busy' WHERE id=?", [instance])?;
-    tx.execute("UPDATE board_verifications SET instance_id=?,run_id=?,state='running' WHERE id=?", params![instance, run, verification])?;
+    tx.execute(
+        "UPDATE board_verifications SET instance_id=?,run_id=?,state='running' WHERE id=?",
+        params![instance, run, verification],
+    )?;
     Ok(())
 }
 
 pub fn run_state_cancel(tx: &Transaction<'_>, run: &str) -> PResult<(String, bool)> {
-    Ok(tx.query_row("SELECT state,cancel_requested FROM runs WHERE id=?", [run], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    Ok(tx.query_row(
+        "SELECT state,cancel_requested FROM runs WHERE id=?",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
 }
 
 pub struct FrozenUpdate {
@@ -631,7 +670,14 @@ impl crate::Database {
                 && let Some((name, version)) = deferred_producer(tx, &command.id)?
             {
                 let success = (command.state == "passed") as i64;
-                crate::repositories::experience::record(tx, &name, &version, success, 1 - success, 0)?;
+                crate::repositories::experience::record(
+                    tx,
+                    &name,
+                    &version,
+                    success,
+                    1 - success,
+                    0,
+                )?;
             }
             if let Some(fleet) = command.fleet_id.as_deref() {
                 complete_fleet_if_active(tx, fleet)?;
@@ -711,11 +757,7 @@ impl crate::Database {
         self.transaction(|tx| frozen_updates(tx, root, run, previous_input))
     }
 
-    pub fn audit_frozen_children(
-        &self,
-        task: &str,
-        created_at: i64,
-    ) -> PResult<Vec<FrozenChild>> {
+    pub fn audit_frozen_children(&self, task: &str, created_at: i64) -> PResult<Vec<FrozenChild>> {
         self.transaction(|tx| frozen_children(tx, task, created_at))
     }
 
@@ -754,12 +796,7 @@ impl crate::Database {
         })
     }
 
-    pub fn submit_audit_verdict(
-        &self,
-        run: &str,
-        verdict: &Value,
-        status: &str,
-    ) -> PResult<Value> {
+    pub fn submit_audit_verdict(&self, run: &str, verdict: &Value, status: &str) -> PResult<Value> {
         self.immediate_transaction(|tx| {
             if let Some((id, prior)) = prior_verdict(tx, run)? {
                 return if serde_json::from_str::<Value>(&prior)? == *verdict {
@@ -783,12 +820,7 @@ impl crate::Database {
         })
     }
 
-    pub fn audit_evidence_page(
-        &self,
-        run: &str,
-        offset: usize,
-        limit: usize,
-    ) -> PResult<Value> {
+    pub fn audit_evidence_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.immediate_transaction(|tx| {
             let id = authorized_run(tx, run)?
                 .ok_or_else(|| crate::fault(403, "audit_run_not_authorized"))?;

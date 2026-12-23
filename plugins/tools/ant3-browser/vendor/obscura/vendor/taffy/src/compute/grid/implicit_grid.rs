@@ -25,35 +25,52 @@ pub(crate) fn compute_grid_size_estimate<'a, S: GridItemStyle + 'a>(
     // Iterate over children, producing an estimate of the min and max grid lines (in origin-zero coordinates where)
     // along with the span of each item
     let (col_min, col_max, col_max_span, row_min, row_max, row_max_span) =
-        get_known_child_positions(child_styles_iter, explicit_col_count, explicit_row_count, direction);
+        get_known_child_positions(
+            child_styles_iter,
+            explicit_col_count,
+            explicit_row_count,
+            direction,
+        );
 
     // Compute *track* count estimates for each axis from:
     //   - The explicit track counts
     //   - The origin-zero coordinate min and max grid line variables
     let negative_implicit_inline_tracks = col_min.implied_negative_implicit_tracks();
     let explicit_inline_tracks = explicit_col_count;
-    let mut positive_implicit_inline_tracks = col_max.implied_positive_implicit_tracks(explicit_col_count);
+    let mut positive_implicit_inline_tracks =
+        col_max.implied_positive_implicit_tracks(explicit_col_count);
     let negative_implicit_block_tracks = row_min.implied_negative_implicit_tracks();
     let explicit_block_tracks = explicit_row_count;
-    let mut positive_implicit_block_tracks = row_max.implied_positive_implicit_tracks(explicit_row_count);
+    let mut positive_implicit_block_tracks =
+        row_max.implied_positive_implicit_tracks(explicit_row_count);
 
     // In each axis, adjust positive track estimate if any items have a span that does not fit within
     // the total number of tracks in the estimate
-    let tot_inline_tracks = negative_implicit_inline_tracks + explicit_inline_tracks + positive_implicit_inline_tracks;
+    let tot_inline_tracks =
+        negative_implicit_inline_tracks + explicit_inline_tracks + positive_implicit_inline_tracks;
     if tot_inline_tracks < col_max_span {
-        positive_implicit_inline_tracks = col_max_span - explicit_inline_tracks - negative_implicit_inline_tracks;
+        positive_implicit_inline_tracks =
+            col_max_span - explicit_inline_tracks - negative_implicit_inline_tracks;
     }
 
-    let tot_block_tracks = negative_implicit_block_tracks + explicit_block_tracks + positive_implicit_block_tracks;
+    let tot_block_tracks =
+        negative_implicit_block_tracks + explicit_block_tracks + positive_implicit_block_tracks;
     if tot_block_tracks < row_max_span {
-        positive_implicit_block_tracks = row_max_span - explicit_block_tracks - negative_implicit_block_tracks;
+        positive_implicit_block_tracks =
+            row_max_span - explicit_block_tracks - negative_implicit_block_tracks;
     }
 
-    let column_counts =
-        TrackCounts::from_raw(negative_implicit_inline_tracks, explicit_inline_tracks, positive_implicit_inline_tracks);
+    let column_counts = TrackCounts::from_raw(
+        negative_implicit_inline_tracks,
+        explicit_inline_tracks,
+        positive_implicit_inline_tracks,
+    );
 
-    let row_counts =
-        TrackCounts::from_raw(negative_implicit_block_tracks, explicit_block_tracks, positive_implicit_block_tracks);
+    let row_counts = TrackCounts::from_raw(
+        negative_implicit_block_tracks,
+        explicit_block_tracks,
+        positive_implicit_block_tracks,
+    );
 
     (column_counts, row_counts)
 }
@@ -67,7 +84,14 @@ fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
     explicit_col_count: u16,
     explicit_row_count: u16,
     direction: Direction,
-) -> (OriginZeroLine, OriginZeroLine, u16, OriginZeroLine, OriginZeroLine, u16) {
+) -> (
+    OriginZeroLine,
+    OriginZeroLine,
+    u16,
+    OriginZeroLine,
+    OriginZeroLine,
+    u16,
+) {
     let (mut col_min, mut col_max, mut col_max_span) = (OriginZeroLine(0), OriginZeroLine(0), 0);
     let (mut row_min, mut row_max, mut row_max_span) = (OriginZeroLine(0), OriginZeroLine(0), 0);
     children_iter.for_each(|child_style| {
@@ -83,7 +107,9 @@ fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
 
         // Placement mirrors horizontal spans in RTL, so mirror known column line bounds here
         // to keep implicit-grid pre-sizing consistent with actual placement.
-        if direction.is_rtl() && (child_col_min != OriginZeroLine(0) || child_col_max != OriginZeroLine(0)) {
+        if direction.is_rtl()
+            && (child_col_min != OriginZeroLine(0) || child_col_max != OriginZeroLine(0))
+        {
             let explicit_col_end_line = explicit_col_count as i16;
             let mirrored_min = OriginZeroLine(explicit_col_end_line - child_col_max.0);
             let mirrored_max = OriginZeroLine(explicit_col_end_line - child_col_min.0);
@@ -99,7 +125,14 @@ fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
         row_max_span = max(row_max_span, child_row_span);
     });
 
-    (col_min, col_max, col_max_span, row_min, row_max, row_max_span)
+    (
+        col_min,
+        col_max,
+        col_max_span,
+        row_min,
+        row_max,
+        row_max_span,
+    )
 }
 
 /// Helper function for `compute_grid_size_estimate`
@@ -193,7 +226,13 @@ mod tests {
 
         #[test]
         fn child_min_max_line_auto() {
-            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(Line { start: line(5), end: span(6) }, 6);
+            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(
+                Line {
+                    start: line(5),
+                    end: span(6),
+                },
+                6,
+            );
             assert_eq!(min_col, OriginZeroLine(4));
             assert_eq!(max_col, OriginZeroLine(10));
             assert_eq!(span, 1);
@@ -201,7 +240,13 @@ mod tests {
 
         #[test]
         fn child_min_max_line_negative_track() {
-            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(Line { start: line(-5), end: span(3) }, 6);
+            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(
+                Line {
+                    start: line(-5),
+                    end: span(3),
+                },
+                6,
+            );
             assert_eq!(min_col, OriginZeroLine(2));
             assert_eq!(max_col, OriginZeroLine(5));
             assert_eq!(span, 1);
@@ -222,8 +267,12 @@ mod tests {
                 (line(1), span(2), line(2), auto()).into_grid_child(),
                 (line(-4), auto(), line(-2), auto()).into_grid_child(),
             ];
-            let (inline, block) =
-                compute_grid_size_estimate(explicit_col_count, explicit_row_count, Direction::Ltr, child_styles.iter());
+            let (inline, block) = compute_grid_size_estimate(
+                explicit_col_count,
+                explicit_row_count,
+                Direction::Ltr,
+                child_styles.iter(),
+            );
             assert_eq!(inline.negative_implicit, 0);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);
@@ -240,8 +289,12 @@ mod tests {
                 (line(-6), span(2), line(-8), auto()).into_grid_child(),
                 (line(4), auto(), line(3), auto()).into_grid_child(),
             ];
-            let (inline, block) =
-                compute_grid_size_estimate(explicit_col_count, explicit_row_count, Direction::Ltr, child_styles.iter());
+            let (inline, block) = compute_grid_size_estimate(
+                explicit_col_count,
+                explicit_row_count,
+                Direction::Ltr,
+                child_styles.iter(),
+            );
             assert_eq!(inline.negative_implicit, 1);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);

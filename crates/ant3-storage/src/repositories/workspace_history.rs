@@ -22,7 +22,10 @@ pub fn record(
     before: Option<&[u8]>,
 ) -> PResult<()> {
     if let Some(bytes) = before {
-        tx.execute("INSERT OR IGNORE INTO workspace_versions VALUES(?,?)", params![previous, bytes])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO workspace_versions VALUES(?,?)",
+            params![previous, bytes],
+        )?;
     }
     tx.execute(
         "INSERT INTO workspace_changes(path,task_id,run_id,previous_digest,digest,created_at) VALUES(?,?,?,?,?,?)",
@@ -31,14 +34,20 @@ pub fn record(
     Ok(())
 }
 
-pub fn changes(tx: &Transaction<'_>, task: Option<&str>, path: Option<&str>, before: i64) -> PResult<Value> {
+pub fn changes(
+    tx: &Transaction<'_>,
+    task: Option<&str>,
+    path: Option<&str>,
+    before: i64,
+) -> PResult<Value> {
     let mut statement = tx.prepare(
         "SELECT json_object('seq',seq,'path',path,'task_id',nullif(task_id,''),'run_id',run_id,
          'previous_digest',previous_digest,'digest',digest,'created_at',created_at)
          FROM workspace_changes WHERE (?1 IS NULL OR task_id=?1) AND (?2 IS NULL OR path=?2)
          AND seq<?3 ORDER BY seq DESC LIMIT 201",
     )?;
-    let mut rows = statement.query_map(params![task, path, before], |row| row.get::<_, String>(0))?
+    let mut rows = statement
+        .query_map(params![task, path, before], |row| row.get::<_, String>(0))?
         .map(|row| Ok(serde_json::from_str::<Value>(&row?)?))
         .collect::<PResult<Vec<_>>>()?;
     let next = (rows.len() > 200).then(|| rows[199]["seq"].clone());

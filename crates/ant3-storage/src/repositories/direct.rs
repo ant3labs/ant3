@@ -88,8 +88,8 @@ pub fn queue_direct_tx(
         }
         return Ok(serde_json::from_str(&response)?);
     }
-    let profile = instance_profile_tx(tx, instance)?
-        .ok_or_else(|| fault(404, "instance_not_found"))?;
+    let profile =
+        instance_profile_tx(tx, instance)?.ok_or_else(|| fault(404, "instance_not_found"))?;
     if profile.0 != "ready" {
         return Err(fault(409, "direct_instance_unavailable"));
     }

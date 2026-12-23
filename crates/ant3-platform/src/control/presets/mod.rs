@@ -2,17 +2,17 @@
 mod config;
 pub use config::PresetPatch;
 mod types;
-pub use types::{Bundle, Preset};
 use ant3_plugin_api::execution::{Configuration, PluginRef};
+pub use types::{Bundle, Preset};
 mod schema;
 pub(crate) use config::instantiate_configured_storage;
 
-use ant3_storage::error::{PResult, fault};
-use ant3_storage::now;
 use crate::core_host::roles::AntKind;
+use crate::store::Store;
 use ant3_models::Protocol;
 use ant3_plugin_api::identity::valid_name;
-use crate::store::Store;
+use ant3_storage::error::{PResult, fault};
+use ant3_storage::now;
 use schema::{check_schema, validate_value};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -44,14 +44,23 @@ struct Draft {
 /// Read legacy single bindings and current ordered multi-bindings uniformly.
 pub(crate) fn is_retired(snapshot: &Value) -> bool {
     (snapshot["name"].as_str(), snapshot["version"].as_str())
-        == (Some(AntKind::LEGACY_DEFAULT.0), Some(AntKind::LEGACY_DEFAULT.1))
+        == (
+            Some(AntKind::LEGACY_DEFAULT.0),
+            Some(AntKind::LEGACY_DEFAULT.1),
+        )
         || snapshot["protocol"] == "codex-cli"
         || snapshot["codex_cli"] == true
         || snapshot["plugin"]["id"] == "external.codex"
-        || ant3_plugin_api::execution::bindings(snapshot).iter().any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
+        || ant3_plugin_api::execution::bindings(snapshot)
+            .iter()
+            .any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
         || snapshot["configuration"]["plugins"]
             .as_array()
-            .is_some_and(|plugins| plugins.iter().any(|plugin| plugin["id"] == "external.codex"))
+            .is_some_and(|plugins| {
+                plugins
+                    .iter()
+                    .any(|plugin| plugin["id"] == "external.codex")
+            })
 }
 
 fn ensure_active(snapshot: &Value) -> PResult<()> {
@@ -94,7 +103,10 @@ pub(crate) fn lock_plugin_storage(store: &Store, reference: &PluginRef) -> PResu
     if !valid_name(&reference.id) || !valid_name(&reference.version) {
         return Err(fault(400, "invalid_plugin_reference"));
     }
-    if let Some((body, digest)) = store.database().prompt_bundle(&reference.id, &reference.version)? {
+    if let Some((body, digest)) = store
+        .database()
+        .prompt_bundle(&reference.id, &reference.version)?
+    {
         let mut value: Value = serde_json::from_str(&body)?;
         value["digest"] = digest.into();
         return Ok(value);
@@ -149,7 +161,9 @@ fn parameter_contract(snapshot: &Value) -> PResult<()> {
     let properties = schema["properties"]
         .as_object()
         .ok_or_else(|| fault(400, "invalid_parameters_schema"))?;
-    if properties.len() > crate::limits::PRESET_PARAMETER_COUNT || properties.keys().any(|k| !valid_name(k)) {
+    if properties.len() > crate::limits::PRESET_PARAMETER_COUNT
+        || properties.keys().any(|k| !valid_name(k))
+    {
         return Err(fault(400, "invalid_parameter_names"));
     }
     if let Some(defaults) = defaults {
@@ -248,24 +262,33 @@ fn refresh_default_role(definition: &mut Value) {
     let (name, version) = AntKind::Soldier.preset();
     if definition["name"] == name && definition["version"] == version {
         let (purpose, objective, instructions) = builtin_definition(AntKind::Soldier);
-        if definition["purpose"] == "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。" {
+        if definition["purpose"] == "兵蚁（Soldier）：独立验收结果，检查安全与权限边界。"
+        {
             definition["purpose"] = json!(purpose);
         }
-        if definition["objective"] == "根据冻结证据核对交付、验收条件和涉及的操作边界。" {
+        if definition["objective"] == "根据冻结证据核对交付、验收条件和涉及的操作边界。"
+        {
             definition["objective"] = json!(objective);
         }
-        if definition["instructions"] == "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established." {
+        if definition["instructions"]
+            == "Check the claimed deliverables against the acceptance criteria. Look for evidence of actions beyond the task's scope or authority, unsafe side effects, and sensitive information exposure. Cite concrete evidence for any finding and report unknown if a required check cannot be established."
+        {
             definition["instructions"] = json!(instructions);
         }
         return;
     }
     let (name, version) = AntKind::Queen.preset();
-    if definition["name"] != name || definition["version"] != version { return; }
+    if definition["name"] != name || definition["version"] != version {
+        return;
+    }
     let (_, objective, instructions) = builtin_definition(AntKind::Queen);
-    if definition["objective"] == "使用实例工作区的基础读写能力完成简单请求。" {
+    if definition["objective"] == "使用实例工作区的基础读写能力完成简单请求。"
+    {
         definition["objective"] = json!(objective);
     }
-    if definition["instructions"] == "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result." {
+    if definition["instructions"]
+        == "Read, write or edit text within your own workspace. Keep work within the supplied scope and report the result."
+    {
         definition["instructions"] = json!(instructions);
     }
 }
@@ -275,15 +298,19 @@ impl Store {
         let mut presets = self.list("presets")?;
         for preset in &mut presets {
             refresh_default_role(&mut preset["definition"]);
-            if let Some(skills) = preset.get_mut("configuration")
-                .and_then(|config| config.get_mut("skills")).and_then(Value::as_array_mut)
+            if let Some(skills) = preset
+                .get_mut("configuration")
+                .and_then(|config| config.get_mut("skills"))
+                .and_then(Value::as_array_mut)
             {
                 skills.retain(|skill| skill != "writing");
             }
             let Some(kind) = AntKind::ALL.into_iter().find(|kind| {
                 let (name, version) = kind.preset();
                 preset["name"] == name && preset["version"] == version
-            }) else { continue };
+            }) else {
+                continue;
+            };
             let (purpose, objective, _) = builtin_definition(kind);
             for (field, original) in [("purpose", purpose), ("objective", objective)] {
                 if preset["definition"][field] == original {
@@ -297,7 +324,8 @@ impl Store {
     pub fn seed_builtin_presets(&self, protocol: &Protocol) -> PResult<()> {
         let (old, version) = AntKind::LEGACY_QUEEN;
         let (queen, _) = AntKind::Queen.preset();
-        self.database().seed_builtin_preset_compat(old, queen, version)?;
+        self.database()
+            .seed_builtin_preset_compat(old, queen, version)?;
         for kind in AntKind::ALL {
             let (name, version) = kind.preset();
             let exists = self.database().preset_exists(name, version)?;
@@ -349,7 +377,9 @@ impl Store {
         }
         ensure_active(&input)?;
         if let Some((body, retired)) = self.database().preset_record(&draft.name, &draft.version)? {
-            if retired { return Err(fault(410, "preset_retired")); }
+            if retired {
+                return Err(fault(410, "preset_retired"));
+            }
             let stored: Value = serde_json::from_str(&body)?;
             let legacy = serde_json::to_value(core(&stored)?)?;
             if stored.get("publication").unwrap_or(&legacy) != &input {
@@ -380,7 +410,9 @@ impl Store {
         if let Some(parent) = &draft.extends {
             lineage.push(json!({"name":parent.name,"version":parent.version}));
             if lineage.len() > crate::limits::PRESET_INHERITANCE_DEPTH
-                || lineage.iter().any(|p| p["name"] == draft.name && p["version"] == draft.version)
+                || lineage
+                    .iter()
+                    .any(|p| p["name"] == draft.name && p["version"] == draft.version)
             {
                 return Err(fault(400, "preset_inheritance_depth_or_cycle"));
             }
@@ -453,7 +485,14 @@ impl Store {
         let object = snapshot
             .as_object_mut()
             .ok_or_else(|| fault(500, "invalid_preset_snapshot"))?;
-        for key in ["plugin_snapshot", "plugin_snapshots", "plugins", "extends", "lineage", "publication"] {
+        for key in [
+            "plugin_snapshot",
+            "plugin_snapshots",
+            "plugins",
+            "extends",
+            "lineage",
+            "publication",
+        ] {
             object.remove(key);
         }
         snapshot["plugin"] = if references.len() == 1 {

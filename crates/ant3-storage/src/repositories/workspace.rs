@@ -24,28 +24,48 @@ pub fn owner_task(tx: &Transaction<'_>, instance: &str) -> PResult<Option<String
 
 pub fn task_peers(tx: &Transaction<'_>, task: &str) -> PResult<Vec<String>> {
     let mut statement=tx.prepare("SELECT instance_id FROM board_members WHERE claimed_task_id=? ORDER BY invitation_order DESC,rowid DESC")?;
-    statement.query_map([task], |row| row.get(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+    statement
+        .query_map([task], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub fn catalog(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
     let mut statement=tx.prepare("SELECT json_object('id',i.id,'preset_name',i.preset_name,'state',i.state,'artifact_count',(SELECT count(*) FROM workspace_artifacts a WHERE a.instance_id=i.id)) FROM instances i ORDER BY i.created_at DESC LIMIT 200")?;
-    statement.query_map([], |row| row.get::<_,String>(0))?.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
 }
 
-pub fn artifacts(tx: &Transaction<'_>, instance: Option<&str>, limit: usize) -> PResult<Vec<String>> {
-    let mut statement=if let Some(_instance) = instance {
+pub fn artifacts(
+    tx: &Transaction<'_>,
+    instance: Option<&str>,
+    limit: usize,
+) -> PResult<Vec<String>> {
+    let mut statement = if let Some(_instance) = instance {
         tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC LIMIT {limit}"))?
     } else {
         tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id LIMIT {limit}"))?
     };
-    if let Some(instance)=instance { statement.query_map([instance], |row| row.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into) } else { statement.query_map([], |row| row.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>().map_err(Into::into) }
+    if let Some(instance) = instance {
+        statement
+            .query_map([instance], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    } else {
+        statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
 }
 
-pub fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<Option<(String,Vec<u8>)>> {
+pub fn artifact_data(tx: &Transaction<'_>, id: &str) -> PResult<Option<(String, Vec<u8>)>> {
     Ok(tx.query_row(&format!("SELECT {META},CAST(a.content AS BLOB) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"), [id], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
-pub fn artifact_metadata(tx: &Transaction<'_>, id: &str) -> PResult<Option<(String,i64)>> {
+pub fn artifact_metadata(tx: &Transaction<'_>, id: &str) -> PResult<Option<(String, i64)>> {
     Ok(tx.query_row(&format!("SELECT {META},a.rowid FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.id=?"), [id], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
@@ -54,16 +74,41 @@ pub fn shared_instance(tx: &Transaction<'_>, first: &str, second: &str) -> PResu
 }
 
 pub fn claimed_root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL", [run], |row| row.get(0)).optional()?)
+    Ok(tx
+        .query_row(
+            "SELECT root_id FROM board_members WHERE run_id=? AND claimed_task_id IS NOT NULL",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
-pub fn published_rows(tx: &Transaction<'_>, before: Option<i64>) -> PResult<Vec<(i64,String,Option<String>)>> {
+pub fn published_rows(
+    tx: &Transaction<'_>,
+    before: Option<i64>,
+) -> PResult<Vec<(i64, String, Option<String>)>> {
     let mut statement=tx.prepare(&format!("SELECT a.rowid,{META},coalesce((SELECT m.root_id FROM board_members m WHERE m.run_id=r.id LIMIT 1),(SELECT t.root_id FROM board_tasks t WHERE t.run_id=r.id LIMIT 1)) FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.rowid<coalesce(?,9223372036854775807) ORDER BY a.rowid DESC LIMIT 51"))?;
-    statement.query_map([before], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>().map_err(Into::into)
+    statement
+        .query_map([before], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn insert_artifact_blob(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, len: u64, digest: &str, bytes: usize, at: i64) -> PResult<i64> {
+pub fn insert_artifact_blob(
+    tx: &Transaction<'_>,
+    id: &str,
+    instance: &str,
+    run: &str,
+    kind: &str,
+    name: &str,
+    path: Option<&str>,
+    media: &str,
+    len: u64,
+    digest: &str,
+    bytes: usize,
+    at: i64,
+) -> PResult<i64> {
     tx.execute("INSERT INTO workspace_artifacts(id,instance_id,run_id,kind,name,path,media_type,content,digest,bytes,created_at) VALUES(?,?,?,?,?,?,?,zeroblob(?),?,?,?)", rusqlite::params![id,instance,run,kind,name,path,media,len,digest,bytes,at])?;
     Ok(tx.last_insert_rowid())
 }
@@ -83,22 +128,48 @@ pub fn insert_artifact_blob_from_reader(
     at: i64,
     reader: &mut impl Read,
 ) -> PResult<()> {
-    let rowid = insert_artifact_blob(tx, id, instance, run, kind, name, path, media, len, digest, len as usize, at)?;
+    let rowid = insert_artifact_blob(
+        tx,
+        id,
+        instance,
+        run,
+        kind,
+        name,
+        path,
+        media,
+        len,
+        digest,
+        len as usize,
+        at,
+    )?;
     let mut blob = tx.blob_open("main", "workspace_artifacts", "content", rowid, false)?;
     let mut source = reader.take(len + 1);
     let mut hash = Sha256::new();
     let mut total = 0u64;
     let mut buffer = vec![0u8; 1024 * 1024];
     loop {
-        let count = source.read(&mut buffer).map_err(|_| crate::fault(500, "workspace_io_error"))?;
-        if count == 0 { break; }
+        let count = source
+            .read(&mut buffer)
+            .map_err(|_| crate::fault(500, "workspace_io_error"))?;
+        if count == 0 {
+            break;
+        }
         total += count as u64;
-        blob.write_all(&buffer[..count]).map_err(|_| crate::fault(500, "workspace_io_error"))?;
+        blob.write_all(&buffer[..count])
+            .map_err(|_| crate::fault(500, "workspace_io_error"))?;
         hash.update(&buffer[..count]);
-        if total > len { return Err(crate::fault(409, "workspace_artifact_changed")); }
+        if total > len {
+            return Err(crate::fault(409, "workspace_artifact_changed"));
+        }
     }
     blob.close()?;
-    let actual = format!("sha256:{}", hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    let actual = format!(
+        "sha256:{}",
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
     if total != len || actual != digest {
         return Err(crate::fault(409, "workspace_artifact_changed"));
     }
@@ -106,7 +177,20 @@ pub fn insert_artifact_blob_from_reader(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn insert_artifact_value(tx: &Transaction<'_>, id: &str, instance: &str, run: &str, kind: &str, name: &str, path: Option<&str>, media: &str, content: ArtifactContent, digest: &str, bytes: usize, at: i64) -> PResult<()> {
+pub fn insert_artifact_value(
+    tx: &Transaction<'_>,
+    id: &str,
+    instance: &str,
+    run: &str,
+    kind: &str,
+    name: &str,
+    path: Option<&str>,
+    media: &str,
+    content: ArtifactContent,
+    digest: &str,
+    bytes: usize,
+    at: i64,
+) -> PResult<()> {
     let content = match content {
         ArtifactContent::Null => rusqlite::types::Value::Null,
         ArtifactContent::Text(text) => rusqlite::types::Value::Text(text),
@@ -152,7 +236,9 @@ pub fn publish_artifact_value(
     database.immediate_transaction(|tx| {
         let instance = instance_for_run(tx, run)
             .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
-        if let Some((old, body)) = crate::repositories::commands::workspace_command_response(tx, run, key)? {
+        if let Some((old, body)) =
+            crate::repositories::commands::workspace_command_response(tx, run, key)?
+        {
             if old != fingerprint {
                 return Err(crate::fault(409, "idempotency_conflict"));
             }
@@ -167,7 +253,11 @@ pub fn publish_artifact_value(
             .ok_or_else(|| crate::fault(500, "workspace_artifact_missing"))?;
         let value = artifact_value(&meta, checksum)?;
         crate::repositories::commands::insert_workspace_command(
-            tx, run, key, fingerprint, &value.to_string(),
+            tx,
+            run,
+            key,
+            fingerprint,
+            &value.to_string(),
         )?;
         crate::repositories::events::append_tx(
             tx,
@@ -198,7 +288,9 @@ pub fn publish_artifact_blob<R: Read>(
     database.immediate_transaction(|tx| {
         let instance = instance_for_run(tx, run)
             .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
-        if let Some((old, body)) = crate::repositories::commands::workspace_command_response(tx, run, key)? {
+        if let Some((old, body)) =
+            crate::repositories::commands::workspace_command_response(tx, run, key)?
+        {
             if old != fingerprint {
                 return Err(crate::fault(409, "idempotency_conflict"));
             }
@@ -213,7 +305,11 @@ pub fn publish_artifact_blob<R: Read>(
             .ok_or_else(|| crate::fault(500, "workspace_artifact_missing"))?;
         let value = artifact_value(&meta, checksum)?;
         crate::repositories::commands::insert_workspace_command(
-            tx, run, key, fingerprint, &value.to_string(),
+            tx,
+            run,
+            key,
+            fingerprint,
+            &value.to_string(),
         )?;
         crate::repositories::events::append_tx(
             tx,
@@ -243,7 +339,18 @@ impl crate::Database {
         at: i64,
     ) -> PResult<Value> {
         publish_artifact_value(
-            self, run, key, fingerprint, kind, name, path, media, content, checksum, bytes, at,
+            self,
+            run,
+            key,
+            fingerprint,
+            kind,
+            name,
+            path,
+            media,
+            content,
+            checksum,
+            bytes,
+            at,
         )
     }
 
@@ -263,7 +370,18 @@ impl crate::Database {
         reader: &mut R,
     ) -> PResult<Value> {
         publish_artifact_blob(
-            self, run, key, fingerprint, kind, name, path, media, len, checksum, at, reader,
+            self,
+            run,
+            key,
+            fingerprint,
+            kind,
+            name,
+            path,
+            media,
+            len,
+            checksum,
+            at,
+            reader,
         )
     }
 

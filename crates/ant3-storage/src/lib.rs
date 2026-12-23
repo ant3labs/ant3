@@ -8,8 +8,8 @@ use std::{
 
 pub mod database;
 pub mod error;
-pub mod repositories;
 pub mod registry;
+pub mod repositories;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 46;
 
@@ -167,7 +167,8 @@ impl Database {
                     lease.generation,
                     &lease.token,
                     now(),
-                )? else {
+                )?
+                else {
                     return Err(fault(409, "run_lease_lost"));
                 };
                 if !dispatched {
@@ -192,20 +193,20 @@ impl Database {
             .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
                 r.get::<_, String>(0)
             })
-            .optional()
-            ?;
+            .optional()?;
         let previous = previous
             .map(|body| serde_json::from_str::<Value>(&body))
-            .transpose()
-            ?
+            .transpose()?
             .unwrap_or_else(|| json!({}));
         if previous["revision"].as_u64().unwrap_or_default() != expected_revision {
             return Err(fault(409, "session_conflict"));
         }
         let mut saved = session.clone();
-        saved["revision"] = json!(expected_revision
-            .checked_add(1)
-            .ok_or_else(|| fault(500, "session_revision_overflow"))?);
+        saved["revision"] = json!(
+            expected_revision
+                .checked_add(1)
+                .ok_or_else(|| fault(500, "session_revision_overflow"))?
+        );
         let body = serde_json::to_string(&saved)?;
         tx.execute("INSERT INTO sessions(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",params![id,body])?;
         Ok(())

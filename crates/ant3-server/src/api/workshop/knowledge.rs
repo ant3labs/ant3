@@ -74,7 +74,7 @@ pub(in crate::api) async fn search(
     Extension(g): Extension<Group>,
     Json(input): Json<Search>,
 ) -> PResult<Json<Value>> {
-    let _core=app.store.require_core_operation()?;
+    let _core = app.store.require_core_operation()?;
     validate(&input)?;
     let mut sources = vec![json!({"device":g.device,"items":lookup(&app.store,&input)?})];
     let mut calls = FuturesUnordered::new();
@@ -156,12 +156,14 @@ pub(super) fn replace(
     }
     let rows = owned
         .iter()
-        .map(|(topic, aspect, body)| ant3_storage::repositories::workshop::WorkshopKnowledgeRow {
-            topic,
-            aspect,
-            body,
-            seen: now(),
-        })
+        .map(
+            |(topic, aspect, body)| ant3_storage::repositories::workshop::WorkshopKnowledgeRow {
+                topic,
+                aspect,
+                body,
+                seen: now(),
+            },
+        )
         .collect::<Vec<_>>();
     store.replace_workshop_knowledge(&g.workshop, &m.id, &rows)?;
     Ok(())

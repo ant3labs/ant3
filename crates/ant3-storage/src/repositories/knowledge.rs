@@ -54,7 +54,11 @@ impl crate::Database {
     pub fn knowledge_body_by_id(&self, id: &str) -> PResult<Option<Option<String>>> {
         let connection = self.lock()?;
         Ok(connection
-            .query_row("SELECT body FROM colony_knowledge WHERE id=?", [id], |row| row.get(0))
+            .query_row(
+                "SELECT body FROM colony_knowledge WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 
@@ -105,7 +109,11 @@ impl crate::Database {
 
 pub fn body_by_id(tx: &Transaction<'_>, id: &str) -> PResult<Option<Option<String>>> {
     Ok(tx
-        .query_row("SELECT body FROM colony_knowledge WHERE id=?", [id], |row| row.get(0))
+        .query_row(
+            "SELECT body FROM colony_knowledge WHERE id=?",
+            [id],
+            |row| row.get(0),
+        )
         .optional()?)
 }
 
@@ -177,8 +185,16 @@ impl crate::Database {
                 }
                 (Some(_), Some(_)) | (None, None) => {}
             }
-            save(tx, &write.id, write.revision, write.updated_at, &write.body,
-                &write.topic, &write.aspect, &write.content)
+            save(
+                tx,
+                &write.id,
+                write.revision,
+                write.updated_at,
+                &write.body,
+                &write.topic,
+                &write.aspect,
+                &write.content,
+            )
         })
     }
 
@@ -226,7 +242,11 @@ pub fn clear_body(tx: &Transaction<'_>, id: &str, at: i64) -> PResult<()> {
 }
 
 pub fn task_title(tx: &Transaction<'_>, task: &str) -> PResult<String> {
-    Ok(tx.query_row("SELECT title FROM board_tasks WHERE id=?", [task], |row| row.get(0))?)
+    Ok(
+        tx.query_row("SELECT title FROM board_tasks WHERE id=?", [task], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 pub fn source_counts(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
@@ -237,10 +257,7 @@ pub fn source_counts(tx: &Transaction<'_>, run: &str) -> PResult<Value> {
     )?)
 }
 
-pub fn live_workshop_facts(
-    tx: &Transaction<'_>,
-    since: i64,
-) -> PResult<Vec<(String, String)>> {
+pub fn live_workshop_facts(tx: &Transaction<'_>, since: i64) -> PResult<Vec<(String, String)>> {
     let enabled: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='workshop_knowledge')
             AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='workshop_membership')",
@@ -315,11 +332,7 @@ pub struct PrivateMemoryWrite {
 }
 
 impl crate::Database {
-    pub fn save_private_memories(
-        &self,
-        rows: &[PrivateMemoryWrite],
-        at: i64,
-    ) -> PResult<usize> {
+    pub fn save_private_memories(&self, rows: &[PrivateMemoryWrite], at: i64) -> PResult<usize> {
         self.immediate_transaction(|tx| {
             let mut saved = 0;
             for row in rows {
@@ -373,9 +386,15 @@ pub fn private_memory(tx: &Transaction<'_>, at: i64) -> PResult<Vec<PrivateMemor
     statement
         .query_map([at], |row| {
             Ok(PrivateMemoryRecord {
-                kind: row.get(0)?, scope: row.get(1)?, name: row.get(2)?, text: row.get(3)?,
-                source_run: row.get(4)?, evidence: row.get(5)?, observed_at: row.get(6)?,
-                corrected: row.get(7)?, confirmations: row.get(8)?,
+                kind: row.get(0)?,
+                scope: row.get(1)?,
+                name: row.get(2)?,
+                text: row.get(3)?,
+                source_run: row.get(4)?,
+                evidence: row.get(5)?,
+                observed_at: row.get(6)?,
+                corrected: row.get(7)?,
+                confirmations: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()

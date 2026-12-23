@@ -204,10 +204,7 @@ pub(crate) struct WebFont {
     pub italic: Option<bool>,
 }
 
-type FontDatabase = (
-    cosmic_text::fontdb::Database,
-    HashMap<String, LoadedFamily>,
-);
+type FontDatabase = (cosmic_text::fontdb::Database, HashMap<String, LoadedFamily>);
 type FontDeclaration = (
     cosmic_text::fontdb::ID,
     Option<String>,
@@ -309,8 +306,8 @@ fn register_loaded_faces(
         let shape_weight = face.weight.0;
         let metrics = font_metrics(database, id)
             .unwrap_or_else(|| bundled_face_metrics(internal_name.as_ref()));
-        let italic = declared_italic
-            .unwrap_or(!matches!(face.style, cosmic_text::fontdb::Style::Normal));
+        let italic =
+            declared_italic.unwrap_or(!matches!(face.style, cosmic_text::fontdb::Style::Normal));
         let weight = declared_weight.unwrap_or((shape_weight, shape_weight));
         let declared_names: Vec<String> = declared_family
             .map(|name| vec![name])
@@ -343,19 +340,16 @@ fn base_font_database(load_emoji: bool) -> &'static FontDatabase {
             SANS_R, SANS_B, SANS_O, SANS_BO, SERIF_R, SERIF_B, SERIF_O, SERIF_BO, MONO_R, MONO_B,
             MONO_O, MONO_BO, SYSTEM_R, SYSTEM_B,
         ] {
-            for id in database
-                .load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)))
+            for id in
+                database.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)))
             {
                 declarations.push((id, None, None, None));
             }
         }
         declarations.extend(
-            load_font_directories(
-                &mut database,
-                FONT_DIRECTORIES.get_or_init(Vec::new),
-            )
-            .into_iter()
-            .map(|id| (id, None, None, None)),
+            load_font_directories(&mut database, FONT_DIRECTORIES.get_or_init(Vec::new))
+                .into_iter()
+                .map(|id| (id, None, None, None)),
         );
         let loaded_families = register_loaded_faces(&database, declarations);
         database.set_sans_serif_family(FAMILY);
@@ -407,10 +401,7 @@ fn web_font_signature(fonts: &[WebFont], load_emoji: bool) -> u64 {
     hasher.finish()
 }
 
-fn cached_web_font_database(
-    fonts: &[WebFont],
-    load_emoji: bool,
-) -> Option<Arc<CachedWebFontSet>> {
+fn cached_web_font_database(fonts: &[WebFont], load_emoji: bool) -> Option<Arc<CachedWebFontSet>> {
     let signature = web_font_signature(fonts, load_emoji);
     let candidates: Vec<_> = WEB_FONT_DATABASES
         .get_or_init(Default::default)
@@ -707,7 +698,13 @@ fn decoration_stroke(
         META_LINE_THROUGH => -size * 0.3,
         _ => (size * 0.12).max(1.0),
     };
-    (start, end, baseline + relative.1 + offset, (size / 14.0).max(1.0), color)
+    (
+        start,
+        end,
+        baseline + relative.1 + offset,
+        (size / 14.0).max(1.0),
+        color,
+    )
 }
 
 fn metadata_fill(metadata: usize) -> Option<usize> {
@@ -1100,7 +1097,10 @@ struct ReplacedItem {
 
 impl ReplacedItem {
     fn from_style(width: f32, height: f32, style: &LayoutStyle) -> Self {
-        Self::from_intrinsic(crate::ReplacedIntrinsic::from_dimensions(width, height), style)
+        Self::from_intrinsic(
+            crate::ReplacedIntrinsic::from_dimensions(width, height),
+            style,
+        )
     }
 
     fn from_intrinsic(intrinsic: crate::ReplacedIntrinsic, style: &LayoutStyle) -> Self {
@@ -1299,9 +1299,9 @@ impl TextEngine {
             let (mut db, mut loaded_families) = (*base_font_database(load_emoji)).clone();
             let mut declarations = Vec::new();
             for font in fonts {
-                for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(
-                    font.data.clone(),
-                )) {
+                for id in
+                    db.load_font_source(cosmic_text::fontdb::Source::Binary(font.data.clone()))
+                {
                     declarations.push((id, font.family.clone(), font.weight, font.italic));
                 }
             }
@@ -1924,11 +1924,9 @@ impl TextEngine {
                 && replaced.preferred_width.is_none()
                 && replaced.preferred_height.is_none()
                 && known.width.is_none())
-            .then(|| {
-                match available.width {
-                    taffy::AvailableSpace::Definite(width) => Some(width.max(0.0)),
-                    _ => replaced.ratio_only_available_width,
-                }
+            .then(|| match available.width {
+                taffy::AvailableSpace::Definite(width) => Some(width.max(0.0)),
+                _ => replaced.ratio_only_available_width,
             })
             .flatten();
             let mut size = replaced.size(taffy::Size {
@@ -2627,7 +2625,8 @@ fn collect_node_spans(
                 // descendant text; an element only sets its own via CSS.
                 underline: ctx.underline || style.and_then(|s| s.underline).unwrap_or(false),
                 overline: ctx.overline || style.and_then(|style| style.overline).unwrap_or(false),
-                line_through: ctx.line_through || style.and_then(|style| style.line_through).unwrap_or(false),
+                line_through: ctx.line_through
+                    || style.and_then(|style| style.line_through).unwrap_or(false),
                 transform: style
                     .and_then(|s| s.text_transform)
                     .unwrap_or(ctx.transform),
@@ -3487,13 +3486,7 @@ impl TextEngine {
             return;
         };
         let clip = clip_override.or(item.clip);
-        if !inline_item_may_intersect_surface(
-            item,
-            offset,
-            clip,
-            pixmap.height(),
-            raster_scale,
-        ) {
+        if !inline_item_may_intersect_surface(item, offset, clip, pixmap.height(), raster_scale) {
             return;
         }
         let (ox, oy) = (
@@ -3590,7 +3583,10 @@ impl TextEngine {
                     continue;
                 }
                 active_decorations = decoration_flags;
-                for (index, flag) in [META_UNDERLINE, META_OVERLINE, META_LINE_THROUGH].into_iter().enumerate() {
+                for (index, flag) in [META_UNDERLINE, META_OVERLINE, META_LINE_THROUGH]
+                    .into_iter()
+                    .enumerate()
+                {
                     let segment = &mut segments[index];
                     if decoration_flags & flag != 0 {
                         match segment {
@@ -3618,7 +3614,11 @@ impl TextEngine {
                     }
                 }
             }
-            for (segment, flag) in segments.into_iter().zip([META_UNDERLINE, META_OVERLINE, META_LINE_THROUGH]) {
+            for (segment, flag) in
+                segments
+                    .into_iter()
+                    .zip([META_UNDERLINE, META_OVERLINE, META_LINE_THROUGH])
+            {
                 if let Some(previous) = segment {
                     underlines.push(decoration_stroke(previous, base_y, flag));
                 }
@@ -3984,10 +3984,7 @@ mod tests {
         ] {
             let actual = engine.measure_text_with_wrap(item, width, wrap);
             let cached_entries = engine.items[item].measured.len();
-            assert_eq!(
-                engine.measure_text_with_wrap(item, width, wrap),
-                actual
-            );
+            assert_eq!(engine.measure_text_with_wrap(item, width, wrap), actual);
             assert_eq!(engine.items[item].measured.len(), cached_entries);
 
             let mut fresh = TextEngine::new();
@@ -4041,13 +4038,7 @@ mod tests {
 
         engine.items[item].origin.1 = -60.0;
         assert!(
-            inline_item_may_intersect_surface(
-                &engine.items[item],
-                (0.0, 0.0),
-                None,
-                100,
-                1.0,
-            ),
+            inline_item_may_intersect_surface(&engine.items[item], (0.0, 0.0), None, 100, 1.0,),
             "the four-em ink guard must preserve unusual glyph overhang"
         );
         engine.items[item].origin.1 = -500.0;
@@ -4067,13 +4058,7 @@ mod tests {
             1.0,
         ));
         assert!(
-            inline_item_may_intersect_surface(
-                &engine.items[item],
-                (0.0, -490.0),
-                None,
-                100,
-                1.0,
-            ),
+            inline_item_may_intersect_surface(&engine.items[item], (0.0, -490.0), None, 100, 1.0,),
             "the transform/layer translation must be applied before culling"
         );
 
@@ -4085,13 +4070,7 @@ mod tests {
                 offset: (0.0, -490.0),
             });
         assert!(
-            inline_item_may_intersect_surface(
-                &engine.items[item],
-                (0.0, 0.0),
-                None,
-                100,
-                1.0,
-            ),
+            inline_item_may_intersect_surface(&engine.items[item], (0.0, 0.0), None, 100, 1.0,),
             "a relatively positioned inline may move visible ink into the surface"
         );
         assert!(!inline_item_may_intersect_surface(
@@ -4337,9 +4316,7 @@ mod tests {
             height: None,
         };
         let measure =
-            |style: &LayoutStyle| {
-                ReplacedItem::from_style(512.0, 323.0, style).size(unknown)
-            };
+            |style: &LayoutStyle| ReplacedItem::from_style(512.0, 323.0, style).size(unknown);
 
         let max_height = LayoutStyle {
             max_height: Dimension::Px(128.0),
@@ -4781,8 +4758,7 @@ mod tests {
         let mut engine = TextEngine::new_with_web_fonts(&[
             WebFont {
                 data: Arc::new(
-                    include_bytes!("../../../vendor/cosmic-text/fonts/NotoSansArabic.ttf")
-                        .to_vec(),
+                    include_bytes!("../../../vendor/cosmic-text/fonts/NotoSansArabic.ttf").to_vec(),
                 ),
                 family: Some("Static Primary".to_string()),
                 weight: Some((400, 400)),

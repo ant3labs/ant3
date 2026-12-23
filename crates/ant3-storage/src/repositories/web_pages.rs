@@ -31,11 +31,7 @@ impl crate::Database {
     }
 }
 
-pub fn recovery_tx(
-    tx: &Transaction<'_>,
-    id: &str,
-    cycle: i64,
-) -> PResult<Option<Value>> {
+pub fn recovery_tx(tx: &Transaction<'_>, id: &str, cycle: i64) -> PResult<Option<Value>> {
     let run = tx
         .query_row(
             "SELECT json_extract(body,'$.previous_run_id') FROM events
@@ -98,19 +94,27 @@ pub fn recovery_tx(
     let mut room = 6144;
     for row in statement.query_map([&run], |row| {
         Ok((
-            row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-            row.get::<_, Option<u64>>(2)?, row.get::<_, String>(3)?,
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<u64>>(2)?,
+            row.get::<_, String>(3)?,
         ))
     })? {
         let (url, digest, offset, excerpt) = row?;
-        if !seen.insert(digest.clone()) { continue; }
+        if !seen.insert(digest.clone()) {
+            continue;
+        }
         let item = json!({"url":url,"digest":digest,"byte_offset":offset,"excerpt":excerpt});
         let size = item.to_string().len();
-        if size > room { continue; }
+        if size > room {
+            continue;
+        }
         room -= size;
         sources.push(item);
     }
-    Ok(Some(json!({"last_milestone":progress,"public_sources":sources})))
+    Ok(Some(
+        json!({"last_milestone":progress,"public_sources":sources}),
+    ))
 }
 
 impl crate::Database {

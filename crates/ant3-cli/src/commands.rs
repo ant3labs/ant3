@@ -533,9 +533,12 @@ pub async fn settings(args: SettingsArgs, data_dir: &Path, mode: Mode) -> Client
     let command = match args.action {
         SettingsAction::Workspace { path } => {
             let root = ant3_server::workspace_setting(data_dir, path.as_deref())?;
-            return mode.detail("Local workspace", serde_json::json!({
-                "workspace_root": root, "restart_required": path.is_some()
-            }));
+            return mode.detail(
+                "Local workspace",
+                serde_json::json!({
+                    "workspace_root": root, "restart_required": path.is_some()
+                }),
+            );
         }
         SettingsAction::Show => Command::SettingsShow,
         SettingsAction::Catalog => Command::SettingsCatalog,
@@ -594,11 +597,7 @@ fn read_file(path: PathBuf) -> ClientResult<Vec<u8>> {
             .read_to_end(&mut bytes)?;
     }
     if bytes.len() > CLI_INPUT_BYTES {
-        return Err(format!(
-            "input exceeds {} bytes",
-            CLI_INPUT_BYTES
-        )
-        .into());
+        return Err(format!("input exceeds {} bytes", CLI_INPUT_BYTES).into());
     }
     Ok(bytes)
 }

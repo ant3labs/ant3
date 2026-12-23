@@ -53,27 +53,26 @@ impl Database {
         call_id: &str,
         body: Value,
     ) -> PResult<()> {
-            let state: i64 = tx.query_row(
-                "SELECT coalesce(max(kind='execution.tool_completed'),-1) FROM events
+        let state: i64 = tx.query_row(
+            "SELECT coalesce(max(kind='execution.tool_completed'),-1) FROM events
                  WHERE subject=? AND kind IN ('execution.tool_started','execution.tool_completed')
                    AND json_extract(body,'$.worker_id')=?
                    AND json_extract(body,'$.data.call.name')=?
                    AND json_extract(body,'$.data.call.id')=?",
-                params![run, worker, name, call_id],
-                |row| row.get(0),
+            params![run, worker, name, call_id],
+            |row| row.get(0),
+        )?;
+        if state < 0 {
+            return Err(fault(409, "tool_not_started"));
+        }
+        if state == 0 {
+            tx.execute(
+                "INSERT INTO events(kind,subject,body,at) VALUES('execution.tool_completed',?,?,?)",
+                params![run, body.to_string(), crate::now()],
             )?;
-            if state < 0 {
-                return Err(fault(409, "tool_not_started"));
-            }
-            if state == 0 {
-                tx.execute(
-                    "INSERT INTO events(kind,subject,body,at) VALUES('execution.tool_completed',?,?,?)",
-                    params![run, body.to_string(), crate::now()],
-                )?;
-            }
-            Ok(())
+        }
+        Ok(())
     }
-
 
     pub fn events_after(&self, after: i64) -> PResult<Vec<Value>> {
         self.event_rows(

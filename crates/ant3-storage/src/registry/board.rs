@@ -1,9 +1,9 @@
 use crate::{Database, PResult, error::fault};
-use rusqlite::{OptionalExtension, params};
-use sha2::{Digest, Sha256};
-use serde_json::Value;
-use std::io::Write;
 use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::Write;
 
 #[derive(Clone)]
 pub struct BoardRegistry {

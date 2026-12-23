@@ -502,7 +502,9 @@ impl<'a> Element for DomElement<'a> {
             PseudoClass::Checked => {
                 self.tree
                     .form_control_checked(self.node_id)
-                    .unwrap_or_else(|| self.has_boolean_attr("checked") || self.has_boolean_attr("selected"))
+                    .unwrap_or_else(|| {
+                        self.has_boolean_attr("checked") || self.has_boolean_attr("selected")
+                    })
             }
             // Dynamic user-interaction pseudo-classes have no meaning against
             // a static DOM snapshot with no live user input.
@@ -736,7 +738,10 @@ impl DomTree {
         // called. Leaving this unset makes the selector crate use the document
         // element, so `root.querySelector(':scope .nested .item')` can treat
         // `root` itself as `.nested` and return direct children incorrectly.
-        if self.with_node(root, |node| node.is_element()).unwrap_or(false) {
+        if self
+            .with_node(root, |node| node.is_element())
+            .unwrap_or(false)
+        {
             context.scope_element = Some(DomElement::new(self, root).opaque());
         }
 
@@ -781,7 +786,10 @@ impl DomTree {
             NeedsSelectorFlags::No,
             MatchingForInvalidation::No,
         );
-        if self.with_node(root, |node| node.is_element()).unwrap_or(false) {
+        if self
+            .with_node(root, |node| node.is_element())
+            .unwrap_or(false)
+        {
             context.scope_element = Some(DomElement::new(self, root).opaque());
         }
         let mut results = Vec::new();
@@ -1829,11 +1837,7 @@ mod tests {
         let item = tree.get_element_by_id("item").unwrap();
         let unslotted = tree.get_element_by_id("unslotted").unwrap();
         let root = tree.attach_shadow_root(host, ShadowRootMode::Open).unwrap();
-        let slot = shadow_element(
-            &tree,
-            "slot",
-            &[("name", "title"), ("class", "outlet")],
-        );
+        let slot = shadow_element(&tree, "slot", &[("name", "title"), ("class", "outlet")]);
         let wrapper = shadow_element(&tree, "div", &[("class", "wrapper")]);
         tree.append_child(root, wrapper);
         tree.append_child(wrapper, slot);

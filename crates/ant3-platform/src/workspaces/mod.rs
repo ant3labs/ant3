@@ -2,22 +2,20 @@
 mod history;
 mod specs;
 
+use crate::store::Store;
+use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
+use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES as MAX_BYTES;
+use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use ant3_plugin_host::{WriteGuard, WriteKey};
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use crate::{
-    store::Store,
-};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use specs::{package, tool_specs};
-use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES as MAX_BYTES;
-use ant3_plugin_api::workspace::WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES;
-use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 pub fn digest(content: impl AsRef<[u8]>) -> String {
     format_digest(&Sha256::digest(content.as_ref()))
 }
-fn format_digest(bytes:&[u8]) -> String {
+fn format_digest(bytes: &[u8]) -> String {
     format!(
         "sha256:{}",
         bytes
@@ -53,26 +51,45 @@ impl Store {
         key: &str,
         write_file: impl FnOnce(&str) -> PResult<()>,
     ) -> PResult<Value> {
-        self.workspace_write_version(run,input,key,None,write_file)
+        self.workspace_write_version(run, input, key, None, write_file)
     }
 
-    pub fn workspace_write_version(&self,run:&str,input:&WriteInput,key:&str,expected:Option<&str>,
-        write_file:impl FnOnce(&str)->PResult<()>) -> PResult<Value> {
+    pub fn workspace_write_version(
+        &self,
+        run: &str,
+        input: &WriteInput,
+        key: &str,
+        expected: Option<&str>,
+        write_file: impl FnOnce(&str) -> PResult<()>,
+    ) -> PResult<Value> {
         if input.path.trim().is_empty() || input.content.len() > MAX_BYTES {
             return Err(fault(400, "invalid_workspace_write"));
         }
         let fingerprint = match expected {
-            Some(hash)=>format!("replace:{}",serde_json::to_string(&(input,hash))?),
-            None=>format!("write:{}", serde_json::to_string(input)?),
+            Some(hash) => format!("replace:{}", serde_json::to_string(&(input, hash))?),
+            None => format!("write:{}", serde_json::to_string(input)?),
         };
-        self.save_workspace_file(run, &input.path, key, &fingerprint, input.content.as_bytes(), write_file)
+        self.save_workspace_file(
+            run,
+            &input.path,
+            key,
+            &fingerprint,
+            input.content.as_bytes(),
+            write_file,
+        )
     }
 
     pub fn import_workspace_artifact(
-        &self, run: &str, path: &str, key: &str, artifact: &str,
+        &self,
+        run: &str,
+        path: &str,
+        key: &str,
+        artifact: &str,
         create: impl FnOnce(&str, &[u8]) -> PResult<()>,
     ) -> PResult<Value> {
-        if path.trim().is_empty() { return Err(fault(400, "invalid_workspace_write")); }
+        if path.trim().is_empty() {
+            return Err(fault(400, "invalid_workspace_write"));
+        }
         let meta = self.read_workspace_artifact(run, artifact)?;
         if meta["source_state"] != "completed" || meta["integrity_verified"] != true {
             return Err(fault(409, "workspace_artifact_not_ready"));
@@ -80,15 +97,22 @@ impl Store {
         drop(meta);
         let bytes = self.workspace_artifact_bytes(artifact)?;
         let fingerprint = format!("import:{}", json!([artifact, path]));
-        self.save_workspace_file(run, path, key, &fingerprint, &bytes, |instance| create(instance, &bytes))
+        self.save_workspace_file(run, path, key, &fingerprint, &bytes, |instance| {
+            create(instance, &bytes)
+        })
     }
 
     fn save_workspace_file(
-        &self, run: &str, path: &str, key: &str, fingerprint: &str, bytes: &[u8],
+        &self,
+        run: &str,
+        path: &str,
+        key: &str,
+        fingerprint: &str,
+        bytes: &[u8],
         write_file: impl FnOnce(&str) -> PResult<()>,
     ) -> PResult<Value> {
         // Only replays of this command must wait for its filesystem callback.
-        let _write = WriteGuard::wait(WriteKey::Receipt(run.into(),key.into()));
+        let _write = WriteGuard::wait(WriteKey::Receipt(run.into(), key.into()));
         let (instance, saved) = self
             .database()
             .workspace_write_preflight(run, key, fingerprint)?;
@@ -104,7 +128,13 @@ impl Store {
             "saved": true,
         });
         self.database().commit_workspace_file(
-            run, &instance, path, key, fingerprint, &value, bytes.len(),
+            run,
+            &instance,
+            path,
+            key,
+            fingerprint,
+            &value,
+            bytes.len(),
         )?;
         Ok(value)
     }
@@ -115,17 +145,20 @@ impl Store {
         key: &str,
         read_file: impl FnOnce(&str, &str) -> PResult<Vec<u8>>,
     ) -> PResult<Value> {
-        self.publish_workspace_reader(run,input,key,|instance,path|{
-            let bytes=read_file(instance,path)?;
-            let len=bytes.len() as u64;
-            Ok((std::io::Cursor::new(bytes),len))
+        self.publish_workspace_reader(run, input, key, |instance, path| {
+            let bytes = read_file(instance, path)?;
+            let len = bytes.len() as u64;
+            Ok((std::io::Cursor::new(bytes), len))
         })
     }
 
-    pub fn publish_workspace_reader<R:std::io::Read+std::io::Seek>(
-        &self,run:&str,input:&PublishInput,key:&str,
-        open:impl FnOnce(&str,&str)->PResult<(R,u64)>,
-    )->PResult<Value>{
+    pub fn publish_workspace_reader<R: std::io::Read + std::io::Seek>(
+        &self,
+        run: &str,
+        input: &PublishInput,
+        key: &str,
+        open: impl FnOnce(&str, &str) -> PResult<(R, u64)>,
+    ) -> PResult<Value> {
         use std::io::Read;
         if input.name.trim().is_empty()
             || input.name.len() > 200
@@ -135,36 +168,61 @@ impl Store {
         }
         let fingerprint = format!("publish:{}", serde_json::to_string(input)?);
         // Prior receipt wins even if the live file was subsequently edited.
-        let (instance, saved) = self
-            .database()
-            .workspace_write_preflight(run, key, &fingerprint)?;
+        let (instance, saved) =
+            self.database()
+                .workspace_write_preflight(run, key, &fingerprint)?;
         if let Some(old) = saved {
             return Ok(old);
         }
-        let mut large=None;
+        let mut large = None;
         let (kind, media, content) = if let Some(path) = &input.path {
-            let (mut file,len)=open(&instance,path)?;
-            if len>MAX_ARTIFACT_BYTES as u64 {return Err(fault(400,"workspace_artifact_too_large"));}
-            if len>MAX_BYTES as u64 {
-                let hash=copy_snapshot(&mut file,len,std::io::sink())?;
-                file.rewind().map_err(|_|fault(500,"workspace_io_error"))?;
-                large=Some((file,len,hash));
-                ("binary","application/octet-stream",ant3_storage::repositories::workspace::ArtifactContent::Null)
-            } else {
-            let mut bytes=Vec::with_capacity(len as usize);
-            file.take(len+1).read_to_end(&mut bytes).map_err(|_|fault(500,"workspace_io_error"))?;
-            if bytes.len() as u64!=len {return Err(fault(409,"workspace_artifact_changed"));}
-
-            if bytes.len() > MAX_ARTIFACT_BYTES {
+            let (mut file, len) = open(&instance, path)?;
+            if len > MAX_ARTIFACT_BYTES as u64 {
                 return Err(fault(400, "workspace_artifact_too_large"));
             }
-            match String::from_utf8(bytes) {
-                Ok(text) if text.len() <= MAX_BYTES && !text.contains('\0') => (
-                    "file", "text/plain; charset=utf-8", ant3_storage::repositories::workspace::ArtifactContent::Text(text),
-                ),
-                Ok(text) => ("binary", "application/octet-stream", ant3_storage::repositories::workspace::ArtifactContent::Blob(text.into_bytes())),
-                Err(error) => ("binary", "application/octet-stream", ant3_storage::repositories::workspace::ArtifactContent::Blob(error.into_bytes())),
-            }
+            if len > MAX_BYTES as u64 {
+                let hash = copy_snapshot(&mut file, len, std::io::sink())?;
+                file.rewind()
+                    .map_err(|_| fault(500, "workspace_io_error"))?;
+                large = Some((file, len, hash));
+                (
+                    "binary",
+                    "application/octet-stream",
+                    ant3_storage::repositories::workspace::ArtifactContent::Null,
+                )
+            } else {
+                let mut bytes = Vec::with_capacity(len as usize);
+                file.take(len + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| fault(500, "workspace_io_error"))?;
+                if bytes.len() as u64 != len {
+                    return Err(fault(409, "workspace_artifact_changed"));
+                }
+
+                if bytes.len() > MAX_ARTIFACT_BYTES {
+                    return Err(fault(400, "workspace_artifact_too_large"));
+                }
+                match String::from_utf8(bytes) {
+                    Ok(text) if text.len() <= MAX_BYTES && !text.contains('\0') => (
+                        "file",
+                        "text/plain; charset=utf-8",
+                        ant3_storage::repositories::workspace::ArtifactContent::Text(text),
+                    ),
+                    Ok(text) => (
+                        "binary",
+                        "application/octet-stream",
+                        ant3_storage::repositories::workspace::ArtifactContent::Blob(
+                            text.into_bytes(),
+                        ),
+                    ),
+                    Err(error) => (
+                        "binary",
+                        "application/octet-stream",
+                        ant3_storage::repositories::workspace::ArtifactContent::Blob(
+                            error.into_bytes(),
+                        ),
+                    ),
+                }
             }
         } else {
             let text = serde_json::to_string_pretty(input.value.as_ref().unwrap())?;
@@ -183,7 +241,9 @@ impl Store {
             ant3_storage::repositories::workspace::ArtifactContent::Null => &[][..],
         };
         let byte_len = bytes.len();
-        let checksum=large.as_ref().map_or_else(||digest(bytes),|(_,_,hash)|hash.clone());
+        let checksum = large
+            .as_ref()
+            .map_or_else(|| digest(bytes), |(_, _, hash)| hash.clone());
         let value = if let Some((mut file, len, _)) = large {
             self.database().publish_artifact_blob(
                 run,
@@ -235,12 +295,16 @@ impl Store {
     }
     pub fn published_files(&self, before: Option<i64>) -> PResult<Value> {
         let rows = self.database().workspace_published_rows(before)?;
-            let next_before = rows.get(50).map(|_| rows[49].0);
-            let items = rows.iter().take(50).map(|(_, metadata, root)| {
+        let next_before = rows.get(50).map(|_| rows[49].0);
+        let items = rows
+            .iter()
+            .take(50)
+            .map(|(_, metadata, root)| {
                 let mut metadata: Value = serde_json::from_str(metadata)?;
                 metadata["root_id"] = json!(root);
                 Ok(metadata)
-            }).collect::<PResult<Vec<_>>>()?;
+            })
+            .collect::<PResult<Vec<_>>>()?;
         Ok(json!({"items": items, "next_before": next_before}))
     }
 
@@ -268,7 +332,9 @@ impl Store {
         Ok(json!({"artifacts":items,"untrusted_evidence":true}))
     }
     pub fn read_workspace_artifact(&self, run: &str, id: &str) -> PResult<Value> {
-        let instance = self.database().workspace_instance_for_run(run)
+        let instance = self
+            .database()
+            .workspace_instance_for_run(run)
             .map_err(|_| fault(403, "workspace_run_not_authorized"))?;
         let value = artifact_from_database(self.database(), id, true)?;
         if value["instance_id"] != instance {
@@ -286,20 +352,40 @@ impl Store {
         Ok(value)
     }
 }
-fn copy_snapshot(reader:&mut impl std::io::Read,size:u64,mut writer:impl std::io::Write)->PResult<String>{
+fn copy_snapshot(
+    reader: &mut impl std::io::Read,
+    size: u64,
+    mut writer: impl std::io::Write,
+) -> PResult<String> {
     use std::io::Read;
-    let mut hash=Sha256::new();
-    let mut source=reader.take(size+1);
-    let mut buf=vec![0;1024*1024];
+    let mut hash = Sha256::new();
+    let mut source = reader.take(size + 1);
+    let mut buf = vec![0; 1024 * 1024];
     loop {
-        let n=source.read(&mut buf).map_err(|_|fault(500,"workspace_io_error"))?;
-        if n==0 {break;}
-        if source.limit()==0 {return Err(fault(409,"workspace_artifact_changed"));}
-        writer.write_all(&buf[..n]).map_err(|_|fault(500,"workspace_io_error"))?;
+        let n = source
+            .read(&mut buf)
+            .map_err(|_| fault(500, "workspace_io_error"))?;
+        if n == 0 {
+            break;
+        }
+        if source.limit() == 0 {
+            return Err(fault(409, "workspace_artifact_changed"));
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|_| fault(500, "workspace_io_error"))?;
         hash.update(&buf[..n]);
     }
-    if source.limit()!=1 {return Err(fault(409,"workspace_artifact_changed"));}
-    Ok(format!("sha256:{}",hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()))
+    if source.limit() != 1 {
+        return Err(fault(409, "workspace_artifact_changed"));
+    }
+    Ok(format!(
+        "sha256:{}",
+        hash.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
 }
 
 fn artifact_from_database(

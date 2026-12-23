@@ -309,7 +309,11 @@ impl crate::Database {
                     Ok(view.to_string())
                 })
                 .transpose()?;
-            Ok(ReplyContext { preset_name: name, preset_version: version, context })
+            Ok(ReplyContext {
+                preset_name: name,
+                preset_version: version,
+                context,
+            })
         })
     }
 }
@@ -353,11 +357,7 @@ impl crate::Database {
         })
     }
 
-    pub fn delivered_artifacts(
-        &self,
-        task: &str,
-        reply: &str,
-    ) -> PResult<Vec<ArtifactRow>> {
+    pub fn delivered_artifacts(&self, task: &str, reply: &str) -> PResult<Vec<ArtifactRow>> {
         self.transaction(|tx| delivered_artifacts(tx, task, reply))
     }
 

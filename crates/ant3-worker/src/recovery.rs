@@ -12,7 +12,8 @@ pub async fn recover_sessions(store: &Host) -> PResult<()> {
                 ant3::session::recover_before_dispatch(store, &agent, &active).await
             } else {
                 ant3::session::recover_interrupted(store, &agent, &active).await
-            }.map_err(core_error)?;
+            }
+            .map_err(core_error)?;
         }
     }
     Ok(())

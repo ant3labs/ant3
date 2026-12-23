@@ -50,7 +50,10 @@ pub fn stage_guidance(phase: &str) -> &'static str {
 }
 
 pub fn is_work_phase(phase: &str) -> bool {
-    matches!(phase, "execute" | "integrate" | "revise" | "contribute" | "swarm")
+    matches!(
+        phase,
+        "execute" | "integrate" | "revise" | "contribute" | "swarm"
+    )
 }
 
 /// Factor only fields visible in this run's neighborhood into the shared
@@ -114,7 +117,9 @@ pub fn initial_board(mut view: Value, phase: &str) -> Value {
 /// reads a structured capability requirement that passed authorization.
 pub fn requires_public_lookup(task: &Value) -> bool {
     task["required_tools"].as_array().is_some_and(|tools| {
-        tools.iter().any(|tool| matches!(tool.as_str(), Some("web_fetch" | "web_search" | "browser")))
+        tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), Some("web_fetch" | "web_search" | "browser")))
     })
 }
 
@@ -135,8 +140,7 @@ pub fn task_prompt(task: &Value) -> String {
         task["instructions"].as_str().unwrap_or_default(),
         task["acceptance"].as_str().unwrap_or_default(),
         &output[..output.floor_char_boundary(crate::limits::REWORK_PREVIOUS_OUTPUT_BYTES)],
-        &feedback
-            [..feedback.floor_char_boundary(crate::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
+        &feedback[..feedback.floor_char_boundary(crate::limits::REWORK_FEEDBACK_CONTEXT_BYTES)],
     )
 }
 

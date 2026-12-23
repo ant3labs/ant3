@@ -34,9 +34,7 @@ pub struct Settings {
 }
 
 pub fn initialize(database: &ant3_storage::Database) -> Result<()> {
-    if DEBUG
-        && database.telemetry_settings(DEBUG as i64)?.is_none()
-    {
+    if DEBUG && database.telemetry_settings(DEBUG as i64)?.is_none() {
         let defaults = Settings::read(database)?;
         if !defaults.key.is_empty() {
             defaults.save(database)?;
@@ -376,17 +374,17 @@ fn next_outcome(
             kind: "DEFAULT",
             start: at,
             input: json!({"task_id":root}),
-            attributes: vec![KeyValue::new("session.id", conversation_id(database, &root)?)],
+            attributes: vec![KeyValue::new(
+                "session.id",
+                conversation_id(database, &root)?,
+            )],
         }
         .finish(at, json!({"decision":row.decision}), false);
         span.span_context = context(&root, span_id(&format!("review:{root}:{seq}")));
         span.parent_span_id = span_id(&format!("task:{root}"));
         return Ok(Some((seq, vec![span])));
     }
-    let objectives: Value = serde_json::from_str(
-        &row.objectives
-            .unwrap_or_else(|| "[]".into()),
-    )?;
+    let objectives: Value = serde_json::from_str(&row.objectives.unwrap_or_else(|| "[]".into()))?;
     let objectives: Vec<_> = objectives
         .as_array()
         .into_iter()
@@ -559,12 +557,21 @@ fn next_run(
         let data = &body["data"];
         match kind.as_str() {
             "knowledge.recall" | "knowledge.write" | "research.demand" => {
-                for key in ["hits","items","known","open","review","bytes","blocked","progress","offers"] {
-                    if let Some(n)=body[key].as_i64(){
-                        let attr=format!("ant3.{kind}.{key}");
-                        if let Some(existing)=agent.attributes.iter_mut().find(|a|a.key.as_str()==attr) {
-                            if let opentelemetry::Value::I64(total)=&mut existing.value { *total+=n; }
-                        } else {agent.attributes.push(KeyValue::new(attr,n));}
+                for key in [
+                    "hits", "items", "known", "open", "review", "bytes", "blocked", "progress",
+                    "offers",
+                ] {
+                    if let Some(n) = body[key].as_i64() {
+                        let attr = format!("ant3.{kind}.{key}");
+                        if let Some(existing) =
+                            agent.attributes.iter_mut().find(|a| a.key.as_str() == attr)
+                        {
+                            if let opentelemetry::Value::I64(total) = &mut existing.value {
+                                *total += n;
+                            }
+                        } else {
+                            agent.attributes.push(KeyValue::new(attr, n));
+                        }
                     }
                 }
             }
@@ -580,7 +587,9 @@ fn next_run(
                         .push(KeyValue::new("ant3.phase", phase.to_owned()));
                 }
                 if let Some(version) = body["skill_version"].as_str() {
-                    agent.attributes.push(KeyValue::new("ant3.skill.version", version.to_owned()));
+                    agent
+                        .attributes
+                        .push(KeyValue::new("ant3.skill.version", version.to_owned()));
                 }
                 agent.input["profile"] = body;
             }
@@ -634,20 +643,27 @@ fn next_run(
             "execution.model_completed" => {
                 if let Some(mut span) = pending.remove("model") {
                     if let Some(skills) = data["skill_context"].as_array() {
-                        let names = skills.iter().filter_map(|item| item["name"].as_str()).collect::<Vec<_>>();
-                        span.attributes.push(KeyValue::new("ant3.skill.context", names.join(",")));
+                        let names = skills
+                            .iter()
+                            .filter_map(|item| item["name"].as_str())
+                            .collect::<Vec<_>>();
+                        span.attributes
+                            .push(KeyValue::new("ant3.skill.context", names.join(",")));
                     }
-                    let projection=&data["cache_projection"];
-                    if let Some(phase)=projection["phase"].as_str(){
-                        span.attributes.push(KeyValue::new("ant3.cache.phase",phase.to_owned()));
-                        for key in ["previous_turns","shared_turns"] {
-                            if let Some(n)=projection[key].as_i64(){
-                                span.attributes.push(KeyValue::new(format!("ant3.cache.{key}"),n));
+                    let projection = &data["cache_projection"];
+                    if let Some(phase) = projection["phase"].as_str() {
+                        span.attributes
+                            .push(KeyValue::new("ant3.cache.phase", phase.to_owned()));
+                        for key in ["previous_turns", "shared_turns"] {
+                            if let Some(n) = projection[key].as_i64() {
+                                span.attributes
+                                    .push(KeyValue::new(format!("ant3.cache.{key}"), n));
                             }
                         }
-                        for key in ["header_changed","tools_changed"] {
-                            if let Some(value)=projection[key].as_bool(){
-                                span.attributes.push(KeyValue::new(format!("ant3.cache.{key}"),value));
+                        for key in ["header_changed", "tools_changed"] {
+                            if let Some(value) = projection[key].as_bool() {
+                                span.attributes
+                                    .push(KeyValue::new(format!("ant3.cache.{key}"), value));
                             }
                         }
                     }
@@ -709,7 +725,9 @@ fn next_run(
                 if let Some(id) = data["id"].as_str() {
                     attributes.push(KeyValue::new("ant3.tool.call_id", id.to_owned()));
                 }
-                if name == "skill_load" && let Some(skill) = args["name"].as_str() {
+                if name == "skill_load"
+                    && let Some(skill) = args["name"].as_str()
+                {
                     attributes.push(KeyValue::new("ant3.skill.name", skill.to_owned()));
                 }
                 pending.insert(
@@ -728,10 +746,12 @@ fn next_run(
                     && span.name == "skill_load"
                     && let Some(revision) = data["revision"].as_str()
                 {
-                    span.attributes.push(KeyValue::new("ant3.skill.revision", revision.to_owned()));
+                    span.attributes
+                        .push(KeyValue::new("ant3.skill.revision", revision.to_owned()));
                     if let Some(tools) = data["tools"].as_array() {
                         let names = tools.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-                        span.attributes.push(KeyValue::new("ant3.skill.tools", names.join(",")));
+                        span.attributes
+                            .push(KeyValue::new("ant3.skill.tools", names.join(",")));
                     }
                 }
             }
@@ -740,33 +760,56 @@ fn next_run(
                     let result = &data["output"]["content"];
                     let elapsed = data["metrics"]["elapsed_ms"].as_i64();
                     let outcome = data["metrics"]["outcome"].as_str().unwrap_or_else(|| {
-                        if result["cancelled"] == true || result["error"] == "cancelled" { "cancelled" }
-                        else if !result["error"].is_null() || result["success"] == false
-                            || result["exit_code"].as_i64().is_some_and(|code| code != 0) { "error" }
-                        else if result["running"] == true { "running" }
-                        else { "returned" }
+                        if result["cancelled"] == true || result["error"] == "cancelled" {
+                            "cancelled"
+                        } else if !result["error"].is_null()
+                            || result["success"] == false
+                            || result["exit_code"].as_i64().is_some_and(|code| code != 0)
+                        {
+                            "error"
+                        } else if result["running"] == true {
+                            "running"
+                        } else {
+                            "returned"
+                        }
                     });
                     span.attributes.extend([
                         KeyValue::new("ant3.tool.outcome", outcome.to_owned()),
-                        KeyValue::new("ant3.tool.elapsed_ms", elapsed.unwrap_or((at - span.start).max(0))),
+                        KeyValue::new(
+                            "ant3.tool.elapsed_ms",
+                            elapsed.unwrap_or((at - span.start).max(0)),
+                        ),
                         KeyValue::new("ant3.tool.estimated", elapsed.is_none()),
                     ]);
                     let failed = matches!(outcome, "error" | "cancelled");
                     if span.name == "skill_load" {
-                        let status = if failed { outcome }
-                            else if result["already_loaded"] == true { "reused" }
-                            else if result["instructions"].is_string() { "loaded" }
-                            else { "unknown" };
-                        span.attributes.push(KeyValue::new("ant3.skill.status", status.to_owned()));
+                        let status = if failed {
+                            outcome
+                        } else if result["already_loaded"] == true {
+                            "reused"
+                        } else if result["instructions"].is_string() {
+                            "loaded"
+                        } else {
+                            "unknown"
+                        };
+                        span.attributes
+                            .push(KeyValue::new("ant3.skill.status", status.to_owned()));
                     }
                     tools.record(&mut span, result, at, failed);
                     if span.name == "web_search" {
-                        for key in ["new_urls","relevant_results"] {
-                            if let Some(n)=result[key].as_i64(){span.attributes.push(KeyValue::new(format!("ant3.web.{key}"),n));}
+                        for key in ["new_urls", "relevant_results"] {
+                            if let Some(n) = result[key].as_i64() {
+                                span.attributes
+                                    .push(KeyValue::new(format!("ant3.web.{key}"), n));
+                            }
                         }
-                        if let Some(attempts)=result["attempts"].as_array(){
-                            span.attributes.push(KeyValue::new("ant3.web.attempts",attempts.len() as i64));
-                            span.attributes.push(KeyValue::new("ant3.web.weak_match",result["weak_match"]==true));
+                        if let Some(attempts) = result["attempts"].as_array() {
+                            span.attributes
+                                .push(KeyValue::new("ant3.web.attempts", attempts.len() as i64));
+                            span.attributes.push(KeyValue::new(
+                                "ant3.web.weak_match",
+                                result["weak_match"] == true,
+                            ));
                         }
                     }
                     if span.name == "web_fetch" {
@@ -777,7 +820,10 @@ fn next_run(
                         };
                         span.attributes.extend([
                             KeyValue::new("ant3.web.reuse_scope", reuse),
-                            KeyValue::new("ant3.web.refresh", data["call"]["arguments"]["refresh"] == true),
+                            KeyValue::new(
+                                "ant3.web.refresh",
+                                data["call"]["arguments"]["refresh"] == true,
+                            ),
                         ]);
                     }
                     let mut receipt = json!({"changed":data["output"]["changed"],"failed":failed});
@@ -877,9 +923,11 @@ fn next_run(
     open.sort_by(|left, right| left.0.cmp(&right.0));
     for (_, mut span) in open {
         if span.kind == "TOOL" {
-            span.attributes.push(KeyValue::new("ant3.tool.outcome", "incomplete"));
+            span.attributes
+                .push(KeyValue::new("ant3.tool.outcome", "incomplete"));
             if span.name == "skill_load" {
-                span.attributes.push(KeyValue::new("ant3.skill.status", "incomplete"));
+                span.attributes
+                    .push(KeyValue::new("ant3.skill.status", "incomplete"));
             }
             tools.calls += 1;
         }

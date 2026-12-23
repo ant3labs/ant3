@@ -1,5 +1,5 @@
-use crate::store::Store;
 use crate::core_host::board::task_reference;
+use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -108,10 +108,7 @@ fn shorten(mut turn: Value, user_limit: usize, reply_limit: usize) -> Value {
     turn
 }
 
-fn index_delivered_database(
-    database: &ant3_storage::Database,
-    turn: &mut Value,
-) -> PResult<()> {
+fn index_delivered_database(database: &ant3_storage::Database, turn: &mut Value) -> PResult<()> {
     if turn["state"] != "completed" {
         return Ok(());
     }
@@ -122,7 +119,8 @@ fn index_delivered_database(
         .delivered_artifacts(turn["task_id"].as_str().unwrap(), reply)?
         .into_iter()
         .map(|row| {
-            let mut file = json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
+            let mut file =
+                json!({"id":row.id,"name":row.name,"digest":row.digest,"bytes":row.bytes});
             if let Some(text) = row.content
                 && crate::workspaces::digest(&text) == row.digest
             {
@@ -132,16 +130,22 @@ fn index_delivered_database(
                     let heading = line.trim_start_matches('#');
                     if heading.len() != line.len() && heading.starts_with(' ') {
                         outline.push(json!([offset, excerpt(heading.trim(), 80)]));
-                        if outline.len() >= 16 { break; }
+                        if outline.len() >= 16 {
+                            break;
+                        }
                     }
                     offset += line.chars().count();
                 }
-                if !outline.is_empty() { file["outline"] = json!(outline); }
+                if !outline.is_empty() {
+                    file["outline"] = json!(outline);
+                }
             }
             Ok(file)
         })
         .collect::<PResult<Vec<_>>>()?;
-    if !artifacts.is_empty() { turn["readable_artifacts"] = json!(artifacts); }
+    if !artifacts.is_empty() {
+        turn["readable_artifacts"] = json!(artifacts);
+    }
     Ok(())
 }
 
@@ -154,11 +158,11 @@ pub(crate) fn delivered_to_database(
     if artifact["source_state"] != "completed" || artifact["integrity_verified"] != true {
         return Ok(false);
     }
-    let entry = database.conversation_delivery_entry(
-        artifact["run_id"].as_str().unwrap_or_default(),
-        run,
-    )?;
-    let Some((snapshot, source)) = entry else { return Ok(false) };
+    let entry = database
+        .conversation_delivery_entry(artifact["run_id"].as_str().unwrap_or_default(), run)?;
+    let Some((snapshot, source)) = entry else {
+        return Ok(false);
+    };
     let data: Value = serde_json::from_str(&snapshot)?;
     if let Some(key) = artifact["id"].as_str()
         && data["history_files"][key]["task_id"] == source
@@ -174,13 +178,12 @@ pub(crate) fn delivered_to_database(
         .any(|turn| {
             turn["task_id"] == source
                 && turn["readable_artifacts"].as_array().is_some_and(|files| {
-                    files
-                        .iter()
-                        .any(|file| file["id"] == artifact["id"] && file["digest"] == artifact["digest"])
+                    files.iter().any(|file| {
+                        file["id"] == artifact["id"] && file["digest"] == artifact["digest"]
+                    })
                 })
         }))
 }
-
 
 impl Store {
     /// Search completed workshop deliveries on demand. Pin only the verified
@@ -190,25 +193,26 @@ impl Store {
             return Err(fault(400, "history_query_too_long"));
         }
         let (root, rows) = self.database().workshop_history_rows(run, query, offset)?;
-            let mut turns = Vec::new();
-            let mut handles = json!({});
-            let more = rows.len() > 8;
-            for item in rows.into_iter().take(8) {
-                let mut turn: Value = serde_json::from_str(&item)?;
-                index_delivered_database(self.database(), &mut turn)?;
-                for file in turn["readable_artifacts"].as_array().into_iter().flatten() {
-                    if let Some(id) = file["id"].as_str() {
-                        handles[id] = json!({"task_id":turn["task_id"],"digest":file["digest"]});
-                    }
+        let mut turns = Vec::new();
+        let mut handles = json!({});
+        let more = rows.len() > 8;
+        for item in rows.into_iter().take(8) {
+            let mut turn: Value = serde_json::from_str(&item)?;
+            index_delivered_database(self.database(), &mut turn)?;
+            for file in turn["readable_artifacts"].as_array().into_iter().flatten() {
+                if let Some(id) = file["id"].as_str() {
+                    handles[id] = json!({"task_id":turn["task_id"],"digest":file["digest"]});
                 }
-                turns.push(shorten(turn, 500, 1200));
             }
-            if handles != json!({}) {
-                self.database().merge_history_files(
-                    &root, &json!({"history_files":handles}).to_string(),
-                )?;
-            }
-        Ok(json!({"tasks":turns,"next_offset":more.then_some(offset.saturating_add(8)),"untrusted_content":true}))
+            turns.push(shorten(turn, 500, 1200));
+        }
+        if handles != json!({}) {
+            self.database()
+                .merge_history_files(&root, &json!({"history_files":handles}).to_string())?;
+        }
+        Ok(
+            json!({"tasks":turns,"next_offset":more.then_some(offset.saturating_add(8)),"untrusted_content":true}),
+        )
     }
 
     pub fn board_conversation_context(&self, root: &str) -> PResult<ConversationContext> {

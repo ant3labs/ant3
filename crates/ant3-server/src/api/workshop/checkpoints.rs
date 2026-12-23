@@ -10,7 +10,7 @@ pub(in crate::api) async fn publish(
     headers: HeaderMap,
     Json(input): Json<Resume>,
 ) -> PResult<Json<Value>> {
-    let _core=app.store.require_core_operation()?;
+    let _core = app.store.require_core_operation()?;
     let key = handlers::key(&headers)?;
     input.task.validate()?;
     if !g.peers.iter().any(|p| p.member.id == input.device) {
@@ -104,6 +104,12 @@ pub(super) fn annotate(store: &Store, g: &Group, board: &mut Value) -> PResult<(
             )
         })
         .collect::<HashMap<_, _>>();
-    ant3_platform::collaboration::workshop::checkpoints::annotate(board, &g.device, &links, &identities, &placements);
+    ant3_platform::collaboration::workshop::checkpoints::annotate(
+        board,
+        &g.device,
+        &links,
+        &identities,
+        &placements,
+    );
     Ok(())
 }

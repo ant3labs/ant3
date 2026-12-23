@@ -1,18 +1,31 @@
 use ant3_acp::{
-    AcpApprovalProvider, AcpContextProvider, AcpContextResources, AcpEventSink, AcpHost, AcpWorkspaceChange,
-    AcpWorkspaceProvider,
+    AcpApprovalProvider, AcpContextProvider, AcpContextResources, AcpEventSink, AcpHost,
+    AcpWorkspaceChange, AcpWorkspaceProvider,
 };
 use ant3_mcp::mcp::Bridge;
 use ant3_plugin_api::permissions::ApprovalMode;
 use serde_json::{Value, json};
-use std::{path::{Path, PathBuf}, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub(super) fn host(store: &crate::Host, run: &str, workspace: &Path) -> AcpHost {
     AcpHost::new(
-        Arc::new(ContextHost { store: store.clone(), run: run.into() }),
-        Arc::new(WorkspaceHost { store: store.clone(), workspace: workspace.into() }),
-        Arc::new(ApprovalHost { store: store.clone() }),
-        Arc::new(EventHost { store: store.clone() }),
+        Arc::new(ContextHost {
+            store: store.clone(),
+            run: run.into(),
+        }),
+        Arc::new(WorkspaceHost {
+            store: store.clone(),
+            workspace: workspace.into(),
+        }),
+        Arc::new(ApprovalHost {
+            store: store.clone(),
+        }),
+        Arc::new(EventHost {
+            store: store.clone(),
+        }),
     )
 }
 
@@ -22,7 +35,11 @@ pub(super) async fn approve(
     prompt: &str,
     mode: Option<ApprovalMode>,
 ) -> bool {
-    ApprovalHost { store: store.clone() }.approve(run, prompt, mode).await
+    ApprovalHost {
+        store: store.clone(),
+    }
+    .approve(run, prompt, mode)
+    .await
 }
 
 struct EventHost {
@@ -31,7 +48,9 @@ struct EventHost {
 
 impl AcpEventSink for EventHost {
     fn record(&self, kind: &str, run: &str, body: Value) -> std::result::Result<(), String> {
-        self.store.record(kind, run, body).map_err(|error| error.1.to_owned())
+        self.store
+            .record(kind, run, body)
+            .map_err(|error| error.1.to_owned())
     }
 }
 
@@ -57,7 +76,10 @@ impl AcpApprovalProvider for ApprovalHost {
 
     fn board_run_without_audit(&self, run: &str) -> bool {
         self.store.board_run(run).ok().flatten().is_some()
-            && self.store.board_audit_job(run).is_ok_and(|job| job.is_none())
+            && self
+                .store
+                .board_audit_job(run)
+                .is_ok_and(|job| job.is_none())
     }
 
     fn default_model(&self, executor: &str) -> Option<String> {
@@ -72,9 +94,15 @@ struct ContextHost {
 
 #[async_trait::async_trait]
 impl AcpContextProvider for ContextHost {
-    async fn prepare(&self, supports_http: bool) -> std::result::Result<Option<AcpContextResources>, String> {
+    async fn prepare(
+        &self,
+        supports_http: bool,
+    ) -> std::result::Result<Option<AcpContextResources>, String> {
         let task_run = self.store.board_run(&self.run).ok().flatten().is_some()
-            && self.store.board_audit_job(&self.run).is_ok_and(|job| job.is_none());
+            && self
+                .store
+                .board_audit_job(&self.run)
+                .is_ok_and(|job| job.is_none());
         if !task_run {
             return Ok(None);
         }
@@ -98,7 +126,9 @@ impl AcpContextProvider for ContextHost {
             bridge: Some(bridge),
             server: Some(server),
             has_history,
-            history_guidance: has_history.then(|| crate::colony_memory::History::guidance(crate::colony_memory::NATIVE_HISTORY_NAME)),
+            history_guidance: has_history.then(|| {
+                crate::colony_memory::History::guidance(crate::colony_memory::NATIVE_HISTORY_NAME)
+            }),
         }))
     }
 }

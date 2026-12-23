@@ -6,7 +6,9 @@ pub mod board {
     };
 }
 pub mod messaging {
-    pub use ant3_platform::collaboration::workshop::messaging::{MessageAction, MessageInput, MessageQuery};
+    pub use ant3_platform::collaboration::workshop::messaging::{
+        MessageAction, MessageInput, MessageQuery,
+    };
 }
 pub use ant3_platform::fleets::{FleetAction, FleetPlan};
 pub use ant3_platform::limits::{

@@ -69,7 +69,9 @@ pub struct LoadedSkill {
 pub trait Skill: Send + Sync {
     fn info(&self) -> SkillInfo;
     /// A mutable skill can invalidate a receipt inherited from a previous run.
-    fn cache_revision(&self) -> Option<&str> { None }
+    fn cache_revision(&self) -> Option<&str> {
+        None
+    }
     fn tools(&self) -> Vec<String> {
         vec![]
     }

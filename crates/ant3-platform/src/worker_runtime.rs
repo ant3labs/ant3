@@ -3,32 +3,35 @@
 //! The functions only assemble existing Worker loops. Execution behavior
 //! remains in `ant3-worker`, while daemon lifecycle ownership stays in Platform.
 
+use ant3::CancellationToken;
+pub use ant3::session::SessionStore;
 use ant3_models::Models;
 use ant3_plugin_api::runtime::WorkGate;
 pub use ant3_worker::{AcpExecutors, AcpSource, Cancellations, Host};
 pub use ant3_worker::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
-pub use ant3::session::SessionStore;
-use ant3::CancellationToken;
 
-pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};
+use ant3::Model;
+use ant3_plugin_api::lease::RunLease;
+use ant3_plugin_api::transport::TransportProvider;
+use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use ant3_storage::error::PResult;
+use ant3_storage::error::fault;
+pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};
 use serde_json::Value;
 use std::sync::Arc;
-use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
-use ant3_plugin_api::lease::RunLease;
-use ant3_storage::error::fault;
-use ant3::Model;
-use ant3_plugin_api::transport::TransportProvider;
 
 pub fn transport_providers() -> PResult<Vec<Arc<dyn TransportProvider>>> {
     #[cfg(feature = "ssh")]
     {
-        let provider = ant3_plugin_host::HostedTransport::new(ant3_ssh::plugin(), "device-transport")
-            .map_err(|error| fault(500, &error))?;
+        let provider =
+            ant3_plugin_host::HostedTransport::new(ant3_ssh::plugin(), "device-transport")
+                .map_err(|error| fault(500, &error))?;
         Ok(vec![Arc::new(provider)])
     }
     #[cfg(not(feature = "ssh"))]
-    { Ok(Vec::new()) }
+    {
+        Ok(Vec::new())
+    }
 }
 
 pub async fn discover_model_service(
@@ -36,27 +39,38 @@ pub async fn discover_model_service(
     input: crate::store::ModelServiceInput,
 ) -> PResult<Vec<String>> {
     let provider = std::sync::Arc::new(store.model_service_for_probe(input)?);
-    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-discovery")
-        .map_err(|error| fault(500, &error))?;
-    model.discover_models().await.map_err(|error| fault(error.status, &error.code))
+    let model =
+        ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-discovery")
+            .map_err(|error| fault(500, &error))?;
+    model
+        .discover_models()
+        .await
+        .map_err(|error| fault(error.status, &error.code))
 }
 
 pub async fn test_model_service(
     store: &crate::store::Store,
     input: crate::store::ModelServiceInput,
 ) -> PResult<()> {
-    if input.models.is_empty() { return Err(fault(400, "model_required")); }
+    if input.models.is_empty() {
+        return Err(fault(400, "model_required"));
+    }
     let provider = std::sync::Arc::new(store.model_service_for_probe(input)?);
     let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-probe")
         .map_err(|error| fault(500, &error))?;
-    model.test_connection().await.map_err(|error| fault(error.status, &error.code))
+    model
+        .test_connection()
+        .await
+        .map_err(|error| fault(error.status, &error.code))
 }
 
 pub fn workshop_tools(
     store: &crate::store::Store,
     lease: &RunLease,
 ) -> PResult<(PluginHost, AuthorizedRegistry)> {
-    let plugin = store.for_execution(lease.clone()).core_plugin_for_run(&lease.run_id)?;
+    let plugin = store
+        .for_execution(lease.clone())
+        .core_plugin_for_run(&lease.run_id)?;
     let id = plugin.manifest().id.clone();
     let names: Vec<_> = plugin
         .manifest()
@@ -64,9 +78,13 @@ pub fn workshop_tools(
         .iter()
         .filter(|name| crate::core_host::tools::remote_allowed(name))
         .collect();
-    if names.is_empty() { return Err(fault(403, "workshop_tool_denied")); }
+    if names.is_empty() {
+        return Err(fault(403, "workshop_tool_denied"));
+    }
     let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);
-    for name in names { grant = grant.capability(name); }
+    for name in names {
+        grant = grant.capability(name);
+    }
     let mut host = PluginHost::default();
     host.register(plugin).map_err(|error| fault(500, &error))?;
     host.start(&id).map_err(|error| fault(500, &error))?;
@@ -88,14 +106,23 @@ pub async fn recover_sessions(host: &Host) -> ant3_storage::error::PResult<()> {
     ant3_worker::recover_sessions(host).await
 }
 
-pub fn file_runtime_available() -> bool { ant3_worker::file_runtime_available() }
+pub fn file_runtime_available() -> bool {
+    ant3_worker::file_runtime_available()
+}
 
-pub fn scratch_enabled(host: &Host) -> bool { ant3_worker::Scratch::enabled(host) }
+pub fn scratch_enabled(host: &Host) -> bool {
+    ant3_worker::Scratch::enabled(host)
+}
 pub const SCRATCH_FILE_LIMIT: usize = ant3_worker::Scratch::FILE_LIMIT;
 
-pub fn workspace_digest(bytes: &[u8]) -> String { ant3_plugin_api::workspace::digest(bytes) }
+pub fn workspace_digest(bytes: &[u8]) -> String {
+    ant3_plugin_api::workspace::digest(bytes)
+}
 
-pub fn add_colony_folders(host: &Host, paths: Vec<std::path::PathBuf>) -> PResult<Vec<ant3_plugin_api::environment::Folder>> {
+pub fn add_colony_folders(
+    host: &Host,
+    paths: Vec<std::path::PathBuf>,
+) -> PResult<Vec<ant3_plugin_api::environment::Folder>> {
     ant3_worker::colony_index::add_colony_folders(host, paths)
 }
 
@@ -133,11 +160,19 @@ pub fn spawn_worker(
     ))
 }
 
-pub fn spawn_colony_indexer(host: Host, shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(ant3_worker::colony_index::index_colony_folders(host, shutdown))
+pub fn spawn_colony_indexer(
+    host: Host,
+    shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(ant3_worker::colony_index::index_colony_folders(
+        host, shutdown,
+    ))
 }
 
-pub fn spawn_title_generator(host: Host, models: Models, shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
+pub fn spawn_title_generator(
+    host: Host,
+    models: Models,
+    shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(ant3_worker::generate_board_titles(host, models, shutdown))
 }
-
