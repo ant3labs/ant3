@@ -1,9 +1,6 @@
 use crate::error::*;
-use ant3::{
-    Error, Result as HResult,
-    session::{Session, SessionStore},
-};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -139,41 +136,25 @@ impl Database {
         Ok(value)
     }
 }
-#[async_trait::async_trait]
-impl SessionStore for Database {
-    async fn load(&self, id: &str) -> HResult<Session> {
-        let connection = self.lock().map_err(|_| Error::new("session_storage"))?;
+impl Database {
+    pub fn load_session_json(&self, id: &str) -> PResult<Value> {
+        let connection = self.lock()?;
         let body = connection
             .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
                 r.get::<_, String>(0)
             })
-            .optional()
-            .map_err(|_| Error::new("session_storage"))?;
-        let session = body
-            .map(|s| serde_json::from_str::<Session>(&s))
+            .optional()?;
+        body.map(|body| serde_json::from_str(&body))
             .transpose()
-            .map_err(|_| Error::new("session_storage"))?
-            .unwrap_or_default();
-        session.ensure_supported()?;
-        Ok(session)
+            .map_err(Into::into)
+            .map(|value| value.unwrap_or_else(|| json!({})))
     }
-    async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
-        let mut connection = self.lock().map_err(|_| Error::new("session_storage"))?;
-        let tx = connection
-            .transaction()
-            .map_err(|_| Error::new("session_storage"))?;
-        Self::save_session(&tx, id, expected_revision, session)?;
-        tx.commit().map_err(|_| Error::new("session_storage"))?;
-        Ok(())
-    }
-}
 
-impl Database {
     pub fn save_session_fenced(
         &self,
         id: &str,
         expected_revision: u64,
-        session: &Session,
+        session: &Value,
         lease: Option<&ant3_plugin_api::lease::RunLease>,
     ) -> PResult<()> {
         self.immediate_transaction(|tx| {
@@ -195,8 +176,7 @@ impl Database {
                 Ok(())
             };
             check_lease()?;
-            Self::save_session(tx, id, expected_revision, session)
-                .map_err(|error| fault(if error.code == "session_conflict" { 409 } else { 500 }, &error.code))?;
+            Self::save_session(tx, id, expected_revision, session)?;
             check_lease()
         })
     }
@@ -206,32 +186,28 @@ impl Database {
         tx: &Transaction<'_>,
         id: &str,
         expected_revision: u64,
-        session: &Session,
-    ) -> HResult<()> {
+        session: &Value,
+    ) -> PResult<()> {
         let previous = tx
             .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
                 r.get::<_, String>(0)
             })
             .optional()
-            .map_err(|_| Error::new("session_storage"))?;
+            ?;
         let previous = previous
-            .map(|body| serde_json::from_str::<Session>(&body))
+            .map(|body| serde_json::from_str::<Value>(&body))
             .transpose()
-            .map_err(|_| Error::new("session_storage"))?
-            .unwrap_or_default();
-        previous.ensure_supported()?;
-        session.ensure_supported()?;
-        if previous.revision != expected_revision {
-            return Err(Error::new("session_conflict"));
+            ?
+            .unwrap_or_else(|| json!({}));
+        if previous["revision"].as_u64().unwrap_or_default() != expected_revision {
+            return Err(fault(409, "session_conflict"));
         }
         let mut saved = session.clone();
-        saved.seal()?;
-        saved.validate_append(&previous)?;
-        saved.revision = expected_revision
+        saved["revision"] = json!(expected_revision
             .checked_add(1)
-            .ok_or_else(|| Error::new("session_revision_overflow"))?;
-        let body = serde_json::to_string(&saved).map_err(|_| Error::new("session_storage"))?;
-        tx.execute("INSERT INTO sessions(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",params![id,body]).map_err(|_|Error::new("session_storage"))?;
+            .ok_or_else(|| fault(500, "session_revision_overflow"))?);
+        let body = serde_json::to_string(&saved)?;
+        tx.execute("INSERT INTO sessions(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",params![id,body])?;
         Ok(())
     }
 }

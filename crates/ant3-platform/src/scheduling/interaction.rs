@@ -177,12 +177,13 @@ impl Store {
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
+        let session = self.session_value(agent, session)?;
         self.database()
             .checkpoint_operator_input(&ant3_storage::repositories::interaction::CheckpointOperatorInput {
                 run,
                 agent,
                 revision,
-                session,
+                session: &session,
                 cursor,
                 closed,
                 at: now(),

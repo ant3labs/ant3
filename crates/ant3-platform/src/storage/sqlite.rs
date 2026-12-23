@@ -570,15 +570,31 @@ impl Store {
     pub fn record(&self, kind: &str, subject: &str, body: Value) -> PResult<()> {
         self.database.append_event(kind, subject, body)
     }
+
+    pub(crate) fn session_value(&self, id: &str, session: &Session) -> HResult<Value> {
+        let previous: Session = serde_json::from_value(
+            self.database
+                .load_session_json(id)
+                .map_err(session_error)?,
+        )
+        .map_err(|_| ant3::Error::new("session_storage"))?;
+        previous.ensure_supported()?;
+        let mut saved = session.clone();
+        saved.seal()?;
+        saved.validate_append(&previous)?;
+        serde_json::to_value(saved).map_err(|_| ant3::Error::new("session_storage"))
+    }
 }
 #[async_trait::async_trait]
 impl SessionStore for Store {
     async fn load(&self, id: &str) -> HResult<Session> {
-        self.database.load(id).await
+        let value = self.database.load_session_json(id).map_err(session_error)?;
+        serde_json::from_value(value).map_err(|_| ant3::Error::new("session_storage"))
     }
     async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
+        let value = self.session_value(id, session)?;
         self.database
-            .save_session_fenced(id, expected_revision, session, self.execution_lease.as_deref())
+            .save_session_fenced(id, expected_revision, &value, self.execution_lease.as_deref())
         .map_err(session_error)
     }
 }

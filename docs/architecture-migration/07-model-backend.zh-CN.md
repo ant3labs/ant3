@@ -73,7 +73,7 @@ flowchart TB
 - Worker 在现有 Run 级 PluginHost 中调用 activate_model，获得授权后的 ModelBackend，StreamingModel 继续处理工作区图片、能量、流式事件和用量记录。
 - Router、标题生成、远程执行以及模型服务发现/连接检查使用 HostedModel 持有其宿主生命周期；远程执行按远端租约 Run ID 授权。Provider 配置与模型密钥由宿主装配，模型协议组件仅执行网络请求。
 - PluginHost 对模型后端执行插件身份、Ready 状态与权限校验。模型授权与 JSON 工具能力注册采用相同的插件清单和生命周期。
-- 模型服务数据库读写仍由 Platform 调用 Storage 的 models Repository。模型插件的项目内依赖仅为 Plugin API 和阶段 11 待移除的 Domain。依赖扫描禁止模型插件依赖 Harness、Platform、Worker、Server、Storage 或 Plugin Host。
+- 模型服务数据库读写仍由 Platform 调用 Storage 的 models Repository。模型插件的项目内依赖仅为 Plugin API。依赖扫描禁止模型插件依赖 Harness、Platform、Worker、Server、Storage 或 Plugin Host。
 - 模型流式输出、取消、工具别名回映、图片、Responses continuation、缓存键兼容、Anthropic 缓存用量计算、错误脱敏及超时策略沿用既有实现。Provider 协议类型和配置 DTO 随阶段 11 的共享类型迁移继续收口。
 
 ## 验证与遗留事项

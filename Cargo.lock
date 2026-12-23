@@ -619,10 +619,8 @@ dependencies = [
 name = "ant3-storage"
 version = "0.1.0"
 dependencies = [
- "ant3-harness",
  "ant3-plugin-api",
  "anyhow",
- "async-trait",
  "rusqlite",
  "serde_json",
  "sha2 0.10.9",

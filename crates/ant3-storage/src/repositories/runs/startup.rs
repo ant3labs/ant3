@@ -2,8 +2,7 @@
 
 use super::{clear_expired_leases_tx, expire_questions_tx, running_runs_tx, session_body_tx};
 use crate::PResult;
-use ant3::session::Session;
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub fn recover_startup(db: &crate::Database, at: i64, question_timeout_ms: i64) -> PResult<()> {
     db.immediate_transaction(|tx| {
@@ -28,16 +27,13 @@ fn recover_running_run(
 ) -> PResult<()> {
     let existing = session_body_tx(tx, agent)?;
     let session = existing
-        .map(|body| serde_json::from_str::<Session>(&body))
+        .map(|body| serde_json::from_str::<Value>(&body))
         .transpose()?;
     let delivery = serde_json::to_string(&("platform", delivery_id(run, resume_count)))?;
-    let known = session.as_ref().and_then(|s| s.completed.get(&delivery));
+    let known = session.as_ref().and_then(|s| s["completed"].get(&delivery));
     if resume_count > 0
         && known.is_some_and(|report| {
-            report
-                .error
-                .as_ref()
-                .is_some_and(|e| e.code == "interrupted_before_dispatch")
+            report["error"]["code"] == "interrupted_before_dispatch"
         })
         && super::cancel_allowed_tx(tx, run)?
     {
@@ -48,7 +44,7 @@ fn recover_running_run(
         return Ok(());
     }
     let (state, report) = if let Some(report) = known {
-        let state = match report.error.as_ref().map(|e| e.code.as_str()) {
+        let state = match report["error"]["code"].as_str() {
             None => "completed",
             Some("interrupted_outcome_unknown") => "interrupted",
             Some("cancelled") => "cancelled",
@@ -58,7 +54,7 @@ fn recover_running_run(
     } else if resume_count > 0
         && session
             .as_ref()
-            .is_some_and(|s| !s.inputs.contains_key(&delivery))
+            .is_some_and(|s| s["inputs"].get(&delivery).is_none())
     {
         let cancelled = !super::cancel_allowed_tx(tx, run)?;
         if cancelled {

@@ -80,7 +80,7 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 
 工具调用的 Context、结构化 Error、ToolSpec、ToolOutput、ToolProgress、Tool trait 从 Harness 提炼到 Plugin API 的 tool 模块，Harness 重导出这些类型。StaticPlugin::from_tools 复用原插件清单与授权体系，保留原来的实时进度、错误细节和回执。在 MCP Bridge 中保留 AuthorizedRegistry 的 Run 上下文。Session 控制工具通过插件注册后仍由 Harness 的状态机执行暂停和恢复。
 
-通用工具插件只允许依赖 Plugin API、其他工具插件及其外部库。文件处理族复用 Documents 的进程调用与 Python 公共运行时，各自持有操作脚本；Web 和 Filesystem 复用文档提取能力，Shell 提供受控子进程实现。运行时各能力仍按 Run 权限独立注册。Storage 原有 Harness SessionStore 依赖传递引入 Plugin API 和 Session 控制工具，后续将随公共契约收口继续调整。数据分析只读 SQLite 快照的连接及查询已经迁入 Storage 的 repositories/snapshot.rs。
+通用工具插件只允许依赖 Plugin API、其他工具插件及其外部库。文件处理族复用 Documents 的进程调用与 Python 公共运行时，各自持有操作脚本；Web 和 Filesystem 复用文档提取能力，Shell 提供受控子进程实现。运行时各能力仍按 Run 权限独立注册。Session 控制工具和 JSON session 持久化分别由 Worker/Platform 与 Storage 负责，Storage 不依赖 Harness。数据分析只读 SQLite 快照的连接及查询已经迁入 Storage 的 repositories/snapshot.rs。
 
 蚁群任务板、协作工具随阶段 8 的 Core 插件迁移。记忆、知识、索引能力仍由目标架构中的对应插件域提供。Harness 内部的 tool_load 和 skill_load 保留其运行循环职责。
 

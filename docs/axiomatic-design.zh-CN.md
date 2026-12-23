@@ -116,7 +116,7 @@ flowchart TB
 图中有三处需要单独看待。
 
 1. `ant3-plugin-api` 是当前唯一没有 workspace 依赖的契约底座。
-2. `ant3-storage` 仍依赖 `ant3-harness` 的 SessionStore 类型，这使 Storage 与执行内核存在直接耦合。SQL 所有权已经集中，但持久化契约还没有完全脱离 Harness 类型。
+2. Storage 的 SQL、revision fencing 和 JSON session 持久化已经脱离 Harness 的 Rust 类型。Platform 在边界处把 JSON session 转为 Native Harness 的 typed Session，Storage 不再反向依赖执行内核。
 3. `ant3-platform` 直接依赖 Worker、Harness、Models、Core、Plugin Host、SSH、Workspace 和 Storage。它已经承担控制面与 Worker 装配，但仍然拥有较宽的实现依赖面，不能描述成纯粹的薄控制面。
 
 ## 5. 设计矩阵
@@ -160,7 +160,7 @@ flowchart TB
 - `Platform` 同时依赖 Worker、Storage、Harness、Models、Core、Plugin Host、SSH 和 Workspace。
 - `Server` 同时依赖 Platform、Storage、Link、Models、Telemetry 和 Plugin API。
 - `Worker` 同时依赖 Core、Storage、Harness、Plugin Host 和所有主要工具插件。
-- `Storage` 直接依赖 Harness，说明 SessionStore 仍然由执行内核类型定义，而不是独立持久化契约。
+- `Storage` 只依赖 Plugin API，typed Harness Session 由 Platform 在边界处适配。
 
 因此，当前设计更接近**带有多个共享服务和横切适配器的耦合分层系统**，不满足严格的独立设计判断。把图强行重排成下三角只能隐藏依赖，不能改变这些 Cargo 边和运行时调用关系。
 
@@ -182,7 +182,7 @@ flowchart TB
 当前不建议直接发布下一个 CLI 版本。发布前至少需要用户确认以下判断。
 
 1. 接受 `Platform` 对 Worker、Harness、Models、Core 和 Storage 的宽依赖面，还是先继续拆出更窄的控制面契约。
-2. 接受 Storage 继续依赖 Harness SessionStore，还是先把会话持久化契约迁到 Plugin API 或 Storage 自有类型。
+2. 确认 JSON session 持久化与 Platform typed Session 适配的职责分配，并补充恢复和并发写入的真实 daemon 证据。
 3. 接受 Entry Host 直接承担身份和设备授权，还是把授权决策进一步拆到 Link、Plugin Host 和 Platform。
 4. 接受 Core 作为控制决策的直接物理参数，还是让 Platform 只依赖 Orchestrator 契约。
 5. 为第二公理补充同条件运行数据，或者把下一版本明确标为内核预览版并声明缺少统计稳定性证明。
@@ -196,7 +196,7 @@ flowchart TB
 | Server / CLI | HTTP、认证、daemon 组合、本机命令和协议入口 | Server 仍包含 Workshop dispatch、relay、transfers 等业务适配，CLI 通过 HTTP 工作但仍参与 daemon 生命周期 | 入口层已成形，Workshop 适配尚未完全薄化 |
 | Platform | 控制面决策、Preset、任务板业务编排、Worker 装配 | 直接依赖 Worker、Storage、Harness、Models、Core、Plugin Host、SSH 和 Workspace | 控制面与执行装配耦合偏宽 |
 | Worker | Run、租约、取消、恢复、工作区和 Harness 调用 | 仍负责官方工具目录和 Harness 目录装配 | 执行边界清楚，插件装配还未完全上移 Host |
-| Storage | SQLite、SQL、DDL、事务、迁移和 Repository | SQL 所有权已集中，SessionStore 类型仍来自 Harness | 数据库边界清楚，持久化契约仍有反向依赖 |
+| Storage | SQLite、SQL、DDL、事务、迁移和 Repository | SQL 所有权和 JSON session 持久化由 Storage 负责，Platform 在边界处适配 typed Session | 数据库与执行内核的直接依赖已解除 |
 | Plugin API / Host | 版本化契约、能力授权、生命周期和撤销 | API 无 workspace 依赖，Host 提供进程内注册和授权，daemon 级全局生命周期尚未完成 | 契约边界稳定，Host 运行时收口未完成 |
 | Native / ACP Harness | 单 Agent 循环、ACP 会话、模型请求和会话恢复 | Native 与 ACP 并列实现公共 HarnessBackend | 依赖方向已修正，当前边界清楚 |
 | Tool / Skill Plugins | 文件、Shell、Browser、Search、Documents、Computer Use 等具体能力 | 主要工具已进入 `plugins/`，Worker 仍负责装配和授权 | 实现已插件化，宿主目录仍偏 Worker |

@@ -86,7 +86,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-skill-research': {'ant3-harness'},
     'ant3-skill-visual': {'ant3-harness'},
     'ant3-ssh': {'ant3-link', 'ant3-plugin-api'},
-    'ant3-storage': {'ant3-harness', 'ant3-plugin-api'},
+    'ant3-storage': {'ant3-plugin-api'},
     'ant3-telemetry': {'ant3-plugin-api', 'ant3-storage'},
     'ant3-worker': {
         'ant3-acp', 'ant3-analysis', 'ant3-automation', 'ant3-browser',
@@ -228,8 +228,8 @@ for directory in ('crates/ant3-link/src', 'plugins/transports/ant3-ssh/src', 'cr
 assert not closure('ant3-platform') & {'ant3-server', 'ant3-cli'}
 assert not closure('ant3-server') & {'ant3-cli'}
 assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugin-host'}
-# Storage still implements Harness SessionStore. Only contracts and the session
-# control provider are transitively reachable through that existing dependency.
+# Storage owns JSON session persistence. Typed Harness session adaptation belongs
+# to the Platform boundary and must not reintroduce a Storage -> Harness edge.
 assert not graph['ant3-storage'] & tool_packages
 assert not closure('ant3-storage') & (tool_packages - {'ant3-session'})
 assert any(t['name'] == 'ant3' and 'bin' in t['kind']

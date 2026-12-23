@@ -11,7 +11,7 @@
 | `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
-| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness、plugin-api |
+| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、JSON session 持久化 | plugin-api |
 | `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、ssh、workspace |
 | `ant3-browser` | Obscura 浏览器运行时、browser 和 web_fetch 工具 | plugin-api、ant3-search |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |

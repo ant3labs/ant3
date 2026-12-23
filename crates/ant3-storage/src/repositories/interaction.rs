@@ -1,6 +1,5 @@
 //! Storage-owned approval and run-control operations.
 use crate::PResult;
-use ant3::session::Session;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
@@ -387,7 +386,7 @@ pub struct CheckpointOperatorInput<'a> {
     pub run: &'a str,
     pub agent: &'a str,
     pub revision: u64,
-    pub session: &'a Session,
+    pub session: &'a serde_json::Value,
     pub cursor: i64,
     pub closed: bool,
     pub at: i64,
@@ -758,7 +757,7 @@ impl crate::Database {
                 return Ok(false);
             }
             crate::Database::save_session(tx, command.agent, command.revision, command.session)
-                .map_err(|error| crate::fault(409, &error.code))?;
+                .map_err(|error| crate::fault(409, &error.1))?;
             let mut closed = command.closed;
             if closed
                 && let Some((seq, root, text, key)) = pending_followup(tx, command.run)?

@@ -2,7 +2,6 @@
 
 use super::state::{finish_context_tx, paused_tx, resume_count_tx, set_waiting_tx};
 use crate::PResult;
-use ant3::{TimerWait, UserQuestion};
 use serde_json::{Value, json};
 
 const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
@@ -69,11 +68,12 @@ pub fn finish_run_tx(
     }
 
     if state == "completed" && !report["question"].is_null() && !outcome_unknown(&report) {
-        let question: UserQuestion = serde_json::from_value(report["question"].clone())?;
+        if !report["question"].is_object() {
+            return Err(crate::fault(400, "invalid_run_question"));
+        }
         if !cancelled {
             let count = resume_count_tx(tx, run)?;
             let id = format!("{run}:{count}");
-            report["question"] = serde_json::to_value(question)?;
             report["question"]["id"] = json!(id);
             report["question"]["expires_at"] = json!(at + QUESTION_TIMEOUT_MS);
             set_waiting_tx(tx, run, &report, None)?;
@@ -97,14 +97,17 @@ pub fn finish_run_tx(
             fields.remove("question");
         }
     } else if state == "completed" && !report["wait"].is_null() {
-        let wait: TimerWait = serde_json::from_value(report["wait"].clone())?;
+        let wake_at_ms = report["wait"]["wake_at_ms"]
+            .as_i64()
+            .ok_or_else(|| crate::fault(400, "invalid_run_wait"))?;
+        let reason = report["wait"]["reason"].as_str().unwrap_or_default();
         if !cancelled {
-            set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
+            set_waiting_tx(tx, run, &report, Some(wake_at_ms))?;
             crate::repositories::events::append_tx(
                 tx,
                 "run.waiting",
                 run,
-                &json!({"instance_id":agent,"wake_at_ms":wait.wake_at_ms,"reason":wait.reason}),
+                &json!({"instance_id":agent,"wake_at_ms":wake_at_ms,"reason":reason}),
                 at,
             )?;
             return Ok(());
