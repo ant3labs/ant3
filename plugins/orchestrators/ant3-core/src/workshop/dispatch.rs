@@ -49,6 +49,15 @@ pub fn eligible(c: &Value, requirements: &Value) -> bool {
             return false;
         }
     }
+    if let Some(required) = requirements["required_tools"].as_array()
+        && !required.iter().all(|name| {
+            c["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.contains(name))
+        })
+    {
+        return false;
+    }
     if let Some(limit) = requirements["max_cost"].as_u64()
         && c["cost"].as_u64().is_none_or(|cost| cost > limit)
     {
@@ -144,6 +153,8 @@ pub fn requirements(req: Value) -> PResult<Value> {
                 }
                 "xcode" | "shell" | "workspace_write" | "external" => value.is_boolean(),
                 "max_cost" => value.as_u64().is_some(),
+                "required_tools" => serde_json::from_value::<Vec<String>>(value.clone())
+                    .is_ok_and(|names| crate::protocol::board::required_tools_valid(&names)),
                 _ => false,
             };
             if !valid {

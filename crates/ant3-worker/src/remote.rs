@@ -85,6 +85,8 @@ pub struct Assignment {
     #[serde(default)]
     pub required_tools: Vec<String>,
     #[serde(default)]
+    pub scratch_publish: bool,
+    #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,
@@ -131,6 +133,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         checkpoint,
         mut tools,
         required_tools,
+        scratch_publish,
         ..
     } = assignment;
     transport
@@ -164,7 +167,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             let Some(store) = transport.workshop_store() else {
                 return Err("workspace not offered".into());
             };
-            let work = Scratch::new(store, &lease.run_id, &required_tools)
+            let work = Scratch::new(store, &lease.run_id, &required_tools, scratch_publish)
                 .map_err(|error| -> Box<dyn Error + Send + Sync> { error.into() })?;
             tools.extend(work.specs());
             Some(work)
@@ -278,8 +281,8 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                     let exit_code = content["exit_code"]
                         .as_i64()
                         .and_then(|code| i32::try_from(code).ok());
-                    let success =
-                        content["error"].is_null() && (call.name != "shell.run" || exit_code == Some(0));
+                    let success = content["error"].is_null()
+                        && (call.name != "shell.run" || exit_code == Some(0));
                     let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(content)?);
                     transport
                         .call(&Operation::ToolReceipt {

@@ -416,6 +416,7 @@ pub(super) async fn execute(
         target.is_some(),
         audit.is_some(),
         use_external_agent,
+        allows,
     );
     let direct = board.is_none() && audit.is_none();
     let solo = direct
@@ -540,6 +541,13 @@ pub(super) async fn execute(
         });
     }
     if use_external_agent {
+        if target
+            .as_ref()
+            .and_then(|task| task["required_tools"].as_array())
+            .is_some_and(|tools| !tools.is_empty())
+        {
+            return Err(fault(403, "board_capability_mismatch"));
+        }
         store.record(
             "execution.profile",
             run,
@@ -556,7 +564,7 @@ pub(super) async fn execute(
                     "tool_execution": true
                 },
                 "interactive":false,
-                "tools":[],
+                "tools":context_tools.names(),
                 "skills":[],
                 "prompt_catalog":super::prompts::catalog_value(),
                 "harness_prompt_catalog":ant3::prompt_catalog()
@@ -594,7 +602,7 @@ pub(super) async fn execute(
         let workspace = workspace
             .clone()
             .ok_or_else(|| fault(400, "workspace_not_configured"))?;
-        let host = super::acp_host::host(store, run, &workspace);
+        let host = super::acp_host::host(store, run, &workspace, context_tools);
         let backend = super::harness_directory::backend(
             "ant3-acp",
             super::harness_directory::HarnessContext {
@@ -731,6 +739,15 @@ pub(super) async fn execute(
         frames,
     }
     .register(&mut plugin_host, &mut registry)?;
+    if let Some(required) = target
+        .as_ref()
+        .and_then(|task| task["required_tools"].as_array())
+        && required
+            .iter()
+            .any(|name| !available.iter().any(|tool| name.as_str() == Some(tool)))
+    {
+        return Err(fault(403, "board_capability_mismatch"));
+    }
     if tools.iter().any(|name| name == "core.board.progress") {
         instructions.push('\n');
         instructions.push_str(super::prompts::SLOW_PROGRESS.text);

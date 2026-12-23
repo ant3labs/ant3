@@ -78,16 +78,25 @@ impl Configuration {
         }
     }
 
-    /// Return the Preset category and its canonical permission anchor.
-    fn workspace_tool(name: &str) -> Option<(&'static str, &'static str)> {
+    /// Group IDs are settings categories; callers use canonical tool names.
+    pub fn tool_group(name: &str) -> Option<&str> {
+        Self::workspace_category(name).map(|category| Self::group(name, category))
+    }
+
+    /// Base category used by both Preset groups and permission ceilings.
+    pub(crate) fn workspace_category(name: &str) -> Option<&'static str> {
         match name {
-            "schedule.list" | "skill.list" => Some(("read", "file.read")),
-            "schedule.change" | "skill.save" => Some(("write", "file.write")),
+            "schedule.list" | "skill.list" => Some("read"),
+            "schedule.change" | "skill.save" => Some("write"),
             "file.read"
             | "workspace.file.read"
             | "file.find"
             | "file.grep"
             | "workspace.file.list"
+            | "workspace.artifact.list"
+            | "workspace.artifact.read"
+            | "knowledge.search"
+            | "history.lookup"
             | "image.inspect"
             | "document.preview"
             | "document.read"
@@ -95,40 +104,72 @@ impl Configuration {
             | "media.inspect"
             | "web.read"
             | "web.search"
-            | "source.catalog" => Some(("read", "file.read")),
+            | "source.catalog" => Some("read"),
             "file.write"
             | "workspace.file.write"
+            | "workspace.artifact.publish"
+            | "workspace.scratch.publish"
             | "media.export"
             | "image.create"
             | "document.export"
-            | "information_source_record" => Some(("write", "file.write")),
-            "file.edit" | "file.patch" => Some(("edit", "file.edit")),
+            | "information_source_record" => Some("write"),
+            "file.edit" | "file.patch" => Some("edit"),
             "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
-                Some(("bash", "shell.run"))
+                Some("bash")
             }
             _ => None,
         }
     }
 
     pub fn allows_tool(&self, queen: bool, permissions: ExecutionPermissions, name: &str) -> bool {
-        let category = Self::workspace_tool(name);
-        if (queen && !crate::permissions::queen_tool(name, category.is_some()))
+        let category = Self::workspace_category(name);
+        if (queen
+            && !crate::permissions::queen_tool(
+                name,
+                category.is_some()
+                    && !matches!(name, "workspace.artifact.list" | "workspace.artifact.read"),
+            ))
             || !permissions.allows(name)
+            || Self::automation_skill(name).is_some_and(|skill| {
+                self.skills
+                    .as_ref()
+                    .is_some_and(|enabled| !enabled.iter().any(|item| item == skill))
+            })
         {
             return false;
         }
-        category.is_none_or(|(category, permission_tool)| {
-            permissions.allows(permission_tool)
-                && match &self.tool_groups {
-                    Some(groups) => groups
-                        .iter()
-                        .any(|tool| tool == Self::group(name, category)),
-                    None => self
-                        .tools
-                        .as_ref()
-                        .is_none_or(|tools| tools.iter().any(|tool| tool == category)),
-                }
+        category.is_none_or(|category| match &self.tool_groups {
+            Some(groups) => groups
+                .iter()
+                .any(|tool| tool == Self::group(name, category)),
+            None => self
+                .tools
+                .as_ref()
+                .is_none_or(|tools| tools.iter().any(|tool| tool == category)),
         })
+    }
+
+    fn automation_skill(name: &str) -> Option<&'static str> {
+        match name {
+            "schedule.list" | "schedule.change" => Some("task_scheduling"),
+            "skill.list" | "skill.save" => Some("skill_creator"),
+            _ => None,
+        }
+    }
+
+    pub fn allows_required_tools(
+        &self,
+        queen: bool,
+        permissions: ExecutionPermissions,
+        required: &[String],
+        available: &[crate::tool::ToolSpec],
+    ) -> bool {
+        required.is_empty()
+            || (!self.agent_only
+                && required.iter().all(|name| {
+                    available.iter().any(|tool| tool.name == *name)
+                        && self.allows_tool(queen, permissions, name)
+                }))
     }
 
     pub fn use_external_agent(&self, harness_available: bool, agent_available: bool) -> bool {

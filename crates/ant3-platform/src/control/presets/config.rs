@@ -174,12 +174,35 @@ fn model_provider_from_fields(
     )?))
 }
 
+pub(super) fn refresh_organization_locks(definition: &mut Value) {
+    let refresh = |lock: &mut Value| {
+        if lock["kind"] == "organization"
+            && let Some(package) = lock["id"].as_str().and_then(crate::organization::package)
+            && package["version"] == lock["version"]
+        {
+            *lock = package;
+        }
+    };
+    if let Some(locks) = definition
+        .get_mut("plugin_snapshots")
+        .and_then(Value::as_array_mut)
+    {
+        for lock in locks {
+            refresh(lock);
+        }
+    }
+    if let Some(lock) = definition.get_mut("plugin_snapshot") {
+        refresh(lock);
+    }
+}
+
 pub(crate) fn instantiate_configured_storage(
     store: &Store,
     mut definition: Value,
     parameters: &Map<String, Value>,
 ) -> PResult<Value> {
     refresh_default_role(&mut definition);
+    refresh_organization_locks(&mut definition);
     if let (Some(name), Some(version)) =
         (definition["name"].as_str(), definition["version"].as_str())
         && let Some(value) = store.database().preset_configuration(&key(name, version))?
@@ -274,6 +297,7 @@ pub(super) fn prepare_configuration_storage(
     }
     if configuration.tool_groups.as_ref().is_some_and(|groups| {
         groups.len() > Configuration::TOOL_GROUPS.len()
+            || groups.iter().collect::<BTreeSet<_>>().len() != groups.len()
             || groups
                 .iter()
                 .any(|group| !Configuration::TOOL_GROUPS.iter().any(|(id, _)| group == id))
@@ -282,6 +306,7 @@ pub(super) fn prepare_configuration_storage(
     }
     if configuration.tools.as_ref().is_some_and(|tools| {
         tools.len() > Configuration::WORKSPACE_TOOLS.len()
+            || tools.iter().collect::<BTreeSet<_>>().len() != tools.len()
             || tools
                 .iter()
                 .any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))

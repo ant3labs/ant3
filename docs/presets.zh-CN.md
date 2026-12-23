@@ -78,7 +78,7 @@ HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/a
 
 ## 通用工具与调用记录
 
-蚁种设置从连接的内核读取 `tool_options` 框选工具组，从 `skill_options` 选择角色可用的技能。旧版的读、写、编辑、命令按 `legacy` 映射。显式设置 `tool_groups` 后按组授权，同时受角色、执行权限和审批模式限制。设备支持表示本机具有对应工具入口，具体操作仍可能需要系统权限、外部程序或模型。每轮实际授权列表见 `execution.profile` 的 `tools` 和 `skills`。
+蚁种设置从连接的内核读取 `tool_options` 框选工具组，从 `skill_options` 选择角色可用的技能。旧版的读、写、编辑、命令按 `legacy` 映射。显式设置 `tool_groups` 后按组授权，同时受角色、执行权限和审批模式限制。`tool_options` 同时返回该组在本机实际存在的 canonical `tools`，`supported` 由插件目录计算。具体操作仍可能需要系统权限、外部程序或模型。自选池的空闲实例在执行配置变化时刷新 model、agent、agent_only、tools、tool_groups、skills，已接收任务的实例继续使用本 Run 的快照。每轮实际授权列表见 `execution.profile` 的 `tools` 和 `skills`；远程 Scratch 的声明能力及发布许可也随执行目录记录。
 
 `permission_ceiling` 记录角色配置上限。`permissions` 由本轮已注册工具生成，`external_agent` 表示本 Run 选择了 ACP Harness（旧记录的 `permissions.external`）。Shell、网页读取、搜索、浏览器和电脑操作分别列出。`approval_checks` 列出可能触发审批的工具，实际按操作和已有授权判断。命令可用仍需单独核实目标网络可达性及身份认证。
 

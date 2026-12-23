@@ -8,11 +8,17 @@ use std::{
     sync::Arc,
 };
 
-pub(super) fn host(store: &crate::Host, run: &str, workspace: &Path) -> AcpHost {
+pub(super) fn host(
+    store: &crate::Host,
+    run: &str,
+    workspace: &Path,
+    selection: crate::tool_assembly::ContextTools,
+) -> AcpHost {
     AcpHost::new(
         Arc::new(crate::tool_assembly::ContextHost {
             store: store.clone(),
             run: run.into(),
+            selection,
         }),
         Arc::new(WorkspaceHost {
             store: store.clone(),

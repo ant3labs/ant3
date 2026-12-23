@@ -21,7 +21,10 @@ impl ApprovalMode {
             | "image.create"
             | "document.export"
             | "information_source_record" => self == Self::Ask,
-            "schedule.change" | "skill.save" | "workspace.artifact.publish" => {
+            "schedule.change"
+            | "skill.save"
+            | "workspace.artifact.publish"
+            | "workspace.scratch.publish" => {
                 matches!(self, Self::Ask | Self::AcceptEdits)
             }
             "web.read" | "web.search" => matches!(self, Self::Ask | Self::AcceptEdits),
@@ -110,12 +113,12 @@ impl ExecutionPermissions {
 
     pub fn allows(self, tool: &str) -> bool {
         match tool {
-            "file.write" | "file.edit" | "workspace.file.write" | "workspace.artifact.publish" => {
-                self.workspace_write
-            }
-            "shell.run" => self.shell && self.workspace_write,
             "browser" | "computer_use" => self.allows_external(),
-            _ => true,
+            _ => match crate::execution::Configuration::workspace_category(tool) {
+                Some("write" | "edit") => self.workspace_write,
+                Some("bash") => self.shell && self.workspace_write,
+                _ => true,
+            },
         }
     }
 }

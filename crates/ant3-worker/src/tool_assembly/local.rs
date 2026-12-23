@@ -40,7 +40,7 @@ impl Scratch {
                 && p.allows("file.write")
         })
     }
-    pub fn new(store: &Host, run: &str, required: &[String]) -> Result<Self> {
+    pub fn new(store: &Host, run: &str, required: &[String], publish: bool) -> Result<Self> {
         if !Self::enabled(store)
             || !crate::orchestration::protocol::board::portable_tools(required)
             || required.is_empty()
@@ -58,21 +58,20 @@ impl Scratch {
             run,
             dir.path().to_owned(),
             None,
-            |name| {
-                required.iter().any(|n| n == name)
-                    && matches!(name, "file.read" | "file.write" | "file.edit" | "shell.run")
-            },
+            |name| required.iter().any(|n| n == name),
         )
         .map_err(|e| Error::new(e.1))?;
-        tools.extend(
-            super::grants::register_tools(
-                &mut plugin_host,
-                run,
-                super::factories::scratch_plugin(store, run, dir.path().to_owned()),
-                |name| name == "workspace.scratch.publish",
-            )
-            .map_err(|e| Error::new(e.1))?,
-        );
+        if publish {
+            tools.extend(
+                super::grants::register_tools(
+                    &mut plugin_host,
+                    run,
+                    super::factories::scratch_plugin(store, run, dir.path().to_owned()),
+                    |name| name == "workspace.scratch.publish",
+                )
+                .map_err(|e| Error::new(e.1))?,
+            );
+        }
         Ok(Self {
             _dir: dir,
             tools,

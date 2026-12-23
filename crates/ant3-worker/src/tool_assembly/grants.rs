@@ -177,10 +177,7 @@ impl Tool for ClaimedTool {
             .iter()
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
-            let prompt = if matches!(
-                name.as_str(),
-                "schedule.change" | "skill.save"
-            ) {
+            let prompt = if matches!(name.as_str(), "schedule.change" | "skill.save") {
                 format!("{name} · {args}")
             } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
@@ -355,18 +352,9 @@ impl RunToolPolicy<'_> {
     }
 
     pub(super) fn automation_allows(&self, name: &str) -> bool {
-        let skill = if name.starts_with("schedule.") {
-            "task_scheduling"
-        } else {
-            "skill_creator"
-        };
-        ((self.core_enabled && !self.direct()) || !name.starts_with("schedule."))
+        ((self.core_enabled && !self.direct())
+            || !matches!(name, "schedule.list" | "schedule.change"))
             && self.allows(name)
-            && self
-                .configuration
-                .skills
-                .as_ref()
-                .is_none_or(|enabled| enabled.iter().any(|s| s == skill))
     }
 
     pub(super) fn guard(

@@ -13,15 +13,12 @@ pub struct RunTools<'a> {
 impl RunTools<'_> {
     pub fn allows(&self, name: &str, permitted: impl Fn(&str) -> bool) -> bool {
         if self.audit {
-            return matches!(
-                name,
-                "core.audit.read" | "core.audit.submit"
-            );
+            return matches!(name, "core.audit.read" | "core.audit.submit");
         }
         match name {
             "core.audit.read" | "core.audit.submit" => false,
             "core.note.list" | "core.note.save" => {
-                self.board && !self.queen && !self.solo
+                self.board && !self.queen && !self.solo && permitted(name)
             }
             "core.message.send" => !self.solo && !self.queen && permitted(name),
             "core.board.claim" => false,
@@ -36,10 +33,9 @@ impl RunTools<'_> {
                 self.board && !self.solo && !self.queen && self.can_recruit && permitted(name)
             }
             "core.board.progress" => self.board && permitted(name),
-            "core.board.list"
-            | "core.board.result"
-            | "core.trace.list"
-            | "core.trace.add" => self.board && !self.solo && permitted(name),
+            "core.board.list" | "core.board.result" | "core.trace.list" | "core.trace.add" => {
+                self.board && !self.solo && permitted(name)
+            }
             _ => false,
         }
     }

@@ -43,6 +43,7 @@ struct AssistanceClaimPlan {
     task: String,
     root: String,
     agent: String,
+    snapshot: String,
     preset: String,
     version: String,
     stimulus: f64,
@@ -56,6 +57,7 @@ struct AssistanceRecruitPlan {
     command_key: String,
     fingerprint: String,
     agent: String,
+    snapshot: String,
     preset: String,
     version: String,
     stimulus: f64,
@@ -111,9 +113,7 @@ fn respond_to_checks(
             let kind = AntKind::from_preset(preset, version);
             let permissions = settings
                 .effective_permissions_from_storage(database, kind.unwrap_or(AntKind::Worker))?;
-            if config.agent_only
-                || !config.allows_tool(kind == Some(AntKind::Queen), permissions, "web.read")
-            {
+            if !store.supports_required_tools(&config, kind, permissions, &["web.read".into()])? {
                 continue;
             }
             let threshold = store.preset_evidence(preset, version)?["response_threshold"]
@@ -132,6 +132,7 @@ fn respond_to_checks(
                 command_key: format!("selfselect:{start}:{key}"),
                 fingerprint: serde_json::to_string(&action)?,
                 agent: agent.clone(),
+                snapshot: raw,
                 preset: preset.clone(),
                 version: version.clone(),
                 stimulus,
@@ -205,15 +206,21 @@ impl Store {
                 &candidate.fingerprint,
             )?;
             if work["created"] == true {
-                self.apply_assistance_claim(AssistanceClaimPlan {
+                let result = self.apply_assistance_claim(AssistanceClaimPlan {
                     task: work["task_id"].as_str().unwrap().to_owned(),
                     root: candidate.root,
                     agent: candidate.agent,
+                    snapshot: candidate.snapshot,
                     preset: candidate.preset,
                     version: candidate.version,
                     stimulus: candidate.stimulus,
                     threshold: candidate.threshold,
-                })?;
+                });
+                if let Err(error) = result
+                    && error.1 != "self_select_candidate_changed"
+                {
+                    return Err(error);
+                }
             }
         }
         Ok(())
@@ -237,6 +244,7 @@ impl Store {
                 task: claim.task_id,
                 root: claim.root,
                 agent: claim.agent,
+                expected_snapshot: &plan.snapshot,
                 preset: claim.preset,
                 version: claim.version,
                 input: &input,
@@ -276,11 +284,12 @@ impl Store {
                         self.database(),
                         kind.unwrap_or(AntKind::Worker),
                     )?;
-                    if config.agent_only
-                        || !task.required_tools.iter().all(|tool| {
-                            config.allows_tool(kind == Some(AntKind::Queen), permissions, tool)
-                        })
-                    {
+                    if !self.supports_required_tools(
+                        &config,
+                        kind,
+                        permissions,
+                        &task.required_tools,
+                    )? {
                         continue;
                     }
                 }
@@ -316,6 +325,7 @@ impl Store {
                         task: claim.task_id,
                         root: claim.root,
                         agent: claim.agent,
+                        expected_snapshot: &agent.snapshot,
                         preset: claim.preset,
                         version: claim.version,
                         input: &input,
@@ -331,6 +341,7 @@ impl Store {
                         break;
                     }
                     Err(e) if e.1 == "board_task_already_claimed" => break,
+                    Err(e) if e.1 == "self_select_candidate_changed" => continue,
                     Err(e) => return Err(e),
                 }
             }

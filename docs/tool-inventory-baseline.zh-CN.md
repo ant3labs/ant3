@@ -1,6 +1,6 @@
 # Ant³ 工具名称基线
 
-状态：阶段 3 名称迁移完成，阶段 0 基线保留
+状态：阶段 4 能力目录与权限治理完成，阶段 0 基线保留
 
 基线日期：2026-12-24
 
@@ -146,7 +146,7 @@
 | Prompt/Skill | `crates/ant3-worker/src/prompts.rs`、`plugins/skills/`、`docs/` | 模型可见说明 |
 | App 展示 | `../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 工具活动、审批和能力选择 |
 
-## 5. 阶段 0 至阶段 3 交付状态
+## 5. 阶段 0 至阶段 4 交付状态
 
 阶段 0 已完成源码扫描和名称基线固定。
 
@@ -167,3 +167,5 @@
 阶段 2 已将 Worker 工具装配、Host adapter 和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。
 
 阶段 3 已完成本表 50 个 Agent 工具的直接改名、Skill 动态资源读取工具、20 个 Operator MCP 入口和相关调用引用的同步。四个固定名称继续沿用，`information_source_record` 的退役和 `workspace.artifact.import` 的新增留给阶段 5。实际 Run 与 MCP 验收记录见[工具调用契约设计的阶段 3](tool-contract-design.zh-CN.md#阶段-3--建立-canonical-工具名称)。
+
+阶段 4 按 Worker 实际插件工厂、Core 工具授权策略及公共权限契约统一路由、Preset、远程 Scratch 与设备能力目录，对 `required_tools` 使用 canonical 名称验证，并同步自选池空闲实例的执行配置。验收记录见[工具调用契约设计的阶段 4](tool-contract-design.zh-CN.md#阶段-4--同步能力目录权限和-preset)。

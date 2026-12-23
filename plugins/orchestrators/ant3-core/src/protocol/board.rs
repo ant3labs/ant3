@@ -59,13 +59,28 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "file.read",
     "file.write",
     "file.edit",
+    "file.patch",
+    "file.find",
+    "file.grep",
+    "workspace.file.list",
+    "workspace.file.read",
+    "workspace.file.write",
+    "workspace.artifact.publish",
+    "workspace.artifact.list",
+    "workspace.artifact.read",
     "shell.run",
+    "shell.start",
+    "shell.session",
     "web.read",
     "web.search",
+    "source.catalog",
+    "knowledge.search",
+    "history.lookup",
     "browser",
     "computer_use",
     "image.inspect",
     "document.read",
+    "document.preview",
     "document.export",
     "data.analyze",
     "media.inspect",
@@ -73,13 +88,26 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "image.create",
 ];
 
-pub fn portable_tools(required: &[String]) -> bool {
+pub const PORTABLE_TOOLS: &[&str] = &["file.read", "file.write", "file.edit", "shell.run"];
+
+fn unique_tools(required: &[String]) -> bool {
     required
         .iter()
-        .all(|name| matches!(name.as_str(), "file.read" | "file.write" | "file.edit" | "shell.run"))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == required.len()
+}
+
+pub fn required_tools_valid(required: &[String]) -> bool {
+    unique_tools(required)
         && required
             .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            == required.len()
+            .all(|name| REQUIRED_TOOLS.contains(&name.as_str()))
+}
+
+pub fn portable_tools(required: &[String]) -> bool {
+    unique_tools(required)
+        && required
+            .iter()
+            .all(|name| PORTABLE_TOOLS.contains(&name.as_str()))
 }

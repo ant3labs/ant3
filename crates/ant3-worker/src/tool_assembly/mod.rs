@@ -23,6 +23,51 @@ use ant3_storage::error::PResult;
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 
+/// Inspect the same plugin factories as native Run assembly. No capability is
+/// started or authorized here; routing and settings consume their descriptions.
+pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
+    use ant3_plugin_api::Plugin;
+    let run = "tool-catalog";
+    let mut plugins: Vec<Arc<dyn Plugin>> =
+        vec![factories::run_plugin("ant3-workspace", store, run)?];
+    if let Ok(root) = store.workspace_root() {
+        plugins.push(factories::run_plugin("ant3-session", store, run)?);
+        let research = ant3_search::RunResearch::default();
+        plugins.push(Arc::new(factories::search_plugin(store, run, &research)));
+        plugins.extend(
+            factories::local_plugins(store, run, root.clone(), None)?
+                .into_iter()
+                .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
+        );
+        plugins.extend(
+            factories::interaction_plugins(Frames::default(), store, run, root, research)?
+                .into_iter()
+                .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
+        );
+    }
+    let selection = ContextTools::for_run(store, true, true, false, false, |_| true);
+    plugins.extend(
+        factories::context_plugins(store, run, selection)
+            .into_iter()
+            .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
+    );
+    plugins.push(factories::run_plugin("ant3-automation", store, run)?);
+    let mut specs = plugins
+        .into_iter()
+        .flat_map(|plugin| plugin.capabilities())
+        .map(grants::tool)
+        .map(|tool| tool.spec())
+        .filter(|spec| {
+            !matches!(
+                spec.name.as_str(),
+                ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
+            )
+        })
+        .collect::<Vec<_>>();
+    specs.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(specs)
+}
+
 pub(crate) struct RunToolAssembly<'a> {
     pub store: &'a Host,
     pub run: &'a str,
@@ -112,8 +157,8 @@ impl RunToolAssembly<'_> {
                     allows,
                 )? {
                     let name = tool.spec().name;
-                    let allow_handoff =
-                        policy.queen() && matches!(name.as_str(), "file.read" | "file.write" | "file.edit");
+                    let allow_handoff = policy.queen()
+                        && matches!(name.as_str(), "file.read" | "file.write" | "file.edit");
                     register_tool(registry, &mut names, scope(tool, allow_handoff))?;
                 }
             }

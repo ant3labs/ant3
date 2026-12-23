@@ -122,7 +122,7 @@ impl Store {
             .ok_or_else(|| fault(403, "run_not_portable"))?;
         let context = self.database().remote_claim_context(&lease.run_id, &task)?;
         crate::core_host::scheduling::board::validate_claim(&context.scope, &context.task)?;
-        if context.task["required_tools"].is_array() {
+        if !context.required_tools.is_empty() {
             let kind = AntKind::from_preset(
                 context.scope["preset_name"].as_str().unwrap_or_default(),
                 context.scope["preset_version"].as_str().unwrap_or_default(),
@@ -135,11 +135,14 @@ impl Store {
                 self.database(),
                 kind.unwrap_or(AntKind::Worker),
             )?;
-            if config.agent_only
-                || !context
-                    .required_tools
-                    .iter()
-                    .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool))
+            if !crate::board::portable_tools(&context.required_tools)
+                || permissions.approval_mode() != permissions::ApprovalMode::FullAccess
+                || !self.supports_required_tools(
+                    &config,
+                    kind,
+                    permissions,
+                    &context.required_tools,
+                )?
             {
                 return Err(fault(403, "board_capability_mismatch"));
             }
@@ -229,11 +232,14 @@ impl Store {
         if required.is_empty()
             || !crate::board::portable_tools(&required)
             || (tool != "workspace.scratch.publish" && !required.iter().any(|name| name == tool))
-            || config.agent_only
-            || !required
-                .iter()
-                .all(|name| config.allows_tool(kind == Some(AntKind::Queen), permissions, name))
-            || permissions.mode != Some(permissions::ApprovalMode::FullAccess)
+            || !self.supports_required_tools(&config, kind, permissions, &required)?
+            || (tool == "workspace.scratch.publish"
+                && !config.allows_tool(
+                    kind == Some(AntKind::Queen),
+                    permissions,
+                    "workspace.scratch.publish",
+                ))
+            || permissions.approval_mode() != permissions::ApprovalMode::FullAccess
         {
             return Err(denied());
         }

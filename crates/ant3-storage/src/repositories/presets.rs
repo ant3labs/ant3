@@ -167,16 +167,25 @@ pub fn delete_preset(tx: &Transaction<'_>, name: &str, version: &str) -> PResult
     Ok(())
 }
 
-pub fn refresh_wandering_models_tx(tx: &Transaction<'_>) -> PResult<()> {
+/// Refresh execution selections of wandering fleets. Busy instances keep the
+/// snapshot of admitted work; ready instances adopt the fleet for new claims.
+pub fn refresh_wandering_runtime_tx(tx: &Transaction<'_>) -> PResult<()> {
     tx.execute(
-        "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,'$.configuration.model',
-            json_extract(s.value,'$.model')) FROM settings s
+        "UPDATE fleets AS f SET snapshot=json_set(f.snapshot,
+            '$.configuration.model',s.value->'$.model',
+            '$.configuration.agent',s.value->'$.agent',
+            '$.configuration.agent_only',json(coalesce(s.value->'$.agent_only','false')),
+            '$.configuration.tools',s.value->'$.tools',
+            '$.configuration.tool_groups',s.value->'$.tool_groups',
+            '$.configuration.skills',s.value->'$.skills') FROM settings s
          WHERE f.wandering=1 AND f.state!='terminated'
            AND s.key='preset-configuration:' || f.preset_name || '@' || f.preset_version
-           AND (json_extract(f.snapshot,'$.configuration.model.service') IS NOT
-                    json_extract(s.value,'$.model.service')
-             OR json_extract(f.snapshot,'$.configuration.model.model') IS NOT
-                    json_extract(s.value,'$.model.model'))",
+           AND (json_extract(f.snapshot,'$.configuration.model') IS NOT json_extract(s.value,'$.model')
+             OR json_extract(f.snapshot,'$.configuration.agent') IS NOT json_extract(s.value,'$.agent')
+             OR coalesce(json_extract(f.snapshot,'$.configuration.agent_only'),0) != coalesce(json_extract(s.value,'$.agent_only'),0)
+             OR json_extract(f.snapshot,'$.configuration.tools') IS NOT json_extract(s.value,'$.tools')
+             OR json_extract(f.snapshot,'$.configuration.tool_groups') IS NOT json_extract(s.value,'$.tool_groups')
+             OR json_extract(f.snapshot,'$.configuration.skills') IS NOT json_extract(s.value,'$.skills'))",
         [],
     )?;
     tx.execute(
@@ -218,7 +227,7 @@ impl crate::Database {
                     configuration,
                     at,
                 )?;
-                refresh_wandering_models_tx(tx)?;
+                refresh_wandering_runtime_tx(tx)?;
             }
             crate::repositories::events::append_tx(tx, "preset.published", name, event_body, at)?;
             Ok(PresetPublishResult {
@@ -236,7 +245,7 @@ impl crate::Database {
     pub fn save_preset_runtime_configuration(&self, key: &str, body: &str, at: i64) -> PResult<()> {
         self.immediate_transaction(|tx| {
             upsert_configuration_tx(tx, key, body, at)?;
-            refresh_wandering_models_tx(tx)
+            refresh_wandering_runtime_tx(tx)
         })
     }
 

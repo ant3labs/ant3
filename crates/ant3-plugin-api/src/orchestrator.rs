@@ -53,8 +53,6 @@ pub trait Orchestrator: Send + Sync {}
 /// Optional Ant³ preset-routing extension used by the built-in Core plugin.
 /// Other orchestrators do not need to implement this contract.
 pub trait PresetRouter: Orchestrator {
-    fn ordinary_tools(&self) -> Vec<Value>;
-
     fn filter_catalog(&self, task: &Value, catalog: &mut Vec<Value>);
 
     fn default_route(&self, task: &Value, available: bool) -> bool;

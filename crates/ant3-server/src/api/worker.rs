@@ -78,7 +78,7 @@ pub(super) async fn service(
                 "{}\nPurpose: {}\nObjective: {}",
                 preset.instructions, preset.purpose, preset.objective
             );
-            let tools = if member.is_some() {
+            let tools: Vec<ant3_plugin_api::tool::ToolSpec> = if member.is_some() {
                 let (_host, tools) =
                     ant3_platform::worker_runtime::workshop_tools(store, &claim.lease)?;
                 tools
@@ -96,9 +96,26 @@ pub(super) async fn service(
             } else {
                 vec![]
             };
+            let scratch_publish = member.is_some()
+                && ant3_platform::worker_runtime::workshop_scratch_publish(store, &claim.lease)?;
+            let required_tools: Vec<String> =
+                serde_json::from_value(claim.payload["required_tools"].clone()).unwrap_or_default();
+            let mut visible = tools
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>();
+            visible.extend(required_tools.iter().cloned());
+            if scratch_publish {
+                visible.push("workspace.scratch.publish".into());
+            }
+            visible.sort();
+            store.for_execution(claim.lease.clone()).record("execution.profile", &claim.lease.run_id, json!({
+                "executor":"remote","worker_id":worker,"preset":preset.name,"version":preset.version,
+                "tools":visible,"required_tools":required_tools,"interactive":false,"scratch":!required_tools.is_empty(),
+            }))?;
             json!(Assignment {
-                required_tools: serde_json::from_value(claim.payload["required_tools"].clone())
-                    .unwrap_or_default(),
+                scratch_publish,
+                required_tools,
                 tools,
                 checkpoint: claim.payload["checkpoint"]
                     .as_object()

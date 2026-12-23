@@ -31,6 +31,7 @@ pub struct SelfSelectedClaim<'a> {
     pub task: &'a str,
     pub root: &'a str,
     pub agent: &'a str,
+    pub expected_snapshot: &'a str,
     pub preset: &'a str,
     pub version: &'a str,
     pub input: &'a str,
@@ -230,6 +231,7 @@ impl crate::Database {
     pub fn prepare_wandering_pool(&self, targets: &[PoolTarget], at: i64) -> PResult<()> {
         self.immediate_transaction(|tx| {
             crate::repositories::plugin_state::require_enabled(tx)?;
+            crate::repositories::presets::refresh_wandering_runtime_tx(tx)?;
             for (instance, name, version) in unbound_instances(tx)? {
                 let (agent, epoch) =
                     reusable_agent(tx, &name, &version)?.unwrap_or_else(|| (instance.clone(), 1));
@@ -341,6 +343,9 @@ impl crate::Database {
     pub fn claim_self_selected(&self, claim: &SelfSelectedClaim<'_>) -> PResult<()> {
         self.immediate_transaction(|tx| {
             crate::repositories::plugin_state::require_enabled(tx)?;
+            if ready_snapshot(tx, claim.agent)?.as_deref() != Some(claim.expected_snapshot) {
+                return Err(crate::fault(409, "self_select_candidate_changed"));
+            }
             crate::repositories::board_transitions::claim_self_selected(
                 tx,
                 crate::repositories::board_transitions::SelfSelection {

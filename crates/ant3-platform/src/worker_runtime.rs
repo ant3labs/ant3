@@ -53,6 +53,36 @@ pub fn workshop_tools(
     store: &crate::store::Store,
     lease: &RunLease,
 ) -> PResult<(PluginHost, AuthorizedRegistry)> {
+    let task = store
+        .database()
+        .portable_task(&lease.run_id)?
+        .ok_or_else(|| fault(403, "run_not_portable"))?;
+    let context = store
+        .database()
+        .remote_claim_context(&lease.run_id, &task)?;
+    let kind = crate::core_host::roles::AntKind::from_preset(
+        context.scope["preset_name"].as_str().unwrap_or_default(),
+        context.scope["preset_version"].as_str().unwrap_or_default(),
+    );
+    let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(
+        &serde_json::from_str(&context.instance_snapshot)?,
+    )?;
+    let permissions =
+        store.workshop_permissions(kind.unwrap_or(crate::core_host::roles::AntKind::Worker))?;
+    let queen = kind == Some(crate::core_host::roles::AntKind::Queen);
+    let policy = crate::core_host::tools::RunTools {
+        audit: false,
+        board: true,
+        solo: context.task["collaboration"] == false,
+        queen,
+        root: context.task["parent_id"].is_null(),
+        phase: crate::core_host::protocol::execution::phase(
+            Some(&context.task),
+            false,
+            context.scope["handoff"] == true,
+        ),
+        can_recruit: false,
+    };
     let plugin = store
         .for_execution(lease.clone())
         .core_plugin_for_run(&lease.run_id)?;
@@ -61,18 +91,27 @@ pub fn workshop_tools(
         .manifest()
         .capabilities
         .iter()
-        .filter(|name| crate::core_host::tools::remote_allowed(name))
+        .filter(|name| {
+            !configuration.agent_only
+                && crate::core_host::tools::remote_allowed(name)
+                && policy.allows(name, |name| {
+                    configuration.allows_tool(queen, permissions, name)
+                })
+        })
+        .cloned()
         .collect();
-    if names.is_empty() {
-        return Err(fault(403, "workshop_tool_denied"));
-    }
-    let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);
-    for name in names {
-        grant = grant.capability(name);
-    }
     let mut host = PluginHost::default();
-    host.register(plugin).map_err(|error| fault(500, &error))?;
-    host.start(&id).map_err(|error| fault(500, &error))?;
+    let mut grant = PluginGrant::for_run(&lease.run_id);
+    // An empty capability selector means all capabilities within a selected plugin.
+    // Keep the grant's plugin set empty when the Run has no eligible Core tools.
+    if !names.is_empty() {
+        host.register(plugin).map_err(|error| fault(500, &error))?;
+        host.start(&id).map_err(|error| fault(500, &error))?;
+        grant = grant.plugin(id);
+        for name in names {
+            grant = grant.capability(name);
+        }
+    }
     let tools = host.authorize(&grant).map_err(|error| fault(403, &error))?;
     Ok((host, tools))
 }
@@ -91,12 +130,74 @@ pub async fn recover_sessions(host: &Host) -> ant3_storage::error::PResult<()> {
     ant3_worker::recover_sessions(host).await
 }
 
+impl crate::store::Store {
+    pub fn native_work_tool_specs(&self) -> PResult<Vec<ant3_plugin_api::tool::ToolSpec>> {
+        ant3_worker::native_work_tool_specs(&Host::new(Arc::new(self.clone())))
+    }
+
+    pub(crate) fn supports_required_tools(
+        &self,
+        configuration: &ant3_plugin_api::execution::Configuration,
+        kind: Option<crate::core_host::roles::AntKind>,
+        permissions: ant3_plugin_api::permissions::ExecutionPermissions,
+        required: &[String],
+    ) -> PResult<bool> {
+        if required.is_empty() {
+            return Ok(true);
+        }
+        Ok(
+            crate::core_host::protocol::board::required_tools_valid(required)
+                && configuration.allows_required_tools(
+                    kind == Some(crate::core_host::roles::AntKind::Queen),
+                    permissions,
+                    required,
+                    &self.native_work_tool_specs()?,
+                ),
+        )
+    }
+}
+
+pub fn workshop_scratch_publish(store: &crate::store::Store, lease: &RunLease) -> PResult<bool> {
+    use crate::core_host::roles::AntKind;
+    let task = store
+        .database()
+        .portable_task(&lease.run_id)?
+        .ok_or_else(|| fault(403, "run_not_portable"))?;
+    let context = store
+        .database()
+        .remote_claim_context(&lease.run_id, &task)?;
+    let kind = AntKind::from_preset(
+        context.scope["preset_name"].as_str().unwrap_or_default(),
+        context.scope["preset_version"].as_str().unwrap_or_default(),
+    );
+    let config = ant3_plugin_api::execution::Configuration::from_snapshot(&serde_json::from_str(
+        &context.instance_snapshot,
+    )?)?;
+    Ok(!context.required_tools.is_empty()
+        && !config.agent_only
+        && config.allows_tool(
+            kind == Some(AntKind::Queen),
+            store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?,
+            "workspace.scratch.publish",
+        ))
+}
+
 pub fn file_runtime_available() -> bool {
     ant3_worker::file_runtime_available()
 }
 
 pub fn scratch_enabled(host: &Host) -> bool {
     ant3_worker::Scratch::enabled(host)
+}
+pub fn scratch_tools(host: &Host) -> Vec<&'static str> {
+    if !scratch_enabled(host) {
+        return Vec::new();
+    }
+    crate::core_host::protocol::board::PORTABLE_TOOLS
+        .iter()
+        .copied()
+        .chain(std::iter::once("workspace.scratch.publish"))
+        .collect()
 }
 pub const SCRATCH_FILE_LIMIT: usize = ant3_worker::Scratch::FILE_LIMIT;
 

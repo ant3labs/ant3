@@ -94,8 +94,8 @@ impl Router {
 
     pub fn catalog(&self, store: &Store, models: &Models) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
-        let orchestrator = store.core_preset_router("catalog")?;
-        let permissions = store.settings_config()?.ant_permissions;
+        let core_tools = store.core_plugin_for_run("catalog")?.capabilities();
+        let workspace_tools = store.native_work_tool_specs()?;
         for row in store.list("presets")? {
             let Ok(snapshot) = crate::presets::instantiate_configured_storage(
                 store,
@@ -109,7 +109,8 @@ impl Router {
             let kind = AntKind::from_preset(identity.0, identity.1);
             let configuration =
                 ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
-            let agent = kind.is_none_or(|kind| permissions.for_kind(kind).allows_external())
+            let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
+            let agent = execution.allows_external()
                 && configuration
                     .agent
                     .as_ref()
@@ -127,54 +128,33 @@ impl Router {
             if (configuration.agent_only || !harness) && !use_external_agent {
                 continue;
             }
-            let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
             let allows = |name: &str| {
                 !use_external_agent
                     && configuration.allows_tool(kind == Some(AntKind::Queen), execution, name)
             };
             let mut capabilities = Vec::new();
-            let ordinary_tools = orchestrator.ordinary_tools();
+            let core_policy = crate::core_host::tools::RunTools {
+                audit: false,
+                board: true,
+                solo: false,
+                queen: kind == Some(AntKind::Queen),
+                root: true,
+                phase: "execute",
+                can_recruit: true,
+            };
             capabilities.extend(
-                ordinary_tools
-                    .into_iter()
-                    .filter(|tool| tool["name"].as_str().is_some_and(allows)),
+                core_tools
+                    .iter()
+                    .map(|tool| tool.spec())
+                    .filter(|spec| core_policy.allows(&spec.name, allows))
+                    .map(|spec| json!({"name":spec.name,"description":spec.description})),
             );
-            if store.workspace_root().is_ok() {
-                for (name, description) in [
-                    ("file.read", "Read workspace files"),
-                    ("file.write", "Write workspace files"),
-                    ("file.edit", "Edit workspace files"),
-                    ("file.patch", "Apply exact context hunks atomically to a workspace file"),
-                    ("web.read", "Fetch public HTTPS text"),
-                    ("web.search", "Search the public web with built-in providers, DeepSeek Search or a library search template"),
-                    ("source.catalog","Look up the quality source library and observed availability"),
-                    ("information_source_record","Add useful sources from this run to the library"),
-                    ("browser", "Render, search and interact with web pages in an isolated Obscura session"),
-                    #[cfg(target_os = "macos")]
-                    ("computer_use", "Observe and control an authorized macOS window using CUA"),
-                    ("file.find", "Find workspace files by name, size, type and time"),
-                    ("file.grep", "Search workspace file contents"),
-                    ("session.plan.update", "Maintain a user-visible work plan"),
-                    ("shell.start", "Start a command session in the workspace"),
-                    ("shell.session", "Continue or cancel a command session"),
-                    (
-                        "shell.run",
-                        "Execute local shell commands and installed CLI clients",
-                    ),
-                ]
-                .into_iter()
-                .filter(|(name, _)| allows(name)) {
-                    capabilities.push(json!({"name":name,"description":description}));
-                }
-            }
-            for package in crate::organization::system_packages() {
-                for tool in package["tools"].as_array().into_iter().flatten() {
-                    if tool["name"].as_str().is_some_and(allows) {
-                        capabilities
-                            .push(json!({"name":tool["name"],"description":tool["description"]}));
-                    }
-                }
-            }
+            capabilities.extend(
+                workspace_tools
+                    .iter()
+                    .filter(|tool| allows(&tool.name))
+                    .map(|tool| json!({"name":tool.name,"description":tool.description})),
+            );
             result.push(
                 json!({"preset_name":preset.name,"preset_version":preset.version,
                 "purpose":preset.purpose,"objective":preset.objective,"instructions":preset.instructions,"protocol":preset.protocol,

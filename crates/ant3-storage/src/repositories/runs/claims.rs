@@ -16,6 +16,7 @@ pub fn claim_candidate_tx(
          LEFT JOIN board_tasks t ON t.id=m.task_id LEFT JOIN board_evidence_sources src ON src.task_id=t.id
          LEFT JOIN board_required_tools req ON req.task_id=t.id
          LEFT JOIN board_portable_tasks portable ON portable.task_id=t.id
+              AND coalesce(json_extract(i.snapshot,'$.configuration.agent_only'),0)=0
               AND (NOT ?2 OR req.task_id IS NULL OR ?4)
               AND (t.state='pending' OR (t.state='running' AND t.run_id=r.id))
               AND r.state='queued' AND r.cancel_requested=0 AND w.run_id IS NULL

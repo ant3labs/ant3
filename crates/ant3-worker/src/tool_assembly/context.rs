@@ -33,12 +33,27 @@ impl ContextTools {
         target: bool,
         audit: bool,
         external: bool,
+        allows: impl Fn(&str) -> bool,
     ) -> Self {
-        Self::available(store, board && !audit, target && !audit && !external)
+        Self::available(
+            store,
+            board && !audit && allows(ant3_knowledge::TOOL_NAME),
+            (target || (external && board)) && !audit && allows(ant3_memory::TOOL_NAME),
+        )
     }
 
     fn is_empty(self) -> bool {
         !self.knowledge && !self.history
+    }
+
+    pub(crate) fn names(self) -> Vec<&'static str> {
+        [
+            (self.knowledge, ant3_knowledge::TOOL_NAME),
+            (self.history, ant3_memory::TOOL_NAME),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, name)| enabled.then_some(name))
+        .collect()
     }
 
     pub(crate) fn guidance(self, store: &Host, external: bool) -> PResult<String> {
@@ -54,7 +69,7 @@ impl ContextTools {
                 .map_err(|error| fault(500, &error))?,
             );
         }
-        if self.history {
+        if self.history && !external {
             result.push_str(&ant3_memory::guidance(ant3_memory::TOOL_NAME));
         }
         Ok(result)
@@ -88,6 +103,7 @@ impl ContextTools {
 pub(crate) struct ContextHost {
     pub(crate) store: Host,
     pub(crate) run: String,
+    pub(crate) selection: ContextTools,
 }
 
 #[async_trait::async_trait]
@@ -104,7 +120,7 @@ impl AcpContextProvider for ContextHost {
         if !task_run {
             return Ok(None);
         }
-        let selection = ContextTools::available(&self.store, true, true);
+        let selection = self.selection;
         if selection.is_empty() {
             return Ok(None);
         }

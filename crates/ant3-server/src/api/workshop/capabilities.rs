@@ -31,10 +31,23 @@ pub(crate) fn local_capabilities(
     let cost = settings.energy.unknown_cost.max(1);
     let effective = store
         .workshop_permissions(ant3_platform::collaboration::workshop::roles::AntKind::Worker)?;
+    let (worker, version) = ant3_platform::collaboration::workshop::roles::AntKind::Worker.preset();
+    let configuration = store.preset_configuration(worker, version)?;
+    let tools = store
+        .native_work_tool_specs()?
+        .into_iter()
+        .filter(|spec| {
+            model
+                && !configuration.agent_only
+                && configuration.allows_tool(false, effective, &spec.name)
+        })
+        .map(|spec| spec.name)
+        .collect::<Vec<_>>();
+    let scratch_tools = ant3_platform::worker_runtime::scratch_tools(worker_host);
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":crate::link::device_kind(),
-        "model":model,"scratch_v1":ant3_platform::worker_runtime::scratch_enabled(worker_host),
+        "model":model,"scratch_v1":!scratch_tools.is_empty(),"scratch_tools":scratch_tools,"tools":tools,
         "permissions":permissions,"effective":effective,"cost":cost,"free":(settings.concurrency.max_concurrent_runs as usize).saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )

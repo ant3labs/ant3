@@ -27,7 +27,7 @@ mod scheduler;
 mod self_check;
 mod titles;
 mod tool_assembly;
-pub use tool_assembly::{Scratch, file_runtime_available};
+pub use tool_assembly::{Scratch, file_runtime_available, native_work_tool_specs};
 pub mod workspaces;
 pub use ant3_acp::{AcpExecutors, AcpSource};
 pub use ant3_mcp::mcp::stdio_bridge as colony_environment_mcp;

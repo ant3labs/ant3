@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 3 名称迁移完成，iOS 真机构建验收待补
+状态：阶段 4 能力目录、权限与 Preset 治理完成，iOS 真机构建验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -910,6 +910,34 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - `crates/ant3-worker/src/remote.rs`
 
 重点处理 `required_tools`、`remote_allowed`、Preset 工具锁、Queen/Worker 权限、Scratch 工具和设备能力摘要。退出条件是本地 Run、远程 Run、Preset 路由和管理能力列表对同一工具使用同一名称。
+
+#### 阶段 4 实施范围（2026-12-24）
+
+| 责任 | 包和文件 | 实施结果 |
+| --- | --- | --- |
+| 工作工具目录 | `ant3-worker/src/tool_assembly/mod.rs`、`factories.rs` | `native_work_tool_specs` 从实际插件工厂取得 ToolSpec，不启动插件。管理端和路由使用同一个可用目录；Python 文件工具、桌面工具按执行设备实际支持情况出现。Core 工具由 Core 插件的实际能力定义和 `RunTools` 过滤。 |
+| 工具组与权限 | `ant3-plugin-api/src/execution.rs`、`permissions.rs`；`ant3-core/src/roles.rs`、`tools/access.rs` | canonical 名称映射到已有设置组 ID，权限上限与审批使用实际工具名。Artifact 发布和读取按写、读组过滤；Knowledge、History 受读组约束；Skill 资源读取按已加载技能的授权范围。Queen 的 Artifact 读取限制保留。 |
+| Preset 和自选池 | `ant3-platform/src/control/presets/{mod,config}.rs`；`ant3-storage/src/repositories/{presets,selfselect}.rs`、`runs/startup.rs` | 新实例及管理目录使用当前组织能力锁，拒绝重复或未知工具组。自选蚁池在配置保存、启动和扫池时同步 model、agent、agent_only、tools、tool_groups、skills，忙碌实例保留已有 Run 快照，空闲时应用最新选择。认领事务核对候选快照与 ready 状态，防止在检查与认领之间使用过期权限。 |
+| 任务路由与认领 | `ant3-core/src/protocol/board.rs`、`scheduling/routing.rs`；`ant3-platform/src/scheduling/{routing,selfselect,leases}.rs`、`board/mod.rs` | `required_tools` 只接受合法 canonical 名称且要求唯一。分类、预分配、自选、认领及 Native Run 实际装配后均校验必要能力；无运行时的工具不能使 Preset 成为合格候选。新增文件查找、精确补丁、文档预览、Workspace 和上下文等可声明的本地能力。 |
+| Native / ACP 上下文 | `ant3-worker/src/runner.rs`、`acp_host.rs`、`tool_assembly/{context,grants}.rs` | 读取同一个 Preset 过滤 Knowledge、History。ACP `execution.profile.tools` 如实列出 Ant³ 提供的上下文工具，其他外部执行器自带工具仍由外部执行器协议管理。 |
+| 远程 Run / Scratch | `ant3-platform/src/worker_runtime.rs`、`scheduling/leases.rs`；`ant3-worker/src/remote.rs`、`tool_assembly/local.rs`；`ant3-server/src/api/worker.rs`；`ant3-storage/src/repositories/runs/claims.rs` | Scratch 仍只允许 `file.read`、`file.write`、`file.edit`、`shell.run`，以 Core 的同一清单检查。远程启动直接检查实际保存的 `required_tools`，要求 FullAccess 与任务对应的权限。远程 Core 工具取远程清单、角色和 Run 策略的交集。仅 origin Preset 授权写组时提供 `workspace.scratch.publish`，每次实际调用仍由 Host 检查。远程 `execution.profile` 记录授权名称，工具事件保留同一名称。agent_only 的实例不进入远程 native 候选。 |
+| 管理端和设备目录 | `ant3-server/src/api/handlers.rs`、`api/workshop/capabilities.rs`；`ant3-core/src/workshop/dispatch.rs` | `tool_options` 增加每个设置组的实际 `tools`，`supported` 来自插件目录。Workshop 设备报告默认 Worker 的 canonical `tools` 和可提供的 `scratch_tools`。自动设备路由支持 `requirements.required_tools` 作为设备筛选条件；子任务 `required_tools` 仍由 Core 持久化和验收。 |
+
+`read`、`write`、`edit`、`bash` 等设置分类 ID 沿用，模型工具目录和回执使用阶段 3 的 canonical 名称。`external` 权限仍约束外部 Agent 和有状态交互，公共网页读取与搜索由 Web 工具组和审批模式控制。阶段 5 继续处理业务参数、Runtime 引用及来源自动登记。
+
+#### 阶段 4 验收记录
+
+- 原生 Cargo 全工作区检查、严格 Clippy、离线 Quickstart、依赖与 Storage 边界检查通过。macOS 与 Linux x86_64 均构建成功。
+- 在没有 Python 文件运行时的独立 Mac daemon 中，`tool_options` 将 visual、documents_read、analysis、media、export、image_create 显示为不支持。启用临时 Python 运行时后，对应 canonical 工具出现在目录中。真实 Board Run `1d9ebc1268e74036b1c2c7272753e338` 调用 `data.analyze` 统计 JSON 文件，返回 total=10、mean=5。之前模型将内联 JSON 传给文件路径参数，返回 `file_unavailable_or_too_large`，随后使用真实文件成功。
+- Native Direct Run `ebaf1fa3233b42cbab230fe5845bb1ae`（Worker，read）、`1cb9076835d5402d8f4b7891388ca514`（Queen，write）、`9709220a4fe044a9aead30573adb90a2`（Soldier，read+web）均完成；实际观察 Worker 读取、Queen 写入 `QUEEN-4`、Soldier 检索来源。各组外的工具未进入模型目录。全组开启但角色写、Shell、external 权限关闭的 Run `7da790cb89a7403c9df14dab9b34ee7e` 的目录不含写、Shell、浏览器或桌面工具。
+- Preset API 拒绝重复工具组和作为组 ID 的 `file.read`（400 `invalid_preset_tools`）；新发布的 `stage4-lock-probe@1.0.0` 组织锁列出六个 canonical Workspace 工具。Board `ae3d8164cce948d38e1b7f7a915c290c` 的 `file.find` 子任务 `2e6059d3c21b4b50b7ffbba54d1d0f3a` 完成，`document.preview` 子任务 `7d1ffea298434112a62b3218ffe993ea` 在无文件运行时环境保持未路由。
+- ACP Arche `gpt-6-luna` 的 Run `f2caac7d0b0244d4a6dba3820998b17c` 在关闭 read 组后没有暴露 Knowledge/History。开启 read 组的 Run `064cab816693469c98f287d8995591aa` 的 profile 列出 `knowledge.search`、`history.lookup`，实际 MCP 返回索引文件和历史验证码 `OAK-4444`。
+- 配对 Gateway 远程 Worker Run `8bed32c14133464ca4f22ee55f78a5ea` 实际远程认领并返回 37×41=1517。
+- 使用 Mac 和开发机 code-neo 的两个独立 daemon 建立真实 Tailnet Workshop。Linux peer 目录列出 canonical Scratch 工具且不包含 macOS `computer_use`。自动设备路由拒绝旧 `read`（400 `invalid_workshop_requirements`），Linux+`computer_use` 返回 503 `workshop_capability_unavailable`，`document.preview` 将任务 `c802b26ec24649808a905e4df8aabd50` 路由到拥有文件运行时的 Mac，任务完成。
+- 跨设备 Scratch Run `14752920713c4078b1a7e1dd853b1eb7` 在 Linux 实际执行 `file.write`、`file.edit`、`file.read` 和 `workspace.scratch.publish`。Mac 通过 Artifact API 读回 `S4-REMOTE-C`，制品 `dd28faaf08644a86bf368902f6111b6d` 校验通过。同一根任务 `35831e9dd3124a0c9d3a1b8a52e2e0c4` 完成，其中一个远程认领在没有提交工具副作用时重新排队，由 Mac 完成。
+- 自选池回归发现旧实例的工具组之前只在创建时确定，导致关闭 write 后旧 Worker 仍能获得发布能力。修复后使用同一个工作坊数据库重启，16 个 ready Worker 的快照均为当前 read、bash 两组；运行中再次修改组后，ready 快照同步更新。最终 Board `acab0449de6f4f5d87088ca220d28197` 三个 shell 子任务全部完成，其中 Linux 远程 Run `0b91d181cce7405bb0c37ec787d8202b` 的目录只有所需 `shell.run` 和允许的 Core 工具，不含 `workspace.scratch.publish`；Shell 回执 exit_code=0，结果返回 `S4-SHELL-1`。先前 Run `83dadfa7cc444266a39df4a465121840` 曾在成功收到 Shell 回执后因远程执行未完成而按既有不确定结果机制标记 interrupted；上述独立补跑成功。
+
+- 在同一自选池中进一步验证 `agent_only=true`、`agent.executor=arche` 同步至 16 个 ready Worker，恢复 Native 配置后全部回到布尔 false 并清除 executor。最终版本关闭 visual 组时，自动设备路由要求 `document.preview` 得到 503；开启 visual 且禁用全部技能后，任务 `8d6c20286a5a424381df07054878a55d` 完成。Run `8c4e58ec49d149b68785402425031549` 的实际目录含 `document.preview`、Core 协作工具，未包含关闭的发布、日程和自定义技能管理能力。App 原生 Cargo 锁定工作区检查通过。
 
 ### 阶段 5 · 拆分模型参数和 Runtime 引用
 

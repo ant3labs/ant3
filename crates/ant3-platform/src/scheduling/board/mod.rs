@@ -50,7 +50,6 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-use crate::core_host::protocol::board::REQUIRED_TOOLS;
 
 pub use crate::core_host::protocol::board::portable_tools;
 
@@ -59,10 +58,7 @@ pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PR
         return Ok(());
     }
     if (portable && !portable_tools(required))
-        || required.len() > REQUIRED_TOOLS.len()
-        || required
-            .iter()
-            .any(|name| !REQUIRED_TOOLS.contains(&name.as_str()))
+        || !crate::core_host::protocol::board::required_tools_valid(required)
     {
         return Err(fault(400, "invalid_required_tools"));
     }
@@ -1148,7 +1144,8 @@ impl Store {
         {
             return Ok(false);
         }
-        let permissions = self.settings_config()?.ant_permissions;
+        let queen_permissions = self.workshop_permissions(AntKind::Queen)?;
+        let worker_permissions = self.workshop_permissions(AntKind::Worker)?;
         let source_instance = scope["instance_id"]
             .as_str()
             .ok_or_else(|| fault(500, "invalid_board_scope"))?;
@@ -1156,9 +1153,18 @@ impl Store {
         let source = ant3_plugin_api::execution::Configuration::from_snapshot(
             &serde_json::from_str(&source_snapshot)?,
         )?;
-        if source.allows_tool(true, permissions.queen, "web.read")
-            || !config.allows_tool(false, permissions.worker, "web.read")
-        {
+        let required = ["web.read".to_owned()];
+        if self.supports_required_tools(
+            &source,
+            Some(AntKind::Queen),
+            queen_permissions,
+            &required,
+        )? || !self.supports_required_tools(
+            &config,
+            Some(AntKind::Worker),
+            worker_permissions,
+            &required,
+        )? {
             return Ok(false);
         }
         let prompt = self.execution_prompt(&task)?;
@@ -1222,11 +1228,7 @@ impl Store {
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            if config.agent_only
-                || !required
-                    .iter()
-                    .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool))
-            {
+            if !self.supports_required_tools(&config, kind, permissions, &required)? {
                 return Err(fault(403, "board_capability_mismatch"));
             }
         }
@@ -1279,11 +1281,7 @@ impl Store {
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            if config.agent_only
-                || !required
-                    .iter()
-                    .all(|tool| config.allows_tool(kind == Some(AntKind::Queen), permissions, tool))
-            {
+            if !self.supports_required_tools(&config, kind, permissions, &required)? {
                 return Err(fault(403, "board_capability_mismatch"));
             }
         }

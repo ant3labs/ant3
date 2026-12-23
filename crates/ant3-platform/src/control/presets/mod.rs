@@ -298,6 +298,7 @@ impl Store {
         let mut presets = self.list("presets")?;
         for preset in &mut presets {
             refresh_default_role(&mut preset["definition"]);
+            config::refresh_organization_locks(&mut preset["definition"]);
             if let Some(skills) = preset
                 .get_mut("configuration")
                 .and_then(|config| config.get_mut("skills"))

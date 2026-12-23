@@ -9,7 +9,7 @@ pub fn recover_startup(db: &crate::Database, at: i64, question_timeout_ms: i64) 
         expire_questions_tx(tx, at + question_timeout_ms)?;
         // The daemon holds the exclusive process lock before entering this command.
         crate::repositories::leases::recover_unstarted_leases_tx(tx, at)?;
-        crate::repositories::presets::refresh_wandering_models_tx(tx)?;
+        crate::repositories::presets::refresh_wandering_runtime_tx(tx)?;
         clear_expired_leases_tx(tx)?;
         for (run, agent, resume_count) in running_runs_tx(tx)? {
             recover_running_run(tx, &run, &agent, resume_count, at)?;

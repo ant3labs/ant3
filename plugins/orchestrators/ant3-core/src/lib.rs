@@ -36,10 +36,6 @@ struct ColonyOrchestrator;
 impl Orchestrator for ColonyOrchestrator {}
 
 impl PresetRouter for ColonyOrchestrator {
-    fn ordinary_tools(&self) -> Vec<Value> {
-        scheduling::routing::ordinary_tools().into_iter().collect()
-    }
-
     fn filter_catalog(&self, task: &Value, catalog: &mut Vec<Value>) {
         scheduling::routing::filter_catalog(task, catalog);
     }

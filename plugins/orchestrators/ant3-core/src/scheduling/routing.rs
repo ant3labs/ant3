@@ -135,6 +135,12 @@ pub fn default_execution(
 
 pub fn filter_catalog(task: &Value, catalog: &mut Vec<Value>) {
     if let Some(required) = task["required_tools"].as_array() {
+        if !serde_json::from_value::<Vec<String>>(Value::Array(required.clone()))
+            .is_ok_and(|names| crate::protocol::board::required_tools_valid(&names))
+        {
+            catalog.clear();
+            return;
+        }
         catalog.retain(|entry| {
             entry["capabilities"].as_array().is_some_and(|tools| {
                 required
@@ -143,18 +149,4 @@ pub fn filter_catalog(task: &Value, catalog: &mut Vec<Value>) {
             })
         });
     }
-}
-
-pub fn ordinary_tools() -> [Value; 9] {
-    [
-        json!({"name":"core.board.list","description":"Read shared task descriptions and peer contributions."}),
-        json!({"name":"core.swarm.manage","description":"Assess goal coverage, recruit for independent gaps and converge on verified evidence or documented limitations."}),
-        json!({"name":"core.board.split","description":"Publish independent subtasks to the shared board; the control plane starts peers and reoffers the parent for integration after children finish."}),
-        json!({"name":"core.board.result","description":"Read complete child results for comparison and integration."}),
-        json!({"name":"core.board.progress","description":"Report concrete milestones or blockers on claimed work."}),
-        json!({"name":"core.trace.list","description":"Read pheromone trails left by peers and verified events, sorted by decayed strength."}),
-        json!({"name":"core.trace.add","description":"Deposit a bounded finding/path/blocker signal on a shared trail for peers."}),
-        json!({"name":"core.note.list","description":"Read the root blackboard: active findings and adjudicated history."}),
-        json!({"name":"core.note.save","description":"Publish a CAS finding with evidence support; conflicts adjudicated by trace strength."}),
-    ]
 }

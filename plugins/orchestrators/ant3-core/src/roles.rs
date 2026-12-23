@@ -38,16 +38,7 @@ impl AntKind {
     }
 
     pub fn queen_tool(name: &str, workspace_tool: bool) -> bool {
-        workspace_tool
-            || matches!(
-                name,
-                "session.plan.update"
-                    | "workspace.artifact.publish"
-                    | "core.board.list"
-                    | "core.board.claim"
-                    | "core.delivery.submit"
-                    | "core.board.result"
-            )
+        ant3_plugin_api::permissions::queen_tool(name, workspace_tool)
     }
 }
 
