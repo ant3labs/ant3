@@ -109,76 +109,61 @@ pub struct Report {
     pub metadata: Value,
 }
 
-/// Stable execution boundary for native and external Harness implementations.
-///
-/// The host owns run admission, authorization, persistence and cancellation.
-/// A HarnessBackend owns the model/tool loop and returns the common Ant³
-/// report shape. External ACP adapters can implement this trait without
-/// changing Worker scheduling.
-pub const HARNESS_API_VERSION: &str = "1.0.0";
+use ant3_plugin_api::harness::{HarnessBackend, HarnessCapabilities, HarnessReport, HarnessRequest};
 
-#[derive(Clone, Copy, Debug, Default, Serialize)]
-pub struct HarnessCapabilities {
-    pub session_resume: bool,
-    pub cancellation: bool,
-    pub timer_wait: bool,
-    pub user_input: bool,
-    pub model_selection: bool,
-    pub tool_execution: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct HarnessRequirements {
-    pub session_resume: bool,
-    pub cancellation: bool,
-    pub timer_wait: bool,
-    pub user_input: bool,
-    pub model_selection: bool,
-    pub tool_execution: bool,
-}
-
-impl HarnessRequirements {
-    pub fn missing_from(self, capabilities: HarnessCapabilities) -> Vec<&'static str> {
-        [
-            (self.session_resume && !capabilities.session_resume, "session_resume"),
-            (self.cancellation && !capabilities.cancellation, "cancellation"),
-            (self.timer_wait && !capabilities.timer_wait, "timer_wait"),
-            (self.user_input && !capabilities.user_input, "user_input"),
-            (self.model_selection && !capabilities.model_selection, "model_selection"),
-            (self.tool_execution && !capabilities.tool_execution, "tool_execution"),
-        ]
-        .into_iter()
-        .filter_map(|(missing, name)| missing.then_some(name))
-        .collect()
-    }
-}
-
-pub struct HarnessRequest {
-    pub registry: Registry,
-    pub session_store: std::sync::Arc<dyn session::SessionStore>,
-    pub session_id: String,
-    pub event: InboundEvent,
-    pub model: String,
-    pub cancel: CancellationToken,
-    pub limits: Limits,
-    pub task_context: String,
-    pub cache_scope: Option<String>,
-    pub timer_wait: bool,
-    pub user_input: bool,
-    pub provider_managed_context: bool,
-    pub compact_tool_history: bool,
-    pub requirements: HarnessRequirements,
+struct JsonSessionStore<'a> {
+    store: &'a dyn ant3_plugin_api::harness::HarnessSessionStore,
 }
 
 #[async_trait]
-pub trait HarnessBackend: Send + Sync {
-    fn id(&self) -> &str;
-    fn capabilities(&self) -> HarnessCapabilities;
-    async fn execute(&self, request: HarnessRequest) -> Result<Report>;
+impl session::SessionStore for JsonSessionStore<'_> {
+    async fn load(&self, id: &str) -> Result<session::Session> {
+        let value = self.store.load(id).await.map_err(Error::new)?;
+        serde_json::from_value(value).map_err(|_| Error::new("session_storage"))
+    }
+
+    async fn save(&self, id: &str, expected_revision: u64, session: &session::Session) -> Result<()> {
+        let value = serde_json::to_value(session).map_err(|_| Error::new("session_storage"))?;
+        self.store.save(id, expected_revision, &value).await.map_err(Error::new)
+    }
+
+    async fn peer_context(&self, history: &[Turn]) -> Result<Option<Value>> {
+        let history = serde_json::to_value(history).map_err(|_| Error::new("session_storage"))?;
+        let history = history.as_array().cloned().unwrap_or_default();
+        self.store.peer_context(&history).await.map_err(Error::new)
+    }
+
+    async fn operator_input(&self) -> Result<session::OperatorInput> {
+        let value = self.store.operator_input().await.map_err(Error::new)?;
+        serde_json::from_value(value).map_err(|_| Error::new("session_storage"))
+    }
+
+    async fn save_with_input(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &session::Session,
+        cursor: i64,
+        closed: bool,
+    ) -> Result<bool> {
+        let value = serde_json::to_value(session).map_err(|_| Error::new("session_storage"))?;
+        self.store
+            .save_with_input(id, expected_revision, &value, cursor, closed)
+            .await
+            .map_err(Error::new)
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NativeHarnessBackend;
+#[derive(Clone, Default)]
+pub struct NativeHarnessBackend {
+    registry: Registry,
+}
+
+impl NativeHarnessBackend {
+    pub fn with_registry(registry: Registry) -> Self {
+        Self { registry }
+    }
+}
 
 #[async_trait]
 impl HarnessBackend for NativeHarnessBackend {
@@ -197,7 +182,7 @@ impl HarnessBackend for NativeHarnessBackend {
         }
     }
 
-    async fn execute(&self, request: HarnessRequest) -> Result<Report> {
+    async fn execute(&self, request: HarnessRequest) -> Result<HarnessReport> {
         let capabilities = self.capabilities();
         let missing = request.requirements.missing_from(capabilities);
         if !missing.is_empty() {
@@ -209,7 +194,14 @@ impl HarnessBackend for NativeHarnessBackend {
                 }),
             ));
         }
-        let mut harness = Ant::new(request.registry, request.limits)
+        let mut harness = Ant::new(
+            self.registry.clone(),
+            Limits {
+                rounds: request.limits.rounds,
+                tool_calls: request.limits.tool_calls,
+                timeout: request.limits.timeout,
+            },
+        )
             .with_task_context(request.task_context)
             .with_cache_scope(request.cache_scope.as_deref());
         if request.provider_managed_context {
@@ -224,14 +216,16 @@ impl HarnessBackend for NativeHarnessBackend {
         if request.user_input {
             harness = harness.with_user_input();
         }
-        harness
-            .run_session(
-                request.session_store.as_ref(),
-                &request.session_id,
-                request.event,
-                &request.model,
-                request.cancel,
-            )
-            .await
+        let event = InboundEvent {
+            source: request.event.source,
+            id: request.event.id,
+            payload: request.event.payload,
+        };
+        let store = JsonSessionStore { store: request.session_store.as_ref() };
+        let report = harness
+            .run_session(&store, &request.session_id, event, &request.model, request.cancel)
+            .await?;
+        serde_json::from_value(serde_json::to_value(report).map_err(|_| Error::new("harness_report_serialization"))?)
+            .map_err(|_| Error::new("harness_report_serialization"))
     }
 }

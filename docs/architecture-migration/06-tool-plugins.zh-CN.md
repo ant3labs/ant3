@@ -90,7 +90,7 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 2. **宿主级注册与生命周期**：Plugin Host 当前按 Run 临时实例化。带运行上下文的 `PluginDirectory<C, P>` 已加入 Plugin Host，Worker 已用它维护交互工具和本地文件/Shell 工厂目录，再按 Run 生成授权能力目录。全局插件停用、配置和状态共享仍需继续收口。
 3. **统一插件目录与装配**：Browser、Documents、Media、Image、Analysis、Computer Use、Filesystem、Shell、Session、Search、Automation、Workspace 和 Core 的运行上下文工厂已经从业务 Runner 分离到 Worker 的插件目录入口。仍需把 Native/ACP Harness 和其余动态插件纳入同一宿主级目录，最终让 Worker 只取得授权后的能力。
 4. **调用时授权和撤销**：Plugin API 的 Capability 现在携带由 Plugin Host 共享的生命周期 token。已复制进 Harness 适配器的 Capability 也会读取该 token，插件停止后后续调用返回 `plugin_revoked`。正在执行的调用继续由自身取消令牌和工具边界处理，宿主级撤销和跨 Run 状态共享仍需继续验收。
-5. **HarnessBackend 归入 Plugin API**：目前接口仍定义在原生 ant3-harness 中。后续将统一 Harness 契约归 Plugin API，并由 Plugin Host 管理 Native/ACP 后端注册及选择。
+5. **HarnessBackend 归入 Plugin API**：`crates/ant3-plugin-api/src/harness.rs` 现在拥有 Native/ACP 共用的 Harness 契约。`ant3-harness` 与 `ant3-acp` 并列实现它，Worker 通过统一目录选择后端。宿主级 Plugin Host 生命周期收口仍可继续完善。
 
 ## 第一批验收记录
 

@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod security;
 pub mod execution;
 pub mod environment;
+pub mod harness;
 
 pub const API_VERSION: &str = "1";
 pub type Result<T> = std::result::Result<T, String>;

@@ -1,7 +1,7 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
 use crate::{AcpApprovalProvider, AcpHost, AcpWorkspaceChange};
-use ant3::CancellationToken;
+use ant3_plugin_api::CancellationToken;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{

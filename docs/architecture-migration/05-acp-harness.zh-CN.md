@@ -12,7 +12,7 @@ plugins/harnesses/
 └── ant3-acp/           # ACP Client / 外部 Agent Harness 适配器
 ```
 
-`ant3-acp` 依赖 `ant3-harness` 的通用执行类型、`ant3-mcp` 的只读 MCP Bridge，以及 Plugin API/Host。审批、时间线、工作区和执行配置通过 `AcpHost` 注入，因此插件不再依赖 Platform 或 Worker。
+`ant3-harness` 和 `ant3-acp` 都直接实现 `ant3-plugin-api::harness::HarnessBackend`。`ant3-acp` 只依赖公共 Harness 契约、`ant3-mcp` 的只读 MCP Bridge，以及自己的 ACP 传输实现，不依赖内置 Harness。审批、时间线、工作区和执行配置通过 `AcpHost` 注入，因此插件不再依赖 Platform 或 Worker。
 
 ## 已完成的迁移
 
@@ -32,8 +32,9 @@ Worker 现在通过 `ant3_acp::AcpHarnessBackend` 实现统一的 `HarnessBacken
 ```mermaid
 flowchart LR
     W[ant3-worker\nRun 调度 / 授权 / Store] --> H{Harness 选择}
-    H --> N[ant3-harness\nNativeHarnessBackend]
-    H --> A[ant3-acp\nAcpHarnessBackend]
+    H --> API[ant3-plugin-api\nHarnessBackend 契约]
+    API --> N[ant3-harness\nNativeHarnessBackend]
+    API --> A[ant3-acp\nAcpHarnessBackend]
     A --> P[外部 ACP Agent\nCodex / Claude Code / Gemini CLI]
     A --> B[ant3-mcp\n只读 MCP Bridge]
     A --> T[AcpHost 注入\n审批 / 事件 / 工作区变更]

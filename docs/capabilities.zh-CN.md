@@ -231,6 +231,7 @@ crates/
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs
+│   │   ├── harness.rs
 │   │   ├── history.rs
 │   │   ├── identity.rs
 │   │   ├── learning.rs

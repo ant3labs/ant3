@@ -112,7 +112,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external_history: BTreeMap<String, Vec<ExternalTurn>>,
 }
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct OperatorInput {
     pub cursor: i64,
     pub messages: Vec<String>,

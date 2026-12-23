@@ -6,7 +6,7 @@
 
 ## 当前落点
 
-`plugins/harnesses/ant3-harness` 提供稳定的后端契约和原生实现。
+`crates/ant3-plugin-api` 提供稳定的 Harness 后端契约，`plugins/harnesses/ant3-harness` 提供原生实现。
 
 | 类型 | 责任 |
 | --- | --- |

@@ -161,7 +161,7 @@ sequenceDiagram
 <a id="acp"></a>
 ## 4. Harness 与 ACP 双向接入
 
-**统一执行语义，按部署方式选择传输。** 本机 Ant³ Harness 直接实现 `HarnessBackend`。相同实现可以由 `ant3-acp` 包装成 ACP Agent 供其他客户端使用。Ant³ 作为 ACP Client 时也能驱动外部 Harness。宿主只绑定一次执行，禁止将本机 ACP 出口递归指回同一会话。
+**统一执行语义，按部署方式选择传输。** 本机 Ant³ Harness 与 ACP 外部 Harness 适配器都直接实现 `ant3-plugin-api::harness::HarnessBackend`。Ant³ 作为 ACP Client 时由 ACP 插件驱动外部 Harness。宿主只绑定一次执行，禁止将本机 ACP 出口递归指回同一会话。
 
 ```mermaid
 flowchart TB
@@ -181,8 +181,8 @@ flowchart TB
         C -->|ACP stdio| R
         R --> D["执行器自有模型与工具"]
     end
-    B -->|Rust| N
-    B -->|选择外部后端| C
+    B -->|公共 HarnessBackend 契约| N
+    B -->|公共 HarnessBackend 契约| C
     E --> T["Plugin Host · 本次工具目录"]
     R -. 显式导出的工具 .-> G["会话级 MCP Bridge"]
     G --> T
@@ -193,7 +193,7 @@ flowchart TB
 | 包 | 内部划分 | 责任终点 |
 | --- | --- | --- |
 | `ant3-harness` | `driver` 执行入口、`engine` 模型与工具循环、`context` 压缩预算、`session` 历史投影与恢复、`registry` 已授权工具视图、`prompt` 和 `skills` 按需加载、`policy` 执行限制、`trace` 诊断 | 保存后端私有检查点，经宿主提交执行结果。`tool_load`、`skill_load`、`skill_read_*_resource` 只能加载已授权资源 |
-| `ant3-acp` | `client` 和 `agent` 两端适配、`transport` stdio、`session` 句柄映射、`capabilities` 协商、`permissions` 权限回调、`executor` 外部命令 | 协商会话恢复、审批、模型切换、取消和 MCP 支持。外部 Agent 自带工具的访问范围还受进程隔离和自身权限约束 |
+| `ant3-acp` | ACP `client` 适配、`transport` stdio、session 句柄映射、capabilities 协商、权限回调和外部命令 | 直接实现 `ant3-plugin-api::harness::HarnessBackend`，协商会话恢复、审批、模型切换、取消和 MCP 支持。它与 `ant3-harness` 并列实现公共契约，外部 Agent 自带工具的访问范围还受进程隔离和自身权限约束 |
 | `ant3-models` | `lib.rs` 仅声明与重导出。`config`、`catalog`、`discovery`、`provider`、`transport`、`errors` 共享。`openai_responses/`、`openai_compatible/`、`anthropic/` 各含 `request`、`response`、`streaming` | 处理推理等级映射、图片、工具别名、续接内容、SSE、用量和脱敏错误。读取 Codex 配置连接 Responses 属于模型调用，启动 Codex 自行执行属于 Harness |
 
 **三条容易混淆的路径**　用户直接选 Codex 时由 Worker 调用 ACP 后端。向外部 Agent 提供工具时由 MCP Bridge 导出允许的子集，默认只读，会话结束即撤销。CLI 的 `ant3 mcp serve` 另行面向外部客户端提供平台管理命令，其调用经本地 HTTP 和服务端鉴权。

@@ -1,9 +1,66 @@
 use super::*;
 use ant3::skills::FileBundle;
-use ant3_plugin_api::execution::Configuration;
-use std::collections::BTreeSet;
+use ant3_plugin_api::{execution::Configuration, harness::HarnessSessionStore};
+use async_trait::async_trait;
+use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) const SKILL_VERSION: &str = "1.3.1";
+
+struct PluginSessionStore(Arc<dyn ant3::session::SessionStore>);
+
+#[async_trait]
+impl HarnessSessionStore for PluginSessionStore {
+    async fn load(&self, id: &str) -> ant3_plugin_api::Result<serde_json::Value> {
+        serde_json::to_value(self.0.load(id).await.map_err(|error| error.code)?)
+            .map_err(|_| "session_storage".into())
+    }
+
+    async fn save(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &serde_json::Value,
+    ) -> ant3_plugin_api::Result<()> {
+        let session = serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
+        self.0.save(id, expected_revision, &session).await.map_err(|error| error.code)
+    }
+
+    async fn peer_context(&self, history: &[serde_json::Value]) -> ant3_plugin_api::Result<Option<serde_json::Value>> {
+        let history: Vec<ant3::Turn> = serde_json::from_value(serde_json::Value::Array(history.to_vec()))
+            .map_err(|_| "session_storage".to_owned())?;
+        self.0.peer_context(&history).await.map_err(|error| error.code)
+    }
+
+    async fn operator_input(&self) -> ant3_plugin_api::Result<serde_json::Value> {
+        serde_json::to_value(self.0.operator_input().await.map_err(|error| error.code)?)
+            .map_err(|_| "session_storage".into())
+    }
+
+    async fn save_with_input(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        session: &serde_json::Value,
+        cursor: i64,
+        closed: bool,
+    ) -> ant3_plugin_api::Result<bool> {
+        let session = serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
+        self.0.save_with_input(id, expected_revision, &session, cursor, closed).await.map_err(|error| error.code)
+    }
+}
+
+pub(super) fn plugin_session_store(
+    store: Arc<dyn ant3::session::SessionStore>,
+) -> Arc<dyn HarnessSessionStore> {
+    Arc::new(PluginSessionStore(store))
+}
+
+pub(super) fn native_report(
+    report: ant3_plugin_api::harness::HarnessReport,
+) -> ant3::Result<ant3::Report> {
+    serde_json::from_value(serde_json::to_value(report).map_err(|_| ant3::Error::new("harness_report_serialization"))?)
+        .map_err(|_| ant3::Error::new("harness_report_serialization"))
+}
 
 fn role_name(kind: Option<AntKind>) -> Option<&'static str> {
     match kind {

@@ -4,8 +4,7 @@ use super::*;
 fn run_delivery_id(run: &str, resume_count: u32) -> String {
     if resume_count == 0 { run.to_owned() } else { format!("{run}:resume:{resume_count}") }
 }
-use ant3::{HarnessRequest, HarnessRequirements};
-use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
+use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin, harness::{HarnessEvent, HarnessLimits, HarnessRequest, HarnessRequirements}};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 use serde::Deserialize;
 use serde_json::Map;
@@ -680,6 +679,7 @@ pub(super) async fn execute(
         let backend = super::harness_directory::backend(
             "ant3-acp",
             super::harness_directory::HarnessContext {
+                registry: None,
                 executors: Some(acp.clone()),
                 workspace: Some(workspace),
                 choice: Some(choice),
@@ -689,17 +689,16 @@ pub(super) async fn execute(
         )?;
         let report = backend
             .execute(HarnessRequest {
-                registry: ant3::Registry::default(),
-                session_store: Arc::new(store.clone()),
+                session_store: super::harness::plugin_session_store(Arc::new(store.clone())),
                 session_id: agent.to_owned(),
-                event: InboundEvent {
+                event: HarnessEvent {
                     source: "platform".into(),
                     id: run.to_owned(),
                     payload: json!({"text":prompt}),
                 },
                 model: "external".into(),
                 cancel,
-                limits: Limits {
+                limits: HarnessLimits {
                     rounds: u32::MAX,
                     tool_calls: u32::MAX,
                     timeout: Duration::MAX,
@@ -721,6 +720,7 @@ pub(super) async fn execute(
             })
             .await
             .map_err(core_error)?;
+        let report = super::harness::native_report(report).map_err(core_error)?;
         let text = report.output.unwrap_or_default();
         let mut output = report.metadata;
         if !output.is_object() {
@@ -1099,20 +1099,22 @@ pub(super) async fn execute(
             "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
         )
     };
-    let native_backend = super::harness_directory::backend("ant3-native-harness", super::harness_directory::HarnessContext::native())?;
+    let native_backend = super::harness_directory::backend(
+        "ant3-native-harness",
+        super::harness_directory::HarnessContext::native_with_registry(registry.clone()),
+    )?;
     let report = native_backend
         .execute(HarnessRequest {
-            registry,
-            session_store,
+            session_store: super::harness::plugin_session_store(session_store),
             session_id: agent.to_owned(),
-            event: InboundEvent {
+            event: HarnessEvent {
                 source: "platform".into(),
                 id: run_delivery_id(run, resume_count),
                 payload: json!({"text":text}),
             },
             model: "selected".into(),
             cancel: cancel.clone(),
-            limits: Limits {
+            limits: HarnessLimits {
                 rounds: u32::MAX,
                 tool_calls: u32::MAX,
                 timeout: Duration::MAX,
@@ -1134,6 +1136,7 @@ pub(super) async fn execute(
         })
         .await
         .map_err(core_error)?;
+    let report = super::harness::native_report(report).map_err(core_error)?;
     if root && !cancel.is_cancelled() && report.wait.is_none() && report.question.is_none()
         && let Some(request) = memory_request
         && std::env::var_os("ANT3_DISABLE_MEMORY_LEARNING").is_none()

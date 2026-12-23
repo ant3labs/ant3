@@ -13,12 +13,13 @@ mod transport;
 mod process;
 
 use tokio::sync::Mutex;
-use ant3::{
-    session::ExternalTurn, CancellationToken, Context, Error, HarnessBackend, HarnessCapabilities,
-    HarnessRequest, Report, Result,
+use ant3_plugin_api::{
+    CancellationToken,
+    execution::AgentChoice,
+    harness::{HarnessBackend, HarnessCapabilities, HarnessReport, HarnessRequest},
+    permissions::ApprovalMode,
+    tool::{Context, Error, Result},
 };
-use ant3_plugin_api::permissions::ApprovalMode;
-use ant3_plugin_api::execution::AgentChoice;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -34,6 +35,12 @@ use transport::Session;
 use limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
 pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
 use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct ExternalTurn {
+    pub prompt: String,
+    pub output: String,
+}
 
 #[derive(Clone, Default)]
 pub struct AcpExecutors(
@@ -150,7 +157,7 @@ impl HarnessBackend for AcpHarnessBackend {
         }
     }
 
-    async fn execute(&self, request: HarnessRequest) -> Result<Report> {
+    async fn execute(&self, request: HarnessRequest) -> Result<HarnessReport> {
         let missing = request.requirements.missing_from(self.capabilities());
         if !missing.is_empty() {
             return Err(Error::new("harness_capability_unavailable").explain(
@@ -166,13 +173,16 @@ impl HarnessBackend for AcpHarnessBackend {
         let durable = request
             .session_store
             .load(&request.session_id)
-            .await?;
-        let durable_revision = durable.revision;
-        let external_session = durable.external_sessions.get(&executor).cloned();
-        let history = durable
-            .external_history
-            .get(&executor)
+            .await
+            .map_err(Error::new)?;
+        let durable_revision = durable["revision"].as_u64().unwrap_or_default();
+        let external_session = durable["external_sessions"][&executor].as_str().map(str::to_owned);
+        let history = durable["external_history"][&executor]
+            .as_array()
             .cloned()
+            .map(|value| serde_json::from_value(Value::Array(value)))
+            .transpose()
+            .map_err(|_| Error::new("session_storage"))?
             .unwrap_or_default();
         let output = self
             .executors
@@ -192,17 +202,23 @@ impl HarnessBackend for AcpHarnessBackend {
             .await?;
         if let Some(handle) = output["session_id"].as_str() {
             let mut durable = durable;
-            durable
-                .external_sessions
-                .insert(executor, handle.to_owned());
-            let turns = durable
-                .external_history
-                .entry(self.choice.executor.clone())
-                .or_default();
-            turns.push(ExternalTurn {
+            if !durable["external_sessions"].is_object() {
+                durable["external_sessions"] = json!({});
+            }
+            durable["external_sessions"][&executor] = json!(handle);
+            if !durable["external_history"].is_object() {
+                durable["external_history"] = json!({});
+            }
+            if !durable["external_history"][&self.choice.executor].is_array() {
+                durable["external_history"][&self.choice.executor] = json!([]);
+            }
+            let turns = durable["external_history"][&self.choice.executor]
+                .as_array_mut()
+                .ok_or_else(|| Error::new("session_storage"))?;
+            turns.push(json!(ExternalTurn {
                 prompt: prompt.to_owned(),
                 output: output["output"].as_str().unwrap_or_default().to_owned(),
-            });
+            }));
             if turns.len() > 16 {
                 let keep_from = turns.len() - 16;
                 turns.drain(..keep_from);
@@ -210,16 +226,17 @@ impl HarnessBackend for AcpHarnessBackend {
             request
                 .session_store
                 .save(&request.session_id, durable_revision, &durable)
-                .await?;
+                .await
+                .map_err(Error::new)?;
         }
-        Ok(Report {
-            wait: None,
-            question: None,
+        Ok(HarnessReport {
+            wait: Value::Null,
+            question: Value::Null,
             run_id: request.event.id,
             output: output["output"].as_str().map(str::to_owned),
             error: None,
             observations: Vec::new(),
-            usage: None,
+            usage: Value::Null,
             generation_ms: 0,
             execution_ms: None,
             metadata: output,

@@ -56,7 +56,7 @@ EXPECTED_PATHS = {
 # not an incidental Cargo edit. Third-party dependencies are intentionally not
 # listed here and remain governed by the lockfile and crate manifests.
 EXPECTED_DIRECT_WORKSPACE_DEPS = {
-    'ant3-acp': {'ant3-harness', 'ant3-mcp', 'ant3-plugin-api', 'ant3-plugin-host'},
+    'ant3-acp': {'ant3-mcp', 'ant3-plugin-api'},
     'ant3-analysis': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-automation': {'ant3-plugin-api'},
     'ant3-browser': {'ant3-plugin-api', 'ant3-search'},

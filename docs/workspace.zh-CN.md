@@ -22,7 +22,7 @@
 | `ant3-media`、`ant3-image`、`ant3-analysis` | 媒体、图像、分析 | plugin-api、documents |
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
-| `ant3-acp` | 外部 ACP Harness 后端 | harness、mcp、plugin-api、plugin-host |
+| `ant3-acp` | 外部 ACP Harness 后端 | plugin-api、mcp |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage |
 | `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |

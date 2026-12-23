@@ -223,10 +223,8 @@ dependencies = [
 name = "ant3-acp"
 version = "0.1.0"
 dependencies = [
- "ant3-harness",
  "ant3-mcp",
  "ant3-plugin-api",
- "ant3-plugin-host",
  "async-trait",
  "base64 0.23.1",
  "libc",
