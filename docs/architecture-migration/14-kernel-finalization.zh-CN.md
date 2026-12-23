@@ -87,7 +87,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 - 使用临时 token 请求 `GET /api/v1/diagnostics/capabilities` 返回 `200`，能力索引可以从 daemon 读取。
 - 未提供 `instance_id` 的 Direct Run 请求由 HTTP 层返回 `422`，路由和结构化请求反序列化正常。
 
-使用 `--codex-config-dir ~/.codex --model gpt-6.2-sol` 启动时在 Provider 装配阶段返回 `codex_provider_missing`。当前 Codex 配置没有 Ant³ 需要的 `model_provider` 节点，因此本轮没有执行模型依赖的 Direct Run、Core Run 或 ACP Run，也没有把这三项加入新的通过证据。daemon 已停止，临时目录已经删除。
+使用 `--codex-config-dir ~/.codex --model gpt-6.2-sol` 启动时在 Responses Provider 装配阶段返回 `codex_provider_missing`。当前 Codex 配置没有 Ant³ 需要的 `model_provider` 节点，Responses Provider 依赖的 Direct Run 和 Core Run仍未在本轮执行。随后使用官方 `@agentclientprotocol/codex-acp@2.12.0` 作为显式 ACP executor，在同一隔离 daemon 上完成了 ACP Direct Run `f0fa1f1c3f1b4fa8afc5217e19389802`，输出 `ACP_DEPENDENCY_SMOKE`，报告为 `executor=codex`、`harness_backend=ant3-acp`、`stop_reason=end_turn`，对应事件已写入[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。daemon 已停止，临时目录已经删除。
 
 ## 历史记录：2026-12-23 增量（事务收口前）
 

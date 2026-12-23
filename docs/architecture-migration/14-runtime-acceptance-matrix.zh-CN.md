@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | daemon 健康 | `GET /health` | 通过 | 返回 `200`、`status=ok`、`product=Ant³`、`stage=kernel-preview` |
 | Native Direct Run | HTTP Direct Run | 通过 | 阶段 9 Run `12c963126a4c4b4fbb8e25d11cfa4430` completed，`harness_backend=ant3-harness`，输出 `42` |
+| ACP Direct Run（2026-12-23 隔离 daemon） | `POST /api/v1/direct/runs` + `agent_only=true` + `codex` executor | 通过 | 隔离端口 `51239`，实例 `cb1ff880544f4c449c1163b34f7f09f3`，Run `f0fa1f1c3f1b4fa8afc5217e19389802` 使用官方 `@agentclientprotocol/codex-acp@2.12.0` 完成，报告为 `executor=codex`、`harness_backend=ant3-acp`、`stop_reason=end_turn`、`session_recreated=false`，输出 `ACP_DEPENDENCY_SMOKE`。事件依次含 `execution.profile`、`execution.acp_started`、`execution.acp_result`、`execution.text_end` 和 `run.settled(state=completed)`，ACP 返回的模型为 `gpt-6.3-astra` |
 | Core Run | Board / Core Orchestrator | 通过 | 阶段 10 Task `a6282a76e0b54dcb8c297d7f323975fe`，Run `a66bd159f2f6443398738068ba03adb4` completed，输出 `13`，事件含 `execution.model_started` |
 | Core 工具编排 | Board / Core tool | 通过 | 阶段 8 Run `04bbacb4a25b41fe91488cf5393bf286` 使用 `platform.board.progress`，输出 `17`，Task 与 Run 均 completed |
 | ACP Board Run | Board HTTP + 官方 Codex ACP | 通过 | Task `b95e5f412c414897ac16eb0161527fa5`，Run `6395a81a72ca402fac0eb6601a6c7003`，输出 `ACP_BOARD_OK`，`stop_reason=end_turn` |
