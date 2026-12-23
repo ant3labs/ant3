@@ -21,7 +21,7 @@ extern "C" {
 
 /// Resolve the system's static proxy for this destination, including its
 /// bypass rules. CFNetwork returns PAC descriptors without evaluating them.
-fn proxy_for_url(url: &Url) -> Option<Url> {
+pub fn proxy_for_url(url: &Url) -> Option<Url> {
     unsafe {
         let settings = CFNetworkCopySystemProxySettings();
         if settings.is_null() {

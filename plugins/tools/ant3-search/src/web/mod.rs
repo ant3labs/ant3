@@ -18,6 +18,73 @@ pub fn proxy() -> Result<Option<String>> {
     Ok(Some(raw))
 }
 
+pub(super) fn check_response(response: &reqwest::Response, public: bool) -> Result<()> {
+    let status = response.status();
+    let headers = response.headers();
+    let challenge = if headers
+        .get("cf-mitigated")
+        .is_some_and(|value| value == "challenge")
+    {
+        Some("Cloudflare")
+    } else if matches!(status.as_u16(), 401 | 403)
+        && headers
+            .get("x-datadome")
+            .is_some_and(|value| value == "protected")
+    {
+        Some("DataDome")
+    } else {
+        None
+    };
+    if public && let Some(provider) = challenge {
+        return Err(Error::new("challenge").explain(
+            "The site returned an automated-access challenge. No article was retrieved. Use another permitted source or a browser for an authorized interactive visit.",
+            json!({"status":status.as_u16(),"challenge_provider":provider}),
+        ));
+    }
+    if status.is_success() {
+        return Ok(());
+    }
+    let mut details = json!({"status":status.as_u16()});
+    let (code, message) = match (public, status.as_u16()) {
+        (true, 403) => (
+            "web_access_denied",
+            "The site refused this request (HTTP 403). Use another permitted source.".into(),
+        ),
+        (true, 401) => (
+            "login_required",
+            "The site requires authorized access (HTTP 401).".into(),
+        ),
+        (true, 429) => {
+            if let Some(seconds) = headers
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                details["retry_after_seconds"] = json!(seconds);
+            }
+            (
+                "web_rate_limited",
+                "The site is limiting requests (HTTP 429). Respect Retry-After when supplied, or use another source.".into(),
+            )
+        }
+        _ => (
+            "web_http_error",
+            format!("The site returned HTTP {status}."),
+        ),
+    };
+    Err(Error::new(code).explain(message, details))
+}
+
+pub(super) fn request_failure(error: reqwest::Error, phase: &'static str) -> Error {
+    let phase = if error.is_connect() { "connect" } else { phase };
+    let (code, message) = if error.is_timeout() {
+        ("web_timeout", "The HTTP request timed out.")
+    } else {
+        ("web_request_failed", "The HTTP transport failed.")
+    };
+    Error::new(code).explain(message, json!({"phase":phase}))
+}
+
 fn configured() -> Option<String> {
     std::env::var("ANT3_SEARCH_URL").ok()
 }
@@ -473,7 +540,7 @@ impl Action {
             if page["error"].is_string() {
                 return Err(Error::new("peer_http_failure").explain(
                     "A peer just received this HTTP failure. Try another source or set refresh for an independent retry.",
-                    json!({"status":page["details"]["status"],"observed_at":page["reused_at"]}),
+                    json!({"error":page["error"],"status":page["details"]["status"],"observed_at":page["reused_at"]}),
                 ));
             }
             let limit = args["max_bytes"].as_u64().unwrap_or(65536);
@@ -504,7 +571,7 @@ impl Action {
             let result=tokio::select!{
                 biased;
                 _=cancel.cancelled()=>return Err(Error::new("cancelled")),
-                response=tokio::time::timeout(deadline,fetch(target.url,if commercial{args["query"].as_str()}else{None}))=>response.unwrap_or_else(|_|Err(Error::new("web_timeout"))),
+                response=tokio::time::timeout(deadline,fetch(target.url,if commercial{args["query"].as_str()}else{None}))=>response.unwrap_or_else(|_|Err(Error::new("web_timeout").explain("The overall web request deadline expired.",json!({"deadline_seconds":deadline.as_secs()})))),
             }.and_then(|s|{
                 if expected.is_some_and(|e|s.digest!=e){return Err(Error::new("source_changed"))}
                 if let Some(reason)=blocked(&s.text){return Err(Error::new(reason))}

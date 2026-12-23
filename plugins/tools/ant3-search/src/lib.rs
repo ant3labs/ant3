@@ -164,11 +164,21 @@ async fn fetch_document(
     if addresses.is_empty() || !addresses.iter().all(|address| public_address(address.ip())) {
         return Err(invalid());
     }
-    let request_error = |_| Error::new("web_request_failed");
     let builder = reqwest::Client::builder()
         .no_proxy()
         .user_agent(WEB_USER_AGENT);
-    let builder = if let Some(proxy) = web::proxy()? {
+    let proxy = web::proxy()?;
+    // Static public reads follow the same system routing as the Browser.
+    // An authenticated search API uses only its explicitly configured proxy.
+    #[cfg(target_os = "macos")]
+    let proxy = proxy.or_else(|| {
+        if api_query.is_none() {
+            obscura_net::macos_proxy::proxy_for_url(&url).map(|proxy| proxy.to_string())
+        } else {
+            None
+        }
+    });
+    let builder = if let Some(proxy) = proxy {
         builder.proxy(reqwest::Proxy::https(proxy).map_err(|_| Error::new("invalid_web_proxy"))?)
     } else {
         builder
@@ -178,20 +188,17 @@ async fn fetch_document(
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(host, &addresses)
         .build()
-        .map_err(request_error)?;
+        .map_err(|error| web::request_failure(error, "client"))?;
     let request = if let Some(query) = api_query {
         let token = api_token.ok_or_else(|| Error::new("missing_search_api_key"))?;
         web::api::request(&client, url.clone(), query, token)?
     } else {
         client.get(url.clone())
     };
-    let mut response = request.send().await.map_err(|e| {
-        Error::new(if e.is_timeout() {
-            "web_timeout"
-        } else {
-            "web_request_failed"
-        })
-    })?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(|error| web::request_failure(error, "response_headers"))?;
     // Never forward an API credential or leave the pinned, approved origin.
     if api_query.is_none() {
         for _ in 0..3 {
@@ -208,7 +215,11 @@ async fn fetch_document(
             else {
                 break;
             };
-            response = client.get(next).send().await.map_err(request_error)?;
+            response = client
+                .get(next)
+                .send()
+                .await
+                .map_err(|error| web::request_failure(error, "response_headers"))?;
         }
     }
     if api_query.is_none()
@@ -223,12 +234,7 @@ async fn fetch_document(
             "Cross-origin redirect. Check the untrusted destination and use a separate authorized fetch if relevant. Query omitted.",
             json!({"status":response.status().as_u16(),"destination":hint,"untrusted_content":true})));
     }
-    if !response.status().is_success() {
-        return Err(Error::new("web_http_error").explain(
-            "Check the requested resource.",
-            json!({"status":response.status().as_u16()}),
-        ));
-    }
+    web::check_response(&response, api_query.is_none())?;
     let media = response
         .headers()
         .get("content-type")
@@ -249,7 +255,12 @@ async fn fetch_document(
     let limit = if pdf { PUBLIC_PDF_LIMIT } else { SOURCE_LIMIT };
     let mut bytes = Vec::new();
     let mut truncated = false;
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+    let status = response.status().as_u16();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        let mut failure = web::request_failure(error, "response_body");
+        failure.details["status"] = json!(status);
+        failure
+    })? {
         let length = chunk.len().min(limit - bytes.len());
         bytes.extend_from_slice(&chunk[..length]);
         if length < chunk.len() {

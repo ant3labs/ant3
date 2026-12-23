@@ -853,6 +853,10 @@ impl Store {
             let retry_after = match (page["error"].as_str(), page["details"]["status"].as_i64()) {
                 (Some("web_http_error"), Some(404 | 410)) => 900_000,
                 (Some("web_http_error"), Some(403 | 429)) => 60_000,
+                (
+                    Some("challenge" | "web_access_denied" | "login_required" | "web_rate_limited"),
+                    _,
+                ) => 60_000,
                 (Some("web_timeout" | "web_request_failed" | "web_dns_error"), _) => 10_000,
                 _ => 0,
             };

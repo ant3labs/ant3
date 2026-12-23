@@ -6,7 +6,7 @@ pub mod encoding;
 pub mod interceptor;
 pub mod robots;
 #[cfg(target_os = "macos")]
-mod macos_proxy;
+pub mod macos_proxy;
 #[cfg(feature = "stealth")]
 pub mod wreq_client;
 
