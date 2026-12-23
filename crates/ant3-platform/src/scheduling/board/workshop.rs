@@ -2,7 +2,7 @@
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
 
-pub use ant3_plugin_api::orchestrator::protocol::board::SwarmAction;
+pub use ant3_core::protocol::board::SwarmAction;
 
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
@@ -27,8 +27,8 @@ impl Store {
                     scope: &scope,
                     key,
                     fingerprint: &fingerprint,
-                    max_areas: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
-                    max_title_bytes: ant3_plugin_api::orchestrator::limits::TASK_TITLE_BYTES,
+                    max_areas: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                    max_title_bytes: ant3_core::limits::TASK_TITLE_BYTES,
                     at: now(),
                 },
             );
@@ -130,7 +130,7 @@ impl Store {
                 acceptance: &publication.acceptance,
                 required_tools,
                 portable: *portable == Some(true),
-                max_children: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
+                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
                 remaining_energy: budget["remaining_energy"].as_i64().unwrap_or_default(),
                 estimated_child_capacity: budget["estimated_child_capacity"]
                     .as_i64()
@@ -220,10 +220,10 @@ impl Store {
                     key: area.key,
                     objective: area.objective.to_owned(),
                     status: match area.status {
-                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Open => "open",
-                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Delegate => "delegate",
-                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Supported => "supported",
-                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Limited => "limited",
+                        ant3_core::protocol::board::CoverageStatus::Open => "open",
+                        ant3_core::protocol::board::CoverageStatus::Delegate => "delegate",
+                        ant3_core::protocol::board::CoverageStatus::Supported => "supported",
+                        ant3_core::protocol::board::CoverageStatus::Limited => "limited",
                     }
                     .to_owned(),
                     evidence: area.evidence.to_owned(),
@@ -240,7 +240,7 @@ impl Store {
                 areas,
                 budget,
                 collaboration_allowed: demand::allowed(&settings),
-                max_children: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
+                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
                 scope: &scope,
                 key,
                 fingerprint,
@@ -306,7 +306,7 @@ impl Store {
             let strength = context
                 .trace
                 .map(|(raw, updated)| {
-                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                    ant3_core::algorithms::traces::effective_strength_with(
                         raw,
                         updated,
                         now(),
@@ -331,7 +331,7 @@ impl Store {
         let current = context
             .trace
             .map(|(raw, updated)| {
-                ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                ant3_core::algorithms::traces::effective_strength_with(
                     raw,
                     updated,
                     now(),
@@ -339,7 +339,7 @@ impl Store {
                 )
             })
             .unwrap_or_default();
-        let trace_strength = ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
+        let trace_strength = ant3_core::algorithms::traces::reinforce_with(
             current,
             current,
             settings.traces.max_strength,

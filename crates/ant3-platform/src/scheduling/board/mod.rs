@@ -17,7 +17,7 @@ use crate::{
     settings::Settings,
     store::Store,
 };
-use ant3_plugin_api::orchestrator::roles::AntKind;
+use ant3_core::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
@@ -32,10 +32,10 @@ pub(crate) use web_pages::PageCache;
 pub use web_pages::PublicPage;
 pub use workshop::SwarmAction;
 
-pub use ant3_plugin_api::orchestrator::board::{
+pub use ant3_core::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
-pub use ant3_plugin_api::orchestrator::traces::TraceInput;
+pub use ant3_core::traces::TraceInput;
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
         self.database().offer_source(worker, label, now() + 15_000)
@@ -53,9 +53,9 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-use ant3_plugin_api::orchestrator::protocol::board::REQUIRED_TOOLS;
+use ant3_core::protocol::board::REQUIRED_TOOLS;
 
-pub use ant3_plugin_api::orchestrator::protocol::board::portable_tools;
+pub use ant3_core::protocol::board::portable_tools;
 
 pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {
@@ -171,7 +171,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
         value["trace"] = json!({
             "key":value["id"],
             "kind":items[0],
-            "strength":ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
+            "strength":ant3_core::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
             "raw_strength":items[1],"deposits":items[2],"created_at":items[3],"updated_at":items[4]
         });
     } else {
@@ -362,7 +362,7 @@ impl Store {
         let reply_route = if let Some(instance) = reply_to
             && participation.is_none()
             && lineage.is_none()
-            && let Some((source, _)) = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions)
+            && let Some((source, _)) = ant3_core::board::task_reference(&input.instructions)
         {
             let instance = self
                 .database()
@@ -372,8 +372,8 @@ impl Store {
                 &simple_id,
                 source,
                 &instance,
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
             )?)
         } else {
             None
@@ -391,15 +391,15 @@ impl Store {
         let review_level = review_level
             .as_str()
             .ok_or_else(|| fault(500, "invalid_review_level"))?;
-        let reference = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
         let context = if let Some(route) = &reply_route {
             route.context.clone()
         } else if let Some(reference) = reference {
             self.database().schedule_context(
                 &simple_id,
                 Some(reference),
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
             )?
         } else {
             None
@@ -514,7 +514,7 @@ impl Store {
                 route,
                 max_attachments: MAX_ATTACHMENTS,
                 max_attachment_bytes: MAX_ATTACHMENT_BYTES,
-                max_active_roots: ant3_plugin_api::orchestrator::limits::BOARD_ACTIVE_ROOTS,
+                max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                 at: now(),
             },
         )
@@ -540,11 +540,11 @@ impl Store {
             let mut context = self.database().schedule_context(
                 id,
                 Some(id),
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
-                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
             let route_storage = if let Some(instance) = reply_to {
-                let (source, _) = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions)
+                let (source, _) = ant3_core::board::task_reference(&input.instructions)
                     .ok_or_else(|| fault(400, "invalid_reply_target"))?;
                 let instance = self
                     .database()
@@ -557,8 +557,8 @@ impl Store {
                     id,
                     source,
                     &instance,
-                    ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
-                    ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
+                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
+                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
                 )?;
                 context = reply.context;
                 let body = self
@@ -619,10 +619,10 @@ impl Store {
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     at: now(),
-                    max_active_roots: ant3_plugin_api::orchestrator::limits::BOARD_ACTIVE_ROOTS,
+                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
                     max_agents_per_root: self.max_agents_per_root()?,
-                    recent_reviews: ant3_plugin_api::orchestrator::limits::BOARD_RECENT_REVIEWS,
-                    notes_limit: ant3_plugin_api::orchestrator::limits::BOARD_NOTES_PER_ROOT,
+                    recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
+                    notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
                 },
         )
     }
@@ -630,8 +630,8 @@ impl Store {
     pub fn board_task(&self, id: &str) -> PResult<Value> {
         task_from_storage(self, self.database().board_task_view(
             id,
-            ant3_plugin_api::orchestrator::limits::BOARD_RECENT_REVIEWS,
-            ant3_plugin_api::orchestrator::limits::BOARD_NOTES_PER_ROOT,
+            ant3_core::limits::BOARD_RECENT_REVIEWS,
+            ant3_core::limits::BOARD_NOTES_PER_ROOT,
         )?)
     }
     /// Page completed tasks independently of the bounded active board.
@@ -657,7 +657,7 @@ impl Store {
     pub fn board_snapshot(&self) -> PResult<Value> {
         let roots = self
             .database()
-            .snapshot_root_ids(ant3_plugin_api::orchestrator::limits::BOARD_SNAPSHOT_ROOTS)?;
+            .snapshot_root_ids(ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
         let mut tasks = vec![];
         let mut agents = vec![];
         for root in &roots {
@@ -667,7 +667,7 @@ impl Store {
             agents.extend(self.database().root_agents(root)?);
         }
         let count = self.database().board_root_count()?;
-        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_plugin_api::orchestrator::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
         self.routing_pending(true)
@@ -685,7 +685,7 @@ impl Store {
                 let strength = candidate
                     .trace_updated_at
                     .map(|updated_at| {
-                        ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                        ant3_core::algorithms::traces::effective_strength_with(
                             candidate.trace_strength,
                             updated_at,
                             now(),
@@ -695,12 +695,12 @@ impl Store {
                     .unwrap_or(0.0);
                 (
                     candidate.id,
-                    ant3_plugin_api::orchestrator::algorithms::division::stimulus(strength, candidate.crowd),
+                    ant3_core::algorithms::division::stimulus(strength, candidate.crowd),
                     candidate.created_at,
                 )
             })
             .collect::<Vec<_>>();
-        let order = ant3_plugin_api::orchestrator::algorithms::traces::offer_order(
+        let order = ant3_core::algorithms::traces::offer_order(
             &entries,
             settings.traces.exploration,
             now() as u64,
@@ -712,7 +712,7 @@ impl Store {
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES {
+        if message.trim().is_empty() || message.len() > ant3_core::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
         let fingerprint = json!({"message":message}).to_string();
@@ -724,7 +724,7 @@ impl Store {
                 scope: &command_scope,
                 key,
                 fingerprint: &fingerprint,
-                max_progress_bytes: ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES,
+                max_progress_bytes: ant3_core::limits::TASK_PROGRESS_BYTES,
                 at: now(),
             },
         )
@@ -750,7 +750,7 @@ impl Store {
             let current = self.database().trace_view(id, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                    ant3_core::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -761,13 +761,13 @@ impl Store {
             Some(ant3_storage::repositories::reviews::TraceCredit {
                 root: id,
                 key: id,
-                kind: ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND,
-                amount: ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
+                amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                 reason: "accepted",
                 source_run: &input.run_id,
-                strength: ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
+                strength: ant3_core::algorithms::traces::reinforce_with(
                     base,
-                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                    ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                     settings.max_strength,
                 ),
             })
@@ -784,8 +784,8 @@ impl Store {
                 expected_chain,
                 next_chain,
                 not_before: at
-                    + ant3_plugin_api::orchestrator::algorithms::division::rework_cooldown_ms(next_chain),
-                limit: ant3_plugin_api::orchestrator::algorithms::division::REWORK_CHAIN_LIMIT,
+                    + ant3_core::algorithms::division::rework_cooldown_ms(next_chain),
+                limit: ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
             })
         };
         self.database().apply_board_review(
@@ -851,7 +851,7 @@ impl Store {
             Ok(Some(page))
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
-        self.read_board_page(run, 0, ant3_plugin_api::orchestrator::limits::BOARD_TOOL_PAGE)
+        self.read_board_page(run, 0, ant3_core::limits::BOARD_TOOL_PAGE)
     }
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
@@ -888,7 +888,7 @@ impl Store {
         limit: usize,
         neighborhood: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_plugin_api::orchestrator::limits::BOARD_TOOL_PAGE {
+        if limit == 0 || limit > ant3_core::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -935,7 +935,7 @@ impl Store {
         for trace in &mut field {
             let strength = trace["strength"].as_f64().unwrap_or_default();
             let updated = trace["updated_at"].as_i64().unwrap_or_default();
-            trace["strength"] = json!(ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+            trace["strength"] = json!(ant3_core::algorithms::traces::effective_strength_with(
                 strength, updated, at, settings.traces.half_life_ms(),
             ));
         }
@@ -961,7 +961,7 @@ impl Store {
             target["depth"].as_i64().unwrap_or_default(),
             settings.energy.unknown_cost,
         );
-        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_DEPTH}))
+        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
     }
     pub fn read_board_result(
         &self,
@@ -980,7 +980,7 @@ impl Store {
         limit: usize,
         full_report: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_plugin_api::orchestrator::limits::BOARD_RESULT_PAGE_CHARS {
+        if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -1020,7 +1020,7 @@ impl Store {
             let current = self.database().trace_view(root, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                    ant3_core::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -1033,11 +1033,11 @@ impl Store {
                     root,
                     key: id,
                     run,
-                    kind: ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND,
-                    amount: ant3_plugin_api::orchestrator::algorithms::traces::TRACE_REUSE_AMOUNT,
-                    strength: ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
+                    kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
+                    amount: ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
+                    strength: ant3_core::algorithms::traces::reinforce_with(
                         base,
-                        ant3_plugin_api::orchestrator::algorithms::traces::TRACE_REUSE_AMOUNT,
+                        ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
                         settings.max_strength,
                     ),
                     at,
@@ -1145,7 +1145,7 @@ impl Store {
     ) -> PResult<Value> {
         if !valid_name(name)
             || !valid_name(version)
-            || reason.len() > ant3_plugin_api::orchestrator::limits::ROUTING_REASON_BYTES
+            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
         {
             return Err(fault(400, "invalid_board_route"));
         }
@@ -1278,7 +1278,7 @@ impl Store {
         if fields.is_empty()
             || fields.iter().any(|k| facts.get(k).is_none())
             || sources.is_empty()
-            || sources.len() > ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN
+            || sources.len() > ant3_core::limits::BOARD_SPLIT_CHILDREN
         {
             return Err(fault(400, "invalid_runtime_observations"));
         }
@@ -1452,7 +1452,7 @@ impl Store {
             .database()
             .trace_view(root, key)?
             .map(|(_, value, _, _, updated_at)| {
-                ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
+                ant3_core::algorithms::traces::effective_strength_with(
                     value,
                     updated_at,
                     at,
@@ -1461,9 +1461,9 @@ impl Store {
             })
             .unwrap_or_default();
         let strength = if amount < 0.0 {
-            ant3_plugin_api::orchestrator::algorithms::traces::penalize(base, -amount)
+            ant3_core::algorithms::traces::penalize(base, -amount)
         } else {
-            ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
+            ant3_core::algorithms::traces::reinforce_with(
                 base,
                 amount,
                 settings.traces.max_strength,
@@ -1475,7 +1475,7 @@ impl Store {
             kind: if reason == "recruitment" {
                 "recruitment".into()
             } else {
-                ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND.into()
+                ant3_core::algorithms::traces::RESULT_TRACE_KIND.into()
             },
             amount,
             strength,
@@ -1601,7 +1601,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     claimed,
-                                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_COMPLETION_AMOUNT,
+                                    ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT,
                                     "completion",
                                     Some(&member.run),
                                 )?,
@@ -1611,7 +1611,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     &key,
-                                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
+                                    ant3_core::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
                                     "recruitment",
                                     Some(&member.run),
                                 )?);
@@ -1719,7 +1719,7 @@ impl Store {
                                     &settings,
                                     root,
                                     claimed,
-                                    -ant3_plugin_api::orchestrator::algorithms::traces::TRACE_FAILURE_PENALTY,
+                                    -ant3_core::algorithms::traces::TRACE_FAILURE_PENALTY,
                                     "failure",
                                     Some(&member.run),
                                 )?);
@@ -1807,7 +1807,7 @@ impl Store {
                     &parent,
                     &child,
                     &message,
-                    ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES,
+                    ant3_core::limits::TASK_PROGRESS_BYTES,
                     now(),
                 )?;
             }

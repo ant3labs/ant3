@@ -9,7 +9,7 @@ pub(crate) use config::instantiate_configured_storage;
 
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_plugin_api::orchestrator::roles::AntKind;
+use ant3_core::roles::AntKind;
 use ant3_models::Protocol;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;

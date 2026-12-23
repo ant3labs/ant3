@@ -6,19 +6,19 @@
 //! boundary.
 
 pub mod board {
-    pub use ant3_plugin_api::orchestrator::board::*;
+    pub use ant3_core::board::*;
 }
 
 pub mod roles {
-    pub use ant3_plugin_api::orchestrator::roles::*;
+    pub use ant3_core::roles::*;
 }
 
 pub mod messaging {
-    pub use ant3_plugin_api::orchestrator::messaging::*;
+    pub use ant3_core::messaging::*;
 }
 
 pub mod limits {
-    pub use ant3_plugin_api::orchestrator::limits::*;
+    pub use ant3_core::limits::*;
 }
 
 pub mod mirrors {

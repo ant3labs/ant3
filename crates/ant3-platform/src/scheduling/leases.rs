@@ -1,6 +1,6 @@
 //! Expiring execution ownership for the Run queue.
 use crate::store::Store;
-use ant3_plugin_api::orchestrator::roles::AntKind;
+use ant3_core::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::permissions;
 use ant3_storage::error::{PResult, fault};

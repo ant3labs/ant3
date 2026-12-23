@@ -282,7 +282,7 @@ pub(super) fn prepare_configuration_storage(
     }) {
         return Err(fault(400, "invalid_preset_tools"));
     }
-    let options = ant3_plugin_api::orchestrator::roles::skill_options(AntKind::from_preset(name, version));
+    let options = ant3_core::roles::skill_options(AntKind::from_preset(name, version));
     let custom = store.user_skill_names()?;
     if configuration.skills.as_ref().is_some_and(|skills| {
         skills.len() > options.len() + custom.len()

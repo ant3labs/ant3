@@ -98,15 +98,3 @@ pub struct RunDisposition {
     pub provider_unavailable: bool,
     pub retryable: bool,
 }
-
-/// Shared limits, role identities, and collaboration preferences form part of the Orchestrator host contract.
-pub mod algorithms;
-pub mod board;
-pub mod collaboration;
-pub mod energy;
-pub mod limits;
-pub mod messaging;
-pub mod notes;
-pub mod protocol;
-pub mod roles;
-pub mod traces;

@@ -51,16 +51,6 @@ Core 的 workspace 依赖仅为 `ant3-plugin-api` 。依赖检查禁止 Core 触
 
 Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrator` 获取普通工具目录、Preset catalog 过滤和默认路由判断。Core 提供这些方法的实现，Platform 路由器不再直接调用 Core 的 routing/board 具体函数。Platform 其余 Core 依赖仍包含角色、能量、痕迹、任务板状态和协作算法，后续按相同契约继续收窄。
 
-任务容量、消息、审查、能量、会话和分页限制已提升到 `ant3-plugin-api::orchestrator::limits`。Core 保留同名重导出，Platform 不再从 Core 实现读取这组稳定参数。
-
-角色身份、角色权限、ReviewLevel 和协作偏好也已提升到 `ant3-plugin-api::orchestrator::{roles,collaboration}`。Core 保留重导出，配置和控制面直接使用公共契约对象。
-
-能量预算、痕迹数据和蒸发/强化/排序算法已提升到 `ant3-plugin-api::orchestrator::{energy,traces,algorithms}`。Core 继续重导出，Platform 不再从 Core 实现读取这些共享纯规则。
-
-任务板发布、拆分、审查、任务引用、SwarmAction、笔记和消息输入对象已提升到 `ant3-plugin-api::orchestrator::{board,protocol::board,notes,messaging}`。Core 继续重导出，Platform 处理业务事务时使用公共数据契约。
-
-自选认领和分工阈值算法已提升到 `ant3-plugin-api::orchestrator::algorithms::division`。Core 继续重导出，Platform 的 self-select 和重工冷却逻辑不再直接引用 Core 的 division 实现。
-
 ## 第一批运行路径
 
 ```mermaid

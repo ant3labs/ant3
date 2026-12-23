@@ -228,23 +228,6 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
-│   │   ├── orchestrator/
-│   │   │   ├── algorithms/
-│   │   │   │   ├── division.rs
-│   │   │   │   ├── energy.rs
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── traces.rs
-│   │   │   ├── protocol/
-│   │   │   │   ├── board.rs
-│   │   │   │   └── mod.rs
-│   │   │   ├── board.rs
-│   │   │   ├── collaboration.rs
-│   │   │   ├── energy.rs
-│   │   │   ├── limits.rs
-│   │   │   ├── messaging.rs
-│   │   │   ├── notes.rs
-│   │   │   ├── roles.rs
-│   │   │   └── traces.rs
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs

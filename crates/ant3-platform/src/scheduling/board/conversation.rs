@@ -1,5 +1,5 @@
 use crate::store::Store;
-use ant3_plugin_api::orchestrator::board::task_reference;
+use ant3_core::board::task_reference;
 use ant3_storage::error::{PResult, fault};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

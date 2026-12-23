@@ -6,15 +6,15 @@
 //! saved, the stored value wins.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_plugin_api::orchestrator::roles::AntKind;
+use ant3_core::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;
-use ant3_plugin_api::orchestrator::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
-use ant3_plugin_api::orchestrator::energy::{
+use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
+use ant3_core::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,
 };
-use ant3_plugin_api::orchestrator::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
+use ant3_core::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -48,7 +48,7 @@ impl Store {
 }
 
 pub mod tuning;
-pub use ant3_plugin_api::orchestrator::roles::AntPermissions;
+pub use ant3_core::roles::AntPermissions;
 pub use ant3_plugin_api::permissions::ExecutionPermissions;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,8 +56,8 @@ pub use ant3_plugin_api::permissions::ExecutionPermissions;
 pub struct Settings {
     pub core_enabled: bool,
     pub collaboration: bool,
-    pub review_level: ant3_plugin_api::orchestrator::collaboration::ReviewLevel,
-    pub collaboration_preferences: ant3_plugin_api::orchestrator::collaboration::Preferences,
+    pub review_level: ant3_core::collaboration::ReviewLevel,
+    pub collaboration_preferences: ant3_core::collaboration::Preferences,
     pub default_work_ant: String,
     pub concurrency: ConcurrencySettings,
     pub traces: TraceSettings,
@@ -112,8 +112,8 @@ pub struct ConcurrencySettings {
 impl Default for ConcurrencySettings {
     fn default() -> Self {
         Self {
-            max_concurrent_runs: ant3_plugin_api::orchestrator::limits::DEFAULT_MAX_CONCURRENT_RUNS as i64,
-            max_agents_per_root: ant3_plugin_api::orchestrator::limits::DEFAULT_MAX_AGENTS_PER_ROOT as i64,
+            max_concurrent_runs: ant3_core::limits::DEFAULT_MAX_CONCURRENT_RUNS as i64,
+            max_agents_per_root: ant3_core::limits::DEFAULT_MAX_AGENTS_PER_ROOT as i64,
         }
     }
 }
@@ -266,29 +266,29 @@ impl Settings {
             return Err(fault(400, "invalid_acp_default_model"));
         }
         let t = &self.traces;
-        if !(1..=ant3_plugin_api::orchestrator::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
-            || !(1.0..=ant3_plugin_api::orchestrator::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
+        if !(1..=ant3_core::limits::TRACE_MAX_HALF_LIFE_MINUTES).contains(&t.half_life_minutes)
+            || !(1.0..=ant3_core::limits::TRACE_STRENGTH_CONFIG_MAX).contains(&t.max_strength)
             || !(0.0..=t.max_strength).contains(&t.perception_threshold)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let s = &self.self_select;
-        if !(1..=ant3_plugin_api::orchestrator::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
+        if !(1..=ant3_core::limits::SELF_SELECT_POOL_MAX as i64).contains(&s.pool_max)
             || !(1..=100).contains(&s.poor_failures)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let c = &self.concurrency;
-        if !(1..=ant3_plugin_api::orchestrator::limits::MAX_CONCURRENT_RUNS as i64).contains(&c.max_concurrent_runs)
-            || !(1..=ant3_plugin_api::orchestrator::limits::MAX_AGENTS_PER_ROOT as i64).contains(&c.max_agents_per_root)
+        if !(1..=ant3_core::limits::MAX_CONCURRENT_RUNS as i64).contains(&c.max_concurrent_runs)
+            || !(1..=ant3_core::limits::MAX_AGENTS_PER_ROOT as i64).contains(&c.max_agents_per_root)
         {
             return Err(fault(400, "invalid_settings"));
         }
         let e = &self.energy;
-        if !(1..=ant3_plugin_api::orchestrator::energy::ENERGY_MAX).contains(&e.default_budget)
-            || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
-            || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
-            || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
+        if !(1..=ant3_core::energy::ENERGY_MAX).contains(&e.default_budget)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
+            || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)
         {
             return Err(fault(400, "invalid_settings"));
         }
