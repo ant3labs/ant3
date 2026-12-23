@@ -562,7 +562,6 @@ plugins/
 ├── skills/
 │   ├── ant3-automation/
 │   │   ├── assets/
-│   │   │   ├── guides/
 │   │   │   ├── skills/
 │   │   │   │   ├── skill_creator.md
 │   │   │   │   └── task_scheduling.md
