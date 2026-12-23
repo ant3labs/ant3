@@ -310,9 +310,14 @@ struct Action {
     useful: Arc<Mutex<web::Research>>,
 }
 
-pub fn plugin(store: Arc<dyn WebHost>, run: &str) -> StaticPlugin {
-    let useful = Arc::new(Mutex::new(web::Research::default()));
-    let sources = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+/// Shared by the search and page-reading capabilities of one Run.
+#[derive(Clone, Default)]
+pub struct RunResearch {
+    sources: Arc<Mutex<std::collections::VecDeque<Arc<WebSource>>>>,
+    useful: Arc<Mutex<web::Research>>,
+}
+
+pub fn plugin(store: Arc<dyn WebHost>, run: &str, research: &RunResearch) -> StaticPlugin {
     let tools = [
         "web_search",
         "information_sources",
@@ -324,8 +329,8 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str) -> StaticPlugin {
             store: store.clone(),
             run: run.into(),
             name,
-            useful: useful.clone(),
-            sources: sources.clone(),
+            useful: research.useful.clone(),
+            sources: research.sources.clone(),
         }) as Arc<dyn Tool>
     })
     .collect();
@@ -335,13 +340,17 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str) -> StaticPlugin {
 /// Build the page-reading capability for the Browser plugin. Search owns the
 /// hardened public-fetch implementation and Browser owns its user-visible
 /// registration alongside the Obscura runtime.
-pub fn web_fetch_capability(store: Arc<dyn WebHost>, run: &str) -> Capability {
+pub fn web_fetch_capability(
+    store: Arc<dyn WebHost>,
+    run: &str,
+    research: &RunResearch,
+) -> Capability {
     let action = Action {
         store,
         run: run.into(),
         name: "web_fetch",
-        useful: Arc::new(Mutex::new(web::Research::default())),
-        sources: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+        useful: research.useful.clone(),
+        sources: research.sources.clone(),
     };
     Capability::from_tool(Arc::new(action))
 }

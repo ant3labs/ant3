@@ -21,11 +21,12 @@ pub fn plugin_with_web(
     frames: FrameSink,
     web_host: Arc<dyn ant3_search::WebHost>,
     run: &str,
+    research: &ant3_search::RunResearch,
 ) -> StaticPlugin {
     plugin_with_capabilities(
         host,
         frames,
-        vec![ant3_search::web_fetch_capability(web_host, run)],
+        vec![ant3_search::web_fetch_capability(web_host, run, research)],
     )
 }
 

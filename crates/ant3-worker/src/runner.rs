@@ -1041,17 +1041,25 @@ pub(super) async fn execute(
             }
         }
         if let Some(root) = workspace {
-            for tool in super::plugins::register_run_tools(
+            let research = ant3_search::RunResearch::default();
+            let search = ant3_search::plugin(
+                Arc::new(super::tool_hosts::ToolHost {
+                    store: store.clone(),
+                    run: run.into(),
+                }),
+                run,
+                &research,
+            );
+            for tool in super::plugins::register_tools(
                 &mut plugin_host,
                 run,
-                store,
-                "ant3-search",
+                search,
                 allows,
             )? {
                 tools.push(tool.spec().name);
                 registry.tool(work_tool(tool)).map_err(core_error)?;
             }
-            for plugin in super::interaction::plugins(frames, store, run, root.clone()) {
+            for plugin in super::interaction::plugins(frames, store, run, root.clone(), research) {
                 for tool in super::plugins::register_tools(&mut plugin_host, run, plugin, allows)? {
                     tools.push(tool.spec().name);
                     registry.tool(work_tool(tool)).map_err(core_error)?;

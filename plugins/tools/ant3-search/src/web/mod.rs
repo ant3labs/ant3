@@ -276,7 +276,12 @@ impl Action {
             .observed
             .get(&digest)
             .cloned()
-            .ok_or_else(|| Error::new("source_not_observed"))?;
+            .ok_or_else(|| {
+                Error::new("source_not_observed").explain(
+                    "Use a digest returned by a readable web_fetch in this Run before recording the source.",
+                    json!({"field":"digest","required_receipt":"readable web_fetch"}),
+                )
+            })?;
         if useful.recorded.contains(&host) {
             return Ok(json!({"domain":host,"already_recorded":true}));
         }

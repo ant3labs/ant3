@@ -13,6 +13,7 @@ struct InteractionContext {
     store: Host,
     run: String,
     root: std::path::PathBuf,
+    research: ant3_search::RunResearch,
 }
 
 fn frame_sink(frames: &Frames) -> FrameSink {
@@ -48,6 +49,7 @@ fn directory() -> &'static PluginDirectory<InteractionContext, StaticPlugin> {
                     sink,
                     host,
                     &context.run,
+                    &context.research,
                 ))
             })
             .expect("valid browser plugin factory");
@@ -106,6 +108,7 @@ pub(super) fn plugins(
     store: &Host,
     run: &str,
     root: std::path::PathBuf,
+    research: ant3_search::RunResearch,
 ) -> Vec<StaticPlugin> {
     directory()
         .build_all(&InteractionContext {
@@ -113,6 +116,7 @@ pub(super) fn plugins(
             store: store.clone(),
             run: run.into(),
             root,
+            research,
         })
         .unwrap_or_default()
 }

@@ -6,10 +6,11 @@
 //! side), keeping the better-supported claim active and marking the other
 //! superseded. Notes are untrusted evidence, never instructions.
 use ant3_plugin_api::{
-    error::{PResult, fault},
     identity::valid_name,
+    tool::{Error, Result},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 pub use crate::limits::BOARD_NOTES_PER_ROOT as NOTES_PER_ROOT;
 pub use crate::limits::BOARD_NOTES_PER_RUN as NOTE_WRITES_PER_RUN;
@@ -26,12 +27,15 @@ pub struct NoteInput {
     pub support: Vec<String>,
 }
 impl NoteInput {
-    pub fn validate(&self) -> PResult<()> {
+    pub fn validate(&self) -> Result<()> {
         if !valid_name(&self.key)
             || self.body.trim().is_empty()
             || self.body.len() > crate::limits::BOARD_NOTE_BYTES
             || !(0..128).contains(&self.expected_revision)
-            || self.support.len() > crate::limits::BOARD_NOTE_SUPPORT
+        {
+            return Err(Error::new("invalid_board_note"));
+        }
+        if self.support.len() > crate::limits::BOARD_NOTE_SUPPORT
             || self.support.iter().any(|k| !valid_name(k))
             || self
                 .support
@@ -40,7 +44,10 @@ impl NoteInput {
                 .len()
                 != self.support.len()
         {
-            return Err(fault(400, "invalid_board_note"));
+            return Err(Error::new("invalid_board_note").explain(
+                "support accepts distinct Trace keys. Use keys returned by platform.board.traces, put webpage links in body, and omit support when no applicable trace is available.",
+                json!({"field":"support","format":"[A-Za-z0-9._-]+","max_items":crate::limits::BOARD_NOTE_SUPPORT,"max_key_bytes":ant3_plugin_api::identity::IDENTIFIER_BYTES}),
+            ));
         }
         Ok(())
     }

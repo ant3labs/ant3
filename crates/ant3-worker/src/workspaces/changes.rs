@@ -133,22 +133,33 @@ impl CommandChange {
         let paths = paths
             .as_array()
             .filter(|v| v.len() <= MAX_TRACKED_FILES)
-            .ok_or_else(|| Error::new("invalid_track_paths"))?
+            .ok_or_else(|| {
+                Error::new("invalid_track_paths").explain(
+                    "track_paths must be a list of workspace-relative file paths. Omit it for external directories, read-only commands and scratch.",
+                    json!({"field":"track_paths","max_items":MAX_TRACKED_FILES,"command_started":false}),
+                )
+            })?
             .clone();
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || -> ant3::Result<Self> {
             let mut remaining = MAX_ARTIFACT_BYTES;
-            for value in paths {
+            for (index, value) in paths.into_iter().enumerate() {
+                let invalid = |code: &str| {
+                    Error::new(code).explain(
+                        "track_paths must contain regular workspace-relative paths under ANT3_WORKSPACE. Omit it for external directories and scratch files.",
+                        json!({"field":"track_paths","index":index,"command_started":false}),
+                    )
+                };
                 let path = value
                     .as_str()
-                    .ok_or_else(|| fault(400, "invalid_track_paths"))?;
-                let path = relative(path)?;
+                    .ok_or_else(|| invalid("invalid_track_paths"))?;
+                let path = relative(path).map_err(|e| invalid(&e.1))?;
                 if path.as_os_str().is_empty()
                     || path
                         .iter()
                         .next()
                         .is_some_and(|s| s.eq_ignore_ascii_case(".tmp"))
                 {
-                    return Err(fault(400, "invalid_track_paths"));
+                    return Err(invalid("invalid_track_paths"));
                 }
                 let name = path
                     .to_string_lossy()
@@ -156,15 +167,15 @@ impl CommandChange {
                 if change.before.contains_key(&name) {
                     continue;
                 }
-                let file = resolved(&change.root, &name)?;
-                let old = if file.try_exists().map_err(io)? {
-                    if file.metadata().map_err(io)?.len() > remaining as u64 {
-                        return Err(fault(400, "workspace_artifact_too_large"));
+                let file = resolved(&change.root, &name).map_err(error)?;
+                let old = if file.try_exists().map_err(io).map_err(error)? {
+                    if file.metadata().map_err(io).map_err(error)?.len() > remaining as u64 {
+                        return Err(Error::new("workspace_artifact_too_large"));
                     }
-                    let bytes = read_publication(&file)?;
+                    let bytes = read_publication(&file).map_err(error)?;
                     remaining = remaining
                         .checked_sub(bytes.len())
-                        .ok_or_else(|| fault(400, "workspace_artifact_too_large"))?;
+                        .ok_or_else(|| Error::new("workspace_artifact_too_large"))?;
                     Some(bytes)
                 } else {
                     None
@@ -176,7 +187,6 @@ impl CommandChange {
         .await
         .map_err(|_| Error::new("workspace_operation_failed"))?
         .map(Some)
-        .map_err(error)
     }
 
     pub fn set_temp(&self, command: &mut tokio::process::Command) {

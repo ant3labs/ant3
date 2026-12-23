@@ -31,7 +31,7 @@ fn support_score(
 impl Store {
     /// Agent write with CAS + adjudication. Idempotent per command key.
     pub fn write_board_note(&self, run: &str, input: &NoteInput, key: &str) -> PResult<Value> {
-        input.validate()?;
+        input.validate().map_err(|error| fault(400, &error.code))?;
         if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
             return Err(fault(400, "invalid_command_key"));
         }

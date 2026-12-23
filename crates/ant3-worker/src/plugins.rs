@@ -28,17 +28,6 @@ fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, Arc<dyn 
             })
             .expect("valid session plugin factory");
         directory
-            .register("ant3-search", |context| {
-                Ok(Arc::new(ant3_search::plugin(
-                    Arc::new(super::tool_hosts::ToolHost {
-                        store: context.store.clone(),
-                        run: context.run.clone(),
-                    }),
-                    &context.run,
-                )))
-            })
-            .expect("valid search plugin factory");
-        directory
             .register("ant3-automation", |context| {
                 Ok(Arc::new(ant3_automation::plugin(Arc::new(
                     super::tool_hosts::ToolHost {
