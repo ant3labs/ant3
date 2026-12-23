@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 pub use tokio_util::sync::CancellationToken;
 
 pub mod tool;
@@ -120,6 +120,7 @@ enum CapabilityHandler {
 pub struct Capability {
     spec: Spec,
     handler: CapabilityHandler,
+    revocation: Arc<AtomicBool>,
 }
 
 impl Capability {
@@ -131,6 +132,7 @@ impl Capability {
         Self {
             spec,
             handler: CapabilityHandler::Json(Arc::new(move |arguments, cancel| Box::pin(handler(arguments, cancel)))),
+            revocation: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -143,13 +145,30 @@ impl Capability {
                 mutates: spec.mutates, parallel_safe: tool.parallel_safe(),
             },
             handler: CapabilityHandler::Tool(tool),
+            revocation: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// Attach a lifecycle token owned by Plugin Host. All cloned capabilities
+    /// observe the same token, including copies already handed to a Harness.
+    pub fn with_revocation(mut self, token: Arc<AtomicBool>) -> Self {
+        self.revocation = token;
+        self
+    }
+
+    pub fn revoke(&self) {
+        self.revocation.store(false, Ordering::Release);
+    }
+
+    fn active(&self) -> bool {
+        self.revocation.load(Ordering::Acquire)
     }
 
     pub async fn invoke_tool(
         &self, context: &tool::Context, arguments: Value, cancel: CancellationToken,
         progress: &tool::ToolProgress,
     ) -> tool::Result<tool::ToolOutput> {
+        if !self.active() { return Err(tool::Error::new("plugin_revoked")); }
         if let CapabilityHandler::Tool(tool) = &self.handler {
             if !arguments.is_object() { return Err(tool::Error::new("invalid_tool_arguments")); }
             if cancel.is_cancelled() { return Err(tool::Error::new("cancelled")); }
@@ -180,6 +199,7 @@ impl Capability {
     }
 
     pub async fn invoke(&self, arguments: Value, cancel: CancellationToken) -> Result<Output> {
+        if !self.active() { return Err("plugin_revoked".into()); }
         if !arguments.is_object() {
             return Err("invalid_tool_arguments".into());
         }

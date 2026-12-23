@@ -8,7 +8,7 @@ use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginKin
 use serde::{Deserialize, Serialize};
 use ant3_plugin_api::orchestrator::Orchestrator;
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 pub use ant3_plugin_api::CancellationToken;
 
 pub use ant3_plugin_api::{Output, StaticPlugin};
@@ -104,6 +104,7 @@ pub struct PluginDescriptor {
 struct LoadedPlugin {
     plugin: Arc<dyn Plugin>,
     registry: CapabilityRegistry,
+    revocation: Arc<AtomicBool>,
     state: PluginState,
     last_error: Option<String>,
 }
@@ -132,8 +133,10 @@ impl PluginHost {
         if manifest.kind == PluginKind::Connector && plugin.transport_provider().is_none() {
             return Err("plugin_transport_manifest_mismatch".into());
         }
+        let revocation = Arc::new(AtomicBool::new(true));
         let mut registry = CapabilityRegistry::default();
         for capability in plugin.capabilities() {
+            let capability = capability.with_revocation(revocation.clone());
             registry.register(capability)?;
         }
         let actual: BTreeSet<_> = registry
@@ -149,6 +152,7 @@ impl PluginHost {
             LoadedPlugin {
                 plugin,
                 registry,
+                revocation,
                 state: PluginState::Registered,
                 last_error: None,
             },
@@ -176,8 +180,10 @@ impl PluginHost {
             return Err("plugin_invalid_lifecycle_transition".into());
         }
         plugin.state = PluginState::Starting;
+        plugin.revocation.store(true, Ordering::Release);
         if let Err(error) = plugin.plugin.start() {
             plugin.state = PluginState::Failed;
+            plugin.revocation.store(false, Ordering::Release);
             plugin.last_error = Some(error.clone());
             return Err(error);
         }
@@ -209,6 +215,7 @@ impl PluginHost {
             return Err("plugin_invalid_lifecycle_transition".into());
         }
         plugin.state = PluginState::Stopping;
+        plugin.revocation.store(false, Ordering::Release);
         if let Err(error) = plugin.plugin.stop() {
             plugin.state = PluginState::Failed;
             plugin.last_error = Some(error.clone());
