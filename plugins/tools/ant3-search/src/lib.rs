@@ -43,6 +43,7 @@ pub mod web;
 
 const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
 const PUBLIC_PDF_LIMIT: usize = 16 * 1024 * 1024;
+const WEB_USER_AGENT: &str = concat!("Ant3/", env!("CARGO_PKG_VERSION"), " (web_fetch)");
 struct WebSource {
     pdf: Option<Arc<[u8]>>,
     resolved_url: Option<String>,
@@ -164,7 +165,9 @@ async fn fetch_document(
         return Err(invalid());
     }
     let request_error = |_| Error::new("web_request_failed");
-    let builder = reqwest::Client::builder().no_proxy();
+    let builder = reqwest::Client::builder()
+        .no_proxy()
+        .user_agent(WEB_USER_AGENT);
     let builder = if let Some(proxy) = web::proxy()? {
         builder.proxy(reqwest::Proxy::https(proxy).map_err(|_| Error::new("invalid_web_proxy"))?)
     } else {
