@@ -1,11 +1,11 @@
 use ant3_storage::error::PResult;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_models::Models;
-use crate::Store;
+use crate::Host;
 use serde_json::json;
 use std::time::Duration;
 
-pub async fn generate_board_titles(store: Store, models: Models, shutdown: CancellationToken) {
+pub async fn generate_board_titles(store: Host, models: Models, shutdown: CancellationToken) {
     while !shutdown.is_cancelled() {
         let result = tokio::select! {
             biased;
@@ -24,7 +24,7 @@ pub async fn generate_board_titles(store: Store, models: Models, shutdown: Cance
     }
 }
 
-async fn update_next_title(store: &Store, models: &Models) -> PResult<bool> {
+async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
     if !store.core_enabled()? { return Ok(false); }
     let Some(job) = store.next_board_title()? else {
         return Ok(false);

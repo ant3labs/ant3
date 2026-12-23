@@ -32,7 +32,7 @@ fn error(e: Fault) -> Error {
 
 pub(crate) struct FileChange {
     _lock: WriteGuard,
-    store: Store,
+    store: Host,
     run: String,
     path: String,
     previous: Option<Vec<u8>>,
@@ -40,7 +40,7 @@ pub(crate) struct FileChange {
 
 impl FileChange {
     pub fn start(
-        store: &Store,
+        store: &Host,
         run: &str,
         root: &Path,
         path: &str,
@@ -100,14 +100,14 @@ impl FileChange {
 const MAX_TRACKED_FILES: usize = 32;
 pub(crate) struct CommandChange {
     temporary: PathBuf,
-    store: Store,
+    store: Host,
     run: String,
     root: PathBuf,
     before: BTreeMap<String, Option<Vec<u8>>>,
 }
 impl CommandChange {
     pub async fn start(
-        store: &Store,
+        store: &Host,
         delivery: &str,
         root: &Path,
         paths: &Value,

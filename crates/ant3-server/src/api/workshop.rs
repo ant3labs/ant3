@@ -240,7 +240,7 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    let workspace=ant3_worker::Scratch::enabled(&app.worker_host) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
+                    let workspace=ant3_platform::worker_runtime::scratch_enabled(&app.worker_host) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
                     let offer=if workspace {worker::Operation::OfferWorkspace} else {worker::Operation::Offer};
                     if let Ok(value) = peer.worker(&offer).await
                         && !value.is_null()
@@ -253,7 +253,7 @@ pub(crate) fn start(
                             let _core=core;
                             let transport = remote_worker::Transport::workshop(&peer,store.as_ref());
                             if let Err(err) =
-                                ant3_worker::remote::execute(&transport, model.clone(), assignment).await
+                                ant3_platform::worker_runtime::execute_remote(&transport, model.clone(), assignment).await
                             {
                                 eprintln!("Workshop execution: {err}");
                             }

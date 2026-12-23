@@ -1,14 +1,14 @@
 //! Host-side workspace scope, version checks and persistent operations.
 use super::LocalWorkspace;
 use ant3::{Error, Result};
-use crate::Store;
+use crate::Host;
 use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use ant3_workspace::WorkspaceCommand;
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 
 struct WorkspaceHost {
-    store: Store,
+    store: Host,
     run: String,
 }
 
@@ -75,7 +75,7 @@ impl ant3_workspace::WorkspaceHost for WorkspaceHost {
     }
 }
 
-pub fn plugin(store: Store, run: &str) -> ant3_plugin_api::StaticPlugin {
+pub fn plugin(store: Host, run: &str) -> ant3_plugin_api::StaticPlugin {
     ant3_workspace::plugin(Arc::new(WorkspaceHost {
         store,
         run: run.into(),

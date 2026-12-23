@@ -76,9 +76,7 @@ pub trait WorkerHost: Send + Sync {
     fn board_task_execution_prompt(&self, task: &Value) -> PResult<String>;
     fn board_conversation_prompt(&self, root: &str, max_bytes: usize) -> PResult<String>;
     fn board_conversation_has_reference(&self, root: &str) -> PResult<bool>;
-    fn board_read(&self, run: &str) -> PResult<Value>;
     fn read_board_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value>;
-    fn board_agent_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value>;
     fn agent_board_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value>;
     fn board_audit_evidence(&self, run: &str, offset: usize, limit: usize) -> PResult<Value>;
     fn submit_board_audit(&self, run: &str, verdict: &Value) -> PResult<Value>;

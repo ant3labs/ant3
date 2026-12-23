@@ -2,7 +2,7 @@
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3::CancellationToken;
 use ant3_plugin_api::environment::{skip_directory, timestamp, Entry, Folder, Scan, DIRECTORY_ROOTS as MAX_ROOTS, INDEX_ENTRIES as MAX_ENTRIES};
-use crate::Store;
+use crate::Host;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -10,7 +10,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-pub fn add_colony_folders(store: &Store, paths: Vec<PathBuf>) -> PResult<Vec<Folder>> {
+pub fn add_colony_folders(store: &Host, paths: Vec<PathBuf>) -> PResult<Vec<Folder>> {
     if paths.is_empty() || paths.len() > MAX_ROOTS {
         return Err(fault(400, "invalid_colony_folder_count"));
     }
@@ -86,7 +86,7 @@ fn scan(root: &Path, shutdown: &CancellationToken) -> Result<Scan, &'static str>
     Ok(scan)
 }
 
-pub async fn index_colony_folders(store: Store, shutdown: CancellationToken) {
+pub async fn index_colony_folders(store: Host, shutdown: CancellationToken) {
     while !shutdown.is_cancelled() {
         let indexed = {
             let store = store.clone();

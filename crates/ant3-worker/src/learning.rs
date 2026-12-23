@@ -31,7 +31,7 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
 }
 
 pub(super) async fn extract(
-    store: &Store,
+    store: &Host,
     model: &dyn Model,
     run: &str,
     request: &str,

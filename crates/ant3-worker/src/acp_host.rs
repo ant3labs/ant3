@@ -7,7 +7,7 @@ use ant3_plugin_api::permissions::ApprovalMode;
 use serde_json::{Value, json};
 use std::{path::{Path, PathBuf}, sync::Arc};
 
-pub(super) fn host(store: &crate::Store, run: &str, workspace: &Path) -> AcpHost {
+pub(super) fn host(store: &crate::Host, run: &str, workspace: &Path) -> AcpHost {
     AcpHost::new(
         Arc::new(ContextHost { store: store.clone(), run: run.into() }),
         Arc::new(WorkspaceHost { store: store.clone(), workspace: workspace.into() }),
@@ -17,7 +17,7 @@ pub(super) fn host(store: &crate::Store, run: &str, workspace: &Path) -> AcpHost
 }
 
 pub(super) async fn approve(
-    store: &crate::Store,
+    store: &crate::Host,
     run: &str,
     prompt: &str,
     mode: Option<ApprovalMode>,
@@ -26,7 +26,7 @@ pub(super) async fn approve(
 }
 
 struct EventHost {
-    store: crate::Store,
+    store: crate::Host,
 }
 
 impl AcpEventSink for EventHost {
@@ -36,7 +36,7 @@ impl AcpEventSink for EventHost {
 }
 
 struct ApprovalHost {
-    store: crate::Store,
+    store: crate::Host,
 }
 
 #[async_trait::async_trait]
@@ -66,7 +66,7 @@ impl AcpApprovalProvider for ApprovalHost {
 }
 
 struct ContextHost {
-    store: crate::Store,
+    store: crate::Host,
     run: String,
 }
 
@@ -104,7 +104,7 @@ impl AcpContextProvider for ContextHost {
 }
 
 struct WorkspaceHost {
-    store: crate::Store,
+    store: crate::Host,
     workspace: PathBuf,
 }
 

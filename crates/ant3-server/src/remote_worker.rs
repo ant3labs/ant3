@@ -64,7 +64,7 @@ pub async fn run_with_ready(
                     Ok(Value::Null) => {}
                     Ok(assignment) => {
                         let assignment = serde_json::from_value(assignment)?;
-                        if let Err(error) = ant3_worker::remote::execute(&Transport::gateway(&connector, &connection.token), model.clone(), assignment).await {
+                        if let Err(error) = ant3_platform::worker_runtime::execute_remote(&Transport::gateway(&connector, &connection.token), model.clone(), assignment).await {
                             eprintln!("Remote Run: {error}");
                         }
                         continue;
@@ -158,8 +158,8 @@ impl<'a> Transport<'a> {
 }
 
 #[async_trait::async_trait]
-impl ant3_worker::remote::RemoteTransport for Transport<'_> {
-    async fn call(&self, operation: &Operation) -> ant3_worker::remote::RemoteResult<Value> {
+impl ant3_platform::worker_runtime::RemoteTransport for Transport<'_> {
+    async fn call(&self, operation: &Operation) -> ant3_platform::worker_runtime::RemoteResult<Value> {
         match (self.connector, self.workshop) {
             (Some((connector, token)), None) => rpc(connector, token, operation).await,
             (None, Some((peer, _))) => Ok(peer.worker(operation).await?),

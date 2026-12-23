@@ -40,4 +40,3 @@ pub use scheduler::worker_loop_with_work_gate;
 pub use self_check::check_harness;
 pub use titles::generate_board_titles;
 pub use host::{Host, WorkerHost};
-pub type Store = Host;

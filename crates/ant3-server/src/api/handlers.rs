@@ -852,7 +852,7 @@ pub(super) async fn workspace_files(
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
     let id = app.store.canonical_id(ResourceId::Instance, id)?;
-    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.worker_host).workspace_page(&id, &q.path, q.offset)?))
+    Ok(Json(ant3_platform::worker_runtime::workspace_page(&app.worker_host, &id, &q.path, q.offset)?))
 }
 pub(super) async fn workspace_file(
     State(app): State<App>,
@@ -860,7 +860,7 @@ pub(super) async fn workspace_file(
     Query(q): Query<WorkspaceQuery>,
 ) -> PResult<Json<Value>> {
     let id = app.store.canonical_id(ResourceId::Instance, id)?;
-    Ok(Json(ant3_worker::workspaces::LocalWorkspace::new(&app.worker_host).workspace_read(&id, &q.path)?))
+    Ok(Json(ant3_platform::worker_runtime::workspace_read(&app.worker_host, &id, &q.path)?))
 }
 #[derive(Deserialize)]
 pub(super) struct DeliveryQuery {

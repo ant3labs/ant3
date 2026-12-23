@@ -13,7 +13,7 @@ fn new_id() -> String {
 // heartbeat. Dropping the sender on completion, panic or abort stops renewal.
 // Ownership tokens and expiration remain enforced by the database.
 fn heartbeat(
-    store: Store, lease: RunLease, cancel: CancellationToken, period: Duration, ttl: Duration,
+    store: Host, lease: RunLease, cancel: CancellationToken, period: Duration, ttl: Duration,
 ) -> std::io::Result<std::sync::mpsc::Sender<()>> {
     let (stop, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("ant3-lease".into()).spawn(move || {
@@ -39,7 +39,7 @@ struct WorkerServices {
 }
 
 pub async fn worker_loop_with_work_gate(
-    store: Store,
+    store: Host,
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,
@@ -60,7 +60,7 @@ pub async fn worker_loop_with_work_gate(
 }
 
 async fn run_workers(
-    store: Store,
+    store: Host,
     models: Models,
     cancellations: Cancellations,
     shutdown: CancellationToken,

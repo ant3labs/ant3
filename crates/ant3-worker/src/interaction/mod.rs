@@ -7,7 +7,7 @@ pub fn file_runtime_available() -> bool {
 
 pub(super) fn plugins(
     frames: Frames,
-    store: &Store,
+    store: &Host,
     run: &str,
     root: std::path::PathBuf,
 ) -> Vec<StaticPlugin> {
@@ -50,7 +50,7 @@ pub(super) fn plugins(
 }
 
 struct BrowserHost {
-    store: Store,
+    store: Host,
     root: std::path::PathBuf,
 }
 

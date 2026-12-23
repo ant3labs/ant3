@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub(super) struct ToolHost {
-    pub store: Store,
+    pub store: Host,
     pub run: String,
 }
 

@@ -96,7 +96,7 @@ fn capability_guidance(instructions: &mut String, capabilities: &Value) {
 struct ClaimedTool {
     inner: Arc<dyn Tool>,
     supports_workdir: bool,
-    store: Store,
+    store: Host,
     run: String,
     allow_handoff: bool,
     mode: Option<permissions::ApprovalMode>,
@@ -244,14 +244,14 @@ fn observation(result: PResult<()>, kind: &str) -> Result<()> {
 }
 
 struct RunObserver {
-    store: Store,
+    store: Host,
     run: String,
 }
 struct StreamingModel {
     frames: super::interaction::Frames,
     provider: Arc<dyn ant3_plugin_api::model::ModelBackend>,
     workspace: Option<std::path::PathBuf>,
-    store: Store,
+    store: Host,
     run: String,
 }
 #[async_trait::async_trait]
@@ -381,7 +381,7 @@ fn web_research_guidance(tools: &[String], deepseek: bool) -> String {
 }
 
 pub(super) async fn execute(
-    store: &Store,
+    store: &Host,
     models: &Models,
     work: &Value,
     cancel: CancellationToken,
@@ -1178,7 +1178,7 @@ fn model_profile(metadata: &Value) -> Value {
 struct InteractiveStore {
     research: bool,
     can_coordinate: bool,
-    store: Store,
+    store: Host,
     run: String,
 }
 

@@ -101,7 +101,7 @@ pub(super) async fn add(
     State(app): State<App>,
     Json(input): Json<Add>,
 ) -> PResult<Json<Vec<Folder>>> {
-    let folders = tokio::task::spawn_blocking(move || ant3_worker::colony_index::add_colony_folders(&app.worker_host, input.paths))
+    let folders = tokio::task::spawn_blocking(move || ant3_platform::worker_runtime::add_colony_folders(&app.worker_host, input.paths))
         .await
         .map_err(|_| fault(500, "colony_folder_unavailable"))??;
     Ok(Json(folders))

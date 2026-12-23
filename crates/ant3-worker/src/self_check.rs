@@ -53,7 +53,7 @@ impl Drop for Scratch {
 
 /// Run the native model → tool → model loop without a provider or external executor.
 pub async fn check_harness(
-    store: Store,
+    store: Host,
     workspace: Option<&Path>,
 ) -> std::result::Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(unix)]

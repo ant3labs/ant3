@@ -39,14 +39,12 @@ impl ant3_worker::WorkerHost for Store {
     fn board_attachment_sources(&self, run: &str) -> PResult<Option<(String, Vec<AttachmentSource>)>> { self.board_attachment_sources(run) }
     fn board_run(&self, run: &str) -> PResult<Option<Value>> { self.board_run(run) }
     fn board_audit_job(&self, run: &str) -> PResult<Option<Value>> { self.board_audit_job(run) }
-    fn board_read(&self, run: &str) -> PResult<Value> { self.read_board(run) }
     fn board_task(&self, id: &str) -> PResult<Value> { self.board_task(id) }
     fn board_task_execution_prompt(&self, task: &Value) -> PResult<String> { self.execution_prompt(task) }
     fn board_conversation_prompt(&self, root: &str, max_bytes: usize) -> PResult<String> { Ok(self.board_conversation_context(root)?.prompt(max_bytes)) }
     fn board_conversation_has_reference(&self, root: &str) -> PResult<bool> { Ok(self.board_conversation_context(root)?.has_reference()) }
     fn read_board(&self, run: &str) -> PResult<Value> { self.read_board(run) }
     fn read_board_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value> { self.read_board_view(run, offset, limit, include_private) }
-    fn board_agent_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value> { self.agent_board_view(run, offset, limit, include_private) }
     fn agent_board_view(&self, run: &str, offset: usize, limit: usize, include_private: bool) -> PResult<Value> { self.agent_board_view(run, offset, limit, include_private) }
     fn board_audit_evidence(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> { self.board_audit_evidence(run, offset, limit) }
     fn submit_board_audit(&self, run: &str, verdict: &Value) -> PResult<Value> { self.submit_board_audit(run, verdict) }

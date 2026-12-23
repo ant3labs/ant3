@@ -3,8 +3,8 @@ use ant3_link::WORKER_ID_HEADER;
 use ant3_plugin_api::lease::RunLease;
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
-pub(crate) const OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
-pub(crate) use ant3_worker::remote::{Assignment, Operation, Outcome};
+pub(crate) const OUTPUT_BYTES: usize = ant3_platform::worker_runtime::REMOTE_OUTPUT_BYTES;
+pub(crate) use ant3_platform::worker_runtime::{Assignment, Operation, Outcome};
 
 pub(super) async fn service(
     State(app): State<App>,
@@ -56,7 +56,7 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_worker::Scratch::enabled(&app.worker_host) {
+            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_platform::worker_runtime::scratch_enabled(&app.worker_host) {
                 store.claim_workspace_run(worker,LEASE_DURATION)?
             } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?
@@ -116,7 +116,7 @@ pub(super) async fn service(
                 return Err(fault(400,"invalid_workspace_publication"));
             }
             let bytes=STANDARD.decode(data).map_err(|_|fault(400,"invalid_artifact"))?;
-            if bytes.len()>ant3_worker::Scratch::FILE_LIMIT || workspaces::digest(&bytes)!=digest {
+            if bytes.len()>ant3_platform::worker_runtime::SCRATCH_FILE_LIMIT || workspaces::digest(&bytes)!=digest {
                 return Err(fault(400,"invalid_artifact"));
             }
             let id=workspaces::digest(serde_json::to_vec(&(&name,&digest))?);

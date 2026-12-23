@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 pub(super) fn local_tools(
     plugin_host: &mut ant3_plugin_host::PluginHost,
-    store: &Store,
+    store: &Host,
     run: &str,
     root: PathBuf,
     shell_cwd: Option<PathBuf>,
@@ -35,19 +35,19 @@ pub struct Scratch {
     _dir: tempfile::TempDir,
     tools: Vec<Arc<dyn Tool>>,
     _host: ant3_plugin_host::PluginHost,
-    store: Store,
+    store: Host,
 }
 
 impl Scratch {
     pub const FILE_LIMIT: usize = ant3_workspace::SCRATCH_FILE_LIMIT;
-    pub fn enabled(store: &Store) -> bool {
+    pub fn enabled(store: &Host) -> bool {
         store.workshop_permissions(AntKind::Worker).is_ok_and(|p| {
             p.mode == Some(permissions::ApprovalMode::FullAccess)
                 && p.allows("bash")
                 && p.allows("write")
         })
     }
-    pub fn new(store: &Store, run: &str, required: &[String]) -> Result<Self> {
+    pub fn new(store: &Host, run: &str, required: &[String]) -> Result<Self> {
         if !Self::enabled(store)
             || !ant3_core::protocol::board::portable_tools(required)
             || required.is_empty()

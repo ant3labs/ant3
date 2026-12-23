@@ -8,6 +8,38 @@ use ant3_plugin_api::runtime::WorkGate;
 use ant3_worker::{AcpSource, Cancellations, Host};
 use ant3::CancellationToken;
 
+pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};
+use ant3_storage::error::PResult;
+use serde_json::Value;
+use std::sync::Arc;
+
+pub const REMOTE_OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
+
+pub fn scratch_enabled(host: &Host) -> bool { ant3_worker::Scratch::enabled(host) }
+pub const SCRATCH_FILE_LIMIT: usize = ant3_worker::Scratch::FILE_LIMIT;
+
+pub fn workspace_digest(bytes: &[u8]) -> String { ant3_plugin_api::workspace::digest(bytes) }
+
+pub fn add_colony_folders(host: &Host, paths: Vec<std::path::PathBuf>) -> PResult<Vec<ant3_plugin_api::environment::Folder>> {
+    ant3_worker::colony_index::add_colony_folders(host, paths)
+}
+
+pub fn workspace_page(host: &Host, instance: &str, path: &str, offset: usize) -> PResult<Value> {
+    ant3_worker::workspaces::LocalWorkspace::new(host).workspace_page(instance, path, offset)
+}
+
+pub fn workspace_read(host: &Host, instance: &str, path: &str) -> PResult<Value> {
+    ant3_worker::workspaces::LocalWorkspace::new(host).workspace_read(instance, path)
+}
+
+pub async fn execute_remote<T: RemoteTransport + ?Sized>(
+    transport: &T,
+    model: Arc<ant3_models::Provider>,
+    assignment: Assignment,
+) -> RemoteResult<()> {
+    ant3_worker::remote::execute(transport, model, assignment).await
+}
+
 pub fn spawn_worker(
     host: Host,
     models: Models,

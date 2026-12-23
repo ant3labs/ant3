@@ -6,7 +6,7 @@
 use crate::Scratch;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_plugin_api::lease::RunLease;
-use crate::Store;
+use crate::Host;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -71,7 +71,7 @@ pub type RemoteResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub trait RemoteTransport: Send + Sync {
     async fn call(&self, operation: &Operation) -> RemoteResult<Value>;
 
-    fn workshop_store(&self) -> Option<&Store> {
+    fn workshop_store(&self) -> Option<&Host> {
         None
     }
 }

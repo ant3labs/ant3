@@ -5,7 +5,7 @@ pub(crate) mod changes;
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::workspace::{WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES, WORKSPACE_TEXT_BYTES as MAX_BYTES};
-use crate::Store;
+use crate::Host;
 use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +40,7 @@ fn relative(path: &str) -> PResult<PathBuf> {
         .filter(|c| !matches!(c, Component::CurDir))
         .collect())
 }
-fn instance_root(store: &Store, instance: &str) -> PResult<PathBuf> {
+fn instance_root(store: &Host, instance: &str) -> PResult<PathBuf> {
     if !valid_name(instance) {
         return Err(fault(400, "invalid_instance_id"));
     }
@@ -65,7 +65,7 @@ fn scratch(task: &str) -> PResult<String> {
     Ok(format!(".tmp/task-{task}"))
 }
 
-fn temporary_path(store: &Store, instance: &str) -> PResult<String> {
+fn temporary_path(store: &Host, instance: &str) -> PResult<String> {
     match store.workspace_owner(instance)? {
         Some((task, _)) => scratch(&task),
         None if valid_name(instance) => Ok(format!(".tmp/agent-{instance}")),
@@ -73,13 +73,13 @@ fn temporary_path(store: &Store, instance: &str) -> PResult<String> {
     }
 }
 
-pub(crate) fn guidance(store: &Store, instance: &str, root: &Path) -> PResult<String> {
+pub(crate) fn guidance(store: &Host, instance: &str, root: &Path) -> PResult<String> {
     let temporary = temporary_path(store, instance)?;
     fs::create_dir_all(resolved(root, &temporary)?).map_err(io)?;
     Ok(format!("\n{}", super::prompts::WORKSPACE_GUIDANCE.text.replace("{temporary}", &temporary)))
 }
 
-pub(crate) fn check_scope(store:&Store,instance:&str,path:&str) -> PResult<()> {
+pub(crate) fn check_scope(store:&Host,instance:&str,path:&str) -> PResult<()> {
     let p = relative(path)?;
     let Some(first) = p.iter().next().and_then(|s|s.to_str()) else {return Ok(())};
     if first.eq_ignore_ascii_case(".tmp")
@@ -89,7 +89,7 @@ pub(crate) fn check_scope(store:&Store,instance:&str,path:&str) -> PResult<()> {
     Ok(())
 }
 
-fn local_root(store: &Store, instance: &str) -> PResult<PathBuf> {
+fn local_root(store: &Host, instance: &str) -> PResult<PathBuf> {
     let root = workspace_path(&store.workspace_root()?, instance)?;
     std::fs::create_dir_all(&root).map_err(io)?;
     Ok(root)
@@ -111,7 +111,7 @@ pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
     Ok(current)
 }
 
-pub(crate) fn attach_images(store: &Store, root: &Path, input: &mut ant3::ModelInput) {
+pub(crate) fn attach_images(store: &Host, root: &Path, input: &mut ant3::ModelInput) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     // Each receipt can occupy its own turn, even within a parallel tool batch.
     let start = input.turns.iter().rposition(|turn| !matches!(turn, ant3::Turn::Tools(_))
@@ -186,12 +186,12 @@ pub(super) fn read_publication(path: &Path) -> PResult<Vec<u8>> {
 }
 
 pub struct LocalWorkspace<'a> {
-    store: &'a Store,
+    store: &'a Host,
     directory: Option<PathBuf>,
 }
 
 impl<'a> LocalWorkspace<'a> {
-    pub fn new(store: &'a Store) -> Self {
+    pub fn new(store: &'a Host) -> Self {
         Self { store, directory: None }
     }
 
@@ -317,11 +317,11 @@ fn create_snapshot(target: &Path, bytes: &[u8]) -> PResult<()> {
 }
 
 /// Materialize a Run's task attachments on the execution device.
-pub fn prepare_board_attachments(store: &Store, run: &str) -> PResult<String> {
+pub fn prepare_board_attachments(store: &Host, run: &str) -> PResult<String> {
     prepare_input_files(store, run, None)
 }
 
-pub(crate) fn prepare_input_files(store: &Store, run: &str, range: Option<std::ops::Range<usize>>) -> PResult<String> {
+pub(crate) fn prepare_input_files(store: &Host, run: &str, range: Option<std::ops::Range<usize>>) -> PResult<String> {
     let Some((instance, items)) = store.board_attachment_sources(run)? else {
         return Ok(String::new());
     };
