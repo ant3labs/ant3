@@ -10,9 +10,9 @@
 
 ## 1. 改名规则
 
-本项目采用一次性全量改名策略。
+本项目采用一次性改名策略。可改名工具直接切换到目标名称，四个固定入口保持原名称。
 
-- 旧工具名不作为运行时输入继续接受。
+- 可改名工具的旧名称不作为运行时输入继续接受。
 - 不注册旧名和新名两套 Capability。
 - 不在 Worker、Server、MCP、ACP 或 App 中建立旧名别名。
 - 新事件只写目标名称。
@@ -68,7 +68,7 @@
 
 | 当前名称 | 目标名称 | Owner | 主要文件 | 备注 |
 | --- | --- | --- | --- | --- |
-| `browser` | `browser.session` | `ant3-browser` | `plugins/tools/ant3-browser/src/lib.rs` | 有状态标签页和网页交互 |
+| `browser` | `browser` | `ant3-browser` | `plugins/tools/ant3-browser/src/lib.rs` | 固定名称，有状态标签页和网页交互 |
 | `web_search` | `web.search` | `ant3-search` | `plugins/tools/ant3-search/src/lib.rs` | 搜索线索 |
 | `web_fetch` | `web.read` | `ant3-search` | `plugins/tools/ant3-search/src/lib.rs`、`web/mod.rs` | 读取网页和 PDF |
 | `information_sources` | `source.catalog` | `ant3-search` | `plugins/tools/ant3-search/src/lib.rs` | 查询来源目录 |
@@ -81,7 +81,7 @@
 | `visual_inspect` | `image.inspect` | `ant3-image` | `plugins/tools/ant3-image/src/lib.rs` | 检查图片 |
 | `image_create` | `image.create` | `ant3-image` | `plugins/tools/ant3-image/src/lib.rs` | 创建或编辑图片 |
 | `data_analysis` | `data.analyze` | `ant3-analysis` | `plugins/tools/ant3-analysis/src/lib.rs` | 分析 CSV、JSON、SQLite 快照 |
-| `computer_use` | `desktop.control` | `ant3-computer-use` | `plugins/tools/ant3-computer-use/src/tool.rs` | macOS 窗口和输入控制 |
+| `computer_use` | `computer_use` | `ant3-computer-use` | `plugins/tools/ant3-computer-use/src/tool.rs` | 固定名称，macOS 窗口和输入控制 |
 
 ### 2.4 Session、Automation、Knowledge 和 History 工具
 
@@ -94,8 +94,8 @@
 | `platform.schedule.change` | `schedule.change` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 改变计划 |
 | `platform.skill.list` | `skill.list` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 读取技能 |
 | `platform.skill.save` | `skill.save` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 保存技能 |
-| `tool_load` | `tool.load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 渐进加载已授权工具 |
-| `skill_load` | `skill.load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 渐进加载已授权技能 |
+| `tool_load` | `tool_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权工具 |
+| `skill_load` | `skill_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权技能 |
 | `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `crates/ant3-worker/src/colony_memory.rs`，目标为 `plugins/knowledge/ant3-knowledge` | 搜索外部工作区索引 |
 | `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `crates/ant3-worker/src/colony_memory.rs`，目标为 `plugins/memory/ant3-memory` | 查询导入历史 |
 
@@ -153,9 +153,9 @@
 
 - 记录 Agent Run 工具的当前名称、目标名称、Owner、来源文件和可见性。
 - 记录 Operator MCP 工具的当前名称和目标名称。
-- 把 `tool_load`、`skill_load`、`browser`、`computer_use` 纳入全量改名范围。
+- 确认 `tool_load`、`skill_load`、`browser`、`computer_use` 为固定名称，不纳入改名。
 - 明确 `information_source_record` 没有新的模型工具名称，由 Runtime 自动登记。
 - 明确 `workspace.artifact.import` 是唯一首批新增模型入口。
-- 固定全量改名规则，运行代码不保留旧名称。
+- 固定全量改名规则，可改名工具不保留旧名称，四个固定入口继续使用原名称。
 
 下一阶段为阶段 1，处理工具 owner 收拢和新增 Knowledge/Memory 插件边界。

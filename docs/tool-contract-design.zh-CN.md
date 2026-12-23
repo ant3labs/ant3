@@ -379,7 +379,7 @@ Cargo.lock
 
 ### 全量改名政策
 
-本轮改名采用直接切换策略。运行时不接受旧名称输入，代码中不注册旧名别名，不同时暴露旧名和目标名，不维护旧事件写入分支。旧名称只出现在阶段 0 基线和历史证据中，便于确认扫描覆盖范围。
+本轮改名采用直接切换策略。运行时不接受可改名工具的旧名称输入，代码中不注册旧名别名，不同时暴露可改名工具的旧名和目标名，不维护旧事件写入分支。`tool_load`、`skill_load`、`browser`、`computer_use` 是固定入口，继续使用原名称。其他旧名称只出现在阶段 0 基线和历史证据中，便于确认扫描覆盖范围。
 
 完整当前名称、目标名称、Owner 和文件基线见 [docs/tool-inventory-baseline.zh-CN.md](tool-inventory-baseline.zh-CN.md)。
 
@@ -427,19 +427,19 @@ Cargo.lock
 | `platform.schedule.*`、`platform.skill.*` | `schedule.*`、`skill.*` | Automation 工具 |
 | `platform.colony_environment.search` | `knowledge.search` | 移入 Knowledge 插件 |
 | `platform.imported_history.lookup` | `history.lookup` | 移入 Memory 插件 |
-| `tool_load` | `tool.load` | Harness 控制工具 |
-| `skill_load` | `skill.load` | Harness 控制工具 |
-| `browser` | `browser.session` | 有状态 Browser 工具 |
-| `computer_use` | `desktop.control` | macOS 系统交互工具 |
+| `tool_load` | `tool_load` | Harness 固定控制工具，名称不变 |
+| `skill_load` | `skill_load` | Harness 固定控制工具，名称不变 |
+| `browser` | `browser` | 有状态 Browser 工具，名称不变 |
+| `computer_use` | `computer_use` | macOS 系统交互工具，名称不变 |
 
-以下工具也纳入第一轮全量改名，不保留原名称：
+以下四个名称固定保留，不纳入改名：
 
-- `tool_load` -> `tool.load`
-- `skill_load` -> `skill.load`
-- `browser` -> `browser.session`
-- `computer_use` -> `desktop.control`
+- `tool_load`
+- `skill_load`
+- `browser`
+- `computer_use`
 
-它们分别属于 Harness 固定控制、有状态浏览器和系统交互入口。目标名称会在 ToolSpec、Harness、权限、事件和 App 展示中同时切换。
+它们分别属于 Harness 固定控制、有状态浏览器和系统交互入口。其他工具按本表目标名称直接切换。
 
 ### 明确不新增的入口
 
@@ -750,7 +750,7 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 | 7 | 迁移外部协议和入口 | `plugins/integrations/ant3-mcp/`、`plugins/harnesses/ant3-acp/`、`crates/ant3-cli/src/mcp.rs`、`crates/ant3-server/src/api/worker.rs`、`crates/ant3-server/src/api/workshop/` | MCP、ACP、远程 Worker 和 Operator MCP 使用清晰的边界和版本协商 |
 | 8 | 更新 Prompt、Skill、文档和客户端 | `crates/ant3-worker/src/prompts.rs`、`plugins/harnesses/ant3-harness/src/prompts.rs`、`plugins/skills/`、`docs/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 模型、macOS App、iOS App 和管理客户端看到的名称与回执一致 |
 | 9 | 模型适配和真实推广 | `plugins/models/ant3-models/src/`、`plugins/harnesses/ant3-harness/`、`crates/ant3-server/src/api/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | Arche `gpt-6-luna` 以及其他能力等级模型在真实任务中完成首轮调用和恢复 |
-| 10 | 删除旧协议和完成收尾 | 全仓旧名称扫描、目标名称校验、文档和生成索引 | 旧名称只存在于阶段 0 基线和历史证据中，代码和新工具目录只使用目标名称 |
+| 10 | 删除旧协议和完成收尾 | 全仓旧名称扫描、目标名称校验、文档和生成索引 | 可改名工具的旧名称只存在于阶段 0 基线和历史证据中，代码和新工具目录只使用目标名称，四个固定入口继续使用原名称 |
 
 ### 阶段 0 · 固定全量清单和基线
 
@@ -793,9 +793,9 @@ tool_assembly/hosts.rs
 
 ### 阶段 3 · 建立 canonical 工具名称
 
-按 `0.6` 和阶段 0 基线的映射更新全部 ToolSpec 和 Plugin manifest。第一批覆盖 Core、Workspace、Filesystem、Shell、Web、来源、Harness 控制、Browser 和 Computer Use，所有模型可见工具都直接切换到目标名称。
+按 `0.6` 和阶段 0 基线的映射更新可改名工具的 ToolSpec 和 Plugin manifest。第一批覆盖 Core、Workspace、Filesystem、Shell、Web 和来源工具。`tool_load`、`skill_load`、`browser`、`computer_use` 保持固定名称。
 
-本阶段只改变名称和目录描述，不同时改变业务参数。退出条件是每个 ToolSpec、Plugin manifest 和权限判断只保留一个 canonical 名称。
+本阶段只改变可改名工具的名称和目录描述，不同时改变业务参数。退出条件是每个可改名 ToolSpec、Plugin manifest 和权限判断只保留一个目标名称，四个固定入口继续使用原名称。
 
 ### 阶段 4 · 同步能力目录、权限和 Preset
 
@@ -869,7 +869,7 @@ macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 
 
 ### 阶段 10 · 删除旧协议和收尾
 
-执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。旧名称只留在阶段 0 基线和历史证据中。清理旧字段、旧事件分支和重复目录后，代码、远程设备和 App API 只使用目标名称。
+执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。可改名工具的旧名称只留在阶段 0 基线和历史证据中。清理旧字段和旧事件分支后，代码、远程设备和 App API 只使用目标名称，四个固定入口继续使用原名称。
 
 
 ## 8. 建议的观测指标
