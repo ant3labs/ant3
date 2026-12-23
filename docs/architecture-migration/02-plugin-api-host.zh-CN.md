@@ -115,3 +115,5 @@ flowchart LR
 ## 后续前置条件
 
 阶段 3 只处理 Storage 数据库边界。Plugin Host 的生命周期状态在阶段 3 才接入持久化，不能在本阶段直接向插件开放 SQLite。阶段 4 再将单 Agent 循环提炼为 `HarnessBackend`，阶段 6 才继续搬迁具体工具实现。
+
+工具治理阶段 2 将 Worker 侧的插件工厂、按 Run 授权、调用守卫、宿主适配器和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。原生 Run 的最终目录由 `RunToolAssembly::register` 生成，通用授权机制由 Plugin Host 提供。

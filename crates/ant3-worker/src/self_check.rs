@@ -75,7 +75,7 @@ pub async fn check_harness(
     registry.source(Arc::new(InputSource))?;
     registry.model("self-check", Arc::new(CheckModel))?;
     let mut plugin_host = ant3_plugin_host::PluginHost::default();
-    for tool in crate::local::local_tools(
+    for tool in crate::tool_assembly::local_tools(
         &mut plugin_host,
         &store,
         "self-check",

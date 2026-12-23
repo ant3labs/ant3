@@ -1,54 +1,8 @@
-//! Run-scoped host assembly and scratch workspace lifetime.
-use super::*;
+//! Filesystem, Shell and portable scratch tool assembly.
+use crate::*;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
-#[derive(Clone)]
-struct LocalPluginContext {
-    store: Host,
-    run: String,
-    root: PathBuf,
-    shell_cwd: Option<PathBuf>,
-}
-
-fn local_plugin_directory()
--> &'static ant3_plugin_host::PluginDirectory<LocalPluginContext, ant3_plugin_api::StaticPlugin> {
-    static DIRECTORY: OnceLock<
-        ant3_plugin_host::PluginDirectory<LocalPluginContext, ant3_plugin_api::StaticPlugin>,
-    > = OnceLock::new();
-    DIRECTORY.get_or_init(|| {
-        let mut directory: ant3_plugin_host::PluginDirectory<
-            LocalPluginContext,
-            ant3_plugin_api::StaticPlugin,
-        > = Default::default();
-        directory
-            .register("ant3-filesystem", |context| {
-                let host = Arc::new(super::tool_hosts::ToolHost {
-                    store: context.store.clone(),
-                    run: context.run.clone(),
-                });
-                Ok(ant3_filesystem::plugin(host, context.root.clone()))
-            })
-            .expect("valid filesystem plugin factory");
-        directory
-            .register("ant3-shell", |context| {
-                let host = Arc::new(super::tool_hosts::ToolHost {
-                    store: context.store.clone(),
-                    run: context.run.clone(),
-                });
-                Ok(ant3_shell::plugin(
-                    host,
-                    &context.run,
-                    context.root.clone(),
-                    context.shell_cwd.clone(),
-                ))
-            })
-            .expect("valid shell plugin factory");
-        directory
-    })
-}
-
-pub(super) fn local_tools(
+pub(crate) fn local_tools(
     plugin_host: &mut ant3_plugin_host::PluginHost,
     store: &Host,
     run: &str,
@@ -57,17 +11,8 @@ pub(super) fn local_tools(
     allows: impl Fn(&str) -> bool,
 ) -> PResult<Vec<Arc<dyn Tool>>> {
     let mut tools = Vec::new();
-    let context = LocalPluginContext {
-        store: store.clone(),
-        run: run.into(),
-        root,
-        shell_cwd,
-    };
-    for plugin in local_plugin_directory()
-        .build_all(&context)
-        .map_err(|error| fault(500, &error))?
-    {
-        tools.extend(super::plugins::register_tools(
+    for plugin in super::factories::local_plugins(store, run, root, shell_cwd)? {
+        tools.extend(super::grants::register_tools(
             plugin_host,
             run,
             plugin,
@@ -119,15 +64,11 @@ impl Scratch {
             },
         )
         .map_err(|e| Error::new(e.1))?;
-        let host = Arc::new(super::tool_hosts::ToolHost {
-            store: store.clone(),
-            run: run.into(),
-        });
         tools.extend(
-            super::plugins::register_tools(
+            super::grants::register_tools(
                 &mut plugin_host,
                 run,
-                ant3_workspace::scratch_plugin(host, dir.path().to_owned()),
+                super::factories::scratch_plugin(store, run, dir.path().to_owned()),
                 |name| name == "publish_file",
             )
             .map_err(|e| Error::new(e.1))?,

@@ -110,3 +110,5 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 - 真实隔离 daemon 使用 `/tmp/ant3-stage6-tools.nc130r17` 和端口 51088，`/health` 返回 HTTP 200。临时 Run `3cfcde7c5cc24f9d82d5c17e71e542b5`（worker-ant、原生 Harness、gpt-6.3-astra）结算为 `completed`，八条工具调用回执均无错误。实际调用 update_plan、write、bash、information_sources、platform.workspace.list、read、grep、find。write/read 持有相同摘要，读取 21 字节文本 `Ant3 plugin migration`；bash exit_code=0、stdout=`stage6 shell ok`；workspace.list 返回新文件；grep 命中第 1 行；find 命中文件名；update_plan 返回 updated=true；来源查询返回空列表。模型最终报告与实际工具回执一致。
 - 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端 Scratch 发布未逐项执行真实请求。
 - 阶段 5 的 ACP 运行验收已完成。客户端改造及本地安装按已确定顺序留到 App 接入阶段。
+
+工具治理阶段 2 将 Worker 侧的插件工厂、按 Run 授权、调用守卫、宿主适配器和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。原生 Run 的最终目录由 `RunToolAssembly::register` 生成，通用授权机制由 Plugin Host 提供。

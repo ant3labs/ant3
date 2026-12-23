@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 1 已完成（Knowledge、Memory、Workspace package 归属收拢），全量改名策略已确定
+状态：阶段 2 已完成 Worker 工具装配收拢及运行回归，权限遗留问题已登记，全量改名策略已确定
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -29,17 +29,16 @@
 ```text
 ant3-worker/src/runner.rs
   ├─ 读取当前 Run、Preset、权限和工作区上下文
-  ├─ 调用 ant3-worker/src/plugins.rs
-  │    ├─ 创建 run-scoped PluginDirectory
-  │    ├─ build Core、Session、Automation、Workspace 等插件
-  │    ├─ 通过 ant3-plugin-host::PluginHost register/start/authorize
-  │    └─ 返回当前 Run 获准的 Capability
-  ├─ 调用 ant3-worker/src/interaction/mod.rs
-  │    └─ 创建 Browser、Documents、Media、Image、Analysis 等插件
-  ├─ 调用 ant3-worker/src/local.rs
-  │    └─ 创建 Shell、Filesystem 和本机工作区工具
-  └─ 把最终工具注册进 plugins/harnesses/ant3-harness 的 Registry
-       └─ ant3-harness/src/engine.rs 执行模型与工具循环
+  └─ tool_assembly::RunToolAssembly::register
+       ├─ grants.rs：RunToolPolicy、Capability 授权与调用守卫
+       ├─ factories.rs：构造 Core、Session、Automation、Workspace、
+       │                Knowledge、Memory、Filesystem、Shell 和交互插件
+       ├─ context.rs：Native 上下文工具与 ACP 的 MCP Bridge
+       ├─ local.rs：Filesystem、Shell、远程 Scratch 组装
+       ├─ interaction.rs：Search 与交互插件组装、帧和审批描述
+       ├─ hosts.rs：工具访问宿主业务的适配器
+       └─ 将获准工具注册进 Harness Registry，返回 ToolSet
+            └─ ant3-harness/src/engine.rs 执行模型与工具循环
 ```
 
 ### 0.2 直接回答“究竟是谁组装工具”
@@ -52,18 +51,19 @@ ant3-worker/src/runner.rs
 - `ant3-harness` 负责“拿到工具后如何驱动模型循环”，不负责重新选择工具。
 - `ant3-server` 负责入口协议和远程传输，不参与 Worker 的 Run 工具目录组装。
 
-### 0.3 本设计建议的目标目录
+### 0.3 Worker 工具组装目录
 
-短期不新增 crate。工具组装仍归 `ant3-worker`，但建议把散落在 `runner.rs`、`plugins.rs`、`interaction/mod.rs` 和 `local.rs` 的组装逻辑逐步收拢到明确的 Worker 模块。
+阶段 2 将 Worker 的工具装配收拢到一个内部模块，沿用现有 crate 边界。
 
 ```text
 crates/ant3-worker/src/tool_assembly/
 ├── mod.rs          # RunToolAssembly、装配入口和最终 ToolSet
 ├── factories.rs    # PluginDirectory 和插件工厂注册
-├── grants.rs       # 按 Run、Preset、权限和阶段筛选 Capability
-├── local.rs        # Shell、Filesystem、本机 Workspace 工具装配
-├── interaction.rs  # Browser、Documents、Media、Image、Analysis 装配
-└── hosts.rs        # ToolHost、BrowserHost、WorkspaceHost 等宿主适配器
+├── grants.rs       # RunToolPolicy、Capability 授权、调用守卫
+├── context.rs      # Knowledge、Memory 的选择与 ACP MCP 导出
+├── local.rs        # Shell、Filesystem、远程 Scratch 装配
+├── interaction.rs  # Search、Browser、Documents、Media、Image、Analysis 装配
+└── hosts.rs        # ToolHost、BrowserHost、WorkspaceHost、KnowledgeHost、HistoryHost
 ```
 
 这是一项 Worker 内部整理，不代表把组装职责搬进 `ant3-plugin-host`。目标边界保持为：
@@ -100,7 +100,7 @@ ant3-harness      执行已组装的工具集合
 | `plugins/tools/ant3-session/` | 计划、追问和等待 | 保留在 `plugins/tools`，改为 `session.*` |
 | `plugins/tools/ant3-computer-use/` | macOS 窗口和输入控制 | 保留在 `plugins/tools`，暂不拆分动作入口 |
 | `plugins/orchestrators/ant3-core/src/tools/` | Board、Trace、Note、Swarm、Delivery、Audit、Messaging | 保留在 `plugins/orchestrators/ant3-core`，改为 `core.*` |
-| `crates/ant3-worker/src/colony_memory.rs` | Worker Host adapter、Run 装配和 ACP/MCP 组装 | Capability 已分别收拢到 `plugins/knowledge/ant3-knowledge` 与 `plugins/memory/ant3-memory` |
+| `crates/ant3-worker/src/tool_assembly/context.rs`、`hosts.rs` | Worker 上下文装配和 Host adapter | Capability 已分别收拢到 `plugins/knowledge/ant3-knowledge` 与 `plugins/memory/ant3-memory` |
 
 `plugins/knowledge/ant3-knowledge` 与 `plugins/memory/ant3-memory` 已加入 workspace。两者只依赖 `ant3-plugin-api`，通过 Worker 提供的 Host adapter 访问 Platform/Storage。
 
@@ -144,12 +144,14 @@ Harness 目录中还需要同步检查 `plugins/harnesses/ant3-harness/src/{driv
 
 ```text
 crates/ant3-worker/src/runner.rs
-crates/ant3-worker/src/plugins.rs
-crates/ant3-worker/src/local.rs
-crates/ant3-worker/src/interaction/mod.rs
-crates/ant3-worker/src/workspaces/tools.rs
+crates/ant3-worker/src/tool_assembly/mod.rs
+crates/ant3-worker/src/tool_assembly/factories.rs
+crates/ant3-worker/src/tool_assembly/grants.rs
+crates/ant3-worker/src/tool_assembly/context.rs
+crates/ant3-worker/src/tool_assembly/local.rs
+crates/ant3-worker/src/tool_assembly/interaction.rs
+crates/ant3-worker/src/tool_assembly/hosts.rs
 crates/ant3-worker/src/workspaces/mod.rs
-crates/ant3-worker/src/tool_hosts.rs
 crates/ant3-worker/src/harness.rs
 crates/ant3-worker/src/remote.rs
 crates/ant3-worker/src/acp_host.rs
@@ -162,10 +164,10 @@ crates/ant3-worker/src/self_check.rs
 
 这些文件的处理方式如下。
 
-- `runner.rs`、`plugins.rs`、`local.rs`、`interaction/mod.rs` 逐步收拢到 `crates/ant3-worker/src/tool_assembly/`，仍由 Worker 负责按 Run 组装工具。
-- `tool_hosts.rs`、`workspaces/tools.rs` 和 `host.rs` 继续留在 Worker 或 Platform Host 边界，不迁入插件实现包。
+- `runner.rs` 调用 `tool_assembly::RunToolAssembly::register` 构建 Native Run 的工具与技能目录。
+- `tool_assembly/hosts.rs` 提供工具 Host adapter。`host.rs` 和 `workspaces/` 提供 Worker 的宿主契约和工作区操作。
 - `remote.rs` 负责远程 Assignment 的 ToolSpec、`required_tools` 和 Scratch 工具，属于 Worker 运行协议。
-- `acp_host.rs` 负责把上下文能力导出给外部 ACP，不产生新的业务工具。
+- `acp_host.rs` 将 `tool_assembly/context.rs` 的 ContextHost 注入 ACP Harness，后者在会话初始化时获得授权的 MCP Bridge。
 - `learning.rs`、`observations.rs`、`self_check.rs` 读取工具名或临时组装工具，改名时需要同步更新，但它们不应成为新的工具 owner。
 - `prompts.rs` 是工具使用说明的重要来源，不能在改名时遗漏。
 
@@ -326,7 +328,7 @@ Prompt 和 Skill 里的工具名属于模型可见契约。改名后需要更新
 | 历史查询工具 | `plugins/memory/ant3-memory` | 已实现，由 Worker 提供 Host adapter |
 | 工具契约 | `crates/ant3-plugin-api` | 只放通用类型和协议，不放业务实现 |
 | 工具生命周期与授权 | `crates/ant3-plugin-host` | 不选择业务工具 |
-| 按 Run 组装工具 | `crates/ant3-worker` | 逐步整理到 `src/tool_assembly/` |
+| 按 Run 组装工具 | `crates/ant3-worker` | 集中在 `src/tool_assembly/` |
 | Core 业务执行 | `crates/ant3-platform/src/core_host.rs` | 将工具命令映射到 Store |
 | 持久化和工具事件 | `crates/ant3-storage` | 事件、回执、required_tools 和查询 |
 | HTTP、Daemon、Gateway、Link、SSH | `crates/ant3-server` | 处理入口、远程执行和设备传输 |
@@ -768,7 +770,7 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 - Worker 只构造插件实例、绑定 Run、提供 Host adapter 和授权。
 - Workspace package 描述移到 Workspace 工具插件，Platform 保留组织包注册和业务 Host。
 
-实现结果：`crates/ant3-worker/src/colony_memory.rs` 提供 Host adapter、Run 装配及 ACP/MCP 入口。`SearchHost` 和 `LookupHost` 位于 `crates/ant3-plugin-api/src/environment.rs` 与 `history.rs`。原 `platform.context` 临时插件已由两个真实插件 ID 取代。Workspace package 已迁入 `plugins/tools/ant3-workspace/src/package.rs`，保留其序列化内容和摘要。ACP Bridge 持有授权它的 PluginHost 直到会话结束，已有导出名称随阶段 3 统一更新。
+阶段 1 实现时由 `crates/ant3-worker/src/colony_memory.rs` 提供 Host adapter、Run 装配及 ACP/MCP 入口。阶段 2 将这些职责迁入 `tool_assembly/hosts.rs`、`context.rs` 与 `factories.rs`。`SearchHost` 和 `LookupHost` 位于 `crates/ant3-plugin-api/src/environment.rs` 与 `history.rs`。原 `platform.context` 临时插件已由两个真实插件 ID 取代。Workspace package 已迁入 `plugins/tools/ant3-workspace/src/package.rs`，保留其序列化内容和摘要。ACP Bridge 持有授权它的 PluginHost 直到会话结束，已有导出名称随阶段 3 统一更新。
 
 `crates/ant3-platform/src/control/organization.rs` 直接调用 `ant3_workspace::package()`，负责组织包注册。索引查询、历史查询的运行授权和业务访问仍通过 Platform Host 及 Storage 完成，两个新插件均只依赖 `ant3-plugin-api`。
 
@@ -800,7 +802,7 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 ### 阶段 2 · 整理 Worker 的工具装配边界
 
-创建 `crates/ant3-worker/src/tool_assembly/`，收拢以下职责。
+已创建 `crates/ant3-worker/src/tool_assembly/`，集中以下职责。
 
 ```text
 tool_assembly/mod.rs
@@ -808,16 +810,49 @@ tool_assembly/mod.rs
 tool_assembly/factories.rs
   PluginDirectory、插件工厂和实例构造
 tool_assembly/grants.rs
-  Run、Preset、角色、阶段和权限过滤
+  Run、Preset、角色、阶段、权限过滤和实际调用守卫
+tool_assembly/context.rs
+  Knowledge、Memory 的可用性选择、Native 与 ACP MCP Bridge
 tool_assembly/local.rs
-  Filesystem、Shell、Scratch 和 Workspace 装配
+  Filesystem、Shell 和远程 Scratch 装配
 tool_assembly/interaction.rs
-  Browser、Documents、Media、Image、Analysis、Computer Use 装配
+  Search、Browser、Documents、Media、Image、Analysis、Computer Use 装配
 tool_assembly/hosts.rs
   ToolHost、BrowserHost、WorkspaceHost 和 Knowledge/Memory Host adapter
 ```
 
-`ant3-plugin-host` 继续只提供通用机制。退出条件是 `runner.rs` 仍然是 Worker 的唯一装配入口，业务工具选择没有散落到 Plugin Host、Server 或 Platform。
+Native Run 由 `runner.rs` 创建 `RunToolAssembly`，显式传入 Preset、权限、蚁型、任务阶段、任务板上下文、工作区和 Frame 容器。`ToolSet` 返回普通工具、技能、运行时追问/等待状态、最终可见目录和有效权限，以同一结果生成 AgentProfile 与执行事件。PluginHost 的生命周期由 Runner 持有，覆盖模型与工具执行过程。
+
+Core、Session、Automation、Workspace 工厂和本机、交互工厂统一归 `factories.rs`。Core 工具授权调用既有 Core 策略，Session 的追问/等待、Automation 根任务与技能限制、Workspace 权限、审批、认领及外部目录守卫统一在 Worker 装配模块执行。交互工厂失败会直接返回错误，避免把整组交互插件静默省略。
+
+ACP 将同一模块中的 ContextHost 注入外部 Harness，Native 与 MCP 共用 ContextTools 的可用性检查、插件工厂和 PluginGrant 授权实现。远程执行协议仍由 `remote.rs` 处理，Scratch 运行时使用 `local.rs` 的相同 Filesystem/Shell 工厂和授权函数，仅暴露 `required_tools` 中允许的便携操作与 `publish_file`。CLI Harness 自检也复用本机装配入口。
+
+`ant3-plugin-host` 继续提供通用生命周期和授权机制，Worker 负责业务工具选择。
+
+#### 2026-12-24 实际验收
+
+分别使用阶段 1 构建 `58b31e6b`（端口 `58432`）与阶段 2 候选构建（端口 `58433`）启动独立 daemon，Arche Responses Provider 均显式选择 `gpt-6-luna`。两次 Board 任务使用相同数据内容、Preset、权限与任务描述。另以端口 `58434` 的独立数据库，使用官方 `codex-acp` 2.12.0 验证 ACP 导出路径。
+
+| 验收项 | 结果与证据 |
+| --- | --- |
+| Native Board 工具装配 | 基线 Run `4b5dfbf7f340499eaee17057cc3318b7` 与阶段 2 Run `9fda966180534c83ac9f70fbfc92ffa4` 的 47 个可见工具名称与顺序、13 个技能、有效权限、权限上限、交互状态及 Harness 能力相同。两个 Run 均 completed |
+| Native 实际调用 | 新 Run 的目录检索、历史检索、Workspace list、write、read、bash 六项回执成功。文件内容 `maple-assembly`，Shell stdout `phase2-shell` |
+| 独立审查 | 基线 Run `87643219d1ce4d8d91a344de9832aa5b` 与阶段 2 Run `05cd2ab734c84d34abca04fb6935afe8` 的四个可见工具、一个技能及有效权限相同 |
+| Direct Run 权限过滤 | Run `e9ce58e5049049e68ededbd786ef62c0` 使用 `tool_groups=[read]` 且权限上限 `workspace_write=false`、`shell=false`、`external=false`，目录中保留八项能力，移除写入、发布、Shell、Browser、Board、Knowledge/Memory 与追问/等待入口。实际 read 返回 `maple-assembly` |
+| ACP MCP Bridge | Run `5bb533e2079c4212b08d55bb13999a95` 的 `colony_environment_search`、`imported_history_lookup` 各两次真实 MCP 调用全部 completed、`error=null`，最终 `end_turn`，模型使用量记录 `gpt-6-luna` |
+| Browser 与帧 | Direct Run `f7a8a05051a1427a91aacbb4339997ee` 的 open、snapshot、screenshot 成功，内联页面返回 HTTP 200、目标文字与 `frame_id` |
+| Analysis | 默认文件运行时未安装。使用临时 `ANT3_TOOL_RUNTIME`（Python 3.14、Pillow 13.0.0）复验，Direct Run `9d39a3c8b5ef4bb1ad1a0e44cbd4e8f9` 中 `data_analysis` 返回 CSV 总和 15、均值 5、数量 3，`chart=true` 返回真实 `frame_id` |
+| 本机工具自检 | `ant3 doctor --harness` 返回 `Built-in Harness OK.`，验证共享 Filesystem/Shell 装配及实际执行 |
+| 工程检查 | 原生 workspace check、严格 Clippy、离线 quickstart、依赖边界、能力索引与改动文件格式检查通过 |
+
+Native 和 ACP 均完成真实产品调用。多设备远程 Scratch 的真实任务领取与发布仍待跨设备运行验收，本阶段已复用相同 Filesystem/Shell 工厂和授权路径。
+
+#### 验收发现的权限遗留问题
+
+1. Preset 的 `tool_groups=[read]` 与 `workspace_write=true` 组合仍暴露 `platform.workspace.publish`，Run `f7e8da99ce1b42249e9313706b7126f2` 的有效权限显示 `publish=true`。`ant3-plugin-api/src/execution.rs` 的 `workspace_tool` 未将发布纳入工具组，当前只由宿主写权限限制。将宿主写权限设为 false 后，发布入口消失，实际读取仍成功。阶段 4 统一 Preset 与权限时需明确发布能力的工具组。
+2. Direct Run `dd4b2a80263b473396ff44a52a33cfd1` 在 Ask 模式调用 write 时，发出 `run.question` 审批事件后 8ms 即返回 `approval_denied`，`changed=false`，文件未创建；后续审批 HTTP 请求返回 `409 approval_closed`。已定位到现有 `crates/ant3-storage/src/repositories/interaction.rs` 的 `approval_decision` 对未决 SQL NULL 使用 bool 读取，查询失败后 Worker 的审批适配器返回拒绝。该问题涉及宿主审批与 Storage，需单独修复并验证允许、拒绝、取消和过期路径。阶段 2 保持该业务契约的现有实现。
+
+这次验收的数据与文件运行时均位于隔离临时目录，验收结束后清理。
 
 ### 阶段 3 · 建立 canonical 工具名称
 

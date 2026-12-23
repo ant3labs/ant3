@@ -1,6 +1,5 @@
 //! Files on the execution device and the tools that access them.
 pub(crate) mod changes;
-mod tools;
 
 use crate::Host;
 use ant3_plugin_api::identity::valid_name;
@@ -18,7 +17,6 @@ use std::{
 };
 
 pub(crate) use ant3_plugin_api::workspace::digest;
-pub(crate) use tools::plugin;
 
 fn id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
@@ -147,7 +145,7 @@ pub(crate) fn attach_images(store: &Host, root: &Path, input: &mut ant3::ModelIn
             continue;
         };
         let path = content["path"].as_str().unwrap_or_default();
-        let Ok(directory) = crate::colony_memory::workdir(store, &item.call.arguments) else {
+        let Ok(directory) = crate::tool_assembly::workdir(store, &item.call.arguments) else {
             content["error"] = json!("invalid_workspace_directory");
             continue;
         };
@@ -220,6 +218,10 @@ impl<'a> LocalWorkspace<'a> {
             store,
             directory: None,
         }
+    }
+
+    pub(crate) fn in_directory(store: &'a Host, directory: Option<PathBuf>) -> Self {
+        Self { store, directory }
     }
 
     fn root(&self, instance: &str) -> PResult<PathBuf> {
@@ -301,7 +303,7 @@ impl<'a> LocalWorkspace<'a> {
                     Some(version)=>json!({"path":input.path,"content":input.content,"expected_digest":version}),
                     None=>json!({"path":input.path,"content":input.content,"create_only":true}),
                 };
-                ant3_filesystem::text::run(&crate::tool_hosts::ToolHost {store:self.store.clone(),run:run.into()}, &root,"write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
+                ant3_filesystem::text::run(&crate::tool_assembly::ToolHost {store:self.store.clone(),run:run.into()}, &root,"write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
                 return change.finish(&digest(&input.content));
             }
             std::fs::create_dir_all(path.parent().unwrap()).map_err(io)?;

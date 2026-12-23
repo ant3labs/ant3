@@ -1,8 +1,6 @@
 use ant3_acp::{
-    AcpApprovalProvider, AcpContextProvider, AcpContextResources, AcpEventSink, AcpHost,
-    AcpWorkspaceChange, AcpWorkspaceProvider,
+    AcpApprovalProvider, AcpEventSink, AcpHost, AcpWorkspaceChange, AcpWorkspaceProvider,
 };
-use ant3_mcp::mcp::Bridge;
 use ant3_plugin_api::permissions::ApprovalMode;
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +10,7 @@ use std::{
 
 pub(super) fn host(store: &crate::Host, run: &str, workspace: &Path) -> AcpHost {
     AcpHost::new(
-        Arc::new(ContextHost {
+        Arc::new(crate::tool_assembly::ContextHost {
             store: store.clone(),
             run: run.into(),
         }),
@@ -84,51 +82,6 @@ impl AcpApprovalProvider for ApprovalHost {
 
     fn default_model(&self, executor: &str) -> Option<String> {
         self.store.default_acp_model(executor)
-    }
-}
-
-struct ContextHost {
-    store: crate::Host,
-    run: String,
-}
-
-#[async_trait::async_trait]
-impl AcpContextProvider for ContextHost {
-    async fn prepare(
-        &self,
-        supports_http: bool,
-    ) -> std::result::Result<Option<AcpContextResources>, String> {
-        let task_run = self.store.board_run(&self.run).ok().flatten().is_some()
-            && self
-                .store
-                .board_audit_job(&self.run)
-                .is_ok_and(|job| job.is_none());
-        if !task_run {
-            return Ok(None);
-        }
-        let knowledge = crate::colony_memory::knowledge_available(&self.store);
-        let history = crate::colony_memory::history_available(&self.store);
-        if !knowledge && !history {
-            return Ok(None);
-        }
-        let (plugin_host, tools) =
-            crate::colony_memory::mcp_tools(&self.store, &self.run, knowledge, history)
-                .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
-        let bridge = Bridge::start("ant3_colony_environment", plugin_host, tools)
-            .await
-            .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
-        let server = if supports_http {
-            json!({"type":"http","name":"ant3_colony_environment","url":bridge.url(),"headers":[]})
-        } else {
-            json!({"name":"ant3_colony_environment","command":std::env::current_exe().map_err(|_| "colony_memory_bridge_failed")?,"args":[crate::COLONY_ENVIRONMENT_MCP_FLAG,bridge.url()],"env":[]})
-        };
-        Ok(Some(AcpContextResources {
-            bridge: Some(bridge),
-            server: Some(server),
-            has_history: history,
-            history_guidance: history
-                .then(|| crate::colony_memory::history_guidance(ant3_memory::MCP_TOOL_NAME)),
-        }))
     }
 }
 

@@ -1,6 +1,6 @@
 # Ant³ 工具名称基线
 
-状态：阶段 1 已完成，阶段 0 基线保留
+状态：阶段 2 已完成，阶段 0 基线保留
 
 基线日期：2026-12-24
 
@@ -96,8 +96,8 @@
 | `platform.skill.save` | `skill.save` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 保存技能 |
 | `tool_load` | `tool_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权工具 |
 | `skill_load` | `skill_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权技能 |
-| `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `plugins/knowledge/ant3-knowledge`，Worker adapter 位于 `crates/ant3-worker/src/colony_memory.rs` | 搜索外部工作区索引 |
-| `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `plugins/memory/ant3-memory`，Worker adapter 位于 `crates/ant3-worker/src/colony_memory.rs` | 查询导入历史 |
+| `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `plugins/knowledge/ant3-knowledge`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 搜索外部工作区索引 |
+| `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `plugins/memory/ant3-memory`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 查询导入历史 |
 
 ## 3. Operator MCP 工具基线
 
@@ -145,7 +145,7 @@
 | Prompt/Skill | `crates/ant3-worker/src/prompts.rs`、`plugins/skills/`、`docs/` | 模型可见说明 |
 | App 展示 | `../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 工具活动、审批和能力选择 |
 
-## 5. 阶段 0 和阶段 1 交付状态
+## 5. 阶段 0 至阶段 2 交付状态
 
 阶段 0 已完成源码扫描和名称基线固定。
 
@@ -163,4 +163,4 @@
 - Worker 只保留知识/历史 Host adapter、Run 装配和 ACP/MCP 入口。
 - Workspace package 位于 `plugins/tools/ant3-workspace/src/package.rs`。
 
-下一阶段进入 Worker 工具装配边界整理。
+阶段 2 已将 Worker 工具装配、Host adapter 和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。后续按阶段 3 开始 canonical 名称迁移。

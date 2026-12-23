@@ -8,11 +8,11 @@ fn run_delivery_id(run: &str, resume_count: u32) -> String {
         format!("{run}:resume:{resume_count}")
     }
 }
-use ant3_plugin_api::{
-    Plugin,
-    harness::{HarnessEvent, HarnessLimits, HarnessRequest, HarnessRequirements},
+use super::tool_assembly::{
+    ContextTools, Frames, RunToolAssembly, RunToolPolicy, ToolHost, ToolSet,
 };
-use ant3_plugin_host::{PluginGrant, PluginHost};
+use ant3_plugin_api::harness::{HarnessEvent, HarnessLimits, HarnessRequest, HarnessRequirements};
+use ant3_plugin_host::PluginHost;
 use serde::Deserialize;
 use serde_json::Map;
 
@@ -83,24 +83,6 @@ impl Source for InputSource {
         })
     }
 }
-// Derive effective capabilities after role, preset and host filtering. The
-// ceiling in the trace alone cannot tell which tools this run registered.
-fn effective_permissions(tools: &[String], mode: permissions::ApprovalMode) -> Value {
-    let has = |name: &str| tools.iter().any(|tool| tool == name);
-    let checks: Vec<_> = tools.iter().filter(|name| mode.asks_for(name)).collect();
-    json!({
-        "mode": mode,
-        "approval_checks": checks,
-        "workspace_write": has("write") || has("edit") || has("apply_patch") || has("platform.workspace.write"),
-        "publish": has("platform.workspace.publish"),
-        "shell": has("bash") || has("exec_command"),
-        "web_fetch": has("web_fetch"),
-        "web_search": has("web_search"),
-        "browser": has("browser"),
-        "computer_use": has("computer_use"),
-    })
-}
-
 fn capability_guidance(instructions: &mut String, capabilities: &Value) {
     instructions.push_str("\nCurrent run capabilities: ");
     instructions.push_str(&capabilities.to_string());
@@ -112,192 +94,6 @@ fn capability_guidance(instructions: &mut String, capabilities: &Value) {
     }
 }
 
-struct ClaimedTool {
-    inner: Arc<dyn Tool>,
-    supports_workdir: bool,
-    store: Host,
-    run: String,
-    allow_handoff: bool,
-    mode: Option<permissions::ApprovalMode>,
-    compose: bool,
-    require_claim: bool,
-}
-#[async_trait::async_trait]
-impl Tool for ClaimedTool {
-    fn spec(&self) -> ToolSpec {
-        let mut spec = self.inner.spec();
-        if self.compose {
-            spec.description.push(' ');
-            spec.description
-                .push_str(super::prompts::COMPOSE_SECTIONS.text);
-            spec.parameters["required"] = json!(["path"]);
-            spec.parameters["properties"]["sections"] = json!({"type":"array","minItems":1,"maxItems":64,
-                "items":{"anyOf":[{"type":"string"},{"type":"object","additionalProperties":false,
-                "properties":{"key":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["key","revision"]}]}});
-        }
-        if self.supports_workdir {
-            spec.parameters["properties"]["workdir"] = json!({
-                "type":"string",
-                "description":"Absolute registered workspace folder or existing subdirectory for this call. File paths are relative to it. Omit for the default workspace."
-            });
-        }
-        spec
-    }
-    fn parallel_safe(&self) -> bool {
-        self.inner.parallel_safe()
-    }
-    async fn execute(
-        &self,
-        context: &Context,
-        args: Value,
-        cancel: CancellationToken,
-    ) -> Result<ToolOutput> {
-        self.execute_with_progress(context, args, cancel, &ToolProgress::default())
-            .await
-    }
-    async fn execute_with_progress(
-        &self,
-        context: &Context,
-        args: Value,
-        cancel: CancellationToken,
-        progress: &ToolProgress,
-    ) -> Result<ToolOutput> {
-        if self.require_claim {
-            let board = self
-                .store
-                .read_board(&self.run)
-                .map_err(|e| Error::new(e.1))?;
-            let scope = &board["scope"];
-            if scope["claimed_task_id"].as_str().is_none()
-                && !(self.allow_handoff && scope["handoff"] == true)
-            {
-                return Err(Error::new("board_claim_required"));
-            }
-        }
-        let name = self.inner.spec().name;
-        let mut args = args;
-        if self
-            .mode
-            .is_some_and(|mode| mode.asks_for_action(&name, args["action"].as_str()))
-        {
-            let detail = [
-                "command", "path", "url", "query", "executor", "patch", "input",
-            ]
-            .iter()
-            .find_map(|key| args[*key].as_str())
-            .unwrap_or_default();
-            let prompt = if matches!(
-                name.as_str(),
-                "platform.schedule.change" | "platform.skill.save"
-            ) {
-                format!("{name} · {args}")
-            } else if matches!(name.as_str(), "computer_use" | "browser") {
-                super::interaction::approval(&name, &args)
-            } else if name == "web_search" {
-                let hosts = ant3_search::web::approval(
-                    &super::tool_hosts::ToolHost {
-                        store: self.store.clone(),
-                        run: self.run.clone(),
-                    },
-                    &args,
-                )?;
-                let prompt = format!("{name} · {} · {detail}", hosts.join(", "));
-                args["_approved_hosts"] = json!(hosts);
-                prompt
-            } else if let Some(dir) = args["workdir"].as_str() {
-                format!("{name} · {dir} · {detail}")
-            } else {
-                format!("{name} · {detail}")
-            };
-            let approved = tokio::select! {
-                _ = cancel.cancelled() => false,
-                allowed = super::acp_host::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
-            };
-            if !approved || cancel.is_cancelled() {
-                return Err(Error::new("approval_denied"));
-            }
-        }
-        let mut merged = Vec::new();
-        if name == "write" && args.get("sections").is_some() {
-            let path = args["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if !self.compose
-                || args.get("content").is_some()
-                || !(path.ends_with(".md") || path.ends_with(".txt"))
-            {
-                return Err(Error::new("invalid_document_sections"));
-            }
-            let sections = args.as_object_mut().unwrap().remove("sections").unwrap();
-            let text = self.store.compose_sections(&self.run,&sections).map_err(|e| {
-                if e.1 == "section_revision_changed" {
-                    Error::new(e.1).explain("Read the latest active notes and review changed sections before retrying. No file was written.",Value::Null)
-                } else { Error::new(e.1) }
-            })?;
-            merged.extend(
-                sections
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|v| v.is_object())
-                    .cloned(),
-            );
-            args["content"] = Value::String(text);
-        }
-        let mut export = None;
-        if args.get("workdir").is_none()
-            && (self.supports_workdir || name == "browser")
-            && ["path", "output", "compare"]
-                .iter()
-                .any(|k| args[*k].is_string())
-            && let Ok(root) = self.store.workspace_root()
-        {
-            let instance = self
-                .store
-                .workspace_instance_for_run(&self.run)
-                .map_err(|e| Error::new(e.1))?;
-            for key in ["path", "compare", "output"] {
-                if let Some(path) = args[key].as_str() {
-                    super::workspaces::check_scope(&self.store, &instance, path)
-                        .map_err(|e| Error::new(e.1))?;
-                }
-            }
-            let target = match name.as_str() {
-                "document_export" | "media_export" | "image_create" => args["output"].as_str(),
-                "browser" if args["action"] == "download" => args["path"].as_str(),
-                _ => None,
-            };
-            if let Some(path) = target {
-                let file = super::workspaces::resolved(&root, path).map_err(|e| Error::new(e.1))?;
-                export = super::workspaces::changes::FileChange::start(
-                    &self.store,
-                    &self.run,
-                    &root,
-                    path,
-                    None,
-                )
-                .map_err(|e| Error::new(e.1))?
-                .map(|change| (change, file));
-            }
-        }
-        let mut output = self
-            .inner
-            .execute_with_progress(context, args, cancel, progress)
-            .await?;
-        if let Some((change, file)) = export {
-            let bytes = std::fs::read(file).map_err(|_| Error::new("workspace_io_error"))?;
-            change
-                .finish(&ant3_plugin_api::workspace::digest(bytes))
-                .map_err(|e| Error::new(e.1))?;
-        }
-        if !merged.is_empty() {
-            output.content["merged_sections"] = json!(merged);
-            output.content["untrusted_peer_content"] = json!(true);
-        }
-        Ok(output)
-    }
-}
 // Execution events mirror the checkpointed session. A transient busy writer
 // may cost a trace entry, but must not replay a completed tool or model call.
 // Lease failures, cancellation and durable session writes remain authoritative.
@@ -325,7 +121,7 @@ struct RunObserver {
     run: String,
 }
 struct StreamingModel {
-    frames: super::interaction::Frames,
+    frames: Frames,
     provider: Arc<dyn ant3_plugin_api::model::ModelBackend>,
     workspace: Option<std::path::PathBuf>,
     store: Host,
@@ -614,40 +410,13 @@ pub(super) async fn execute(
     } else {
         String::new()
     };
-    let knowledge_enabled =
-        board.is_some() && audit.is_none() && crate::colony_memory::knowledge_available(store);
-    let history_enabled = target.is_some()
-        && audit.is_none()
-        && !use_external_agent
-        && crate::colony_memory::history_available(store);
-    let mut plugin_host = PluginHost::default();
-    let context_plugins =
-        crate::colony_memory::run_plugins(store, run, knowledge_enabled, history_enabled);
-    let context_plugin_ids = context_plugins
-        .iter()
-        .map(|plugin| plugin.manifest().id.clone())
-        .collect::<Vec<_>>();
-    for plugin in context_plugins {
-        plugin_host
-            .register(Arc::new(plugin))
-            .map_err(|error| fault(500, &error))?;
-    }
-    let authorized_context = if context_plugin_ids.is_empty() {
-        None
-    } else {
-        plugin_host
-            .start_all()
-            .map_err(|error| fault(500, &error))?;
-        let mut grant = PluginGrant::for_run(run);
-        for id in &context_plugin_ids {
-            grant = grant.plugin(id);
-        }
-        Some(
-            plugin_host
-                .authorize(&grant)
-                .map_err(|error| fault(403, &error))?,
-        )
-    };
+    let context_tools = ContextTools::for_run(
+        store,
+        board.is_some(),
+        target.is_some(),
+        audit.is_some(),
+        use_external_agent,
+    );
     let direct = board.is_none() && audit.is_none();
     let solo = direct
         || target
@@ -729,24 +498,7 @@ pub(super) async fn execute(
         individual.push_str(&attachments);
     }
     instructions.push_str(&memo);
-    if knowledge_enabled {
-        let tool = if use_external_agent {
-            ant3_knowledge::MCP_TOOL_NAME
-        } else {
-            ant3_knowledge::TOOL_NAME
-        };
-        instructions.push_str(&crate::colony_memory::knowledge_guidance(
-            store,
-            use_external_agent,
-            tool,
-            super::prompts::COLONY_MEMORY_GUIDANCE.text,
-        )?);
-    }
-    if history_enabled {
-        instructions.push_str(&crate::colony_memory::history_guidance(
-            ant3_memory::TOOL_NAME,
-        ));
-    }
+    instructions.push_str(&context_tools.guidance(store, use_external_agent)?);
     for plugin in &bound {
         instructions.push_str(&format!(
             "\nPlugin instructions:\n{}",
@@ -903,7 +655,8 @@ pub(super) async fn execute(
         }
         return Ok(completion_report(output, root));
     }
-    let frames = super::interaction::Frames::default();
+    let mut plugin_host = PluginHost::default();
+    let frames = Frames::default();
     let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo && provider.is_err() {
         {
             return Err(fault(400, "model_not_configured"));
@@ -949,218 +702,35 @@ pub(super) async fn execute(
     registry
         .model("selected", model.clone())
         .map_err(core_error)?;
-    let mut tools = Vec::new();
-    let core_tools = if direct {
-        Vec::new()
-    } else {
-        let core_access = crate::orchestration::tools::RunTools {
-            audit: audit.is_some(),
+    let ToolSet {
+        names: tools,
+        skills,
+        interactive,
+        available,
+        effective,
+    } = RunToolAssembly {
+        store,
+        run,
+        policy: RunToolPolicy {
+            configuration: &configuration,
+            permissions,
+            kind,
             board: board.is_some(),
+            audit: audit.is_some(),
             solo,
-            queen,
             root,
             phase,
+            handoff: board.as_ref().is_some_and(|scope| scope["handoff"] == true),
             can_recruit: target.as_ref().is_some_and(|t| {
                 t["workshop"]["can_recruit"] == true || t["workshop"]["mode"] == "swarm"
             }),
-        };
-        super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-core", |name| {
-            core_access.allows(name, allows)
-        })?
-    };
-    if audit.is_some() {
-        for tool in core_tools {
-            tools.push(tool.spec().name);
-            registry.tool(tool).map_err(core_error)?;
-        }
-    } else {
-        let guarded = |inner: Arc<dyn Tool>, allow_handoff, require_claim| -> Arc<dyn Tool> {
-            let name = inner.spec().name;
-            let mode = Some(permissions.approval_mode());
-            let supports_workdir = knowledge_enabled
-                && matches!(
-                    name.as_str(),
-                    "read"
-                        | "write"
-                        | "edit"
-                        | "apply_patch"
-                        | "bash"
-                        | "exec_command"
-                        | "find"
-                        | "grep"
-                        | "visual_inspect"
-                        | "render_preview"
-                        | "document_read"
-                        | "document_export"
-                        | "data_analysis"
-                        | "media_inspect"
-                        | "media_export"
-                        | "image_create"
-                        | "platform.workspace.list"
-                        | "platform.workspace.read"
-                        | "platform.workspace.write"
-                        | "platform.workspace.publish"
-                );
-            if supports_workdir || require_claim || mode.is_some_and(|mode| mode.asks_for(&name)) {
-                Arc::new(ClaimedTool {
-                    inner,
-                    supports_workdir,
-                    compose: name == "write" && require_claim && !solo && !queen,
-                    store: store.clone(),
-                    run: run.into(),
-                    allow_handoff,
-                    require_claim,
-                    mode,
-                })
-            } else {
-                inner
-            }
-        };
-        let scope_tool = |inner, allow_handoff| guarded(inner, allow_handoff, board.is_some());
-        let work_tool = |inner| scope_tool(inner, false);
-        if let Some(context) = &authorized_context {
-            for capability in context.iter() {
-                let tool = work_tool(super::plugins::tool(capability.clone()));
-                tools.push(tool.spec().name);
-                registry.tool(tool).map_err(core_error)?;
-            }
-        }
-        let interactive_session =
-            board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
-        for tool in super::plugins::register_run_tools(
-            &mut plugin_host,
-            run,
-            store,
-            "ant3-session",
-            |name| match name {
-                ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive_session,
-                _ => workspace.is_some() && allows(name),
-            },
-        )? {
-            let name = tool.spec().name;
-            if matches!(
-                name.as_str(),
-                ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
-            ) {
-                registry.tool(tool).map_err(core_error)?;
-            } else {
-                tools.push(name);
-                registry.tool(work_tool(tool)).map_err(core_error)?;
-            }
-        }
-        if let Some(root) = workspace {
-            let research = ant3_search::RunResearch::default();
-            let search = ant3_search::plugin(
-                Arc::new(super::tool_hosts::ToolHost {
-                    store: store.clone(),
-                    run: run.into(),
-                }),
-                run,
-                &research,
-            );
-            for tool in super::plugins::register_tools(&mut plugin_host, run, search, allows)? {
-                tools.push(tool.spec().name);
-                registry.tool(work_tool(tool)).map_err(core_error)?;
-            }
-            for plugin in super::interaction::plugins(frames, store, run, root.clone(), research) {
-                for tool in super::plugins::register_tools(&mut plugin_host, run, plugin, allows)? {
-                    tools.push(tool.spec().name);
-                    registry.tool(work_tool(tool)).map_err(core_error)?;
-                }
-            }
-            for tool in super::local::local_tools(
-                &mut plugin_host,
-                store,
-                run,
-                root.clone(),
-                store
-                    .shell_cwd()
-                    .as_deref()
-                    .map(std::path::Path::to_path_buf),
-                allows,
-            )? {
-                let name = tool.spec().name;
-                let allow_handoff = queen && matches!(name.as_str(), "read" | "write" | "edit");
-                tools.push(name);
-                registry
-                    .tool(scope_tool(tool, allow_handoff))
-                    .map_err(core_error)?;
-            }
-        }
-        for tool in core_tools {
-            let name = tool.spec().name;
-            let tool = if name == "platform.messaging.send" {
-                guarded(tool, false, false)
-            } else {
-                tool
-            };
-            tools.push(name);
-            registry.tool(tool).map_err(core_error)?;
-        }
-        if root {
-            let allowed = |name: &str| {
-                let skill = if name.starts_with("platform.schedule.") {
-                    "task_scheduling"
-                } else {
-                    "skill_creator"
-                };
-                ((settings.core_enabled && !direct) || !name.starts_with("platform.schedule."))
-                    && allows(name)
-                    && configuration
-                        .skills
-                        .as_ref()
-                        .is_none_or(|enabled| enabled.iter().any(|s| s == skill))
-            };
-            for tool in super::plugins::register_run_tools(
-                &mut plugin_host,
-                run,
-                store,
-                "ant3-automation",
-                allowed,
-            )? {
-                tools.push(tool.spec().name);
-                registry.tool(work_tool(tool)).map_err(core_error)?;
-            }
-        }
-        for skill in store.user_skills(&configuration)? {
-            registry.skill(skill).map_err(core_error)?;
-        }
-        let organization_tools = super::plugins::register_run_tools(
-            &mut plugin_host,
-            run,
-            store,
-            "ant3-workspace",
-            allows,
-        )?;
-        for tool in organization_tools {
-            let name = tool.spec().name;
-            if allows(&name) {
-                tools.push(name);
-                registry
-                    .tool(guarded(tool, false, false))
-                    .map_err(core_error)?;
-            }
-        }
+            core_enabled: settings.core_enabled,
+        },
+        context: context_tools,
+        workspace,
+        frames,
     }
-    if native {
-        // Order the already authorized catalog only. Deferred tools are still
-        // appended on demand and no schema is added to make prefixes match.
-        tools.sort_by_key(|name| match name.as_str() {
-            "web_fetch" | "web_search" => 0,
-            "read" | "find" | "grep" | "bash" => 1,
-            _ => 2,
-        });
-    }
-    tools.extend(
-        super::harness::register(
-            &mut registry,
-            &configuration,
-            kind,
-            board.is_some() && !solo && !queen,
-            audit.is_some(),
-        )
-        .map_err(core_error)?,
-    );
+    .register(&mut plugin_host, &mut registry)?;
     if tools.iter().any(|name| name == "platform.board.progress") {
         instructions.push('\n');
         instructions.push_str(super::prompts::SLOW_PROGRESS.text);
@@ -1180,7 +750,7 @@ pub(super) async fn execute(
     if web_sources {
         instructions.push_str(&web_research_guidance(
             &tools,
-            ant3_search::web::deepseek_search_ready(&super::tool_hosts::ToolHost {
+            ant3_search::web::deepseek_search_ready(&ToolHost {
                 store: store.clone(),
                 run: run.into(),
             }),
@@ -1207,17 +777,6 @@ pub(super) async fn execute(
         individual.push('\n');
         individual.push_str(super::prompts::BROAD_RESEARCH.text);
     }
-    let skills = registry.skill_names();
-    let interactive =
-        board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
-    let mut available = tools.clone();
-    if !skills.is_empty() {
-        available.push("skill_load".into());
-    }
-    if interactive {
-        available.extend(["platform.run.ask_user".into(), "platform.run.wait".into()]);
-    }
-    let effective = effective_permissions(&tools, permissions.approval_mode());
     if audit.is_none() {
         capability_guidance(&mut individual, &effective);
     }
