@@ -2989,9 +2989,7 @@ impl Page {
             Ok(r) => r,
             Err(_) => {
                 self.lifecycle = crate::lifecycle::LifecycleState::Failed;
-                Err(PageError::NetworkError(format!(
-                    "navigation exceeded {nav_timeout_ms}ms deadline"
-                )))
+                Err(PageError::NavigationTimeout(nav_timeout_ms))
             }
         };
         if result.is_ok() {
@@ -4702,7 +4700,7 @@ impl Page {
             .await
             .map_err(|_| {
                 self.lifecycle = crate::lifecycle::LifecycleState::Failed;
-                PageError::NetworkError(format!("navigation exceeded {nav_timeout_ms}ms deadline"))
+                PageError::NavigationTimeout(nav_timeout_ms)
             })?;
             result?;
             self.push_history(self.url_string());
@@ -9317,6 +9315,9 @@ pub enum PageError {
 
     #[error("Network error: {0}")]
     NetworkError(String),
+
+    #[error("Navigation exceeded {0}ms deadline")]
+    NavigationTimeout(u64),
 
     #[error("Parse error: {0}")]
     ParseError(String),

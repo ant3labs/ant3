@@ -1,5 +1,5 @@
-({ prefix, selector, offset }) => {
-    const text = e => (e.innerText || e.textContent || "").trim();
+({ prefix, selector, offset, incomplete }) => {
+    const text = e => ((incomplete ? e.textContent : e.innerText || e.textContent) || "").trim();
     const label = e => (e.getAttribute("aria-label") || e.getAttribute("placeholder") || text(e)).slice(0, 160);
     const refs = new Map();
     const elements = Array.from(document.querySelectorAll(

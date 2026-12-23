@@ -22,7 +22,9 @@
 
 用 `web_fetch` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回 expected_digest 和 byte_offset。动态内容缺失时按权限调用 browser。仅在读到有用原文时，将此次读取的 digest 和可选 kind、topics 交给 `information_source_record`，同一运行对同一站点只计一次。每次最多提供 4 个公开主题短标签，只接受页面中出现的标签。新发现的站点最多保留 6 个去重标签，内置分类和标签保持不变。可访问性、曾经有用和事实可信度分别判断。
 
-宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。不自动导入系统 PAC。
+宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。macOS 上的 `browser` 在没有显式代理或环境代理时遵循系统静态 HTTP(S) 代理与绕过设置。不自动导入系统 PAC。
+
+`browser` 导航超时时，主文档已经收到且可读取时保留标签页和正文快照，并返回 `navigation_incomplete=true`。主文档未到达时返回 `browser_navigation_timeout`，网络失败和客户端重定向链上限分别返回 `browser_navigation_network_error` 和 `browser_navigation_chain_limit`。
 
 ### DeepSeek Search（原 API 引擎）
 

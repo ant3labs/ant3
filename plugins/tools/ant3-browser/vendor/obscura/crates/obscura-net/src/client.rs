@@ -1181,6 +1181,11 @@ impl ObscuraHttpClient {
                     if let Ok(p) = reqwest::Proxy::all(proxy.as_str()) {
                         builder = builder.proxy(p.no_proxy(reqwest::NoProxy::from_env()));
                     }
+                } else {
+                    #[cfg(target_os = "macos")]
+                    if let Some(proxy) = crate::macos_proxy::system_proxy() {
+                        builder = builder.proxy(proxy);
+                    }
                 }
 
                 builder.build().expect("failed to build HTTP client")
