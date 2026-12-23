@@ -137,7 +137,7 @@ impl Database {
     }
 }
 impl Database {
-    pub fn load_session_json(&self, id: &str) -> PResult<Value> {
+    pub fn load_session_json(&self, id: &str) -> PResult<Option<Value>> {
         let connection = self.lock()?;
         let body = connection
             .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
@@ -147,7 +147,6 @@ impl Database {
         body.map(|body| serde_json::from_str(&body))
             .transpose()
             .map_err(Into::into)
-            .map(|value| value.unwrap_or_else(|| json!({})))
     }
 
     pub fn save_session_fenced(
