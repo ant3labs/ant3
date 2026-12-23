@@ -60,6 +60,7 @@ pub use crate::limits::POOR_PRESET_FAILURES;
 /// atomicity). The wandering pool reproduces toward successful presets and
 /// starves out wasteful ones — colony composition emerges from experience.
 pub use crate::limits::SELF_SELECT_POOL_MAX;
+pub use crate::limits::SELF_SELECT_POOL_DEFAULT;
 
 /// Whether an idle peer responds to a task: probability s²/(s²+θ²) drawn
 /// against a uniform sample in [0,1). Deterministic given the sample.

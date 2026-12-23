@@ -9,7 +9,7 @@ use ant3_storage::now;
 use ant3_core::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;
-use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_MAX};
+use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
 use ant3_core::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,
@@ -59,6 +59,7 @@ pub struct Settings {
     pub review_level: ant3_core::collaboration::ReviewLevel,
     pub collaboration_preferences: ant3_core::collaboration::Preferences,
     pub default_work_ant: String,
+    pub concurrency: ConcurrencySettings,
     pub traces: TraceSettings,
     pub self_select: SelfSelectSettings,
     pub energy: EnergySettings,
@@ -74,6 +75,7 @@ impl Default for Settings {
             review_level: Default::default(),
             collaboration_preferences: Default::default(),
             default_work_ant: AntKind::Worker.preset().0.into(),
+            concurrency: ConcurrencySettings::default(),
             traces: TraceSettings::default(),
             self_select: SelfSelectSettings::default(),
             energy: EnergySettings::default(),
@@ -98,6 +100,22 @@ pub struct SelfSelectSettings {
     pub enabled: bool,
     pub pool_max: i64,
     pub poor_failures: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConcurrencySettings {
+    pub max_concurrent_runs: i64,
+    pub max_agents_per_root: i64,
+}
+
+impl Default for ConcurrencySettings {
+    fn default() -> Self {
+        Self {
+            max_concurrent_runs: ant3_core::limits::DEFAULT_MAX_CONCURRENT_RUNS as i64,
+            max_agents_per_root: ant3_core::limits::DEFAULT_MAX_AGENTS_PER_ROOT as i64,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,7 +145,7 @@ impl Default for SelfSelectSettings {
     fn default() -> Self {
         Self {
             enabled: env_on("ANT3_SELF_SELECT"),
-            pool_max: SELF_SELECT_POOL_MAX as i64,
+            pool_max: SELF_SELECT_POOL_DEFAULT as i64,
             poor_failures: POOR_PRESET_FAILURES as i64,
         }
     }
@@ -195,6 +213,7 @@ impl Settings {
                 "collaboration" => settings.collaboration = serde_json::from_str(body)?,
                 "collaboration_preferences" => settings.collaboration_preferences = serde_json::from_str(body)?,
                 "default_work_ant" => settings.default_work_ant = serde_json::from_str(body)?,
+                "concurrency" => settings.concurrency = serde_json::from_str(body)?,
                 "traces" => settings.traces = serde_json::from_str(body)?,
                 "self_select" => settings.self_select = serde_json::from_str(body)?,
                 "energy" => settings.energy = serde_json::from_str(body)?,
@@ -214,6 +233,7 @@ impl Settings {
             ("collaboration", json!(self.collaboration)),
             ("collaboration_preferences", json!(self.collaboration_preferences)),
             ("default_work_ant", json!(self.default_work_ant)),
+            ("concurrency", serde_json::to_value(&self.concurrency)?),
             ("traces", serde_json::to_value(&self.traces)?),
             ("self_select", serde_json::to_value(&self.self_select)?),
             ("energy", serde_json::to_value(&self.energy)?),
@@ -258,6 +278,12 @@ impl Settings {
         {
             return Err(fault(400, "invalid_settings"));
         }
+        let c = &self.concurrency;
+        if !(1..=ant3_core::limits::MAX_CONCURRENT_RUNS as i64).contains(&c.max_concurrent_runs)
+            || !(1..=ant3_core::limits::MAX_AGENTS_PER_ROOT as i64).contains(&c.max_agents_per_root)
+        {
+            return Err(fault(400, "invalid_settings"));
+        }
         let e = &self.energy;
         if !(1..=ant3_core::energy::ENERGY_MAX).contains(&e.default_budget)
             || !(0..=ant3_core::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
@@ -275,6 +301,7 @@ impl Settings {
             "review_level": self.review_level,
             "collaboration_preferences": self.collaboration_preferences,
             "default_work_ant": self.default_work_ant,
+            "concurrency": self.concurrency,
             "traces": self.traces,
             "self_select": self.self_select,
             "energy": self.energy,
@@ -315,6 +342,12 @@ impl Store {
 
     pub fn settings_config(&self) -> PResult<Settings> {
         Settings::from_rows(&self.database().settings_rows()?)
+    }
+    pub fn max_concurrent_runs(&self) -> PResult<usize> {
+        Ok(self.settings_config()?.concurrency.max_concurrent_runs as usize)
+    }
+    pub fn max_agents_per_root(&self) -> PResult<usize> {
+        Ok(self.settings_config()?.concurrency.max_agents_per_root as usize)
     }
     pub fn settings(&self) -> PResult<Value> {
         Ok(self.settings_config()?.to_json())

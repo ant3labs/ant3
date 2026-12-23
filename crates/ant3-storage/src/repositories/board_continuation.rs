@@ -19,6 +19,7 @@ pub struct ContinueBoardTaskCommand<'a> {
     pub previous: &'a Value,
     pub at: i64,
     pub max_active_roots: usize,
+    pub max_agents_per_root: usize,
     pub recent_reviews: usize,
     pub notes_limit: usize,
 }
@@ -105,6 +106,7 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
                 snapshot: route.snapshot,
                 prompt: route.prompt,
                 max_workers: route.max_workers,
+                max_agents_per_root: route.max_agents_per_root,
                 max_instances: route.max_instances,
                 at: command.at,
             },

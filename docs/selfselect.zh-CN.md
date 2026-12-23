@@ -4,7 +4,7 @@
 
 ## 机制
 
-- **游走待命池**：默认上限 64 个待命实例。池成分按验证经验繁殖——各 Preset 份额 ∝ (成功数+1)（Laplace 平滑，新 Preset 有机会），达到 poor_failures（默认 3）且没有成功记录的 Preset 退出待命池。池成分本身是涌现的，不是人预定义。
+- **游走待命池**：默认上限 16 个待命实例，可通过 `self_select.pool_max` 调高到 256。池成分按验证经验繁殖——各 Preset 份额 ∝ (成功数+1)（Laplace 平滑，新 Preset 有机会），达到 poor_failures（默认 3）且没有成功记录的 Preset 退出待命池。池成分本身是涌现的，不是人预定义。
 - **阈值响应**：每个待命个体对开放任务计算刺激（痕迹浓度/(1+拥挤)），以自己的成本调整阈值做 s²/(s²+θ²) 概率响应（splitmix64 种子化抽样）。专家响应弱刺激，新手只抢强任务。
 - **原子竞争**：响应者先插入 Run，再以 `UPDATE … WHERE state='pending' AND route_state='unassigned'` 门控认领；败者回滚 Run。同一任务至多一个有效执行者。
 看[内核开关与调参清单](kernel-settings.zh-CN.md)了解参数、启动方式和升级兼容性。

@@ -59,7 +59,7 @@ pub(super) async fn service(
             let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_worker::Scratch::enabled(store) {
                 store.claim_workspace_run(worker,LEASE_DURATION)?
             } else if member.is_some() {
-                store.claim_workshop_run(worker, LEASE_DURATION, ant3_platform::limits::WORKERS)?
+                store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?
             } else {
                 store.claim_remote_run(worker, LEASE_DURATION)?
             };

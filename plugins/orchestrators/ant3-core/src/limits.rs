@@ -1,11 +1,16 @@
 //! Colony coordination and task limits.
 pub const BOARD_ACTIVE_ROOTS: usize = 256;
+pub const DEFAULT_MAX_CONCURRENT_RUNS: usize = 16;
+pub const MAX_CONCURRENT_RUNS: usize = 256;
+pub const DEFAULT_MAX_AGENTS_PER_ROOT: usize = 4;
+pub const MAX_AGENTS_PER_ROOT: usize = 16;
 pub const BOARD_SPLIT_DEPTH: usize = 6;
 pub const BOARD_SPLIT_CHILDREN: usize = 128;
 pub const REWORK_CHAIN_LIMIT: usize = 8;
 pub const REWORK_COOLDOWN_BASE_MS: i64 = 60_000;
 pub const REWORK_COOLDOWN_MAX_MS: i64 = 900_000;
-pub const SELF_SELECT_POOL_MAX: usize = 64;
+pub const SELF_SELECT_POOL_DEFAULT: usize = 16;
+pub const SELF_SELECT_POOL_MAX: usize = 256;
 pub const POOR_PRESET_FAILURES: u32 = 3;
 pub const TRACE_HALF_LIFE_MS: i64 = 30 * 60 * 1000;
 pub const TRACE_MAX_STRENGTH: f64 = 100.0;

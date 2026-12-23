@@ -189,7 +189,7 @@ pub async fn up_with_sharing_until(
         api: format!("http://127.0.0.1:{}/api/v1", daemon.port),
         token_file: data_dir.join("token"),
         data_dir,
-        worker_slots: ant3_platform::limits::WORKERS,
+        worker_slots: daemon.store.max_concurrent_runs()?,
         instance_quota: ant3_platform::limits::INSTANCES,
         sharing_listeners: sharing
             .as_ref()
@@ -362,7 +362,6 @@ pub async fn start_with_desktop_preferences(
         worker_stop.clone(),
         acp.clone(),
         work_gate.clone(),
-        ant3_platform::limits::WORKERS,
     ));
     let state = App {
         store: store.clone(),

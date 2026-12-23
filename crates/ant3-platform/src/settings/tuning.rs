@@ -13,8 +13,10 @@ macro_rules! fields {
 fields! {
     "core_enabled","蚁群编排插件","关闭后停止接收新的蚁群工作，在途执行收尾，直接执行保持可用。";
     "collaboration","允许协作","新任务可共享线索和招募同伴。关闭后新任务单独执行。";
+    "concurrency.max_concurrent_runs","全局执行并发","1–256 个同时执行的 Run。默认 16。设置变更从下一轮调度生效。";
+    "concurrency.max_agents_per_root","单根任务协作宽度","1–16 只同时参与同一根任务。默认 4。";
     "self_select.enabled","待命蚂蚁自选认领","协作任务由待命蚂蚁竞争认领。关闭时使用默认分派。";
-    "self_select.pool_max","待命池上限","1–64 个实例。仅自选模式使用。";
+    "self_select.pool_max","待命池上限","1–256 个实例。仅自选模式使用。默认 16。";
     "self_select.poor_failures","淘汰阈值","1–100 次。没有成功记录且失败达到此值的预设退出待命池。";
     "traces.exploration","探索候选任务","分派排序时允许探索较弱的线索。自选认领有独立的响应机制。";
     "traces.half_life_minutes","信息素半衰期","1–1440 分钟。时间越短，旧线索消退越快。";

@@ -13,6 +13,7 @@ pub struct ProvisionBoardTaskCommand<'a> {
     pub snapshot: &'a str,
     pub prompt: &'a str,
     pub max_workers: usize,
+    pub max_agents_per_root: usize,
     pub max_instances: usize,
     pub at: i64,
 }
@@ -43,13 +44,19 @@ pub fn provision_in_tx(tx: &Transaction<'_>, command: &ProvisionBoardTaskCommand
     if active >= command.max_workers {
         return Err(fault(409, "board_worker_capacity"));
     }
+    let root = task["root_id"].as_str().ok_or_else(|| fault(500, "invalid_board_task"))?;
+    let root_active: usize = tx.query_row(
+        "SELECT count(*) FROM board_members a JOIN runs r ON r.id=a.run_id WHERE a.root_id=? AND r.state IN ('queued','running','waiting')",
+        [root],
+        |row| row.get(0),
+    )?;
+    if root_active >= command.max_agents_per_root {
+        return Err(fault(409, "board_root_worker_capacity"));
+    }
     let used = crate::repositories::fleets::quota_used(tx)?;
     if used >= command.max_instances {
         return Err(fault(409, "instance_quota_exceeded"));
     }
-    let root = task["root_id"]
-        .as_str()
-        .ok_or_else(|| fault(500, "invalid_board_task"))?;
     let (budget, reserved, spent, refunded) =
         crate::repositories::energy::balance(tx, root)?;
     if budget + refunded - spent - reserved <= 0 {

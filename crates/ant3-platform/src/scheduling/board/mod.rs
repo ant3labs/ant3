@@ -427,6 +427,8 @@ impl Store {
         } else {
             None
         };
+        let max_workers = self.max_concurrent_runs()?;
+        let max_agents_per_root = self.max_agents_per_root()?;
         let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
             ant3_storage::repositories::board_publish::RoutePublication {
                 name,
@@ -434,7 +436,8 @@ impl Store {
                 snapshot,
                 prompt,
                 reason: "operator_directed_follow_up",
-                max_workers: crate::limits::WORKERS,
+                max_workers,
+                max_agents_per_root,
                 max_instances: crate::limits::INSTANCES,
             }
         });
@@ -580,6 +583,8 @@ impl Store {
             } else {
                 None
             };
+            let max_workers = self.max_concurrent_runs()?;
+            let max_agents_per_root = self.max_agents_per_root()?;
             let route = route_storage.as_ref().map(|(name, version, snapshot, prompt)| {
                 ant3_storage::repositories::board_publish::RoutePublication {
                     name,
@@ -587,7 +592,8 @@ impl Store {
                     snapshot,
                     prompt,
                     reason: "operator_directed_follow_up",
-                    max_workers: crate::limits::WORKERS,
+                    max_workers,
+                    max_agents_per_root,
                     max_instances: crate::limits::INSTANCES,
                 }
             });
@@ -614,6 +620,7 @@ impl Store {
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     at: now(),
                     max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                    max_agents_per_root: self.max_agents_per_root()?,
                     recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
                     notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
                 },
@@ -1114,7 +1121,8 @@ impl Store {
                 target_snapshot: &target_snapshot,
                 prompt: &prompt,
                 reason: "Public lookup required after clarification",
-                max_workers: crate::limits::WORKERS,
+                max_workers: self.max_concurrent_runs()?,
+                max_agents_per_root: self.max_agents_per_root()?,
                 max_instances: crate::limits::INSTANCES,
                 at: now(),
             },
@@ -1180,7 +1188,8 @@ impl Store {
                 reason,
                 snapshot: &snapshot,
                 prompt: &prompt,
-                max_workers: crate::limits::WORKERS,
+                max_workers: self.max_concurrent_runs()?,
+                max_agents_per_root: self.max_agents_per_root()?,
                 max_instances: crate::limits::INSTANCES,
                 at: now(),
             },

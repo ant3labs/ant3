@@ -64,6 +64,7 @@ pub struct RoutePublication<'a> {
     pub prompt: &'a str,
     pub reason: &'a str,
     pub max_workers: usize,
+    pub max_agents_per_root: usize,
     pub max_instances: usize,
 }
 
@@ -223,6 +224,7 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 snapshot: route.snapshot,
                 prompt: route.prompt,
                 max_workers: route.max_workers,
+                max_agents_per_root: route.max_agents_per_root,
                 max_instances: route.max_instances,
                 at: command.at,
             },

@@ -7,7 +7,7 @@ Mac Debug 选择「设置 → 开发者 → 内核参数」。页面连接本机
 在 Mac 上退出图形应用后，可从终端带参数打开 Debug 应用。保持应用管理本机 daemon 的方式。
 
 ```sh
-open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel self_select.pool_max=4
+open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 --kernel concurrency.max_agents_per_root=4 --kernel self_select.enabled=true --kernel self_select.pool_max=16
 ```
 
 独立 CLI 部署可在启动命令后增加同名参数，例如 `ant3 up --kernel traces.half_life_minutes=15 --kernel traces.exploration=true`。独立 CLI 在工作线程启动前写入，Mac 应用在首次连接本机内核后写入一次，不会因重连反复覆盖。Mac 参数不可和外部运行时或自选数据目录混用。
@@ -20,7 +20,9 @@ open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel se
 | --- | --- | --- |
 | collaboration | true | 新任务发布时记录协作意愿。关闭后新任务单兵执行，已认领任务保留。 |
 | self_select.enabled | false | 协作任务由待命池竞争认领。关闭时走默认工蚁和候选选型，回收空闲待命实例。 |
-| self_select.pool_max | 64 | 1–64。按经验分配待命实例份额，实际数量受容量和候选限制。 |
+| concurrency.max_concurrent_runs | 16 | 1–256。全局同时执行的 Run 数量，设置变更从下一轮调度生效。 |
+| concurrency.max_agents_per_root | 4 | 1–16。同一根任务同时占用的 Agent 数量。 |
+| self_select.pool_max | 16 | 1–256。按经验分配待命实例份额，实际数量受容量和候选限制。 |
 | self_select.poor_failures | 3 | 1–100。预设无成功记录且失败累计达到阈值时退出待命池。 |
 | traces.exploration | false | 在常规候选排序中加入探索。自选模式有独立响应概率。 |
 | traces.half_life_minutes | 30 | 1–1440。读取和续写时计算衰减。 |
@@ -91,7 +93,7 @@ open /Applications/Ant3.app --args --kernel self_select.enabled=true --kernel se
 | 检索与命令 | ANT3_SEARCH_URL、ANT3_SEARCH_API_URL、ANT3_SEARCH_API_KEY、ANT3_WEB_PROXY、ANT3_SHELL_CWD。未设置 `ANT3_SEARCH_API_URL` 时，已保存的 DeepSeek 官方模型服务密钥供显式 `engine="deepseek"`（旧 `engine="api"` 仍兼容）调用 `/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先。ANT3_WORKSPACE 是命令运行时提供的工作目录。外部执行器环境按继承名单传递。 |
 | 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。主执行使用提供方上下文管理、compact_tool_history_v1 和 lean_web_history。compact_web_history_v1/v2/v3、stable_web_history 保留历史会话解释能力。 |
 | 编译特性 | ant3-computer-use/native、ant3-mcp/mcp 提供平台能力。debug_assertions 区分开发者页面和遥测配置。 |
-| 固定边界 | 实例、工作线程、分解深度、单次工作坊容量和重试上限见[内核常量](../crates/ant3-platform/src/limits.rs)。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
+| 固定边界 | 实例配额、分解深度、单次工作坊容量和重试上限见[内核常量](../plugins/orchestrators/ant3-core/src/limits.rs)。执行并发、单根协作宽度和待命池使用 settings，可通过 `--kernel` 或设置 API 修改。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
 
 ## 升级与检查
 

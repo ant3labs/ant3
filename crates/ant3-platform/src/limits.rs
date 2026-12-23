@@ -1,6 +1,5 @@
 //! Host instance capacity, profile, conversation and directory limits.
 pub const INSTANCES: usize = 1_024;
-pub const WORKERS: usize = 64;
 pub const FLEET_MAX_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
 pub const CHAT_MESSAGE_BYTES: usize = 64 * 1024;
 pub const CHAT_COMMAND_KEY_BYTES: usize = 128;

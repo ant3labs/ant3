@@ -36,7 +36,6 @@ fn heartbeat(
 struct WorkerServices {
     acp: AcpSource,
     work_gate: WorkGate,
-    capacity: usize,
 }
 
 pub async fn worker_loop_with_work_gate(
@@ -46,7 +45,6 @@ pub async fn worker_loop_with_work_gate(
     shutdown: CancellationToken,
     acp: impl Into<AcpSource>,
     work_gate: WorkGate,
-    capacity: usize,
 ) {
     run_workers(
         store,
@@ -56,7 +54,6 @@ pub async fn worker_loop_with_work_gate(
         WorkerServices {
             acp: acp.into(),
             work_gate,
-            capacity,
         },
     )
     .await;
@@ -70,7 +67,6 @@ async fn run_workers(
     WorkerServices {
         acp,
         work_gate,
-        capacity,
     }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
@@ -89,6 +85,9 @@ async fn run_workers(
         }
         let (_, active_models) = store.configured_models(&models);
         let executors = acp.snapshot();
+        let capacity = store
+            .max_concurrent_runs()
+            .unwrap_or(ant3_core::limits::DEFAULT_MAX_CONCURRENT_RUNS);
         if tasks.len() < capacity {
             let claim = {
                 let admission = tokio::select! {

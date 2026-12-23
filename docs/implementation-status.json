@@ -55,7 +55,7 @@
     "name": "有限批量实例化",
     "phase": "P1",
     "status": "implemented",
-    "detail": "HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留，幂等重试复用原回执。",
+    "detail": "HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留。默认同时执行 16 个 Run，单根任务默认 4 只蚂蚁，自选待命池默认 16 个实例，均可通过 settings 调高到各自硬上限。幂等重试复用原回执。",
     "source": [
       "crates/ant3-platform/src/control/fleets.rs",
       "crates/ant3-platform/src/storage/sqlite.rs"

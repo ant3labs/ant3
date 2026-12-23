@@ -39,7 +39,7 @@ impl Store {
             worker_id,
             duration,
             true,
-            capacity.min(crate::limits::WORKERS),
+            capacity.min(self.max_concurrent_runs()?),
             true,
             false,
         )
@@ -49,7 +49,7 @@ impl Store {
         worker: &str,
         duration: Duration,
     ) -> PResult<Option<ClaimedRun>> {
-        self.claim_execution(worker, duration, true, crate::limits::WORKERS, true, true)
+        self.claim_execution(worker, duration, true, self.max_concurrent_runs()?, true, true)
     }
     fn claim_execution(
         &self,

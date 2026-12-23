@@ -338,7 +338,7 @@ impl Store {
             model,
             now(),
             now() + 35000,
-            crate::limits::WORKERS,
+            self.max_concurrent_runs()?,
             crate::limits::INSTANCES,
         )
     }
