@@ -4,6 +4,18 @@
 
 ## 1. 三个 crate 在最终形态中的位置
 
+### 组件名称与运行进程
+
+| 名称 | 含义 |
+| --- | --- |
+| Platform（`ant3-platform`） | 平台控制面，负责应用状态、执行申请和编排。可以用「Ant³ Platform 服务」指代对外提供完整平台能力的运行实例。 |
+| Server（`ant3-server`） | 平台服务的对外接入和装配层。App 的业务请求经 Server HTTP API 进入 Platform，Rust 客户端通过 `ant3_server::contracts` 共享服务契约。 |
+| daemon | 平台服务的后台运行实例，装配 Server、Platform、Worker、Storage 及所选插件。`ant3_server::Daemon` 是该运行实例的 Rust 生命周期句柄。 |
+
+当前 macOS 从 `.app` 正常启动时，GUI 进程通过用户登录会话的 launchd 作业 `com.ant3labs.desktop.runtime` 启动后台进程。后台进程复用 App 可执行文件，以 `--app-daemon` 参数进入服务模式，调用 `ant3_server::start_with_desktop_preferences` 启动 HTTP Server 和平台运行时。GUI 退出后，该进程可继续运行。CLI 的 `ant3 up` 也可独立装配此服务。桌面开发模式还支持进程内嵌入，在这种模式下 `Daemon` 句柄管理的是进程内服务。
+
+从 App 的视角，连接目标统一称为 Server，本机和远端遵循相同的服务协议。描述平台整体能力时使用 Platform，描述后台运行及启停时使用 daemon。后续可评估将运行实例的命名统一为 Platform 服务，本阶段沿用现有 crate、Rust 类型、命令和 launchd 标识。
+
 ```mermaid
 flowchart TB
     Client["macOS / iOS / CLI / MCP Client"] --> Server["ant3-server\nHTTP daemon / auth / transport"]

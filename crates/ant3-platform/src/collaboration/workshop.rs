@@ -9,6 +9,10 @@ pub mod board {
     pub use crate::core_host::board::*;
 }
 
+pub mod preferences {
+    pub use crate::core_host::collaboration::{Dimension, GROUPS, Group, Preferences, ReviewLevel};
+}
+
 pub mod roles {
     pub use crate::core_host::roles::*;
 }

@@ -9,16 +9,16 @@ impl Database {
             .query_row(
                 "SELECT route_catalog FROM linked_environments WHERE id=?",
                 [environment_id],
-                |row| row.get(0),
+                |row| row.get::<_, Option<String>>(0),
             )
-            .optional()?)
+            .optional()?
+            .flatten())
     }
 
     pub fn save_linked_route_catalog(&self, environment_id: &str, catalog: &str) -> PResult<()> {
         self.immediate_transaction(|tx| {
             tx.execute(
-                "INSERT INTO linked_environments(id,route_catalog) VALUES(?,?)
-                 ON CONFLICT(id) DO UPDATE SET route_catalog=excluded.route_catalog",
+                "UPDATE linked_environments SET route_catalog=?2 WHERE id=?1",
                 rusqlite::params![environment_id, catalog],
             )?;
             Ok(())
