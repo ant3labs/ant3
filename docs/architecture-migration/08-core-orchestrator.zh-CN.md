@@ -51,6 +51,8 @@ Core 的 workspace 依赖仅为 `ant3-plugin-api` 。依赖检查禁止 Core 触
 
 Platform 的路由入口现在通过可选的 `ant3-plugin-api::orchestrator::PresetRouter` 扩展获取普通工具目录、Preset catalog 过滤和默认路由判断。基础 `Orchestrator` trait 不包含 Board、Workshop、Preset 或任务图概念。Core 提供 `PresetRouter` 实现，其他编排插件可以只实现基础 Orchestrator 并注册自己的 Capability。
 
+新增编排插件的最小边界是实现 `Plugin` 和空的 `Orchestrator` 标记契约，声明自己的 `Capability`。只有需要 Ant³ 默认 Preset 路由时才实现 `PresetRouter`。因此没有 Board 概念的编排模式不需要引入 Board 类型、Workshop 状态或 Core 的蚁群规则。
+
 ## 第一批运行路径
 
 ```mermaid
