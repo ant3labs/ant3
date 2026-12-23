@@ -53,6 +53,8 @@ Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrato
 
 任务容量、消息、审查、能量、会话和分页限制已提升到 `ant3-plugin-api::orchestrator::limits`。Core 保留同名重导出，Platform 不再从 Core 实现读取这组稳定参数。
 
+角色身份、角色权限、ReviewLevel 和协作偏好也已提升到 `ant3-plugin-api::orchestrator::{roles,collaboration}`。Core 保留重导出，配置和控制面直接使用公共契约对象。
+
 ## 第一批运行路径
 
 ```mermaid

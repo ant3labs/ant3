@@ -17,7 +17,7 @@ use crate::{
     settings::Settings,
     store::Store,
 };
-use ant3_core::roles::AntKind;
+use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;

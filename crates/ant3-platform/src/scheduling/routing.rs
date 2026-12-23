@@ -1,7 +1,7 @@
 //! Preset selection is a control-plane decision; it grants no Agent authority.
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_storage::now;
-use ant3_core::roles::AntKind;
+use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_models::Protocol;
 use crate::{
     models::{Models, Provider},

@@ -5,7 +5,7 @@
 //! a pass or request changes under a bounded rework budget.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_core::roles::AntKind;
+use ant3_plugin_api::orchestrator::roles::AntKind;
 use crate::identity::new_id;
 use crate::{
     store::Store,

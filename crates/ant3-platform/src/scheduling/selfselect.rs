@@ -11,7 +11,7 @@ use crate::{
     settings::{SelfSelectSettings, Settings},
     store::Store,
 };
-use ant3_core::roles::AntKind;
+use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use serde_json::{Value, json};

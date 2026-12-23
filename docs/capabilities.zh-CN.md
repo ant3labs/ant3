@@ -228,6 +228,10 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
+│   │   ├── orchestrator/
+│   │   │   ├── collaboration.rs
+│   │   │   ├── limits.rs
+│   │   │   └── roles.rs
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs

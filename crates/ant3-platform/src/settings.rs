@@ -6,7 +6,7 @@
 //! saved, the stored value wins.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_core::roles::AntKind;
+use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;
 use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
@@ -48,7 +48,7 @@ impl Store {
 }
 
 pub mod tuning;
-pub use ant3_core::roles::AntPermissions;
+pub use ant3_plugin_api::orchestrator::roles::AntPermissions;
 pub use ant3_plugin_api::permissions::ExecutionPermissions;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,8 +56,8 @@ pub use ant3_plugin_api::permissions::ExecutionPermissions;
 pub struct Settings {
     pub core_enabled: bool,
     pub collaboration: bool,
-    pub review_level: ant3_core::collaboration::ReviewLevel,
-    pub collaboration_preferences: ant3_core::collaboration::Preferences,
+    pub review_level: ant3_plugin_api::orchestrator::collaboration::ReviewLevel,
+    pub collaboration_preferences: ant3_plugin_api::orchestrator::collaboration::Preferences,
     pub default_work_ant: String,
     pub concurrency: ConcurrencySettings,
     pub traces: TraceSettings,

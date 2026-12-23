@@ -48,7 +48,7 @@ DP 描述当前实际承担这些功能的物理设计单元。这里按依赖�
 
 | 编号 | 设计参数 | 当前实现 | 主要责任 |
 | --- | --- | --- | --- |
-| DP-01 | Plugin API 与 Plugin Host | `crates/ant3-plugin-api`、`crates/ant3-plugin-host` | 插件清单、共享契约、能力授权、调用、生命周期、撤销和 Orchestrator 共享限制 |
+| DP-01 | Plugin API 与 Plugin Host | `crates/ant3-plugin-api`、`crates/ant3-plugin-host` | 插件清单、共享契约、能力授权、调用、生命周期、撤销、Orchestrator 限制、角色和协作配置 |
 | DP-02 | Storage | `crates/ant3-storage` | `ant3.db`、DDL、SQL、迁移、事务、Repository 和持久状态读写 |
 | DP-03 | Entry Host | `crates/ant3-server`、`crates/ant3-cli` | HTTP、认证、daemon 装配、本机 CLI、对外 MCP 入口和 transport composition |
 | DP-04 | Platform Control Plane | `crates/ant3-platform` | Preset、任务板、容量、控制面决策、业务编排和 Worker 装配入口 |

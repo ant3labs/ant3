@@ -10,7 +10,7 @@ pub mod board {
 }
 
 pub mod roles {
-    pub use ant3_core::roles::*;
+    pub use ant3_plugin_api::orchestrator::roles::*;
 }
 
 pub mod messaging {

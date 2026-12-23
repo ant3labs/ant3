@@ -38,7 +38,7 @@ impl Skill for UserSkill {
 }
 
 fn reserved(name: &str) -> bool {
-    ant3_core::roles::skill_options(BUILTINS).contains(&name)
+    ant3_plugin_api::orchestrator::roles::skill_options(BUILTINS).contains(&name)
         || matches!(name, "skill_load" | "tool_load")
 }
 
@@ -81,7 +81,7 @@ fn skill_list_storage(store: &Store, name: Option<&str>) -> PResult<Value> {
     }
     Ok(json!({
         "items":store.database().user_skill_summaries()?,
-        "reserved":ant3_core::roles::skill_options(BUILTINS)
+        "reserved":ant3_plugin_api::orchestrator::roles::skill_options(BUILTINS)
     }))
 }
 
