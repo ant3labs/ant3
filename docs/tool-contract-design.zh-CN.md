@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：全量盘点与分阶段设计稿
+状态：阶段 0 已完成，全量改名策略已确定
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -337,7 +337,7 @@ Prompt 和 Skill 里的工具名属于模型可见契约。改名后需要更新
 
 ### 0.5.9 macOS、iOS 和生成文档中的工具引用
 
-App 仓库没有定义 Worker 的 ToolSpec，也不负责组装工具。它保存工具活动展示、工具选择、审批提示和旧名称兼容逻辑，必须在工具改名阶段同步更新。
+App 仓库没有定义 Worker 的 ToolSpec，也不负责组装工具。它保存工具活动展示、工具选择和审批提示，必须在工具改名阶段同步更新。
 
 ```text
 ../ant3-app/apps/macos/src/chat.rs
@@ -376,6 +376,12 @@ Cargo.lock
 这些文件的职责是生成能力清单、检查包边界或校验交付状态。它们不实现工具，但工具包、目录和名称变化时必须重新生成或检查。
 
 ## 0.6 收拢、改名和新增方案
+
+### 全量改名政策
+
+本轮改名采用直接切换策略。运行时不接受旧名称输入，代码中不注册旧名别名，不同时暴露旧名和目标名，不维护旧事件写入分支。旧名称只出现在阶段 0 基线和历史证据中，便于确认扫描覆盖范围。
+
+完整当前名称、目标名称、Owner 和文件基线见 [docs/tool-inventory-baseline.zh-CN.md](tool-inventory-baseline.zh-CN.md)。
 
 ### 应收拢到 `plugins/` 的内容
 
@@ -421,8 +427,19 @@ Cargo.lock
 | `platform.schedule.*`、`platform.skill.*` | `schedule.*`、`skill.*` | Automation 工具 |
 | `platform.colony_environment.search` | `knowledge.search` | 移入 Knowledge 插件 |
 | `platform.imported_history.lookup` | `history.lookup` | 移入 Memory 插件 |
+| `tool_load` | `tool.load` | Harness 控制工具 |
+| `skill_load` | `skill.load` | Harness 控制工具 |
+| `browser` | `browser.session` | 有状态 Browser 工具 |
+| `computer_use` | `desktop.control` | macOS 系统交互工具 |
 
-`tool_load`、`skill_load`、`browser`、`computer_use` 暂时保留原有名称。它们分别属于 Harness 固定控制、技能加载、有状态浏览器和系统交互入口，首批改名收益低于协议迁移成本。
+以下工具也纳入第一轮全量改名，不保留原名称：
+
+- `tool_load` -> `tool.load`
+- `skill_load` -> `skill.load`
+- `browser` -> `browser.session`
+- `computer_use` -> `desktop.control`
+
+它们分别属于 Harness 固定控制、有状态浏览器和系统交互入口。目标名称会在 ToolSpec、Harness、权限、事件和 App 展示中同时切换。
 
 ### 明确不新增的入口
 
@@ -494,7 +511,7 @@ Run、Task、Instance、权限、工作区根目录、调用 ID 和幂等作用�
 | `ant3-search` / `ant3-browser` | `plugins/tools/ant3-search/src/lib.rs`、`web/mod.rs`；`plugins/tools/ant3-browser/src/lib.rs` | 网页搜索、读取及来源登记；当前由 Worker 为同一 Run 创建共享 Research 状态 |
 | `ant3-shell` / `ant3-filesystem` | `plugins/tools/ant3-shell/src/`；`plugins/tools/ant3-filesystem/src/` | Shell 与文件工具的调用契约和执行；工作区历史适配位于 `crates/ant3-worker/src/workspaces/changes.rs` |
 | `ant3-models` | `plugins/models/ant3-models/src/openai_responses/request.rs`、`openai_compatible/request.rs`、`anthropic/request.rs` | 将 Harness 提供的工具 Schema 和模型调用映射到不同 Provider 协议 |
-| `ant3-server` | `crates/ant3-server/src/api/` | HTTP/事件入口，客户端状态读取与协议兼容，调用 Platform |
+| `ant3-server` | `crates/ant3-server/src/api/` | HTTP/事件入口，客户端状态读取和工具事件查询，调用 Platform |
 
 目前负责组装工具的包是 `ant3-worker`。`runner.rs` 的 Run 执行入口创建 `PluginHost`，构造 Core、Session、Search、Browser、Shell、Filesystem 等具体插件，按 Run 的权限与作用域过滤能力；`plugins.rs::register_plugin_tools` 调用 `PluginHost::register`、`start`、`authorize`，取得授权后的 Capability 并适配为 Harness 的 Tool。`ant3-harness` 的 `Registry::tool()` 接收该集合，`engine.rs` 将 ToolSpec 给模型并调用相应 Tool。`ant3-plugin-api` 是各包共用的类型契约。
 
@@ -626,7 +643,7 @@ Host 在执行前将模型调用封装为内部调用上下文。下面是设计
 }
 ```
 
-`operation_key` 推荐由 Runtime 基于 Run 和 Call 生成。已有工具如果必须支持显式 `command_key`，可以在兼容阶段继续接受模型字段，同时优先使用 Runtime 生成值。
+`operation_key` 推荐由 Runtime 基于 Run 和 Call 生成。改名后不再接受旧的显式字段别名。`command_key` 只有在工具业务确实需要模型提供幂等键时才保留，Runtime 负责生成其作用域和调用关联。
 
 ### 4.3 调用生命周期
 
@@ -660,7 +677,7 @@ sequenceDiagram
 
 来源登记不再作为普通模型工具。`web.read` 成功后由 Runtime 生成 `source_ref` 并更新来源目录。`core.note.save`、知识收割和交付引用只接受 Runtime 产生的来源或 Trace 引用。运行时负责检查来源属于当前 Run、来源可读、来源没有被搜索线索替代以及来源尚未登记。
 
-兼容期可以接受旧 `digest` 字段，但应标记为旧接口并在 ToolSpec 中隐藏。兼容字段最终移除的条件是客户端、Preset 和历史 Session 都能完成引用迁移。
+旧 `digest` 字段不再进入新的 ToolSpec。来源登记完全由 Runtime 产生的 `source_ref` 驱动。
 
 ### 5.2 Board 笔记
 
@@ -723,7 +740,7 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 | 阶段 | 目标 | 主要改动包和目录 | 验收重点 |
 | --- | --- | --- | --- |
-| 0 | 固定全量清单和旧名称基线 | 本文、`rg` 扫描清单、`ant3-harness` 事件查询、`ant3-storage` 查询 | 所有工具名称都能定位到 owner、装配点、权限点、持久化点和展示点 |
+| 0 | 固定全量清单和旧名称基线 | 本文、`docs/tool-inventory-baseline.zh-CN.md`、`ant3-harness` 事件查询、`ant3-storage` 查询 | 所有工具名称都能定位到 owner、装配点、权限点、持久化点和展示点 |
 | 1 | 收拢工具 owner | 新增 `plugins/knowledge/ant3-knowledge`、`plugins/memory/ant3-memory`，整理 Workspace package | Worker 不再直接定义知识和历史工具，插件 manifest 与 Host trait 对齐 |
 | 2 | 整理 Worker 工具装配 | `crates/ant3-worker/src/tool_assembly/`，由 `runner.rs`、`plugins.rs`、`local.rs`、`interaction/mod.rs`、`tool_hosts.rs` 收拢 | 按 Run 的工具选择仍只有 Worker 一个入口，Plugin Host 不出现业务判断 |
 | 3 | 建立 canonical 名称 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/tools/*`、`plugins/orchestrators/ant3-core/src/tools/`、`plugins/orchestrators/ant3-core/src/tools/access.rs` | 每个工具只有一个 canonical 名称，普通目录不暴露废弃或永远禁止的工具 |
@@ -733,13 +750,13 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 | 7 | 迁移外部协议和入口 | `plugins/integrations/ant3-mcp/`、`plugins/harnesses/ant3-acp/`、`crates/ant3-cli/src/mcp.rs`、`crates/ant3-server/src/api/worker.rs`、`crates/ant3-server/src/api/workshop/` | MCP、ACP、远程 Worker 和 Operator MCP 使用清晰的边界和版本协商 |
 | 8 | 更新 Prompt、Skill、文档和客户端 | `crates/ant3-worker/src/prompts.rs`、`plugins/harnesses/ant3-harness/src/prompts.rs`、`plugins/skills/`、`docs/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 模型、macOS App、iOS App 和管理客户端看到的名称与回执一致 |
 | 9 | 模型适配和真实推广 | `plugins/models/ant3-models/src/`、`plugins/harnesses/ant3-harness/`、`crates/ant3-server/src/api/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | Arche `gpt-6-luna` 以及其他能力等级模型在真实任务中完成首轮调用和恢复 |
-| 10 | 删除旧协议和完成收尾 | 全仓旧名称扫描、历史兼容层、文档和生成索引 | 旧名称只存在于明确的历史兼容边界，代码和新工具目录不再出现漂移 |
+| 10 | 删除旧协议和完成收尾 | 全仓旧名称扫描、目标名称校验、文档和生成索引 | 旧名称只存在于阶段 0 基线和历史证据中，代码和新工具目录只使用目标名称 |
 
 ### 阶段 0 · 固定全量清单和基线
 
-先记录每个工具的 canonical 名称、当前名称、来源文件、Plugin ID、Owner、是否模型可见、权限入口、远程入口、事件名称、Storage 查询和 UI 展示位置。基线任务覆盖普通调用、权限拒绝、远程调用、暂停恢复、交付、审查和来源登记。
+阶段 0 已完成。基线清单位于 [docs/tool-inventory-baseline.zh-CN.md](tool-inventory-baseline.zh-CN.md)。它记录每个工具的当前名称、目标名称、来源文件、Plugin ID、Owner、模型可见性、权限入口、远程入口、事件入口、Storage 查询和 App 展示位置。
 
-本阶段只增加报告和扫描结果，不改变工具行为。退出条件是旧名称扫描结果可以从事件、Preset、Prompt、Skill、MCP 和客户端展示位置复算。
+本阶段没有修改工具代码，只固定了全量改名边界和改名前的事实快照。退出条件已满足，下一阶段进入工具 owner 收拢。
 
 ### 阶段 1 · 将工具实现收拢到插件 owner
 
@@ -776,7 +793,7 @@ tool_assembly/hosts.rs
 
 ### 阶段 3 · 建立 canonical 工具名称
 
-按 `0.6` 的映射更新 ToolSpec 和 Plugin manifest。第一批处理 Core、Workspace、Filesystem、Shell、Web 和来源工具。`tool_load`、`skill_load`、Browser、Computer Use 保持原名，避免把执行控制和有状态交互入口混入普通改名批次。
+按 `0.6` 和阶段 0 基线的映射更新全部 ToolSpec 和 Plugin manifest。第一批覆盖 Core、Workspace、Filesystem、Shell、Web、来源、Harness 控制、Browser 和 Computer Use，所有模型可见工具都直接切换到目标名称。
 
 本阶段只改变名称和目录描述，不同时改变业务参数。退出条件是每个 ToolSpec、Plugin manifest 和权限判断只保留一个 canonical 名称。
 
@@ -852,7 +869,7 @@ macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 
 
 ### 阶段 10 · 删除旧协议和收尾
 
-执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。旧名称只保留在明确的历史读取或协议版本转换边界中。删除旧字段、临时兼容代码和重复目录前，先确认历史 Session、远程设备和 App API 已完成迁移。
+执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。旧名称只留在阶段 0 基线和历史证据中。清理旧字段、旧事件分支和重复目录后，代码、远程设备和 App API 只使用目标名称。
 
 
 ## 8. 建议的观测指标
@@ -879,7 +896,7 @@ macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 
 4. `information_source_record` 是否改为 `web.read` 成功后的 Runtime 自动登记。
 5. `workspace.artifact.import` 是否作为第一批新增入口。
 6. `source_ref` 是否使用 Run 作用域，是否需要支持跨 Run 的持久化来源引用。
-7. 旧名称是否只在 Server/MCP 协议转换层保留，Worker 内部不同时注册两套同义工具。
+7. 所有运行入口直接使用目标名称，Server、MCP、Worker 和 App 都不注册旧名称。
 8. Operator MCP 工具是否继续由 CLI 维护目录，`ant3-mcp` 只负责协议和外部工具集成。
 9. 首批真实验收是否覆盖来源登记、Board Note、Shell 工作区、Workspace Artifact、远程 Worker 和 Operator MCP。
 

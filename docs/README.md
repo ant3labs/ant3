@@ -26,6 +26,7 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
 | [插件化目标架构](plugin-architecture.zh-CN.md) · [全景图 SVG](images/plugin-architecture.zh-CN.svg) | 宿主与插件边界、直接执行与蚁群协作、ACP 双向接入、工具清单和存储归属 |
 | [工具调用契约与低门槛 Agent 设计](tool-contract-design.zh-CN.md) | Runtime 注入、结构化对象引用、可恢复错误、工具契约和分阶段执行计划 |
+| [工具名称基线](tool-inventory-baseline.zh-CN.md) | 阶段 0 的全量当前名称、目标名称、Owner、文件来源和改名影响面 |
 | [FR/DP 公理设计审查](axiomatic-design.zh-CN.md) | 当前实现的功能需求、设计参数、依赖矩阵和下三角判定 |
 | [架构串行迁移](architecture-migration/README.zh-CN.md) | 从基线、直接执行、Plugin Host 到最终 macOS / iOS App 接入的单线迁移计划 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
