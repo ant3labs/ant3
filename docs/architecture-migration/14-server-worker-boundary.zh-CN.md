@@ -10,6 +10,8 @@
 
 Workshop remote tool 的 Core 插件注册、Root-scoped capability 过滤和授权视图也已移到 `worker_runtime::workshop_tools`。Server worker handler 只保留请求校验、lease 归一化、传输回执和 HTTP 响应适配。
 
+模型服务发现和连接探测也已移到 `worker_runtime::discover_model_service` 与 `worker_runtime::test_model_service`。Server 只负责 HTTP 输入与响应映射。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]

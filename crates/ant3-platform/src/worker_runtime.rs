@@ -16,6 +16,28 @@ use std::sync::Arc;
 use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use ant3_plugin_api::lease::RunLease;
 use ant3_storage::error::fault;
+use ant3::Model;
+
+pub async fn discover_model_service(
+    store: &crate::store::Store,
+    input: crate::store::ModelServiceInput,
+) -> PResult<Vec<String>> {
+    let provider = std::sync::Arc::new(store.model_service_for_probe(input)?);
+    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-discovery")
+        .map_err(|error| fault(500, &error))?;
+    model.discover_models().await.map_err(|error| fault(error.status, &error.code))
+}
+
+pub async fn test_model_service(
+    store: &crate::store::Store,
+    input: crate::store::ModelServiceInput,
+) -> PResult<()> {
+    if input.models.is_empty() { return Err(fault(400, "model_required")); }
+    let provider = std::sync::Arc::new(store.model_service_for_probe(input)?);
+    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-probe")
+        .map_err(|error| fault(500, &error))?;
+    model.test_connection().await.map_err(|error| fault(error.status, &error.code))
+}
 
 pub fn workshop_tools(
     store: &crate::store::Store,

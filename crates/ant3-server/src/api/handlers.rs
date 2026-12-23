@@ -674,22 +674,11 @@ pub(super) async fn delete_model_service(State(app): State<App>, Path(id): Path<
 }
 
 pub(super) async fn discover_service_models(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Vec<String>>> {
-    use ant3::Model;
-    let provider = std::sync::Arc::new(app.store.model_service_for_probe(input)?);
-    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-discovery")
-        .map_err(|error| fault(500,&error))?;
-    Ok(Json(model.discover_models().await.map_err(|error| fault(error.status,&error.code))?))
+    Ok(Json(ant3_platform::worker_runtime::discover_model_service(&app.store, input).await?))
 }
 
 pub(super) async fn test_model_service(State(app): State<App>, Json(input): Json<ModelServiceInput>) -> PResult<Json<Value>> {
-    if input.models.is_empty() {
-        return Err(fault(400, "model_required"));
-    }
-    use ant3::Model;
-    let provider = std::sync::Arc::new(app.store.model_service_for_probe(input)?);
-    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(provider), "model-probe")
-        .map_err(|error| fault(500,&error))?;
-    model.test_connection().await.map_err(|error| fault(error.status,&error.code))?;
+    ant3_platform::worker_runtime::test_model_service(&app.store, input).await?;
     Ok(Json(json!({"connected":true})))
 }
 
