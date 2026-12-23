@@ -51,6 +51,8 @@ Core 的 workspace 依赖仅为 `ant3-plugin-api` 。依赖检查禁止 Core 触
 
 Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrator` 获取普通工具目录、Preset catalog 过滤和默认路由判断。Core 提供这些方法的实现，Platform 路由器不再直接调用 Core 的 routing/board 具体函数。Platform 其余 Core 依赖仍包含角色、能量、痕迹、任务板状态和协作算法，后续按相同契约继续收窄。
 
+任务容量、消息、审查、能量、会话和分页限制已提升到 `ant3-plugin-api::orchestrator::limits`。Core 保留同名重导出，Platform 不再从 Core 实现读取这组稳定参数。
+
 ## 第一批运行路径
 
 ```mermaid

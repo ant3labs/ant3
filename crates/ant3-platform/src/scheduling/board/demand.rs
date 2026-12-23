@@ -212,7 +212,7 @@ fn probe(
             && let Some(query) = query
         {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES {
+            if query.is_empty() || query.len() > ant3_plugin_api::orchestrator::limits::TASK_TITLE_BYTES {
                 continue;
             }
             let topic = topics.entry(query.clone()).or_insert_with(|| Topic {

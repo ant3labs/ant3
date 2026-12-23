@@ -277,7 +277,7 @@ impl Router {
                     let ancestor = store.board_task(&id)?;
                     context.push(json!({"title":ancestor["title"],"instructions":ancestor["instructions"],"acceptance":ancestor["acceptance"]}));
                     parent = ancestor["parent_id"].as_str().map(str::to_owned);
-                    if context.len() >= ant3_core::limits::BOARD_SPLIT_DEPTH {
+                    if context.len() >= ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_DEPTH {
                         break;
                     }
                 }

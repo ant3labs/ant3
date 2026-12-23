@@ -18,7 +18,7 @@ pub mod messaging {
 }
 
 pub mod limits {
-    pub use ant3_core::limits::*;
+    pub use ant3_plugin_api::orchestrator::limits::*;
 }
 
 pub mod mirrors {

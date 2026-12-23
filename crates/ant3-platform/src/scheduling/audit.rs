@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 
 pub use ant3_core::board::BoardVerification;
 
-use ant3_core::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
-use ant3_core::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
-use ant3_core::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
+use ant3_plugin_api::orchestrator::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
+use ant3_plugin_api::orchestrator::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
+use ant3_plugin_api::orchestrator::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
 
 fn digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -226,7 +226,7 @@ pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
             "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
             json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
         );
-        if input.len() > ant3_core::limits::AUDIT_INPUT_BYTES {
+        if input.len() > ant3_plugin_api::orchestrator::limits::AUDIT_INPUT_BYTES {
             store.database().settle_audit(
                 ant3_storage::repositories::audit::AuditSettleCommand {
                     id: id.to_owned(),
@@ -475,7 +475,7 @@ fn accepted_effects(
 }
 
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
-    let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
+    let limit = ant3_plugin_api::orchestrator::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];
     let original = result.to_string();
     let run = task["run_id"].as_str().unwrap_or_default();
@@ -699,7 +699,7 @@ impl Store {
         let reason = verdict["reason"].as_str().unwrap_or_default();
         if !["passed", "failed", "unknown"].contains(&status)
             || reason.trim().is_empty()
-            || reason.len() > ant3_core::limits::AUDIT_REASON_BYTES
+            || reason.len() > ant3_plugin_api::orchestrator::limits::AUDIT_REASON_BYTES
             || verdict.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(),"status"|"reason"|"findings"|"objectives"|"source_review"|"memories")))
             || verdict.get("memories").is_some_and(|v| !crate::colony_knowledge::valid(v))
             || verdict.get("source_review").is_some_and(|v|v.as_str().is_none_or(|s|s.trim().is_empty() || s.len()>2048))

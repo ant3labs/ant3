@@ -27,8 +27,8 @@ impl Store {
                     scope: &scope,
                     key,
                     fingerprint: &fingerprint,
-                    max_areas: ant3_core::limits::BOARD_SPLIT_CHILDREN,
-                    max_title_bytes: ant3_core::limits::TASK_TITLE_BYTES,
+                    max_areas: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
+                    max_title_bytes: ant3_plugin_api::orchestrator::limits::TASK_TITLE_BYTES,
                     at: now(),
                 },
             );
@@ -130,7 +130,7 @@ impl Store {
                 acceptance: &publication.acceptance,
                 required_tools,
                 portable: *portable == Some(true),
-                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                max_children: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
                 remaining_energy: budget["remaining_energy"].as_i64().unwrap_or_default(),
                 estimated_child_capacity: budget["estimated_child_capacity"]
                     .as_i64()
@@ -240,7 +240,7 @@ impl Store {
                 areas,
                 budget,
                 collaboration_allowed: demand::allowed(&settings),
-                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                max_children: ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,
                 scope: &scope,
                 key,
                 fingerprint,

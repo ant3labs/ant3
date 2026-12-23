@@ -372,8 +372,8 @@ impl Store {
                 &simple_id,
                 source,
                 &instance,
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
             )?)
         } else {
             None
@@ -398,8 +398,8 @@ impl Store {
             self.database().schedule_context(
                 &simple_id,
                 Some(reference),
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
             )?
         } else {
             None
@@ -514,7 +514,7 @@ impl Store {
                 route,
                 max_attachments: MAX_ATTACHMENTS,
                 max_attachment_bytes: MAX_ATTACHMENT_BYTES,
-                max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                max_active_roots: ant3_plugin_api::orchestrator::limits::BOARD_ACTIVE_ROOTS,
                 at: now(),
             },
         )
@@ -540,8 +540,8 @@ impl Store {
             let mut context = self.database().schedule_context(
                 id,
                 Some(id),
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
             let route_storage = if let Some(instance) = reply_to {
                 let (source, _) = ant3_core::board::task_reference(&input.instructions)
@@ -557,8 +557,8 @@ impl Store {
                     id,
                     source,
                     &instance,
-                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                    ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                    ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
                 )?;
                 context = reply.context;
                 let body = self
@@ -619,10 +619,10 @@ impl Store {
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     at: now(),
-                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                    max_active_roots: ant3_plugin_api::orchestrator::limits::BOARD_ACTIVE_ROOTS,
                     max_agents_per_root: self.max_agents_per_root()?,
-                    recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
-                    notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
+                    recent_reviews: ant3_plugin_api::orchestrator::limits::BOARD_RECENT_REVIEWS,
+                    notes_limit: ant3_plugin_api::orchestrator::limits::BOARD_NOTES_PER_ROOT,
                 },
         )
     }
@@ -630,8 +630,8 @@ impl Store {
     pub fn board_task(&self, id: &str) -> PResult<Value> {
         task_from_storage(self, self.database().board_task_view(
             id,
-            ant3_core::limits::BOARD_RECENT_REVIEWS,
-            ant3_core::limits::BOARD_NOTES_PER_ROOT,
+            ant3_plugin_api::orchestrator::limits::BOARD_RECENT_REVIEWS,
+            ant3_plugin_api::orchestrator::limits::BOARD_NOTES_PER_ROOT,
         )?)
     }
     /// Page completed tasks independently of the bounded active board.
@@ -657,7 +657,7 @@ impl Store {
     pub fn board_snapshot(&self) -> PResult<Value> {
         let roots = self
             .database()
-            .snapshot_root_ids(ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
+            .snapshot_root_ids(ant3_plugin_api::orchestrator::limits::BOARD_SNAPSHOT_ROOTS)?;
         let mut tasks = vec![];
         let mut agents = vec![];
         for root in &roots {
@@ -667,7 +667,7 @@ impl Store {
             agents.extend(self.database().root_agents(root)?);
         }
         let count = self.database().board_root_count()?;
-        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_plugin_api::orchestrator::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
         self.routing_pending(true)
@@ -712,7 +712,7 @@ impl Store {
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > ant3_core::limits::TASK_PROGRESS_BYTES {
+        if message.trim().is_empty() || message.len() > ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
         let fingerprint = json!({"message":message}).to_string();
@@ -724,7 +724,7 @@ impl Store {
                 scope: &command_scope,
                 key,
                 fingerprint: &fingerprint,
-                max_progress_bytes: ant3_core::limits::TASK_PROGRESS_BYTES,
+                max_progress_bytes: ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES,
                 at: now(),
             },
         )
@@ -851,7 +851,7 @@ impl Store {
             Ok(Some(page))
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
-        self.read_board_page(run, 0, ant3_core::limits::BOARD_TOOL_PAGE)
+        self.read_board_page(run, 0, ant3_plugin_api::orchestrator::limits::BOARD_TOOL_PAGE)
     }
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
@@ -888,7 +888,7 @@ impl Store {
         limit: usize,
         neighborhood: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_core::limits::BOARD_TOOL_PAGE {
+        if limit == 0 || limit > ant3_plugin_api::orchestrator::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -961,7 +961,7 @@ impl Store {
             target["depth"].as_i64().unwrap_or_default(),
             settings.energy.unknown_cost,
         );
-        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
+        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_DEPTH}))
     }
     pub fn read_board_result(
         &self,
@@ -980,7 +980,7 @@ impl Store {
         limit: usize,
         full_report: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
+        if limit == 0 || limit > ant3_plugin_api::orchestrator::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -1145,7 +1145,7 @@ impl Store {
     ) -> PResult<Value> {
         if !valid_name(name)
             || !valid_name(version)
-            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
+            || reason.len() > ant3_plugin_api::orchestrator::limits::ROUTING_REASON_BYTES
         {
             return Err(fault(400, "invalid_board_route"));
         }
@@ -1278,7 +1278,7 @@ impl Store {
         if fields.is_empty()
             || fields.iter().any(|k| facts.get(k).is_none())
             || sources.is_empty()
-            || sources.len() > ant3_core::limits::BOARD_SPLIT_CHILDREN
+            || sources.len() > ant3_plugin_api::orchestrator::limits::BOARD_SPLIT_CHILDREN
         {
             return Err(fault(400, "invalid_runtime_observations"));
         }
@@ -1807,7 +1807,7 @@ impl Store {
                     &parent,
                     &child,
                     &message,
-                    ant3_core::limits::TASK_PROGRESS_BYTES,
+                    ant3_plugin_api::orchestrator::limits::TASK_PROGRESS_BYTES,
                     now(),
                 )?;
             }

@@ -310,8 +310,8 @@ impl Store {
                 file_version: file_version.as_deref(),
                 reference_task: ant3_core::board::task_reference(&publication.instructions)
                     .map(|(id, _)| id),
-                recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                recent_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                older_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
                 command_key: key,
                 fingerprint: &fingerprint,
                 at,
@@ -329,7 +329,7 @@ impl Store {
             .into_iter()
             .map(|(id, path)| (id, version(&path)))
             .collect();
-        let room = ant3_core::limits::BOARD_ACTIVE_ROOTS
+        let room = ant3_plugin_api::orchestrator::limits::BOARD_ACTIVE_ROOTS
             .saturating_sub(self.database().active_root_count()?);
         if room == 0 {
             return Ok(0);
@@ -402,8 +402,8 @@ impl Store {
                     verification: fields.5,
                     energy_budget: fields.6,
                     reference_task: fields.7,
-                    recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                    older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                    recent_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+                    older_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
                 })
             })
             .collect::<PResult<Vec<_>>>()?;

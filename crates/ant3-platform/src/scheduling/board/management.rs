@@ -400,8 +400,8 @@ fn update_schedule_rule_storage(
         store.database().schedule_context(
             &id,
             reference,
-            ant3_core::limits::CONVERSATION_RECENT_TURNS,
-            ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+            ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+            ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
         )?
     } else {
         None
@@ -516,8 +516,8 @@ fn update_schedule_instructions_storage(
     let context = store.database().schedule_context(
         &id,
         reference,
-        ant3_core::limits::CONVERSATION_RECENT_TURNS,
-        ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+        ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
+        ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
     )?;
     let mut fingerprint_fields = original
         .as_object()
