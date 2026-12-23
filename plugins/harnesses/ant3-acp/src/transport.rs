@@ -12,6 +12,7 @@ use tokio::{
 use crate::limits::ACP_FRAME_BYTES as MAX_FRAME;
 use crate::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
 type ProtocolResult<T> = Result<T, &'static str>;
+type ApprovalContext = (Arc<dyn AcpApprovalProvider>, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>);
 
 pub(super) struct Session {
     _group: crate::process::Group,
@@ -24,7 +25,7 @@ pub(super) struct Session {
     _memory_bridge: Option<ant3_mcp::mcp::Bridge>,
     has_history: bool,
     history_guidance: Option<String>,
-    pub(super) approval_context: Option<(Arc<dyn AcpApprovalProvider>, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>)>,
+    pub(super) approval_context: Option<ApprovalContext>,
 }
 
 pub(super) struct Reply {
