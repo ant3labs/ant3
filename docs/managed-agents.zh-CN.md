@@ -49,7 +49,7 @@ Ant 是包含模型 / 工具循环、会话和回执的标准运行件；Preset 
 
 参考入口：[ReAct](https://arxiv.org/abs/2210.03629)、[Actor Model of Computation](https://arxiv.org/abs/1008.1459)、[Lamport：Time, Clocks, and the Ordering of Events](https://lamport.azurewebsites.net/pubs/time-clocks.pdf)。这些是设计背景，不构成对 Ant³ 正确性或性能的证明。
 
-持久编排与协作领域的边界及 Temporal 概念对照见[多 Agent 协作与 Durable Workflow](durable-workflows.zh-CN.md)。
+持久编排与协作领域的边界以任务板、Run、事件和 Storage Repository 的当前实现为准。
 
 ### 3.1 群体涌现机制路线
 

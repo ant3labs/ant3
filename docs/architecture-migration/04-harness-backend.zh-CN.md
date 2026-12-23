@@ -39,7 +39,7 @@ Worker 的原生执行路径现在通过 `NativeHarnessBackend::execute` 运行�
 - `HarnessBackend` 不领取 Lease，不创建任务，不授权工具，也不提交 Storage 回执。
 - Worker 不再直接调用 `Ant::run_session`，只选择和调用后端。
 - 原生 Harness 的模型循环、工具调用、SessionStore 恢复、计时器和用户输入行为保持现有实现。
-- 外部 ACP 适配、会话句柄和 ACP 双向接入在阶段 5 处理。Harness 能力协商已在本阶段完成。
+- 外部 ACP 适配、会话句柄和 ACP 双向接入已在阶段 5 完成。Native 与 ACP 现在都实现 Plugin API 的公共 HarnessBackend 契约。
 - 具体文件、Shell、浏览器和 Computer Use 工具仍由 Worker 现有装配路径提供，工具插件化在阶段 6 处理。
 
 ## API 版本
@@ -57,4 +57,4 @@ Worker 的原生执行路径现在通过 `NativeHarnessBackend::execute` 运行�
 - 原生 quickstart 通过，输出 `Ant³: 4 characters.` 和幂等回执确认
 - 阶段 5 已抽出独立 `plugins/harnesses/ant3-acp`，外部 ACP 真实 daemon 验收记录在阶段 5 文档
 
-独立 daemon 的 direct run、任务板 Run、暂停恢复、取消和用户提问仍需在阶段 5 的统一执行验收中补齐。
+独立 daemon 的 direct run、任务板 Run、暂停恢复、取消、权限审批和失败结算已在阶段 5 的统一执行验收中记录。尚未完成的设备网络切换与多设备运行属于阶段 14 和阶段 13 的范围。

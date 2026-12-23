@@ -84,12 +84,12 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 
 蚁群任务板、协作工具随阶段 8 的 Core 插件迁移。记忆、知识、索引能力仍由目标架构中的对应插件域提供。Harness 内部的 tool_load 和 skill_load 保留其运行循环职责。
 
-## 插件系统后续优化（本阶段记录，后续执行）
+## 插件系统剩余优化
 
-1. **类型化插件契约**：现有 Capability 偏向 JSON 工具调用，PluginKind 已声明 Harness、Model、Core 等类别。逐步将各类类型化契约归入 Plugin API，作为统一能力注册的一部分。
-2. **宿主级注册与生命周期**：Plugin Host 当前按 Run 临时实例化。带运行上下文的 `PluginDirectory<C, P>` 已加入 Plugin Host，Worker 已用它维护交互工具和本地文件/Shell 工厂目录，再按 Run 生成授权能力目录。全局插件停用、配置和状态共享仍需继续收口。
-3. **统一插件目录与装配**：Browser、Documents、Media、Image、Analysis、Computer Use、Filesystem、Shell、Session、Search、Automation、Workspace 和 Core 的运行上下文工厂已经从业务 Runner 分离到 Worker 的插件目录入口。仍需把 Native/ACP Harness 和其余动态插件纳入同一宿主级目录，最终让 Worker 只取得授权后的能力。
-4. **调用时授权和撤销**：Plugin API 的 Capability 现在携带由 Plugin Host 共享的生命周期 token。已复制进 Harness 适配器的 Capability 也会读取该 token，插件停止后后续调用返回 `plugin_revoked`。正在执行的调用继续由自身取消令牌和工具边界处理，宿主级撤销和跨 Run 状态共享仍需继续验收。
+1. **类型化插件契约**：HarnessBackend 已进入 Plugin API，ModelBackend 和工具契约已有类型化边界。Capability 的通用 JSON 参数仍是动态工具的稳定兜底，后续只为确有跨插件复用价值的协议增加类型化契约。
+2. **宿主级注册与生命周期**：带运行上下文的 `PluginDirectory<C, P>` 已加入 Plugin Host，Worker 已用它维护工具和 Harness 工厂目录。全局插件配置、状态共享和 daemon 级启停仍需继续收口。
+3. **统一插件目录与装配**：Native/ACP Harness 已通过同一 HarnessBackend 目录选择。Worker 仍承担官方插件目录装配，尚未把所有目录迁入宿主级 Plugin Host。
+4. **调用时授权和撤销**：Capability 共享生命周期 token，已复制进 Harness 适配器的能力会在插件停止后返回 `plugin_revoked`。正在执行的调用继续由取消令牌和工具边界处理，跨 Run 生命周期撤销仍需验收。
 5. **HarnessBackend 归入 Plugin API**：`crates/ant3-plugin-api/src/harness.rs` 现在拥有 Native/ACP 共用的 Harness 契约。`ant3-harness` 与 `ant3-acp` 并列实现它，Worker 通过统一目录选择后端。宿主级 Plugin Host 生命周期收口仍可继续完善。
 
 ## 第一批验收记录
@@ -109,4 +109,4 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 - Workspace 依赖边界、工具插件源码 SQLite 访问扫描、Python 操作脚本语法和进度索引检查均通过。
 - 真实隔离 daemon 使用 `/tmp/ant3-stage6-tools.nc130r17` 和端口 51088，`/health` 返回 HTTP 200。临时 Run `3cfcde7c5cc24f9d82d5c17e71e542b5`（worker-ant、原生 Harness、gpt-6.3-astra）结算为 `completed`，八条工具调用回执均无错误。实际调用 update_plan、write、bash、information_sources、platform.workspace.list、read、grep、find。write/read 持有相同摘要，读取 21 字节文本 `Ant3 plugin migration`；bash exit_code=0、stdout=`stage6 shell ok`；workspace.list 返回新文件；grep 命中第 1 行；find 命中文件名；update_plan 返回 updated=true；来源查询返回空列表。模型最终报告与实际工具回执一致。
 - 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端 Scratch 发布未逐项执行真实请求。
-- 阶段 5 的运行验收欠项已经延期，详见[阶段 5](05-acp-harness.zh-CN.md)。客户端改造及本地安装按已确定顺序留到阶段 15。
+- 阶段 5 的 ACP 运行验收已完成。客户端改造及本地安装按已确定顺序留到 App 接入阶段。
