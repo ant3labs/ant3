@@ -1,9 +1,42 @@
 use ant3_storage::error::{PResult, fault};
+use crate::Host;
 use ant3::{CancellationToken, Context, Result, Tool, ToolOutput, ToolProgress, ToolSpec};
 use ant3_plugin_api::{Capability, Plugin, StaticPlugin};
-use ant3_plugin_host::{PluginGrant, PluginHost};
+use ant3_plugin_host::{PluginDirectory, PluginGrant, PluginHost};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+#[derive(Clone)]
+struct RunPluginContext {
+    store: Host,
+    run: String,
+}
+
+fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, StaticPlugin> {
+    static DIRECTORY: OnceLock<PluginDirectory<RunPluginContext, StaticPlugin>> = OnceLock::new();
+    DIRECTORY.get_or_init(|| {
+        let mut directory: PluginDirectory<RunPluginContext, StaticPlugin> = Default::default();
+        directory.register("ant3-session", |context| {
+            Ok(ant3_session::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() })))
+        }).expect("valid session plugin factory");
+        directory.register("ant3-search", |context| {
+            Ok(ant3_search::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() }), &context.run))
+        }).expect("valid search plugin factory");
+        directory.register("ant3-automation", |context| {
+            Ok(ant3_automation::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() })))
+        }).expect("valid automation plugin factory");
+        directory.register("ant3-workspace", |context| {
+            Ok(crate::workspaces::plugin(context.store.clone(), &context.run))
+        }).expect("valid workspace plugin factory");
+        directory
+    })
+}
+
+pub(super) fn run_plugin(id: &str, store: &Host, run: &str) -> PResult<StaticPlugin> {
+    run_plugin_directory()
+        .build(id, &RunPluginContext { store: store.clone(), run: run.into() })
+        .map_err(|error| fault(500, &error))
+}
 
 pub(super) fn tool(capability: Capability) -> Arc<dyn Tool> {
     Arc::new(HarnessTool(capability))

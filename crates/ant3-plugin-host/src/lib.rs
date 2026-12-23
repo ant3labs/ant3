@@ -18,6 +18,47 @@ pub use transport::HostedTransport;
 mod workspace_lock;
 pub use workspace_lock::{WriteGuard, WriteKey};
 
+/// Host-owned directory of factories for plugins whose instances need a
+/// run-scoped context. The directory owns factory registration and ordering,
+/// while each build receives the current context and returns a fresh plugin.
+type PluginFactory<C, P> = dyn Fn(&C) -> Result<P> + Send + Sync;
+
+pub struct PluginDirectory<C, P> {
+    factories: BTreeMap<String, Arc<PluginFactory<C, P>>>,
+}
+
+impl<C, P> Default for PluginDirectory<C, P> {
+    fn default() -> Self { Self { factories: BTreeMap::new() } }
+}
+
+impl<C, P> PluginDirectory<C, P> {
+    pub fn register<F>(&mut self, id: impl Into<String>, factory: F) -> Result<()>
+    where
+        F: Fn(&C) -> Result<P> + Send + Sync + 'static,
+    {
+        let id = id.into();
+        validate_name(&id, "invalid_plugin_factory_id")?;
+        if self.factories.insert(id, Arc::new(factory)).is_some() {
+            return Err("duplicate_plugin_factory_id".into());
+        }
+        Ok(())
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.factories.keys().map(String::as_str)
+    }
+
+    pub fn build_all(&self, context: &C) -> Result<Vec<P>> {
+        self.factories.values().map(|factory| factory(context)).collect()
+    }
+
+    pub fn build(&self, id: &str, context: &C) -> Result<P> {
+        self.factories
+            .get(id)
+            .ok_or_else(|| "plugin_factory_not_found".to_owned())?(context)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct CapabilityRegistry(BTreeMap<String, Capability>);
 
