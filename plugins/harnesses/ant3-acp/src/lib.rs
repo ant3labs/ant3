@@ -11,7 +11,6 @@ mod limits {
 mod timeline;
 mod transport;
 mod process;
-pub use transport::approve;
 
 use tokio::sync::Mutex;
 use ant3::{
@@ -19,7 +18,6 @@ use ant3::{
     HarnessRequest, Report, Result,
 };
 use ant3_plugin_api::permissions::ApprovalMode;
-use ant3_platform::store::Store;
 use ant3_plugin_api::execution::AgentChoice;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,29 +79,42 @@ pub trait AcpWorkspaceProvider: Send + Sync {
     fn tracking_schema(&self) -> Value;
 }
 
+#[async_trait]
+pub trait AcpApprovalProvider: Send + Sync {
+    async fn approve(&self, run: &str, prompt: &str, mode: Option<ApprovalMode>) -> bool;
+    fn board_run_without_audit(&self, run: &str) -> bool;
+    fn default_model(&self, executor: &str) -> Option<String>;
+}
+
+pub trait AcpEventSink: Send + Sync {
+    fn record(&self, kind: &str, run: &str, body: Value) -> std::result::Result<(), String>;
+}
+
 #[derive(Clone)]
 pub struct AcpHost {
     pub context: Arc<dyn AcpContextProvider>,
     pub workspace: Arc<dyn AcpWorkspaceProvider>,
+    pub(crate) approval: Arc<dyn AcpApprovalProvider>,
+    pub(crate) events: Arc<dyn AcpEventSink>,
 }
 
 impl AcpHost {
     pub fn new(
         context: Arc<dyn AcpContextProvider>,
         workspace: Arc<dyn AcpWorkspaceProvider>,
+        approval: Arc<dyn AcpApprovalProvider>,
+        events: Arc<dyn AcpEventSink>,
     ) -> Self {
-        Self { context, workspace }
+        Self { context, workspace, approval, events }
     }
 }
 
 /// HarnessBackend adapter for a selected external ACP executor.
 ///
-/// Worker still owns the Store and workspace binding. The adapter translates
-/// the common HarnessRequest into one ACP session and returns the common
-/// Harness Report shape.
+/// The host owns persistence and workspace binding. The adapter translates
+/// the common HarnessRequest into one ACP session and returns the common report.
 pub struct AcpHarnessBackend {
     executors: AcpExecutors,
-    store: Store,
     workspace: PathBuf,
     choice: AgentChoice,
     mode: Option<ApprovalMode>,
@@ -113,13 +124,12 @@ pub struct AcpHarnessBackend {
 impl AcpHarnessBackend {
     pub fn new(
         executors: AcpExecutors,
-        store: Store,
         workspace: PathBuf,
         choice: AgentChoice,
         mode: Option<ApprovalMode>,
         host: AcpHost,
     ) -> Self {
-        Self { executors, store, workspace, choice, mode, host }
+        Self { executors, workspace, choice, mode, host }
     }
 }
 
@@ -167,7 +177,6 @@ impl HarnessBackend for AcpHarnessBackend {
         let output = self
             .executors
             .run_selected(
-                self.store.clone(),
                 self.workspace.clone(),
                 &request.event.id,
                 SelectedRequest {
@@ -335,7 +344,6 @@ impl AcpExecutors {
 
     pub async fn run_selected(
         &self,
-        store: Store,
         workspace: PathBuf,
         run: &str,
         request: SelectedRequest,
@@ -355,7 +363,6 @@ impl AcpExecutors {
         }
         let runner = AcpSessionRunner {
             executors: self.clone(),
-            store,
             workspace,
             mode,
             choice: Some(choice),
@@ -395,7 +402,6 @@ struct ActiveSession {
 struct AcpSessionRunner {
     mode: Option<ApprovalMode>,
     executors: AcpExecutors,
-    store: Store,
     workspace: PathBuf,
     sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
     choice: Option<AgentChoice>,
@@ -442,7 +448,11 @@ impl AcpSessionRunner {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
-        let mut timeline = timeline::Timeline::start(&self.store, &context.event_id, &input.executor)
+        let mut timeline = timeline::Timeline::start(
+            self.host.events.clone(),
+            &context.event_id,
+            &input.executor,
+        )
             .map_err(Error::new)?;
         let requested_handle = input.session_id.clone();
         if requested_handle.is_none() && sessions.lock().await.len() == MAX_SESSIONS {
@@ -479,27 +489,20 @@ impl AcpSessionRunner {
             {
                 return Err(Error::new("acp_workspace_outside_instance"));
             }
-            let settings = self
-                .store
-                .settings_config()
-                .map_err(|error| Error::new(error.1))?;
-            let default_model = settings
-                .acp_default_models
-                .get(&input.executor)
-                .map(String::as_str);
+            let default_model = self.host.approval.default_model(&input.executor);
             let session = if let Some(handle) = requested_handle.as_deref() {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err("cancelled"),
                     result = tokio::time::timeout(Duration::from_secs(30), Session::resume(
-                        executor, &workspace, self.choice.as_ref(), default_model,
+                        executor, &workspace, self.choice.as_ref(), default_model.as_deref(),
                         changes.as_deref(), &self.host, handle,
                     )) => match result.unwrap_or(Err("acp_setup_timeout")) {
                         Ok(session) => Ok(session),
                         Err("acp_session_resume_failed") => {
                             session_recreated = true;
                             tokio::time::timeout(Duration::from_secs(30), Session::open(
-                                executor, &workspace, self.choice.as_ref(), default_model,
+                                executor, &workspace, self.choice.as_ref(), default_model.as_deref(),
                                 changes.as_deref(), &self.host,
                             )).await.unwrap_or(Err("acp_setup_timeout"))
                         }
@@ -514,7 +517,7 @@ impl AcpSessionRunner {
                         executor,
                         &workspace,
                         self.choice.as_ref(),
-                        default_model,
+                        default_model.as_deref(),
                         changes.as_deref(),
                         &self.host,
                     )) => result.unwrap_or(Err("acp_setup_timeout")),
@@ -524,11 +527,10 @@ impl AcpSessionRunner {
                 let _ = timeline.failure(error);
                 Error::new(error)
             })?;
-            if self.store.board_run(&context.event_id).ok().flatten().is_some()
-                && self.store.board_audit_job(&context.event_id).is_ok_and(|job| job.is_none())
+            if self.host.approval.board_run_without_audit(&context.event_id)
             {
                 session.approval_context = Some((
-                    self.store.clone(),
+                    self.host.approval.clone(),
                     context.event_id.clone(),
                     input.executor.clone(),
                     self.mode,

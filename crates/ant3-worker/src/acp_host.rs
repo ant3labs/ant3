@@ -1,8 +1,9 @@
 use ant3_acp::{
-    AcpContextProvider, AcpContextResources, AcpHost, AcpWorkspaceChange,
+    AcpApprovalProvider, AcpContextProvider, AcpContextResources, AcpEventSink, AcpHost, AcpWorkspaceChange,
     AcpWorkspaceProvider,
 };
 use ant3_mcp::mcp::Bridge;
+use ant3_plugin_api::permissions::ApprovalMode;
 use serde_json::{Value, json};
 use std::{path::{Path, PathBuf}, sync::Arc};
 
@@ -10,7 +11,63 @@ pub(super) fn host(store: &ant3_platform::store::Store, run: &str, workspace: &P
     AcpHost::new(
         Arc::new(ContextHost { store: store.clone(), run: run.into() }),
         Arc::new(WorkspaceHost { store: store.clone(), workspace: workspace.into() }),
+        Arc::new(ApprovalHost { store: store.clone() }),
+        Arc::new(EventHost { store: store.clone() }),
     )
+}
+
+pub(super) async fn approve(
+    store: &ant3_platform::store::Store,
+    run: &str,
+    prompt: &str,
+    mode: Option<ApprovalMode>,
+) -> bool {
+    ApprovalHost { store: store.clone() }.approve(run, prompt, mode).await
+}
+
+struct EventHost {
+    store: ant3_platform::store::Store,
+}
+
+impl AcpEventSink for EventHost {
+    fn record(&self, kind: &str, run: &str, body: Value) -> std::result::Result<(), String> {
+        self.store.record(kind, run, body).map_err(|error| error.1.to_owned())
+    }
+}
+
+struct ApprovalHost {
+    store: ant3_platform::store::Store,
+}
+
+#[async_trait::async_trait]
+impl AcpApprovalProvider for ApprovalHost {
+    async fn approve(&self, run: &str, prompt: &str, mode: Option<ApprovalMode>) -> bool {
+        let mode = mode.unwrap_or(ApprovalMode::Ask);
+        let Ok(id) = self.store.request_approval_in_mode(run, prompt, mode) else {
+            return false;
+        };
+        loop {
+            match self.store.approval_decision(run, &id) {
+                Ok(Some(decision)) => return decision,
+                Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(350)).await,
+                Err(_) => return false,
+            }
+        }
+    }
+
+    fn board_run_without_audit(&self, run: &str) -> bool {
+        self.store.board_run(run).ok().flatten().is_some()
+            && self.store.board_audit_job(run).is_ok_and(|job| job.is_none())
+    }
+
+    fn default_model(&self, executor: &str) -> Option<String> {
+        self.store
+            .settings_config()
+            .ok()?
+            .acp_default_models
+            .get(executor)
+            .cloned()
+    }
 }
 
 struct ContextHost {

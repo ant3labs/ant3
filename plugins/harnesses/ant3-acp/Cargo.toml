@@ -8,7 +8,6 @@ description = "ACP Harness adapter plugin for external agent executors"
 
 [dependencies]
 ant3 = { package = "ant3-harness", path = "../ant3-harness" }
-ant3-platform = { path = "../../../crates/ant3-platform" }
 ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 ant3-plugin-host = { path = "../../../crates/ant3-plugin-host" }
 ant3-mcp = { path = "../../integrations/ant3-mcp", features = ["mcp"] }

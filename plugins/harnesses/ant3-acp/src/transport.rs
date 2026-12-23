@@ -1,9 +1,9 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
-use crate::{AcpHost, AcpWorkspaceChange};
+use crate::{AcpApprovalProvider, AcpHost, AcpWorkspaceChange};
 use ant3::CancellationToken;
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -24,32 +24,7 @@ pub(super) struct Session {
     _memory_bridge: Option<ant3_mcp::mcp::Bridge>,
     has_history: bool,
     history_guidance: Option<String>,
-    pub(super) approval_context: Option<(ant3_platform::store::Store, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>)>,
-}
-
-struct PendingApproval<'store> {
-    store: &'store ant3_platform::store::Store,
-    run: &'store str,
-    id: String,
-}
-
-impl Drop for PendingApproval<'_> {
-    fn drop(&mut self) {
-        let _ = self.store.close_approval(self.run, &self.id);
-    }
-}
-
-pub async fn approve(store: &ant3_platform::store::Store, run: &str, prompt: &str, mode: Option<ant3_plugin_api::permissions::ApprovalMode>) -> bool {
-    let mode = mode.unwrap_or(ant3_plugin_api::permissions::ApprovalMode::Ask);
-    let Ok(id) = store.request_approval_in_mode(run, prompt, mode) else { return false };
-    let pending = PendingApproval { store, run, id };
-    loop {
-        match store.approval_decision(run, &pending.id) {
-            Ok(Some(decision)) => return decision,
-            Ok(None) => tokio::time::sleep(Duration::from_millis(350)).await,
-            Err(_) => return false,
-        }
-    }
+    pub(super) approval_context: Option<(Arc<dyn AcpApprovalProvider>, String, String, Option<ant3_plugin_api::permissions::ApprovalMode>)>,
 }
 
 pub(super) struct Reply {
@@ -519,12 +494,12 @@ impl Session {
             let allow = params["options"].as_array().and_then(|options| options.iter().find(|option|option["kind"]=="allow_once")).and_then(|option| option["optionId"].as_str());
             let mut choice = reject;
             if !cancelling && let Some(allow) = allow && Some(allow) != reject
-                && let Some((store, run, executor, mode)) = &self.approval_context
+                && let Some((approval, run, executor, mode)) = &self.approval_context
                 && let Some(title) = params["toolCall"]["title"].as_str().filter(|title| !title.trim().is_empty())
             {
                 let prompt = format!("{executor} · {title}");
                 let kind = params["toolCall"]["kind"].as_str().unwrap_or_default();
-                if mode.is_some_and(|mode| mode.accepts_acp(kind)) || approve(store, run, &prompt, *mode).await {
+                if mode.is_some_and(|mode| mode.accepts_acp(kind)) || approval.approve(run, &prompt, *mode).await {
                     choice = Some(allow);
                 }
             }

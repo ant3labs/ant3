@@ -1,12 +1,13 @@
 use super::transport::{Reply, TurnError, TurnEvent};
 use crate::limits::ACP_OUTPUT_BYTES;
-use ant3_platform::store::Store;
+use crate::AcpEventSink;
+use std::sync::Arc;
 use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub(super) struct Timeline<'a> {
-    store: &'a Store,
+    events: Arc<dyn AcpEventSink>,
     run: &'a str,
     executor: &'a str,
     turn: String,
@@ -15,9 +16,9 @@ pub(super) struct Timeline<'a> {
 }
 
 impl<'a> Timeline<'a> {
-    pub(super) fn start(store: &'a Store, run: &'a str, executor: &'a str) -> Result<Self> {
+    pub(super) fn start(events: Arc<dyn AcpEventSink>, run: &'a str, executor: &'a str) -> Result<Self> {
         let timeline = Self {
-            store,
+            events,
             run,
             executor,
             turn: uuid::Uuid::new_v4().to_string(),
@@ -120,7 +121,7 @@ impl<'a> Timeline<'a> {
     }
 
     fn record(&self, kind: &str, data: Value) -> Result<()> {
-        self.store
+        self.events
             .record(kind, self.run, data)
             .map_err(|_| "acp_progress_storage_error")
     }

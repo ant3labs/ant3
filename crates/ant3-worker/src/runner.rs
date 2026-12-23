@@ -127,7 +127,7 @@ impl Tool for ClaimedTool {
             };
             let approved = tokio::select! {
                 _ = cancel.cancelled() => false,
-                allowed = ant3_acp::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
+                allowed = super::acp_host::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
             };
             if !approved || cancel.is_cancelled() {
                 return Err(Error::new("approval_denied"));
@@ -623,7 +623,6 @@ pub(super) async fn execute(
         let host = super::acp_host::host(store, run, &workspace);
         let backend = AcpHarnessBackend::new(
             acp.clone(),
-            store.clone(),
             workspace,
             choice,
             permissions.mode,

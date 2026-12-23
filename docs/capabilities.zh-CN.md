@@ -430,8 +430,7 @@ plugins/
 │   │   │   ├── lib.rs
 │   │   │   ├── process.rs
 │   │   │   ├── timeline.rs
-│   │   │   ├── transport.rs
-│   │   │   └── workspace.rs
+│   │   │   └── transport.rs
 │   │   └── Cargo.toml
 │   ├── ant3-harness/
 │   │   ├── examples/

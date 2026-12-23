@@ -12,7 +12,7 @@ plugins/harnesses/
 └── ant3-acp/           # ACP Client / 外部 Agent Harness 适配器
 ```
 
-`ant3-acp` 依赖 `ant3-harness` 的通用执行类型、`ant3-platform` 的已授权 Store 能力、`ant3-mcp` 的只读 MCP Bridge，以及 Plugin API/Host。它不依赖 `ant3-worker`，因此不会形成 Worker 与 ACP 插件的依赖环。
+`ant3-acp` 依赖 `ant3-harness` 的通用执行类型、`ant3-mcp` 的只读 MCP Bridge，以及 Plugin API/Host。审批、时间线、工作区和执行配置通过 `AcpHost` 注入，因此插件不再依赖 Platform 或 Worker。
 
 ## 已完成的迁移
 
@@ -36,7 +36,7 @@ flowchart LR
     H --> A[ant3-acp\nAcpHarnessBackend]
     A --> P[外部 ACP Agent\nCodex / Claude Code / Gemini CLI]
     A --> B[ant3-mcp\n只读 MCP Bridge]
-    A --> T[ant3-platform Store\n审批 / 事件 / 工作区变更]
+    A --> T[AcpHost 注入\n审批 / 事件 / 工作区变更]
     N --> S[SessionStore]
     P --> R[统一 Run 回执]
     N --> R
