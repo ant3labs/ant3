@@ -15,7 +15,7 @@ flowchart LR
     Platform --> Storage["ant3-storage\ntyped repositories"]
 ```
 
-`WorkerHost` 只传递已批准执行所需的类型化操作，包括 lease、Run dispatch/settlement、Board 只读投影、工作区授权、ACP 审批、记忆查询、模型选择、Core 插件、执行事件和能量结算。Worker 内部不再导入 Platform 的 Store、Workspace 或控制面模块。`ant3-server` 仍保留 `Store` 以处理 HTTP 业务和控制面路由，Worker 入口使用 `App.worker_host`。
+`WorkerHost` 只传递已批准执行所需的类型化操作，包括 lease、Run dispatch/settlement、Board 只读投影、工作区授权、ACP 审批、记忆查询、模型选择、Core 插件、执行事件和能量结算。当前组合契约已经拆成 `ExecutionHost`、`WorkspaceHost`、`BoardHost`、`MemoryHost`、`WebHost`、`ApprovalHost`、`LeaseHost`、`TitleHost` 和 `ColonyHost`，Worker 通过 `WorkerHost` 组合边界使用它们。Worker 内部不再导入 Platform 的 Store、Workspace 或控制面模块。`ant3-server` 仍保留 `Store` 以处理 HTTP 业务和控制面路由，Worker 入口使用 `App.worker_host`。
 
 Worker loop、Colony Environment indexer 和 Board title generator 的启动包装位于 `crates/ant3-platform/src/worker_runtime.rs`。Server 只调用这些 Platform runtime entry，不再直接决定 Worker loop 的生命周期。
 

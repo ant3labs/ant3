@@ -50,7 +50,8 @@ pub struct OwnerInstruction {
     pub text: String,
 }
 
-pub trait WorkerHost: Send + Sync {
+
+pub trait ExecutionHost: Send + Sync {
     fn session_store(&self) -> Arc<dyn SessionStore>;
     fn execution_settings(&self) -> PResult<ExecutionSettings>;
     fn configured_models(&self, defaults: &Models) -> (u64, Models);
@@ -58,6 +59,19 @@ pub trait WorkerHost: Send + Sync {
     fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions>;
     fn max_concurrent_runs(&self) -> PResult<usize>;
     fn shell_cwd(&self) -> Option<PathBuf>;
+    fn execution_prompt(&self, task: &Value) -> PResult<String>;
+    fn user_skills(&self, configuration: &Configuration) -> PResult<Vec<Arc<dyn Skill>>>;
+    fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>>;
+    fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value>;
+    fn default_acp_model(&self, executor: &str) -> Option<String>;
+    fn prompt_cache_namespace(&self) -> PResult<String>;
+    fn active_sessions(&self) -> PResult<Vec<String>>;
+    fn resuming_user_answer(&self, agent: &str) -> PResult<bool>;
+    fn run_should_stop(&self, run: &str) -> PResult<bool>;
+    fn core_enabled(&self) -> PResult<bool>;
+}
+
+pub trait WorkspaceHost: Send + Sync {
     fn workspace_root(&self) -> PResult<PathBuf>;
     fn workspace_instance_for_run(&self, run: &str) -> PResult<String>;
     fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>>;
@@ -68,6 +82,9 @@ pub trait WorkerHost: Send + Sync {
     fn record_workspace_change(&self, run: &str, path: &str, previous: Option<&[u8]>, next: Option<&str>) -> PResult<()>;
     fn run_workspace_artifacts(&self, run: &str) -> PResult<Value>;
     fn read_workspace_artifact(&self, run: &str, id: &str) -> PResult<Value>;
+}
+
+pub trait BoardHost: Send + Sync {
     fn board_attachment_sources(&self, run: &str) -> PResult<Option<(String, Vec<AttachmentSource>)>>;
     fn board_run(&self, run: &str) -> PResult<Option<Value>>;
     fn read_board(&self, run: &str) -> PResult<Value>;
@@ -86,10 +103,13 @@ pub trait WorkerHost: Send + Sync {
     fn operator_input_for_run(&self, run: &str) -> PResult<OperatorInput>;
     fn operator_input_with_files(&self, run: &str) -> PResult<OperatorInputFiles>;
     fn checkpoint_operator_input(&self, run: &str, agent: &str, revision: u64, session: &Session, cursor: i64, closed: bool) -> ant3::Result<bool>;
-    fn execution_prompt(&self, task: &Value) -> PResult<String>;
     fn evidence_sources(&self) -> PResult<Vec<Value>>;
-    fn run_should_stop(&self, run: &str) -> PResult<bool>;
     fn transfer_answered_lookup(&self, run: &str, models: &Models) -> PResult<bool>;
+    fn split_contributions(&self, run: &str, split: &SplitInput, requirements: &[(usize, Vec<String>)]) -> PResult<Value>;
+    fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value>;
+}
+
+pub trait MemoryHost: Send + Sync {
     fn peer_changes(&self, run: &str, after: i64) -> PResult<Option<Value>>;
     fn research_demand(&self, run: &str) -> PResult<Vec<Value>>;
     fn recall_private(&self, query: &str) -> PResult<Vec<Value>>;
@@ -98,11 +118,13 @@ pub trait WorkerHost: Send + Sync {
     fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>>;
     fn learn_private(&self, run: &str, at: i64, evidence: &ant3_plugin_api::learning::Evidence, candidates: &[Value]) -> PResult<usize>;
     fn owner_instructions(&self) -> PResult<Vec<OwnerInstruction>>;
-    fn user_skills(&self, configuration: &Configuration) -> PResult<Vec<Arc<dyn Skill>>>;
-    fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>>;
-    fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value>;
+    fn has_imported_history(&self) -> PResult<bool>;
+    fn lookup_imported_history(&self, run: &str, lookup: ant3_plugin_api::history::Lookup) -> PResult<Value>;
+    fn workshop_history(&self, run: &str, query: &str, offset: u32) -> PResult<Value>;
+}
+
+pub trait WebHost: Send + Sync {
     fn deepseek_search_api_key(&self) -> PResult<Option<String>>;
-    fn default_acp_model(&self, executor: &str) -> Option<String>;
     fn information_sources(&self, args: &Value) -> PResult<Value>;
     fn source_candidates(&self, task: &str) -> PResult<Vec<Value>>;
     fn observe_site(&self, host: &str, outcome: &str, kind: Option<&str>) -> PResult<()>;
@@ -110,11 +132,14 @@ pub trait WorkerHost: Send + Sync {
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
     fn remember_public_page(&self, run: &str, page: PublicPage);
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>>;
+}
+
+pub trait ApprovalHost: Send + Sync {
     fn request_approval_in_mode(&self, run: &str, prompt: &str, mode: ApprovalMode) -> PResult<String>;
     fn approval_decision(&self, run: &str, id: &str) -> PResult<Option<bool>>;
-    fn prompt_cache_namespace(&self) -> PResult<String>;
-    fn active_sessions(&self) -> PResult<Vec<String>>;
-    fn resuming_user_answer(&self, agent: &str) -> PResult<bool>;
+}
+
+pub trait LeaseHost: Send + Sync {
     fn claim_run_lease(&self, worker_id: &str, duration: Duration) -> PResult<Option<ClaimedRun>>;
     fn renew_run_lease(&self, lease: &RunLease, duration: Duration) -> PResult<()>;
     fn begin_run_dispatch(&self, lease: &RunLease) -> PResult<()>;
@@ -124,20 +149,25 @@ pub trait WorkerHost: Send + Sync {
     fn charge_turn(&self, root: &str, run: &str, cost: i64) -> PResult<()>;
     fn run_energy_root(&self, run: &str) -> PResult<Option<String>>;
     fn energy_available(&self, root: &str) -> PResult<i64>;
+}
+
+pub trait TitleHost: Send + Sync {
     fn next_board_title(&self) -> PResult<Option<WorkerTitle>>;
     fn finish_board_title(&self, job: WorkerTitle, generated: Option<&str>) -> PResult<()>;
+}
+
+pub trait ColonyHost: Send + Sync {
     fn colony_folders(&self) -> PResult<Vec<ant3_plugin_api::environment::Folder>>;
     fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<ant3_plugin_api::environment::Folder>>;
     fn take_colony_scan(&self) -> PResult<Option<ant3_plugin_api::environment::ScanJob>>;
     fn finish_colony_scan(&self, job: ant3_plugin_api::environment::ScanJob, result: Result<ant3_plugin_api::environment::Scan, &'static str>) -> PResult<()>;
     fn search_colony_environment_for_run(&self, run: &str, search: &ant3_plugin_api::environment::Search) -> PResult<Value>;
-    fn has_imported_history(&self) -> PResult<bool>;
-    fn lookup_imported_history(&self, run: &str, lookup: ant3_plugin_api::history::Lookup) -> PResult<Value>;
-    fn workshop_history(&self, run: &str, query: &str, offset: u32) -> PResult<Value>;
-    fn split_contributions(&self, run: &str, split: &SplitInput, requirements: &[(usize, Vec<String>)]) -> PResult<Value>;
-    fn split_runtime_observations(&self, run: &str, fields: &[String], sources: &[String]) -> PResult<Value>;
-    fn core_enabled(&self) -> PResult<bool>;
 }
+
+pub trait WorkerHost: ExecutionHost + WorkspaceHost + BoardHost + MemoryHost + WebHost + ApprovalHost + LeaseHost + TitleHost + ColonyHost {}
+
+impl<T> WorkerHost for T where T: ExecutionHost + WorkspaceHost + BoardHost + MemoryHost + WebHost + ApprovalHost + LeaseHost + TitleHost + ColonyHost {}
+
 
 #[async_trait::async_trait]
 impl SessionStore for Host {
