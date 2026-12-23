@@ -28,7 +28,6 @@ EXPECTED_PATHS = {
     'ant3-filesystem': 'plugins/tools/ant3-filesystem',
     'ant3-harness': 'plugins/harnesses/ant3-harness',
     'ant3-image': 'plugins/tools/ant3-image',
-    'ant3-link': 'crates/ant3-link',
     'ant3-mcp': 'plugins/integrations/ant3-mcp',
     'ant3-media': 'plugins/tools/ant3-media',
     'ant3-models': 'plugins/models/ant3-models',
@@ -45,7 +44,6 @@ EXPECTED_PATHS = {
     'ant3-skill-documents': 'plugins/skills/ant3-documents',
     'ant3-skill-research': 'plugins/skills/ant3-research',
     'ant3-skill-visual': 'plugins/skills/ant3-visual',
-    'ant3-ssh': 'plugins/transports/ant3-ssh',
     'ant3-storage': 'crates/ant3-storage',
     'ant3-telemetry': 'plugins/observers/ant3-telemetry',
     'ant3-worker': 'crates/ant3-worker',
@@ -60,7 +58,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-analysis': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-automation': {'ant3-plugin-api'},
     'ant3-browser': {'ant3-plugin-api', 'ant3-search'},
-    'ant3-cli': {'ant3-link', 'ant3-plugin-api', 'ant3-server', 'ant3-storage'},
+    'ant3-cli': {'ant3-plugin-api', 'ant3-server', 'ant3-storage'},
     'ant3-computer-use': {'ant3-plugin-api'},
     'ant3-core': {'ant3-plugin-api'},
     'ant3-distributed': set(),
@@ -68,15 +66,14 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-filesystem': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-harness': {'ant3-plugin-api', 'ant3-session'},
     'ant3-image': {'ant3-documents', 'ant3-plugin-api'},
-    'ant3-link': {'ant3-plugin-api'},
     'ant3-mcp': {'ant3-plugin-api', 'ant3-plugin-host'},
     'ant3-media': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-models': {'ant3-plugin-api'},
-    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-ssh', 'ant3-storage', 'ant3-worker', 'ant3-workspace'},
+    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-storage', 'ant3-worker', 'ant3-workspace'},
     'ant3-plugin-api': set(),
     'ant3-plugin-host': {'ant3-plugin-api'},
     'ant3-search': {'ant3-documents', 'ant3-filesystem', 'ant3-plugin-api'},
-    'ant3-server': {'ant3-link', 'ant3-models', 'ant3-platform', 'ant3-plugin-api', 'ant3-storage', 'ant3-telemetry'},
+    'ant3-server': {'ant3-models', 'ant3-platform', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-storage', 'ant3-telemetry'},
     'ant3-session': {'ant3-plugin-api'},
     'ant3-shell': {'ant3-plugin-api'},
     'ant3-skill-automation': {'ant3-harness'},
@@ -85,7 +82,6 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-skill-documents': {'ant3-harness'},
     'ant3-skill-research': {'ant3-harness'},
     'ant3-skill-visual': {'ant3-harness'},
-    'ant3-ssh': {'ant3-link', 'ant3-plugin-api'},
     'ant3-storage': {'ant3-plugin-api'},
     'ant3-telemetry': {'ant3-plugin-api', 'ant3-storage'},
     'ant3-worker': {
@@ -191,7 +187,7 @@ assert 'ant3-distributed' in packages
 for name in ['ant3-core', 'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-cli']:
     assert 'ant3-distributed' not in closure(name), name
 assert not (closure('ant3-distributed') & {
-    'ant3-storage', 'ant3-platform', 'ant3-worker', 'ant3-server', 'ant3-link', 'rusqlite'
+    'ant3-storage', 'ant3-platform', 'ant3-worker', 'ant3-server', 'rusqlite'
 }), 'ant3-distributed'
 for name in ['ant3-models', 'ant3-core']:
     assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'}), name
@@ -216,10 +212,10 @@ tool_packages = {name for name, package in packages.items()
                  if Path(package['manifest_path']).is_relative_to(root / 'plugins/tools')}
 for name in tool_packages - {'ant3-browser', 'ant3-search'}:
     assert not (closure(name) - (tool_packages | {'ant3-plugin-api'})) & (packages.keys() | {'rusqlite'}), name
-assert not (closure('ant3-link') - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})
-assert not (closure('ant3-ssh') - {'ant3-link', 'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'})
-# Sharing uses typed Storage operations; Link and the SSH transport have no database access.
-for directory in ('crates/ant3-link/src', 'plugins/transports/ant3-ssh/src', 'crates/ant3-server/src/sharing'):
+# Gateway uses typed Storage operations; Link and its transport have no database access.
+assert not (root / 'crates/ant3-link').exists()
+assert not (root / 'plugins/transports/ant3-ssh').exists()
+for directory in ('crates/ant3-server/src/link', 'crates/ant3-server/src/gateway'):
     for source in (root / directory).rglob('*.rs'):
         assert not re.search(r'\brusqlite\b|\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b',
                              source.read_text(), re.MULTILINE), source

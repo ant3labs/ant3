@@ -1,14 +1,24 @@
 //! Host composition of the official device transport plugins.
 use ant3_plugin_api::transport::{TransportProvider, TransportRelay};
 use anyhow::{Result, anyhow};
+pub mod ssh;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
-pub fn transport_providers() -> Result<Vec<Arc<dyn TransportProvider>>> {
-    ant3_platform::worker_runtime::transport_providers().map_err(|error| anyhow!(error.1))
+pub fn providers() -> Result<Vec<Arc<dyn TransportProvider>>> {
+    #[cfg(feature = "ssh")]
+    {
+        let provider = ant3_plugin_host::HostedTransport::new(ssh::plugin(), "device-transport")
+            .map_err(|error| anyhow!(error))?;
+        Ok(vec![Arc::new(provider)])
+    }
+    #[cfg(not(feature = "ssh"))]
+    {
+        Ok(Vec::new())
+    }
 }
 
-pub(super) fn start_relay(
+pub(crate) fn start_relay(
     providers: &[Arc<dyn TransportProvider>],
     address: &str,
     port: u16,

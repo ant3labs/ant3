@@ -1,5 +1,5 @@
 //! OpenSSH transport for forward tunnels and outbound relays.
-use ant3_link::SshRoute;
+use super::SshRoute;
 use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
     transport::{TransportConnection, TransportProvider, TransportRelay},

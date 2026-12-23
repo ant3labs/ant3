@@ -84,9 +84,9 @@
 | 命令行运行诊断 | `crates/ant3-cli/src/debug.rs`<br>`crates/ant3-server/src/api/handlers.rs` | `crates/ant3-cli/src/debug.rs` |
 | API / CLI / MCP 入口 | `crates/ant3-server/src/api/mod.rs`<br>`crates/ant3-cli/src/client.rs`<br>`crates/ant3-cli/src/main.rs`<br>`crates/ant3-cli/src/commands.rs`<br>`crates/ant3-cli/src/mcp.rs`<br>`crates/ant3-cli/examples/mcp.json` | `crates/ant3-cli/src/`<br>`crates/ant3-cli/src/mcp.rs` |
 | 实时事件与查询 | `crates/ant3-server/src/api/chat.rs`<br>`crates/ant3-platform/src/collaboration/chat_execution.rs` | `crates/ant3-server/src/events/` |
-| 工作坊配对与备用路径 | `crates/ant3-server/src/sharing/gateway.rs`<br>`crates/ant3-storage/src/repositories/link.rs`<br>`crates/ant3-link/src/client.rs`<br>`plugins/transports/ant3-ssh/src/lib.rs` | `crates/ant3-server/src/sharing/`<br>`crates/ant3-link/src/` |
+| 工作坊配对与备用路径 | `crates/ant3-server/src/gateway/listener.rs`<br>`crates/ant3-storage/src/repositories/link.rs`<br>`crates/ant3-server/src/link/client.rs`<br>`crates/ant3-server/src/link/transport/ssh/tunnel.rs` | `crates/ant3-server/src/gateway/`<br>`crates/ant3-server/src/link/` |
 | 预算预留与账本 | 尚无实现模块 | `crates/ant3-platform/src/accounting/`<br>`plugins/orchestrators/ant3-core/src/energy.rs` |
-| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-server/src/sharing/gateway.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-plugin-api/src/identity.rs` |
+| 身份、授权与审批 | `crates/ant3-server/src/api/auth.rs`<br>`crates/ant3-server/src/gateway/listener.rs` | `crates/ant3-platform/src/authorization/`<br>`crates/ant3-plugin-api/src/identity.rs` |
 | 监督 Worker 与所有权 fencing | 尚无实现模块 | `crates/ant3-worker/src/` |
 | 远程控制面与 PostgreSQL | 尚无实现模块 | `crates/ant3-storage/src/`<br>`crates/ant3-worker/src/backends/` |
 | 涌现评估基线 | 尚无实现模块 | `docs/evaluation/` |
@@ -138,16 +138,6 @@ crates/
 │   │   └── transfers.rs
 │   ├── Cargo.toml
 │   └── README.zh-CN.md
-├── ant3-link/
-│   ├── src/
-│   │   ├── client.rs
-│   │   ├── device.rs
-│   │   ├── discovery.rs
-│   │   ├── lib.rs
-│   │   ├── limits.rs
-│   │   ├── routes.rs
-│   │   └── ssh_route.rs
-│   └── Cargo.toml
 ├── ant3-platform/
 │   ├── src/
 │   │   ├── collaboration/
@@ -274,14 +264,25 @@ crates/
 │   │   │   ├── status.rs
 │   │   │   ├── worker.rs
 │   │   │   └── workshop.rs
-│   │   ├── sharing/
-│   │   │   ├── gateway/
+│   │   ├── gateway/
+│   │   │   ├── listener/
 │   │   │   │   └── forward.rs
 │   │   │   ├── access.rs
 │   │   │   ├── catalog.rs
-│   │   │   ├── gateway.rs
+│   │   │   ├── listener.rs
+│   │   │   └── mod.rs
+│   │   ├── link/
+│   │   │   ├── transport/
+│   │   │   │   ├── ssh/
+│   │   │   │   │   ├── mod.rs
+│   │   │   │   │   └── tunnel.rs
+│   │   │   │   └── mod.rs
+│   │   │   ├── client.rs
+│   │   │   ├── device.rs
+│   │   │   ├── discovery.rs
+│   │   │   ├── limits.rs
 │   │   │   ├── mod.rs
-│   │   │   └── transports.rs
+│   │   │   └── routes.rs
 │   │   ├── bootstrap.rs
 │   │   ├── contracts.rs
 │   │   ├── desktop_acp.rs
@@ -921,12 +922,6 @@ plugins/
 │   │   │   └── sessions.rs
 │   │   └── Cargo.toml
 │   ├── ant3-workspace/
-│   │   ├── src/
-│   │   │   └── lib.rs
-│   │   └── Cargo.toml
-│   └── README.zh-CN.md
-├── transports/
-│   ├── ant3-ssh/
 │   │   ├── src/
 │   │   │   └── lib.rs
 │   │   └── Cargo.toml

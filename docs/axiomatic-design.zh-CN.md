@@ -1,5 +1,7 @@
 # Ant³ 功能需求与 MIT 公理设计审查
 
+本文保留 2026-12-23 收拢前的设计矩阵。此后 Link 与 SSH 已迁入 `ant3-server/src/link/`，Server Gateway 与传输装配归入同一 crate，Platform 已移除 SSH 依赖。当前目录和依赖以[工作区边界](workspace.zh-CN.md)为准。
+
 状态：**发布前审查，尚未批准 CLI 发布**  
 审查基线：`main`，`e93a14e8` 及其工作区状态。  
 审查方法：从当前 Server、Platform、Worker、Storage、Plugin API、Harness、工具插件、Link、Core、Telemetry 和 Distributed 的源码与 Cargo 直接依赖提取功能需求（FR）与设计参数（DP），再构造设计矩阵。

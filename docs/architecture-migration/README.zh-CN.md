@@ -26,7 +26,7 @@
 | 7 | [ModelBackend](07-model-backend.zh-CN.md) | `ant3-models` 成为模型后端插件并完成文件拆分 | **代码迁移完成，运行验收见阶段报告** |
 | 8 | [ant3-core 编排插件](08-core-orchestrator.zh-CN.md) | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | **代码迁移完成，单设备编排验收通过** |
 | 9 | [Core 可停用](09-core-activation.zh-CN.md) | 关闭 Core 后直接模式仍能完整运行，Core 状态可暂停和恢复 | **代码完成，Native / ACP 及启停恢复验收通过** |
-| 10 | [Link 收窄](10-link-boundary.zh-CN.md) | Gateway 归 Server，连接数据归 Storage，Link 保留协议和 Connector；SSH 传输独立 | **代码完成，共享 Gateway 与 Connector 验收通过** |
+| 10 | [Link 收窄](10-link-boundary.zh-CN.md) | Gateway、Link 与 SSH 传输统一归 Server，连接数据归 Storage | **代码完成；阶段 14 完成 Link 与 SSH 收拢** |
 | 11 | [移除 ant3-domain](11-remove-domain.zh-CN.md) | 按实际所有者迁移共享类型、权限、模型协议和容量常量，删除独立 crate | **代码完成，真实 daemon 验收通过** |
 | 12 | [预制插件目录整理](12-plugin-layout.zh-CN.md) | 将官方实现移动到 plugins/，清理兼容导出和旧路径 | **代码完成，目录边界检查通过** |
 | 13 | [分布式设备协作隔离](13-distributed-isolation.zh-CN.md) | 将多设备 Workshop、远程 Worker、镜像、分块、交付和交接代码独立到 ant3-distributed，暂不接入主链路 | **契约 crate 已建立，开发中，暂不接入** |
@@ -98,12 +98,12 @@ python3 .github/scripts/render-progress.py --check
 | `ant3-harness` | 偏宽。Harness 执行循环属于 Worker 执行域，Platform 直接了解它会把控制面和执行实现绑在一起 | “是的，优化。” | 已审批，暂缓 |
 | `ant3-models` | 偏宽。模型选择可以属于控制面，具体 Provider、流式协议和请求实现应由 Worker/Harness 管理 | “改” | 已审批，暂缓 |
 | `ant3-plugin-host` | 偏宽。插件装配属于宿主层，Platform 直接操作 Host，说明控制面还承担了部分运行时组合职责 | “改” | 已审批，暂缓 |
-| `ant3-ssh` | 偏宽。SSH 是设备传输实现，主要应该由 Link、Server 和 transport 装配层持有 | “改” | 已审批，暂缓 |
+| `ant3-ssh` | SSH 是设备传输实现，归 Server 的 Link 与 transport 装配层 | “改” · “ok，收拢吧” | 代码已收拢 |
 | `ant3-workspace` | 需要收窄。Platform 可以决定工作区策略，具体文件执行和工作区运行时属于 Worker 或工具插件 | “改” | 已审批，暂缓 |
 
 ## App 接入边界
 
-`ant3-app` 是独立仓库。阶段 0 到阶段 14 只修改 `ant3-src`，除非某个内核阶段需要读取 App 的 Cargo 依赖来确认兼容关系。阶段 15 才开始修改 App。
+`ant3-app` 是独立仓库。阶段 0 到阶段 14 以内核为主。2026-12-23 用户要求优先运行内核和 macOS App，内核接口变更同步交付相邻 macOS App 的兼容修改。
 
 阶段 15 的入口条件是：
 

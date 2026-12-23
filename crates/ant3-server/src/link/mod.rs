@@ -5,13 +5,12 @@ mod client;
 mod device;
 pub mod discovery;
 mod routes;
-mod ssh_route;
+pub mod transport;
 
 pub use client::{Connector, RouteCatalogStore};
 pub use device::device_kind;
 pub use discovery::RouteCatalog;
 pub use routes::{Invitation, Route, Routes, normalize_endpoint, private_ip};
-pub use ssh_route::SshRoute;
 
 pub const WORKER_PERMISSION: u8 = 4;
 pub const WORKER_ID_HEADER: &str = "x-ant3-worker-id";

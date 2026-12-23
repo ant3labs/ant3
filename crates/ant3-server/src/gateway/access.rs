@@ -1,4 +1,4 @@
-use ant3_link::{PairRequest, PairResponse, Routes, WORKER_PERMISSION, valid_secret};
+use crate::link::{PairRequest, PairResponse, Routes, WORKER_PERMISSION, valid_secret};
 use ant3_storage::Database;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};

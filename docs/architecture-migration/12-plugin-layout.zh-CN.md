@@ -14,7 +14,9 @@
 - 保留 `ant3-telemetry` 的包名和 Rust import，Server 的装配入口不变。
 - 保留 `ant3-plugin-api`、`ant3-plugin-host`、Storage、Platform、Worker、Server、CLI、Link 等宿主或基础设施 crate 在 `crates/`。
 
-## 目录结果
+## 当时的目录结果
+
+本节保留阶段 12 的历史目录快照。2026-12-23 后 Link 和 SSH 已收拢至 Server，当前布局见[工作区边界](../workspace.zh-CN.md)。
 
 ```text
 plugins/

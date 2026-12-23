@@ -133,7 +133,7 @@ pub(crate) fn start(
         .route("/forward/{id}", post(relay::forward))
         .route("/receive/{id}", post(relay::receive))
         .route("/reserve", post(dispatch::reserve))
-        .route(ant3_link::WORKER_PATH, post(worker::service))
+        .route(crate::link::WORKER_PATH, post(worker::service))
         .route("/api/chat/history", get(chat::history))
         .route(
             "/api/v1/agent-instances/{id}/messages",
@@ -325,8 +325,10 @@ async fn authorize(
     }) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    req.headers_mut()
-        .insert(ant3_link::WORKER_ID_HEADER, peer.member.id.parse().unwrap());
+    req.headers_mut().insert(
+        crate::link::WORKER_ID_HEADER,
+        peer.member.id.parse().unwrap(),
+    );
     req.extensions_mut().insert(peer.member.clone());
     next.run(req).await
 }
@@ -341,7 +343,7 @@ impl Peer {
     }
     pub(crate) async fn worker(&self, op: &worker::Operation) -> ServerResult<Value> {
         Ok(self
-            .request(reqwest::Method::POST, ant3_link::WORKER_PATH)
+            .request(reqwest::Method::POST, crate::link::WORKER_PATH)
             .json(op)
             .send()
             .await?

@@ -1,6 +1,6 @@
-use crate::discovery::Proof;
-use crate::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
-use crate::{Route, RouteCatalog};
+use super::discovery::Proof;
+use super::{Identity, Invitation, PREFIX, PairRequest, PairResponse, Routes, valid_secret};
+use super::{Route, RouteCatalog};
 use ant3_plugin_api::transport::{TransportConnection, TransportProvider};
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream};
@@ -236,7 +236,7 @@ impl Connector {
                 let Some((_, connection)) = &state.tunnel else {
                     continue;
                 };
-                let Ok(endpoint) = crate::normalize_endpoint(connection.endpoint()) else {
+                let Ok(endpoint) = super::normalize_endpoint(connection.endpoint()) else {
                     continue;
                 };
                 if !self.verified(&endpoint, learned, catalog.as_ref()).await {
@@ -342,7 +342,7 @@ impl Connector {
         let response = self
             .http
             .request(method, format!("{endpoint}{PREFIX}/session"))
-            .header(crate::DEVICE_TYPE_HEADER, crate::device_kind())
+            .header(super::DEVICE_TYPE_HEADER, super::device_kind())
             .bearer_auth(token)
             .timeout(Duration::from_secs(8))
             .send()
@@ -351,7 +351,7 @@ impl Connector {
             StatusCode::UNAUTHORIZED => Ok(false),
             StatusCode::NO_CONTENT if revoke => Ok(true),
             StatusCode::OK if !revoke => {
-                Ok(response.json::<u8>().await? == crate::WORKER_PERMISSION)
+                Ok(response.json::<u8>().await? == super::WORKER_PERMISSION)
             }
             status => bail!("Worker session request failed (HTTP {status})"),
         }
@@ -365,8 +365,8 @@ impl Connector {
         let endpoint = self.endpoint().await?;
         let mut request = self
             .http
-            .post(format!("{endpoint}{PREFIX}{}", crate::WORKER_PATH))
-            .header(crate::DEVICE_TYPE_HEADER, crate::device_kind())
+            .post(format!("{endpoint}{PREFIX}{}", super::WORKER_PATH))
+            .header(super::DEVICE_TYPE_HEADER, super::device_kind())
             .timeout(Duration::from_secs(8))
             .bearer_auth(token)
             .json(operation);
@@ -397,7 +397,7 @@ impl Connector {
     ) -> Result<PairResponse> {
         let (pair, _) = Self::redeem(invitation, name, true, transports).await?;
         ensure!(
-            pair.permissions == crate::WORKER_PERMISSION,
+            pair.permissions == super::WORKER_PERMISSION,
             "Use an invitation created with ant3 share invite --worker"
         );
         Ok(pair)
@@ -422,7 +422,7 @@ impl Connector {
             .json(&PairRequest {
                 code: invitation.code.clone(),
                 name,
-                device_type: Some(crate::device_kind().into()),
+                device_type: Some(super::device_kind().into()),
                 host_id: invitation.host_id.clone(),
                 worker_only,
             })

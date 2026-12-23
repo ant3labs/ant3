@@ -1,4 +1,4 @@
-use ant3_link::{RouteCatalog, RouteCatalogStore};
+use crate::link::{RouteCatalog, RouteCatalogStore};
 use ant3_storage::Database;
 use anyhow::Result;
 use std::path::Path;

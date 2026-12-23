@@ -91,7 +91,7 @@ pub(super) async fn snapshot(
 fn board_value(app: &App, executors: &AcpExecutors) -> PResult<Value> {
     let mut board = app.store.board_snapshot()?;
     let (_, models) = app.store.configured_models(&app.models);
-    board["device_kind"] = json!(ant3_link::device_kind());
+    board["device_kind"] = json!(crate::link::device_kind());
     board["model_configured"] = json!(models.default_provider().is_some());
     let (name, version) = AntKind::Worker.preset();
     let worker = app.store.preset_configuration(name, version)?;

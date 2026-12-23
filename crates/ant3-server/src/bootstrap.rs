@@ -167,10 +167,10 @@ pub async fn up_with_sharing_until(
         None
     } else {
         let launch = || -> anyhow::Result<_> {
-            let access = crate::sharing::AccessStore::open(&data_dir)?;
+            let access = crate::gateway::AccessStore::open(&data_dir)?;
             let token = std::fs::read_to_string(data_dir.join("token"))?;
-            crate::sharing::Sharing::start(
-                crate::sharing::ShareOptions {
+            crate::gateway::Sharing::start(
+                crate::gateway::ShareOptions {
                     addresses: binds,
                     advertised,
                     relay,
@@ -294,7 +294,7 @@ pub async fn start_with_desktop_preferences(
         store.set_imported_history_path(path);
     }
     if data_dir.join("sharing.sqlite").try_exists()? {
-        crate::sharing::AccessStore::open(&data_dir)?;
+        crate::gateway::AccessStore::open(&data_dir)?;
     }
     // Migrate only while holding the data directory lock, before starting workers.
     let workspace = crate::workspace_root::prepare(&store, &data_dir)?;

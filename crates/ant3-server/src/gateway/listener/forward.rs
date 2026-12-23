@@ -1,5 +1,5 @@
 use super::{GatewayState, LargeBoard, authorized, session_token, wait_until_stopped};
-use ant3_link::{PREFIX, WORKER_ID_HEADER, WORKER_PATH, WORKER_PERMISSION};
+use crate::link::{PREFIX, WORKER_ID_HEADER, WORKER_PATH, WORKER_PERMISSION};
 use axum::{
     body::{Body, to_bytes},
     extract::{OriginalUri, State},

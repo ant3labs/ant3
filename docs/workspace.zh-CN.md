@@ -12,7 +12,7 @@
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、JSON session 持久化 | plugin-api |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、ssh、workspace |
+| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、workspace |
 | `ant3-browser` | Obscura 浏览器运行时、browser 和 web_fetch 工具 | plugin-api、ant3-search |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
@@ -25,10 +25,8 @@
 | `ant3-acp` | 外部 ACP Harness 后端 | plugin-api、mcp |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage |
-| `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |
-| `ant3-ssh` | OpenSSH 正向隧道与反向中继，预制 Connector 插件 | link、plugin-api |
-| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | platform、models、link、storage、telemetry、plugin-api |
-| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、link、storage、plugin-api |
+| `ant3-server` | HTTP、认证、Gateway、Link、设备传输、工作坊活动流与 daemon 装配 | platform、models、storage、telemetry、plugin-api、plugin-host（ssh feature） |
+| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、storage、plugin-api |
 
 跨边界错误由 Plugin API 定义，Storage 将 SQLite 错误适配为宿主错误，HTTP 状态响应由 Server 适配。需要读取已发布 Preset 的策略校验仍在 Platform 内执行。
 
@@ -58,13 +56,15 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 | `ant3_platform::client` | `ant3_cli::client` |
 | `ant3_platform::mcp` | `ant3_cli::mcp` |
 | `ant3_platform::models` | `ant3_models`；平台保留重导出 |
+| `ant3_link` | `ant3_server::link` |
+| `ant3_server::sharing` | `ant3_server::gateway` |
 | Board、Message 与 Fleet 请求 | server::contracts，由 Core 和 Platform 提供实际类型 |
 
 `ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备身份、配对授权、路由目录缓存和远程 Worker 连接数据由 Storage 的 Link Repository 管理；Server 持有配对授权服务。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
 
 任务板与协作类型由 Core 提供，Preset 与 Fleet 配置由 Platform 提供，执行权限由 Plugin API 提供，模型协议由 Models 提供。HTTP 限制由 Server、CLI 等适配器各自持有。
 
-对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。跨设备共享 Gateway 位于 `ant3-server/src/sharing/`，协议、路由验证和连接器位于 `ant3-link`，OpenSSH 传输位于 `plugins/transports/ant3-ssh/`，由 Server 经 Plugin Host 注册、授权，向 Link 注入 Plugin API 的 TransportProvider。构建时关闭 ssh feature 后，HTTP(S) 直连继续可用。
+对外 MCP Server 位于 `ant3-cli/src/mcp.rs`，通过 CLI 的 `client` 模块调用本机 HTTP。Server 统一拥有设备互联。共享 Gateway 位于 `ant3-server/src/gateway/`，设备协议、路由验证和连接器位于 `ant3-server/src/link/`，OpenSSH 传输位于 `link/transport/ssh/`。Server 经 Plugin Host 注册、授权内置 SSH Connector，并向 Link 和 Gateway 注入 Plugin API 的 TransportProvider。CLI 和 macOS App 通过 `ant3_server::link` 及 `ant3_server::gateway` 接入。构建时关闭 Server 的 ssh feature 后，HTTP(S) 直连继续可用。
 
 Worker 负责执行设备的工作区读写、任务附件落盘和目录扫描。Platform 负责 Run 授权、命令回执、不可变产物、目录登记与索引状态。
 

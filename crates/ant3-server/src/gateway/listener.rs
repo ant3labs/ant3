@@ -1,7 +1,7 @@
 use super::{AccessStore, access::LEGACY_FULL_ACCESS};
-use ant3_link::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
-use ant3_link::{Identity, PairRequest, valid_secret};
-use ant3_link::{Route, RouteCatalog, WORKER_PERMISSION};
+use crate::link::discovery::{MAX_DISCOVERED, Proof, ProofRequest, challenge, to_hex};
+use crate::link::{Identity, PairRequest, valid_secret};
+use crate::link::{Route, RouteCatalog, WORKER_PERMISSION};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -189,7 +189,7 @@ impl Gateway {
         ensure!(
             addresses
                 .iter()
-                .all(|address| ant3_link::private_ip(address.ip())),
+                .all(|address| crate::link::private_ip(address.ip())),
             "sharing must bind to a loopback or private IP"
         );
         let mut failures = Vec::new();
@@ -423,7 +423,7 @@ async fn authorized(
     let access = gateway.access.clone();
     let record_activity = activity.is_some();
     let device_type = activity
-        .and_then(|headers| headers.get(ant3_link::DEVICE_TYPE_HEADER))
+        .and_then(|headers| headers.get(crate::link::DEVICE_TYPE_HEADER))
         .cloned();
     tokio::task::spawn_blocking(move || {
         access.authorize(

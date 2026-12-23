@@ -274,7 +274,6 @@ dependencies = [
 name = "ant3-cli"
 version = "0.1.1"
 dependencies = [
- "ant3-link",
  "ant3-plugin-api",
  "ant3-server",
  "ant3-storage",
@@ -389,22 +388,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ant3-link"
-version = "0.1.0"
-dependencies = [
- "ant3-plugin-api",
- "anyhow",
- "futures-util",
- "reqwest 0.13.5",
- "ring",
- "serde",
- "serde_json",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "ant3-mcp"
 version = "0.1.0"
 dependencies = [
@@ -453,7 +436,6 @@ dependencies = [
  "ant3-models",
  "ant3-plugin-api",
  "ant3-plugin-host",
- "ant3-ssh",
  "ant3-storage",
  "ant3-worker",
  "ant3-workspace",
@@ -515,10 +497,10 @@ dependencies = [
 name = "ant3-server"
 version = "0.1.1"
 dependencies = [
- "ant3-link",
  "ant3-models",
  "ant3-platform",
  "ant3-plugin-api",
+ "ant3-plugin-host",
  "ant3-storage",
  "ant3-telemetry",
  "anyhow",
@@ -535,6 +517,7 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "tower-http",
+ "url",
  "uuid",
 ]
 
@@ -602,17 +585,6 @@ name = "ant3-skill-visual"
 version = "0.1.0"
 dependencies = [
  "ant3-harness",
-]
-
-[[package]]
-name = "ant3-ssh"
-version = "0.1.1"
-dependencies = [
- "ant3-link",
- "ant3-plugin-api",
- "anyhow",
- "async-trait",
- "tokio",
 ]
 
 [[package]]

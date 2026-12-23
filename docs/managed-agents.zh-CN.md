@@ -318,7 +318,7 @@ Workspace 的包及其依赖以根清单和[能力与源码索引](capabilities.
 | [ant3-plugin-api](../crates/ant3-plugin-api/) | 插件清单、能力契约和调用输出 |
 | [ant3-plugin-host](../crates/ant3-plugin-host/) | 插件注册、授权、生命周期和调用 |
 | [ant3-mcp](../plugins/integrations/ant3-mcp/) | 会话级 MCP 协议适配 |
-| [ant3-server](../crates/ant3-server/) · [ant3-cli](../crates/ant3-cli/) · [ant3-link](../crates/ant3-link/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
+| [ant3-server](../crates/ant3-server/) · [ant3-cli](../crates/ant3-cli/) | 本地服务、HTTP 客户端、命令、设备配对与共享网关 |
 
 逐项能力的当前源码、后续落点与验证范围见[能力与源码索引](capabilities.zh-CN.md)。列表由能力 JSON 和源码目录生成。
 

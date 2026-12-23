@@ -1,19 +1,17 @@
 //! Listener, advertised path and relay lifecycle shared by desktop and CLI hosts.
 mod access;
 mod catalog;
-mod gateway;
-mod transports;
+mod listener;
 
+use crate::link::transport::{providers, start_relay};
 pub use access::{AccessEntry, AccessStore, PairingLink};
 use ant3_plugin_api::transport::{TransportProvider, TransportRelay};
 use anyhow::{Result, ensure};
 pub use catalog::StoredRouteCatalog;
-pub use gateway::Gateway;
+pub use listener::Gateway;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use tokio::runtime::Handle;
-use transports::start_relay;
-pub use transports::transport_providers;
 
 pub struct ShareOptions<'a> {
     pub addresses: &'a [SocketAddr],
@@ -50,7 +48,7 @@ impl Sharing {
             eprintln!("{error}");
         }
         gateway.set_advertised_routes(options.advertised)?;
-        let transports = transport_providers()?;
+        let transports = providers()?;
         let relay = if let Some(address) = options.relay {
             let loopback = gateway
                 .addresses()

@@ -76,7 +76,7 @@
 
 > 改
 
-后续待办是让 Link 保留设备连接协议和路由状态，让 Server/transport 装配 SSH provider、隧道和中继实现。
+2026-12-23 用户确认收拢，独立 Link 与 SSH crate 已合并到 `ant3-server::link`，Gateway 与传输装配在 Server 内部完成。Platform 的 SSH 依赖已移除。
 
 ### 6. `ant3-workspace` 运行时收窄
 
@@ -86,7 +86,7 @@
 
 后续待办是让 Platform 只决定工作区策略和授权，把文件读写、锁、摘要、运行时实例和执行资源适配继续下沉到 Worker 或工具插件。
 
-上述六项均保持为迁移待办，当前不改变阶段 14 的代码状态，也不提前启动阶段 15 的 App 接入。
+除已收拢的 SSH 传输项外，其余项目保留为迁移待办。macOS App 兼容随本次内核变更同步完成。
 
 ## 2026-12-22 首轮复核
 

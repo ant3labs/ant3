@@ -12,7 +12,7 @@ Workshop remote tool 的 Core 插件注册、Root-scoped capability 过滤和授
 
 模型服务发现和连接探测也已移到 `worker_runtime::discover_model_service` 与 `worker_runtime::test_model_service`。Server 只负责 HTTP 输入与响应映射。
 
-SSH transport provider 的 Plugin Host 装配也已移到 `worker_runtime::transport_providers`。Server sharing 层只选择 Provider、建立 relay 和维护 listener，不再直接依赖 `ant3-ssh`。
+SSH transport provider 的装配此前曾位于 `worker_runtime::transport_providers`，现已随 Link 和 SSH crate 合并迁入 `ant3_server::link::transport`。Server Gateway 负责共享监听及转发。Platform 已移除 SSH 依赖，Server 在 ssh feature 下直接调用 Plugin Host 授权内置 Connector。
 
 Server 侧的 `CancellationToken`、`Context`、`ToolSpec` 和 `SessionStore` 已改用 Plugin API 或 Platform runtime facade，`ant3-server` 不再直接依赖 `ant3-harness`。Harness 仍保留执行后端和 Session 实现的所有权，HTTP 层只使用稳定的工具与会话契约。
 

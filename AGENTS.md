@@ -63,7 +63,7 @@ Use the existing `ant3.db` as the preferred store for Ant³ configuration, appli
 
 - Do not add `rusqlite` dependencies, SQLite connections, transactions, SQL
   strings, DDL, views, indexes, schema-version checks, or data migrations to
-  `ant3-cli`, `ant3-link`, `ant3-server`, `ant3-telemetry`, `ant3-worker`,
+  `ant3-cli`, `ant3-server`, `ant3-telemetry`, `ant3-worker`,
   `ant3-platform`, plugins, or applications.
 - This prohibition covers reads and writes equally. `SELECT` queries and
   `INSERT`, `UPDATE`, `DELETE`, and `REPLACE` statements are database access
@@ -90,10 +90,10 @@ compiles after the move.
 - `crates/` contains host, control-plane, runtime, storage, protocol and CLI
   crates. `plugins/` contains pluggable implementations grouped by
   `harnesses/`, `models/`, `orchestrators/`, `tools/`, `skills/`,
-  `integrations/`, `observers/` and `transports/`.
+  `integrations/` and `observers/`.
 - `crates/ant3-distributed` is an explicitly isolated development crate. It
   must not enter the normal dependency closure of Core, Platform, Worker,
-  Server, Link or the CLI until the distributed-workshop phase is deliberately
+  Server or the CLI until the distributed-workshop phase is deliberately
   reopened.
 - Do not add a second crate, compatibility alias, duplicate package, catch-all
   directory or root-level implementation to avoid choosing an owner. A new
@@ -106,7 +106,7 @@ compiles after the move.
   Worker or Storage. Core must not depend on Storage, HTTP or a concrete
   runtime crate.
 - Platform owns control-plane decisions and application orchestration. Server
-  owns HTTP, authentication, daemon composition and transport adaptation.
+  owns HTTP, authentication, daemon composition, Gateway, Link and device transports.
   Worker owns approved Run execution, leases, cancellation, workspace
   execution and Harness selection. Server handlers must not bypass Platform to
   invoke Worker business logic.
@@ -125,7 +125,7 @@ Every persistent read and write follows this sequence.
    upgrades and seed data under `crates/ant3-storage/migrations/sqlite/*.sql`.
    `Database` loads those files. Do not create a parallel Rust migration
    engine or a request-path `CREATE TABLE`.
-4. Call the typed Storage method from Platform, Server, Worker, CLI, Link,
+4. Call the typed Storage method from Platform, Server, Worker, CLI,
    Telemetry or a plugin. Upper layers receive domain values and result types.
    They never receive `Connection`, `Transaction`, SQL fragments or a closure
    that can access one.

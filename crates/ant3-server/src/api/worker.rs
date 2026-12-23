@@ -1,5 +1,5 @@
 use super::*;
-use ant3_link::WORKER_ID_HEADER;
+use crate::link::WORKER_ID_HEADER;
 use ant3_plugin_api::lease::RunLease;
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);

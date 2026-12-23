@@ -6,7 +6,7 @@
 
 用户可以手选设备、工作区与执行器，直接对话。启用蚁群后，编排器也能代表用户申请多次执行。**两条路径共用执行接口，直接会话不需要创建任务板、蚁种或虚拟任务。**
 
-![Ant³ 全景图。八个宿主包分担系统服务和插件装配。可选 Core 和手动选择共用 HarnessBackend。下方列出预制工具、记忆、知识、集成和观测插件。](images/plugin-architecture.zh-CN.svg)
+![Ant³ 全景图。七个宿主包分担系统服务和插件装配。可选 Core 和手动选择共用 HarnessBackend。下方列出预制工具、记忆、知识、集成和观测插件。](images/plugin-architecture.zh-CN.svg)
 
 | 组成 | 决定什么 | 独立性 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 
 总图用实线框标识宿主职责，虚线框标识可选插件域。实线箭头表示调用或交接，橙色虚线表示按需启用的路径，紫色点线表示回执和事件。图中 `ExecutionRequest` 是一次执行的上下文，`Workshop` 是 Core 内部的协作模块。它们都不单独建包。
 
-**`crates/` 下的八个包**按下表划分。发行入口负责将具体实现注入宿主。移动客户端仅需设备连接和获授权的服务接口。
+**`crates/` 下的七个包**按下表划分。发行入口负责将具体实现注入宿主。移动客户端仅需设备连接和获授权的服务接口。
 
 | 包 | 内部模块 | 与其他模块的边界 |
 | --- | --- | --- |
@@ -32,8 +32,7 @@
 | `ant3-plugin-api` | `manifest` 标识及版本、`capabilities` 九类接口、`invocation` 请求与回执、`permissions` 权限描述、`events` 进度与错误 | 只定义跨边界类型。具体网络协议、框架和 SQLite 均在实现侧 |
 | `ant3-plugin-host` | `discovery` 发现、`registry` 分类注册、`resolver` 依赖与版本、`policy` 授权、`dispatch` 调用、`lifecycle` 启停、`health` 故障隔离 | 计算每次执行实际可见的能力。向 Platform 请求审批，向 Worker 请求执行资源 |
 | `ant3-worker` | `leases` 领取与续租、`resources` 并发与限额、`process` 子进程、`isolation` 工作区和系统隔离、`cancel` 取消、`recovery` 恢复与对账 | 每次只绑定一个 Harness。按授权调用后端，负责超时、终止、回执和释放资源 |
-| `ant3-link` | `identity` 设备身份、`pairing` 配对、`discovery` 能力发现、`routes` 路由与证明、`connector` 探测重连 | 客户端与服务端共享。维护到已选设备的连接，调度归属由用户或 Core 决定 |
-| `ant3-server` | `bootstrap` daemon 装配、`api` 路由和响应、`auth` 身份验证、`gateway` 共享监听与转发、`remote_worker` 远程执行端点、`streams` 事件流 | 适配 HTTP 与设备协议。远端授权、消息转交和断连处理留在入口，协作冲突裁决归 Core |
+| `ant3-server` | `bootstrap` daemon 装配、`api` 路由和响应、`auth` 身份验证、`gateway` 共享监听与转发、`link` 配对、路由与设备传输、`remote_worker` 远程执行端点、`streams` 事件流 | 适配 HTTP 与设备协议并装配 SSH Connector。远端授权、消息转交和断连处理留在入口，协作冲突裁决归 Core |
 | `ant3-cli` | `commands` 命令、`client` 本地 HTTP、`mcp` 对外 stdio、`lifecycle` 启停、`output` 展示偏好 | 业务请求走服务。独立二进制启动、代际检查、离线输出偏好使用 Storage 的本机接口 |
 | `ant3-storage` | `connection` 连接、`migrations` 升级与旧库归并、`transactions` 原子提交、`repositories` 分域读写、`state` 插件状态 | 唯一拥有 SQL、DDL、迁移版本和 SQLite 事务的包。禁止向上层返回裸连接和裸事务 |
 
@@ -50,14 +49,13 @@ flowchart TB
     subgraph host["宿主 crates/"]
         cli["CLI 前端"] --> server["Server · daemon"]
         server --> platform["Platform"]
-        server --> worker["Worker"]
-        server --> link["Link"]
+        server --> ph
+        platform --> worker["Worker"]
         cli --> storage["Storage"]
         platform --> storage
         platform --> ph["Plugin Host"]
         worker --> ph
         ph --> api["Plugin API<br/>类型与受限宿主接口"]
-        link --> api
         storage --> api
     end
     subgraph ext["预制插件 plugins/ · 可裁剪"]
@@ -78,6 +76,8 @@ flowchart TB
     style api fill:#D8F2E6,stroke:#17735F,color:#104E40
 ```
 
+设备连接与传输由 Server 的 `link` 模块统一装配。内置 SSH Connector 在 `link/transport/ssh/` 实现正向隧道、反向中继和重连，并通过 TransportProvider 契约接受授权。
+
 发行入口是最终二进制或桌面应用的装配代码。它把具体插件工厂、设备连接、执行节点、事件接收器及持久化实现传给相应接口。进程内用 Rust trait。外部执行器用 ACP，外部工具用 MCP，设备间用受认证的宿主协议。这些协议各有职责，插件 API 不要求每个实现都支持全部协议。
 
 | `plugins/` 下的目录 | 主接口 | 插件包及内部职责 |
@@ -89,7 +89,6 @@ flowchart TB
 | `memory/` | `MemoryProvider` | `ant3-memory`、`ant3-semantica` 管理本地和外部记忆 |
 | `knowledge/` | `KnowledgeProvider` | `ant3-knowledge`、`ant3-indexer` 管理证据及目录索引，Semantica 也可提供此接口 |
 | `integrations/` | `IntegrationProvider` | `ant3-mcp` 管理外部工具连接、会话桥接、名称和参数映射 |
-| `transports/` | `TransportProvider` | `ant3-ssh` 管理正向隧道、反向中继和断线重连，Link 保留基础直连 |
 | `observers/` | `EventSink` | `ant3-telemetry`（位于 `plugins/observers/ant3-telemetry`）从已提交事件生成 OpenTelemetry 数据，按游标导出 |
 
 一个包可以同时实现多类接口。官方插件随发行版本静态注册，运行时可停用。外部进程只获得协商过的调用接口。插件清单声明 ID、版本、API 范围、支持平台、依赖、所需权限、配置结构和运行方式。**已安装、已启用、已授权、本次可用**是四个独立状态。
@@ -267,7 +266,6 @@ flowchart TB
 | `ant3-knowledge` | 来源、证据、主题、范围检索 `platform.colony_environment.search`。MCP 别名 `colony_environment_search` |
 | `ant3-indexer` | 目录登记、排除策略、增量扫描、游标和索引更新。只处理已授权目录 |
 | `ant3-mcp` | Client 接入第三方 `tools/list`、`tools/call`，按命名空间注册。Bridge 向单次 ACP 会话反向提供获准的宿主工具 |
-| `ant3-ssh` | 正向隧道、反向中继、主机身份校验与重连。路由由 Link 选择，隧道不授予设备访问权 |
 | `ant3-telemetry` | 订阅标准化执行事件、脱敏、生成 Trace 与指标、批量发送、失败重试。通过宿主读写导出游标，不联查任务板和 Run 表 |
 
 ```mermaid
@@ -294,9 +292,9 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph local["发起设备 · 本地身份"]
-        U["桌面 / 移动端 / CLI"] --> L["Link · 配对与路由"]
+        U["桌面 / 移动端 / CLI"] --> L["Server::link · 配对与路由"]
         L --> TP["Plugin API · TransportProvider"]
-        HOST["宿主 · Plugin Host"] -. 注册与授权 .-> SSH["ant3-ssh"]
+        HOST["宿主 · Plugin Host"] -. 注册与授权 .-> SSH["Server::link::transport::ssh"]
         SSH --> TP
         HOST -. 注入传输 .-> L
     end

@@ -1,4 +1,4 @@
-use crate::valid_secret;
+use super::valid_secret;
 use anyhow::{Context, Result, ensure};
 use std::{
     net::{IpAddr, Ipv4Addr},
@@ -7,8 +7,8 @@ use std::{
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
-use crate::limits::{DISCOVERED_ROUTES as MAX_ROUTES, PAIRING_ROUTES};
+use super::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
+use super::limits::{DISCOVERED_ROUTES as MAX_ROUTES, PAIRING_ROUTES};
 const PAIR_PATH: &str = "/ant3-share/pair";
 const MULTI_ROUTE_LINK: &str = "ant3://link/ant3-share/pair";
 
@@ -22,7 +22,7 @@ impl Route {
     pub fn new(endpoint: &str) -> Result<Self> {
         let endpoint = endpoint.trim();
         let endpoint = if endpoint.starts_with("ssh://") {
-            crate::SshRoute::parse(endpoint)?.url.into()
+            super::transport::ssh::SshRoute::parse(endpoint)?.url.into()
         } else {
             normalize_endpoint(endpoint)?
         };
@@ -90,7 +90,7 @@ impl FromStr for Invitation {
 
     fn from_str(link: &str) -> Result<Self> {
         ensure!(
-            link.len() <= crate::limits::PAIRING_LINK_BYTES,
+            link.len() <= super::limits::PAIRING_LINK_BYTES,
             "pairing link is too long"
         );
         let mut url = Url::parse(link.trim()).context("invalid Ant³ pairing link")?;

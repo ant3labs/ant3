@@ -8,18 +8,18 @@ license = "MIT"
 
 [features]
 default = ["desktop", "ssh"]
-ssh = ["ant3-platform/ssh"]
+ssh = ["dep:ant3-plugin-host"]
 desktop = ["ant3-platform/desktop"]
 
 [dependencies]
 async-trait = "0.1"
 ant3-plugin-api = { path = "../ant3-plugin-api" }
 base64 = "0.23"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "stream"] }
 ant3-telemetry = { path = "../../plugins/observers/ant3-telemetry" }
 ant3-storage = { path = "../ant3-storage" }
 anyhow = "1"
-ant3-link = { path = "../ant3-link" }
+ant3-plugin-host = { path = "../ant3-plugin-host", optional = true }
 ant3-platform = { path = "../ant3-platform" }
 ant3-models = { path = "../../plugins/models/ant3-models" }
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +31,7 @@ axum = { version = "0.8", features = ["multipart"] }
 fs2 = "0.4"
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
+url = "2"
 tower-http = { version = "0.6", features = ["compression-gzip"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

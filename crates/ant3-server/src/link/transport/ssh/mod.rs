@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use url::Url;
 
-use crate::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
+use crate::link::limits::ROUTE_ENDPOINT_BYTES as MAX_ENDPOINT_BYTES;
 
 pub struct SshRoute {
     pub url: Url,
@@ -63,3 +63,8 @@ impl SshRoute {
         })
     }
 }
+
+#[cfg(feature = "ssh")]
+mod tunnel;
+#[cfg(feature = "ssh")]
+pub(super) use tunnel::plugin;

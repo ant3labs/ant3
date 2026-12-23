@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
-pub use crate::limits::DISCOVERED_ROUTES as MAX_DISCOVERED;
+pub use super::limits::DISCOVERED_ROUTES as MAX_DISCOVERED;
 const PROBE_DOMAIN: &str = "ant3-route-proof-v1:";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

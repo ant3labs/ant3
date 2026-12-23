@@ -470,14 +470,14 @@
     "status": "implemented",
     "detail": "共享网关支持设备配对、路径发现与撤销。启用新的路径后，客户端可用原授权重连同一工作坊。宿主仍负责运行任务与 Worker。[跨设备访问](remote-access.zh-CN.md)。",
     "source": [
-      "crates/ant3-server/src/sharing/gateway.rs",
+      "crates/ant3-server/src/gateway/listener.rs",
       "crates/ant3-storage/src/repositories/link.rs",
-      "crates/ant3-link/src/client.rs",
-      "plugins/transports/ant3-ssh/src/lib.rs"
+      "crates/ant3-server/src/link/client.rs",
+      "crates/ant3-server/src/link/transport/ssh/tunnel.rs"
     ],
     "target": [
-      "crates/ant3-server/src/sharing/",
-      "crates/ant3-link/src/"
+      "crates/ant3-server/src/gateway/",
+      "crates/ant3-server/src/link/"
     ],
     "verification": "native-tests",
     "scope": "current",
@@ -506,7 +506,7 @@
     "detail": "本机管理接口使用 loopback 与平台 token，配对客户端经共享网关以设备凭证访问授权接口。细粒度 Principal/Grant、持久审批与多租户隔离仍待实现。",
     "source": [
       "crates/ant3-server/src/api/auth.rs",
-      "crates/ant3-server/src/sharing/gateway.rs"
+      "crates/ant3-server/src/gateway/listener.rs"
     ],
     "target": [
       "crates/ant3-platform/src/authorization/",

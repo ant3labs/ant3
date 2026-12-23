@@ -33,7 +33,7 @@ pub(crate) fn local_capabilities(
         .workshop_permissions(ant3_platform::collaboration::workshop::roles::AntKind::Worker)?;
     let busy = store.running_workshop_tasks()?;
     Ok(
-        json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":ant3_link::device_kind(),
+        json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":crate::link::device_kind(),
         "model":model,"scratch_v1":ant3_platform::worker_runtime::scratch_enabled(worker_host),
         "permissions":permissions,"effective":effective,"cost":cost,"free":(settings.concurrency.max_concurrent_runs as usize).saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),

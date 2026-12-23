@@ -23,10 +23,9 @@ flowchart TB
     Platform --> Worker["ant3-worker\n执行运行时"]
     Platform --> Core["ant3-core plugin\noptional swarm orchestration"]
     Platform --> Storage["ant3-storage\ntyped repositories"]
-    Server --> Link["ant3-link\ndevice protocol / connector"]
+    Server --> Link["Server::link\ndevice protocol / connector / transport"]
     Worker --> Host["ant3-plugin-host\nrun-scoped capability set"]
     Host --> Plugins["Harness / Model / Tool plugins"]
-    Link --> Server
     Core -. typed host operations .-> Platform
     Server -. Platform runtime entry only .-> Platform
     style Server fill:#eaf2f8,stroke:#35627d
@@ -58,11 +57,14 @@ crates/ant3-server/
 │   │   ├── status.rs                  # health、capabilities、diagnostics
 │   │   ├── streams.rs                 # SSE、事件流和断线续读
 │   │   └── worker.rs                  # Worker transport endpoint 适配
-│   ├── sharing/
+│   ├── gateway/
 │   │   ├── access.rs                  # 共享访问凭证入口
-│   │   ├── gateway.rs                 # Gateway 认证和转发
-│   │   ├── catalog.rs                 # 设备路由目录适配
-│   │   └── transports.rs              # TransportProvider 装配
+│   │   ├── listener.rs                # Gateway 认证和转发
+│   │   └── catalog.rs                 # 路由目录存储适配
+│   ├── link/                          # Connectors、配对与路由
+│   │   ├── client.rs
+│   │   ├── routes.rs
+│   │   └── transport/                 # TransportProvider 装配与 SSH 隧道
 │   ├── adapters/
 │   │   ├── acp.rs                    # ACP 配置与 daemon 适配
 │   │   ├── workshop.rs               # Workshop HTTP / SSE / relay 适配
@@ -154,7 +156,7 @@ crates/ant3-worker/
 └── Cargo.toml
 ```
 
-当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，`ant3-server` 也已移除对 `ant3-worker`、`ant3-core`、`ant3-harness`、`ant3-plugin-host` 和 `ant3-ssh` 的直接 Cargo 依赖。Platform 通过 `src/worker_host.rs` 实现 Worker 的组合式 `WorkerHost` 契约，内部按 Execution、Workspace、Board、Memory、Web、Approval、Lease、Title 和 Colony 分域，Server 在 daemon 装配时注入 `App.worker_host`。Worker loop、Workspace 页面、Scratch 能力、远程执行、ACP executor、Harness self-check、模型探测、Workshop remote authorization 和 SSH transport 的 Server 调用点已经统一经过 `worker_runtime.rs`。Server 通过 `ant3-platform::collaboration::workshop` 使用 Core 的纯 Workshop 协议 facade，未直接依赖 Core 实现。宿主级插件目录已建立，剩余工作是完善 daemon 级生命周期和统一运行矩阵。
+当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，`ant3-server` 也已移除对 `ant3-worker`、`ant3-core` 和 `ant3-harness` 的直接 Cargo 依赖。Platform 通过 `src/worker_host.rs` 实现 Worker 的组合式 `WorkerHost` 契约，内部按 Execution、Workspace、Board、Memory、Web、Approval、Lease、Title 和 Colony 分域，Server 在 daemon 装配时注入 `App.worker_host`。Worker loop、Workspace 页面、Scratch 能力、远程执行、ACP executor、Harness self-check、模型探测、Workshop remote authorization 的 Server 调用点已经统一经过 `worker_runtime.rs`。设备互联及 SSH 装配统一归 Server 的 `gateway`、`link` 模块，Server 在 ssh feature 下直接使用 Plugin Host 完成 Connector 授权。Platform 已移除 SSH 依赖。Server 通过 `ant3-platform::collaboration::workshop` 使用 Core 的纯 Workshop 协议 facade，未直接依赖 Core 实现。宿主级插件目录已建立，剩余工作是完善 daemon 级生命周期和统一运行矩阵。
 
 ## 2. 三者之间允许的调用关系
 
@@ -171,7 +173,8 @@ crates/ant3-worker/
 ```text
 Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
    │            │
-   ├───────────> Link / external transports
+   ├── gateway / link / transport（Server 内部）
+   ├───────────> Plugin Host（SSH Connector 授权）
    │            ├────────> Storage repositories
    │            └────────> Core Host / Core plugin
    └── daemon composition only
