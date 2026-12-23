@@ -14,8 +14,8 @@ pub type Cancellations = Arc<Mutex<HashMap<String, CancellationToken>>>;
 
 mod acp_host;
 mod colony_memory;
-mod learning;
 pub mod colony_index;
+mod learning;
 mod local;
 pub use local::Scratch;
 mod harness;

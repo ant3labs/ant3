@@ -76,13 +76,15 @@ impl Store {
         &self,
         configuration: &Configuration,
         models: &ant3_models::Models,
-        preset: &Preset,
+        preset_name: &str,
+        preset_version: &str,
+        preset_protocol: &Protocol,
     ) -> PResult<Arc<ant3_models::Provider>> {
         match &configuration.model {
             Some(choice) => self.preset_model(choice),
-            None if AntKind::from_preset(&preset.name, &preset.version).is_some() =>
+            None if AntKind::from_preset(preset_name, preset_version).is_some() =>
                 models.default_provider().ok_or_else(|| fault(400,"model_not_configured")),
-            None => Ok(models.get(&preset.protocol)?),
+            None => Ok(models.get(preset_protocol)?),
         }
     }
 

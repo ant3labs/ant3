@@ -1068,7 +1068,13 @@ impl Store {
         let preset = crate::presets::runtime_preset(&snapshot)?;
         if config.agent_only
             || self
-                .configured_preset_provider(&config, models, &preset)
+                .configured_preset_provider(
+                    &config,
+                    models,
+                    &preset.name,
+                    &preset.version,
+                    &preset.protocol,
+                )
                 .is_err()
         {
             return Ok(false);

@@ -21,7 +21,7 @@
 | 2 | [Plugin API 与 Plugin Host](02-plugin-api-host.zh-CN.md) | 建立插件契约、注册、授权、调用和生命周期 | **已完成** |
 | 3 | [Storage 数据库边界](03-storage-boundary.zh-CN.md) | SQL、DDL、迁移和 CLI/Link 状态统一归 Storage | **代码边界已完成，阶段 14 复核中** |
 | 4 | [HarnessBackend](04-harness-backend.zh-CN.md) | 将单 Agent 执行循环收敛为可替换 Harness 后端 | **已完成** |
-| 5 | [ACP 统一接入](05-acp-harness.zh-CN.md) | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | **运行验收完成，执行器拒绝 `session/load` 时的 Board 回退结算证据待补** |
+| 5 | [ACP 统一接入](05-acp-harness.zh-CN.md) | 原生 Harness、外部 Codex 和 ACP Agent 走同一执行接口 | **运行验收完成，ACP 插件已解除 Platform 依赖；执行器拒绝 `session/load` 时的 Board 回退结算证据待补** |
 | 6 | [工具插件化](06-tool-plugins.zh-CN.md) | 文件、Shell、工作区、浏览器、Computer Use 等按工具族迁移 | **代码迁移完成，运行验收见阶段报告** |
 | 7 | [ModelBackend](07-model-backend.zh-CN.md) | `ant3-models` 成为模型后端插件并完成文件拆分 | **代码迁移完成，运行验收见阶段报告** |
 | 8 | [ant3-core 编排插件](08-core-orchestrator.zh-CN.md) | 将蚁群规则、Workshop 和协作工具迁入可选 Core 插件 | **代码迁移完成，单设备编排验收通过** |

@@ -104,7 +104,15 @@ impl Router {
                 && configuration.agent.as_ref().is_some_and(|agent| {
                     self.acp_executors.contains(&agent.executor)
                 });
-            let harness = store.configured_preset_provider(&configuration, models, &preset).is_ok();
+            let harness = store
+                .configured_preset_provider(
+                    &configuration,
+                    models,
+                    &preset.name,
+                    &preset.version,
+                    &preset.protocol,
+                )
+                .is_ok();
             let use_external_agent = configuration.use_external_agent(harness, agent);
             if (configuration.agent_only || !harness) && !use_external_agent {
                 continue;

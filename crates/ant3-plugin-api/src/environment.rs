@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 
+pub const DIRECTORY_ROOTS: usize = 512;
+pub const INDEX_ENTRIES: usize = 250_000;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
@@ -14,6 +17,34 @@ pub struct Search {
     pub kind: Option<String>,
     pub count_only: bool,
     pub offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Folder {
+    pub id: String,
+    pub path: String,
+    pub state: String,
+    pub indexed_at: Option<i64>,
+    pub entry_count: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub path: String,
+    pub kind: &'static str,
+    pub modified_at: Option<i64>,
+}
+
+pub struct ScanJob {
+    pub id: String,
+    pub root: String,
+    pub generation: i64,
+}
+
+pub struct Scan {
+    pub entries: Vec<Entry>,
+    pub incomplete: bool,
 }
 
 pub fn timestamp(time: SystemTime) -> Option<i64> {

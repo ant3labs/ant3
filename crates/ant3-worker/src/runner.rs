@@ -4,6 +4,47 @@ use ant3::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBac
 use ant3_acp::AcpHarnessBackend;
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
+use serde::Deserialize;
+use serde_json::Map;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimePreset {
+    name: String,
+    version: String,
+    purpose: String,
+    objective: String,
+    instructions: String,
+    protocol: Protocol,
+}
+
+fn runtime_preset(snapshot: &Value) -> PResult<RuntimePreset> {
+    let retired = (snapshot["name"].as_str(), snapshot["version"].as_str())
+        == (Some(AntKind::LEGACY_DEFAULT.0), Some(AntKind::LEGACY_DEFAULT.1))
+        || snapshot["protocol"] == "codex-cli"
+        || snapshot["codex_cli"] == true
+        || snapshot["plugin"]["id"] == "external.codex"
+        || ant3_plugin_api::execution::bindings(snapshot)
+            .iter()
+            .any(|binding| binding["id"] == "external.codex" || binding["kind"] == "process")
+        || snapshot["configuration"]["plugins"]
+            .as_array()
+            .is_some_and(|plugins| plugins.iter().any(|plugin| plugin["id"] == "external.codex"));
+    if retired {
+        return Err(fault(410, "preset_retired"));
+    }
+    let object = snapshot
+        .as_object()
+        .ok_or_else(|| fault(500, "invalid_preset_snapshot"))?;
+    let mut value = Map::new();
+    for key in ["name", "version", "purpose", "objective", "instructions", "protocol"] {
+        if let Some(field) = object.get(key) {
+            value.insert(key.to_owned(), field.clone());
+        }
+    }
+    Ok(serde_json::from_value(Value::Object(value))?)
+}
+
 pub(super) struct InputSource;
 impl Source for InputSource {
     fn name(&self) -> &str {
@@ -351,12 +392,18 @@ pub(super) async fn execute(
         .ok_or_else(|| fault(500, "invalid_work"))?;
     let resume_count = work["resume_count"].as_u64().unwrap_or(0) as u32;
     let snapshot = &work["snapshot"];
-    let preset = ant3_platform::presets::runtime_preset(snapshot)?;
+    let preset = runtime_preset(snapshot)?;
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
     let kind = AntKind::from_preset(&preset.name, &preset.version);
     let settings = store.settings_config()?;
     let permissions = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
-    let provider = store.configured_preset_provider(&configuration, models, &preset);
+    let provider = store.configured_preset_provider(
+        &configuration,
+        models,
+        &preset.name,
+        &preset.version,
+        &preset.protocol,
+    );
     let agent_available = permissions.allows_external()
         && configuration.agent.as_ref().is_some_and(|agent| acp.contains(&agent.executor));
     if configuration.agent_only && !agent_available && resume_count == 0 {

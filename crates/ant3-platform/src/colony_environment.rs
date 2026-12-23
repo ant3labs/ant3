@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 use uuid::Uuid;
 
-use crate::limits::COLONY_DIRECTORY_ROOTS as MAX_ROOTS;
+use ant3_plugin_api::environment::DIRECTORY_ROOTS as MAX_ROOTS;
 use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
 
 const MEMORY_BYTES: usize = 8 * 1024;
@@ -115,35 +115,8 @@ impl Store {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct Folder {
-    pub id: String,
-    pub path: String,
-    pub state: String,
-    pub indexed_at: Option<i64>,
-    pub entry_count: usize,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Entry {
-    pub path: String,
-    pub kind: &'static str,
-    pub modified_at: Option<i64>,
-}
-
 use ant3_plugin_api::environment::Search;
-
-pub struct ScanJob {
-    id: String,
-    pub root: String,
-    generation: i64,
-}
-
-pub struct Scan {
-    pub entries: Vec<Entry>,
-    pub incomplete: bool,
-}
+pub use ant3_plugin_api::environment::{Entry, Folder, Scan, ScanJob};
 
 pub fn timestamp(time: SystemTime) -> Option<i64> {
     let seconds = match time.duration_since(UNIX_EPOCH) {
