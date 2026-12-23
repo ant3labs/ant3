@@ -8,7 +8,7 @@ pub(crate) use ant3_platform::worker_runtime::{Assignment, Operation, Outcome};
 
 pub(super) async fn service(
     State(app): State<App>,
-    shutdown: Option<axum::Extension<ant3::CancellationToken>>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
     work_gate: Option<axum::Extension<ant3_plugin_api::runtime::WorkGate>>,
     member: Option<axum::Extension<std::sync::Arc<super::workshop::Member>>>,
     headers: HeaderMap,
@@ -76,7 +76,7 @@ pub(super) async fn service(
                 let (_host,tools)=ant3_platform::worker_runtime::workshop_tools(store,&claim.lease)?;
                 tools.iter().map(|cap| {
                     let spec=cap.spec();
-                    ant3::ToolSpec{name:spec.name.clone(),description:spec.description.clone(),
+                    ant3_plugin_api::tool::ToolSpec{name:spec.name.clone(),description:spec.description.clone(),
                         parameters:spec.parameters.clone(),mutates:spec.mutates}
                 })
                     .collect()
@@ -136,7 +136,7 @@ pub(super) async fn service(
             if store.run_should_stop(&lease.run_id)? {
                 return Err(fault(409, "run_stopping"));
             }
-            let ctx = ant3::Context {
+            let ctx = ant3_plugin_api::tool::Context {
                 run_id: lease.run_id.clone(),
                 source: "workshop".into(),
                 event_id: call.id,
@@ -145,7 +145,7 @@ pub(super) async fn service(
                 metadata: Value::Null,
             };
             let output = tool
-                .invoke_tool(&ctx, call.arguments, ant3::CancellationToken::new(), &Default::default())
+                .invoke_tool(&ctx, call.arguments, ant3_plugin_api::CancellationToken::new(), &Default::default())
                 .await
                 .map_err(|_| fault(409, "workshop_tool_failed"))?;
             json!(output)

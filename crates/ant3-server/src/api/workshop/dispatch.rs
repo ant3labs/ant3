@@ -181,7 +181,7 @@ pub(super) async fn automatic(
     deliver(app, g, &p).await
 }
 
-pub(super) async fn recover(app: App, g: Group, stop: ant3::CancellationToken) {
+pub(super) async fn recover(app: App, g: Group, stop: ant3_plugin_api::CancellationToken) {
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(8)).await;

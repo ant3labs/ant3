@@ -250,7 +250,7 @@ pub(super) async fn preserve_next(store: &Store, g: &Group) -> PResult<()> {
     }
     Ok(())
 }
-pub(super) async fn maintain(store: Store, g: Group, stop: ant3::CancellationToken) {
+pub(super) async fn maintain(store: Store, g: Group, stop: ant3_plugin_api::CancellationToken) {
     let work = async {
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;

@@ -83,7 +83,7 @@ fn private(addr: SocketAddr) -> bool {
 
 pub(crate) fn start(
     app: App,
-    stop: ant3::CancellationToken,
+    stop: ant3_plugin_api::CancellationToken,
     gate: ant3_plugin_api::runtime::WorkGate,
 ) -> ServerResult<Option<Group>> {
     let Some(config) = app

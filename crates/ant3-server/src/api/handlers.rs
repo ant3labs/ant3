@@ -250,7 +250,7 @@ pub(super) async fn control_task_run(
     Ok(Json(app.store.control_task_run(&task, &input, key(&headers)?)?))
 }
 
-fn require_worker(shutdown: Option<axum::Extension<ant3::CancellationToken>>) -> PResult<()> {
+fn require_worker(shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>) -> PResult<()> {
     if shutdown.is_some_and(|token| token.is_cancelled()) {
         return Err(fault(503, "worker_unavailable"));
     }
@@ -306,7 +306,7 @@ pub(super) fn publish_board(
 
 pub(super) async fn board_create(
     State(app): State<App>,
-    shutdown: Option<axum::Extension<ant3::CancellationToken>>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
     headers: HeaderMap,
     Json(publication): Json<BoardPublication>,
 ) -> PResult<(StatusCode, Json<Value>)> {
@@ -345,7 +345,7 @@ struct AttachedInteraction {
 
 pub(super) async fn board_create_with_attachments(
     State(app): State<App>,
-    shutdown: Option<axum::Extension<ant3::CancellationToken>>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
     headers: HeaderMap,
     mut multipart: axum::extract::Multipart,
 ) -> PResult<(StatusCode, Json<Value>)> {

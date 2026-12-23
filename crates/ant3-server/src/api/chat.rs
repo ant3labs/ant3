@@ -36,7 +36,7 @@ pub(super) async fn history(
 pub(super) async fn stream(
     State(app): State<App>,
     axum::Extension(language): axum::Extension<Language>,
-    shutdown: Option<axum::Extension<ant3::CancellationToken>>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
     headers: HeaderMap,
     Query(q): Query<FeedQuery>,
 ) -> PResult<Response> {

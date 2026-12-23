@@ -518,7 +518,6 @@ name = "ant3-server"
 version = "0.1.1"
 dependencies = [
  "ant3-core",
- "ant3-harness",
  "ant3-link",
  "ant3-models",
  "ant3-platform",

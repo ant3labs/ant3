@@ -7,6 +7,7 @@ use ant3_models::Models;
 use ant3_plugin_api::runtime::WorkGate;
 pub use ant3_worker::{AcpExecutors, AcpSource, Cancellations, Host};
 pub use ant3_worker::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
+pub use ant3::session::SessionStore;
 use ant3::CancellationToken;
 
 pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};

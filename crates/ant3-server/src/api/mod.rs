@@ -1,6 +1,6 @@
 use ant3_core::roles::AntKind;
 use ant3_models::Protocol;
-use ant3::session::SessionStore;
+use ant3_platform::worker_runtime::SessionStore;
 use ant3_models::Models;
 use ant3_platform::{
     fleets::{FleetAction, FleetPlan},
