@@ -396,7 +396,7 @@ fn update_schedule_rule_storage(
     let context = if let Some(instructions) = instructions {
         clear_context = true;
         input.instructions = instructions;
-        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions).map(|(id, _)| id);
         store.database().schedule_context(
             &id,
             reference,
@@ -512,7 +512,7 @@ fn update_schedule_instructions_storage(
         input.acceptance = acceptance;
     }
     input.validate()?;
-    let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+    let reference = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions).map(|(id, _)| id);
     let context = store.database().schedule_context(
         &id,
         reference,

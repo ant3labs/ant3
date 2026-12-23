@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{Value, json};
 pub use ant3_core::tools::messaging_package as package;
 
-pub use ant3_core::messaging::{MessageAction, MessageInput, MessageQuery};
+pub use ant3_plugin_api::orchestrator::messaging::{MessageAction, MessageInput, MessageQuery};
 /// Only the host constructs AgentRun. HTTP/MCP bodies never accept sender identity.
 #[derive(Clone, Copy)]
 pub enum Sender<'a> {

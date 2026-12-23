@@ -57,6 +57,8 @@ Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrato
 
 能量预算、痕迹数据和蒸发/强化/排序算法已提升到 `ant3-plugin-api::orchestrator::{energy,traces,algorithms}`。Core 继续重导出，Platform 不再从 Core 实现读取这些共享纯规则。
 
+任务板发布、拆分、审查、任务引用、SwarmAction、笔记和消息输入对象已提升到 `ant3-plugin-api::orchestrator::{board,protocol::board,notes,messaging}`。Core 继续重导出，Platform 处理业务事务时使用公共数据契约。
+
 ## 第一批运行路径
 
 ```mermaid

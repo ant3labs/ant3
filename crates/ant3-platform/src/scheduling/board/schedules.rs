@@ -308,7 +308,7 @@ impl Store {
                 file_folder: file_folder.as_deref(),
                 file_path: file_path.as_deref(),
                 file_version: file_version.as_deref(),
-                reference_task: ant3_core::board::task_reference(&publication.instructions)
+                reference_task: ant3_plugin_api::orchestrator::board::task_reference(&publication.instructions)
                     .map(|(id, _)| id),
                 recent_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_RECENT_TURNS,
                 older_turns: ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
@@ -358,7 +358,7 @@ impl Store {
                         .as_ref()
                         .map(serde_json::to_string)
                         .transpose()?;
-                    let reference_task = ant3_core::board::task_reference(&publication.instructions)
+                    let reference_task = ant3_plugin_api::orchestrator::board::task_reference(&publication.instructions)
                         .map(|(id, _)| id.to_owned());
                     let publication_body = serde_json::to_string(&publication)?;
                     let title = publication.title;

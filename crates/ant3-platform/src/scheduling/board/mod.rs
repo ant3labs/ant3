@@ -32,7 +32,7 @@ pub(crate) use web_pages::PageCache;
 pub use web_pages::PublicPage;
 pub use workshop::SwarmAction;
 
-pub use ant3_core::board::{
+pub use ant3_plugin_api::orchestrator::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
 pub use ant3_plugin_api::orchestrator::traces::TraceInput;
@@ -53,9 +53,9 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-use ant3_core::protocol::board::REQUIRED_TOOLS;
+use ant3_plugin_api::orchestrator::protocol::board::REQUIRED_TOOLS;
 
-pub use ant3_core::protocol::board::portable_tools;
+pub use ant3_plugin_api::orchestrator::protocol::board::portable_tools;
 
 pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {
@@ -362,7 +362,7 @@ impl Store {
         let reply_route = if let Some(instance) = reply_to
             && participation.is_none()
             && lineage.is_none()
-            && let Some((source, _)) = ant3_core::board::task_reference(&input.instructions)
+            && let Some((source, _)) = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions)
         {
             let instance = self
                 .database()
@@ -391,7 +391,7 @@ impl Store {
         let review_level = review_level
             .as_str()
             .ok_or_else(|| fault(500, "invalid_review_level"))?;
-        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions).map(|(id, _)| id);
         let context = if let Some(route) = &reply_route {
             route.context.clone()
         } else if let Some(reference) = reference {
@@ -544,7 +544,7 @@ impl Store {
                 ant3_plugin_api::orchestrator::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
             let route_storage = if let Some(instance) = reply_to {
-                let (source, _) = ant3_core::board::task_reference(&input.instructions)
+                let (source, _) = ant3_plugin_api::orchestrator::board::task_reference(&input.instructions)
                     .ok_or_else(|| fault(400, "invalid_reply_target"))?;
                 let instance = self
                     .database()

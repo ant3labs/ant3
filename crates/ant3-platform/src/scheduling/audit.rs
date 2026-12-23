@@ -12,7 +12,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub use ant3_core::board::BoardVerification;
+pub use ant3_plugin_api::orchestrator::board::BoardVerification;
 
 use ant3_plugin_api::orchestrator::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
 use ant3_plugin_api::orchestrator::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;

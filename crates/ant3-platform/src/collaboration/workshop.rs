@@ -6,7 +6,7 @@
 //! boundary.
 
 pub mod board {
-    pub use ant3_core::board::*;
+    pub use ant3_plugin_api::orchestrator::board::*;
 }
 
 pub mod roles {
@@ -14,7 +14,7 @@ pub mod roles {
 }
 
 pub mod messaging {
-    pub use ant3_core::messaging::*;
+    pub use ant3_plugin_api::orchestrator::messaging::*;
 }
 
 pub mod limits {

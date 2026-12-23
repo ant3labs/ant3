@@ -233,9 +233,15 @@ crates/
 │   │   │   │   ├── energy.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── traces.rs
+│   │   │   ├── protocol/
+│   │   │   │   ├── board.rs
+│   │   │   │   └── mod.rs
+│   │   │   ├── board.rs
 │   │   │   ├── collaboration.rs
 │   │   │   ├── energy.rs
 │   │   │   ├── limits.rs
+│   │   │   ├── messaging.rs
+│   │   │   ├── notes.rs
 │   │   │   ├── roles.rs
 │   │   │   └── traces.rs
 │   │   ├── environment.rs

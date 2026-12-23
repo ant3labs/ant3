@@ -11,7 +11,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub use ant3_core::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
+pub use ant3_plugin_api::orchestrator::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
 pub use ant3_core::algorithms::notes::{Adjudication, adjudicate};
 
 fn support_score(database: &ant3_storage::Database, root: &str, support: &[String]) -> PResult<f64> {

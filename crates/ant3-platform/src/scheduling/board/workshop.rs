@@ -2,7 +2,7 @@
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
 
-pub use ant3_core::protocol::board::SwarmAction;
+pub use ant3_plugin_api::orchestrator::protocol::board::SwarmAction;
 
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
@@ -220,10 +220,10 @@ impl Store {
                     key: area.key,
                     objective: area.objective.to_owned(),
                     status: match area.status {
-                        ant3_core::protocol::board::CoverageStatus::Open => "open",
-                        ant3_core::protocol::board::CoverageStatus::Delegate => "delegate",
-                        ant3_core::protocol::board::CoverageStatus::Supported => "supported",
-                        ant3_core::protocol::board::CoverageStatus::Limited => "limited",
+                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Open => "open",
+                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Delegate => "delegate",
+                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Supported => "supported",
+                        ant3_plugin_api::orchestrator::protocol::board::CoverageStatus::Limited => "limited",
                     }
                     .to_owned(),
                     evidence: area.evidence.to_owned(),
