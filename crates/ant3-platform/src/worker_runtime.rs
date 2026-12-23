@@ -5,7 +5,8 @@
 
 use ant3_models::Models;
 use ant3_plugin_api::runtime::WorkGate;
-use ant3_worker::{AcpSource, Cancellations, Host};
+pub use ant3_worker::{Cancellations, Host};
+use ant3_worker::AcpSource;
 use ant3::CancellationToken;
 
 pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};
@@ -22,6 +23,12 @@ pub async fn check_harness(
 }
 
 pub const REMOTE_OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
+
+pub async fn recover_sessions(host: &Host) -> ant3_storage::error::PResult<()> {
+    ant3_worker::recover_sessions(host).await
+}
+
+pub fn file_runtime_available() -> bool { ant3_worker::file_runtime_available() }
 
 pub fn scratch_enabled(host: &Host) -> bool { ant3_worker::Scratch::enabled(host) }
 pub const SCRATCH_FILE_LIMIT: usize = ant3_worker::Scratch::FILE_LIMIT;

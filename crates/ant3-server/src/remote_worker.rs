@@ -141,7 +141,7 @@ pub async fn leave(data_dir: &Path) -> ServerResult<()> {
 
 pub(crate) struct Transport<'a> {
     connector: Option<(&'a Connector, &'a str)>,
-    workshop: Option<(&'a crate::api::workshop::Peer, Option<&'a ant3_worker::Host>)>,
+    workshop: Option<(&'a crate::api::workshop::Peer, Option<&'a ant3_platform::worker_runtime::Host>)>,
 }
 
 impl<'a> Transport<'a> {
@@ -151,7 +151,7 @@ impl<'a> Transport<'a> {
 
     pub(crate) fn workshop(
         peer: &'a crate::api::workshop::Peer,
-        store: Option<&'a ant3_worker::Host>,
+        store: Option<&'a ant3_platform::worker_runtime::Host>,
     ) -> Self {
         Self { connector: None, workshop: Some((peer, store)) }
     }
@@ -167,7 +167,7 @@ impl ant3_platform::worker_runtime::RemoteTransport for Transport<'_> {
         }
     }
 
-    fn workshop_store(&self) -> Option<&ant3_worker::Host> {
+    fn workshop_store(&self) -> Option<&ant3_platform::worker_runtime::Host> {
         self.workshop.and_then(|(_, store)| store)
     }
 }

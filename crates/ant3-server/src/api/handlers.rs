@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use ant3_worker::{AcpExecutors, AcpSource};
 
 fn tool_options() -> Value {
-    let files = ant3_worker::file_runtime_available();
+    let files = ant3_platform::worker_runtime::file_runtime_available();
     json!(ant3_plugin_api::execution::Configuration::TOOL_GROUPS.iter()
         .map(|&(id, legacy)| {
             let supported = match id {

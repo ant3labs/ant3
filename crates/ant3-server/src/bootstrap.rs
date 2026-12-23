@@ -5,7 +5,6 @@ use ant3::CancellationToken;
 use ant3_models::Protocol;
 use ant3_models::Models;
 use ant3_platform::store::Store;
-use ant3_worker as runtime;
 use fs2::FileExt;
 use std::{
     collections::HashMap,
@@ -278,7 +277,7 @@ pub async fn start_with_desktop_preferences(
     let mut store = Store::open(&database)?;
     if !kernel.is_empty() { store.apply_kernel_options(&kernel)?; }
     let acp = match acp_executors {
-        Some(path) => runtime::AcpExecutors::load(&path)?.into(),
+        Some(path) => ant3_worker::AcpExecutors::load(&path)?.into(),
         None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,
     };
     if let Some(path) = imported_history_db {
@@ -321,10 +320,10 @@ pub async fn start_with_desktop_preferences(
     store.seed_builtin_presets(&protocol)?;
     // Freeze the configured Store behind the Worker contract only after the
     // daemon has applied workspace and shell settings.
-    let worker_host = ant3_worker::Host::new(Arc::new(store.clone()));
+    let worker_host = ant3_platform::worker_runtime::Host::new(Arc::new(store.clone()));
     // Reject incomplete classifier configuration before accepting work.
     if store.core_enabled()? {ant3_platform::routing::Router::from_env(&configured_models)?;}
-    runtime::recover_sessions(&worker_host).await?;
+    ant3_platform::worker_runtime::recover_sessions(&worker_host).await?;
     ant3_platform::control_tick::recover(
         &store,
         &configured_models,

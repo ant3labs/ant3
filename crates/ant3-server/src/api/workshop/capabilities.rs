@@ -11,7 +11,7 @@ pub(crate) fn capabilities(app: &App) -> ant3_storage::error::PResult<Value> {
             .is_some(),
     )
 }
-pub(crate) fn local_capabilities(store: &Store, worker_host: &ant3_worker::Host, model: bool) -> ant3_storage::error::PResult<Value> {
+pub(crate) fn local_capabilities(store: &Store, worker_host: &ant3_platform::worker_runtime::Host, model: bool) -> ant3_storage::error::PResult<Value> {
     let folders = store
         .colony_folders()?
         .into_iter()

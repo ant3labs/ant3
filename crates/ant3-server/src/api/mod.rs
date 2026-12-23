@@ -7,7 +7,7 @@ use ant3_platform::{
     language::Language,
     store::Store,
 };
-use ant3_worker::Cancellations;
+use ant3_platform::worker_runtime::Cancellations;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -23,7 +23,7 @@ use std::collections::HashMap;
 #[derive(Clone)]
 pub struct App {
     pub store: Store,
-    pub worker_host: ant3_worker::Host,
+    pub worker_host: ant3_platform::worker_runtime::Host,
     pub token: String,
     pub cancellations: Cancellations,
     pub models: Models,
