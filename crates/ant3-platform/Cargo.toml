@@ -9,6 +9,7 @@ description = "Local Ant³ control plane and inspection console"
 [features]
 default = ["desktop"]
 desktop = ["ant3-worker/desktop"]
+ssh = ["dep:ant3-ssh"]
 
 [dependencies]
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
@@ -19,6 +20,7 @@ ant3-storage = { path = "../ant3-storage" }
 ant3-worker = { path = "../ant3-worker" }
 ant3-models = { path = "../../plugins/models/ant3-models" }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
+ant3-ssh = { path = "../../plugins/transports/ant3-ssh", optional = true }
 async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }

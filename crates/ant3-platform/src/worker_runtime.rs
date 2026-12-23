@@ -17,6 +17,18 @@ use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use ant3_plugin_api::lease::RunLease;
 use ant3_storage::error::fault;
 use ant3::Model;
+use ant3_plugin_api::transport::TransportProvider;
+
+pub fn transport_providers() -> PResult<Vec<Arc<dyn TransportProvider>>> {
+    #[cfg(feature = "ssh")]
+    {
+        let provider = ant3_plugin_host::HostedTransport::new(ant3_ssh::plugin(), "device-transport")
+            .map_err(|error| fault(500, &error))?;
+        Ok(vec![Arc::new(provider)])
+    }
+    #[cfg(not(feature = "ssh"))]
+    { Ok(Vec::new()) }
+}
 
 pub async fn discover_model_service(
     store: &crate::store::Store,

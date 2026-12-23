@@ -8,7 +8,7 @@ license = "MIT"
 
 [features]
 default = ["desktop", "ssh"]
-ssh = ["dep:ant3-ssh"]
+ssh = ["ant3-platform/ssh"]
 desktop = ["ant3-platform/desktop"]
 
 [dependencies]
@@ -34,7 +34,6 @@ axum = { version = "0.8", features = ["multipart"] }
 fs2 = "0.4"
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
-ant3-ssh = { path = "../../plugins/transports/ant3-ssh", optional = true }
 tower-http = { version = "0.6", features = ["compression-gzip"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

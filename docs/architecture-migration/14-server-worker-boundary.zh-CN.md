@@ -12,6 +12,8 @@ Workshop remote tool 的 Core 插件注册、Root-scoped capability 过滤和授
 
 模型服务发现和连接探测也已移到 `worker_runtime::discover_model_service` 与 `worker_runtime::test_model_service`。Server 只负责 HTTP 输入与响应映射。
 
+SSH transport provider 的 Plugin Host 装配也已移到 `worker_runtime::transport_providers`。Server sharing 层只选择 Provider、建立 relay 和维护 listener，不再直接依赖 `ant3-ssh`。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]

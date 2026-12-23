@@ -5,17 +5,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 pub fn transport_providers() -> Result<Vec<Arc<dyn TransportProvider>>> {
-    #[cfg(feature = "ssh")]
-    {
-        let provider =
-            ant3_plugin_host::HostedTransport::new(ant3_ssh::plugin(), "device-transport")
-                .map_err(|error| anyhow!(error))?;
-        Ok(vec![Arc::new(provider)])
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        Ok(Vec::new())
-    }
+    ant3_platform::worker_runtime::transport_providers().map_err(|error| anyhow!(error.1))
 }
 
 pub(super) fn start_relay(
