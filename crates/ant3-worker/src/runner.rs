@@ -4,8 +4,7 @@ use super::*;
 fn run_delivery_id(run: &str, resume_count: u32) -> String {
     if resume_count == 0 { run.to_owned() } else { format!("{run}:resume:{resume_count}") }
 }
-use ant3::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
-use ant3_acp::AcpHarnessBackend;
+use ant3::{HarnessRequest, HarnessRequirements};
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
 use ant3_plugin_host::{PluginGrant, PluginHost};
 use serde::Deserialize;
@@ -678,13 +677,16 @@ pub(super) async fn execute(
         let executor = choice.executor.clone();
         let workspace = workspace.clone().ok_or_else(|| fault(400, "workspace_not_configured"))?;
         let host = super::acp_host::host(store, run, &workspace);
-        let backend = AcpHarnessBackend::new(
-            acp.clone(),
-            workspace,
-            choice,
-            permissions.mode,
-            host,
-        );
+        let backend = super::harness_directory::backend(
+            "ant3-acp",
+            super::harness_directory::HarnessContext {
+                executors: Some(acp.clone()),
+                workspace: Some(workspace),
+                choice: Some(choice),
+                mode: permissions.mode,
+                host: Some(host),
+            },
+        )?;
         let report = backend
             .execute(HarnessRequest {
                 registry: ant3::Registry::default(),
@@ -933,10 +935,11 @@ pub(super) async fn execute(
     if audit.is_none() {
         capability_guidance(&mut individual, &effective);
     }
+    let native_backend = super::harness_directory::backend("ant3-native-harness", super::harness_directory::HarnessContext::native())?;
     store.record("execution.profile", run, json!({
         "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
-        "harness_backend":NativeHarnessBackend.id(),
-        "harness_capabilities":NativeHarnessBackend.capabilities(),
+        "harness_backend":native_backend.id(),
+        "harness_capabilities":native_backend.capabilities(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
         "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":super::harness::SKILL_VERSION,"solo":solo,
@@ -1096,7 +1099,8 @@ pub(super) async fn execute(
             "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
         )
     };
-    let report = NativeHarnessBackend
+    let native_backend = super::harness_directory::backend("ant3-native-harness", super::harness_directory::HarnessContext::native())?;
+    let report = native_backend
         .execute(HarnessRequest {
             registry,
             session_store,

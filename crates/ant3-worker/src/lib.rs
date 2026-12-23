@@ -19,6 +19,7 @@ mod learning;
 mod local;
 pub use local::Scratch;
 mod harness;
+mod harness_directory;
 mod interaction;
 pub use interaction::file_runtime_available;
 mod plugins;

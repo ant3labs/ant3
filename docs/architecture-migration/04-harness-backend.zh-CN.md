@@ -31,6 +31,8 @@ flowchart LR
 
 Worker 的原生执行路径现在通过 `NativeHarnessBackend::execute` 运行。`InteractiveStore` 改为拥有 `Store` 和 Run ID，能够以 `Arc<dyn SessionStore>` 进入后端请求。非交互运行继续直接使用 Storage-backed `Store`。
 
+阶段 6 的宿主收口已在 Worker 中建立 Harness backend directory。Native 和 ACP backend 通过 `crates/ant3-worker/src/harness_directory.rs` 的运行上下文工厂选择，Runner 只从目录取得 `Arc<dyn HarnessBackend>` 并提交统一 `HarnessRequest`。当前目录仍由 Worker 装配，后续可继续迁入 Plugin Host 的宿主级生命周期目录。
+
 ## 边界
 
 - `ant3-harness` 不依赖 SQLite、HTTP、Platform、Server、Plugin Host 或具体模型 Provider。

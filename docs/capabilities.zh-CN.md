@@ -411,6 +411,7 @@ crates/
     │   ├── colony_index.rs
     │   ├── colony_memory.rs
     │   ├── harness.rs
+    │   ├── harness_directory.rs
     │   ├── host.rs
     │   ├── learning.rs
     │   ├── lib.rs
