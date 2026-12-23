@@ -72,7 +72,7 @@ flowchart LR
 
 `ant3-server` 只直接装配 `ant3-platform`。Platform runtime 负责注入 Worker Host、启动 Worker 和提供远程执行入口。远程执行实现由 Worker 提供，Server 不再定义执行模型循环，也不再直接组织远程工具调用、工作区临时目录和 Run 结算流程。
 
-这段记录的是本批次提交时的范围。后续阶段已经完成 Platform 的 SQL、SQLite 类型、裸事务和 Storage Repository 边界收口。当前仍开放的项目是阶段 14 的真实 daemon 运行证据，包括 SSH 隧道、设备网络切换和多设备运行矩阵。
+这段记录的是本批次提交时的范围。后续阶段已经完成 Platform 的 SQL、SQLite 类型、裸事务和 Storage Repository 边界，并完成 SSH 正反向隧道验收。当前仍开放的项目是设备网络切换和多设备运行矩阵。
 
 ## 验证
 
