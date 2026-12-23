@@ -23,7 +23,12 @@ pub fn published_artifacts_for_run_tx(
 }
 
 pub fn report_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT report FROM runs WHERE id=?", [run], |row| row.get(0)).optional()?)
+    Ok(tx
+        .query_row("SELECT report FROM runs WHERE id=?", [run], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten())
 }
 
 pub fn expired_evidence_run_tx(

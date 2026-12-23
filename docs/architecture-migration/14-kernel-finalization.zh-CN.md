@@ -87,7 +87,9 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 - 使用临时 token 请求 `GET /api/v1/diagnostics/capabilities` 返回 `200`，能力索引可以从 daemon 读取。
 - 未提供 `instance_id` 的 Direct Run 请求由 HTTP 层返回 `422`，路由和结构化请求反序列化正常。
 
-使用 `--codex-config-dir ~/.codex --model gpt-6.2-sol` 启动时在 Responses Provider 装配阶段返回 `codex_provider_missing`。当前 Codex 配置没有 Ant³ 需要的 `model_provider` 节点，Responses Provider 依赖的 Direct Run 和 Core Run仍未在本轮执行。随后使用官方 `@agentclientprotocol/codex-acp@2.12.0` 作为显式 ACP executor，在同一隔离 daemon 上完成了 ACP Direct Run `f0fa1f1c3f1b4fa8afc5217e19389802`，输出 `ACP_DEPENDENCY_SMOKE`，报告为 `executor=codex`、`harness_backend=ant3-acp`、`stop_reason=end_turn`，对应事件已写入[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。daemon 已停止，临时目录已经删除。
+使用 `--codex-config-dir ~/.codex --model gpt-6.2-sol` 启动时在 Responses Provider 装配阶段返回 `codex_provider_missing`。当前 Codex 配置没有 Ant³ 需要的 `model_provider` 节点，Responses Provider 依赖的 Direct Run 和 Core Run 仍未在本轮执行。随后使用官方 `@agentclientprotocol/codex-acp@2.12.0` 作为显式 ACP executor，在同一隔离 daemon 上完成了 ACP Direct Run `f0fa1f1c3f1b4fa8afc5217e19389802`，输出 `ACP_DEPENDENCY_SMOKE`，报告为 `executor=codex`、`harness_backend=ant3-acp`、`stop_reason=end_turn`，对应事件已写入[Runtime 验收矩阵](14-runtime-acceptance-matrix.zh-CN.md)。daemon 已停止，临时目录已经删除。
+
+本轮还修复了 queued Run 取消时的 Storage 类型错误。初始 `runs.report` 为 SQL `NULL`，旧读取路径按 `String` 解码会返回 `storage_column_type`。`crates/ant3-storage/src/repositories/runs/read_models.rs` 现在按 `Option<String>` 读取并展平空值。修复后的 queued ACP Run `9776a532e11e42e08fe8a3f3a21bc2a0` 和运行中 ACP Run `d696bd1073a843659b13f75f6b2b08ef` 都通过取消接口完成 `cancelled` 结算，详见运行矩阵。
 
 ## 历史记录：2026-12-23 增量（事务收口前）
 
