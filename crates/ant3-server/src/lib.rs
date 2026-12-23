@@ -11,14 +11,7 @@ pub use bootstrap::{
 };
 
 pub type ServerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
-pub async fn check_harness(
-    workspace: Option<&std::path::Path>,
-) -> ServerResult<std::path::PathBuf> {
-    let store = ant3_platform::store::Store::memory()
-        .map_err(|error| format!("could not initialize Harness storage: {}", error.1))?;
-    ant3_worker::check_harness(ant3_worker::Host::new(std::sync::Arc::new(store)), workspace)
-        .await
-}
+pub use ant3_platform::worker_runtime::check_harness;
 pub use ant3_worker::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
 
 pub use ant3_platform::settings::tuning;

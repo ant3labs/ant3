@@ -19,6 +19,8 @@ flowchart LR
 
 Worker loop、Colony Environment indexer 和 Board title generator 的启动包装位于 `crates/ant3-platform/src/worker_runtime.rs`。Server 只调用这些 Platform runtime entry，不再直接决定 Worker loop 的生命周期。
 
+Workspace 页面、Scratch 能力、远程执行、Colony folder indexing 和 Harness self-check 也通过同一文件的 Platform entry 暴露。Server 保留协议类型和 ACP executor 装配，Worker 的具体 Workspace/Remote/Scratch 实现不再出现在 Server handler 的调用点。
+
 本批仍是迁移中的宿主契约收口。Host 方法按 Run、workspace、Board、ACP、memory 和 title 等域继续拆分，Server 的 Workshop 业务搬迁、Platform 的具体工具工厂消除和阶段 14 真实 daemon 矩阵不在本批伪装成已完成。
 
 ## 本轮调整

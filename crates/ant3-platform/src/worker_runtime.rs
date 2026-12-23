@@ -13,6 +13,14 @@ use ant3_storage::error::PResult;
 use serde_json::Value;
 use std::sync::Arc;
 
+pub async fn check_harness(
+    workspace: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    let store = crate::store::Store::memory()
+        .map_err(|error| format!("could not initialize Harness storage: {}", error.1))?;
+    ant3_worker::check_harness(Host::new(Arc::new(store)), workspace).await
+}
+
 pub const REMOTE_OUTPUT_BYTES: usize = ant3_worker::remote::OUTPUT_BYTES;
 
 pub fn scratch_enabled(host: &Host) -> bool { ant3_worker::Scratch::enabled(host) }
