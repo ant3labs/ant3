@@ -5,7 +5,7 @@ pub(crate) mod changes;
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::workspace::{WORKSPACE_ARTIFACT_BYTES as MAX_ARTIFACT_BYTES, WORKSPACE_TEXT_BYTES as MAX_BYTES};
-use ant3_platform::store::Store;
+use crate::Store;
 use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use serde_json::{Value, json};
 use std::{
@@ -251,7 +251,7 @@ impl<'a> LocalWorkspace<'a> {
     }
 
     pub fn write_version(&self,run:&str,input:&WriteInput,key:&str,expected:Option<&str>)->PResult<Value>{
-        self.store.workspace_write_version(run, input, key, expected, |instance| {
+        self.store.workspace_write_version(run, input, key, expected, &mut |instance| {
             let root = self.root(instance)?;
             let path = resolved(&root, &input.path)?;
             if let Some(change)=changes::FileChange::start(self.store,run,&root,&input.path,expected)? {
@@ -269,7 +269,7 @@ impl<'a> LocalWorkspace<'a> {
     }
 
     pub fn import_artifact(&self, run: &str, id: &str, path: &str, key: &str) -> PResult<Value> {
-        self.store.import_workspace_artifact(run, path, key, id, |instance, bytes| {
+        self.store.import_workspace_artifact(run, path, key, id, &mut |instance, bytes| {
             let root = instance_root(self.store,instance)?;
             let target = resolved(&root,path)?;
             let change=changes::FileChange::start(self.store,run,&root,path,None)
@@ -289,7 +289,7 @@ impl<'a> LocalWorkspace<'a> {
         key: &str,
     ) -> PResult<Value> {
         self.store
-            .publish_workspace_reader(run, input, key, |instance, path| {
+            .publish_workspace_reader(run, input, key, &mut |instance, path| {
                 let root = self.root(instance)?;
                 if self.directory.is_none() { check_scope(self.store,instance,path)?; }
                 let file=fs::File::open(resolved(&root,path)?).map_err(|e| {

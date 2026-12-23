@@ -1,5 +1,9 @@
 use super::recovery::core_error;
 use super::*;
+
+fn run_delivery_id(run: &str, resume_count: u32) -> String {
+    if resume_count == 0 { run.to_owned() } else { format!("{run}:resume:{resume_count}") }
+}
 use ant3::{HarnessBackend, HarnessRequest, HarnessRequirements, NativeHarnessBackend};
 use ant3_acp::AcpHarnessBackend;
 use ant3_plugin_api::{PluginKind, PluginManifest, StaticPlugin};
@@ -325,10 +329,9 @@ impl Model for StreamingModel {
                         })
                         .unwrap_or(
                             self.store
-                                .settings_config()
+                                .execution_settings()
                                 .map_err(|e| Error::new(e.1))?
-                                .energy
-                                .unknown_cost,
+                                .unknown_energy_cost,
                         );
                     self.store
                         .charge_turn(root, &self.run, cost)
@@ -395,7 +398,7 @@ pub(super) async fn execute(
     let preset = runtime_preset(snapshot)?;
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
     let kind = AntKind::from_preset(&preset.name, &preset.version);
-    let settings = store.settings_config()?;
+    let settings = store.execution_settings()?;
     let permissions = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
     let provider = store.configured_preset_provider(
         &configuration,
@@ -462,9 +465,16 @@ pub(super) async fn execute(
         .as_ref()
         .filter(|_| audit.is_none())
         .and_then(|scope| scope["root_id"].as_str())
-        .map(|root| store.board_conversation_context(root))
+        .map(|root| store.board_conversation_prompt(root, ant3_core::limits::CONVERSATION_PROMPT_BYTES))
         .transpose()?
         .unwrap_or_default();
+    let conversation_has_reference = board
+        .as_ref()
+        .filter(|_| audit.is_none())
+        .and_then(|scope| scope["root_id"].as_str())
+        .map(|root| store.board_conversation_has_reference(root))
+        .transpose()?
+        .unwrap_or(false);
     let sources = if board.is_some() && !use_external_agent && !queen && audit.is_none()
         && target.as_ref().is_some_and(|task|task["collaboration"] != false) {
         store.evidence_sources()?
@@ -534,7 +544,7 @@ pub(super) async fn execute(
     }
     instructions.push_str(&super::harness::guidance(phase, solo, !use_external_agent && allows("platform.workspace.publish")));
     if board.is_some() && !solo && audit.is_none() && settings.collaboration {
-        instructions.push_str(&settings.collaboration_preferences.guidance());
+            instructions.push_str(&settings.collaboration_guidance);
     }
     if let Some(task) = &target {
         instructions.push('\n');
@@ -661,7 +671,7 @@ pub(super) async fn execute(
             let task = task_input.as_str().unwrap_or_default();
             let mut prompt = format!("{instructions}\n\n{task}");
             prompt.push_str(
-                &conversation.prompt(ant3_acp::MAX_PROMPT.saturating_sub(prompt.len())),
+                &conversation,
             );
             prompt
         };
@@ -833,7 +843,7 @@ pub(super) async fn execute(
                     registry.tool(work_tool(tool)).map_err(core_error)?;
                 }
             }
-            for tool in super::local::local_tools(&mut plugin_host, store, run, root.clone(), store.shell_cwd().map(std::path::Path::to_path_buf), allows)? {
+            for tool in super::local::local_tools(&mut plugin_host, store, run, root.clone(), store.shell_cwd().as_deref().map(std::path::Path::to_path_buf), allows)? {
                 let name = tool.spec().name;
                 let allow_handoff = queen && matches!(name.as_str(), "read" | "write" | "edit");
                 tools.push(name);
@@ -955,7 +965,7 @@ pub(super) async fn execute(
         // permissions as a manual split. Never reinterpret a continuation.
         let capacity=view["split_budget"]["estimated_child_capacity"].as_u64().unwrap_or_default() as usize;
         if fresh && !sources.is_empty() && phase=="execute" && resume_count==0
-            && !conversation.has_reference() && tools.iter().any(|t|t=="platform.board.split")
+            && !conversation_has_reference && tools.iter().any(|t|t=="platform.board.split")
             && capacity>0
             && let Some(task)=target.as_ref().filter(|t| t["previous_result"].is_null() && t["review_state"]!="changes_requested")
             && let Some(request)=task["instructions"].as_str()
@@ -1018,8 +1028,7 @@ pub(super) async fn execute(
             ant3_core::protocol::execution::initial_board(view, phase)
         ));
     }
-    let context_budget = ant3_core::limits::CONVERSATION_PROMPT_BYTES;
-    task_context.push_str(&conversation.prompt(context_budget));
+    task_context.push_str(&conversation);
     task_context.push_str(&individual);
     if web_sources {
         let query = match &target {
@@ -1040,7 +1049,7 @@ pub(super) async fn execute(
     if let Some(request) = memory_request
     {
         let mut query = request.to_owned();
-        if resume_count > 0 && let Ok(input) = store.operator_input(run) {
+        if resume_count > 0 && let Ok(input) = store.operator_input_for_run(run) {
             query.push_str(&format!("\n{}", input.messages.join("\n")));
         }
         if let Ok(private) = store.recall_private(&query) {
@@ -1098,7 +1107,7 @@ pub(super) async fn execute(
             session_id: agent.to_owned(),
             event: InboundEvent {
                 source: "platform".into(),
-                id: Store::run_delivery_id(run, resume_count),
+                id: run_delivery_id(run, resume_count),
                 payload: json!({"text":text}),
             },
             model: "selected".into(),

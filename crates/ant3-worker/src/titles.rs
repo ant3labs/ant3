@@ -1,7 +1,7 @@
 use ant3_storage::error::PResult;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_models::Models;
-use ant3_platform::store::Store;
+use crate::Store;
 use serde_json::json;
 use std::time::Duration;
 
@@ -25,12 +25,12 @@ pub async fn generate_board_titles(store: Store, models: Models, shutdown: Cance
 }
 
 async fn update_next_title(store: &Store, models: &Models) -> PResult<bool> {
-    let Some(_core)=store.begin_core_operation()? else {return Ok(false)};
+    if !store.core_enabled()? { return Ok(false); }
     let Some(job) = store.next_board_title()? else {
         return Ok(false);
     };
     let model = store.configured_models(models).1.default_provider();
-    let request = job.publication.request_text();
+    let request = job.request.clone();
     let request = &request
         [..request.floor_char_boundary(ant3_core::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {

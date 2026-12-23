@@ -6,7 +6,7 @@
 use crate::Scratch;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_plugin_api::lease::RunLease;
-use ant3_platform::store::Store;
+use crate::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};

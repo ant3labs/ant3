@@ -7,7 +7,7 @@ use ant3_plugin_api::permissions::ApprovalMode;
 use serde_json::{Value, json};
 use std::{path::{Path, PathBuf}, sync::Arc};
 
-pub(super) fn host(store: &ant3_platform::store::Store, run: &str, workspace: &Path) -> AcpHost {
+pub(super) fn host(store: &crate::Store, run: &str, workspace: &Path) -> AcpHost {
     AcpHost::new(
         Arc::new(ContextHost { store: store.clone(), run: run.into() }),
         Arc::new(WorkspaceHost { store: store.clone(), workspace: workspace.into() }),
@@ -17,7 +17,7 @@ pub(super) fn host(store: &ant3_platform::store::Store, run: &str, workspace: &P
 }
 
 pub(super) async fn approve(
-    store: &ant3_platform::store::Store,
+    store: &crate::Store,
     run: &str,
     prompt: &str,
     mode: Option<ApprovalMode>,
@@ -26,7 +26,7 @@ pub(super) async fn approve(
 }
 
 struct EventHost {
-    store: ant3_platform::store::Store,
+    store: crate::Store,
 }
 
 impl AcpEventSink for EventHost {
@@ -36,7 +36,7 @@ impl AcpEventSink for EventHost {
 }
 
 struct ApprovalHost {
-    store: ant3_platform::store::Store,
+    store: crate::Store,
 }
 
 #[async_trait::async_trait]
@@ -61,17 +61,12 @@ impl AcpApprovalProvider for ApprovalHost {
     }
 
     fn default_model(&self, executor: &str) -> Option<String> {
-        self.store
-            .settings_config()
-            .ok()?
-            .acp_default_models
-            .get(executor)
-            .cloned()
+        self.store.default_acp_model(executor)
     }
 }
 
 struct ContextHost {
-    store: ant3_platform::store::Store,
+    store: crate::Store,
     run: String,
 }
 
@@ -109,7 +104,7 @@ impl AcpContextProvider for ContextHost {
 }
 
 struct WorkspaceHost {
-    store: ant3_platform::store::Store,
+    store: crate::Store,
     workspace: PathBuf,
 }
 

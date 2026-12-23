@@ -1,7 +1,7 @@
 use super::*;
 
 pub struct BoardTitle {
-    task: String,
+    pub task: String,
     pub publication: PublishInput,
     pub attachments: Vec<String>,
 }

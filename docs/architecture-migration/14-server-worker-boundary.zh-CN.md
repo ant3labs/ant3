@@ -2,6 +2,25 @@
 
 状态为进行中，本文记录阶段 14 中独立于 Storage、配置 precedence 和 ACP daemon 验收的 Server / Worker 调整。
 
+## 2026-12-23 · Platform → Worker 依赖反转
+
+本轮完成了阶段 5 反向依赖清理的第一批。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖。Worker 现在只接受 `ant3_worker::Host`，其能力由 Worker 自有的 `WorkerHost` 契约声明。Platform 在 `src/worker_host.rs` 为自己的 `Store` 提供实现，Server 在 daemon 装配时创建一次 Host 并注入 Worker、索引器、标题生成器、工作区路由和远程 Workshop transport。
+
+```mermaid
+flowchart LR
+    Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]
+    Platform --> Worker["ant3-worker\nWorkerHost implementation + runtime"]
+    Server --> Worker["Host injection / transport adapter"]
+    Worker --> Plugins["Plugin Host / Harness / tool plugins"]
+    Platform --> Storage["ant3-storage\ntyped repositories"]
+```
+
+`WorkerHost` 只传递已批准执行所需的类型化操作，包括 lease、Run dispatch/settlement、Board 只读投影、工作区授权、ACP 审批、记忆查询、模型选择、Core 插件、执行事件和能量结算。Worker 内部不再导入 Platform 的 Store、Workspace 或控制面模块。`ant3-server` 仍保留 `Store` 以处理 HTTP 业务和控制面路由，Worker 入口使用 `App.worker_host`。
+
+Worker loop、Colony Environment indexer 和 Board title generator 的启动包装位于 `crates/ant3-platform/src/worker_runtime.rs`。Server 只调用这些 Platform runtime entry，不再直接决定 Worker loop 的生命周期。
+
+本批仍是迁移中的宿主契约收口。Host 方法按 Run、workspace、Board、ACP、memory 和 title 等域继续拆分，Server 的 Workshop 业务搬迁、Platform 的具体工具工厂消除和阶段 14 真实 daemon 矩阵不在本批伪装成已完成。
+
 ## 本轮调整
 
 远程 Worker 的执行循环已经从 `crates/ant3-server/src/remote_worker.rs` 移到 `crates/ant3-worker/src/remote.rs`。Worker 现在拥有以下内容：
@@ -31,7 +50,8 @@ flowchart LR
     Adapter --> Worker["ant3-worker::remote\nclaim / execute / renew / settle"]
     Worker --> Harness["HarnessBackend"]
     Worker --> Tools["Scratch / authorized tools"]
-    Worker --> Platform["Platform Store\nlease / board / receipt operations"]
+    Worker --> Host["WorkerHost\nlease / board / receipt operations"]
+    Host --> Platform["ant3-platform Store adapter"]
     Platform --> Storage["ant3-storage"]
 ```
 

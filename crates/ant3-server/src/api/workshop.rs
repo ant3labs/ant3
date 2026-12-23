@@ -216,7 +216,7 @@ pub(crate) fn start(
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                     continue;
                 }
-                let free = local_capabilities(&app.store, true)
+                let free = local_capabilities(&app.store, &app.worker_host, true)
                     .ok()
                     .and_then(|c| c["free"].as_u64())
                     .unwrap_or(0) as usize;
@@ -240,14 +240,14 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    let workspace=ant3_worker::Scratch::enabled(&app.store) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
+                    let workspace=ant3_worker::Scratch::enabled(&app.worker_host) && peer.mirror.read().unwrap().capabilities["scratch_v1"]==true;
                     let offer=if workspace {worker::Operation::OfferWorkspace} else {worker::Operation::Offer};
                     if let Ok(value) = peer.worker(&offer).await
                         && !value.is_null()
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
                         let peer = peer.clone();
-                        let store=workspace.then(||app.store.clone());
+                        let store=workspace.then(||app.worker_host.clone());
                         running.spawn(async move {
                             let _permit = permit;
                             let _core=core;

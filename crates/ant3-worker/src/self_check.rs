@@ -53,6 +53,7 @@ impl Drop for Scratch {
 
 /// Run the native model → tool → model loop without a provider or external executor.
 pub async fn check_harness(
+    store: Store,
     workspace: Option<&Path>,
 ) -> std::result::Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(unix)]
@@ -70,8 +71,6 @@ pub async fn check_harness(
     }
     std::fs::write(scratch.0.join("marker"), MARKER)?;
 
-    let store = Store::open(&scratch.0.join("check.sqlite"))
-        .map_err(|error| format!("could not initialize Harness storage: {}", error.1))?;
     let mut registry = Registry::default();
     registry.source(Arc::new(InputSource))?;
     registry.model("self-check", Arc::new(CheckModel))?;

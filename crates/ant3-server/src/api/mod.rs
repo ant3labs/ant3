@@ -23,6 +23,7 @@ use std::collections::HashMap;
 #[derive(Clone)]
 pub struct App {
     pub store: Store,
+    pub worker_host: ant3_worker::Host,
     pub token: String,
     pub cancellations: Cancellations,
     pub models: Models,

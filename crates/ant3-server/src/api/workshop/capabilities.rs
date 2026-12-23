@@ -3,6 +3,7 @@ use super::*;
 pub(crate) fn capabilities(app: &App) -> ant3_storage::error::PResult<Value> {
     local_capabilities(
         &app.store,
+        &app.worker_host,
         app.store
             .configured_models(&app.models)
             .1
@@ -10,7 +11,7 @@ pub(crate) fn capabilities(app: &App) -> ant3_storage::error::PResult<Value> {
             .is_some(),
     )
 }
-pub(crate) fn local_capabilities(store: &Store, model: bool) -> ant3_storage::error::PResult<Value> {
+pub(crate) fn local_capabilities(store: &Store, worker_host: &ant3_worker::Host, model: bool) -> ant3_storage::error::PResult<Value> {
     let folders = store
         .colony_folders()?
         .into_iter()
@@ -28,7 +29,7 @@ pub(crate) fn local_capabilities(store: &Store, model: bool) -> ant3_storage::er
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":ant3_link::device_kind(),
-        "model":model,"scratch_v1":ant3_worker::Scratch::enabled(store),
+        "model":model,"scratch_v1":ant3_worker::Scratch::enabled(worker_host),
         "permissions":permissions,"effective":effective,"cost":cost,"free":(settings.concurrency.max_concurrent_runs as usize).saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )

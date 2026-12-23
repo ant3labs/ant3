@@ -15,6 +15,8 @@ pub mod settings;
 pub mod sources;
 pub mod storage;
 pub mod workspaces;
+pub mod worker_runtime;
+mod worker_host;
 
 // Preserve existing module paths while implementations move behind their boundaries.
 pub use collaboration::messaging;

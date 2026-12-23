@@ -319,9 +319,12 @@ pub async fn start_with_desktop_preferences(
         Protocol::OpenaiResponses
     };
     store.seed_builtin_presets(&protocol)?;
+    // Freeze the configured Store behind the Worker contract only after the
+    // daemon has applied workspace and shell settings.
+    let worker_host = ant3_worker::Host::new(Arc::new(store.clone()));
     // Reject incomplete classifier configuration before accepting work.
     if store.core_enabled()? {ant3_platform::routing::Router::from_env(&configured_models)?;}
-    runtime::recover_sessions(&store).await?;
+    runtime::recover_sessions(&worker_host).await?;
     ant3_platform::control_tick::recover(
         &store,
         &configured_models,
@@ -345,26 +348,27 @@ pub async fn start_with_desktop_preferences(
         work_gate.clone(),
         move || control_acp.snapshot().ids().map(str::to_owned).collect(),
     ));
-    let indexer = tokio::spawn(runtime::colony_index::index_colony_folders(
-        store.clone(),
+    let indexer = ant3_platform::worker_runtime::spawn_colony_indexer(
+        worker_host.clone(),
         shutdown.clone(),
-    ));
-    let titles = tokio::spawn(runtime::generate_board_titles(
-        store.clone(),
+    );
+    let titles = ant3_platform::worker_runtime::spawn_title_generator(
+        worker_host.clone(),
         models.clone(),
         shutdown.clone(),
-    ));
+    );
     let worker_stop = shutdown.child_token();
-    let worker = tokio::spawn(runtime::worker_loop_with_work_gate(
-        store.clone(),
+    let worker = ant3_platform::worker_runtime::spawn_worker(
+        worker_host.clone(),
         models.clone(),
         cancellations.clone(),
         worker_stop.clone(),
         acp.clone(),
         work_gate.clone(),
-    ));
+    );
     let state = App {
         store: store.clone(),
+        worker_host,
         token,
         cancellations,
         models,

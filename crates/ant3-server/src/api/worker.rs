@@ -56,7 +56,7 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_worker::Scratch::enabled(store) {
+            let claim = if matches!(operation, Operation::OfferWorkspace) && ant3_worker::Scratch::enabled(&app.worker_host) {
                 store.claim_workspace_run(worker,LEASE_DURATION)?
             } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?

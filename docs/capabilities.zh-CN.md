@@ -221,7 +221,9 @@ crates/
 │   │   ├── limits.rs
 │   │   ├── messages.json
 │   │   ├── settings.rs
-│   │   └── sources.rs
+│   │   ├── sources.rs
+│   │   ├── worker_host.rs
+│   │   └── worker_runtime.rs
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
@@ -409,6 +411,7 @@ crates/
     │   ├── colony_index.rs
     │   ├── colony_memory.rs
     │   ├── harness.rs
+    │   ├── host.rs
     │   ├── learning.rs
     │   ├── lib.rs
     │   ├── local.rs

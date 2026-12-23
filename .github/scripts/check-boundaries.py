@@ -72,7 +72,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-mcp': {'ant3-plugin-api', 'ant3-plugin-host'},
     'ant3-media': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-models': {'ant3-plugin-api'},
-    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-storage', 'ant3-workspace'},
+    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search', 'ant3-storage', 'ant3-worker', 'ant3-workspace'},
     'ant3-plugin-api': set(),
     'ant3-plugin-host': {'ant3-plugin-api'},
     'ant3-search': {'ant3-documents', 'ant3-filesystem', 'ant3-plugin-api'},
@@ -92,7 +92,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
         'ant3-acp', 'ant3-analysis', 'ant3-automation', 'ant3-browser',
         'ant3-computer-use', 'ant3-core', 'ant3-documents', 'ant3-filesystem',
         'ant3-harness', 'ant3-image', 'ant3-mcp', 'ant3-media', 'ant3-models',
-        'ant3-platform', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
+        'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
         'ant3-session', 'ant3-shell', 'ant3-skill-automation',
         'ant3-skill-collaboration', 'ant3-skill-development',
         'ant3-skill-documents', 'ant3-skill-research', 'ant3-skill-visual',
@@ -223,7 +223,9 @@ for directory in ('crates/ant3-link/src', 'plugins/transports/ant3-ssh/src', 'cr
     for source in (root / directory).rglob('*.rs'):
         assert not re.search(r'\brusqlite\b|\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b',
                              source.read_text(), re.MULTILINE), source
-assert not closure('ant3-platform') & {'ant3-worker', 'ant3-server', 'ant3-cli', 'walkdir'}
+# Platform is the local control-plane owner and invokes Worker through the
+# WorkerHost contract. Server and CLI remain above Platform.
+assert not closure('ant3-platform') & {'ant3-server', 'ant3-cli'}
 assert not closure('ant3-server') & {'ant3-cli'}
 assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-worker', 'ant3-plugin-host'}
 # Storage still implements Harness SessionStore. Only contracts and the session
