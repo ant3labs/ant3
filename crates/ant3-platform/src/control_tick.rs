@@ -5,7 +5,7 @@
 
 use crate::{audit::Reviewers, routing::Router, store::Store};
 use ant3::CancellationToken;
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
 

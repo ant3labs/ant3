@@ -261,7 +261,7 @@ impl Store {
         let at = now();
         let (due, interval, calendar) = schedule.timing(at)?;
         let settings = self.settings_config()?;
-        let review_level = ant3_core::scheduling::board::root_review_level(
+        let review_level = crate::core_host::scheduling::board::root_review_level(
             settings.collaboration,
             settings.review_level,
             publication,
@@ -308,10 +308,10 @@ impl Store {
                 file_folder: file_folder.as_deref(),
                 file_path: file_path.as_deref(),
                 file_version: file_version.as_deref(),
-                reference_task: ant3_core::board::task_reference(&publication.instructions)
+                reference_task: crate::core_host::board::task_reference(&publication.instructions)
                     .map(|(id, _)| id),
-                recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                recent_turns: crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                older_turns: crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
                 command_key: key,
                 fingerprint: &fingerprint,
                 at,
@@ -329,7 +329,7 @@ impl Store {
             .into_iter()
             .map(|(id, path)| (id, version(&path)))
             .collect();
-        let room = ant3_core::limits::BOARD_ACTIVE_ROOTS
+        let room = crate::core_host::limits::BOARD_ACTIVE_ROOTS
             .saturating_sub(self.database().active_root_count()?);
         if room == 0 {
             return Ok(0);
@@ -348,7 +348,7 @@ impl Store {
                 };
                 let (task_id, fields) = if next_due.is_some() {
                     let publication: PublishInput = serde_json::from_str(&publication)?;
-                    let review_level = ant3_core::scheduling::board::root_review_level(
+                    let review_level = crate::core_host::scheduling::board::root_review_level(
                         settings.collaboration,
                         settings.review_level,
                         &publication,
@@ -358,7 +358,7 @@ impl Store {
                         .as_ref()
                         .map(serde_json::to_string)
                         .transpose()?;
-                    let reference_task = ant3_core::board::task_reference(&publication.instructions)
+                    let reference_task = crate::core_host::board::task_reference(&publication.instructions)
                         .map(|(id, _)| id.to_owned());
                     let publication_body = serde_json::to_string(&publication)?;
                     let title = publication.title;
@@ -402,8 +402,8 @@ impl Store {
                     verification: fields.5,
                     energy_budget: fields.6,
                     reference_task: fields.7,
-                    recent_turns: ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                    older_turns: ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                    recent_turns: crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                    older_turns: crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
                 })
             })
             .collect::<PResult<Vec<_>>>()?;

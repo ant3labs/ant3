@@ -11,8 +11,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub use ant3_core::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
-pub use ant3_core::algorithms::notes::{Adjudication, adjudicate};
+pub use crate::core_host::notes::{NOTE_WRITES_PER_RUN, NOTES_PER_ROOT, NoteInput};
+pub use crate::core_host::algorithms::notes::{Adjudication, adjudicate};
 
 fn support_score(database: &ant3_storage::Database, root: &str, support: &[String]) -> PResult<f64> {
     let mut total = 0.0;
@@ -21,7 +21,7 @@ fn support_score(database: &ant3_storage::Database, root: &str, support: &[Strin
             total += trace.1;
         }
     }
-    Ok(ant3_core::algorithms::traces::quantize_strength(total))
+    Ok(crate::core_host::algorithms::traces::quantize_strength(total))
 }
 
 impl Store {

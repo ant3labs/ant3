@@ -7,7 +7,7 @@ pub(crate) fn compact(report: &Value) -> Value {
 }
 
 pub(crate) fn for_audit(report: &Value) -> Value {
-    project(report, ant3_core::limits::AUDIT_EVIDENCE_BYTES / 6, true)
+    project(report, crate::core_host::limits::AUDIT_EVIDENCE_BYTES / 6, true)
 }
 
 fn project(report: &Value, budget: usize, excerpts: bool) -> Value {

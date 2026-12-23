@@ -62,7 +62,7 @@ pub fn workshop_tools(
         .manifest()
         .capabilities
         .iter()
-        .filter(|name| ant3_core::tools::remote_allowed(name))
+        .filter(|name| crate::core_host::tools::remote_allowed(name))
         .collect();
     if names.is_empty() { return Err(fault(403, "workshop_tool_denied")); }
     let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);

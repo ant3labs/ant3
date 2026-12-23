@@ -38,7 +38,7 @@ impl Skill for UserSkill {
 }
 
 fn reserved(name: &str) -> bool {
-    ant3_core::roles::skill_options(BUILTINS).contains(&name)
+    crate::core_host::roles::skill_options(BUILTINS).contains(&name)
         || matches!(name, "skill_load" | "tool_load")
 }
 
@@ -81,7 +81,7 @@ fn skill_list_storage(store: &Store, name: Option<&str>) -> PResult<Value> {
     }
     Ok(json!({
         "items":store.database().user_skill_summaries()?,
-        "reserved":ant3_core::roles::skill_options(BUILTINS)
+        "reserved":crate::core_host::roles::skill_options(BUILTINS)
     }))
 }
 
@@ -396,12 +396,12 @@ fn update_schedule_rule_storage(
     let context = if let Some(instructions) = instructions {
         clear_context = true;
         input.instructions = instructions;
-        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference = crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
         store.database().schedule_context(
             &id,
             reference,
-            ant3_core::limits::CONVERSATION_RECENT_TURNS,
-            ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+            crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+            crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
         )?
     } else {
         None
@@ -512,12 +512,12 @@ fn update_schedule_instructions_storage(
         input.acceptance = acceptance;
     }
     input.validate()?;
-    let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+    let reference = crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
     let context = store.database().schedule_context(
         &id,
         reference,
-        ant3_core::limits::CONVERSATION_RECENT_TURNS,
-        ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+        crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+        crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
     )?;
     let mut fingerprint_fields = original
         .as_object()

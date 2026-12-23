@@ -2,7 +2,7 @@
 //! for ownership and cancellation, never as a dependency between peers.
 use super::*;
 
-pub use ant3_core::protocol::board::SwarmAction;
+pub use crate::core_host::protocol::board::SwarmAction;
 
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
@@ -27,8 +27,8 @@ impl Store {
                     scope: &scope,
                     key,
                     fingerprint: &fingerprint,
-                    max_areas: ant3_core::limits::BOARD_SPLIT_CHILDREN,
-                    max_title_bytes: ant3_core::limits::TASK_TITLE_BYTES,
+                    max_areas: crate::core_host::limits::BOARD_SPLIT_CHILDREN,
+                    max_title_bytes: crate::core_host::limits::TASK_TITLE_BYTES,
                     at: now(),
                 },
             );
@@ -37,7 +37,7 @@ impl Store {
             return self.swarm_recruit(run, gap_key, key, &fingerprint);
         }
         if let SwarmAction::Challenge { gap_key, reason } = action {
-            let gap = ant3_core::workshop::swarm::gap_key(gap_key)?;
+            let gap = crate::core_host::workshop::swarm::gap_key(gap_key)?;
             let scope = format!("swarm:{run}");
             return self.database().workshop_challenge_command(
                 ant3_storage::repositories::board_workshop::WorkshopChallengeCommand {
@@ -90,22 +90,22 @@ impl Store {
         let claimed = scope["claimed_task_id"]
             .as_str()
             .ok_or_else(|| fault(409, "board_claim_required"))?;
-        ant3_core::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
         let settings = self.settings_config()?;
         let (available, average, pending) = self.database().workshop_budget_inputs(root)?;
-        let budget = ant3_core::scheduling::board::split_budget(
+        let budget = crate::core_host::scheduling::board::split_budget(
             available,
             average,
             pending,
             0,
             settings.energy.unknown_cost,
         );
-        let gap = ant3_core::workshop::swarm::gap_key(gap_key)?;
+        let gap = crate::core_host::workshop::swarm::gap_key(gap_key)?;
         let ledger = view
             .get("coverage")
             .cloned()
             .unwrap_or_else(|| json!({"supported":0,"limited":0,"unresolved":[],"areas":[]}));
-        ant3_core::workshop::swarm::open_allowed(
+        crate::core_host::workshop::swarm::open_allowed(
             &gap,
             &ledger,
             view["assists"]
@@ -116,7 +116,7 @@ impl Store {
             &budget,
         )?;
         validate_required_tools(required_tools, *portable == Some(true))?;
-        let publication = ant3_core::workshop::swarm::contribution(title, instructions, acceptance);
+        let publication = crate::core_host::workshop::swarm::contribution(title, instructions, acceptance);
         publication.validate()?;
         let scope = format!("swarm:{run}");
         self.database().workshop_open_command(
@@ -130,7 +130,7 @@ impl Store {
                 acceptance: &publication.acceptance,
                 required_tools,
                 portable: *portable == Some(true),
-                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                max_children: crate::core_host::limits::BOARD_SPLIT_CHILDREN,
                 remaining_energy: budget["remaining_energy"].as_i64().unwrap_or_default(),
                 estimated_child_capacity: budget["estimated_child_capacity"]
                     .as_i64()
@@ -161,8 +161,8 @@ impl Store {
             .as_str()
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let view = self.database().workshop_goal(root)?;
-        ant3_core::workshop::swarm::validate_action(action, claimed == root, &view)?;
-        if let Some(response) = ant3_core::workshop::swarm::unresolved_convergence(&view) {
+        crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        if let Some(response) = crate::core_host::workshop::swarm::unresolved_convergence(&view) {
             let scope = format!("swarm:{run}");
             return self
                 .database()
@@ -202,11 +202,11 @@ impl Store {
             .as_str()
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let view = self.database().workshop_goal(root)?;
-        ant3_core::workshop::swarm::validate_action(action, claimed == root, &view)?;
-        let normalized = ant3_core::workshop::coverage::normalize(areas)?;
+        crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        let normalized = crate::core_host::workshop::coverage::normalize(areas)?;
         let settings = self.settings_config()?;
         let (available, average, pending) = self.database().workshop_budget_inputs(root)?;
-        let budget = ant3_core::scheduling::board::split_budget(
+        let budget = crate::core_host::scheduling::board::split_budget(
             available,
             average,
             pending,
@@ -220,10 +220,10 @@ impl Store {
                     key: area.key,
                     objective: area.objective.to_owned(),
                     status: match area.status {
-                        ant3_core::protocol::board::CoverageStatus::Open => "open",
-                        ant3_core::protocol::board::CoverageStatus::Delegate => "delegate",
-                        ant3_core::protocol::board::CoverageStatus::Supported => "supported",
-                        ant3_core::protocol::board::CoverageStatus::Limited => "limited",
+                        crate::core_host::protocol::board::CoverageStatus::Open => "open",
+                        crate::core_host::protocol::board::CoverageStatus::Delegate => "delegate",
+                        crate::core_host::protocol::board::CoverageStatus::Supported => "supported",
+                        crate::core_host::protocol::board::CoverageStatus::Limited => "limited",
                     }
                     .to_owned(),
                     evidence: area.evidence.to_owned(),
@@ -240,7 +240,7 @@ impl Store {
                 areas,
                 budget,
                 collaboration_allowed: demand::allowed(&settings),
-                max_children: ant3_core::limits::BOARD_SPLIT_CHILDREN,
+                max_children: crate::core_host::limits::BOARD_SPLIT_CHILDREN,
                 scope: &scope,
                 key,
                 fingerprint,
@@ -269,14 +269,14 @@ impl Store {
         if !demand::allowed(&settings) {
             return Err(fault(409, "collaboration_unavailable"));
         }
-        let budget = ant3_core::scheduling::board::split_budget(
+        let budget = crate::core_host::scheduling::board::split_budget(
             context.available_energy,
             context.average_energy,
             context.pending_tasks,
             0,
             settings.energy.unknown_cost,
         );
-        let ledger = ant3_core::workshop::coverage::summary(context.areas.clone());
+        let ledger = crate::core_host::workshop::coverage::summary(context.areas.clone());
         let assists = context
             .assists
             .iter()
@@ -284,14 +284,14 @@ impl Store {
                 json!({"key":key,"objective":objective,"taken_by":taken_by})
             })
             .collect::<Vec<_>>();
-        ant3_core::workshop::swarm::open_allowed(
+        crate::core_host::workshop::swarm::open_allowed(
             &gap_key.trim().to_lowercase(),
             &ledger,
             &assists,
             context.opportunity_count,
             &budget,
         )?;
-        ant3_core::workshop::demand::validate_budget(
+        crate::core_host::workshop::demand::validate_budget(
             &settings.collaboration_preferences,
             context.crowd as i64,
             &budget,
@@ -306,7 +306,7 @@ impl Store {
             let strength = context
                 .trace
                 .map(|(raw, updated)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    crate::core_host::algorithms::traces::effective_strength_with(
                         raw,
                         updated,
                         now(),
@@ -327,11 +327,11 @@ impl Store {
                 .cloned()
                 .ok_or_else(|| fault(409, "open_check_required"))?
         };
-        let contribution = ant3_core::workshop::demand::contribution(&area);
+        let contribution = crate::core_host::workshop::demand::contribution(&area);
         let current = context
             .trace
             .map(|(raw, updated)| {
-                ant3_core::algorithms::traces::effective_strength_with(
+                crate::core_host::algorithms::traces::effective_strength_with(
                     raw,
                     updated,
                     now(),
@@ -339,7 +339,7 @@ impl Store {
                 )
             })
             .unwrap_or_default();
-        let trace_strength = ant3_core::algorithms::traces::reinforce_with(
+        let trace_strength = crate::core_host::algorithms::traces::reinforce_with(
             current,
             current,
             settings.traces.max_strength,
@@ -396,7 +396,7 @@ impl Store {
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item["change"] == "result"))
         {
-            let ledger = ant3_core::workshop::coverage::summary(data.coverage);
+            let ledger = crate::core_host::workshop::coverage::summary(data.coverage);
             let mut pending = Vec::new();
             for (task_id, key, title, state, _, _) in data.gaps {
                 if state == "completed"

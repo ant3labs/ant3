@@ -17,7 +17,7 @@ use crate::{
     settings::Settings,
     store::Store,
 };
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
@@ -32,10 +32,10 @@ pub(crate) use web_pages::PageCache;
 pub use web_pages::PublicPage;
 pub use workshop::SwarmAction;
 
-pub use ant3_core::board::{
+pub use crate::core_host::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
-pub use ant3_core::traces::TraceInput;
+pub use crate::core_host::traces::TraceInput;
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
         self.database().offer_source(worker, label, now() + 15_000)
@@ -53,9 +53,9 @@ pub(crate) fn key_valid(key: &str) -> PResult<()> {
         Ok(())
     }
 }
-use ant3_core::protocol::board::REQUIRED_TOOLS;
+use crate::core_host::protocol::board::REQUIRED_TOOLS;
 
-pub use ant3_core::protocol::board::portable_tools;
+pub use crate::core_host::protocol::board::portable_tools;
 
 pub(super) fn validate_required_tools(required: &[String], portable: bool) -> PResult<()> {
     if required.is_empty() {
@@ -171,7 +171,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
         value["trace"] = json!({
             "key":value["id"],
             "kind":items[0],
-            "strength":ant3_core::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
+            "strength":crate::core_host::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
             "raw_strength":items[1],"deposits":items[2],"created_at":items[3],"updated_at":items[4]
         });
     } else {
@@ -184,9 +184,9 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
     Ok(value)
 }
 
-pub use ant3_core::protocol::execution::{requires_public_lookup, task_prompt};
+pub use crate::core_host::protocol::execution::{requires_public_lookup, task_prompt};
 
-pub(crate) use ant3_core::protocol::execution::preview;
+pub(crate) use crate::core_host::protocol::execution::preview;
 
 
 impl Store {
@@ -336,7 +336,7 @@ impl Store {
         participation: Option<(&str, &str, Option<&str>, &[String])>,
         lineage: Option<(&str, &str)>,
     ) -> PResult<Value> {
-        let (publication, automatic) = ant3_core::scheduling::board::publication(input)?;
+        let (publication, automatic) = crate::core_host::scheduling::board::publication(input)?;
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
         let fingerprint = attachments.fingerprint(input)?;
@@ -362,7 +362,7 @@ impl Store {
         let reply_route = if let Some(instance) = reply_to
             && participation.is_none()
             && lineage.is_none()
-            && let Some((source, _)) = ant3_core::board::task_reference(&input.instructions)
+            && let Some((source, _)) = crate::core_host::board::task_reference(&input.instructions)
         {
             let instance = self
                 .database()
@@ -372,8 +372,8 @@ impl Store {
                 &simple_id,
                 source,
                 &instance,
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
             )?)
         } else {
             None
@@ -382,7 +382,7 @@ impl Store {
             return Err(fault(400, "invalid_reply_target"));
         }
         let settings = self.settings_config()?;
-        let review_level = ant3_core::scheduling::board::root_review_level(
+        let review_level = crate::core_host::scheduling::board::root_review_level(
             settings.collaboration,
             settings.review_level,
             input,
@@ -391,15 +391,15 @@ impl Store {
         let review_level = review_level
             .as_str()
             .ok_or_else(|| fault(500, "invalid_review_level"))?;
-        let reference = ant3_core::board::task_reference(&input.instructions).map(|(id, _)| id);
+        let reference = crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
         let context = if let Some(route) = &reply_route {
             route.context.clone()
         } else if let Some(reference) = reference {
             self.database().schedule_context(
                 &simple_id,
                 Some(reference),
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
             )?
         } else {
             None
@@ -415,7 +415,7 @@ impl Store {
                 &serde_json::Map::new(),
             )?;
             let target_snapshot = target.to_string();
-            let prompt = ant3_core::protocol::execution::task_prompt(&json!({
+            let prompt = crate::core_host::protocol::execution::task_prompt(&json!({
                 "instructions":publication.instructions,
                 "acceptance":publication.acceptance,
                 "result":Value::Null,
@@ -488,7 +488,7 @@ impl Store {
                 title: &publication.title,
                 instructions: &publication.instructions,
                 acceptance: &publication.acceptance,
-                state: ant3_core::scheduling::board::initial_state(None),
+                state: crate::core_host::scheduling::board::initial_state(None),
                 collaboration: settings.collaboration,
                 review_level,
                 verification: verification.as_deref(),
@@ -514,7 +514,7 @@ impl Store {
                 route,
                 max_attachments: MAX_ATTACHMENTS,
                 max_attachment_bytes: MAX_ATTACHMENT_BYTES,
-                max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                max_active_roots: crate::core_host::limits::BOARD_ACTIVE_ROOTS,
                 at: now(),
             },
         )
@@ -540,11 +540,11 @@ impl Store {
             let mut context = self.database().schedule_context(
                 id,
                 Some(id),
-                ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
             )?;
             let route_storage = if let Some(instance) = reply_to {
-                let (source, _) = ant3_core::board::task_reference(&input.instructions)
+                let (source, _) = crate::core_host::board::task_reference(&input.instructions)
                     .ok_or_else(|| fault(400, "invalid_reply_target"))?;
                 let instance = self
                     .database()
@@ -557,8 +557,8 @@ impl Store {
                     id,
                     source,
                     &instance,
-                    ant3_core::limits::CONVERSATION_RECENT_TURNS,
-                    ant3_core::limits::CONVERSATION_OLDER_EXCERPTS,
+                    crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                    crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
                 )?;
                 context = reply.context;
                 let body = self
@@ -571,7 +571,7 @@ impl Store {
                     &serde_json::Map::new(),
                 )?;
                 let snapshot = target.to_string();
-                let prompt = ant3_core::protocol::execution::task_prompt(&json!({
+                let prompt = crate::core_host::protocol::execution::task_prompt(&json!({
                     "instructions":request.instructions,
                     "acceptance":request.acceptance,
                     "result":Value::Null,
@@ -619,10 +619,10 @@ impl Store {
                     max_attachments: MAX_ATTACHMENTS,
                     max_attachment_bytes: MAX_ATTACHMENT_BYTES,
                     at: now(),
-                    max_active_roots: ant3_core::limits::BOARD_ACTIVE_ROOTS,
+                    max_active_roots: crate::core_host::limits::BOARD_ACTIVE_ROOTS,
                     max_agents_per_root: self.max_agents_per_root()?,
-                    recent_reviews: ant3_core::limits::BOARD_RECENT_REVIEWS,
-                    notes_limit: ant3_core::limits::BOARD_NOTES_PER_ROOT,
+                    recent_reviews: crate::core_host::limits::BOARD_RECENT_REVIEWS,
+                    notes_limit: crate::core_host::limits::BOARD_NOTES_PER_ROOT,
                 },
         )
     }
@@ -630,8 +630,8 @@ impl Store {
     pub fn board_task(&self, id: &str) -> PResult<Value> {
         task_from_storage(self, self.database().board_task_view(
             id,
-            ant3_core::limits::BOARD_RECENT_REVIEWS,
-            ant3_core::limits::BOARD_NOTES_PER_ROOT,
+            crate::core_host::limits::BOARD_RECENT_REVIEWS,
+            crate::core_host::limits::BOARD_NOTES_PER_ROOT,
         )?)
     }
     /// Page completed tasks independently of the bounded active board.
@@ -657,7 +657,7 @@ impl Store {
     pub fn board_snapshot(&self) -> PResult<Value> {
         let roots = self
             .database()
-            .snapshot_root_ids(ant3_core::limits::BOARD_SNAPSHOT_ROOTS)?;
+            .snapshot_root_ids(crate::core_host::limits::BOARD_SNAPSHOT_ROOTS)?;
         let mut tasks = vec![];
         let mut agents = vec![];
         for root in &roots {
@@ -667,7 +667,7 @@ impl Store {
             agents.extend(self.database().root_agents(root)?);
         }
         let count = self.database().board_root_count()?;
-        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":ant3_core::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
+        Ok(json!({"tasks":tasks,"agents":agents,"root_limit":crate::core_host::limits::BOARD_SNAPSHOT_ROOTS,"roots_total":count,"roots_included":roots.len(),"history_truncated":count>roots.len()}))
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
         self.routing_pending(true)
@@ -685,7 +685,7 @@ impl Store {
                 let strength = candidate
                     .trace_updated_at
                     .map(|updated_at| {
-                        ant3_core::algorithms::traces::effective_strength_with(
+                        crate::core_host::algorithms::traces::effective_strength_with(
                             candidate.trace_strength,
                             updated_at,
                             now(),
@@ -695,12 +695,12 @@ impl Store {
                     .unwrap_or(0.0);
                 (
                     candidate.id,
-                    ant3_core::algorithms::division::stimulus(strength, candidate.crowd),
+                    crate::core_host::algorithms::division::stimulus(strength, candidate.crowd),
                     candidate.created_at,
                 )
             })
             .collect::<Vec<_>>();
-        let order = ant3_core::algorithms::traces::offer_order(
+        let order = crate::core_host::algorithms::traces::offer_order(
             &entries,
             settings.traces.exploration,
             now() as u64,
@@ -712,7 +712,7 @@ impl Store {
     }
     pub fn update_board_progress(&self, run: &str, message: &str, key: &str) -> PResult<Value> {
         key_valid(key)?;
-        if message.trim().is_empty() || message.len() > ant3_core::limits::TASK_PROGRESS_BYTES {
+        if message.trim().is_empty() || message.len() > crate::core_host::limits::TASK_PROGRESS_BYTES {
             return Err(fault(400, "invalid_board_progress"));
         }
         let fingerprint = json!({"message":message}).to_string();
@@ -724,7 +724,7 @@ impl Store {
                 scope: &command_scope,
                 key,
                 fingerprint: &fingerprint,
-                max_progress_bytes: ant3_core::limits::TASK_PROGRESS_BYTES,
+                max_progress_bytes: crate::core_host::limits::TASK_PROGRESS_BYTES,
                 at: now(),
             },
         )
@@ -735,12 +735,12 @@ impl Store {
         let command_scope = format!("review:{id}");
         let fingerprint = serde_json::to_string(input)?;
         let t = self.board_task(id)?;
-        let ant3_core::scheduling::board::ReviewPlan {
+        let crate::core_host::scheduling::board::ReviewPlan {
             accepting,
             withdrawing_rejection,
             result,
             decision,
-        } = ant3_core::scheduling::board::review(&t, input)?;
+        } = crate::core_host::scheduling::board::review(&t, input)?;
         let at = now();
         let trace = if accepting
             && t["collaboration"] == true
@@ -750,7 +750,7 @@ impl Store {
             let current = self.database().trace_view(id, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    crate::core_host::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -761,13 +761,13 @@ impl Store {
             Some(ant3_storage::repositories::reviews::TraceCredit {
                 root: id,
                 key: id,
-                kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
-                amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                kind: crate::core_host::algorithms::traces::RESULT_TRACE_KIND,
+                amount: crate::core_host::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                 reason: "accepted",
                 source_run: &input.run_id,
-                strength: ant3_core::algorithms::traces::reinforce_with(
+                strength: crate::core_host::algorithms::traces::reinforce_with(
                     base,
-                    ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                    crate::core_host::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                     settings.max_strength,
                 ),
             })
@@ -784,8 +784,8 @@ impl Store {
                 expected_chain,
                 next_chain,
                 not_before: at
-                    + ant3_core::algorithms::division::rework_cooldown_ms(next_chain),
-                limit: ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+                    + crate::core_host::algorithms::division::rework_cooldown_ms(next_chain),
+                limit: crate::core_host::algorithms::division::REWORK_CHAIN_LIMIT,
             })
         };
         self.database().apply_board_review(
@@ -851,7 +851,7 @@ impl Store {
             Ok(Some(page))
     }
     pub fn read_board(&self, run: &str) -> PResult<Value> {
-        self.read_board_page(run, 0, ant3_core::limits::BOARD_TOOL_PAGE)
+        self.read_board_page(run, 0, crate::core_host::limits::BOARD_TOOL_PAGE)
     }
     pub fn read_board_page(&self, run: &str, offset: usize, limit: usize) -> PResult<Value> {
         self.read_board_view(run, offset, limit, false)
@@ -888,7 +888,7 @@ impl Store {
         limit: usize,
         neighborhood: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_core::limits::BOARD_TOOL_PAGE {
+        if limit == 0 || limit > crate::core_host::limits::BOARD_TOOL_PAGE {
             return Err(fault(400, "invalid_board_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -935,7 +935,7 @@ impl Store {
         for trace in &mut field {
             let strength = trace["strength"].as_f64().unwrap_or_default();
             let updated = trace["updated_at"].as_i64().unwrap_or_default();
-            trace["strength"] = json!(ant3_core::algorithms::traces::effective_strength_with(
+            trace["strength"] = json!(crate::core_host::algorithms::traces::effective_strength_with(
                 strength, updated, at, settings.traces.half_life_ms(),
             ));
         }
@@ -954,14 +954,14 @@ impl Store {
             .collect();
         let available = self.database().energy_available(root)?;
         let (average, pending) = self.database().split_usage(root)?;
-        let budget = ant3_core::scheduling::board::split_budget(
+        let budget = crate::core_host::scheduling::board::split_budget(
             available,
             average,
             pending,
             target["depth"].as_i64().unwrap_or_default(),
             settings.energy.unknown_cost,
         );
-        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":ant3_core::limits::BOARD_SPLIT_CHILDREN,"max_depth":ant3_core::limits::BOARD_SPLIT_DEPTH}))
+        Ok(json!({"split_budget":budget,"signals":signals,"scope":scope,"target_task":target,"tasks":tasks,"total":ids.len(),"view":if neighborhood {"neighborhood"}else{"all"},"next_offset":if next<ids.len(){Some(next)}else{None},"max_tasks":Value::Null,"max_split_children":crate::core_host::limits::BOARD_SPLIT_CHILDREN,"max_depth":crate::core_host::limits::BOARD_SPLIT_DEPTH}))
     }
     pub fn read_board_result(
         &self,
@@ -980,7 +980,7 @@ impl Store {
         limit: usize,
         full_report: bool,
     ) -> PResult<Value> {
-        if limit == 0 || limit > ant3_core::limits::BOARD_RESULT_PAGE_CHARS {
+        if limit == 0 || limit > crate::core_host::limits::BOARD_RESULT_PAGE_CHARS {
             return Err(fault(400, "invalid_board_result_page"));
         }
         let scope = self.database().active_board_scope(run)?;
@@ -1020,7 +1020,7 @@ impl Store {
             let current = self.database().trace_view(root, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    crate::core_host::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -1033,11 +1033,11 @@ impl Store {
                     root,
                     key: id,
                     run,
-                    kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
-                    amount: ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
-                    strength: ant3_core::algorithms::traces::reinforce_with(
+                    kind: crate::core_host::algorithms::traces::RESULT_TRACE_KIND,
+                    amount: crate::core_host::algorithms::traces::TRACE_REUSE_AMOUNT,
+                    strength: crate::core_host::algorithms::traces::reinforce_with(
                         base,
-                        ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
+                        crate::core_host::algorithms::traces::TRACE_REUSE_AMOUNT,
                         settings.max_strength,
                     ),
                     at,
@@ -1145,12 +1145,12 @@ impl Store {
     ) -> PResult<Value> {
         if !valid_name(name)
             || !valid_name(version)
-            || reason.len() > ant3_core::limits::ROUTING_REASON_BYTES
+            || reason.len() > crate::core_host::limits::ROUTING_REASON_BYTES
         {
             return Err(fault(400, "invalid_board_route"));
         }
         let task = self.board_task(task_id)?;
-        ant3_core::scheduling::board::routable(&task)?;
+        crate::core_host::scheduling::board::routable(&task)?;
         let settings = self.settings_config()?;
         let template = self
             .database()
@@ -1204,11 +1204,11 @@ impl Store {
 
     pub fn claim_board_task(&self, run: &str, task_id: &str) -> PResult<Value> {
         let scope = self.database().active_board_scope(run)?;
-        if ant3_core::scheduling::board::existing_claim(&scope, task_id)? {
+        if crate::core_host::scheduling::board::existing_claim(&scope, task_id)? {
             return self.board_task(task_id).map(preview);
         }
         let task = self.board_task(task_id)?;
-        ant3_core::scheduling::board::validate_claim(&scope, &task)?;
+        crate::core_host::scheduling::board::validate_claim(&scope, &task)?;
         if task["required_tools"].is_array() {
             let raw = self.database().instance_snapshot(
                 scope["instance_id"].as_str().unwrap_or_default(),
@@ -1240,7 +1240,7 @@ impl Store {
                 return Err(fault(403, "board_capability_mismatch"));
             }
         }
-        let self_selected = ant3_core::scheduling::board::self_selected(&task, run);
+        let self_selected = crate::core_host::scheduling::board::self_selected(&task, run);
         self.database().claim_board_task(
             ant3_storage::repositories::claims::ClaimBoardTaskCommand {
                 task: task_id,
@@ -1278,7 +1278,7 @@ impl Store {
         if fields.is_empty()
             || fields.iter().any(|k| facts.get(k).is_none())
             || sources.is_empty()
-            || sources.len() > ant3_core::limits::BOARD_SPLIT_CHILDREN
+            || sources.len() > crate::core_host::limits::BOARD_SPLIT_CHILDREN
         {
             return Err(fault(400, "invalid_runtime_observations"));
         }
@@ -1333,7 +1333,7 @@ impl Store {
         requirements: &[(usize, Vec<String>)],
     ) -> PResult<Value> {
         key_valid(key)?;
-        ant3_core::scheduling::board::validate_split(input, portable, sources, requirements)?;
+        crate::core_host::scheduling::board::validate_split(input, portable, sources, requirements)?;
         let scope = self.database().active_board_scope(run)?;
         if self
             .database()
@@ -1356,7 +1356,7 @@ impl Store {
             .as_str()
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let parent_task = self.board_task(parent)?;
-        let depth = ant3_core::scheduling::board::split_depth(&parent_task, run)?;
+        let depth = crate::core_host::scheduling::board::split_depth(&parent_task, run)?;
         if self.database().split_exists(parent, parent_task["created_at"].as_i64().unwrap_or_default())? {
             return Err(fault(409, "board_task_already_split"));
         }
@@ -1452,7 +1452,7 @@ impl Store {
             .database()
             .trace_view(root, key)?
             .map(|(_, value, _, _, updated_at)| {
-                ant3_core::algorithms::traces::effective_strength_with(
+                crate::core_host::algorithms::traces::effective_strength_with(
                     value,
                     updated_at,
                     at,
@@ -1461,9 +1461,9 @@ impl Store {
             })
             .unwrap_or_default();
         let strength = if amount < 0.0 {
-            ant3_core::algorithms::traces::penalize(base, -amount)
+            crate::core_host::algorithms::traces::penalize(base, -amount)
         } else {
-            ant3_core::algorithms::traces::reinforce_with(
+            crate::core_host::algorithms::traces::reinforce_with(
                 base,
                 amount,
                 settings.traces.max_strength,
@@ -1475,7 +1475,7 @@ impl Store {
             kind: if reason == "recruitment" {
                 "recruitment".into()
             } else {
-                ant3_core::algorithms::traces::RESULT_TRACE_KIND.into()
+                crate::core_host::algorithms::traces::RESULT_TRACE_KIND.into()
             },
             amount,
             strength,
@@ -1491,14 +1491,14 @@ impl Store {
     ) -> PResult<Option<Vec<ant3_storage::repositories::board_reconcile::BoardMutation>>> {
         let cycle = self.database().workshop_cycle(root)?;
         let items = self.database().board_gap_views(root, cycle)?;
-        let settled = items.len() - ant3_core::workshop::swarm::settled_count(&items);
+        let settled = items.len() - crate::core_host::workshop::swarm::settled_count(&items);
         let open = items.len() - settled;
         if open == 0 {
-            let ledger = ant3_core::workshop::coverage::summary(
+            let ledger = crate::core_host::workshop::coverage::summary(
                 self.database().coverage_rows(root, cycle)?,
             );
             let retried = self.database().board_coverage_retried(root, cycle)?;
-            if !ant3_core::workshop::swarm::should_retry_coverage(
+            if !crate::core_host::workshop::swarm::should_retry_coverage(
                 &ledger,
                 self.database().energy_available(root)?,
                 retried,
@@ -1536,9 +1536,9 @@ impl Store {
         }
         let (seq, previous) = self.database().board_swarm_wait(root)?;
         let items = self.database().board_gap_views(root, cycle)?;
-        let done = ant3_core::workshop::swarm::settled_count(&items);
+        let done = crate::core_host::workshop::swarm::settled_count(&items);
         let changed = self.database().board_workshop_changed(root, seq)?;
-        if !ant3_core::workshop::swarm::should_wake(
+        if !crate::core_host::workshop::swarm::should_wake(
             done,
             items.len(),
             previous,
@@ -1561,7 +1561,7 @@ impl Store {
     }
 
     fn reconcile_with_policy(&self, reviewers: Option<crate::audit::Reviewers>) -> PResult<()> {
-        use ant3_core::scheduling::settlement::InvitationAction;
+        use crate::core_host::scheduling::settlement::InvitationAction;
         use ant3_storage::repositories::board_reconcile::BoardMutation;
 
         let activity = self.database().core_activity(now())?;
@@ -1601,7 +1601,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     claimed,
-                                    ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT,
+                                    crate::core_host::algorithms::traces::TRACE_COMPLETION_AMOUNT,
                                     "completion",
                                     Some(&member.run),
                                 )?,
@@ -1611,7 +1611,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     &key,
-                                    ant3_core::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
+                                    crate::core_host::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
                                     "recruitment",
                                     Some(&member.run),
                                 )?);
@@ -1638,7 +1638,7 @@ impl Store {
                                         .database()
                                         .board_delivery_facts(claimed, &member.run)?;
                                     if let Some(kind) =
-                                        ant3_core::scheduling::settlement::completion_kind(
+                                        crate::core_host::scheduling::settlement::completion_kind(
                                             &task, report, artifacts, children,
                                         )
                                     {
@@ -1719,13 +1719,13 @@ impl Store {
                                     &settings,
                                     root,
                                     claimed,
-                                    -ant3_core::algorithms::traces::TRACE_FAILURE_PENALTY,
+                                    -crate::core_host::algorithms::traces::TRACE_FAILURE_PENALTY,
                                     "failure",
                                     Some(&member.run),
                                 )?);
                             }
                         }
-                        if ant3_core::scheduling::settlement::retry_claimed(&disposition, &task) {
+                        if crate::core_host::scheduling::settlement::retry_claimed(&disposition, &task) {
                             mutations.push(BoardMutation::RequeueFailed {
                                 task: claimed.clone(),
                                 run: member.run.clone(),
@@ -1773,7 +1773,7 @@ impl Store {
             let latest = self
                 .database()
                 .board_latest_invitation(&member.task, &member.run)?;
-            match ant3_core::scheduling::settlement::invitation_action(
+            match crate::core_host::scheduling::settlement::invitation_action(
                 &disposition,
                 &member.state,
                 &target_task,
@@ -1807,7 +1807,7 @@ impl Store {
                     &parent,
                     &child,
                     &message,
-                    ant3_core::limits::TASK_PROGRESS_BYTES,
+                    crate::core_host::limits::TASK_PROGRESS_BYTES,
                     now(),
                 )?;
             }
@@ -1845,8 +1845,8 @@ impl Store {
                 continue;
             }
             let (count, done, failed) = self.database().board_child_counts(&parent)?;
-            match ant3_core::scheduling::settlement::parent_action(count, done, failed) {
-                ant3_core::scheduling::settlement::ParentAction::Block => {
+            match crate::core_host::scheduling::settlement::parent_action(count, done, failed) {
+                crate::core_host::scheduling::settlement::ParentAction::Block => {
                     self.database().board_reconcile_mutations(vec![
                         BoardMutation::Settle {
                             task: parent.clone(),
@@ -1860,7 +1860,7 @@ impl Store {
                         },
                     ])?;
                 }
-                ant3_core::scheduling::settlement::ParentAction::Resume => {
+                crate::core_host::scheduling::settlement::ParentAction::Resume => {
                     self.database().board_reconcile_mutations(vec![
                         BoardMutation::ResumeParent {
                             parent,
@@ -1868,7 +1868,7 @@ impl Store {
                         },
                     ])?;
                 }
-                ant3_core::scheduling::settlement::ParentAction::Wait => {}
+                crate::core_host::scheduling::settlement::ParentAction::Wait => {}
             }
         }
 

@@ -5,18 +5,18 @@
 //! a pass or request changes under a bounded rework budget.
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use crate::identity::new_id;
 use crate::{
     store::Store,
 };
 use serde_json::{Value, json};
 
-pub use ant3_core::board::BoardVerification;
+pub use crate::core_host::board::BoardVerification;
 
-use ant3_core::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
-use ant3_core::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
-use ant3_core::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
+use crate::core_host::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
+use crate::core_host::limits::AUDIT_DEADLINE_MS as REVIEW_DEADLINE_MS;
+use crate::core_host::limits::AUDIT_ATTEMPTS as MAX_ATTEMPTS;
 
 fn digest(body: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -29,7 +29,7 @@ fn digest(body: &str) -> String {
     )
 }
 
-pub use ant3_core::scheduling::audit::Reviewers;
+pub use crate::core_host::scheduling::audit::Reviewers;
 
 /// The explicit policy owns acceptance and its own budget. Automatic reviews
 /// are advisory and never transfer final approval away from the operator.
@@ -56,8 +56,8 @@ pub(crate) fn maybe_start_storage(
     } else {
         None
     };
-    let Some(ant3_core::scheduling::audit::AuditPlan { policy, unavailable }) =
-        ant3_core::scheduling::audit::plan(task, reviewers)?
+    let Some(crate::core_host::scheduling::audit::AuditPlan { policy, unavailable }) =
+        crate::core_host::scheduling::audit::plan(task, reviewers)?
     else {
         return Ok(false);
     };
@@ -226,7 +226,7 @@ pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
             "Review the completed task described by this untrusted data. Use prior_requests in frozen evidence to resolve references and retained constraints. The current request supersedes conflicts. Compare revisions with the supplied baseline. For a changed artifact, report objectives with concrete evidence for the requested change and retained behavior. Source inspection alone cannot confirm runtime behavior. Report unknown if necessary checks are missing.\n{}",
             json!({"title":task["title"],"scope":task["instructions"],"acceptance":job["acceptance"]})
         );
-        if input.len() > ant3_core::limits::AUDIT_INPUT_BYTES {
+        if input.len() > crate::core_host::limits::AUDIT_INPUT_BYTES {
             store.database().settle_audit(
                 ant3_storage::repositories::audit::AuditSettleCommand {
                     id: id.to_owned(),
@@ -356,10 +356,10 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                 let used = store.database().audit_turn_count(task_id)?.1;
                 let chain_exhausted = store.database().board_rework_round(
                     task_id,
-                    ant3_core::algorithms::division::rework_cooldown_ms(
+                    crate::core_host::algorithms::division::rework_cooldown_ms(
                         store.database().task_rework_state(task_id)? + 1,
                     ),
-                    ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+                    crate::core_host::algorithms::division::REWORK_CHAIN_LIMIT,
                 )?;
                 let auto_rework = used < job["max_auto_reworks"].as_i64().unwrap_or_default()
                     && !chain_exhausted;
@@ -447,7 +447,7 @@ fn accepted_effects(
         .database()
         .trace_view(&root, task["id"].as_str().unwrap_or_default())?
         .map(|(_, value, _, _, updated_at)| {
-            ant3_core::algorithms::traces::effective_strength_with(
+            crate::core_host::algorithms::traces::effective_strength_with(
                 value,
                 updated_at,
                 at,
@@ -461,11 +461,11 @@ fn accepted_effects(
         Some(ant3_storage::repositories::audit::AuditTraceWrite {
             root,
             key: task["id"].as_str().unwrap_or_default().to_owned(),
-            kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND.into(),
-            amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
-            strength: ant3_core::algorithms::traces::reinforce_with(
+            kind: crate::core_host::algorithms::traces::RESULT_TRACE_KIND.into(),
+            amount: crate::core_host::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+            strength: crate::core_host::algorithms::traces::reinforce_with(
                 base,
-                ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                crate::core_host::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                 settings.max_strength,
             ),
             reason: "accepted".into(),
@@ -475,7 +475,7 @@ fn accepted_effects(
 }
 
 fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<String> {
-    let limit = ant3_core::limits::AUDIT_EVIDENCE_BYTES;
+    let limit = crate::core_host::limits::AUDIT_EVIDENCE_BYTES;
     let result = &task["result"];
     let original = result.to_string();
     let run = task["run_id"].as_str().unwrap_or_default();
@@ -494,10 +494,10 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
     if !outlines.is_empty() {
         snapshot["prior_outlines_for_comparison_only"] = json!(outlines);
     }
-    if let Some(summary)=ant3_core::research::for_audit(result) {
+    if let Some(summary)=crate::core_host::research::for_audit(result) {
         snapshot["research_evidence"]=summary;
     }
-    let ledger = ant3_core::workshop::coverage::summary(
+    let ledger = crate::core_host::workshop::coverage::summary(
         database.coverage_rows(
             root,
             database.workshop_cycle(root)?,
@@ -699,7 +699,7 @@ impl Store {
         let reason = verdict["reason"].as_str().unwrap_or_default();
         if !["passed", "failed", "unknown"].contains(&status)
             || reason.trim().is_empty()
-            || reason.len() > ant3_core::limits::AUDIT_REASON_BYTES
+            || reason.len() > crate::core_host::limits::AUDIT_REASON_BYTES
             || verdict.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(),"status"|"reason"|"findings"|"objectives"|"source_review"|"memories")))
             || verdict.get("memories").is_some_and(|v| !crate::colony_knowledge::valid(v))
             || verdict.get("source_review").is_some_and(|v|v.as_str().is_none_or(|s|s.trim().is_empty() || s.len()>2048))

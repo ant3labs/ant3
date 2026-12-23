@@ -97,7 +97,7 @@ impl Store {
         crate::board::key_valid(key)?;
         let text = input.text.trim();
         if ((queued || input.run_id.is_some()) && input.question_id.is_some())
-            || text.is_empty() || text.len() > ant3_core::limits::TASK_REPLY_BYTES {
+            || text.is_empty() || text.len() > crate::core_host::limits::TASK_REPLY_BYTES {
             return Err(fault(400, "invalid_task_input"));
         }
         let fingerprint = if files.is_empty() { String::new() } else {

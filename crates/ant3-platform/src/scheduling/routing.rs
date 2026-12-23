@@ -1,7 +1,7 @@
 //! Preset selection is a control-plane decision; it grants no Agent authority.
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_storage::now;
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use ant3_models::Protocol;
 use crate::{
     models::{Models, Provider},
@@ -277,7 +277,7 @@ impl Router {
                     let ancestor = store.board_task(&id)?;
                     context.push(json!({"title":ancestor["title"],"instructions":ancestor["instructions"],"acceptance":ancestor["acceptance"]}));
                     parent = ancestor["parent_id"].as_str().map(str::to_owned);
-                    if context.len() >= ant3_core::limits::BOARD_SPLIT_DEPTH {
+                    if context.len() >= crate::core_host::limits::BOARD_SPLIT_DEPTH {
                         break;
                     }
                 }

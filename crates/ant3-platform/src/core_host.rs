@@ -18,6 +18,14 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+// The built-in Core implementation is wired here once. Other Platform
+// modules consume the host boundary instead of importing Core directly.
+pub(crate) use ant3_core::{
+    algorithms, board, collaboration, energy, limits, messaging, notes, protocol, research,
+    roles, scheduling, traces, workshop,
+};
+pub(crate) use ant3_core::tools;
+
 struct BoardHost {
     store: Store,
     run: String,

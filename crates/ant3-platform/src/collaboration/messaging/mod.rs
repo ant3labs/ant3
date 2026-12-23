@@ -6,9 +6,9 @@ use crate::{
     store::Store,
 };
 use serde_json::{Value, json};
-pub use ant3_core::tools::messaging_package as package;
+pub use crate::core_host::tools::messaging_package as package;
 
-pub use ant3_core::messaging::{MessageAction, MessageInput, MessageQuery};
+pub use crate::core_host::messaging::{MessageAction, MessageInput, MessageQuery};
 /// Only the host constructs AgentRun. HTTP/MCP bodies never accept sender identity.
 #[derive(Clone, Copy)]
 pub enum Sender<'a> {
@@ -33,7 +33,7 @@ impl Store {
         valid_key(key)?;
         if !valid_name(recipient)
             || input.text.trim().is_empty()
-            || input.text.len() > ant3_core::limits::AGENT_MESSAGE_BYTES
+            || input.text.len() > crate::core_host::limits::AGENT_MESSAGE_BYTES
             || [&input.correlation_id, &input.causation_id]
                 .into_iter()
                 .flatten()
@@ -60,11 +60,11 @@ impl Store {
             text: &input.text,
             correlation_id: input.correlation_id.as_deref(),
             causation_id: input.causation_id.as_deref(),
-            max_run_messages: ant3_core::limits::MESSAGES_PER_RUN,
-            max_pending_total: ant3_core::limits::MESSAGES_PENDING_TOTAL,
-            max_pending_recipient: ant3_core::limits::MESSAGES_PENDING_PER_RECIPIENT,
-            max_correlation_messages: ant3_core::limits::MESSAGES_PER_CORRELATION,
-            max_causal_depth: ant3_core::limits::MESSAGE_CAUSAL_DEPTH,
+            max_run_messages: crate::core_host::limits::MESSAGES_PER_RUN,
+            max_pending_total: crate::core_host::limits::MESSAGES_PENDING_TOTAL,
+            max_pending_recipient: crate::core_host::limits::MESSAGES_PENDING_PER_RECIPIENT,
+            max_correlation_messages: crate::core_host::limits::MESSAGES_PER_CORRELATION,
+            max_causal_depth: crate::core_host::limits::MESSAGE_CAUSAL_DEPTH,
             at: now(),
         })
     }
@@ -72,9 +72,9 @@ impl Store {
         self.database().message(id)
     }
     pub fn messages(&self, query: &MessageQuery) -> PResult<Value> {
-        let limit = query.limit.unwrap_or(ant3_core::limits::MESSAGE_DEFAULT_PAGE);
+        let limit = query.limit.unwrap_or(crate::core_host::limits::MESSAGE_DEFAULT_PAGE);
         if query.after < 0
-            || !(1..=ant3_core::limits::MESSAGE_MAX_PAGE).contains(&limit)
+            || !(1..=crate::core_host::limits::MESSAGE_MAX_PAGE).contains(&limit)
             || query.instance_id.as_ref().is_some_and(|id| !valid_name(id))
             || query
                 .direction
@@ -91,13 +91,13 @@ impl Store {
         Ok(json!({"messages":rows,"next_cursor":next,"has_more":more}))
     }
     pub fn recent_messages(&self) -> PResult<Vec<Value>> {
-        self.database().recent_messages(ant3_core::limits::MESSAGE_MAX_PAGE)
+        self.database().recent_messages(crate::core_host::limits::MESSAGE_MAX_PAGE)
     }
     pub fn message_action(&self, id: &str, action: &MessageAction, key: &str) -> PResult<Value> {
         valid_key(key)?;
         if !["discard", "resolve"].contains(&action.action.as_str())
             || action.note.trim().is_empty()
-            || action.note.len() > ant3_core::limits::MESSAGE_DISPOSITION_BYTES
+            || action.note.len() > crate::core_host::limits::MESSAGE_DISPOSITION_BYTES
         {
             return Err(fault(400, "invalid_message_action"));
         }

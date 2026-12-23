@@ -32,7 +32,7 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
     let model = store.configured_models(models).1.default_provider();
     let request = job.request.clone();
     let request = &request
-        [..request.floor_char_boundary(ant3_core::limits::TITLE_GENERATION_INPUT_BYTES)];
+        [..request.floor_char_boundary(crate::orchestration::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
         Some(model) => {
             let hosted = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")

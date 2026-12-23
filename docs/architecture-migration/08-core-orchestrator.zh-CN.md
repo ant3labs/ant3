@@ -53,6 +53,8 @@ Platform 的路由入口现在通过可选的 `ant3-plugin-api::orchestrator::Pr
 
 新增编排插件的最小边界是实现 `Plugin` 和空的 `Orchestrator` 标记契约，声明自己的 `Capability`。只有需要 Ant³ 默认 Preset 路由时才实现 `PresetRouter`。因此没有 Board 概念的编排模式不需要引入 Board 类型、Workshop 状态或 Core 的蚁群规则。
 
+当前默认 Ant³ 产品仍然需要 Board 和蚁群扩展。Platform 的 Core 依赖集中在 `core_host.rs`，Worker 的 Core 依赖集中在 `worker/src/orchestration.rs`，业务文件不再直接导入 `ant3-core`。这两个适配边界是内置 Core 的装配点，不属于通用 Orchestrator 契约。
+
 ## 第一批运行路径
 
 ```mermaid

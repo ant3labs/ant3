@@ -7,15 +7,15 @@ use ant3_storage::error::PResult;
 use crate::store::Store;
 use serde_json::{Value, json};
 
-pub use ant3_core::algorithms::division::{
+pub use crate::core_host::algorithms::division::{
     cost_adjusted_threshold, response_probability, response_threshold, stimulus,
 };
 
-pub use ant3_core::algorithms::division::provider_unavailable;
+pub use crate::core_host::algorithms::division::provider_unavailable;
 
 /// Mean energy per success relative to the reservation unit; neutral 1.0
 /// until a preset has both successes and recorded spend.
-use ant3_core::algorithms::division::efficiency;
+use crate::core_host::algorithms::division::efficiency;
 
 impl Store {
     pub(crate) fn preset_evidence(&self, name: &str, version: &str) -> PResult<Value> {
@@ -32,7 +32,7 @@ impl Store {
             } else {
                 None
             },
-            "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
+            "cost_efficiency": crate::core_host::algorithms::traces::quantize_strength(eff),
             "response_threshold": cost_adjusted_threshold(base, eff),
         }))
     }
@@ -53,7 +53,7 @@ impl Store {
                         "successes": successes,
                         "failures": failures,
                         "energy_spent": energy_spent,
-                        "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
+                        "cost_efficiency": crate::core_host::algorithms::traces::quantize_strength(eff),
                         "response_threshold": cost_adjusted_threshold(response_threshold(successes, failures), eff),
                     })
                 })

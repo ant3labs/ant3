@@ -419,6 +419,7 @@ crates/
     │   ├── lib.rs
     │   ├── local.rs
     │   ├── observations.rs
+    │   ├── orchestration.rs
     │   ├── plugins.rs
     │   ├── prompts.rs
     │   ├── recovery.rs

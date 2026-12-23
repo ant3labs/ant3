@@ -194,8 +194,8 @@ flowchart TB
 | 模块 | 应承担的职责 | 当前实际特性 | 边界判断 |
 | --- | --- | --- | --- |
 | Server / CLI | HTTP、认证、daemon 组合、本机命令和协议入口 | Server 仍包含 Workshop dispatch、relay、transfers 等业务适配，CLI 通过 HTTP 工作但仍参与 daemon 生命周期 | 入口层已成形，Workshop 适配尚未完全薄化 |
-| Platform | 控制面决策、Preset、任务板业务编排、Worker 装配 | 直接依赖 Worker、Storage、Harness、Models、Core、Plugin Host、SSH 和 Workspace | 控制面与执行装配耦合偏宽 |
-| Worker | Run、租约、取消、恢复、工作区和 Harness 调用 | 仍负责官方工具目录和 Harness 目录装配 | 执行边界清楚，插件装配还未完全上移 Host |
+| Platform | 控制面决策、Preset、任务板业务编排、Worker 装配 | Core 具体实现集中由 `core_host.rs` 装配，业务模块通过宿主边界访问 | 控制面仍包含默认 Board 扩展，通用编排契约已收窄 |
+| Worker | Run、租约、取消、恢复、工作区和 Harness 调用 | Core 扩展通过 `worker/src/orchestration.rs` 集中适配 | 执行边界清楚，插件装配还未完全上移 Host |
 | Storage | SQLite、SQL、DDL、事务、迁移和 Repository | SQL 所有权和 JSON session 持久化由 Storage 负责，Platform 在边界处适配 typed Session | 数据库与执行内核的直接依赖已解除 |
 | Plugin API / Host | 版本化契约、能力授权、生命周期和撤销 | API 无 workspace 依赖，Host 提供进程内注册和授权，daemon 级全局生命周期尚未完成 | 契约边界稳定，Host 运行时收口未完成 |
 | Native / ACP Harness | 单 Agent 循环、ACP 会话、模型请求和会话恢复 | Native 与 ACP 并列实现公共 HarnessBackend | 依赖方向已修正，当前边界清楚 |

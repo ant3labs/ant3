@@ -2,7 +2,7 @@
 
 use crate::store::Store;
 use ant3::{session::{OperatorInput, Session, SessionStore}, skills::Skill};
-use ant3_core::{board::SplitInput, roles::AntKind};
+use crate::core_host::{board::SplitInput, roles::AntKind};
 use ant3_models::{Models, Provider, Protocol};
 use ant3_plugin_api::{Plugin, execution::Configuration, lease::{ClaimedRun, RunLease}, permissions::{ApprovalMode, ExecutionPermissions}, workspace::{PublishInput, WriteInput}};
 use ant3_plugin_api::tool::PublicPage;

@@ -11,14 +11,14 @@ use crate::{
     settings::{SelfSelectSettings, Settings},
     store::Store,
 };
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-pub use ant3_core::algorithms::division::{pool_targets, responds};
-use ant3_core::scheduling::selfselect::{Claim, Draw, accepts_check};
+pub use crate::core_host::algorithms::division::{pool_targets, responds};
+use crate::core_host::scheduling::selfselect::{Claim, Draw, accepts_check};
 
 fn wandering_targets(
     database: &ant3_storage::Database,
@@ -30,7 +30,7 @@ fn wandering_targets(
         .filter(|row| AntKind::takes_ordinary_work(&row.name, &row.version))
         .map(|row| (row.name, row.successes, row.failures))
         .collect::<Vec<_>>();
-    Ok(ant3_core::algorithms::division::pool_targets_with_limit(
+    Ok(crate::core_host::algorithms::division::pool_targets_with_limit(
         &experience,
         cfg.pool_max as usize,
         cfg.poor_failures as u32,
@@ -81,7 +81,7 @@ fn respond_to_checks(
         else {
             continue;
         };
-        let strength = ant3_core::algorithms::traces::effective_strength_with(
+        let strength = crate::core_host::algorithms::traces::effective_strength_with(
             raw_strength,
             updated_at,
             now(),
@@ -252,7 +252,7 @@ impl Store {
         let mut draw = Draw::new(at as u64);
         let mut claimed_agents = HashSet::new();
         for task in candidates.tasks {
-            let strength = ant3_core::algorithms::traces::effective_strength_with(
+            let strength = crate::core_host::algorithms::traces::effective_strength_with(
                 task.strength,
                 task.updated_at,
                 at,
@@ -282,17 +282,17 @@ impl Store {
                         continue;
                     }
                 }
-                let base = ant3_core::algorithms::division::response_threshold(
+                let base = crate::core_host::algorithms::division::response_threshold(
                     agent.successes,
                     agent.failures,
                 );
-                let efficiency = ant3_core::algorithms::division::efficiency(
+                let efficiency = crate::core_host::algorithms::division::efficiency(
                     agent.successes,
                     agent.energy_spent,
                     2_000,
                 );
                 let threshold =
-                    ant3_core::algorithms::division::cost_adjusted_threshold(base, efficiency);
+                    crate::core_host::algorithms::division::cost_adjusted_threshold(base, efficiency);
                 if !draw.accepts(stimulus, threshold) {
                     continue;
                 }

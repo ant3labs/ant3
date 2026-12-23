@@ -135,7 +135,7 @@ pub(super) fn register(
 }
 
 pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
-    let stage = ant3_core::protocol::execution::stage_guidance(phase);
+    let stage = crate::orchestration::protocol::execution::stage_guidance(phase);
     let mut prompt = format!(
         "\n\nAnt³ execution phase: {phase}. {stage} {}",
         super::prompts::WORKER_BASE.text,
@@ -144,7 +144,7 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
         prompt.push(' ');
         prompt.push_str(super::prompts::WORK_INDEPENDENT.text);
     }
-    if ant3_core::protocol::execution::is_work_phase(phase) {
+    if crate::orchestration::protocol::execution::is_work_phase(phase) {
         prompt.push(' ');
         prompt.push_str(super::prompts::WORK_PHASE.text);
         prompt.push(' ');

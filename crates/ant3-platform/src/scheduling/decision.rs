@@ -27,8 +27,8 @@ impl Model for DecisionProvider {
         _: &LiveOutput,
         cancel: CancellationToken,
     ) -> Result<ModelReply> {
-        let (request, presets) = ant3_core::scheduling::decision::request(self.transport.model(),&input)?;
+        let (request, presets) = crate::core_host::scheduling::decision::request(self.transport.model(),&input)?;
         let body = self.transport.decide(request,cancel).await?;
-        ant3_core::scheduling::decision::decode(self.minimum_confidence,body,&presets)
+        crate::core_host::scheduling::decision::decode(self.minimum_confidence,body,&presets)
     }
 }

@@ -104,7 +104,7 @@ pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult
     files.truncate(MAX_FILES);
     let files = index_from_files(files, truncated);
     let mut coverage_rows = preflight.coverage;
-    let ledger = ant3_core::workshop::coverage::summary(std::mem::take(&mut coverage_rows));
+    let ledger = crate::core_host::workshop::coverage::summary(std::mem::take(&mut coverage_rows));
     receipt["preflight"] = json!({
         "children":preflight.total_children,
         "unresolved_children":preflight.missing_children,

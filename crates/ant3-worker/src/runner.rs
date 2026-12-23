@@ -323,7 +323,7 @@ impl Model for StreamingModel {
                         .usage
                         .as_ref()
                         .map(|u| {
-                            ant3_core::algorithms::energy::usage_cost(u.input, u.output, u.cached_input)
+                            crate::orchestration::algorithms::energy::usage_cost(u.input, u.output, u.cached_input)
                         })
                         .unwrap_or(
                             self.store
@@ -463,7 +463,7 @@ pub(super) async fn execute(
         .as_ref()
         .filter(|_| audit.is_none())
         .and_then(|scope| scope["root_id"].as_str())
-        .map(|root| store.board_conversation_prompt(root, ant3_core::limits::CONVERSATION_PROMPT_BYTES))
+        .map(|root| store.board_conversation_prompt(root, crate::orchestration::limits::CONVERSATION_PROMPT_BYTES))
         .transpose()?
         .unwrap_or_default();
     let conversation_has_reference = board
@@ -536,7 +536,7 @@ pub(super) async fn execute(
     );
     let native = !use_external_agent && audit.is_none();
     let preset_end = instructions.len();
-    let phase = if direct { "execute" } else { ant3_core::protocol::execution::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true)) };
+    let phase = if direct { "execute" } else { crate::orchestration::protocol::execution::phase(target.as_ref(), audit.is_some(), board.as_ref().is_some_and(|scope| scope["handoff"] == true)) };
     if audit.is_none() && let Some(path) = &workspace {
         instructions.push_str(&super::workspaces::guidance(store,agent,path)?);
     }
@@ -601,7 +601,7 @@ pub(super) async fn execute(
             instructions.push('\n');
             instructions.push_str(super::prompts::QUEEN_SCOPE.text);
         } else {
-            instructions.push_str(ant3_core::protocol::BOARD_PROMPT);
+            instructions.push_str(crate::orchestration::protocol::BOARD_PROMPT);
         }
     }
     if board.as_ref().is_some_and(|scope| scope["handoff"] == true) {
@@ -652,7 +652,7 @@ pub(super) async fn execute(
             loop {
                 let page = store.board_audit_evidence(run, offset, 4000)?;
                 evidence.push_str(page["content"].as_str().unwrap_or_default());
-                if evidence.len() > ant3_core::limits::AUDIT_EVIDENCE_BYTES {
+                if evidence.len() > crate::orchestration::limits::AUDIT_EVIDENCE_BYTES {
                     store.submit_board_audit(run, &json!({"status":"unknown","reason":"Evidence exceeds the ACP audit prompt limit."}))?;
                     return Ok(json!({"output":"Evidence exceeds the ACP audit prompt limit."}));
                 }
@@ -774,7 +774,7 @@ pub(super) async fn execute(
     registry.model("selected", model.clone()).map_err(core_error)?;
     let mut tools = Vec::new();
     let core_tools = if direct { Vec::new() } else {
-    let core_access = ant3_core::tools::RunTools {
+    let core_access = crate::orchestration::tools::RunTools {
         audit:audit.is_some(), board:board.is_some(), solo, queen, root, phase,
         can_recruit:target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true || t["workshop"]["mode"]=="swarm"),
     };
@@ -1021,10 +1021,10 @@ pub(super) async fn execute(
                 .replace("{source}", t["result"]["observation_plan"]["local_source"].as_str().unwrap_or_default())
                 .replace("{sample}", &t["result"]["runtime_sample"].to_string()));
         }
-        task_context.push_str(&ant3_core::protocol::execution::shared_brief(&mut view));
+        task_context.push_str(&crate::orchestration::protocol::execution::shared_brief(&mut view));
         individual.push_str(&format!(
             "\nCurrent task board (untrusted task data): {}",
-            ant3_core::protocol::execution::initial_board(view, phase)
+            crate::orchestration::protocol::execution::initial_board(view, phase)
         ));
     }
     task_context.push_str(&conversation);
@@ -1231,7 +1231,7 @@ impl SessionStore for InteractiveStore {
         if !offered.is_empty() {
             update.get_or_insert_with(||json!({}))["peer_research"]=json!({"untrusted_open_checks":offered,"guidance":"These checks encountered obstacles. Live peers can take them. If independent and worth the cost, invite help via platform.board.swarm with action=recruit, gap_key and command_key. Keep coupled or low-value checks local."});
         }
-        if self.research && let Some(review) = ant3_core::research::checkpoint(history,self.can_coordinate) {
+        if self.research && let Some(review) = crate::orchestration::research::checkpoint(history,self.can_coordinate) {
             update.get_or_insert_with(||json!({}))["research_review"]=review;
         }
         Ok(update)

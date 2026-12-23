@@ -6,45 +6,45 @@
 //! boundary.
 
 pub mod board {
-    pub use ant3_core::board::*;
+    pub use crate::core_host::board::*;
 }
 
 pub mod roles {
-    pub use ant3_core::roles::*;
+    pub use crate::core_host::roles::*;
 }
 
 pub mod messaging {
-    pub use ant3_core::messaging::*;
+    pub use crate::core_host::messaging::*;
 }
 
 pub mod limits {
-    pub use ant3_core::limits::*;
+    pub use crate::core_host::limits::*;
 }
 
 pub mod mirrors {
-    pub use ant3_core::workshop::mirrors::*;
+    pub use crate::core_host::workshop::mirrors::*;
 }
 
 pub mod records {
-    pub use ant3_core::workshop::records::*;
+    pub use crate::core_host::workshop::records::*;
 }
 
 pub mod dispatch {
-    pub use ant3_core::workshop::dispatch::*;
+    pub use crate::core_host::workshop::dispatch::*;
 }
 
 pub mod checkpoints {
-    pub use ant3_core::workshop::checkpoints::*;
+    pub use crate::core_host::workshop::checkpoints::*;
 }
 
 pub mod deliveries {
-    pub use ant3_core::workshop::deliveries::*;
+    pub use crate::core_host::workshop::deliveries::*;
 }
 
 pub mod projection {
-    pub use ant3_core::workshop::projection::*;
+    pub use crate::core_host::workshop::projection::*;
 }
 
 pub mod transfers {
-    pub use ant3_core::workshop::transfers::*;
+    pub use crate::core_host::workshop::transfers::*;
 }

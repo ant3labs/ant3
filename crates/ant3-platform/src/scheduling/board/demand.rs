@@ -2,16 +2,16 @@
 //! Observation never dispatches work. Peers may take a check in place or
 //! explicitly recruit through the same atomic opportunity path as open.
 use super::*;
-use ant3_core::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
+use crate::core_host::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
 use std::collections::BTreeSet;
 
-pub(crate) use ant3_core::workshop::demand::trail;
+pub(crate) use crate::core_host::workshop::demand::trail;
 fn terms(s: &str) -> BTreeSet<String> {
     crate::colony_knowledge::tokens(s).into_iter().collect()
 }
 
 pub(crate) fn allowed(settings: &Settings) -> bool {
-    ant3_core::workshop::demand::allowed(
+    crate::core_host::workshop::demand::allowed(
         settings.collaboration,
         &settings.collaboration_preferences,
     )
@@ -36,7 +36,7 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
     if goal["can_recruit"] != true {
         return Ok(visible);
     }
-    let ledger = ant3_core::workshop::coverage::summary(
+    let ledger = crate::core_host::workshop::coverage::summary(
         store.database().coverage_rows(&root, start)?,
     );
     if ledger["areas"].as_array().unwrap().is_empty() {
@@ -212,7 +212,7 @@ fn probe(
             && let Some(query) = query
         {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            if query.is_empty() || query.len() > ant3_core::limits::TASK_TITLE_BYTES {
+            if query.is_empty() || query.len() > crate::core_host::limits::TASK_TITLE_BYTES {
                 continue;
             }
             let topic = topics.entry(query.clone()).or_insert_with(|| Topic {

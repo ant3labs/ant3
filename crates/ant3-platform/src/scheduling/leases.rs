@@ -1,6 +1,6 @@
 //! Expiring execution ownership for the Run queue.
 use crate::store::Store;
-use ant3_core::roles::AntKind;
+use crate::core_host::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use ant3_plugin_api::permissions;
 use ant3_storage::error::{PResult, fault};
@@ -114,7 +114,7 @@ impl Store {
             .portable_task(&lease.run_id)?
             .ok_or_else(|| fault(403, "run_not_portable"))?;
         let context = self.database().remote_claim_context(&lease.run_id, &task)?;
-        ant3_core::scheduling::board::validate_claim(&context.scope, &context.task)?;
+        crate::core_host::scheduling::board::validate_claim(&context.scope, &context.task)?;
         if context.task["required_tools"].is_array() {
             let kind = AntKind::from_preset(
                 context.scope["preset_name"].as_str().unwrap_or_default(),
@@ -138,7 +138,7 @@ impl Store {
             }
         }
         let self_selected =
-            ant3_core::scheduling::board::self_selected(&context.task, &lease.run_id);
+            crate::core_host::scheduling::board::self_selected(&context.task, &lease.run_id);
         self.database()
             .begin_remote_dispatch(lease, &task, self_selected, now())
     }
