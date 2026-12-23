@@ -13,6 +13,31 @@ pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, Remo
 use ant3_storage::error::PResult;
 use serde_json::Value;
 use std::sync::Arc;
+use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
+use ant3_plugin_api::lease::RunLease;
+use ant3_storage::error::fault;
+
+pub fn workshop_tools(
+    store: &crate::store::Store,
+    lease: &RunLease,
+) -> PResult<(PluginHost, AuthorizedRegistry)> {
+    let plugin = store.for_execution(lease.clone()).core_plugin_for_run(&lease.run_id)?;
+    let id = plugin.manifest().id.clone();
+    let names: Vec<_> = plugin
+        .manifest()
+        .capabilities
+        .iter()
+        .filter(|name| ant3_core::tools::remote_allowed(name))
+        .collect();
+    if names.is_empty() { return Err(fault(403, "workshop_tool_denied")); }
+    let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);
+    for name in names { grant = grant.capability(name); }
+    let mut host = PluginHost::default();
+    host.register(plugin).map_err(|error| fault(500, &error))?;
+    host.start(&id).map_err(|error| fault(500, &error))?;
+    let tools = host.authorize(&grant).map_err(|error| fault(403, &error))?;
+    Ok((host, tools))
+}
 
 pub async fn check_harness(
     workspace: Option<&std::path::Path>,

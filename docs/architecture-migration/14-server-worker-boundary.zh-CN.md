@@ -8,6 +8,8 @@
 
 随后 Server 已移除对 `ant3-worker` 的直接 Cargo 依赖。ACP executor、Host、Remote protocol、Cancellations、MCP bridge 和 self-check 均通过 `ant3-platform::worker_runtime` 暴露，Server 只保留 HTTP、Link、ACP 配置和 daemon composition。
 
+Workshop remote tool 的 Core 插件注册、Root-scoped capability 过滤和授权视图也已移到 `worker_runtime::workshop_tools`。Server worker handler 只保留请求校验、lease 归一化、传输回执和 HTTP 响应适配。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]

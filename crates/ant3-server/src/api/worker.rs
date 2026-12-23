@@ -73,7 +73,7 @@ pub(super) async fn service(
                 preset.instructions, preset.purpose, preset.objective
             );
             let tools = if member.is_some() {
-                let (_host,tools)=workshop_tools(store,&claim.lease)?;
+                let (_host,tools)=ant3_platform::worker_runtime::workshop_tools(store,&claim.lease)?;
                 tools.iter().map(|cap| {
                     let spec=cap.spec();
                     ant3::ToolSpec{name:spec.name.clone(),description:spec.description.clone(),
@@ -130,7 +130,7 @@ pub(super) async fn service(
             if member.is_none() {
                 return Err(fault(403, "workshop_required"));
             }
-            let (_host,tools)=workshop_tools(store,&lease)?;
+            let (_host,tools)=ant3_platform::worker_runtime::workshop_tools(store,&lease)?;
             let tool = tools.get(&call.name)
                 .ok_or_else(|| fault(403, "workshop_tool_denied"))?;
             if store.run_should_stop(&lease.run_id)? {
@@ -212,30 +212,4 @@ fn record_tool(store:&ant3_platform::store::Store,lease:&RunLease,worker:&str,na
     store
         .for_execution(lease.clone())
         .record_remote_tool_completion(run, worker, name, &key, body)
-}
-
-// Expose only root-scoped board operations under the live execution lease.
-// This transport never conveys ambient file, shell or approval authority.
-fn workshop_tools(
-    store: &ant3_platform::store::Store,
-    lease: &RunLease,
-) -> PResult<(ant3_plugin_host::PluginHost, ant3_plugin_host::AuthorizedRegistry)> {
-    use ant3_plugin_host::{PluginGrant,PluginHost};
-    let plugin=store.for_execution(lease.clone()).core_plugin_for_run(&lease.run_id)?;
-    let id=plugin.manifest().id.clone();
-    let names: Vec<_> = plugin.manifest().capabilities.iter()
-        .filter(|name| ant3_core::tools::remote_allowed(name))
-        .collect();
-    if names.is_empty() {
-        return Err(fault(403, "workshop_tool_denied"));
-    }
-    let mut grant = PluginGrant::for_run(&lease.run_id).plugin(&id);
-    for name in names {
-        grant = grant.capability(name);
-    }
-    let mut host=PluginHost::default();
-    host.register(plugin).map_err(|error|fault(500,&error))?;
-    host.start(&id).map_err(|error|fault(500,&error))?;
-    let tools=host.authorize(&grant).map_err(|error|fault(403,&error))?;
-    Ok((host,tools))
 }
