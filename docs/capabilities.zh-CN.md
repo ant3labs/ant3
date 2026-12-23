@@ -286,6 +286,7 @@ crates/
 │   │   ├── bootstrap.rs
 │   │   ├── contracts.rs
 │   │   ├── desktop_acp.rs
+│   │   ├── desktop_runtime.rs
 │   │   ├── lib.rs
 │   │   ├── limits.rs
 │   │   ├── remote_worker.rs

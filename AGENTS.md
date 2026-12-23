@@ -162,6 +162,6 @@ dependency review and migration documentation are updated in the same change.
 
 # Kernel Updates and macOS Installation
 
-After changing or syncing the kernel code in this repository, rebuild and install the Ant³ macOS app locally from the corresponding kernel checkout by default. This also applies to kernel-only updates. Follow `AGENTS.md` in the adjacent `ant3-app` repository for the Debug build, installation, and verification. Confirm that Cargo resolves the kernel dependencies to the updated checkout.
+When the macOS App uses the independent development kernel, kernel-only changes with a compatible client API require rebuilding `ant3-cli --features desktop` from this checkout and waiting for the App-managed service to replace the kernel at an idle boundary. Use the adjacent `ant3-app/scripts/dev-kernel.sh build` workflow and verify the new process, `/health`, and the Gateway. A client change or an App using its embedded kernel still requires rebuilding and installing the macOS App. Follow `AGENTS.md` in the adjacent `ant3-app` repository and record the actual client and kernel revisions.
 
 If the macOS app connects to a separately running local Ant³ daemon, rebuild the daemon from the same kernel revision. Wait for active tasks to finish, then restart the daemon with its existing launch configuration and data directory and verify `/health`. Follow any explicit request to skip local installation.

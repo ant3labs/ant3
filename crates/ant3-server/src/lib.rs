@@ -1,6 +1,8 @@
 pub mod api;
 mod bootstrap;
 pub mod desktop_acp;
+#[cfg(target_os = "macos")]
+pub mod desktop_runtime;
 pub mod gateway;
 pub mod link;
 pub mod remote_worker;

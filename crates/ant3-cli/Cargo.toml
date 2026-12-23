@@ -8,6 +8,7 @@ license = "MIT"
 [features]
 default = ["ssh"]
 ssh = ["ant3-server/ssh"]
+desktop = ["ant3-server/desktop"]
 
 [dependencies]
 ant3-storage = { path = "../ant3-storage" }

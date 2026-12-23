@@ -194,9 +194,27 @@ enum McpCommand {
         transport: String,
     },
 }
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run().await {
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("ant3: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(run());
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(ant3_server::desktop_runtime::FLAG)) {
+        // The server has drained. Do not delay replacement for indefinitely
+        // blocked filesystem or OS calls outside the worker lifecycle.
+        runtime.shutdown_timeout(std::time::Duration::from_secs(3));
+        return report_exit(result);
+    }
+    report_exit(result)
+}
+
+fn report_exit(result: ant3_cli::client::ClientResult<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("ant3: {error}");
@@ -207,7 +225,41 @@ async fn main() -> ExitCode {
 
 async fn run() -> ant3_cli::client::ClientResult<()> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref()
+    let command = args.next();
+    #[cfg(target_os = "macos")]
+    if command.as_deref() == Some(std::ffi::OsStr::new(ant3_server::desktop_runtime::PROTOCOL_FLAG)) {
+        if !cfg!(feature = "desktop") {
+            return Err("Build ant3-cli with --features desktop".into());
+        }
+        println!("{}", ant3_server::desktop_runtime::PROTOCOL_VERSION);
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    if command.as_deref() == Some(std::ffi::OsStr::new(ant3_server::desktop_runtime::FLAG)) {
+        if !cfg!(feature = "desktop") {
+            return Err("Build ant3-cli with --features desktop".into());
+        }
+        let spec = args.next().and_then(|arg| arg.into_string().ok()).ok_or("missing desktop launch specification")?;
+        let spec: ant3_server::desktop_runtime::LaunchSpec = serde_json::from_str(&spec)?;
+        let watcher = PathBuf::from(args.next().ok_or("missing desktop background watcher")?);
+        let data_dir = spec.data_dir.clone();
+        let desktop_dir = spec.desktop_dir.clone();
+        return ant3_server::desktop_runtime::run(spec, async move {
+            let mut child = match tokio::process::Command::new(watcher)
+                .arg("--watch-managed-runs").arg(data_dir).arg(desktop_dir)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .kill_on_drop(true).spawn() {
+                    Ok(child) => child,
+                    Err(error) => { eprintln!("Desktop background watcher: {error}"); return; }
+                };
+            // Keep the pipe open while this daemon is alive. The watcher exits
+            // on EOF even if the daemon is terminated before normal cleanup.
+            let _lifetime = child.stdin.take();
+            let _ = child.wait().await;
+        }).await.map_err(Into::into);
+    }
+    if command.as_deref()
         == Some(std::ffi::OsStr::new(
             ant3_server::COLONY_ENVIRONMENT_MCP_FLAG,
         ))
