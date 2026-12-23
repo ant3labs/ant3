@@ -142,7 +142,7 @@ crates/ant3-worker/
 └── Cargo.toml
 ```
 
-当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，Platform 通过 `src/worker_host.rs` 实现 Worker 自有的 `WorkerHost` 契约，Server 在 daemon 装配时注入 `App.worker_host`。`plugins.rs` 仍直接枚举具体工具 crate，Host 契约仍需按域继续拆分，宿主级插件目录和 Workshop 业务收口尚未完成。
+当前 `scheduler.rs` 已不再触发 Fleet、消息、Board 审查和 Core reconciliation，控制面 tick 已由 Platform 启动。ACP 审批、时间线和默认模型已经改为 `AcpHost` 注入，运行时 Preset 解析和 Colony Environment 扫描契约已移出 Platform 私有模块。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖，Platform 通过 `src/worker_host.rs` 实现 Worker 自有的 `WorkerHost` 契约，Server 在 daemon 装配时注入 `App.worker_host`。Worker loop、Workspace 页面、Scratch 能力、远程执行和 Harness self-check 的 Server 调用点已经统一经过 `worker_runtime.rs`。`plugins.rs` 仍直接枚举具体工具 crate，Host 契约仍需按域继续拆分，宿主级插件目录和 Workshop 业务收口尚未完成。
 
 ## 2. 三者之间允许的调用关系
 
