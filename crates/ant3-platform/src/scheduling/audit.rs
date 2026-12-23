@@ -356,10 +356,10 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                 let used = store.database().audit_turn_count(task_id)?.1;
                 let chain_exhausted = store.database().board_rework_round(
                     task_id,
-                    ant3_core::algorithms::division::rework_cooldown_ms(
+                    ant3_plugin_api::orchestrator::algorithms::division::rework_cooldown_ms(
                         store.database().task_rework_state(task_id)? + 1,
                     ),
-                    ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+                    ant3_plugin_api::orchestrator::algorithms::division::REWORK_CHAIN_LIMIT,
                 )?;
                 let auto_rework = used < job["max_auto_reworks"].as_i64().unwrap_or_default()
                     && !chain_exhausted;

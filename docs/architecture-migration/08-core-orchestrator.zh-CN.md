@@ -59,6 +59,8 @@ Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrato
 
 任务板发布、拆分、审查、任务引用、SwarmAction、笔记和消息输入对象已提升到 `ant3-plugin-api::orchestrator::{board,protocol::board,notes,messaging}`。Core 继续重导出，Platform 处理业务事务时使用公共数据契约。
 
+自选认领和分工阈值算法已提升到 `ant3-plugin-api::orchestrator::algorithms::division`。Core 继续重导出，Platform 的 self-select 和重工冷却逻辑不再直接引用 Core 的 division 实现。
+
 ## 第一批运行路径
 
 ```mermaid

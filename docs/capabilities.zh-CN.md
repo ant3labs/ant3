@@ -230,6 +230,7 @@ crates/
 │   ├── src/
 │   │   ├── orchestrator/
 │   │   │   ├── algorithms/
+│   │   │   │   ├── division.rs
 │   │   │   │   ├── energy.rs
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── traces.rs

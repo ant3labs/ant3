@@ -695,7 +695,7 @@ impl Store {
                     .unwrap_or(0.0);
                 (
                     candidate.id,
-                    ant3_core::algorithms::division::stimulus(strength, candidate.crowd),
+                    ant3_plugin_api::orchestrator::algorithms::division::stimulus(strength, candidate.crowd),
                     candidate.created_at,
                 )
             })
@@ -784,8 +784,8 @@ impl Store {
                 expected_chain,
                 next_chain,
                 not_before: at
-                    + ant3_core::algorithms::division::rework_cooldown_ms(next_chain),
-                limit: ant3_core::algorithms::division::REWORK_CHAIN_LIMIT,
+                    + ant3_plugin_api::orchestrator::algorithms::division::rework_cooldown_ms(next_chain),
+                limit: ant3_plugin_api::orchestrator::algorithms::division::REWORK_CHAIN_LIMIT,
             })
         };
         self.database().apply_board_review(

@@ -9,7 +9,7 @@ use ant3_storage::now;
 use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;
-use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
+use ant3_plugin_api::orchestrator::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
 use ant3_plugin_api::orchestrator::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,
