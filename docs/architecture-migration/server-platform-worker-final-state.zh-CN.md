@@ -28,7 +28,7 @@ flowchart TB
 
 Server 是外部入口和 daemon 装配层。它接收 App、未来 Web、CLI、MCP 等请求，完成认证、授权入口、请求解析、响应编码、事件流、设备连接和进程生命周期管理，然后把应用操作交给 Platform。
 
-Server 不拥有任务板状态转换、Fleet 调度、Run 执行循环、工具实现、Workshop 冲突裁决或 SQLite 查询。Server 对 Worker 的引用只用于 daemon 装配和传输适配，业务请求不得绕过 Platform 直接调用 Worker。
+Server 不拥有任务板状态转换、Fleet 调度、Run 执行循环、工具实现、Workshop 冲突裁决或 SQLite 查询。Server 通过 Platform runtime entry 使用 Worker 能力，业务请求不得绕过 Platform 直接进入 Worker。
 
 目标目录树如下：
 
@@ -165,7 +165,7 @@ Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
    └── daemon composition only
 ```
 
-这里的 `Platform ──> Worker` 是最终的控制面到执行面的方向。Server 仍可能在装配代码中直接引用 Worker 的启动类型，但 HTTP handler 不得直接深入 Worker 内部。达到最终方向前，必须先搬走 Worker 对 Platform 内部模块的反向引用，不能通过再建一个 `ant3-execution-api` 包把问题隐藏起来。`ant3-plugin-api` 继续只承载插件契约，不充当应用层总线。
+这里的 `Platform ──> Worker` 是最终的控制面到执行面的方向。Server 不直接引用 Worker 的启动类型，daemon 通过 Platform runtime entry 完成注入和启动，HTTP handler 不得深入 Worker 内部。这个方向已经成为当前 Cargo 依赖图，不能通过再建一个 `ant3-execution-api` 包把问题隐藏起来。`ant3-plugin-api` 继续只承载插件契约，不充当应用层总线。
 
 ## 3. 当前状态与目标差距
 

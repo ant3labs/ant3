@@ -22,7 +22,6 @@ Workshop 的 Board、mirror、dispatch、checkpoint、records、delivery 和 tra
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]
     Platform --> Worker["ant3-worker\nWorkerHost implementation + runtime"]
-    Server --> Worker["Host injection / transport adapter"]
     Worker --> Plugins["Plugin Host / Harness / tool plugins"]
     Platform --> Storage["ant3-storage\ntyped repositories"]
 ```
