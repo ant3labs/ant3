@@ -100,7 +100,7 @@ crates/ant3-platform/
 └── Cargo.toml
 ```
 
-当前 `scheduling/board/`、`collaboration/`、`colony_knowledge/` 和 `workspaces/` 仍包含大量业务规则与数据库调用。最终目录中的 `execution/` 和 `facade/` 是对外稳定边界，历史模块会按域拆分后逐步隐藏或删除。
+当前 `scheduling/board/`、`collaboration/`、`colony_knowledge/` 和 `workspaces/` 仍承载控制面业务规则，但持久化读写已经通过 `ant3-storage` 的 typed Repository 完成。最终目录中的 `execution/` 和 `facade/` 是对外稳定边界，历史模块仍会按域拆分后逐步隐藏或删除。
 
 ### `ant3-worker`
 
@@ -174,8 +174,8 @@ Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
 | Server Workshop | `api/workshop.rs` 仍包含提案、投票、同步和交付业务 | Server 只保留 HTTP、SSE、认证和 transport 适配 |
 | Server Remote Worker | 执行循环已移入 `ant3-worker::remote` | 保持 transport 适配，继续缩小 Server 业务调用面 |
 | Worker Scheduler | 已不再启动控制面 tick，仍负责 claim、dispatch、heartbeat、执行和结算 | Platform 启动并拥有控制面 tick，Worker 只负责执行资源 |
-| Worker Plugin Assembly | `plugins.rs` 直接枚举工具插件 | Host 维护宿主级插件目录，Worker 请求 Run 级授权能力 |
-| Platform Board | Board、Workshop 和协作规则集中在 Platform | Core 拥有协作策略，Platform 提供 typed host operations |
+| Worker Plugin Assembly | Worker 通过 Host 的进程级工厂目录取得插件，并为每个 Run 创建授权实例 | Host 维护宿主级插件目录，Worker 请求 Run 级授权能力 |
+| Platform Board | Platform 提供 Board / Workshop 的 typed host operations，纯协议模块由 Core 提供，部分 Workshop 决策仍待继续收口 | Core 拥有协作策略，Platform 提供 typed host operations |
 | Platform Storage | SQL、SQLite 类型和裸事务已清零 | 所有持久化读写经 Storage Repository，当前边界已满足 |
 | Platform API | Server 仍直接使用部分历史模块 | Server 逐步改为调用 Platform 的应用入口，避免继续新增 facade 套层 |
 | Distributed Workshop | `ant3-distributed` 只有隔离契约 | 作为独立研发线实现，完成后再接入 Core |
@@ -188,11 +188,11 @@ Server ──> Platform ──> Worker ──> Plugin Host ──> Plugins
 | --- | --- | --- | --- | --- |
 | 1 | 边界冻结 | 固定本文件中的最终目录树、允许依赖和禁止职责 | 文档、边界清单、扫描口径 | **本轮完成** |
 | 2 | Server 传输收口 | 清理 Server 中剩余的远程执行、Workshop 业务和跨层内部调用 | Server adapter、Platform facade 调用点 | **已完成**。Remote execution、Workshop sync、dispatch/relay 的 HTTP 反向调用已收口 |
-| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick，并收尾 Storage 迁移残留 | Worker 只保留 claim、execute、heartbeat、recovery | **控制面 tick 已搬入 Platform，Storage 平行工作线仍在进行** |
+| 3 | Worker 调度收口 | 把 Fleet、消息、审查、Core reconciliation 从 Worker scheduler 移到 Platform/Core tick，并收尾 Storage 迁移残留 | Worker 只保留 claim、execute、heartbeat、recovery | **代码边界已完成**。控制面 tick 已由 Platform 启动，Storage 直接 SQL 边界已清零 |
 | 4 | Platform 应用编排收口 | 把现有 Platform 业务入口按 sessions、executions、profiles、approvals、artifacts、events 分域，直接复用现有实现，Server 逐步改调用入口 | Platform 保留控制面规则并调度 Worker | **主要代码收口完成，保留运行矩阵验收** |
 | 5 | Worker 反向依赖清理 | 按 Run、workspace、preset、memory、ACP、board tool 分域，把 Worker 对 Platform 内部模块的调用迁到 Worker、Storage 或既有插件契约 | Platform 可以调用 Worker，Worker 不再调用 Platform 内部模块 | **代码边界完成，保留运行矩阵验收**。`WorkerHost` 已按域拆分，`ant3-worker → ant3-platform` 和 `ant3-server → ant3-worker` 均已清零 |
 | 6 | Core / Workshop 收口 | 将 Board 协作策略、Workshop 决策和收敛规则归入 Core，Server 保留协议适配 | CoreHost、Workshop adapter、Core 工具契约 | **协议 facade 已建立，Workshop 业务规则仍按 Core / distributed 计划继续收口** |
-| 7 | Storage 边界完成 | 按域清理 Platform 的 SQL、SQLite 类型和裸事务 | Platform 只调用 typed Repository | 由另一工作线推进 |
+| 7 | Storage 边界完成 | 按域清理 Platform 的 SQL、SQLite 类型和裸事务 | Platform 只调用 typed Repository | **代码边界已完成**。真实 daemon 回归仍纳入阶段 14 运行矩阵 |
 | 8 | 统一运行验收 | 验证 Direct Run、Core Run、ACP Run、CLI、MCP、设备连接和失败恢复 | daemon 验收矩阵、health、回执和产物记录 | 依赖阶段 2 到 7 |
 
 ### 阶段 2 的当前切片
