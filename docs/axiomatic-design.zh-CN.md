@@ -200,7 +200,7 @@ flowchart TB
 | Plugin API / Host | 版本化契约、能力授权、生命周期和撤销 | API 无 workspace 依赖，Host 提供进程内注册和授权，daemon 级全局生命周期尚未完成 | 契约边界稳定，Host 运行时收口未完成 |
 | Native / ACP Harness | 单 Agent 循环、ACP 会话、模型请求和会话恢复 | Native 与 ACP 并列实现公共 HarnessBackend | 依赖方向已修正，当前边界清楚 |
 | Tool / Skill Plugins | 文件、Shell、Browser、Search、Documents、Computer Use 等具体能力 | 主要工具已进入 `plugins/`，Worker 仍负责装配和授权 | 实现已插件化，宿主目录仍偏 Worker |
-| Core Orchestrator | 蚁群协作协议、任务板决策、Workshop 策略 | Core 无 SQL，Core 可停用，Platform 注入业务操作 | Core 作为可选编排插件成立 |
+| Core Orchestrator | 蚁群协作协议、任务板决策、Workshop 策略 | Core 无 SQL，Core 可停用，路由工具目录和 catalog 过滤已通过 Orchestrator 契约提供 | Core 作为可选编排插件成立，Platform 其余算法依赖仍待收窄 |
 | Link / SSH | 设备身份、配对、路由证明、Connector、SSH 隧道和中继 | Link 保留协议，SSH 已独立为 transport plugin | 设备协议与传输边界基本清楚，活动网络切换尚未验收 |
 | Telemetry | 事件导出和观测投影 | 通过 Storage 读取结构化数据并导出 | 观察器仍横切读取多个业务结果，需继续维持只读接口 |
 | Distributed | 多设备 Workshop 未来实现 | crate 已存在但没有进入默认依赖闭包 | 隔离正确，功能仍开发中 |

@@ -34,6 +34,18 @@ struct CorePlugin {
 
 struct ColonyOrchestrator;
 impl Orchestrator for ColonyOrchestrator {
+    fn ordinary_tools(&self) -> Vec<Value> {
+        scheduling::routing::ordinary_tools().into_iter().collect()
+    }
+
+    fn filter_catalog(&self, task: &Value, catalog: &mut Vec<Value>) {
+        scheduling::routing::filter_catalog(task, catalog);
+    }
+
+    fn default_route(&self, task: &Value, available: bool) -> bool {
+        scheduling::board::default_route(task, available)
+    }
+
     fn select_device(
         &self,
         candidates: &[DeviceCandidate],

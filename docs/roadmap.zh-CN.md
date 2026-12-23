@@ -12,7 +12,7 @@
 
 - [ ] **Plugin Host 宿主级生命周期**。Worker 仍负责大部分官方插件目录装配。需要把 daemon 级注册、启停、状态共享和跨 Run 撤销收进 Host。
 - [x] **Storage 与 Harness 解耦**。Storage 现在只保存和恢复 JSON session，Platform 在边界处适配内置 Harness 的 typed Session，Storage 不再直接依赖 `ant3-harness`。
-- [ ] **Platform 控制面收窄**。Platform 当前直接依赖 Worker、Harness、Models、Core、Plugin Host、SSH、Workspace 和 Storage。后续按控制决策、执行装配和连接适配继续缩窄依赖面。
+- [ ] **Platform 控制面收窄**。路由工具目录、catalog 过滤和默认路由判断已通过 `ant3-plugin-api::orchestrator::Orchestrator` 收口。Platform 仍直接依赖 Worker、Harness、Models、Core、Plugin Host、SSH、Workspace 和 Storage，后续继续迁移角色、能量、痕迹和任务板算法。
 - [ ] **Entry Host 收口**。Server 和 CLI 仍直接接触多个底层实现。App 接入前固定 HTTP、CLI、MCP、Link 和配置服务的稳定入口，避免客户端读取数据库或插件文件。
 
 ## 设备与分布式能力

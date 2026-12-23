@@ -87,6 +87,7 @@ impl Router {
 
     pub fn catalog(&self, store: &Store, models: &Models) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
+        let orchestrator = store.core_orchestrator("catalog")?;
         let permissions = store.settings_config()?.ant_permissions;
         for row in store.list("presets")? {
             let Ok(snapshot) = crate::presets::instantiate_configured_storage(
@@ -120,7 +121,7 @@ impl Router {
             let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
             let allows = |name: &str| !use_external_agent && configuration.allows_tool(kind == Some(AntKind::Queen), execution, name);
             let mut capabilities = Vec::new();
-            let ordinary_tools=ant3_core::scheduling::routing::ordinary_tools();
+            let ordinary_tools = orchestrator.ordinary_tools();
             capabilities.extend(
                 ordinary_tools.into_iter().filter(|tool| {
                     tool["name"].as_str().is_some_and(allows)
@@ -255,13 +256,14 @@ impl Router {
         let (name, version) = role.preset();
         let default_available = store.preset_available(name, version)?;
         let catalog = self.catalog(store, models)?;
+        let orchestrator = store.core_orchestrator("routing")?;
         let mut decisions = tokio::task::JoinSet::new();
         for mut task in pending {
             if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {
                 break;
             }
             let id = task["id"].as_str().unwrap();
-            if ant3_core::scheduling::board::default_route(&task,default_available) {
+            if orchestrator.default_route(&task, default_available) {
                 self.dispatch_default(store, id, role, &catalog)?;
                 continue;
             }
@@ -306,7 +308,7 @@ impl Router {
             let router = self.clone();
             let store = store.clone();
             let mut catalog = catalog.clone();
-            ant3_core::scheduling::routing::filter_catalog(&task, &mut catalog);
+            orchestrator.filter_catalog(&task, &mut catalog);
             let cancel = cancel.clone();
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();

@@ -49,6 +49,12 @@ pub type OrchestrationResult<T> = std::result::Result<T, OrchestrationError>;
 /// orchestrator ranks eligible devices and submits execution requests using
 /// its own coordination policy. The host owns execution and durable leases.
 pub trait Orchestrator: Send + Sync {
+    fn ordinary_tools(&self) -> Vec<Value>;
+
+    fn filter_catalog(&self, task: &Value, catalog: &mut Vec<Value>);
+
+    fn default_route(&self, task: &Value, available: bool) -> bool;
+
     fn select_device(
         &self,
         candidates: &[DeviceCandidate],
