@@ -35,6 +35,7 @@ pub enum PluginKind {
     Harness,
     Model,
     Core,
+    Orchestrator,
     Connector,
     Observer,
 }
@@ -233,6 +234,8 @@ pub trait Plugin: Send + Sync {
     fn model_backend(&self) -> Option<Arc<dyn model::ModelBackend>> { None }
 
     fn orchestrator(&self) -> Option<Arc<dyn orchestrator::Orchestrator>> { None }
+
+    fn preset_router(&self) -> Option<Arc<dyn orchestrator::PresetRouter>> { None }
 
     fn transport_provider(&self) -> Option<Arc<dyn transport::TransportProvider>> { None }
 

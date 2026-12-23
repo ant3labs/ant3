@@ -22,7 +22,7 @@ fn select(group:&Group,app:&App,requirements:&Value,key:&str)->PResult<String> {
             candidates.push(DeviceCandidate{device_id:p.member.id.clone(),capabilities:p.mirror.read().unwrap().capabilities.clone()});
         }
     }
-    let orchestrator=app.store.core_orchestrator(key)?;
+    let orchestrator=app.store.core_preset_router(key)?;
     orchestrator.select_device(&candidates,requirements,key)
         .ok_or_else(||fault(503,"workshop_capability_unavailable"))
 }

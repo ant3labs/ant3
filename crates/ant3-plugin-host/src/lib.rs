@@ -6,7 +6,7 @@
 
 use ant3_plugin_api::{API_VERSION, Capability, Plugin, PluginManifest, PluginKind, PluginState, Result, model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError}};
 use serde::{Deserialize, Serialize};
-use ant3_plugin_api::orchestrator::Orchestrator;
+use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, btree_map::Entry}, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 pub use ant3_plugin_api::CancellationToken;
@@ -127,7 +127,9 @@ impl PluginHost {
         if manifest.kind == PluginKind::Model && plugin.model_backend().is_none() {
             return Err("plugin_model_manifest_mismatch".into());
         }
-        if manifest.kind == PluginKind::Core && plugin.orchestrator().is_none() {
+        if matches!(manifest.kind, PluginKind::Core | PluginKind::Orchestrator)
+            && plugin.orchestrator().is_none()
+        {
             return Err("plugin_orchestrator_manifest_mismatch".into());
         }
         if manifest.kind == PluginKind::Connector && plugin.transport_provider().is_none() {
@@ -290,6 +292,14 @@ impl PluginHost {
         plugin.plugin.orchestrator().ok_or_else(|| "plugin_orchestrator_missing".into())
     }
 
+    pub fn authorize_preset_router(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn PresetRouter>> {
+        let plugin = self.authorized_plugin(grant, id)?;
+        if !grant.capabilities.is_empty() {
+            return Err("plugin_preset_router_permission_denied".into());
+        }
+        plugin.plugin.preset_router().ok_or_else(|| "plugin_preset_router_missing".into())
+    }
+
     pub fn activate_orchestrator(&mut self, plugin: Arc<dyn Plugin>, scope: &str) -> Result<Arc<dyn Orchestrator>> {
         if scope.trim().is_empty() { return Err("invalid_plugin_run_id".into()); }
         let id=plugin.manifest().id.clone();
@@ -297,6 +307,15 @@ impl PluginHost {
         self.register(plugin)?;
         self.start(&id)?;
         self.authorize_orchestrator(&grant,&id)
+    }
+
+    pub fn activate_preset_router(&mut self, plugin: Arc<dyn Plugin>, scope: &str) -> Result<Arc<dyn PresetRouter>> {
+        if scope.trim().is_empty() { return Err("invalid_plugin_run_id".into()); }
+        let id = plugin.manifest().id.clone();
+        let grant = PluginGrant::for_run(scope).plugin(&id);
+        self.register(plugin)?;
+        self.start(&id)?;
+        self.authorize_preset_router(&grant, &id)
     }
 
     pub fn authorize(&self, grant: &PluginGrant) -> Result<AuthorizedRegistry> {

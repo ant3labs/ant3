@@ -8,7 +8,7 @@ use crate::{
     store::Store,
 };
 use ant3::{CancellationToken, LiveOutput, Model};
-use ant3_plugin_api::orchestrator::{ExecutionRequest, Orchestrator, RoutePlan};
+use ant3_plugin_api::orchestrator::{ExecutionRequest, PresetRouter, RoutePlan};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -87,7 +87,7 @@ impl Router {
 
     pub fn catalog(&self, store: &Store, models: &Models) -> PResult<Vec<Value>> {
         let mut result = Vec::new();
-        let orchestrator = store.core_orchestrator("catalog")?;
+        let orchestrator = store.core_preset_router("catalog")?;
         let permissions = store.settings_config()?.ant_permissions;
         for row in store.list("presets")? {
             let Ok(snapshot) = crate::presets::instantiate_configured_storage(
@@ -182,7 +182,7 @@ impl Router {
     }
     async fn select(
         &self,
-        orchestrator: &dyn Orchestrator,
+        orchestrator: &dyn PresetRouter,
         task: &Value,
         catalog: &[Value],
         cancel: CancellationToken,
@@ -234,7 +234,7 @@ impl Router {
         let Some(attempt) = store.begin_board_route(id, &route)? else {
             return Ok(());
         };
-        let result = store.core_orchestrator(id)
+        let result = store.core_preset_router(id)
             .and_then(|core|core.default_execution(id, name, version, catalog, self.model.is_some()).map_err(|error|fault(error.status,&error.code)))
             .and_then(|request| store.submit_core_execution(request));
         store.finish_board_route(id, attempt, result.err().as_ref())
@@ -256,7 +256,7 @@ impl Router {
         let (name, version) = role.preset();
         let default_available = store.preset_available(name, version)?;
         let catalog = self.catalog(store, models)?;
-        let orchestrator = store.core_orchestrator("routing")?;
+        let orchestrator = store.core_preset_router("routing")?;
         let mut decisions = tokio::task::JoinSet::new();
         for mut task in pending {
             if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {
@@ -312,7 +312,7 @@ impl Router {
             let cancel = cancel.clone();
             decisions.spawn(async move {
                 let id = task["id"].as_str().unwrap();
-                let orchestrator = match store.core_orchestrator(id) {
+                let orchestrator = match store.core_preset_router(id) {
                     Ok(core)=>core,
                     Err(error)=>return store.finish_board_route(id,attempt,Some(&error)),
                 };

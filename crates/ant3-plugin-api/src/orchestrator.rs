@@ -45,10 +45,14 @@ impl OrchestrationError {
 
 pub type OrchestrationResult<T> = std::result::Result<T, OrchestrationError>;
 
-/// A host collects live device facts and enforces authorization. An
-/// orchestrator ranks eligible devices and submits execution requests using
-/// its own coordination policy. The host owns execution and durable leases.
-pub trait Orchestrator: Send + Sync {
+/// A generic orchestration plugin has no required Board, Workshop, task graph,
+/// swarm, or preset concept. Its product-specific behavior is exposed through
+/// declared capabilities or an optional extension contract.
+pub trait Orchestrator: Send + Sync {}
+
+/// Optional Ant³ preset-routing extension used by the built-in Core plugin.
+/// Other orchestrators do not need to implement this contract.
+pub trait PresetRouter: Orchestrator {
     fn ordinary_tools(&self) -> Vec<Value>;
 
     fn filter_catalog(&self, task: &Value, catalog: &mut Vec<Value>);

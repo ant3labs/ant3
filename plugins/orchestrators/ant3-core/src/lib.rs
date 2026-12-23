@@ -19,7 +19,8 @@ use ant3_plugin_api::{
     Capability, Plugin, PluginKind, PluginManifest,
     model::ModelReply,
     orchestrator::{
-        DeviceCandidate, ExecutionRequest, OrchestrationResult, Orchestrator, RoutePlan,
+        DeviceCandidate, ExecutionRequest, OrchestrationResult, Orchestrator, PresetRouter,
+        RoutePlan,
         RunDisposition,
     },
 };
@@ -33,7 +34,9 @@ struct CorePlugin {
 }
 
 struct ColonyOrchestrator;
-impl Orchestrator for ColonyOrchestrator {
+impl Orchestrator for ColonyOrchestrator {}
+
+impl PresetRouter for ColonyOrchestrator {
     fn ordinary_tools(&self) -> Vec<Value> {
         scheduling::routing::ordinary_tools().into_iter().collect()
     }
@@ -96,6 +99,9 @@ impl Plugin for CorePlugin {
         self.capabilities.clone()
     }
     fn orchestrator(&self) -> Option<Arc<dyn Orchestrator>> {
+        Some(Arc::new(ColonyOrchestrator))
+    }
+    fn preset_router(&self) -> Option<Arc<dyn PresetRouter>> {
         Some(Arc::new(ColonyOrchestrator))
     }
 }

@@ -1576,7 +1576,7 @@ impl Store {
                 .as_deref()
                 .and_then(|body| serde_json::from_str::<Value>(body).ok());
             let disposition = self
-                .core_orchestrator(&member.run)?
+                .core_preset_router(&member.run)?
                 .settle_run(&member.state, report_value.as_ref());
             let mut mutations = Vec::new();
             let mut relay = None;

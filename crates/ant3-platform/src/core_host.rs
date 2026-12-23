@@ -5,7 +5,7 @@ use crate::{
     store::Store,
 };
 use ant3_core::tools::{Command, CoreHost};
-use ant3_plugin_api::orchestrator::Orchestrator;
+use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
 use ant3_plugin_api::{
     Plugin,
     tool::{Error, Result},
@@ -139,6 +139,14 @@ impl CoreRuntime {
             .authorize_orchestrator(&PluginGrant::for_run(scope).plugin(CORE_ID), CORE_ID)
             .map_err(|error| fault(409, &error))
     }
+
+    fn preset_router(&self, scope: &str) -> PResult<Arc<dyn PresetRouter>> {
+        self.host
+            .lock()
+            .map_err(|_| fault(500, "core_host_poisoned"))?
+            .authorize_preset_router(&PluginGrant::for_run(scope).plugin(CORE_ID), CORE_ID)
+            .map_err(|error| fault(409, &error))
+    }
 }
 
 impl Store {
@@ -172,6 +180,10 @@ impl Store {
 
     pub fn core_orchestrator(&self, scope: &str) -> PResult<Arc<dyn Orchestrator>> {
         self.core_runtime.orchestrator(scope)
+    }
+
+    pub fn core_preset_router(&self, scope: &str) -> PResult<Arc<dyn PresetRouter>> {
+        self.core_runtime.preset_router(scope)
     }
 
     pub fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>> {

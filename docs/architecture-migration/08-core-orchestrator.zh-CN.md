@@ -49,7 +49,7 @@ plugins/orchestrators/ant3-core/
 
 Core 的 workspace 依赖仅为 `ant3-plugin-api` 。依赖检查禁止 Core 触及 Storage、Platform、Worker、Server 及具体 Harness/Model 插件，同时禁止 Storage 反向依赖 Core。
 
-Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrator` 获取普通工具目录、Preset catalog 过滤和默认路由判断。Core 提供这些方法的实现，Platform 路由器不再直接调用 Core 的 routing/board 具体函数。Platform 其余 Core 依赖仍包含角色、能量、痕迹、任务板状态和协作算法，后续按相同契约继续收窄。
+Platform 的路由入口现在通过可选的 `ant3-plugin-api::orchestrator::PresetRouter` 扩展获取普通工具目录、Preset catalog 过滤和默认路由判断。基础 `Orchestrator` trait 不包含 Board、Workshop、Preset 或任务图概念。Core 提供 `PresetRouter` 实现，其他编排插件可以只实现基础 Orchestrator 并注册自己的 Capability。
 
 ## 第一批运行路径
 
