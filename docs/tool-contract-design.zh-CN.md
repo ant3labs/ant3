@@ -389,6 +389,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 目标：知道当前不同模型在同一工具任务上的真实错误分布。
 
+主要包与文件：`ant3-worker` 的 `crates/ant3-worker/src/runner.rs`、`crates/ant3-worker/src/plugins.rs`，`ant3-harness` 的 `plugins/harnesses/ant3-harness/src/engine.rs`，以及 `ant3-storage` 的事件 Repository。这个阶段只增加观测字段和报告，不改变工具选择。
+
 工作项：
 
 - 固定一组不改变用户数据的真实任务，覆盖来源登记、笔记、工作区操作、审批错误和恢复重试。
@@ -403,6 +405,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 ### 阶段 1 · 工具契约目录
 
 目标：为每个工具标出模型参数、Runtime 参数、Host 状态和副作用。
+
+主要包与文件：`ant3-plugin-api` 的 `crates/ant3-plugin-api/src/tool.rs`、`crates/ant3-plugin-api/src/lib.rs`，`plugins/tools/*/` 的各工具规格，`plugins/orchestrators/ant3-core/src/tools/` 的 Core 工具规格。这里定义“工具长什么样”，不负责选择当前 Run 装哪些工具。
 
 工作项：
 
@@ -419,6 +423,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 目标：让模型不再生成运行时已经掌握的身份和幂等字段。
 
+主要包与文件：组装 owner 是 `ant3-worker`。现有入口为 `crates/ant3-worker/src/runner.rs`、`crates/ant3-worker/src/plugins.rs`、`crates/ant3-worker/src/interaction/mod.rs`、`crates/ant3-worker/src/local.rs` 和 `crates/ant3-worker/src/tool_hosts.rs`。目标整理目录为 `crates/ant3-worker/src/tool_assembly/`。`ant3-plugin-host` 的 `crates/ant3-plugin-host/src/lib.rs` 只补通用 Host 能力，不接收业务装配策略。
+
 工作项：
 
 - 在 Host 装配阶段统一注入 Run、Task、Instance、权限、作用域和工作区信息。
@@ -433,6 +439,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 ### 阶段 3 · 结构化对象引用
 
 目标：消除跨工具复制 digest、路径和隐藏 ID 的调用错误。
+
+主要包与文件：网页来源先改 `plugins/tools/ant3-search/src/lib.rs`、`plugins/tools/ant3-search/src/web/mod.rs`、`plugins/tools/ant3-browser/src/lib.rs`，由 `crates/ant3-worker/src/tool_hosts.rs` 提供宿主适配。已读取网页的共享缓存和作用域查询位于 `crates/ant3-platform/src/scheduling/board/web_pages.rs`。Trace 和 Artifact 引用分别落在 `plugins/orchestrators/ant3-core/src/tools/`、`crates/ant3-platform/src/scheduling/traces.rs` 和 `crates/ant3-platform/src/workspaces/`。
 
 工作项：
 
@@ -449,6 +457,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 目标：让模型收到错误后知道是否可以安全修正和重试。
 
+主要包与文件：错误类型的公共契约在 `crates/ant3-plugin-api/src/tool.rs`，Harness 回执投影在 `plugins/harnesses/ant3-harness/src/engine.rs`，Worker 的参数前置校验在 `crates/ant3-worker/src/workspaces/changes.rs`，Core 工具错误在 `plugins/orchestrators/ant3-core/src/tools/`，业务错误映射在 `crates/ant3-platform/src/`。`ant3-server` 只负责把 HTTP 错误映射到客户端，不定义 Tool Error 语义。
+
 工作项：
 
 - 统一 `error`、`message`、`details` 的结构。
@@ -463,6 +473,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 ### 阶段 5 · 高摩擦工具改造
 
 目标：优先降低已经在真实任务中暴露问题的工具调用成本。
+
+主要包与文件：来源登记使用 `plugins/tools/ant3-search/` 和 `plugins/tools/ant3-browser/`，Board Note 和 Trace 使用 `plugins/orchestrators/ant3-core/src/tools/`，Shell 使用 `plugins/tools/ant3-shell/`，工作区历史跟踪使用 `crates/ant3-worker/src/workspaces/changes.rs`，文件工具使用 `plugins/tools/ant3-filesystem/`，交付工具使用 `plugins/tools/ant3-workspace/`。这些插件实现工具，仍由 `ant3-worker` 组装到当前 Run。
 
 顺序建议：
 
@@ -480,6 +492,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 
 目标：让不同模型共享同一工具契约，同时适配不同的结构化输出能力。
 
+主要包与文件：Provider 请求格式在 `plugins/models/ant3-models/src/`，模型循环和工具 Schema 投影在 `plugins/harnesses/ant3-harness/src/engine.rs`、`plugins/harnesses/ant3-harness/src/registry.rs`，公共 ToolSpec 仍在 `crates/ant3-plugin-api/src/tool.rs`。这里不复制低能力模型专用的工具实现，也不把模型适配逻辑放进 `ant3-plugin-host`。
+
 工作项：
 
 - 支持严格 Schema 的模型使用严格结构化工具调用。
@@ -494,6 +508,8 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 ### 阶段 7 · 真实任务推广
 
 目标：将改造后的契约接入真实客户端和远程环境。
+
+主要包与文件：Server 入口在 `crates/ant3-server/src/api/`，Gateway 和 Link 在 `crates/ant3-server/src/gateway/`、`crates/ant3-server/src/link/`，macOS 客户端在 `ant3-app/apps/macos/`，iOS 客户端在 `ant3-app/apps/ios/`。这些目录消费稳定的任务、历史和错误回执，不参与 Worker 的工具选择或插件装配。
 
 工作项：
 
