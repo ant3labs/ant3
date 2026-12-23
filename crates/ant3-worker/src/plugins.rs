@@ -12,30 +12,42 @@ struct RunPluginContext {
     run: String,
 }
 
-fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, StaticPlugin> {
-    static DIRECTORY: OnceLock<PluginDirectory<RunPluginContext, StaticPlugin>> = OnceLock::new();
+fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, Arc<dyn Plugin>> {
+    static DIRECTORY: OnceLock<PluginDirectory<RunPluginContext, Arc<dyn Plugin>>> = OnceLock::new();
     DIRECTORY.get_or_init(|| {
-        let mut directory: PluginDirectory<RunPluginContext, StaticPlugin> = Default::default();
+        let mut directory: PluginDirectory<RunPluginContext, Arc<dyn Plugin>> = Default::default();
         directory.register("ant3-session", |context| {
-            Ok(ant3_session::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() })))
+            Ok(Arc::new(ant3_session::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() }))))
         }).expect("valid session plugin factory");
         directory.register("ant3-search", |context| {
-            Ok(ant3_search::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() }), &context.run))
+            Ok(Arc::new(ant3_search::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() }), &context.run)))
         }).expect("valid search plugin factory");
         directory.register("ant3-automation", |context| {
-            Ok(ant3_automation::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() })))
+            Ok(Arc::new(ant3_automation::plugin(Arc::new(super::tool_hosts::ToolHost { store: context.store.clone(), run: context.run.clone() }))))
         }).expect("valid automation plugin factory");
         directory.register("ant3-workspace", |context| {
-            Ok(crate::workspaces::plugin(context.store.clone(), &context.run))
+            Ok(Arc::new(crate::workspaces::plugin(context.store.clone(), &context.run)))
         }).expect("valid workspace plugin factory");
+        directory.register("ant3-core", |context| context.store.core_plugin_for_run(&context.run).map_err(|error| error.1.to_owned()))
+            .expect("valid core plugin factory");
         directory
     })
 }
 
-pub(super) fn run_plugin(id: &str, store: &Host, run: &str) -> PResult<StaticPlugin> {
+pub(super) fn run_plugin(id: &str, store: &Host, run: &str) -> PResult<Arc<dyn Plugin>> {
     run_plugin_directory()
         .build(id, &RunPluginContext { store: store.clone(), run: run.into() })
         .map_err(|error| fault(500, &error))
+}
+
+pub(super) fn register_run_tools(
+    host: &mut PluginHost,
+    run: &str,
+    store: &Host,
+    id: &str,
+    allows: impl Fn(&str) -> bool,
+) -> PResult<Vec<Arc<dyn Tool>>> {
+    register_plugin_tools(host, run, run_plugin(id, store, run)?, allows)
 }
 
 pub(super) fn tool(capability: Capability) -> Arc<dyn Tool> {

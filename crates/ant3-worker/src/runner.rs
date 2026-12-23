@@ -776,8 +776,7 @@ pub(super) async fn execute(
         audit:audit.is_some(), board:board.is_some(), solo, queen, root, phase,
         can_recruit:target.as_ref().is_some_and(|t| t["workshop"]["can_recruit"]==true || t["workshop"]["mode"]=="swarm"),
     };
-    super::plugins::register_plugin_tools(&mut plugin_host,run,
-        store.core_plugin_for_run(run)?, |name|core_access.allows(name,allows))?
+    super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-core", |name| core_access.allows(name, allows))?
     };
     if audit.is_some() {
         for tool in core_tools {
@@ -816,7 +815,7 @@ pub(super) async fn execute(
             }
         }
         let interactive_session = board.as_ref().is_some_and(|scope| scope["handoff"] != true) && audit.is_none();
-        for tool in super::plugins::register_tools(&mut plugin_host, run, super::plugins::run_plugin("ant3-session", store, run)?, |name| {
+        for tool in super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-session", |name| {
             match name {
                 ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive_session,
                 _ => workspace.is_some() && allows(name),
@@ -831,7 +830,7 @@ pub(super) async fn execute(
             }
         }
         if let Some(root) = workspace {
-            for tool in super::plugins::register_tools(&mut plugin_host, run, super::plugins::run_plugin("ant3-search", store, run)?, allows)? {
+            for tool in super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-search", allows)? {
                 tools.push(tool.spec().name);
                 registry.tool(work_tool(tool)).map_err(core_error)?;
             }
@@ -860,7 +859,7 @@ pub(super) async fn execute(
                 ((settings.core_enabled && !direct) || !name.starts_with("platform.schedule."))
                     && allows(name) && configuration.skills.as_ref().is_none_or(|enabled| enabled.iter().any(|s| s == skill))
             };
-            for tool in super::plugins::register_tools(&mut plugin_host, run, super::plugins::run_plugin("ant3-automation", store, run)?, allowed)? {
+            for tool in super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-automation", allowed)? {
                 tools.push(tool.spec().name);
                 registry.tool(work_tool(tool)).map_err(core_error)?;
             }
@@ -868,7 +867,7 @@ pub(super) async fn execute(
         for skill in store.user_skills(&configuration)? {
             registry.skill(skill).map_err(core_error)?;
         }
-        let organization_tools = super::plugins::register_tools(&mut plugin_host, run, super::plugins::run_plugin("ant3-workspace", store, run)?, allows)?;
+        let organization_tools = super::plugins::register_run_tools(&mut plugin_host, run, store, "ant3-workspace", allows)?;
         for tool in organization_tools {
             let name = tool.spec().name;
             if allows(&name) {
