@@ -11,8 +11,8 @@
 | `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
-| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | harness、storage、models、core、plugin-api、plugin-host、workspace |
+| `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、SessionStore | harness、plugin-api |
+| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、ssh、workspace |
 | `ant3-browser` | Obscura 浏览器运行时、browser 和 web_fetch 工具 | plugin-api、ant3-search |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
@@ -22,12 +22,12 @@
 | `ant3-media`、`ant3-image`、`ant3-analysis` | 媒体、图像、分析 | plugin-api、documents |
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
-| `ant3-acp` | 外部 ACP Harness 后端 | harness、platform、mcp、plugin-api、plugin-host |
-| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、platform、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
+| `ant3-acp` | 外部 ACP Harness 后端 | harness、mcp、plugin-api、plugin-host |
+| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
 | `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage |
 | `ant3-link` | 设备协议、邀请解析、路由证明、连接器与重连 | plugin-api |
 | `ant3-ssh` | OpenSSH 正向隧道与反向中继，预制 Connector 插件 | link、plugin-api |
-| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | harness、platform、models、core、worker、link、ssh（可选）、storage、telemetry、plugin-api、plugin-host |
+| `ant3-server` | HTTP、认证、设备配对授权、共享 Gateway、工作坊活动流与 daemon 装配 | platform、models、link、storage、telemetry、plugin-api |
 | `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、link、storage、plugin-api |
 
 跨边界错误由 Plugin API 定义，Storage 将 SQLite 错误适配为宿主错误，HTTP 状态响应由 Server 适配。需要读取已发布 Preset 的策略校验仍在 Platform 内执行。
@@ -54,7 +54,7 @@ CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入
 | 原 Rust 导入 | 当前导入 |
 | --- | --- |
 | `ant3_platform::api` | `ant3_server::api` |
-| `ant3_platform::runtime` | `ant3_worker` |
+| `ant3_platform::runtime` | `ant3_platform::worker_runtime` |
 | `ant3_platform::client` | `ant3_cli::client` |
 | `ant3_platform::mcp` | `ant3_cli::mcp` |
 | `ant3_platform::models` | `ant3_models`；平台保留重导出 |
