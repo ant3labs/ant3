@@ -78,6 +78,17 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 
 阶段 14 已完成 Storage 代码边界、依赖图、插件目录、版本标识和 ACP Board 主要运行闭环审计。ACP 同 daemon 跨 Run、daemon 重启、Board 暂停恢复、权限拒绝和官方 Codex ACP 结构化审查已经有真实证据，SSH 隧道、设备网络切换和多设备运行矩阵仍未完成，因此阶段 14 暂不能关闭，阶段 15 暂不启动。
 
+### 2026-12-23 · 隔离 daemon 复核
+
+本轮使用用户已批准的临时目录 `/tmp/ant3-stage5-acp` 和端口 `51238`，未读取或修改正式 `ant3.db`。不带 Codex 配置启动 daemon 成功，实际观察到：
+
+- `GET /health` 返回 `200`，响应为 `status=ok`、`product=Ant³`、`stage=kernel-preview`。
+- 使用临时 token 请求 `GET /api/v1/settings` 返回 `200`，Core、并发和权限配置可以从 daemon 读取。
+- 使用临时 token 请求 `GET /api/v1/diagnostics/capabilities` 返回 `200`，能力索引可以从 daemon 读取。
+- 未提供 `instance_id` 的 Direct Run 请求由 HTTP 层返回 `422`，路由和结构化请求反序列化正常。
+
+使用 `--codex-config-dir ~/.codex --model gpt-6.2-sol` 启动时在 Provider 装配阶段返回 `codex_provider_missing`。当前 Codex 配置没有 Ant³ 需要的 `model_provider` 节点，因此本轮没有执行模型依赖的 Direct Run、Core Run 或 ACP Run，也没有把这三项加入新的通过证据。daemon 已停止，临时目录已经删除。
+
 ## 历史记录：2026-12-23 增量（事务收口前）
 
 提交 `bad7b3c` 之后的迁移仍在 `main` 上继续。Board root publish、Board reply continuation、Demand sweep、Board settlement 和审计启动的数据库调用继续收敛到 Storage typed API，Platform 的 `Store::board_transaction` 调用点从 4 个降为 1 个，SQLite API、Connection 和 Transaction 相关引用从 99 行降为 56 行，涉及文件从 19 个降为 16 个。
