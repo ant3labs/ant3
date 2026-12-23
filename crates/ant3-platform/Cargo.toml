@@ -14,7 +14,6 @@ ant3-plugin-api = { path = "../ant3-plugin-api" }
 ant3-storage = { path = "../ant3-storage" }
 ant3-worker = { path = "../ant3-worker" }
 ant3-models = { path = "../../plugins/models/ant3-models" }
-ant3-search = { path = "../../plugins/tools/ant3-search" }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

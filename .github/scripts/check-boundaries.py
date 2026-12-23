@@ -72,7 +72,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-mcp': {'ant3-plugin-api', 'ant3-plugin-host'},
     'ant3-media': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-models': {'ant3-plugin-api'},
-    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search', 'ant3-storage', 'ant3-worker', 'ant3-workspace'},
+    'ant3-platform': {'ant3-core', 'ant3-harness', 'ant3-models', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-storage', 'ant3-worker', 'ant3-workspace'},
     'ant3-plugin-api': set(),
     'ant3-plugin-host': {'ant3-plugin-api'},
     'ant3-search': {'ant3-documents', 'ant3-filesystem', 'ant3-plugin-api'},
