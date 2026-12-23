@@ -96,7 +96,7 @@ flowchart TB
 | 启用 Core 并通过 Gateway 执行任务 | 任务 `a6282a76e0b54dcb8c297d7f323975fe` 发布 201，Run `a66bd159f2f6443398738068ba03adb4` completed，输出 13；execution.model_started 明确记录 gpt-6.1-terra |
 | 普通设备撤销 | 运行过程中经 CLI 撤销授权，session 和 Board 请求随后均为 401 |
 
-原生 workspace check、严格 Clippy、CLI build、离线 quickstart、依赖和 Storage 边界检查通过。验收结束后已停止两个隔离 daemon，确认监听端口关闭并移除临时数据目录及 ACP 安装。真实 SSH 服务器上的正向隧道和反向中继已在 `code-neo` 上验收通过，多设备网络切换尚待实际设备验收。
+原生 workspace check、严格 Clippy、CLI build、离线 quickstart、依赖和 Storage 边界检查通过。验收结束后已停止两个隔离 daemon，确认监听端口关闭并移除临时数据目录及 ACP 安装。正向隧道和反向中继已在隔离 SSH 验收环境中通过，多设备网络切换尚待实际设备验收。
 
 ## 传输依赖反转复核
 
@@ -106,7 +106,7 @@ flowchart TB
 - `cargo tree --locked -p ant3-cli --no-default-features` 确认依赖图中没有 ant3-ssh。
 - 无 SSH 构建使用独立数据目录 `/var/folders/9c/b7hfm_8n4111hq65659s64yc0000gn/T/ant3-transport-no-ssh-355dnpsf/host`、端口 57751 和共享端口 57752。真实 /health 返回 200。SSH 路由在前、HTTP 路由在后的 Worker 邀请成功兑换，Worker status 为 accepted，撤销后为 revoked_or_expired。
 - 默认构建使用独立数据目录 `/var/folders/9c/b7hfm_8n4111hq65659s64yc0000gn/T/ant3-transport-default-bdxytsqy/host`、端口 57785 和共享端口 57786。已注册 SSH provider 在本机关闭的 SSH 端口连接失败后继续通过 HTTP 完成 Worker 配对，status 为 accepted。
-- 两次验收的隔离 daemon 已停止、端口已关闭、临时目录已移除。SSH 正反向隧道已在 `code-neo` 上完成真实验收，设备网络切换仍待验收。
+- 两次验收的隔离 daemon 已停止、端口已关闭、临时目录已移除。SSH 正反向隧道已在隔离验收环境中完成真实验收，设备网络切换仍待验收。
 
 ## 阶段 13 接入事项
 

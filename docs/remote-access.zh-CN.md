@@ -13,7 +13,7 @@ App 缓存路径目录。原路径断开时，客户端可验证备用路径的�
 Mac App 会发布「共享与访问」里配置的入口。Linux daemon 会自动发布其非回环共享监听地址。通过反向代理、出站中继或 SSH 提供入口时，在启动命令中加上相应的 `--share-route`。此参数可重复使用。
 
 ```sh
-ant3 up --share-bind 127.0.0.1:7344 --share-bind 192.168.1.20:7344 \
+ant3 up --share-bind 127.0.0.1:7344 --share-bind 192.0.2.10:7344 \
   --share-route https://relay.example.com
 ant3 share invite --route https://relay.example.com
 ```
@@ -24,10 +24,10 @@ ant3 share invite --route https://relay.example.com
 
 ```sh
 ant3 up --share-bind 127.0.0.1:7344 \
-  --share-bind 192.168.1.20:7344 --share-bind 100.80.20.1:7344
-ant3 share invite --route http://192.168.1.20:7344 \
-  --route http://100.80.20.1:7344 \
-  --route 'ssh://neo@linux.example.com?port=7344'
+  --share-bind 192.0.2.10:7344 --share-bind 198.51.100.10:7344
+ant3 share invite --route http://192.0.2.10:7344 \
+  --route http://198.51.100.10:7344 \
+  --route 'ssh://operator@host.example.com?port=7344'
 ```
 
 将示例地址替换为实际地址。直连 HTTP 适用于可信局域网或已加密的 Tailnet。管理 API 继续监听回环，独立的共享端口仅提供配对、设备会话与工作坊接口。

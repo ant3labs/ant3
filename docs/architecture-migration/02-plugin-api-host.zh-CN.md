@@ -29,7 +29,7 @@ plugins/
 
 ## API 契约
 
-[`ant3-plugin-api`](/Users/neo/ideas/ant3/ant3-architecture-migration/crates/ant3-plugin-api/src/lib.rs) 定义以下对象。
+[`ant3-plugin-api`](../../crates/ant3-plugin-api/src/lib.rs) 定义以下对象。
 
 - `PluginManifest` 提供插件 ID、版本、API 版本、类型、能力名称和所需权限
 - `PluginKind` 区分工具、Harness、模型、Core、连接器和观测插件
@@ -43,7 +43,7 @@ API 不依赖 SQLite、HTTP、Axum、MCP 或具体 Worker。API 不决定某个 
 
 ## Host 责任
 
-[`ant3-plugin-host`](/Users/neo/ideas/ant3/ant3-architecture-migration/crates/ant3-plugin-host/src/lib.rs) 提供以下运行时边界。
+[`ant3-plugin-host`](../../crates/ant3-plugin-host/src/lib.rs) 提供以下运行时边界。
 
 | 能力 | Host 行为 |
 | --- | --- |
@@ -60,7 +60,7 @@ API 不依赖 SQLite、HTTP、Axum、MCP 或具体 Worker。API 不决定某个 
 
 ## MCP 归属
 
-[`plugins/integrations/ant3-mcp`](/Users/neo/ideas/ant3/ant3-architecture-migration/plugins/integrations/ant3-mcp/src/) 是双向 MCP 集成插件。它有两个方向。
+[`plugins/integrations/ant3-mcp`](../../plugins/integrations/ant3-mcp/src/) 是双向 MCP 集成插件。它有两个方向。
 
 - **MCP Client** 连接外部 MCP Server，协商协议并执行 `tools/list`，将远端 Tools 映射为 `mcp.<server-id>.<tool-name>` 形式的 Ant³ Capability。远端能力先进入 Plugin Host，再由每个 Run 的 `PluginGrant` 决定是否可调用。外部 HTTP Server 支持 Streamable HTTP 和可选 Bearer Token，外部 stdio Server 由受控子进程承载。
 - **MCP Server / Bridge** 接收 Host 生成的 `AuthorizedRegistry`，把本次 Run 允许的只读能力暴露给外部 MCP Client，例如 ACP Harness。Bridge 当前拒绝包含写能力的注册表。

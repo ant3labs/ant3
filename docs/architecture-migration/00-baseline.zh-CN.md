@@ -1,7 +1,7 @@
 # 阶段 0 · 基线与验收口径
 
 状态：**已完成**
-工作区：`/Users/neo/ideas/ant3/ant3-architecture-migration`
+工作区：`docs/architecture-migration/`
 分支：`architecture/serial-migration`
 基线提交：`8ef75b474e9a34e9d36e4d9962b497e2d5fa9f9e`
 基线提交说明：`docs: map the Ant³ plugin architecture and direct and swarm execution paths`
@@ -61,7 +61,7 @@ macOS App 和 iOS App 在内核稳定前不跟随中间态模块。阶段 15 只
 
 | 检查项 | 结果 | 证据 |
 | --- | --- | --- |
-| 独立 worktree 已建立 | 已完成 | `/Users/neo/ideas/ant3/ant3-architecture-migration` |
+| 独立 worktree 已建立 | 已完成 | 迁移文档目录已建立 |
 | 迁移分支已建立 | 已完成 | `architecture/serial-migration` |
 | 主工作区保持干净 | 已完成 | 主 worktree 未修改 |
 | 目标架构文档已存在 | 已完成 | `docs/plugin-architecture.zh-CN.md` |
