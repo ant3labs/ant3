@@ -84,7 +84,7 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
         tx,
         "board.task_transferred",
         command.task,
-        &json!({"source_run_id":command.source_run,"capability":"web_fetch","target":command.preset_name}),
+        &json!({"source_run_id":command.source_run,"capability":"web.read","target":command.preset_name}),
         command.at,
     )?;
     let fleet = new_id();
@@ -159,7 +159,7 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
         tx,
         "run.transferred",
         command.source_run,
-        &json!({"target":command.preset_name,"capability":"web_fetch","run_id":run}),
+        &json!({"target":command.preset_name,"capability":"web.read","run_id":run}),
         command.at,
     )?;
     Ok(

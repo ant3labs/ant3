@@ -24,7 +24,7 @@ impl Model for CheckModel {
             reply.calls = vec![
                 Call {
                     id: "shell-check".into(),
-                    name: "bash".into(),
+                    name: "shell.run".into(),
                     #[cfg(windows)]
                     arguments: json!({"command":"if (!(Test-Path -LiteralPath (Join-Path $env:ANT3_WORKSPACE marker))) { exit 1 }; [Console]::WriteLine((Get-Location).Path)"}),
                     #[cfg(unix)]
@@ -32,7 +32,7 @@ impl Model for CheckModel {
                 },
                 Call {
                     id: "file-check".into(),
-                    name: "read".into(),
+                    name: "file.read".into(),
                     arguments: json!({"path":"marker"}),
                 },
             ];
@@ -81,7 +81,7 @@ pub async fn check_harness(
         "self-check",
         scratch.0.clone(),
         workspace.map(|_| cwd.clone()),
-        |name| matches!(name, "bash" | "read"),
+        |name| matches!(name, "shell.run" | "file.read"),
     )
     .map_err(|e| Error::new(e.1))?
     {
@@ -90,7 +90,7 @@ pub async fn check_harness(
     registry.task(AgentProfile {
         name: "agent".into(),
         instructions: String::new(),
-        tools: vec!["bash".into(), "read".into()],
+        tools: vec!["shell.run".into(), "file.read".into()],
         required_tool: None,
         skills: vec![],
     })?;
@@ -118,8 +118,8 @@ pub async fn check_harness(
         return Err(error.into());
     }
     for (name, expected) in [
-        ("bash", format!("{}\n", cwd.display())),
-        ("read", MARKER.into()),
+        ("shell.run", format!("{}\n", cwd.display())),
+        ("file.read", MARKER.into()),
     ] {
         let output = report
             .observations
@@ -129,7 +129,7 @@ pub async fn check_harness(
         if !output.is_some_and(|output| {
             output["exit_code"] == 0
                 && match (cfg!(windows), name) {
-                    (true, "bash") => {
+                    (true, "shell.run") => {
                         output["stdout"]["text"]
                             .as_str()
                             .and_then(|s| Path::new(s.trim_end()).canonicalize().ok())

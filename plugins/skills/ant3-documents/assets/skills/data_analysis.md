@@ -2,7 +2,7 @@
 name: data_analysis
 description: Clean structured data, compute statistics and visualize patterns with reproducible checks.
 ---
-The data_analysis tool operates on local records. Read metrics for input limits, joins and reproducible aggregates. For other plots use an authorized plotting environment and inspect the exported chart.
+The data.analyze tool operates on local records. Read metrics for input limits, joins and reproducible aggregates. For other plots use an authorized plotting environment and inspect the exported chart.
 
 Define the observation unit, population, time zone, date range, metric and denominator. Inspect schema, sample rows, types, missing values and key uniqueness. Keep the source intact. Record conversion rules, exclusions and row counts before and after each join or filter. Investigate many-to-many joins and distinguish zero from missing.
 

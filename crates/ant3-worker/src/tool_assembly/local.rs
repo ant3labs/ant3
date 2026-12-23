@@ -36,8 +36,8 @@ impl Scratch {
     pub fn enabled(store: &Host) -> bool {
         store.workshop_permissions(AntKind::Worker).is_ok_and(|p| {
             p.mode == Some(permissions::ApprovalMode::FullAccess)
-                && p.allows("bash")
-                && p.allows("write")
+                && p.allows("shell.run")
+                && p.allows("file.write")
         })
     }
     pub fn new(store: &Host, run: &str, required: &[String]) -> Result<Self> {
@@ -60,7 +60,7 @@ impl Scratch {
             None,
             |name| {
                 required.iter().any(|n| n == name)
-                    && matches!(name, "read" | "write" | "edit" | "bash")
+                    && matches!(name, "file.read" | "file.write" | "file.edit" | "shell.run")
             },
         )
         .map_err(|e| Error::new(e.1))?;
@@ -69,7 +69,7 @@ impl Scratch {
                 &mut plugin_host,
                 run,
                 super::factories::scratch_plugin(store, run, dir.path().to_owned()),
-                |name| name == "publish_file",
+                |name| name == "workspace.scratch.publish",
             )
             .map_err(|e| Error::new(e.1))?,
         );

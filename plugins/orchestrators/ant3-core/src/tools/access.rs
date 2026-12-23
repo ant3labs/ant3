@@ -15,31 +15,31 @@ impl RunTools<'_> {
         if self.audit {
             return matches!(
                 name,
-                "platform.board.audit.evidence" | "platform.board.audit.report"
+                "core.audit.read" | "core.audit.submit"
             );
         }
         match name {
-            "platform.board.audit.evidence" | "platform.board.audit.report" => false,
-            "platform.board.notes" | "platform.board.note" => {
+            "core.audit.read" | "core.audit.submit" => false,
+            "core.note.list" | "core.note.save" => {
                 self.board && !self.queen && !self.solo
             }
-            "platform.messaging.send" => !self.solo && !self.queen && permitted(name),
-            "platform.board.claim" => false,
-            "platform.board.delivery" => self.board && self.root && permitted(name),
-            "platform.board.split" => {
+            "core.message.send" => !self.solo && !self.queen && permitted(name),
+            "core.board.claim" => false,
+            "core.delivery.submit" => self.board && self.root && permitted(name),
+            "core.board.split" => {
                 self.board
                     && !self.solo
                     && !matches!(self.phase, "integrate" | "swarm")
                     && permitted(name)
             }
-            "platform.board.swarm" => {
+            "core.swarm.manage" => {
                 self.board && !self.solo && !self.queen && self.can_recruit && permitted(name)
             }
-            "platform.board.progress" => self.board && permitted(name),
-            "platform.board.read"
-            | "platform.board.result"
-            | "platform.board.traces"
-            | "platform.board.trace" => self.board && !self.solo && permitted(name),
+            "core.board.progress" => self.board && permitted(name),
+            "core.board.list"
+            | "core.board.result"
+            | "core.trace.list"
+            | "core.trace.add" => self.board && !self.solo && permitted(name),
             _ => false,
         }
     }
@@ -48,12 +48,12 @@ impl RunTools<'_> {
 pub fn remote_allowed(name: &str) -> bool {
     matches!(
         name,
-        "platform.board.notes"
-            | "platform.board.note"
-            | "platform.board.read"
-            | "platform.board.result"
-            | "platform.board.traces"
-            | "platform.board.trace"
-            | "platform.board.progress"
+        "core.note.list"
+            | "core.note.save"
+            | "core.board.list"
+            | "core.board.result"
+            | "core.trace.list"
+            | "core.trace.add"
+            | "core.board.progress"
     )
 }

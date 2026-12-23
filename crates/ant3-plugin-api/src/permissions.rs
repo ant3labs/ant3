@@ -13,19 +13,19 @@ pub enum ApprovalMode {
 impl ApprovalMode {
     pub fn asks_for(self, tool: &str) -> bool {
         match tool {
-            "write"
-            | "edit"
-            | "apply_patch"
-            | "platform.workspace.write"
-            | "media_export"
-            | "image_create"
-            | "document_export"
+            "file.write"
+            | "file.edit"
+            | "file.patch"
+            | "workspace.file.write"
+            | "media.export"
+            | "image.create"
+            | "document.export"
             | "information_source_record" => self == Self::Ask,
-            "platform.schedule.change" | "platform.skill.save" | "platform.workspace.publish" => {
+            "schedule.change" | "skill.save" | "workspace.artifact.publish" => {
                 matches!(self, Self::Ask | Self::AcceptEdits)
             }
-            "web_fetch" | "web_search" => matches!(self, Self::Ask | Self::AcceptEdits),
-            "bash" | "exec_command" | "write_stdin" | "browser" | "computer_use" => {
+            "web.read" | "web.search" => matches!(self, Self::Ask | Self::AcceptEdits),
+            "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
                 self != Self::FullAccess
             }
             _ => false,
@@ -110,10 +110,10 @@ impl ExecutionPermissions {
 
     pub fn allows(self, tool: &str) -> bool {
         match tool {
-            "write" | "edit" | "platform.workspace.write" | "platform.workspace.publish" => {
+            "file.write" | "file.edit" | "workspace.file.write" | "workspace.artifact.publish" => {
                 self.workspace_write
             }
-            "bash" => self.shell && self.workspace_write,
+            "shell.run" => self.shell && self.workspace_write,
             "browser" | "computer_use" => self.allows_external(),
             _ => true,
         }
@@ -124,11 +124,11 @@ pub fn queen_tool(name: &str, workspace_tool: bool) -> bool {
     workspace_tool
         || matches!(
             name,
-            "update_plan"
-                | "platform.workspace.publish"
-                | "platform.board.read"
-                | "platform.board.claim"
-                | "platform.board.delivery"
-                | "platform.board.result"
+            "session.plan.update"
+                | "workspace.artifact.publish"
+                | "core.board.list"
+                | "core.board.claim"
+                | "core.delivery.submit"
+                | "core.board.result"
         )
 }

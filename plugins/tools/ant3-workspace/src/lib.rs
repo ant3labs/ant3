@@ -11,12 +11,12 @@ use std::{
 };
 
 const NAMES: [&str; 6] = [
-    "platform.workspace.list",
-    "platform.workspace.read",
-    "platform.workspace.write",
-    "platform.workspace.publish",
-    "platform.workspace.artifacts",
-    "platform.workspace.read_artifact",
+    "workspace.file.list",
+    "workspace.file.read",
+    "workspace.file.write",
+    "workspace.artifact.publish",
+    "workspace.artifact.list",
+    "workspace.artifact.read",
 ];
 fn spec(index: usize) -> ToolSpec {
     let path = json!({"type":"string","maxLength":512});
@@ -125,7 +125,7 @@ impl Tool for WorkspaceTool {
 }
 
 fn publish_file_spec() -> ToolSpec {
-    ToolSpec{name:"publish_file".into(),description:"Publish a finished file from this temporary workspace to the shared task. Maximum 1 MiB per file. Return its artifact ID to the parent.".into(),mutates:true,parameters:json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})}
+    ToolSpec{name:"workspace.scratch.publish".into(),description:"Publish a finished file from this temporary workspace to the shared task. Maximum 1 MiB per file. Return its artifact ID to the parent.".into(),mutates:true,parameters:json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})}
 }
 
 pub enum WorkspaceCommand {

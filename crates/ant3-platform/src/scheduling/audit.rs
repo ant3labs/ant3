@@ -552,7 +552,7 @@ fn frozen_evidence(database: &ant3_storage::Database, task: &Value) -> PResult<S
                 .into_iter()
                 .flatten()
                 .filter(|r| {
-                    r["tool"] == "web_fetch"
+                    r["tool"] == "web.read"
                         && r["excerpt"].is_string()
                         && r["digest"].is_string()
                         && r["source"].is_string()

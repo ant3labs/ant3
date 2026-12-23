@@ -70,7 +70,7 @@ parameters_schema 使用严格有界的 JSON Schema 子集，根必须为 object
 
 ## 配置与入口
 
-`ant3 presets publish --file preset.json` 发布版本，`ant3 fleets create --file fleet.json --key pool-create-1` 创建实例池。MCP 的 `presets_publish` 和 `fleets_create` 接受相同对象，使用写工具时为本机 MCP 入口显式启用 `--allow-write`。
+`ant3 presets publish --file preset.json` 发布版本，`ant3 fleets create --file fleet.json --key pool-create-1` 创建实例池。MCP 的 `operator.preset.publish` 和 `operator.fleet.create` 接受相同对象，使用写工具时为本机 MCP 入口显式启用 `--allow-write`。
 
 HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/agent-fleets` 并返回 202 和 Operation。原生蚁型设置通过 `PUT /api/v1/presets/{name}/{version}/configuration` 保存执行配置。该配置用于后续执行，已发布版本与已保存的运行快照仍可追溯。
 
@@ -84,12 +84,12 @@ HTTP 发布使用 `POST /api/v1/presets`，创建实例池使用 `POST /api/v1/a
 
 | 使用场景 | 工具选择与边界 |
 | --- | --- |
-| 查找资料 | 先用 `information_sources` 的优质来源库挑站点与搜索模板，再自行选择搜索路径：`web_search` 内置源、`web_search` 的 `engine="deepseek"`（DeepSeek Search）或站点搜索模板；需要脚本、登录或交互时用 `browser` 搜索或打开页面，有明确地址用 `web_fetch`。先检查失败原因，避免反复请求同一失效地址。来源登记与网络访问独立。 |
+| 查找资料 | 先用 `source.catalog` 的优质来源库挑站点与搜索模板，再自行选择搜索路径：`web.search` 内置源、`web.search` 的 `engine="deepseek"`（DeepSeek Search）或站点搜索模板；需要脚本、登录或交互时用 `browser` 搜索或打开页面，有明确地址用 `web.read`。先检查失败原因，避免反复请求同一失效地址。来源登记与网络访问独立。 |
 | 浏览器与桌面 | 同一次运行的标签共享会话。用 `session` 查 Cookie 是否存在，再用 `verify` 核验账号相关页面状态。上传须匹配来源和文件控件，下载创建新文件。桌面操作单独授权。 |
-| 文件与终端 | 已登记目录先查 `platform.colony_environment.search` 的索引，实际目录用 `find`，正文用 `grep`。检查索引完整性、跳过项和分页。短命令用 `bash`，长命令用 `exec_command` 的 `background`。同一次运行用 `write_stdin` 的 list、status、logs 查询，按会话 ID 继续或取消。后台只保留有限日志。 |
-| 图片与成果验证 | `visual_inspect` 读取、裁剪、缩放、OCR 和像素对比。用 `render_preview` 离线渲染自包含的 SVG、HTML 或 PDF 页。动画需对比不同时间的画面，静态截图不能证明动作正确。 |
-| 办公与数据 | `document_read` 和 `document_export` 分开授权。PDF、DOCX、XLSX、PPTX 按内容转换，版式和公式不保证保留。`data_analysis` 接受记录数组、CSV 或 SQLite 只读快照，可做统计与折线图。 |
-| 媒体与图片生成 | `media_inspect` 查媒体参数、音量和转录，`media_export` 负责抽帧、剪辑、转码。`image_create` 可绘制 PNG 素材、裁剪和局部覆盖。提示词模式要求执行设备显式设置 `ANT3_LOCAL_IMAGE_PORT`，仅连接回环地址上的 `/sdapi/v1/txt2img`。 |
+| 文件与终端 | 已登记目录先查 `knowledge.search` 的索引，实际目录用 `file.find`，正文用 `file.grep`。检查索引完整性、跳过项和分页。短命令用 `shell.run`，长命令用 `shell.start` 的 `background`。同一次运行用 `shell.session` 的 list、status、logs 查询，按会话 ID 继续或取消。后台只保留有限日志。 |
+| 图片与成果验证 | `image.inspect` 读取、裁剪、缩放、OCR 和像素对比。用 `document.preview` 离线渲染自包含的 SVG、HTML 或 PDF 页。动画需对比不同时间的画面，静态截图不能证明动作正确。 |
+| 办公与数据 | `document.read` 和 `document.export` 分开授权。PDF、DOCX、XLSX、PPTX 按内容转换，版式和公式不保证保留。`data.analyze` 接受记录数组、CSV 或 SQLite 只读快照，可做统计与折线图。 |
+| 媒体与图片生成 | `media.inspect` 查媒体参数、音量和转录，`media.export` 负责抽帧、剪辑、转码。`image.create` 可绘制 PNG 素材、裁剪和局部覆盖。提示词模式要求执行设备显式设置 `ANT3_LOCAL_IMAGE_PORT`，仅连接回环地址上的 `/sdapi/v1/txt2img`。 |
 | 调度 | 用户直接发送 `定时 5分钟后 汇总进度`、`定时 每2小时 汇总进度` 或 `定时 文件变化 "/已登记目录/记录.csv" 汇总数据`。监视已存在的普通文件，按大小和修改时间识别变化，稳定一秒后触发。同一计划不并发，取消父计划后停止。 |
 
 执行设备可用 `sh scripts/install-tool-runtime.sh` 安装独立 Python 环境，依赖 uv。默认路径为 `~/.local/share/ant3/tool-runtime`，可用 `ANT3_TOOL_RUNTIME` 指定绝对路径。媒体处理需要 FFmpeg 和 ffprobe，设置 `ANT3_INSTALL_SPEECH=1` 可选装 Whisper 权重。读写、转换和分析能力按实际任务结果验收。专用工具的参数定义通过 `tool_load` 按需加载。

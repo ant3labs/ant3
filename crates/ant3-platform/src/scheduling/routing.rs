@@ -141,24 +141,24 @@ impl Router {
             );
             if store.workspace_root().is_ok() {
                 for (name, description) in [
-                    ("read", "Read workspace files"),
-                    ("write", "Write workspace files"),
-                    ("edit", "Edit workspace files"),
-                    ("apply_patch", "Apply exact context hunks atomically to a workspace file"),
-                    ("web_fetch", "Fetch public HTTPS text"),
-                    ("web_search", "Search the public web with built-in providers, DeepSeek Search or a library search template"),
-                    ("information_sources","Look up the quality source library and observed availability"),
+                    ("file.read", "Read workspace files"),
+                    ("file.write", "Write workspace files"),
+                    ("file.edit", "Edit workspace files"),
+                    ("file.patch", "Apply exact context hunks atomically to a workspace file"),
+                    ("web.read", "Fetch public HTTPS text"),
+                    ("web.search", "Search the public web with built-in providers, DeepSeek Search or a library search template"),
+                    ("source.catalog","Look up the quality source library and observed availability"),
                     ("information_source_record","Add useful sources from this run to the library"),
                     ("browser", "Render, search and interact with web pages in an isolated Obscura session"),
                     #[cfg(target_os = "macos")]
                     ("computer_use", "Observe and control an authorized macOS window using CUA"),
-                    ("find", "Find workspace files by name, size, type and time"),
-                    ("grep", "Search workspace file contents"),
-                    ("update_plan", "Maintain a user-visible work plan"),
-                    ("exec_command", "Start a command session in the workspace"),
-                    ("write_stdin", "Continue or cancel a command session"),
+                    ("file.find", "Find workspace files by name, size, type and time"),
+                    ("file.grep", "Search workspace file contents"),
+                    ("session.plan.update", "Maintain a user-visible work plan"),
+                    ("shell.start", "Start a command session in the workspace"),
+                    ("shell.session", "Continue or cancel a command session"),
                     (
-                        "bash",
+                        "shell.run",
                         "Execute local shell commands and installed CLI clients",
                     ),
                 ]

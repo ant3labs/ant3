@@ -13,14 +13,14 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
         let output = &observation.output.content;
         if !matches!(
             tool,
-            "read"
-                | "find"
-                | "grep"
-                | "bash"
-                | "exec_command"
-                | "write_stdin"
-                | "web_fetch"
-                | "web_search"
+            "file.read"
+                | "file.find"
+                | "file.grep"
+                | "shell.run"
+                | "shell.start"
+                | "shell.session"
+                | "web.read"
+                | "web.search"
                 | "browser"
         ) || output["running"] == true
         {
@@ -36,10 +36,10 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
         let exit = output["exit_code"].as_i64();
         let failed =
             error.is_some() || exit.is_some_and(|value| value != 0) || output["success"] == false;
-        if !failed && matches!(tool, "web_fetch" | "web_search" | "browser") {
+        if !failed && matches!(tool, "web.read" | "web.search" | "browser") {
             continue;
         }
-        if !failed && matches!(tool, "bash" | "exec_command" | "write_stdin") && exit != Some(0) {
+        if !failed && matches!(tool, "shell.run" | "shell.start" | "shell.session") && exit != Some(0) {
             continue;
         }
         let mut entry = json!({"index": index, "tool": tool, "failed": failed, "exit": exit, "error": error.filter(|value| safe(value, 80))});

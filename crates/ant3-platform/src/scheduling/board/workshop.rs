@@ -414,7 +414,7 @@ impl Store {
                     json!(pending.iter().take(6).collect::<Vec<_>>());
                 delta["review_before_publish"] = true.into();
                 delta["next_action"] = json!(
-                    "Review these contributions now. Read missing detail with platform.board.result. Reuse supported findings, check only conflicts and gaps, then use platform.board.swarm assess with the exact keys and supporting evidence or limits before delivery."
+                    "Review these contributions now. Read missing detail with core.board.result. Reuse supported findings, check only conflicts and gaps, then use core.swarm.manage assess with the exact keys and supporting evidence or limits before delivery."
                 );
             }
         }

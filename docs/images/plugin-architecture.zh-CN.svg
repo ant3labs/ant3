@@ -165,7 +165,7 @@
 <text x="86" y="1427" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">read  /  claim  /  split  /  progress</text>
 <text x="86" y="1454" font-size="19" font-weight="450" fill="#506064" text-anchor="start">note · notes · trace · traces · swarm</text>
 <text x="86" y="1481" font-size="19" font-weight="450" fill="#506064" text-anchor="start">delivery · result · audit.evidence · audit.report</text>
-<text x="86" y="1508" font-size="19" font-weight="450" fill="#506064" text-anchor="start">platform.messaging.send</text>
+<text x="86" y="1508" font-size="19" font-weight="450" fill="#506064" text-anchor="start">core.message.send</text>
 <text x="86" y="1535" font-size="19" font-weight="450" fill="#506064" text-anchor="start">经宿主提交请求，停用时保留协作状态</text>
 </g>
 </g>
@@ -184,7 +184,7 @@
 <text x="1132" y="1186" font-size="17" font-weight="600" fill="#086858" text-anchor="end">Ant³ Harness</text>
 <text x="662" y="1220" font-size="19" font-weight="450" fill="#1F2A2C" text-anchor="start">模型与工具循环 · 上下文预算 · 压缩 · Trace</text>
 <text x="662" y="1247" font-size="19" font-weight="450" fill="#506064" text-anchor="start">提示段 · 技能 · 会话投影 · 检查点与恢复</text>
-<text x="662" y="1274" font-size="19" font-weight="450" fill="#506064" text-anchor="start">tool_load · skill_load · skill_read_*_resource</text>
+<text x="662" y="1274" font-size="19" font-weight="450" fill="#506064" text-anchor="start">tool_load · skill_load · skill.resource.read.*</text>
 <text x="662" y="1301" font-size="19" font-weight="450" fill="#506064" text-anchor="start">本机走 Rust 接口，可对外提供 ACP Agent</text>
 <text x="662" y="1328" font-size="19" font-weight="450" fill="#506064" text-anchor="start">模型与工具均按需从宿主获得</text>
 </g>
@@ -245,7 +245,7 @@
 <rect x="67" y="1809" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-filesystem</text>
 <text x="582" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">文件操作</text>
-<text x="86" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">read · write · edit · apply_patch</text>
+<text x="86" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">read · write · edit · file.patch</text>
 <text x="86" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">find · grep · 路径与版本检查</text>
 </g>
 <g>
@@ -253,7 +253,7 @@
 <rect x="620" y="1809" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="639" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-shell</text>
 <text x="1135" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">终端</text>
-<text x="639" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">bash · exec_command · write_stdin</text>
+<text x="639" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">bash · shell.start · shell.session</text>
 <text x="639" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">前后台进程 · 日志 · 标准输入 · 终止</text>
 </g>
 <g>
@@ -262,14 +262,14 @@
 <text x="1192" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-workspace</text>
 <text x="1688" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">工作区与交付</text>
 <text x="1192" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.workspace.{list,read,write}</text>
-<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">publish · artifacts · read_artifact · publish_file</text>
+<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">publish · artifacts · read_artifact · workspace.scratch.publish</text>
 </g>
 <g>
 <rect x="66" y="1898" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="67" y="1915" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="1928" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-browser</text>
 <text x="582" y="1927" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">浏览器</text>
-<text x="86" y="1956" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">browser · web_fetch</text>
+<text x="86" y="1956" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">browser · web.read</text>
 <text x="86" y="1980" font-size="19" font-weight="450" fill="#506064" text-anchor="start">标签页 · 导航 · 交互 · 提取 · 上传下载</text>
 </g>
 <g>
@@ -285,23 +285,23 @@
 <rect x="1173" y="1915" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="1192" y="1928" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-search</text>
 <text x="1688" y="1927" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">检索与来源</text>
-<text x="1192" y="1956" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">web_search</text>
-<text x="1192" y="1980" font-size="19" font-weight="450" fill="#506064" text-anchor="start">information_sources · information_source_record</text>
+<text x="1192" y="1956" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">web.search</text>
+<text x="1192" y="1980" font-size="19" font-weight="450" fill="#506064" text-anchor="start">source.catalog · information_source_record</text>
 </g>
 <g>
 <rect x="66" y="2004" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="67" y="2021" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="2034" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-documents</text>
 <text x="582" y="2033" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">文档</text>
-<text x="86" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">document_read · document_export</text>
-<text x="86" y="2086" font-size="19" font-weight="450" fill="#506064" text-anchor="start">render_preview · 文档解析与格式转换</text>
+<text x="86" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">document.read · document.export</text>
+<text x="86" y="2086" font-size="19" font-weight="450" fill="#506064" text-anchor="start">document.preview · 文档解析与格式转换</text>
 </g>
 <g>
 <rect x="619" y="2004" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="620" y="2021" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="639" y="2034" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-media</text>
 <text x="1135" y="2033" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">媒体</text>
-<text x="639" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">media_inspect · media_export</text>
+<text x="639" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">media.inspect · media.export</text>
 <text x="639" y="2086" font-size="19" font-weight="450" fill="#506064" text-anchor="start">音视频检查 · 转码与导出</text>
 </g>
 <g>
@@ -309,7 +309,7 @@
 <rect x="1173" y="2021" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="1192" y="2034" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-image</text>
 <text x="1688" y="2033" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">图片</text>
-<text x="1192" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">visual_inspect · image_create</text>
+<text x="1192" y="2062" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">image.inspect · image.create</text>
 <text x="1192" y="2086" font-size="19" font-weight="450" fill="#506064" text-anchor="start">图像读取 · 生成与编辑</text>
 </g>
 <g>
@@ -317,7 +317,7 @@
 <rect x="67" y="2127" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="2140" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-analysis</text>
 <text x="582" y="2139" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">数据分析</text>
-<text x="86" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">data_analysis</text>
+<text x="86" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">data.analyze</text>
 <text x="86" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">数据处理 · 计算 · 生成分析成果</text>
 </g>
 <g>
@@ -325,8 +325,8 @@
 <rect x="620" y="2127" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="639" y="2140" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-session</text>
 <text x="1135" y="2139" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">会话交互</text>
-<text x="639" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">update_plan · platform.run.ask_user</text>
-<text x="639" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">platform.run.wait · 计划 / 追问 / 等待</text>
+<text x="639" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">session.plan.update · session.ask_user</text>
+<text x="639" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">session.wait · 计划 / 追问 / 等待</text>
 </g>
 <g>
 <rect x="1172" y="2110" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
@@ -341,7 +341,7 @@
 <rect x="67" y="2233" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="2246" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-memory</text>
 <text x="582" y="2245" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">本地记忆</text>
-<text x="86" y="2274" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.imported_history.lookup</text>
+<text x="86" y="2274" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">history.lookup</text>
 <text x="86" y="2298" font-size="19" font-weight="450" fill="#506064" text-anchor="start">个人偏好 · 召回 · 纠正 · 遗忘</text>
 </g>
 <g>
@@ -349,7 +349,7 @@
 <rect x="620" y="2233" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="639" y="2246" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-knowledge</text>
 <text x="1135" y="2245" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">本地知识</text>
-<text x="639" y="2274" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.colony_environment.search</text>
+<text x="639" y="2274" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">knowledge.search</text>
 <text x="639" y="2298" font-size="19" font-weight="450" fill="#506064" text-anchor="start">项目知识 · 来源与证据 · 范围检索</text>
 </g>
 <g>

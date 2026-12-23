@@ -40,19 +40,19 @@
   "workflows": {
     "programming": {
       "initial_tools": [
-        "find",
-        "grep",
-        "read",
-        "apply_patch",
-        "exec_command",
-        "write_stdin"
+        "file.find",
+        "file.grep",
+        "file.read",
+        "file.patch",
+        "shell.start",
+        "shell.session"
       ],
       "related_tools": [
-        "write",
-        "edit",
-        "bash",
-        "platform.colony_environment.search",
-        "platform.board.progress"
+        "file.write",
+        "file.edit",
+        "shell.run",
+        "knowledge.search",
+        "core.board.progress"
       ],
       "resources": [
         "repair",
@@ -61,17 +61,17 @@
     },
     "file_management": {
       "initial_tools": [
-        "platform.colony_environment.search",
-        "find",
-        "grep",
-        "read"
+        "knowledge.search",
+        "file.find",
+        "file.grep",
+        "file.read"
       ],
       "related_tools": [
-        "exec_command",
-        "write_stdin",
-        "bash",
-        "platform.workspace.list",
-        "platform.board.progress"
+        "shell.start",
+        "shell.session",
+        "shell.run",
+        "workspace.file.list",
+        "core.board.progress"
       ],
       "resources": [
         "inventory"
@@ -79,19 +79,19 @@
     },
     "verification": {
       "initial_tools": [
-        "render_preview",
-        "visual_inspect",
-        "document_read",
-        "media_inspect",
-        "platform.workspace.artifacts",
-        "platform.workspace.read_artifact"
+        "document.preview",
+        "image.inspect",
+        "document.read",
+        "media.inspect",
+        "workspace.artifact.list",
+        "workspace.artifact.read"
       ],
       "related_tools": [
         "browser",
         "computer_use",
-        "exec_command",
-        "write_stdin",
-        "platform.board.delivery"
+        "shell.start",
+        "shell.session",
+        "core.delivery.submit"
       ],
       "resources": [
         "acceptance",

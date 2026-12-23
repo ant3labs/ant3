@@ -191,7 +191,7 @@ flowchart TB
 
 | 包 | 内部划分 | 责任终点 |
 | --- | --- | --- |
-| `ant3-harness` | `driver` 执行入口、`engine` 模型与工具循环、`context` 压缩预算、`session` 历史投影与恢复、`registry` 已授权工具视图、`prompt` 和 `skills` 按需加载、`policy` 执行限制、`trace` 诊断 | 保存后端私有检查点，经宿主提交执行结果。`tool_load`、`skill_load`、`skill_read_*_resource` 只能加载已授权资源 |
+| `ant3-harness` | `driver` 执行入口、`engine` 模型与工具循环、`context` 压缩预算、`session` 历史投影与恢复、`registry` 已授权工具视图、`prompt` 和 `skills` 按需加载、`policy` 执行限制、`trace` 诊断 | 保存后端私有检查点，经宿主提交执行结果。`tool_load`、`skill_load`、`skill.resource.read.*` 只能加载已授权资源 |
 | `ant3-acp` | ACP `client` 适配、`transport` stdio、session 句柄映射、capabilities 协商、权限回调和外部命令 | 直接实现 `ant3-plugin-api::harness::HarnessBackend`，协商会话恢复、审批、模型切换、取消和 MCP 支持。它与 `ant3-harness` 并列实现公共契约，外部 Agent 自带工具的访问范围还受进程隔离和自身权限约束 |
 | `ant3-models` | `lib.rs` 仅声明与重导出。`config`、`catalog`、`discovery`、`provider`、`transport`、`errors` 共享。`openai_responses/`、`openai_compatible/`、`anthropic/` 各含 `request`、`response`、`streaming` | 处理推理等级映射、图片、工具别名、续接内容、SSE、用量和脱敏错误。读取 Codex 配置连接 Responses 属于模型调用，启动 Codex 自行执行属于 Harness |
 
@@ -231,11 +231,11 @@ flowchart TB
 
 | 能力 | 工具名 | 语义 |
 | --- | --- | --- |
-| 任务板 | `platform.board.read`、`platform.board.claim`、`platform.board.split`、`platform.board.progress` | 认领可由宿主代办，按阶段控制拆分权限 |
-| 协作 | `platform.board.swarm`、`platform.messaging.send` | 招募、报告覆盖、评估缺口、收敛、消息交接 |
-| 证据 | `platform.board.note`、`platform.board.notes`、`platform.board.trace`、`platform.board.traces` | 版本化黑板、证据引用、痕迹写入与可见范围 |
-| 交付 | `platform.board.delivery`、`platform.board.result` | 提交交付引用、读取结算后的完整结果 |
-| 审查 | `platform.board.audit.evidence`、`platform.board.audit.report` | 读取冻结证据并提交审查结论，限审查执行使用 |
+| 任务板 | `core.board.list`、`core.board.claim`、`core.board.split`、`core.board.progress` | 认领可由宿主代办，按阶段控制拆分权限 |
+| 协作 | `core.swarm.manage`、`core.message.send` | 招募、报告覆盖、评估缺口、收敛、消息交接 |
+| 证据 | `core.note.save`、`core.note.list`、`core.trace.add`、`core.trace.list` | 版本化黑板、证据引用、痕迹写入与可见范围 |
+| 交付 | `core.delivery.submit`、`core.board.result` | 提交交付引用、读取结算后的完整结果 |
+| 审查 | `core.audit.read`、`core.audit.submit` | 读取冻结证据并提交审查结论，限审查执行使用 |
 
 **停用语义**　先停止新调度和招募，等待已派发执行收尾，或按用户决定取消。保存未完成工作的检查点，撤销协作工具和专属视图。普通会话、执行历史与已发布文件仍可访问。重新启用时校验数据和协议版本，对账后再恢复。停用不触发删表、数据降级或强制清除历史。
 
@@ -246,24 +246,24 @@ flowchart TB
 
 | `plugins/tools/` | 导出工具 | 主要内部职责 |
 | --- | --- | --- |
-| `ant3-filesystem` | `read`、`write`、`edit`、`apply_patch`、`find`、`grep` | 路径解析、分页、摘要冲突、原子写入、变更记录 |
-| `ant3-shell` | `bash`、`exec_command`、`write_stdin` | Bash / PowerShell、进程会话、前后台、限时与部分输出 |
-| `ant3-workspace` | `platform.workspace.list`、`platform.workspace.read`、`platform.workspace.write`、`platform.workspace.publish`、`platform.workspace.artifacts`、`platform.workspace.read_artifact`、`publish_file` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
+| `ant3-filesystem` | `file.read`、`file.write`、`file.edit`、`file.patch`、`file.find`、`file.grep` | 路径解析、分页、摘要冲突、原子写入、变更记录 |
+| `ant3-shell` | `shell.run`、`shell.start`、`shell.session` | Bash / PowerShell、进程会话、前后台、限时与部分输出 |
+| `ant3-workspace` | `workspace.file.list`、`workspace.file.read`、`workspace.file.write`、`workspace.artifact.publish`、`workspace.artifact.list`、`workspace.artifact.read`、`workspace.scratch.publish` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
 | `ant3-browser` | `browser` | 标签页、导航、快照、交互、提取、验证、上传下载 |
 | `ant3-computer-use` | `computer_use` | 驱动发现、系统授权、应用与窗口、截屏、键鼠和释放。原生依赖按平台裁剪 |
-| `ant3-search` | `web_search`、`information_sources`、`information_source_record` | 搜索供应商、浏览器搜索适配、来源和引用记录；web_fetch 由 Browser 注册 |
-| `ant3-documents` | `document_read`、`document_export`、`render_preview` | 解析、渲染预览、转换及导出 |
-| `ant3-media` | `media_inspect`、`media_export` | 媒体检查、转码和导出 |
-| `ant3-image` | `visual_inspect`、`image_create` | 图像检查、生成与编辑 |
-| `ant3-analysis` | `data_analysis` | 结构化数据读取、计算与结果文件 |
-| `ant3-session` | `update_plan`、`platform.run.ask_user`、`platform.run.wait` | 计划、用户追问、等待和恢复，由宿主管理会话状态 |
-| `ant3-automation` | `platform.schedule.list`、`platform.schedule.change`、`platform.skill.list`、`platform.skill.save` | 日程与技能管理，区分读取和修改权限 |
+| `ant3-search` | `web.search`、`source.catalog`、`information_source_record` | 搜索供应商、浏览器搜索适配、来源和引用记录；web.read 由 Browser 注册 |
+| `ant3-documents` | `document.read`、`document.export`、`document.preview` | 解析、渲染预览、转换及导出 |
+| `ant3-media` | `media.inspect`、`media.export` | 媒体检查、转码和导出 |
+| `ant3-image` | `image.inspect`、`image.create` | 图像检查、生成与编辑 |
+| `ant3-analysis` | `data.analyze` | 结构化数据读取、计算与结果文件 |
+| `ant3-session` | `session.plan.update`、`session.ask_user`、`session.wait` | 计划、用户追问、等待和恢复，由宿主管理会话状态 |
+| `ant3-automation` | `schedule.list`、`schedule.change`、`skill.list`、`skill.save` | 日程与技能管理，区分读取和修改权限 |
 
 | 其他预制插件 | 内部模块与边界 |
 | --- | --- |
-| `ant3-memory` | 已实现 `plugins/memory/ant3-memory`，提供 `platform.imported_history.lookup`，MCP 导出 `imported_history_lookup`。本地召回、纠正与遗忘属于后续插件化范围 |
+| `ant3-memory` | 已实现 `plugins/memory/ant3-memory`，提供 `history.lookup`，MCP 导出 `history.lookup`。本地召回、纠正与遗忘属于后续插件化范围 |
 | `ant3-semantica` | 连接配置、授权空间、记忆与知识检索、素材提交、纠正和遗忘。外发内容服从会话与数据范围授权 |
-| `ant3-knowledge` | 已实现 `plugins/knowledge/ant3-knowledge`，提供外部工作区索引检索 `platform.colony_environment.search`，MCP 导出 `colony_environment_search`。来源、证据与主题能力属于后续插件化范围 |
+| `ant3-knowledge` | 已实现 `plugins/knowledge/ant3-knowledge`，提供外部工作区索引检索 `knowledge.search`，MCP 导出 `knowledge.search`。来源、证据与主题能力属于后续插件化范围 |
 | `ant3-indexer` | 目录登记、排除策略、增量扫描、游标和索引更新。只处理已授权目录 |
 | `ant3-mcp` | Client 接入第三方 `tools/list`、`tools/call`，按命名空间注册。Bridge 向单次 ACP 会话反向提供获准的宿主工具 |
 | `ant3-telemetry` | 订阅标准化执行事件、脱敏、生成 Trace 与指标、批量发送、失败重试。通过宿主读写导出游标，不联查任务板和 Run 表 |

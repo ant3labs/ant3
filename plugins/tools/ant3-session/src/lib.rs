@@ -32,7 +32,7 @@ impl Tool for Plan {
             "steps",
         );
         ToolSpec {
-            name: "update_plan".into(),
+            name: "session.plan.update".into(),
             description: description.into(),
             mutates: true,
             parameters: json!({"type":"object","properties":properties,"required":[required],"additionalProperties":false}),

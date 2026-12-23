@@ -24,17 +24,17 @@
   "workflows": {
     "deep_research": {
       "initial_tools": [
-        "web_search",
-        "web_fetch",
-        "information_sources",
+        "web.search",
+        "web.read",
+        "source.catalog",
         "information_source_record"
       ],
       "related_tools": [
         "browser",
-        "document_read",
-        "platform.board.note",
-        "platform.board.notes",
-        "platform.board.progress"
+        "document.read",
+        "core.note.save",
+        "core.note.list",
+        "core.board.progress"
       ],
       "resources": [
         "evidence"
@@ -43,13 +43,13 @@
     "browser_operation": {
       "initial_tools": [
         "browser",
-        "read"
+        "file.read"
       ],
       "related_tools": [
-        "web_fetch",
-        "document_read",
-        "visual_inspect",
-        "platform.workspace.publish"
+        "web.read",
+        "document.read",
+        "image.inspect",
+        "workspace.artifact.publish"
       ],
       "resources": [
         "transfers"

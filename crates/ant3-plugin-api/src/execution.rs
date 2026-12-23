@@ -64,59 +64,69 @@ impl Configuration {
         ("image_create", "write"),
     ];
 
-    fn group<'a>(name: &'a str, legacy: &'a str) -> &'a str {
+    fn group<'a>(name: &'a str, category: &'a str) -> &'a str {
         match name {
-            "web_fetch" | "web_search" | "information_sources" => "web",
-            "browser" | "computer_use" | "image_create" => name,
-            "visual_inspect" | "render_preview" => "visual",
-            "document_read" => "documents_read",
-            "document_export" | "media_export" => "export",
-            "data_analysis" => "analysis",
-            "media_inspect" => "media",
-            _ => legacy,
+            "web.read" | "web.search" | "source.catalog" => "web",
+            "browser" | "computer_use" => name,
+            "image.create" => "image_create",
+            "image.inspect" | "document.preview" => "visual",
+            "document.read" => "documents_read",
+            "document.export" | "media.export" => "export",
+            "data.analyze" => "analysis",
+            "media.inspect" => "media",
+            _ => category,
         }
     }
 
-    fn workspace_tool(name: &str) -> Option<&str> {
+    /// Return the Preset category and its canonical permission anchor.
+    fn workspace_tool(name: &str) -> Option<(&'static str, &'static str)> {
         match name {
-            "platform.schedule.list" | "platform.skill.list" => Some("read"),
-            "platform.schedule.change" | "platform.skill.save" => Some("write"),
-            "platform.workspace.read"
-            | "find"
-            | "grep"
-            | "platform.workspace.list"
-            | "visual_inspect"
-            | "render_preview"
-            | "document_read"
-            | "data_analysis"
-            | "media_inspect"
-            | "web_fetch"
-            | "web_search"
-            | "information_sources" => Some("read"),
-            "media_export" | "image_create" | "document_export" | "information_source_record" => {
-                Some("write")
+            "schedule.list" | "skill.list" => Some(("read", "file.read")),
+            "schedule.change" | "skill.save" => Some(("write", "file.write")),
+            "file.read"
+            | "workspace.file.read"
+            | "file.find"
+            | "file.grep"
+            | "workspace.file.list"
+            | "image.inspect"
+            | "document.preview"
+            | "document.read"
+            | "data.analyze"
+            | "media.inspect"
+            | "web.read"
+            | "web.search"
+            | "source.catalog" => Some(("read", "file.read")),
+            "file.write"
+            | "workspace.file.write"
+            | "media.export"
+            | "image.create"
+            | "document.export"
+            | "information_source_record" => Some(("write", "file.write")),
+            "file.edit" | "file.patch" => Some(("edit", "file.edit")),
+            "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
+                Some(("bash", "shell.run"))
             }
-            "apply_patch" => Some("edit"),
-            "exec_command" | "write_stdin" | "browser" | "computer_use" => Some("bash"),
-            "platform.workspace.write" => Some("write"),
-            _ => Self::WORKSPACE_TOOLS.contains(&name).then_some(name),
+            _ => None,
         }
     }
 
     pub fn allows_tool(&self, queen: bool, permissions: ExecutionPermissions, name: &str) -> bool {
-        if (queen && !crate::permissions::queen_tool(name, Self::workspace_tool(name).is_some()))
+        let category = Self::workspace_tool(name);
+        if (queen && !crate::permissions::queen_tool(name, category.is_some()))
             || !permissions.allows(name)
         {
             return false;
         }
-        Self::workspace_tool(name).is_none_or(|local| {
-            permissions.allows(local)
+        category.is_none_or(|(category, permission_tool)| {
+            permissions.allows(permission_tool)
                 && match &self.tool_groups {
-                    Some(groups) => groups.iter().any(|tool| tool == Self::group(name, local)),
+                    Some(groups) => groups
+                        .iter()
+                        .any(|tool| tool == Self::group(name, category)),
                     None => self
                         .tools
                         .as_ref()
-                        .is_none_or(|tools| tools.iter().any(|tool| tool == local)),
+                        .is_none_or(|tools| tools.iter().any(|tool| tool == category)),
                 }
         })
     }

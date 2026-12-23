@@ -112,7 +112,7 @@ fn respond_to_checks(
             let permissions = settings
                 .effective_permissions_from_storage(database, kind.unwrap_or(AntKind::Worker))?;
             if config.agent_only
-                || !config.allows_tool(kind == Some(AntKind::Queen), permissions, "web_fetch")
+                || !config.allows_tool(kind == Some(AntKind::Queen), permissions, "web.read")
             {
                 continue;
             }

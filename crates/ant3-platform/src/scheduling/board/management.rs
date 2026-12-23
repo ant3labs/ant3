@@ -676,13 +676,13 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
 
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
-        if matches!(name, "platform.skill.list" | "platform.skill.save") {
+        if matches!(name, "skill.list" | "skill.save") {
             let Some((root, turn)) = self.database().skill_context(run)? else {
                 return Err(fault(403, "board_claim_required"));
             };
             return match name {
-                "platform.skill.list" => skill_list_storage(self, args["name"].as_str()),
-                "platform.skill.save" => save_direct(self, args, &root, turn),
+                "skill.list" => skill_list_storage(self, args["name"].as_str()),
+                "skill.save" => save_direct(self, args, &root, turn),
                 _ => unreachable!(),
             };
         }
@@ -691,17 +691,17 @@ impl Store {
         }
         if let Some((root, turn)) = self.database().board_skill_context(run)? {
             return match name {
-                "platform.schedule.change" if args["action"].as_str() == Some("create") => {
+                "schedule.change" if args["action"].as_str() == Some("create") => {
                     create_schedule_storage(self, args)
                 }
-                "platform.schedule.list" => schedules::list_storage(self, args["id"].as_str()),
-                "platform.schedule.change" if args["action"].as_str() == Some("pause") => {
+                "schedule.list" => schedules::list_storage(self, args["id"].as_str()),
+                "schedule.change" if args["action"].as_str() == Some("pause") => {
                     pause_schedule_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change" if args["action"].as_str() == Some("resume") => {
+                "schedule.change" if args["action"].as_str() == Some("resume") => {
                     resume_schedule_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change"
+                "schedule.change"
                     if args["action"].as_str() == Some("update")
                         && args["reminder"].is_boolean()
                         && args["title"].is_null()
@@ -711,7 +711,7 @@ impl Store {
                 {
                     update_schedule_reminder_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change"
+                "schedule.change"
                     if args["action"].as_str() == Some("update")
                         && args["instructions"].is_null()
                         && args["rule"].is_null()
@@ -721,19 +721,19 @@ impl Store {
                 {
                     update_schedule_fields_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change"
+                "schedule.change"
                     if args["action"].as_str() == Some("update")
                         && args["instructions"].is_string()
                         && args["rule"].is_null() =>
                 {
                     update_schedule_instructions_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change"
+                "schedule.change"
                     if args["action"].as_str() == Some("update") && args["rule"].is_object() =>
                 {
                     update_schedule_rule_storage(self, args, &root, turn)
                 }
-                "platform.schedule.change" if args["action"].as_str() == Some("cancel") => {
+                "schedule.change" if args["action"].as_str() == Some("cancel") => {
                     cancel_schedule_storage(self, args, &root, turn)
                 }
                 _ => Err(fault(400, "unknown_tool")),

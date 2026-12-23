@@ -9,7 +9,7 @@ pub(super) fn infer(title: &str, frozen: &Value) -> (String, Vec<String>) {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| r["call"]["name"] == "web_search")
+        .filter(|r| r["call"]["name"] == "web.search")
         .filter_map(|r| r["call"]["arguments"]["query"].as_str())
         .map(|q| {
             q.split_whitespace()

@@ -6,16 +6,16 @@
 
 1. 用户发布 `title`、`instructions`、`acceptance`。接纳事务保存任务与幂等回执，任务尚无执行者。
 2. 控制面扫描可执行任务，根据内容和 Preset 能力选型，并在容量允许时创建独立实例。选型结果记录名称、版本和理由；启动本身不取得任务所有权。
-3. 运行时为启动的 Run 原子认领其目标任务，再把任务要求、验收标准和任务板邻域交给模型。Agent 可以调用 `platform.board.read` 读取更多上下文。
-4. Agent 可以直接完成，也可以调用 `platform.board.split` 提交更细的工作要求。子任务输入同样不含 Preset 或实例选择，控制面负责后续选型。
+3. 运行时为启动的 Run 原子认领其目标任务，再把任务要求、验收标准和任务板邻域交给模型。Agent 可以调用 `core.board.list` 读取更多上下文。
+4. Agent 可以直接完成，也可以调用 `core.board.split` 提交更细的工作要求。子任务输入同样不含 Preset 或实例选择，控制面负责后续选型。
 5. 拆分请求的来源 Run 成功后，子任务才进入可执行状态；来源失败、取消或结果未知时不继续激活子任务。等待子任务期间释放执行容量。
-6. 执行中通过 `platform.board.progress` 上报具体进展、发现或阻塞；记录绑定当前认领和 Run，最多 8,000 个 UTF-8 字节。
+6. 执行中通过 `core.board.progress` 上报具体进展、发现或阻塞；记录绑定当前认领和 Run，最多 8,000 个 UTF-8 字节。
 7. 子任务全部成功后，父任务重新可认领。控制面为整合工作重新选型，普通实例读取子任务结果完成整合，无需保留固定规划者或汇总者。
 8. 根任务执行成功后等待人类 review。通过后归档；退回时必须填写意见，任务重新等待选型，下一轮 Agent 读取评审意见、旧成果和子任务贡献后修改。
 
 父子任务记录用于表达拆分来源和结果依赖。创建子任务不会给来源 Agent 增加管理其他实例的权限；实例生命周期由控制面管理。
 
-`platform.board.read` 默认返回局部邻域（目标任务、已认领任务及其祖先与直接子任务），体现蚂蚁的局部视野；传 `scope:"all"` 可显式读取整根任务板。控制面与操作员视图不受此限制。
+`core.board.list` 默认返回局部邻域（目标任务、已认领任务及其祖先与直接子任务），体现蚂蚁的局部视野；传 `scope:"all"` 可显式读取整根任务板。控制面与操作员视图不受此限制。
 
 在「设置 → 协作 → 验收模式」选择新任务的默认档位（\`review_level\`）。同一根任务及其子任务沿用发布时的档位。关闭协作时只做 L1，重新开启后恢复已保存的选择。普通回复不额外启动审查。
 
@@ -74,7 +74,7 @@ CLI 共用 `--port`、`--data-dir` 配置，输出 JSON：
 }
 ```
 
-详情中的任务来源、选型、实例、Run 和结果可以追溯。“已启动”与“已认领”是两个不同阶段；模型生成完成文本也不能替代有效认领和成功 Run 结算。Agent 通过 `platform.board.result` 分页读取同一个根任务的完整执行报告，任务板预览不能替代完整证据。返工新成果尚未产生时，`previous_result` 提供上轮预览，完整报告工具返回 `previous_result=true` 与原始 `run_id`，避免把旧成果归属到新 Run。
+详情中的任务来源、选型、实例、Run 和结果可以追溯。“已启动”与“已认领”是两个不同阶段；模型生成完成文本也不能替代有效认领和成功 Run 结算。Agent 通过 `core.board.result` 分页读取同一个根任务的完整执行报告，任务板预览不能替代完整证据。返工新成果尚未产生时，`previous_result` 提供上轮预览，完整报告工具返回 `previous_result=true` 与原始 `run_id`，避免把旧成果归属到新 Run。
 
 ## Preset 选型模型
 
@@ -101,7 +101,7 @@ cargo run --locked -p ant3-cli -- up
 
 未单独配置时，优先复用已配置的 Responses、OpenAI-compatible 或 Anthropic 服务。可用 ACP 执行器能直接承担符合条件的任务。缺少可用配置时，检查任务的选型状态。daemon 初始化蚁后、工蚁和兵蚁的内置 Preset，其他 Preset 可按需发布。
 
-候选目录只包含能够使用默认参数实例化、具备模型或 ACP 执行器的 Preset。任务板的 `read`、`claim`、`split`、`result`、`progress` 工具由运行时统一注入，无需在 Preset 中额外绑定。
+候选目录只包含能够使用默认参数实例化、具备模型或 ACP 执行器的 Preset。任务板的 `file.read`、`claim`、`split`、`result`、`progress` 工具由运行时统一注入，无需在 Preset 中额外绑定。
 
 专用 Preset 发布后，符合可用条件的版本会进入选型范围。选型输入包含祖先材料与人类评审意见，Agent 通过任务板读取旧成果。
 
@@ -140,7 +140,7 @@ cargo run --locked -p ant3-cli -- up
 同一个根任务内的成员通过[点对点消息](messaging.zh-CN.md)与[工作区快照](workspaces.zh-CN.md)交接证据。子任务成功后可直接参与父任务整合。根任务执行成功后，`completion_kind` 决定呈现方式。
 
 - `reply` 为普通回复，保留会话正文，跳过交付报告、兵蚁验收和用户确认。
-- `delivery` 展示独立成果。发布文件或汇总子任务时自动识别，也可由内置引擎通过 `platform.board.delivery` 标记。可进行独立审查，无需用户确认。
+- `delivery` 展示独立成果。发布文件或汇总子任务时自动识别，也可由内置引擎通过 `core.delivery.submit` 标记。可进行独立审查，无需用户确认。
 - `review` 表示请求验收。用户明确要求最终确认时由内置引擎标记。配置了验证策略或退回返工时由内核强制保留验收流程。
 
 前两类的 `review_state` 为空，完成后释放活跃任务名额。只有 `review_state=pending` 才展示验收入口。执行权限审批独立生效。
@@ -167,4 +167,4 @@ cargo run --locked -p ant3-cli -- up
 - 「下午三点提醒我开会」使用纯提醒，到期直接交付，不再发起模型调用。手机在 Ant³ 任务列表中显示待办。系统通知依赖客户端同步和设备授权。
 - 「把刚才的方法保存成晨报技能」将文本工作流写入现有数据库。新执行可以加载它。修改需提供当前版本，不能覆盖内置技能。计划可在执行指令中引用技能名。
 
-`platform.schedule.list` 和 `platform.skill.list` 可查询列表或详情。`platform.schedule.change` 支持 create、update、pause、resume、cancel，`platform.skill.save` 支持创建与更新。每个变更使用独立的 command_key，重试复用原键和参数。恢复周期任务会跳过暂停期间的次数，过期的一次性任务需先修改时间。
+`schedule.list` 和 `skill.list` 可查询列表或详情。`schedule.change` 支持 create、update、pause、resume、cancel，`skill.save` 支持创建与更新。每个变更使用独立的 command_key，重试复用原键和参数。恢复周期任务会跳过暂停期间的次数，过期的一次性任务需先修改时间。

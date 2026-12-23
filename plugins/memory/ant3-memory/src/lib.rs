@@ -3,8 +3,7 @@ use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Spec, Stat
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub const TOOL_NAME: &str = "platform.imported_history.lookup";
-pub const MCP_TOOL_NAME: &str = "imported_history_lookup";
+pub const TOOL_NAME: &str = "history.lookup";
 
 pub fn available(host: &dyn LookupHost) -> bool {
     host.has_history().unwrap_or(false)
@@ -65,12 +64,5 @@ pub fn plugin(host: Arc<dyn LookupHost>, run: impl Into<String>) -> StaticPlugin
     StaticPlugin::new(
         PluginManifest::new("ant3-memory", "1.0.0", PluginKind::Tool),
         vec![capability_for_run(host, run)],
-    )
-}
-
-pub fn mcp_plugin(host: Arc<dyn LookupHost>, run: impl Into<String>) -> StaticPlugin {
-    StaticPlugin::new(
-        PluginManifest::new("ant3-memory", "1.0.0", PluginKind::Tool),
-        vec![capability_for_run(host, run).named(MCP_TOOL_NAME)],
     )
 }

@@ -2,7 +2,7 @@
 name: animation
 description: Design motion and timing, maintain physical relationships and verify rendered frames across a loop.
 ---
-Read motion for linked movement and frames for exported playback. Use render_preview with times_ms for self-contained SVG or HTML. Examine the moving parts and the loop seam before delivery.
+Read motion for linked movement and frames for exported playback. Use document.preview with times_ms for self-contained SVG or HTML. Examine the moving parts and the loop seam before delivery.
 
 Specify duration, frame rate or time base, loop behavior, pivots and contact points. Separate fixed and moving layers. Derive linked movements from a common clock and coordinate system. For a pedal cycle, compute both feet from opposite crank angles, then solve the leg poses from the hips to those endpoints. Preserve segment lengths and consistent joint bends.
 

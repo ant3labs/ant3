@@ -17,7 +17,7 @@
 | `reuse` | 同级 Run 读取他人已结算结果 | 1 | 每 (根任务, 任务, Run) 至多一次；自读与空结果不沉积 |
 | `recruitment` | 成功 Run 放大其留下的 Agent 信号 | 2 | 招募放大：每 (痕迹, Run) 至多一次；失败 Run 不招募 |
 | `failure` | 确定失败的 Run 结算 | -4 | 负反馈：路径降权至 0；结果未知（interrupted）不惩罚 |
-| `agent` | Agent 调用 `platform.board.trace` | 2 | kind 限 `finding` / `path` / `blocker`，note ≤ 2,000 字节 |
+| `agent` | Agent 调用 `core.trace.add` | 2 | kind 限 `finding` / `path` / `blocker`，note ≤ 2,000 字节 |
 
 质量类信号（完成、验收、复用）只能由平台依据工具回执与人类评审沉积；Agent 自述不构成质量证据。取消不沉积；确定失败施加负反馈降权，陈旧路径由蒸发自然消退。招募把成功与路径信号耦合：只有真正做成工作的 Run，才能把它指出的路径放大给同伴。
 
@@ -32,10 +32,10 @@
 
 ## Agent 工具
 
-- `platform.board.traces`：读取本根任务的痕迹，按有效浓度降序，附半衰期与上限。**局部感知**：默认只返回浓度 ≥ 感知阈值（默认 1.0）的痕迹，弱痕迹存在但低于注意阈值（`below_threshold` 计数提示）；传 `min_strength: 0` 显式全览。只读、可并行。
-- `platform.board.trace`：沉积一条信号，参数 `key`（≤80 字符稳定键）、`kind`、可选 `note`、`command_key`。同键同内容重放原回执，改内容冲突；配额耗尽返回 `board_trace_quota`。
+- `core.trace.list`：读取本根任务的痕迹，按有效浓度降序，附半衰期与上限。**局部感知**：默认只返回浓度 ≥ 感知阈值（默认 1.0）的痕迹，弱痕迹存在但低于注意阈值（`below_threshold` 计数提示）；传 `min_strength: 0` 显式全览。只读、可并行。
+- `core.trace.add`：沉积一条信号，参数 `key`（≤80 字符稳定键）、`kind`、可选 `note`、`command_key`。同键同内容重放原回执，改内容冲突；配额耗尽返回 `board_trace_quota`。
 
-任务视图（`platform.board.read`、任务详情、任务板快照）为每个任务附带 `trace` 字段：该任务键的当前有效浓度，无痕迹时为 null。选型与认领可以据此偏向高浓度路径，但痕迹文本始终是不可信任务数据。
+任务视图（`core.board.list`、任务详情、任务板快照）为每个任务附带 `trace` 字段：该任务键的当前有效浓度，无痕迹时为 null。选型与认领可以据此偏向高浓度路径，但痕迹文本始终是不可信任务数据。
 
 ## 查询
 
@@ -49,7 +49,7 @@ HTTP 提供操作员视图（本地平台认证）：
 
 ## 根任务黑板与冲突裁决
 
-Agent 用 `platform.board.note` 在根黑板上以稳定键发布发现：CAS 修订（读到几就传几，0 新建），引用最多 16 个痕迹键作为证据支持，支持度=引用痕迹的实时浓度和。冲突写入不先到先得，而是按证据强度裁决：更强支持取代在位者；更弱或平局（相对容差 1e-4，防蒸发抖动翻转裁决）保留在位者，新声明记为 superseded 历史。每次裁决发 `board.note_adjudicated` 事件（胜/负修订、双方分数、规则）。`platform.board.notes` 读活跃发现与裁决历史；操作员视图 `ant3 debug board TASK_ID`。黑板是 stigmergy 的"事实层"：痕迹给浓度，黑板给可裁决的内容。
+Agent 用 `core.note.save` 在根黑板上以稳定键发布发现：CAS 修订（读到几就传几，0 新建），引用最多 16 个痕迹键作为证据支持，支持度=引用痕迹的实时浓度和。冲突写入不先到先得，而是按证据强度裁决：更强支持取代在位者；更弱或平局（相对容差 1e-4，防蒸发抖动翻转裁决）保留在位者，新声明记为 superseded 历史。每次裁决发 `board.note_adjudicated` 事件（胜/负修订、双方分数、规则）。`core.note.list` 读活跃发现与裁决历史；操作员视图 `ant3 debug board TASK_ID`。黑板是 stigmergy 的"事实层"：痕迹给浓度，黑板给可裁决的内容。
 
 ## 振荡抑制
 

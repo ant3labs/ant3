@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 2 已完成 Worker 工具装配收拢及运行回归，权限遗留问题已登记，全量改名策略已确定
+状态：阶段 3 名称迁移完成，iOS 真机构建验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -877,6 +877,21 @@ Native 和 ACP 均完成真实产品调用。多设备远程 Scratch 的真实�
 按 `0.6` 和阶段 0 基线的映射更新可改名工具的 ToolSpec 和 Plugin manifest。第一批覆盖 Core、Workspace、Filesystem、Shell、Web 和来源工具。`tool_load`、`skill_load`、`browser`、`computer_use` 保持固定名称。
 
 本阶段只改变可改名工具的名称和目录描述，不同时改变业务参数。退出条件是每个可改名 ToolSpec、Plugin manifest 和权限判断只保留一个目标名称，四个固定入口继续使用原名称。
+
+此次直接切换阶段 0 清单中的 50 个 Agent 工具名称（包括仅宿主内部使用的 `core.board.claim`），20 个 Operator MCP 工具名称及 Knowledge/History 的 MCP 导出。Skill bundle 的动态资源读取工具同步采用 `skill.resource.read.<bundle_id>`，仍各自只提供获授权的资源。Provider 对工具名称做协议所需的可逆编码，Harness、回执和 UI 继续使用 canonical 名称。
+
+`information_source_record` 在阶段 5 引入 Runtime 自动登记时删除；`workspace.artifact.import` 同样留给阶段 5 拆分参数，阶段 3 的 `workspace.file.write` 仍支持原参数及 Artifact 导入分支。
+
+Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 ID（例如 data_analysis）是设置契约中的分类字段，沿用原值；权限判断使用新工具名称并映射到现有分类。持久化的日程和技能命令幂等作用域也沿用原值，避免名称迁移后重复应用既有命令。阶段 4 继续治理工具目录、权限和 Preset 的语义关系。
+
+#### 阶段 3 实施与验收（2026-12-24）
+
+- 内核完整工作区原生 `cargo check --locked --workspace --all-targets`、严格 Clippy、离线 `quickstart`、Storage 与依赖边界检查通过。
+- 使用独立数据目录及 Arche `gpt-6-luna` 经 Server API 执行 Native Board Run `57df0ecbcff146f48e6642767a6ca41e`，实际完成 `knowledge.search`、`history.lookup`、`workspace.file.list`、`file.write`、`file.read`、`shell.run`、`source.catalog`、`core.board.progress`。索引和历史均命中预置资料，文件写后读回 `CANONICAL-4831`，Shell 返回 `canonical-shell`。独立审查 Run `f6aef6c33e4c4fdb943dc18fbed5d854` 调用 `core.audit.read` 与 `core.audit.submit`，提交接受。
+- Native Direct Run `745313dc75c1464ea1374b1023f3a779` 成功调用固定名 `skill_load`，返回 `file.read` 等新名称，实际调用 `skill.resource.read.ant3.skills.development` 读取 inventory 和 `web.read` 读取公开网页。默认 Worker 的授权目录包含 `browser`、`computer_use`，不包含旧的 `read`、`bash` 等工具名。渐进加载 `tool_load` 固定名未变，由可选 `progressive-tools` 服务启用，默认 Worker 直接提供完整的授权目录，因此本次常规 Run 未执行该入口。
+- ACP 通过 Arche `gpt-6-luna` 执行 Run `f4921bad903b43d6b7e3c5bb01bb8198`，实际通过 `ant3_colony_environment` 调用点分名称。首次历史检索将检索词误作 project 过滤条件，返回空结果；补跑 Run `bf2a576765ee4d18b9ffccc0aac0284a` 明确项目路径及检索词，`knowledge.search` 返回索引条目，`history.lookup` 返回 `MAPLE-4831`，两次 ACP Run 均完成。这也记录了后续参数语义治理的实际案例。
+- Operator MCP stdio 的只读目录 11 项、写权限目录 20 项均采用 `operator.*`。`operator.preset.list` 正常返回 Preset，旧名 `snapshot` 返回 JSON-RPC `-32602`。内置 Harness Doctor 通过。
+- App 同步 `apps/macos/src/chat.rs`、`apps/ios/Ant3/Runtime/Activity.swift` 和 `apps/ios/Ant3/Workshop/TimelineView.swift` 的工具事件及审批展示。App 原生 Cargo 全工作区锁定检查通过，macOS Debug 包构建通过，iOS 改动文件 Swift 语法解析通过。当前机器只有 Command Line Tools，完整 iOS Xcode 构建、安装及客户端界面验收待补。远程 Worker 与权限路由验收纳入阶段 4。
 
 ### 阶段 4 · 同步能力目录、权限和 Preset
 

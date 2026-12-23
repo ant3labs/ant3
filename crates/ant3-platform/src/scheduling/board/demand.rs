@@ -202,10 +202,10 @@ fn probe(
     for (seq, query, url, blocked, raw_links, has_text, tool) in
         store.database().demand_probe_observations(run, start)?
     {
-        if tool == "platform.board.delivery" {
+        if tool == "core.delivery.submit" {
             break;
         }
-        if tool == "web_search"
+        if tool == "web.search"
             && let Some(query) = query
         {
             let query = query.split_whitespace().collect::<Vec<_>>().join(" ");

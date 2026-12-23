@@ -62,7 +62,7 @@ pub fn id(value: &str) -> &str {
     task_id_suffix(value).unwrap_or(value)
 }
 
-const NATIVE_ACCEPTANCE: &str = "完成用户给出的目标和约束，提供可核对的结果。需要交付文件时，将文件通过 platform.workspace.publish 发布，并在回复中注明交付内容。";
+const NATIVE_ACCEPTANCE: &str = "完成用户给出的目标和约束，提供可核对的结果。需要交付文件时，将文件通过 workspace.artifact.publish 发布，并在回复中注明交付内容。";
 
 pub fn task(value: &Value, acknowledgement: Option<&str>) -> String {
     let lang = Language::terminal();

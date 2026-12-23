@@ -175,7 +175,7 @@ pub(super) async fn service(
                 return Err(fault(400, "invalid_artifact"));
             }
             let id = workspaces::digest(serde_json::to_vec(&(&name, &digest))?);
-            store.remote_tool_permit(&lease, "publish_file", &id, &digest)?;
+            store.remote_tool_permit(&lease, "workspace.scratch.publish", &id, &digest)?;
             let input = ant3_plugin_api::workspace::PublishInput {
                 name: name.clone(),
                 path: Some(name),
@@ -188,7 +188,7 @@ pub(super) async fn service(
                 store,
                 &lease,
                 worker,
-                "publish_file",
+                "workspace.scratch.publish",
                 &id,
                 json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}),
             )?;

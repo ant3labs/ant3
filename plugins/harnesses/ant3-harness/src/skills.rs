@@ -279,10 +279,7 @@ impl FileBundle {
         self.text(&item.path)
     }
     pub fn resource_tool_name(&self) -> String {
-        format!(
-            "skill_read_{}_resource",
-            self.manifest.id.replace(['-', '.'], "_")
-        )
+        format!("skill.resource.read.{}", self.manifest.id)
     }
     pub fn resource_tool(&self) -> Arc<dyn Tool> {
         Arc::new(ResourceReader {

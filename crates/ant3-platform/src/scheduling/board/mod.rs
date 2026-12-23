@@ -128,7 +128,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
                 let output = &item["output"]["content"];
                 let name = item["call"]["name"].as_str()?;
                 if output["error"].is_null()
-                    && !matches!(name, "bash" | "exec_command" | "write_stdin" | "write" | "edit" | "platform.workspace.publish")
+                    && !matches!(name, "shell.run" | "shell.start" | "shell.session" | "file.write" | "file.edit" | "workspace.artifact.publish")
                 {
                     return None;
                 }
@@ -190,7 +190,7 @@ impl Store {
             .ok_or_else(|| fault(400, "invalid_board_task"))?;
         let mut input = task_prompt(t);
         if let Some(recovery) = self.database().board_recovery(task_id)? {
-            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web_fetch and expected_digest. Check existing notes and fill only remaining gaps.\n");
+            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web.read and expected_digest. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
         let previous_files = self.database().previous_continuation(task_id)?;
@@ -198,7 +198,7 @@ impl Store {
             input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
             let prior = delivery::prior_workspaces_storage(self, task_id, before)?;
             if !prior.is_empty() {
-                input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use platform.workspace.read_artifact with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");
+                input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use workspace.artifact.read with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");
                 input.push_str(&serde_json::to_string(&prior)?);
             }
         }
@@ -227,7 +227,7 @@ impl Store {
             input.push_str(&shared.to_string());
             input.push_str(&delivery::index_storage(self, root)?.to_string());
         } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
-            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via platform.board.result and inspect relevant published IDs via platform.workspace.read_artifact when available. Check the board if truncated.\n");
+            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via core.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
         }
         for answer in self
@@ -1156,8 +1156,8 @@ impl Store {
         let source = ant3_plugin_api::execution::Configuration::from_snapshot(
             &serde_json::from_str(&source_snapshot)?,
         )?;
-        if source.allows_tool(true, permissions.queen, "web_fetch")
-            || !config.allows_tool(false, permissions.worker, "web_fetch")
+        if source.allows_tool(true, permissions.queen, "web.read")
+            || !config.allows_tool(false, permissions.worker, "web.read")
         {
             return Ok(false);
         }

@@ -747,7 +747,7 @@ pub fn recent_web_fetch(
     since: i64,
     url: &str,
 ) -> PResult<Option<(i64, String)>> {
-    Ok(tx.query_row("SELECT e.at,json_extract(e.body,'$.data.output.content') FROM board_members m JOIN events e ON e.subject=m.run_id WHERE m.root_id=?1 AND m.run_id<>?2 AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch' AND json_extract(e.body,'$.data.call.arguments.url')=?4 AND json_extract(e.body,'$.data.output.content.text') IS NOT NULL AND json_extract(e.body,'$.data.output.content.needs_render') IS NOT 1 AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown' ORDER BY e.seq DESC LIMIT 1", rusqlite::params![root,run,since,url], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
+    Ok(tx.query_row("SELECT e.at,json_extract(e.body,'$.data.output.content') FROM board_members m JOIN events e ON e.subject=m.run_id WHERE m.root_id=?1 AND m.run_id<>?2 AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web.read' AND json_extract(e.body,'$.data.call.arguments.url')=?4 AND json_extract(e.body,'$.data.output.content.text') IS NOT NULL AND json_extract(e.body,'$.data.output.content.needs_render') IS NOT 1 AND json_extract(e.body,'$.data.call.arguments.byte_offset') IS NULL AND coalesce(json_extract(e.body,'$.data.call.arguments.format'),'markdown')='markdown' ORDER BY e.seq DESC LIMIT 1", rusqlite::params![root,run,since,url], |row| Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
 pub fn peer_web_receipt(
@@ -762,7 +762,7 @@ pub fn peer_web_receipt(
             "SELECT e.at,json_extract(e.body,'$.data.output.content')
              FROM board_members m JOIN events e ON e.subject=m.run_id
              WHERE m.root_id=?1 AND m.run_id<>?2 AND e.kind='execution.tool_completed'
-               AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web_fetch'
+               AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web.read'
                AND json_extract(e.body,'$.data.call.arguments.url')=?4
                AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL
                AND (json_extract(e.body,'$.data.output.content.error') IS NOT NULL OR
@@ -782,7 +782,7 @@ pub fn clarification_answer(
     run: &str,
     task: &str,
 ) -> PResult<Option<String>> {
-    Ok(tx.query_row("SELECT i.text FROM runs r JOIN task_inputs i ON i.run_id=r.id AND i.question_id=json_extract(r.report,'$.question.id') WHERE r.id=?1 AND NOT EXISTS(SELECT 1 FROM run_approvals WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_followups WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM task_inputs WHERE run_id=?1 AND question_id IS NULL) AND NOT EXISTS(SELECT 1 FROM board_tasks WHERE source_run_id=?1) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='execution.tool_started' AND json_extract(body,'$.data.name') NOT IN ('platform.run.ask_user','tool_load','skill_load')) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?2 AND kind='board.task_transferred')", rusqlite::params![run,task], |row| row.get(0)).optional()?)
+    Ok(tx.query_row("SELECT i.text FROM runs r JOIN task_inputs i ON i.run_id=r.id AND i.question_id=json_extract(r.report,'$.question.id') WHERE r.id=?1 AND NOT EXISTS(SELECT 1 FROM run_approvals WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM run_followups WHERE run_id=?1) AND NOT EXISTS(SELECT 1 FROM task_inputs WHERE run_id=?1 AND question_id IS NULL) AND NOT EXISTS(SELECT 1 FROM board_tasks WHERE source_run_id=?1) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='execution.tool_started' AND json_extract(body,'$.data.name') NOT IN ('session.ask_user','tool_load','skill_load')) AND NOT EXISTS(SELECT 1 FROM events WHERE subject=?2 AND kind='board.task_transferred')", rusqlite::params![run,task], |row| row.get(0)).optional()?)
 }
 
 pub fn close_input_cursor(tx: &Transaction<'_>, run: &str) -> PResult<()> {

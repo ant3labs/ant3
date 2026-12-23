@@ -1,7 +1,6 @@
 //! Shared selection and authorization of Knowledge/Memory for native and ACP Runs.
 use super::{
-    factories::{self, ContextTransport},
-    grants,
+    factories, grants,
     hosts::{history_host, knowledge_host},
 };
 use crate::Host;
@@ -45,16 +44,11 @@ impl ContextTools {
     pub(crate) fn guidance(self, store: &Host, external: bool) -> PResult<String> {
         let mut result = String::new();
         if self.knowledge {
-            let tool = if external {
-                ant3_knowledge::MCP_TOOL_NAME
-            } else {
-                ant3_knowledge::TOOL_NAME
-            };
             result.push_str(
                 &ant3_knowledge::guidance(
                     knowledge_host(store).as_ref(),
                     external,
-                    tool,
+                    ant3_knowledge::TOOL_NAME,
                     crate::prompts::COLONY_MEMORY_GUIDANCE.text,
                 )
                 .map_err(|error| fault(500, &error))?,
@@ -75,11 +69,8 @@ impl ContextTools {
         if self.is_empty() {
             return Ok(Vec::new());
         }
-        let authorized = grants::authorize_context(
-            host,
-            run,
-            factories::context_plugins(store, run, self, ContextTransport::Native),
-        )?;
+        let authorized =
+            grants::authorize_context(host, run, factories::context_plugins(store, run, self))?;
         Ok(authorized.iter().cloned().map(grants::tool).collect())
     }
 
@@ -88,7 +79,7 @@ impl ContextTools {
         let tools = grants::authorize_context(
             &mut host,
             run,
-            factories::context_plugins(store, run, self, ContextTransport::Mcp),
+            factories::context_plugins(store, run, self),
         )?;
         Ok((host, tools))
     }
@@ -134,7 +125,7 @@ impl AcpContextProvider for ContextHost {
             has_history: selection.history,
             history_guidance: selection
                 .history
-                .then(|| ant3_memory::guidance(ant3_memory::MCP_TOOL_NAME)),
+                .then(|| ant3_memory::guidance(ant3_memory::TOOL_NAME)),
         }))
     }
 }

@@ -41,12 +41,12 @@ impl AntKind {
         workspace_tool
             || matches!(
                 name,
-                "update_plan"
-                    | "platform.workspace.publish"
-                    | "platform.board.read"
-                    | "platform.board.claim"
-                    | "platform.board.delivery"
-                    | "platform.board.result"
+                "session.plan.update"
+                    | "workspace.artifact.publish"
+                    | "core.board.list"
+                    | "core.board.claim"
+                    | "core.delivery.submit"
+                    | "core.board.result"
             )
     }
 }

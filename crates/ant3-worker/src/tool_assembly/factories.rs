@@ -236,32 +236,17 @@ pub(super) fn interaction_plugins(
         .map_err(|error| fault(500, &error))
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum ContextTransport {
-    Native,
-    Mcp,
-}
-
 pub(super) fn context_plugins(
     store: &Host,
     run: &str,
     selection: ContextTools,
-    transport: ContextTransport,
 ) -> Vec<StaticPlugin> {
     let mut plugins = Vec::new();
     if selection.knowledge {
-        let host = knowledge_host(store);
-        plugins.push(match transport {
-            ContextTransport::Native => ant3_knowledge::plugin(host, run),
-            ContextTransport::Mcp => ant3_knowledge::mcp_plugin(host, run),
-        });
+        plugins.push(ant3_knowledge::plugin(knowledge_host(store), run));
     }
     if selection.history {
-        let host = history_host(store);
-        plugins.push(match transport {
-            ContextTransport::Native => ant3_memory::plugin(host, run),
-            ContextTransport::Mcp => ant3_memory::mcp_plugin(host, run),
-        });
+        plugins.push(ant3_memory::plugin(history_host(store), run));
     }
     plugins
 }

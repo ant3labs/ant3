@@ -426,8 +426,8 @@ struct ToolStats {
 impl ToolStats {
     fn record(&mut self, span: &mut Span, result: &Value, at: i64, failed: bool) {
         self.calls += 1;
-        let command = matches!(span.name.as_str(), "exec_command" | "write_stdin");
-        if span.name == "write_stdin"
+        let command = matches!(span.name.as_str(), "shell.start" | "shell.session");
+        if span.name == "shell.session"
             && let Some(streak) = result["empty_polls"].as_i64()
         {
             let idle = result["idle_ms"].as_i64().unwrap_or_default();
@@ -796,7 +796,7 @@ fn next_run(
                             .push(KeyValue::new("ant3.skill.status", status.to_owned()));
                     }
                     tools.record(&mut span, result, at, failed);
-                    if span.name == "web_search" {
+                    if span.name == "web.search" {
                         for key in ["new_urls", "relevant_results"] {
                             if let Some(n) = result[key].as_i64() {
                                 span.attributes
@@ -812,7 +812,7 @@ fn next_run(
                             ));
                         }
                     }
-                    if span.name == "web_fetch" {
+                    if span.name == "web.read" {
                         let reuse = match result["reuse_scope"].as_str() {
                             Some("peer") => "peer",
                             Some("run") => "run",
@@ -827,7 +827,7 @@ fn next_run(
                         ]);
                     }
                     let mut receipt = json!({"changed":data["output"]["changed"],"failed":failed});
-                    if span.name == "platform.board.audit.report" && !failed {
+                    if span.name == "core.audit.submit" && !failed {
                         receipt["verdict"] = data["call"]["arguments"]["status"].clone();
                     }
                     for key in [

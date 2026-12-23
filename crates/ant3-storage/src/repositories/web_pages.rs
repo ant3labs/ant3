@@ -82,7 +82,7 @@ pub fn recovery_tx(tx: &Transaction<'_>, id: &str, cycle: i64) -> PResult<Option
             json_extract(body,'$.data.output.content.start_byte'),
             substr(json_extract(body,'$.data.output.content.text'),1,220)
          FROM events WHERE subject=? AND kind='execution.tool_completed'
-           AND json_extract(body,'$.data.call.name')='web_fetch'
+           AND json_extract(body,'$.data.call.name')='web.read'
            AND json_extract(body,'$.data.output.content.source') LIKE 'https://%'
            AND json_extract(body,'$.data.output.content.text')!=''
            AND coalesce(json_extract(body,'$.data.output.content.needs_render'),0)=0

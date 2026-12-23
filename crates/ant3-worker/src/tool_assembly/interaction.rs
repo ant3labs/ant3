@@ -133,9 +133,9 @@ impl Frames {
                     o.call.name.as_str(),
                     "browser"
                         | "computer_use"
-                        | "visual_inspect"
-                        | "render_preview"
-                        | "data_analysis"
+                        | "image.inspect"
+                        | "document.preview"
+                        | "data.analyze"
                 ) && o.output.content["frame_id"] == *id
             })
             .map(|o| &o.call);

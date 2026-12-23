@@ -123,7 +123,7 @@ fn search_page(
         || options.modified_since.is_some()
         || options.modified_before.is_some();
     if (query.is_empty() && !filtered)
-        || (filtered && (name != "find" || options.exact_name))
+        || (filtered && (name != "file.find" || options.exact_name))
         || options
             .extensions
             .iter()
@@ -132,8 +132,8 @@ fn search_page(
         || options.context > 3
         || options.max_depth == Some(0)
         || (options.exact_name
-            && (name != "find" || query.contains('/') || matches!(query, "." | "..")))
-        || (name == "find" && (options.context != 0 || options.whole_word))
+            && (name != "file.find" || query.contains('/') || matches!(query, "." | "..")))
+        || (name == "file.find" && (options.context != 0 || options.whole_word))
     {
         return Err(Error::new("invalid_arguments"));
     }
@@ -225,7 +225,7 @@ fn search_page(
             Some(pos) => pos.line,
             None => 0,
         };
-        if line_start > 0 && (name != "grep" || !entry.file_type().is_file()) {
+        if line_start > 0 && (name != "file.grep" || !entry.file_type().is_file()) {
             return Err(stale_cursor());
         }
         let named = options.exact_name && entry.depth() > 0 && entry.file_name() == query;
@@ -243,7 +243,7 @@ fn search_page(
             }
             continue;
         }
-        if name == "find" {
+        if name == "file.find" {
             if named || (!options.exact_name && path.contains(query)) {
                 if filtered {
                     if !options.extensions.is_empty()
@@ -363,12 +363,12 @@ fn search_page(
 pub(super) fn spec(name: &str) -> ToolSpec {
     let string = json!({"type":"string","minLength":1});
     let (description, properties, required) = match name {
-        "find" | "grep" => {
+        "file.find" | "file.grep" => {
             let mut fields = json!({"query":string,"path":string,"suffix":string,
                     "include_generated":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},
                     "cursor":{"type":"string","description":"Repeat the same search with next_cursor until null, even after an empty page. Restart after project changes."}});
             fields["max_depth"] = json!({"type":"integer","minimum":1,"description":"Limit traversal relative to path. Start shallow for broad discovery."});
-            let description = if name == "find" {
+            let description = if name == "file.find" {
                 fields["extensions"] =
                     json!({"type":"array","items":{"type":"string"},"maxItems":64});
                 for field in [
@@ -389,7 +389,7 @@ pub(super) fn spec(name: &str) -> ToolSpec {
             (
                 description,
                 fields,
-                if name == "find" { "" } else { "query" },
+                if name == "file.find" { "" } else { "query" },
             )
         }
         _ => unreachable!(),

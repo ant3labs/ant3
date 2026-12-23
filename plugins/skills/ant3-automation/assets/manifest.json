@@ -13,15 +13,15 @@
   "workflows": {
     "task_scheduling": {
       "initial_tools": [
-        "platform.schedule.list",
-        "platform.schedule.change"
+        "schedule.list",
+        "schedule.change"
       ],
       "resources": []
     },
     "skill_creator": {
       "initial_tools": [
-        "platform.skill.list",
-        "platform.skill.save"
+        "skill.list",
+        "skill.save"
       ],
       "resources": []
     }
@@ -33,7 +33,7 @@
         "soldier"
       ],
       "required_tools": [
-        "platform.schedule.change"
+        "schedule.change"
       ]
     },
     "skill_creator": {

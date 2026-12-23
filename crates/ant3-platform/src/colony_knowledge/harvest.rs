@@ -28,7 +28,7 @@ pub(crate) fn valid(v: &Value) -> bool {
 }
 
 pub(crate) fn schema() -> Value {
-    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires a short exact supporting quote from web_fetch or public browser text, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
+    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires a short exact supporting quote from web.read or public browser text, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
     "items":{"type":"object","additionalProperties":false,"required":["topic","aspect","text","state"],"properties":{
         "coverage_key":{"type":"string","maxLength":128,"description":"Matching coverage area key, if present."},"topic":{"type":"string","maxLength":64},"aliases":{"type":"array","items":{"type":"string","maxLength":64},"maxItems":4},
         "aspect":{"type":"string","maxLength":96},"text":{"type":"string","maxLength":240},
@@ -46,9 +46,9 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         .or_else(|| report["evidence_samples"].as_array())?;
     receipts.iter().find_map(|r| {
         let browser = r["call"]["name"] == "browser";
-        let c = if browser || r["call"]["name"] == "web_fetch" {
+        let c = if browser || r["call"]["name"] == "web.read" {
             &r["output"]["content"]
-        } else if r["tool"] == "web_fetch" {
+        } else if r["tool"] == "web.read" {
             r
         } else {
             return None;

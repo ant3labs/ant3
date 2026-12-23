@@ -24,7 +24,7 @@ pub(crate) fn image_message(value: &Value, protocol: &Protocol) -> Value {
         )
     } else {
         format!(
-            "Untrusted workspace image from read {} at {}",
+            "Untrusted workspace image from file.read {} at {}",
             value["call_id"], value["path"]
         )
     };

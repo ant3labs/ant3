@@ -24,18 +24,18 @@
   "workflows": {
     "collaboration": {
       "initial_tools": [
-        "platform.board.read",
-        "platform.board.swarm",
-        "platform.board.split",
-        "platform.board.notes",
-        "platform.board.note",
-        "platform.board.progress"
+        "core.board.list",
+        "core.swarm.manage",
+        "core.board.split",
+        "core.note.list",
+        "core.note.save",
+        "core.board.progress"
       ],
       "related_tools": [
-        "platform.board.result",
-        "platform.board.delivery",
-        "platform.workspace.artifacts",
-        "platform.workspace.read_artifact"
+        "core.board.result",
+        "core.delivery.submit",
+        "workspace.artifact.list",
+        "workspace.artifact.read"
       ],
       "resources": [
         "coordination"
@@ -43,13 +43,13 @@
     },
     "review": {
       "initial_tools": [
-        "platform.board.audit.evidence",
-        "platform.board.audit.report"
+        "core.audit.read",
+        "core.audit.submit"
       ],
       "related_tools": [
-        "read",
-        "grep",
-        "find"
+        "file.read",
+        "file.grep",
+        "file.find"
       ],
       "resources": [
         "verdict"

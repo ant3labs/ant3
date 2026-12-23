@@ -1,8 +1,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-pub const ASK_TOOL: &str = "platform.run.ask_user";
-pub const WAIT_TOOL: &str = "platform.run.wait";
+pub const ASK_TOOL: &str = "session.ask_user";
+pub const WAIT_TOOL: &str = "session.wait";
 
 pub const RUN_WAIT_MIN_SECONDS: i64 = 5;
 pub const RUN_WAIT_REASON_CHARS: usize = 240;

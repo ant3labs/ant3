@@ -139,7 +139,7 @@ pub(crate) fn attach_images(store: &Host, root: &Path, input: &mut ant3::ModelIn
         .flatten();
     let mut images = Vec::new();
     let mut budget = 8 * 1024 * 1024;
-    for item in items.filter(|item| item.call.name == "read") {
+    for item in items.filter(|item| item.call.name == "file.read") {
         let content = &mut item.output.content;
         let Some(media) = content["image_type"].as_str() else {
             continue;
@@ -303,7 +303,7 @@ impl<'a> LocalWorkspace<'a> {
                     Some(version)=>json!({"path":input.path,"content":input.content,"expected_digest":version}),
                     None=>json!({"path":input.path,"content":input.content,"create_only":true}),
                 };
-                ant3_filesystem::text::run(&crate::tool_assembly::ToolHost {store:self.store.clone(),run:run.into()}, &root,"write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
+                ant3_filesystem::text::run(&crate::tool_assembly::ToolHost {store:self.store.clone(),run:run.into()}, &root,"file.write",args,ant3::CancellationToken::new()).map_err(|e|fault(409,&e.code))?;
                 return change.finish(&digest(&input.content));
             }
             std::fs::create_dir_all(path.parent().unwrap()).map_err(io)?;

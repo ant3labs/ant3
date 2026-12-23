@@ -299,7 +299,7 @@ impl Research {
         }
         if self.stale >= 2 || self.diminishing() {
             page["guidance"] = json!(
-                "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change path: use another query or search-template site from information_sources, DeepSeek Search (engine \"deepseek\") when configured, or browser for JavaScript/interactive search pages. Disclose unresolved gaps."
+                "Repeated low-yield searches. If the key claims are supported, synthesize now. Otherwise name the remaining gap and change path: use another query or search-template site from source.catalog, DeepSeek Search (engine \"deepseek\") when configured, or browser for JavaScript/interactive search pages. Disclose unresolved gaps."
             );
         }
     }
@@ -345,8 +345,8 @@ impl Action {
             .cloned()
             .ok_or_else(|| {
                 Error::new("source_not_observed").explain(
-                    "Use a digest returned by a readable web_fetch in this Run before recording the source.",
-                    json!({"field":"digest","required_receipt":"readable web_fetch"}),
+                    "Use a digest returned by a readable web.read in this Run before recording the source.",
+                    json!({"field":"digest","required_receipt":"readable web.read"}),
                 )
             })?;
         if useful.recorded.contains(&host) {
@@ -377,14 +377,14 @@ impl Action {
         cancel: CancellationToken,
     ) -> Result<Value> {
         let mut bounded;
-        let args = if self.name == "web_fetch" && args.get("max_bytes").is_none() {
+        let args = if self.name == "web.read" && args.get("max_bytes").is_none() {
             bounded = args.clone();
             bounded["max_bytes"] = json!(self.useful.lock().await.default_limit(args));
             &bounded
         } else {
             args
         };
-        let token: Option<Arc<str>> = if self.name == "web_search" && deepseek_engine(args) {
+        let token: Option<Arc<str>> = if self.name == "web.search" && deepseek_engine(args) {
             let endpoint = api::endpoint(self.store.as_ref())?;
             Some(api::token(self.store.as_ref(), &endpoint)?.into())
         } else {
@@ -396,7 +396,7 @@ impl Action {
                 fetch_document(url, api_query, token.as_deref()).await
             })
             .await;
-        if self.name == "web_fetch" {
+        if self.name == "web.read" {
             let mut research = self.useful.lock().await;
             match &mut result {
                 Ok(page) => {
@@ -430,7 +430,7 @@ impl Action {
         cancel: CancellationToken,
         fetch: impl AsyncFn(reqwest::Url, Option<&str>) -> Result<WebSource>,
     ) -> Result<Value> {
-        let searching = self.name == "web_search";
+        let searching = self.name == "web.search";
         let mut targets = if searching {
             search::endpoints(self.store.as_ref(), args, configured())?
         } else {

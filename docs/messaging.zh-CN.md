@@ -18,7 +18,7 @@
 
 Preset 可显式绑定 `platform.messaging@1.0.0`，内置目录返回种类 `organization`、工具契约及内容摘要。发布时固定完整快照；同 ID 的外部包会被拒绝。
 
-`platform.messaging.send({recipient_id,text,key})` 只接受接收者、正文和幂等 key。发送实例、来源 Run 与因果关系由宿主推导；Agent 不能在参数中自称其他身份。当前来源必须为未请求取消的运行中 Run，实例为 busy，并绑定宿主支持的精确能力快照。
+`core.message.send({recipient_id,text,key})` 只接受接收者、正文和幂等 key。发送实例、来源 Run 与因果关系由宿主推导；Agent 不能在参数中自称其他身份。当前来源必须为未请求取消的运行中 Run，实例为 busy，并绑定宿主支持的精确能力快照。
 
 接收者必须与发送者同一 Agent 池，或发送者当前持有根任务范围。向池外接收者发送即**根任务招募**：接纳事务把发送者的根任务范围授予接收者（`board.peer_recruited`），使其成为同根协作成员。消息消费产生的后续发送继承前置消息 ID、根关联 ID 和深度。操作者发送使用本地 token 身份，不伪造 Agent 来源，可显式填写关联/前置消息；前置消息的上下文不可被覆盖。
 
@@ -43,11 +43,11 @@ Preset 可显式绑定 `platform.messaging@1.0.0`，内置目录返回种类 `or
 
 | 操作 | HTTP | CLI | MCP |
 | --- | --- | --- | --- |
-| 发送 | `POST /api/v1/agent-instances/{id}/messages` | `messages send ID --file message.json --key KEY` | `messages_send` |
-| 查询 | `GET /api/v1/messages?after=0&limit=50` | `messages list --after 0 --limit 50` | `messages_list` |
+| 发送 | `POST /api/v1/agent-instances/{id}/messages` | `messages send ID --file message.json --key KEY` | `operator.message.send` |
+| 查询 | `GET /api/v1/messages?after=0&limit=50` | `messages list --after 0 --limit 50` | `operator.message.list` |
 | 实例 Inbox / Outbox | 增加 `instance_id=ID&direction=inbox` 或 `outbox` | `--instance-id ID --direction inbox` | 同名字段 |
-| 详情 | `GET /api/v1/messages/{id}` | `messages show ID` | `messages_show` |
-| 处置 | `POST /api/v1/messages/{id}/actions` | `messages action ID discard --note TEXT --key KEY` | `messages_action` |
+| 详情 | `GET /api/v1/messages/{id}` | `messages show ID` | `operator.message.read` |
+| 处置 | `POST /api/v1/messages/{id}/actions` | `messages action ID discard --note TEXT --key KEY` | `operator.message.resolve` |
 
 HTTP 写请求需要 `Idempotency-Key`。发送返回 202；正文是 `{"text":"请检查交接资料"}`，可增加 `correlation_id`、`causation_id`。处置正文为 `{"action":"discard","note":"取消这个尚未派发的请求"}` 或 `resolve`。MCP 写操作需要 `--allow-write`；发送可能触发付费模型调用。
 

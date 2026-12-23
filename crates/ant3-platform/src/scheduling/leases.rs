@@ -228,7 +228,7 @@ impl Store {
             .effective_permissions_from_storage(self.database(), kind.unwrap_or(AntKind::Worker))?;
         if required.is_empty()
             || !crate::board::portable_tools(&required)
-            || (tool != "publish_file" && !required.iter().any(|name| name == tool))
+            || (tool != "workspace.scratch.publish" && !required.iter().any(|name| name == tool))
             || config.agent_only
             || !required
                 .iter()

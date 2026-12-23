@@ -56,27 +56,27 @@ pub enum SwarmAction {
 }
 
 pub const REQUIRED_TOOLS: &[&str] = &[
-    "read",
-    "write",
-    "edit",
-    "bash",
-    "web_fetch",
-    "web_search",
+    "file.read",
+    "file.write",
+    "file.edit",
+    "shell.run",
+    "web.read",
+    "web.search",
     "browser",
     "computer_use",
-    "visual_inspect",
-    "document_read",
-    "document_export",
-    "data_analysis",
-    "media_inspect",
-    "media_export",
-    "image_create",
+    "image.inspect",
+    "document.read",
+    "document.export",
+    "data.analyze",
+    "media.inspect",
+    "media.export",
+    "image.create",
 ];
 
 pub fn portable_tools(required: &[String]) -> bool {
     required
         .iter()
-        .all(|name| matches!(name.as_str(), "read" | "write" | "edit" | "bash"))
+        .all(|name| matches!(name.as_str(), "file.read" | "file.write" | "file.edit" | "shell.run"))
         && required
             .iter()
             .collect::<std::collections::BTreeSet<_>>()

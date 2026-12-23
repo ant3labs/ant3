@@ -713,7 +713,7 @@ impl crate::Database {
             if !dispatched || dispatch_stopping_tx(tx, &lease.run_id)? {
                 return Err(crate::fault(403, "remote_tool_denied"));
             }
-            if tool == "bash" && !reserve_remote_shell_tx(tx, key, digest, &lease.run_id)? {
+            if tool == "shell.run" && !reserve_remote_shell_tx(tx, key, digest, &lease.run_id)? {
                 return Err(crate::fault(409, "shell_already_reserved"));
             }
             crate::repositories::events::append_tx(

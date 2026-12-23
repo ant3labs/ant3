@@ -1,3 +1,3 @@
-Check page count, orientation and whether text extraction is meaningful. Use document_read for text and render_preview with page starting at 1 for visual checks. For image-only pages use authorized OCR on a page image, checking names and numbers against the original. Preserve page locations when quoting.
+Check page count, orientation and whether text extraction is meaningful. Use document.read for text and document.preview with page starting at 1 for visual checks. For image-only pages use authorized OCR on a page image, checking names and numbers against the original. Preserve page locations when quoting.
 
 For creation embed fonts covering the requested languages and maintain margins, line breaks and readable table widths. Inspect first, last, changed and dense pages. Check links separately from appearance. Reopen the delivered PDF and verify key strings, page count and downloadable format. Identify any pages or interactions not verified.

@@ -41,7 +41,7 @@ pub trait FilesystemHost: WorkspaceAccess {
 }
 
 pub fn plugin(host: Arc<dyn FilesystemHost>, root: PathBuf) -> StaticPlugin {
-    let tools = ["read", "write", "edit", "apply_patch", "find", "grep"]
+    let tools = ["file.read", "file.write", "file.edit", "file.patch", "file.find", "file.grep"]
         .into_iter()
         .map(|name| {
             Arc::new(FileTool {
@@ -64,12 +64,12 @@ struct FileTool {
 impl Tool for FileTool {
     fn spec(&self) -> ToolSpec {
         match self.name {
-            "find" | "grep" => search::spec(self.name),
+            "file.find" | "file.grep" => search::spec(self.name),
             name => text::spec(name),
         }
     }
     fn parallel_safe(&self) -> bool {
-        matches!(self.name, "read" | "find" | "grep")
+        matches!(self.name, "file.read" | "file.find" | "file.grep")
     }
     async fn execute(
         &self,
@@ -93,13 +93,13 @@ impl Tool for FileTool {
             .unwrap()
             .to_owned();
         tokio::task::spawn_blocking(move || {
-            if matches!(name, "find" | "grep") {
+            if matches!(name, "file.find" | "file.grep") {
                 return Ok(ToolOutput {
                     content: search::search(host.as_ref(), root, name, args, cancel)?,
                     changed: false,
                 });
             }
-            let change = if name != "read" {
+            let change = if name != "file.read" {
                 host.start_change(
                     &run,
                     &root,
@@ -109,7 +109,7 @@ impl Tool for FileTool {
             } else {
                 None
             };
-            if change.is_some() && name == "write" && args.get("expected_digest").is_none() {
+            if change.is_some() && name == "file.write" && args.get("expected_digest").is_none() {
                 args["create_only"] = json!(true);
             }
             let result = text::run(host.as_ref(), &root, name, args, cancel)?;

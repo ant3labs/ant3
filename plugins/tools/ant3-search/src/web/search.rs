@@ -56,7 +56,7 @@ pub(super) fn endpoints(
             })
         else {
             return Err(Error::new("unknown_search_engine").explain(
-                "Choose a domain from information_sources, omit engine for general web search, or use engine \"deepseek\" for DeepSeek Search.",
+                "Choose a domain from source.catalog, omit engine for general web search, or use engine \"deepseek\" for DeepSeek Search.",
                 Value::Null,
             ));
         };

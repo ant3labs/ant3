@@ -52,7 +52,7 @@ pub fn plugin(
         workspace: root.clone(),
         shell_cwd,
     })];
-    for name in ["exec_command", "write_stdin"] {
+    for name in ["shell.start", "shell.session"] {
         tools.push(Arc::new(sessions::SessionTool {
             host: host.clone(),
             run: run.into(),

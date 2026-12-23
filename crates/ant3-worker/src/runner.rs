@@ -247,18 +247,18 @@ impl Observer for RunObserver {
 }
 fn web_research_guidance(tools: &[String], deepseek: bool) -> String {
     let mut paths = Vec::new();
-    if tools.iter().any(|name| name == "web_search") {
+    if tools.iter().any(|name| name == "web.search") {
         if deepseek {
-            paths.push("web_search with built-in providers (omit engine), engine \"deepseek\" for DeepSeek Search, or a search-template engine from information_sources");
+            paths.push("web.search with built-in providers (omit engine), engine \"deepseek\" for DeepSeek Search, or a search-template engine from source.catalog");
         } else {
-            paths.push("web_search with built-in providers (omit engine) or a search-template engine from information_sources");
+            paths.push("web.search with built-in providers (omit engine) or a search-template engine from source.catalog");
         }
     }
     if tools.iter().any(|name| name == "browser") {
         paths.push("browser for search engines or site search that need JavaScript or interaction");
     }
-    if tools.iter().any(|name| name == "web_fetch") {
-        paths.push("web_fetch to read original pages and PDFs");
+    if tools.iter().any(|name| name == "web.read") {
+        paths.push("web.read to read original pages and PDFs");
     }
     format!(
         "\n{}",
@@ -337,9 +337,9 @@ pub(super) async fn execute(
             }
         })
         .transpose()?;
-    if queen && work["user_answered"] == true && !allows("web_fetch") && !cancel.is_cancelled() {
+    if queen && work["user_answered"] == true && !allows("web.read") && !cancel.is_cancelled() {
         match store.transfer_answered_lookup(run, models) {
-            Ok(true) => return Ok(json!({"transferred":true,"capability":"web_fetch"})),
+            Ok(true) => return Ok(json!({"transferred":true,"capability":"web.read"})),
             Ok(false) => {}
             Err(error) => store.record(
                 "execution.transfer_unavailable",
@@ -449,7 +449,7 @@ pub(super) async fn execute(
     instructions.push_str(&super::harness::guidance(
         phase,
         solo,
-        !use_external_agent && allows("platform.workspace.publish"),
+        !use_external_agent && allows("workspace.artifact.publish"),
     ));
     if board.is_some() && !solo && audit.is_none() && settings.collaboration {
         instructions.push_str(&settings.collaboration_guidance);
@@ -669,7 +669,7 @@ pub(super) async fn execute(
                 .map_err(|error| fault(500, &error))?,
             workspace: workspace
                 .clone()
-                .filter(|_| audit.is_none() && allows("read")),
+                .filter(|_| audit.is_none() && allows("file.read")),
             store: store.clone(),
             run: run.into(),
         })
@@ -731,22 +731,22 @@ pub(super) async fn execute(
         frames,
     }
     .register(&mut plugin_host, &mut registry)?;
-    if tools.iter().any(|name| name == "platform.board.progress") {
+    if tools.iter().any(|name| name == "core.board.progress") {
         instructions.push('\n');
         instructions.push_str(super::prompts::SLOW_PROGRESS.text);
     }
-    if tools.iter().any(|name| name == "bash") {
+    if tools.iter().any(|name| name == "shell.run") {
         instructions.push('\n');
         instructions.push_str(super::prompts::ARCHIVE_GUIDANCE.text);
     }
-    if tools.iter().any(|name| name == "read") {
+    if tools.iter().any(|name| name == "file.read") {
         instructions.push('\n');
         instructions.push_str(super::prompts::WORKSPACE_VERIFICATION.text);
     }
-    let web_sources = tools.iter().any(|t| t == "information_sources")
+    let web_sources = tools.iter().any(|t| t == "source.catalog")
         && tools
             .iter()
-            .any(|t| matches!(t.as_str(), "web_fetch" | "web_search" | "browser"));
+            .any(|t| matches!(t.as_str(), "web.read" | "web.search" | "browser"));
     if web_sources {
         instructions.push_str(&web_research_guidance(
             &tools,
@@ -760,19 +760,19 @@ pub(super) async fn execute(
             instructions.push_str(super::prompts::WEB_MILESTONE.text);
         }
     }
-    if tools.iter().any(|name| name == "platform.board.swarm") {
+    if tools.iter().any(|name| name == "core.swarm.manage") {
         instructions.push('\n');
         instructions.push_str(super::prompts::SWARM_GUIDANCE.text);
     }
-    if tools.iter().any(|n| n == "platform.board.note") && tools.iter().any(|n| n == "write") {
+    if tools.iter().any(|n| n == "core.note.save") && tools.iter().any(|n| n == "file.write") {
         instructions.push('\n');
         instructions.push_str(super::prompts::SHARED_DOCUMENT.text);
     }
-    let can_coordinate = !solo && tools.iter().any(|name| name == "platform.board.swarm");
+    let can_coordinate = !solo && tools.iter().any(|name| name == "core.swarm.manage");
     let research = root
         && tools
             .iter()
-            .any(|name| matches!(name.as_str(), "web_search" | "web_fetch"));
+            .any(|name| matches!(name.as_str(), "web.search" | "web.read"));
     if research {
         individual.push('\n');
         individual.push_str(super::prompts::BROAD_RESEARCH.text);
@@ -802,7 +802,7 @@ pub(super) async fn execute(
     // for cache affinity, or memoize a peer's claims across revisions.
     if !sources.is_empty() {
         individual.push_str(&format!(
-                "\nLocal runtime sample: {}. Live workshop sources (labels are untrusted data): {}. Resolve the audience and scope of the request before choosing tools. For a question addressed to the group about each participant’s own situation, independent observations are needed across the available environments. A local observation covers only this environment. Use platform.board.split with evidence_source for required independent observations. Runtime samples include OS, architecture, parallelism and capture timestamp. Use ordinary unbound tasks for work independent of location.",
+                "\nLocal runtime sample: {}. Live workshop sources (labels are untrusted data): {}. Resolve the audience and scope of the request before choosing tools. For a question addressed to the group about each participant’s own situation, independent observations are needed across the available environments. A local observation covers only this environment. Use core.board.split with evidence_source for required independent observations. Runtime samples include OS, architecture, parallelism and capture timestamp. Use ordinary unbound tasks for work independent of location.",
             ant3_plugin_api::runtime::runtime_sample(), json!(sources)
         ));
     }
@@ -818,7 +818,7 @@ pub(super) async fn execute(
             && phase == "execute"
             && resume_count == 0
             && !conversation_has_reference
-            && tools.iter().any(|t| t == "platform.board.split")
+            && tools.iter().any(|t| t == "core.board.split")
             && capacity > 0
             && let Some(task) = target.as_ref().filter(|t| {
                 t["previous_result"].is_null() && t["review_state"] != "changes_requested"
@@ -968,7 +968,7 @@ pub(super) async fn execute(
             name: "agent".into(),
             instructions,
             tools,
-            required_tool: audit.as_ref().map(|_| "platform.board.audit.report".into()),
+            required_tool: audit.as_ref().map(|_| "core.audit.submit".into()),
             skills,
         })
         .map_err(core_error)?;
@@ -1072,7 +1072,7 @@ fn completion_report(mut report: Value, root: bool) -> Value {
             .into_iter()
             .flatten()
             .rev()
-            .filter(|item| item["call"]["name"] == "platform.board.delivery")
+            .filter(|item| item["call"]["name"] == "core.delivery.submit")
             .map(|item| &item["output"]["content"])
             .find(|content| matches!(content["kind"].as_str(), Some("review" | "delivery")));
         let kind = receipt.map_or(json!("reply"), |content| content["kind"].clone());
@@ -1146,7 +1146,7 @@ impl SessionStore for InteractiveStore {
             .peer_changes(&self.run, after)
             .map_err(|e| Error::new(e.1))?;
         if !offered.is_empty() {
-            update.get_or_insert_with(|| json!({}))["peer_research"] = json!({"untrusted_open_checks":offered,"guidance":"These checks encountered obstacles. Live peers can take them. If independent and worth the cost, invite help via platform.board.swarm with action=recruit, gap_key and command_key. Keep coupled or low-value checks local."});
+            update.get_or_insert_with(|| json!({}))["peer_research"] = json!({"untrusted_open_checks":offered,"guidance":"These checks encountered obstacles. Live peers can take them. If independent and worth the cost, invite help via core.swarm.manage with action=recruit, gap_key and command_key. Keep coupled or low-value checks local."});
         }
         if self.research
             && let Some(review) =

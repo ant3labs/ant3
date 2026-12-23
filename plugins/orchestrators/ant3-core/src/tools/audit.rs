@@ -40,7 +40,7 @@ impl Tool for AuditTool {
     }
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: if self.write { "platform.board.audit.report" } else { "platform.board.audit.evidence" }.into(),
+            name: if self.write { "core.audit.submit" } else { "core.audit.read" }.into(),
             description: if self.write {
                 "Submit exactly one immutable verdict for the audited task: passed / failed / unknown with a concrete reason. passed requires having read the frozen result completely through the evidence tool. unknown must never be reported as passed. For a material omission or contradiction directly repairable from frozen evidence, use failed with severity correction. Identify the exact passage and smallest edit. Keep optional improvements and unavailable evidence as warnings. This receipt is provisional until this Run succeeds; an accepted submission completes this run. Your judgment does not certify external truth; humans keep final review authority."
             } else {

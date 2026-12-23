@@ -36,7 +36,7 @@ pub(crate) fn compact_tool_history_v2(input: &mut ModelInput) -> Result<()> {
         for item in items {
             let name = item.call.name.as_str();
             let content = &mut item.output.content;
-            if !matches!(name, "read" | "grep" | "find" | "bash")
+            if !matches!(name, "file.read" | "file.grep" | "file.find" | "shell.run")
                 || !content.is_object()
                 || content.get("error").is_some()
                 || content["image_type"].is_string()
@@ -97,8 +97,8 @@ pub(crate) fn reuse_web_payloads(input: &mut ModelInput) -> Result<()> {
         let Turn::Tools(items) = turn else { continue };
         for item in items {
             let field = match item.call.name.as_str() {
-                "web_search" => "results",
-                "web_fetch" => "text",
+                "web.search" => "results",
+                "web.read" => "text",
                 _ => continue,
             };
             let content = &mut item.output.content;
@@ -143,8 +143,8 @@ fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: u
                 continue;
             }
             let name = item.call.name.as_str();
-            if !(matches!(name, "read" | "grep" | "find" | "bash")
-                || include_web && matches!(name, "web_fetch" | "web_search"))
+            if !(matches!(name, "file.read" | "file.grep" | "file.find" | "shell.run")
+                || include_web && matches!(name, "web.read" | "web.search"))
             {
                 continue;
             }
@@ -156,7 +156,7 @@ fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: u
                 continue;
             }
             match name {
-                "web_fetch" | "web_search" => {
+                "web.read" | "web.search" => {
                     let Some(text) = content["text"].as_str() else {
                         continue;
                     };
@@ -179,7 +179,7 @@ fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: u
                             .saturating_add(start as u64)
                     );
                 }
-                "grep" | "find" => {
+                "file.grep" | "file.find" => {
                     let Some(matches) = content["matches"].as_array_mut() else {
                         continue;
                     };
@@ -190,7 +190,7 @@ fn compact_receipts(turns: &mut [Turn], include_web: bool, limit: usize, keep: u
                     matches.truncate(2);
                     content["returned_matches"] = json!(count);
                 }
-                "read" | "bash" => {
+                "file.read" | "shell.run" => {
                     let mut shortened = false;
                     for stream in ["stdout", "stderr"] {
                         let Some(text) = content[stream]["text"].as_str() else {
@@ -233,7 +233,7 @@ pub(crate) fn stable_web_history(input: &mut ModelInput) {
     for turn in &mut input.turns {
         let Turn::Tools(items) = turn else { continue };
         for item in items {
-            if !matches!(item.call.name.as_str(), "web_fetch" | "web_search") {
+            if !matches!(item.call.name.as_str(), "web.read" | "web.search") {
                 continue;
             }
             let c = &mut item.output.content;
@@ -267,7 +267,7 @@ pub(crate) fn lean_web_history(input: &mut ModelInput) {
     for turn in &mut input.turns {
         let Turn::Tools(items) = turn else { continue };
         for item in items {
-            if item.call.name != "web_search" {
+            if item.call.name != "web.search" {
                 continue;
             }
             let content = &mut item.output.content;
@@ -329,7 +329,7 @@ fn project_web(input: &mut ModelInput, lean: bool) {
                 if first
                     && items
                         .iter()
-                        .any(|i| matches!(i.call.name.as_str(), "web_fetch" | "web_search")) =>
+                        .any(|i| matches!(i.call.name.as_str(), "web.read" | "web.search")) =>
             {
                 batches.push(index);
                 first = false;
@@ -344,7 +344,7 @@ fn project_web(input: &mut ModelInput, lean: bool) {
     for turn in &mut input.turns[..batches[boundary]] {
         let Turn::Tools(items) = turn else { continue };
         for item in items {
-            if !matches!(item.call.name.as_str(), "web_fetch" | "web_search") {
+            if !matches!(item.call.name.as_str(), "web.read" | "web.search") {
                 continue;
             }
             let c = &mut item.output.content;

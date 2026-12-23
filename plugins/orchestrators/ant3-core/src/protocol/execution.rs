@@ -31,7 +31,7 @@ pub fn stage_guidance(phase: &str) -> &'static str {
             "Advance the shared goal. Owner checks coverage against the original request and patches unresolved areas via assess. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. Report failed or missing coverage honestly."
         }
         "integrate" => {
-            "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read platform.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
+            "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read core.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
         }
         "revise" => {
             "Map blocking feedback to the smallest missing evidence or edits. Reuse verified materials and check only affected portions. Prefer a direct correction. Delegate only independent gaps worth the extra handoff."
@@ -119,7 +119,7 @@ pub fn requires_public_lookup(task: &Value) -> bool {
     task["required_tools"].as_array().is_some_and(|tools| {
         tools
             .iter()
-            .any(|tool| matches!(tool.as_str(), Some("web_fetch" | "web_search" | "browser")))
+            .any(|tool| matches!(tool.as_str(), Some("web.read" | "web.search" | "browser")))
     })
 }
 
@@ -155,7 +155,7 @@ pub fn preview(mut task: Value) -> Value {
                 "error":result["error"],"output_truncated":output.chars().count()>4000,
                 "output_characters":output.chars().count(),
                 "observations_omitted":result["observations"].as_array().map_or(0,Vec::len),
-                "full_report_tool":"platform.board.result"
+                "full_report_tool":"core.board.result"
             });
         }
     }

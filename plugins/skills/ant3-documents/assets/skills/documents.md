@@ -2,7 +2,7 @@
 name: documents
 description: Create and revise reports, presentations and spreadsheets, then check the exported files.
 ---
-Read only the target format guide (word, slides, sheets or pdf). document_read extracts content by 1-based section. document_export writes text and values. For styling, template fidelity or live formulas use a compatible authorized authoring engine and inspect its output.
+Read only the target format guide (word, slides, sheets or pdf). document.read extracts content by 1-based section. document.export writes text and values. For styling, template fidelity or live formulas use a compatible authorized authoring engine and inspect its output.
 
 Identify the audience, decision, source material and requested file format. Preserve the original template, data and editable structure where applicable. Track each claim and figure to its source. Keep units, dates and terminology consistent.
 

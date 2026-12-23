@@ -43,8 +43,8 @@
         "computer_use"
       ],
       "related_tools": [
-        "visual_inspect",
-        "read"
+        "image.inspect",
+        "file.read"
       ],
       "resources": [
         "windows"
@@ -52,14 +52,14 @@
     },
     "visual_design": {
       "initial_tools": [
-        "render_preview",
-        "visual_inspect",
-        "image_create"
+        "document.preview",
+        "image.inspect",
+        "image.create"
       ],
       "related_tools": [
-        "read",
-        "write",
-        "edit",
+        "file.read",
+        "file.write",
+        "file.edit",
         "browser",
         "computer_use"
       ],
@@ -70,18 +70,18 @@
     },
     "animation": {
       "initial_tools": [
-        "render_preview",
-        "visual_inspect",
-        "media_inspect",
-        "media_export"
+        "document.preview",
+        "image.inspect",
+        "media.inspect",
+        "media.export"
       ],
       "related_tools": [
-        "write",
-        "edit",
-        "read",
+        "file.write",
+        "file.edit",
+        "file.read",
         "browser",
-        "platform.workspace.publish",
-        "platform.workspace.read_artifact"
+        "workspace.artifact.publish",
+        "workspace.artifact.read"
       ],
       "resources": [
         "motion",

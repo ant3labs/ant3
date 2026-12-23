@@ -106,15 +106,15 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
 
 fn tool_action(name: &str) -> Action {
     let (kind, label) = match name {
-        "bash" | "command_execution" | "exec_command" | "terminal" | "terminal.exec" => {
+        "shell.run" | "command_execution" | "shell.start" | "terminal" | "terminal.exec" => {
             ("command", "运行命令")
         }
-        "read" | "read_file" | "platform.workspace.read" => ("file", "读取文件"),
-        "write" | "write_file" | "platform.workspace.write" => ("file", "写入文件"),
-        "edit" | "apply_patch" | "platform.workspace.edit" => ("file", "修改文件"),
-        "platform.workspace.list" | "list_files" => ("file", "列出文件"),
-        "platform.workspace.publish" => ("file", "发布成果"),
-        "platform.colony_environment.search" | "search" | "web_search" => ("tool", "搜索"),
+        "file.read" | "read_file" | "workspace.file.read" => ("file", "读取文件"),
+        "file.write" | "write_file" | "workspace.file.write" => ("file", "写入文件"),
+        "file.edit" | "file.patch" => ("file", "修改文件"),
+        "workspace.file.list" | "list_files" => ("file", "列出文件"),
+        "workspace.artifact.publish" => ("file", "发布成果"),
+        "knowledge.search" | "search" | "web.search" => ("tool", "搜索"),
         "" => ("tool", "调用工具"),
         name => return Action::new("tool", "调用 {}").argument(name),
     };
@@ -125,7 +125,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     let completed = kind == "execution.tool_completed";
     let call = if completed { &data["call"] } else { data };
     let name = call["name"].as_str().unwrap_or_default();
-    if matches!(name, "platform.board.claim" | "platform.board.read") {
+    if matches!(name, "core.board.claim" | "core.board.list") {
         return Action::new("hidden", "");
     }
     let arguments = &call["arguments"];
@@ -137,7 +137,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     } else {
         "running"
     };
-    let action = if name == "web_fetch" && arguments["url"].is_string() {
+    let action = if name == "web.read" && arguments["url"].is_string() {
         Action::new("fetch", "执行 {} 命令").argument(name).section(
             "URL",
             arguments["url"].as_str(),

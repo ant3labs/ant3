@@ -179,12 +179,12 @@ impl Tool for ClaimedTool {
             .unwrap_or_default();
             let prompt = if matches!(
                 name.as_str(),
-                "platform.schedule.change" | "platform.skill.save"
+                "schedule.change" | "skill.save"
             ) {
                 format!("{name} · {args}")
             } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
-            } else if name == "web_search" {
+            } else if name == "web.search" {
                 let hosts = ant3_search::web::approval(
                     &super::hosts::ToolHost {
                         store: self.store.clone(),
@@ -209,7 +209,7 @@ impl Tool for ClaimedTool {
             }
         }
         let mut merged = Vec::new();
-        if name == "write" && args.get("sections").is_some() {
+        if name == "file.write" && args.get("sections").is_some() {
             let path = args["path"]
                 .as_str()
                 .unwrap_or_default()
@@ -255,7 +255,7 @@ impl Tool for ClaimedTool {
                 }
             }
             let target = match name.as_str() {
-                "document_export" | "media_export" | "image_create" => args["output"].as_str(),
+                "document.export" | "media.export" | "image.create" => args["output"].as_str(),
                 "browser" if args["action"] == "download" => args["path"].as_str(),
                 _ => None,
             };
@@ -298,11 +298,11 @@ pub(super) fn effective_permissions(tools: &[String], mode: permissions::Approva
     json!({
         "mode": mode,
         "approval_checks": checks,
-        "workspace_write": has("write") || has("edit") || has("apply_patch") || has("platform.workspace.write"),
-        "publish": has("platform.workspace.publish"),
-        "shell": has("bash") || has("exec_command"),
-        "web_fetch": has("web_fetch"),
-        "web_search": has("web_search"),
+        "workspace_write": has("file.write") || has("file.edit") || has("file.patch") || has("workspace.file.write"),
+        "publish": has("workspace.artifact.publish"),
+        "shell": has("shell.run") || has("shell.start"),
+        "web_fetch": has("web.read"),
+        "web_search": has("web.search"),
         "browser": has("browser"),
         "computer_use": has("computer_use"),
     })
@@ -355,12 +355,12 @@ impl RunToolPolicy<'_> {
     }
 
     pub(super) fn automation_allows(&self, name: &str) -> bool {
-        let skill = if name.starts_with("platform.schedule.") {
+        let skill = if name.starts_with("schedule.") {
             "task_scheduling"
         } else {
             "skill_creator"
         };
-        ((self.core_enabled && !self.direct()) || !name.starts_with("platform.schedule."))
+        ((self.core_enabled && !self.direct()) || !name.starts_with("schedule."))
             && self.allows(name)
             && self
                 .configuration
@@ -383,32 +383,32 @@ impl RunToolPolicy<'_> {
         let supports_workdir = context.knowledge
             && matches!(
                 name.as_str(),
-                "read"
-                    | "write"
-                    | "edit"
-                    | "apply_patch"
-                    | "bash"
-                    | "exec_command"
-                    | "find"
-                    | "grep"
-                    | "visual_inspect"
-                    | "render_preview"
-                    | "document_read"
-                    | "document_export"
-                    | "data_analysis"
-                    | "media_inspect"
-                    | "media_export"
-                    | "image_create"
-                    | "platform.workspace.list"
-                    | "platform.workspace.read"
-                    | "platform.workspace.write"
-                    | "platform.workspace.publish"
+                "file.read"
+                    | "file.write"
+                    | "file.edit"
+                    | "file.patch"
+                    | "shell.run"
+                    | "shell.start"
+                    | "file.find"
+                    | "file.grep"
+                    | "image.inspect"
+                    | "document.preview"
+                    | "document.read"
+                    | "document.export"
+                    | "data.analyze"
+                    | "media.inspect"
+                    | "media.export"
+                    | "image.create"
+                    | "workspace.file.list"
+                    | "workspace.file.read"
+                    | "workspace.file.write"
+                    | "workspace.artifact.publish"
             );
         if supports_workdir || require_claim || mode.is_some_and(|mode| mode.asks_for(&name)) {
             Arc::new(ClaimedTool {
                 inner,
                 supports_workdir,
-                compose: name == "write" && require_claim && !self.solo && !self.queen(),
+                compose: name == "file.write" && require_claim && !self.solo && !self.queen(),
                 store: store.clone(),
                 run: run.into(),
                 allow_handoff,

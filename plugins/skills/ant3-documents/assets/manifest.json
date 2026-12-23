@@ -39,17 +39,17 @@
   "workflows": {
     "documents": {
       "initial_tools": [
-        "document_read",
-        "document_export",
-        "render_preview"
+        "document.read",
+        "document.export",
+        "document.preview"
       ],
       "related_tools": [
-        "visual_inspect",
-        "write",
-        "exec_command",
-        "write_stdin",
-        "platform.workspace.publish",
-        "platform.workspace.read_artifact"
+        "image.inspect",
+        "file.write",
+        "shell.start",
+        "shell.session",
+        "workspace.artifact.publish",
+        "workspace.artifact.read"
       ],
       "resources": [
         "word",
@@ -60,16 +60,16 @@
     },
     "data_analysis": {
       "initial_tools": [
-        "data_analysis",
-        "document_read"
+        "data.analyze",
+        "document.read"
       ],
       "related_tools": [
-        "read",
-        "write",
-        "exec_command",
-        "write_stdin",
-        "document_export",
-        "visual_inspect"
+        "file.read",
+        "file.write",
+        "shell.start",
+        "shell.session",
+        "document.export",
+        "image.inspect"
       ],
       "resources": [
         "metrics"

@@ -16,9 +16,9 @@ pub trait AnalysisHost: WorkspaceAccess {
 }
 
 pub fn plugin(frames: FrameSink, host: Arc<dyn AnalysisHost>, root: PathBuf) -> StaticPlugin {
-    let tools = ["data_analysis"].into_iter().zip(["analyze"]).map(|(name, handler)| {
+    let tools = ["data.analyze"].into_iter().zip(["analyze"]).map(|(name, handler)| {
         let (description, fields) = match name {
-            "data_analysis" => (
+            "data.analyze" => (
                 "Summarize CSV, JSON records or a SQLite snapshot (read-only sql). Optional numeric column and line chart.",
                 json!({"column":{"type":"string"},"chart":{"type":"boolean"},"sql":{"type":"string"}}),
             ),

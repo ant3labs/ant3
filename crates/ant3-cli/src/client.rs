@@ -17,6 +17,7 @@ pub struct PlatformClient {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    #[serde(rename = "operator.snapshot")]
     Snapshot,
     BoardList,
     BoardEnergy {
@@ -39,6 +40,7 @@ pub enum Command {
     BoardShow {
         id: String,
     },
+    #[serde(rename = "operator.board.publish")]
     BoardPublish {
         input: ant3_server::contracts::board::TaskRequest,
         key: String,
@@ -66,6 +68,7 @@ pub enum Command {
         input: ant3_server::contracts::board::ReviewInput,
         key: String,
     },
+    #[serde(rename = "operator.message.list")]
     MessagesList {
         #[serde(default)]
         after: i64,
@@ -73,21 +76,26 @@ pub enum Command {
         instance_id: Option<String>,
         direction: Option<String>,
     },
+    #[serde(rename = "operator.message.read")]
     MessagesShow {
         id: String,
     },
+    #[serde(rename = "operator.message.send")]
     MessagesSend {
         id: String,
         input: ant3_server::contracts::messaging::MessageInput,
         key: String,
     },
+    #[serde(rename = "operator.message.resolve")]
     MessagesAction {
         id: String,
         action: String,
         note: String,
         key: String,
     },
+    #[serde(rename = "operator.preset.list")]
     PresetsList,
+    #[serde(rename = "operator.preset.publish")]
     PresetsPublish {
         preset: Value,
     },
@@ -130,44 +138,56 @@ pub enum Command {
     ArtifactShow {
         id: String,
     },
+    #[serde(rename = "operator.fleet.list")]
     FleetsList,
+    #[serde(rename = "operator.fleet.create")]
     FleetsCreate {
         plan: ant3_server::contracts::FleetPlan,
         key: String,
     },
+    #[serde(rename = "operator.fleet.read")]
     FleetsShow {
         id: String,
     },
+    #[serde(rename = "operator.fleet.scale")]
     FleetsScale {
         id: String,
         expected_revision: i64,
         count: usize,
         key: String,
     },
+    #[serde(rename = "operator.fleet.terminate")]
     FleetsTerminate {
         id: String,
         expected_revision: i64,
         key: String,
     },
+    #[serde(rename = "operator.operation.read")]
     OperationsShow {
         id: String,
     },
+    #[serde(rename = "operator.instance.list")]
     InstancesList,
+    #[serde(rename = "operator.instance.control")]
     InstancesAction {
         id: String,
         action: String,
     },
+    #[serde(rename = "operator.instance.session.read")]
     InstancesSession {
         id: String,
     },
     RunsList,
+    #[serde(rename = "operator.run.read")]
     RunsShow {
         id: String,
     },
+    #[serde(rename = "operator.run.cancel")]
     RunsCancel {
         id: String,
     },
     EventsTail,
+    #[serde(rename = "operator.event.list")]
     EventsList {
         #[serde(default)]
         after: u64,

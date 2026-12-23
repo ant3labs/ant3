@@ -138,7 +138,7 @@ impl CommandBudget {
             "reason":if quiet < deadline { "idle" } else { "deadline" },
             "elapsed_ms":started.elapsed().as_millis() as u64,
             "outcome_unknown":true,"stdout":out.finish(),"stderr":err.finish(),
-            "message":"Command timed out. Check partial effects before retrying. Fix stalled commands or use exec_command for long jobs."}),
+            "message":"Command timed out. Check partial effects before retrying. Fix stalled commands or use shell.start for long jobs."}),
         )
     }
 }
@@ -160,12 +160,12 @@ impl Tool for Bash {
             .replace("Bash", "Windows PowerShell")
             .replace("$ANT3_WORKSPACE", "$env:ANT3_WORKSPACE");
         ToolSpec {
-            name: "bash".into(),
+            name: "shell.run".into(),
             description,
             mutates: true,
             parameters: json!({"type":"object","properties":{"command":{"type":"string"},
                 "timeout_seconds":{"type":"integer","minimum":1,"maximum":COMMAND_MAX_SECONDS,
-                    "description":format!("Override both limits with a fixed deadline in seconds. Default: stop after {COMMAND_IDLE_SECONDS}s without output or {COMMAND_TIMEOUT_SECONDS}s total. Use exec_command for longer jobs.")},
+                    "description":format!("Override both limits with a fixed deadline in seconds. Default: stop after {COMMAND_IDLE_SECONDS}s without output or {COMMAND_TIMEOUT_SECONDS}s total. Use shell.start for longer jobs.")},
                 "track_paths":tracking_schema(),
                 "max_output_bytes":{"type":"integer","minimum":1024,"maximum":OUTPUT_LIMIT,
                     "description":"Per stream, default 16384. Longer output retains the start and final diagnostics. Narrow commands when truncated."}

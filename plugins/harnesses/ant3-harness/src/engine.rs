@@ -10,8 +10,8 @@ use std::{
     time::Instant,
 };
 
-const ASK_TOOL: &str = "platform.run.ask_user";
-const WAIT_TOOL: &str = "platform.run.wait";
+const ASK_TOOL: &str = "session.ask_user";
+const WAIT_TOOL: &str = "session.wait";
 
 const MODEL_RETRY_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 
@@ -87,7 +87,7 @@ impl Repetitions {
         for item in batch {
             let output = &item.output.content;
             let name = item.call.name.as_str();
-            let deterministic = matches!(name, "read" | "grep" | "find")
+            let deterministic = matches!(name, "file.read" | "file.grep" | "file.find")
                 || matches!(
                     output["error"].as_str(),
                     Some(
@@ -104,7 +104,7 @@ impl Repetitions {
                 || output["running"] == true
                 || matches!(
                     name,
-                    "exec_command" | "write_stdin" | "bash" | WAIT_TOOL | ASK_TOOL
+                    "shell.start" | "shell.session" | "shell.run" | WAIT_TOOL | ASK_TOOL
                 )
             {
                 self.0.clear();
@@ -809,7 +809,7 @@ impl Ant {
                             for call in batch {
                                 calls.pop_front();
                                 count += 1;
-                                let shared = matches!(call.name.as_str(), "read" | "grep" | "find").then(|| {
+                                let shared = matches!(call.name.as_str(), "file.read" | "file.grep" | "file.find").then(|| {
                                     reads.entry((call.name.clone(), call.arguments.clone()))
                                         .or_insert_with(|| Arc::new(tokio::sync::OnceCell::<ToolOutput>::new())).clone()
                                 });
@@ -891,7 +891,7 @@ impl Ant {
                             } else { None };
                             let content = match &question {
                                 Some(question) => json!({"state":"waiting_for_user","question":question}),
-                                None => json!({"error":"invalid_arguments","message":"Call ask_user alone with a valid question after completing any required tool."}),
+                                None => json!({"error":"invalid_arguments","message":"Call session.ask_user alone with a valid question after completing any required tool."}),
                             };
                             report.question = question;
                             ToolOutput { content, changed: false }
@@ -907,7 +907,7 @@ impl Ant {
                             } else { None };
                             let content = match &wait {
                                 Some(timer) => json!({"state":"waiting","wake_at_ms":timer.wake_at_ms,"reason":timer.reason}),
-                                None => json!({"error":"invalid_arguments","message":"Call wait alone with valid arguments after completing any required tool."}),
+                                None => json!({"error":"invalid_arguments","message":"Call session.wait alone with valid arguments after completing any required tool."}),
                             };
                             report.wait = wait;
                             ToolOutput { content, changed: false }
@@ -959,7 +959,7 @@ impl Ant {
                                 result = &mut execution => result.1,
                                 () = stop_command_on_update(store, model.as_ref(), &ctx, &call, input_cursor,
                                     &progress, |data| self.emit(&ctx, &sequence, "command_update", data)),
-                                    if self.user_input && call.name == "bash" => {
+                                    if self.user_input && call.name == "shell.run" => {
                                     // Keep driving the command to a receipt, even if it had partial effects.
                                     command_cancel.cancel();
                                     let mut output = execution.await.1;
@@ -973,10 +973,10 @@ impl Ant {
                         };
                         (original_call, call, output, began.elapsed())
                     };
-                    let read_failed = matches!(call.name.as_str(), "web_search" | "web_fetch" | "read")
+                    let read_failed = matches!(call.name.as_str(), "web.search" | "web.read" | "file.read")
                         && output.content.get("error").is_some_and(Value::is_string);
                     if read_failed {
-                        output.content["recovery"] = json!("Respect denials. Check the path or URL and try a different permitted source or format. If only the user can supply missing information, call platform.run.ask_user alone when available. Do not invent evidence.");
+                        output.content["recovery"] = json!("Respect denials. Check the path or URL and try a different permitted source or format. If only the user can supply missing information, call session.ask_user alone when available. Do not invent evidence.");
                     }
                     let contract_error = output.content.get("error").and_then(Value::as_str)
                         .is_some_and(|code| matches!(code.split(':').next().unwrap_or(code).trim(),

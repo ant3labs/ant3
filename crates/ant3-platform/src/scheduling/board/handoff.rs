@@ -40,10 +40,10 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
         let content = &obs["output"]["content"];
         let mut item = json!({"tool":name,"id":obs["call"]["id"]});
         match name {
-            "platform.workspace.publish" | "platform.board.delivery" => {
+            "workspace.artifact.publish" | "core.delivery.submit" => {
                 item["receipt"] = content.clone();
             }
-            "web_fetch" if content["digest"].is_string() => {
+            "web.read" if content["digest"].is_string() => {
                 // Preserve distinct passages from the same source. Repeated
                 // reads and failed literal searches add no supporting text.
                 if excerpts {
@@ -74,7 +74,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                     );
                 }
             }
-            "bash" | "exec_command" | "write_stdin" if content["exit_code"].is_number() => {
+            "shell.run" | "shell.start" | "shell.session" if content["exit_code"].is_number() => {
                 item["exit_code"] = content["exit_code"].clone();
                 if excerpts {
                     for channel in ["stdout", "stderr"] {

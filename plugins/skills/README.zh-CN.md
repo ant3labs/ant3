@@ -8,7 +8,7 @@
 | --- | --- |
 | [ant3-research](ant3-research/) | `deep_research`、`browser_operation` |
 | [ant3-development](ant3-development/) | `programming`、`file_management`、`verification` |
-| [ant3-documents](ant3-documents/) | `documents`、`data_analysis` |
+| [ant3-documents](ant3-documents/) | `documents`、`data.analyze` |
 | [ant3-visual](ant3-visual/) | `desktop_operation`、`visual_design`、`animation` |
 | [ant3-collaboration](ant3-collaboration/) | `collaboration`、`review` |
 | [ant3-automation](ant3-automation/) | `task_scheduling`、`skill_creator` |

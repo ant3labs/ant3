@@ -251,16 +251,16 @@ impl Tool for SessionTool {
         let string = json!({"type":"string","minLength":1});
         let delay = json!({"type":"integer","minimum":25,"maximum":30000});
         let (description, properties, required) = match self.name {
-            "exec_command" => (
+            "shell.start" => (
                 if cfg!(windows) {
-                    "Start Windows PowerShell in the workspace. Use $env:ANT3_WORKSPACE and write_stdin for background sessions."
+                    "Start Windows PowerShell in the workspace. Use $env:ANT3_WORKSPACE and shell.session for background sessions."
                 } else {
-                    "Start Bash in the workspace. background=true returns a session_id immediately; use write_stdin for status, logs or input. Sessions last only for this active Run; finish before waiting or answering."
+                    "Start Bash in the workspace. background=true returns a session_id immediately; use shell.session for status, logs or input. Sessions last only for this active Run; finish before waiting or answering."
                 },
                 json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"},"track_paths":tracking_schema()}),
                 "command",
             ),
-            "write_stdin" => (
+            "shell.session" => (
                 "Default poll needs session_id. List sessions with action=list. status or logs inspect one session without consuming output. Send input, close stdin with eof, or cancel one session with cancel=true. Empty reads wait adaptively up to 30s and wake on output. Do independent work before waiting. Do not send secrets.",
                 json!({"action":{"enum":["list","logs","status","poll"]},"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
                 "",
@@ -292,7 +292,7 @@ impl Tool for SessionTool {
         }
         let content = {
             let mut sessions = self.sessions.lock().await;
-            if self.name == "write_stdin"
+            if self.name == "shell.session"
                 && matches!(args["action"].as_str(), Some("list" | "status" | "logs"))
             {
                 if args.get("chars").is_some() || args["cancel"] == true || args["eof"] == true {
@@ -317,7 +317,7 @@ impl Tool for SessionTool {
                     changed: false,
                 });
             }
-            let (id, mut process) = if self.name == "exec_command" {
+            let (id, mut process) = if self.name == "shell.start" {
                 if sessions.len() >= 4 {
                     return Err(Error::new("command_session_limit"));
                 }
@@ -342,7 +342,7 @@ impl Tool for SessionTool {
                     .ok_or_else(|| Error::new("command_session_closed"))?;
                 (id, process)
             };
-            if self.name == "exec_command" && args["background"] == true {
+            if self.name == "shell.start" && args["background"] == true {
                 sessions.insert(id.clone(), process);
                 json!({"running":true,"session_id":id})
             } else if args["cancel"] == true {

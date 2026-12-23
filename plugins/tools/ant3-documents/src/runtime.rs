@@ -114,7 +114,7 @@ impl Tool for FileTool {
         }
         let destination = if matches!(
             self.name.as_str(),
-            "document_export" | "media_export" | "image_create"
+            "document.export" | "media.export" | "image.create"
         ) {
             std::fs::create_dir_all(&root).map_err(|_| Error::new("workspace_io_error"))?;
             let path = args["output"]
@@ -212,7 +212,7 @@ impl Tool for FileTool {
 
 pub fn spec(name: &str, description: &str, mut fields: Value) -> ToolSpec {
     fields["path"] = json!({"type":"string"});
-    let writes = matches!(name, "document_export" | "media_export" | "image_create");
+    let writes = matches!(name, "document.export" | "media.export" | "image.create");
     if writes {
         fields["output"] = json!({"type":"string"});
     }

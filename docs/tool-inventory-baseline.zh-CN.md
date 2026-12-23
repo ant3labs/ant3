@@ -1,6 +1,6 @@
 # Ant³ 工具名称基线
 
-状态：阶段 2 已完成，阶段 0 基线保留
+状态：阶段 3 名称迁移完成，阶段 0 基线保留
 
 基线日期：2026-12-24
 
@@ -96,6 +96,7 @@
 | `platform.skill.save` | `skill.save` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 保存技能 |
 | `tool_load` | `tool_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权工具 |
 | `skill_load` | `skill_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权技能 |
+| `skill_read_*_resource` | `skill.resource.read.<bundle_id>` | Harness | `plugins/harnesses/ant3-harness/src/skills.rs` | 按 Skill bundle 动态提供已授权资源 |
 | `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `plugins/knowledge/ant3-knowledge`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 搜索外部工作区索引 |
 | `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `plugins/memory/ant3-memory`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 查询导入历史 |
 
@@ -132,7 +133,7 @@
 
 | 影响面 | 关键路径 | 当前作用 |
 | --- | --- | --- |
-| Worker 装配 | `crates/ant3-worker/src/runner.rs`、`plugins.rs`、`local.rs`、`interaction/mod.rs`、`remote.rs` | 选择、授权、包装和远程传递工具 |
+| Worker 装配 | `crates/ant3-worker/src/runner.rs`、`tool_assembly/`、`remote.rs` | 选择、授权、包装和远程传递工具 |
 | Core 权限 | `plugins/orchestrators/ant3-core/src/tools/access.rs` | 角色和阶段过滤 |
 | Platform 路由 | `crates/ant3-platform/src/scheduling/`、`control/presets/`、`worker_runtime.rs` | Preset、设备、权限和远程工具目录 |
 | Plugin 契约 | `crates/ant3-plugin-api/src/tool.rs`、`execution.rs`、`permissions.rs` | ToolSpec 和权限名称 |
@@ -145,7 +146,7 @@
 | Prompt/Skill | `crates/ant3-worker/src/prompts.rs`、`plugins/skills/`、`docs/` | 模型可见说明 |
 | App 展示 | `../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 工具活动、审批和能力选择 |
 
-## 5. 阶段 0 至阶段 2 交付状态
+## 5. 阶段 0 至阶段 3 交付状态
 
 阶段 0 已完成源码扫描和名称基线固定。
 
@@ -163,4 +164,6 @@
 - Worker 只保留知识/历史 Host adapter、Run 装配和 ACP/MCP 入口。
 - Workspace package 位于 `plugins/tools/ant3-workspace/src/package.rs`。
 
-阶段 2 已将 Worker 工具装配、Host adapter 和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。后续按阶段 3 开始 canonical 名称迁移。
+阶段 2 已将 Worker 工具装配、Host adapter 和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。
+
+阶段 3 已完成本表 50 个 Agent 工具的直接改名、Skill 动态资源读取工具、20 个 Operator MCP 入口和相关调用引用的同步。四个固定名称继续沿用，`information_source_record` 的退役和 `workspace.artifact.import` 的新增留给阶段 5。实际 Run 与 MCP 验收记录见[工具调用契约设计的阶段 3](tool-contract-design.zh-CN.md#阶段-3--建立-canonical-工具名称)。

@@ -53,7 +53,7 @@ fn overlap(query: &str, title: &str) -> usize {
 impl Evidence {
     fn observe(&mut self, name: &str, args: &Value, out: &Value) {
         match name {
-            "web_search" => {
+            "web.search" => {
                 let Some(q) = args["query"].as_str() else {
                     return;
                 };
@@ -92,7 +92,7 @@ impl Evidence {
                     }
                 }
             }
-            "web_fetch" => {
+            "web.read" => {
                 let Some(url) = link(&args["url"]) else {
                     return;
                 };
@@ -110,8 +110,8 @@ impl Evidence {
                 }
                 self.readable.insert(url);
             }
-            "platform.board.swarm" if out["coverage"].is_object() => self.assessed = true,
-            "write" | "edit" | "platform.workspace.write" if out["error"].is_null() => {
+            "core.swarm.manage" if out["coverage"].is_object() => self.assessed = true,
+            "file.write" | "file.edit" | "workspace.file.write" if out["error"].is_null() => {
                 self.draft = true
             }
             _ => {}
@@ -164,7 +164,7 @@ pub fn checkpoint(history: &[Turn], can_coordinate: bool) -> Option<Value> {
         .rev()
         .take_while(|t| !matches!(t, Turn::Assistant(_)));
     if !new_tools.into_iter().any(|t| matches!(t,Turn::Tools(items) if items.iter().any(|o|
-        matches!(o.call.name.as_str(),"web_search"|"web_fetch"|"write"|"edit"|"platform.workspace.write")))) {
+        matches!(o.call.name.as_str(),"web.search"|"web.read"|"file.write"|"file.edit"|"workspace.file.write")))) {
         return None;
     }
     if history
@@ -223,7 +223,7 @@ pub fn checkpoint(history: &[Turn], can_coordinate: bool) -> Option<Value> {
     let mut review = json!({"stage":stage,"check":check,"observed_in_this_run":evidence.summary()});
     if can_coordinate && !evidence.assessed && !evidence.draft {
         review["coordination"] = json!(
-            "For a multi-part goal use platform.board.swarm assess to track objectives and evidence. Delegate independent gaps only when useful within budget. Stay solo for coupled work."
+            "For a multi-part goal use core.swarm.manage assess to track objectives and evidence. Delegate independent gaps only when useful within budget. Stay solo for coupled work."
         );
     }
     Some(review)

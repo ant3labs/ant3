@@ -2,7 +2,7 @@
 name: visual_design
 description: Design layouts, choose typography and color, and inspect rendered visual consistency.
 ---
-Use layout for an original composition and inspection for screenshot-driven revisions. Match the user's medium and platform. Use image_create only for appropriate raster assets and confirm the local backend before relying on generation.
+Use layout for an original composition and inspection for screenshot-driven revisions. Match the user's medium and platform. Use image.create only for appropriate raster assets and confirm the local backend before relying on generation.
 
 Identify the audience, target dimensions, reading order, essential actions and existing design language. Use a consistent grid and spacing scale. Align related edges and baselines, set a clear type hierarchy and limit competing emphasis. Preserve brand assets and requested platform conventions.
 

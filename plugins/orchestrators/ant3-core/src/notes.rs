@@ -45,7 +45,7 @@ impl NoteInput {
                 != self.support.len()
         {
             return Err(Error::new("invalid_board_note").explain(
-                "support accepts distinct Trace keys. Use keys returned by platform.board.traces, put webpage links in body, and omit support when no applicable trace is available.",
+                "support accepts distinct Trace keys. Use keys returned by core.trace.list, put webpage links in body, and omit support when no applicable trace is available.",
                 json!({"field":"support","format":"[A-Za-z0-9._-]+","max_items":crate::limits::BOARD_NOTE_SUPPORT,"max_key_bytes":ant3_plugin_api::identity::IDENTIFIER_BYTES}),
             ));
         }

@@ -113,12 +113,12 @@ impl RunToolAssembly<'_> {
                 )? {
                     let name = tool.spec().name;
                     let allow_handoff =
-                        policy.queen() && matches!(name.as_str(), "read" | "write" | "edit");
+                        policy.queen() && matches!(name.as_str(), "file.read" | "file.write" | "file.edit");
                     register_tool(registry, &mut names, scope(tool, allow_handoff))?;
                 }
             }
             for tool in core_tools {
-                let tool = if tool.spec().name == "platform.messaging.send" {
+                let tool = if tool.spec().name == "core.message.send" {
                     guard(tool, false, false)
                 } else {
                     tool
@@ -144,8 +144,8 @@ impl RunToolAssembly<'_> {
         if !policy.audit {
             // Keep the authorized catalog order used by the native Harness.
             names.sort_by_key(|name| match name.as_str() {
-                "web_fetch" | "web_search" => 0,
-                "read" | "find" | "grep" | "bash" => 1,
+                "web.read" | "web.search" => 0,
+                "file.read" | "file.find" | "file.grep" | "shell.run" => 1,
                 _ => 2,
             });
         }

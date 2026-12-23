@@ -231,7 +231,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                     return Err("unavailable workshop tool".into());
                 }
                 let value = if let Some(work) = &scratch
-                    && call.name == "publish_file"
+                    && call.name == "workspace.scratch.publish"
                 {
                     match work.run(&lease.run_id, call, cancel.clone()).await {
                         Ok(output) => {
@@ -279,7 +279,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                         .as_i64()
                         .and_then(|code| i32::try_from(code).ok());
                     let success =
-                        content["error"].is_null() && (call.name != "bash" || exit_code == Some(0));
+                        content["error"].is_null() && (call.name != "shell.run" || exit_code == Some(0));
                     let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(content)?);
                     transport
                         .call(&Operation::ToolReceipt {

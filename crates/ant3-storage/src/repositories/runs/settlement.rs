@@ -32,7 +32,7 @@ pub fn finish_run_tx(
     if !cancelled && let Some(items) = report.get_mut("observations").and_then(Value::as_array_mut)
     {
         for item in items {
-            if item["call"]["name"] != "bash" {
+            if item["call"]["name"] != "shell.run" {
                 continue;
             }
             let Some(content) = item.pointer_mut("/output/content") else {
