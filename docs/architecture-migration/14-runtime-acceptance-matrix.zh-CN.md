@@ -35,11 +35,12 @@
 | MCP 写权限 | `--allow-write` | 状态变更和 ACP 执行通过，审查格式待补 | 隔离 daemon `7462` 上 `tools/call(instances_action)` 成功把实例 `58e4ad07f1234b8f941cde29c27bfc22` 从 `ready` 变为 `terminated`。隔离 daemon `7463` 上 `tools/call(board_publish)` 返回 Task `9edf90c5889143d6a714ef3e9d1245df`，Run `174d3468d2c347b7a00667ebd00e0eea` 通过 `mcp-board` ACP 返回 `MCP_BOARD_EXECUTED`，事件含 `execution.acp_started`、`execution.acp_result`、`execution.text_end` 和 `run.settled(completed)`。fake ACP 没有返回审查器要求的结构化 verdict，随后 audit Run 以 `audit_run_incomplete` 结束 |
 | Link / Gateway | 配对、Worker Connector、共享 Gateway | 通过 | 阶段 10 普通设备 Board 查询 `200`，Worker-only 端点按权限返回 `403`，撤销后 session 返回 `401` |
 | SSH transport（2026-12-23） | OpenSSH 正向隧道 + 反向 relay + Worker join | 正反向通过 | 本机隔离 daemon 使用 sharing listener `127.0.0.1:51247` 和 `--share-relay ssh://neo@code-neo?port=51248`，远端 `code-neo:51248/ant3-share/identity` 返回有效 `host_id`。本机 Worker 通过 `ssh://neo@code-neo?port=51248` join 成功，`worker status` 返回 `session=accepted` 和同一 SSH route。停止 daemon 后远端 `51248` 连接关闭。设备网络切换仍待验收 |
+| SSH 候选路由 failover（2026-12-23） | Worker invitation with unavailable route followed by working SSH route | 通过 | 邀请的第一条 `ssh://neo@code-neo?port=51259` 没有 listener，第二条 `ssh://neo@code-neo?port=51258` 由反向 relay 提供。Worker join 成功，`worker status` 返回 `session=accepted` 和完整候选路由列表。该证据覆盖连接建立时的路由切换，活动连接中的网络切换仍待验收 |
 | 多设备分布式协作 | `ant3-distributed` | 开发中 | 契约 crate 已隔离，未进入 Core、Platform、Worker、Server 或 Link 默认依赖，生产 Workshop 尚未接入 |
 
 ## 当前缺口
 
 - MCP 的只读 stdio 入口、外部 MCP Server 导入、`--allow-write` 的实例状态变更、Board ACP 执行和官方 Codex ACP 审查已经在当前 `main` 复核。
-- 设备连接的 HTTP Gateway、配对、撤销、Worker Connector 和 SSH 正反向隧道已有真实证据。设备网络切换、多设备运行和跨设备 Workshop 仍未完成。
+- 设备连接的 HTTP Gateway、配对、撤销、Worker Connector、SSH 正反向隧道和候选路由 failover 已有真实证据。活动连接中的设备网络切换、多设备运行和跨设备 Workshop 仍未完成。
 - ACP 跨 Run、daemon 重启、Board 暂停恢复、Board 权限拒绝，以及执行器拒绝 `session/load` 后的 Board 失败结算均已有真实记录。失败任务回到 `pending` 是当前控制面的重试语义。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。
