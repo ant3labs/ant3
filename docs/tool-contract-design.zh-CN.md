@@ -1,8 +1,8 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：讨论稿
+状态：全量盘点与分阶段设计稿
 
-范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件及 `ant3-models`，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
+范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
 关联背景：2026-12-23 的真实手机任务记录中出现了 `source_not_observed`、`invalid_board_note` 和 `invalid_workspace_path`。这些错误没有让任务整体失败，但它们把工具协议、运行时状态和模型推理混在了同一次参数构造中，导致不同能力的模型需要自行记忆过多内部规则。
 
@@ -77,16 +77,367 @@ ant3-harness      执行已组装的工具集合
 
 ## 0.4 设计阶段与源码目录的对应关系
 
-| 设计阶段 | 主要包 | 主要目录或文件 | 改动类型 |
-| --- | --- | --- | --- |
-| 阶段 0 基线 | `ant3-worker`、`ant3-harness` | `crates/ant3-worker/src/runner.rs`、`plugins/harnesses/ant3-harness/src/engine.rs` | 增加真实回执统计，不改变工具选择 |
-| 阶段 1 契约目录 | `ant3-plugin-api`、各工具插件 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/tools/*/`、`plugins/orchestrators/ant3-core/src/tools/` | 修改 `ToolSpec`、参数 Schema 和错误契约 |
-| 阶段 2 Runtime 封装 | `ant3-worker`、`ant3-plugin-host` | 目标为 `crates/ant3-worker/src/tool_assembly/`，现状为 `src/runner.rs`、`src/plugins.rs` | Worker 生成内部调用上下文，Host 提供通用调用能力 |
-| 阶段 3 对象引用 | `ant3-search`、`ant3-browser`、`ant3-worker` | `plugins/tools/ant3-search/src/`、`plugins/tools/ant3-browser/src/`、Worker Host 适配器 | 增加 `source_ref` 等引用解析和作用域校验 |
-| 阶段 4 错误协议 | `ant3-plugin-api`、Worker、工具插件 | `crates/ant3-plugin-api/src/tool.rs`、`crates/ant3-worker/src/workspaces/changes.rs`、各插件执行入口 | 统一 `Error`、`details`、副作用和重试字段 |
-| 阶段 5 高摩擦工具 | `ant3-core`、Search、Shell、Filesystem、Workspace | `plugins/orchestrators/ant3-core/src/tools/`、`plugins/tools/ant3-shell/`、`plugins/tools/ant3-filesystem/`、`plugins/tools/ant3-workspace/` | 逐工具降低最小调用成本 |
-| 阶段 6 模型适配 | `ant3-models`、`ant3-harness` | `plugins/models/ant3-models/src/`、`plugins/harnesses/ant3-harness/src/` | 适配严格 Schema 和不同 Provider 的工具调用格式 |
-| 阶段 7 客户端推广 | `ant3-server`、`ant3-app`、Worker | `crates/ant3-server/src/api/`、`ant3-app/apps/macos/`、`ant3-app/apps/ios/` | 保持 API 和客户端只消费稳定工具回执 |
+早期的阶段表只覆盖契约、Runtime、引用、错误、模型和客户端七个方面，遗漏了工具 owner 收拢、Platform 目录投影、Storage 事件、MCP/ACP、Preset、Prompt、Skill 和 App 活动展示。本轮以第 7 节的 0 到 10 阶段为唯一执行计划，0.5 节记录每个阶段需要扫描的完整源码面。
+
+## 0.5 全量工具相关面盘点
+
+本轮按工具名称、`ToolSpec`、`Capability`、MCP `tools/list`、权限白名单、Preset 配置、`required_tools`、工具事件和工具活动展示进行源码扫描。结果按责任分成九类。出现工具名称的文件都需要纳入改名和协议迁移检查，文件中只是读取回执或展示名称的部分不承担工具实现职责。第三方 `plugins/tools/ant3-browser/vendor/` 只作为依赖源码保留，不纳入 Ant³ 工具 owner。
+
+### 0.5.1 具体工具实现
+
+| 位置 | 当前内容 | 处理归属 |
+| --- | --- | --- |
+| `plugins/tools/ant3-filesystem/` | `read`、`write`、`edit`、`apply_patch`、`find`、`grep` | 保留在 `plugins/tools`，工具名改为 `file.*` |
+| `plugins/tools/ant3-shell/` | `bash`、`exec_command`、`write_stdin` | 保留在 `plugins/tools`，工具名改为 `shell.*` |
+| `plugins/tools/ant3-workspace/` | 工作区文件、Artifact 和 Scratch 发布 | 保留在 `plugins/tools`，拆分文件和 Artifact 语义 |
+| `plugins/tools/ant3-browser/` | 有状态浏览器 | 保留在 `plugins/tools`，保留一个浏览器会话入口 |
+| `plugins/tools/ant3-search/` | `web_search`、`web_fetch`、来源目录和来源登记 | 保留在 `plugins/tools`，来源登记改为 Runtime 自动动作 |
+| `plugins/tools/ant3-documents/` | 文档读取、预览和导出 | 保留在 `plugins/tools`，改为 `document.*` |
+| `plugins/tools/ant3-media/` | 媒体检查和导出 | 保留在 `plugins/tools`，改为 `media.*` |
+| `plugins/tools/ant3-image/` | 图片检查和创建 | 保留在 `plugins/tools`，改为 `image.*` |
+| `plugins/tools/ant3-analysis/` | 数据分析 | 保留在 `plugins/tools`，改为 `data.analyze` |
+| `plugins/tools/ant3-automation/` | 日程和技能管理 | 保留在 `plugins/tools`，改为 `schedule.*` 和 `skill.*` |
+| `plugins/tools/ant3-session/` | 计划、追问和等待 | 保留在 `plugins/tools`，改为 `session.*` |
+| `plugins/tools/ant3-computer-use/` | macOS 窗口和输入控制 | 保留在 `plugins/tools`，暂不拆分动作入口 |
+| `plugins/orchestrators/ant3-core/src/tools/` | Board、Trace、Note、Swarm、Delivery、Audit、Messaging | 保留在 `plugins/orchestrators/ant3-core`，改为 `core.*` |
+| `crates/ant3-worker/src/colony_memory.rs` | 外部工作区索引搜索和导入历史查询 | 拆到 `plugins/knowledge/` 与 `plugins/memory/`，Worker 只保留装配和 Host adapter |
+
+当前 `plugins/knowledge/` 与 `plugins/memory/` 只有 README，后续新增的插件包需要先补边界登记和 Host 契约，不能直接把 Worker 文件复制过去。
+
+Core 工具之外，以下 Core 文件也会影响工具语义、目录筛选和任务调度。
+
+```text
+plugins/orchestrators/ant3-core/src/lib.rs
+plugins/orchestrators/ant3-core/src/notes.rs
+plugins/orchestrators/ant3-core/src/traces.rs
+plugins/orchestrators/ant3-core/src/messaging.rs
+plugins/orchestrators/ant3-core/src/protocol/
+plugins/orchestrators/ant3-core/src/scheduling/
+plugins/orchestrators/ant3-core/src/workshop/
+plugins/orchestrators/ant3-core/src/prompts.rs
+plugins/orchestrators/ant3-core/src/roles.rs
+plugins/orchestrators/ant3-core/src/research.rs
+```
+
+这些目录不一定声明新的 ToolSpec，但会决定 Core 能力包、角色过滤、任务拆分、审查和交付的状态语义。
+
+### 0.5.2 Harness、模型和协议适配
+
+| 位置 | 工具相关职责 | 处理归属 |
+| --- | --- | --- |
+| `plugins/harnesses/ant3-harness/src/engine.rs` | 固定的 `tool_load`、`skill_load`，模型与工具循环，工具错误投影 | 保留在 Harness，属于执行控制面 |
+| `plugins/harnesses/ant3-harness/src/registry.rs` | 已授权工具 Registry | 保留在 Harness，消费 Worker 组装结果 |
+| `plugins/harnesses/ant3-harness/src/{context.rs,session.rs,prompts.rs,skills.rs,policy.rs,trace.rs,lib.rs}` | 工具上下文、Session、Prompt、Skill、策略和事件 | 保留在 Harness，统一核对工具名称和回执 |
+| `plugins/harnesses/ant3-acp/src/` | 外部 Harness 的 ACP 工具协商和调用映射 | 保留在 Harness 插件，不能混入业务工具实现 |
+| `plugins/models/ant3-models/src/` | OpenAI Responses、OpenAI Compatible、Anthropic 的 ToolSpec 编码和工具回执解码 | 保留在模型插件，不能复制另一套工具实现 |
+| `plugins/integrations/ant3-mcp/src/` | 外部 MCP `tools/list`、`tools/call` 和远程工具 Capability 包装 | 保留在 `plugins/integrations/ant3-mcp` |
+| `plugins/observers/ant3-telemetry/src/` | 工具事件订阅、脱敏和导出 | 保留在 Observer 插件 |
+| `crates/ant3-cli/src/mcp.rs` | 面向操作者的管理 MCP 工具目录和 JSON-RPC stdio 适配 | CLI 入口保留，协议公共部分与 `ant3-mcp` 对齐 |
+
+`crates/ant3-cli/src/mcp.rs` 中的管理工具和 Agent Run 工具属于两套目录。它们不能因为都使用 MCP 就合并成同一份能力清单。
+
+Harness 目录中还需要同步检查 `plugins/harnesses/ant3-harness/src/{driver.rs,work.rs,prompt.rs,transport.rs,trace.rs,policy.rs,limits.rs}`。这些文件分别影响后端入口、工作项、Prompt 投影、传输、事件、策略和资源限制。
+
+### 0.5.3 Worker 组装、远程执行和 Host adapter
+
+以下文件不负责声明一组独立业务工具，但会决定工具如何出现、哪些参数被添加、哪些能力可以被远程调用。
+
+```text
+crates/ant3-worker/src/runner.rs
+crates/ant3-worker/src/plugins.rs
+crates/ant3-worker/src/local.rs
+crates/ant3-worker/src/interaction/mod.rs
+crates/ant3-worker/src/workspaces/tools.rs
+crates/ant3-worker/src/workspaces/mod.rs
+crates/ant3-worker/src/tool_hosts.rs
+crates/ant3-worker/src/harness.rs
+crates/ant3-worker/src/remote.rs
+crates/ant3-worker/src/acp_host.rs
+crates/ant3-worker/src/host.rs
+crates/ant3-worker/src/observations.rs
+crates/ant3-worker/src/learning.rs
+crates/ant3-worker/src/prompts.rs
+crates/ant3-worker/src/self_check.rs
+```
+
+这些文件的处理方式如下。
+
+- `runner.rs`、`plugins.rs`、`local.rs`、`interaction/mod.rs` 逐步收拢到 `crates/ant3-worker/src/tool_assembly/`，仍由 Worker 负责按 Run 组装工具。
+- `tool_hosts.rs`、`workspaces/tools.rs` 和 `host.rs` 继续留在 Worker 或 Platform Host 边界，不迁入插件实现包。
+- `remote.rs` 负责远程 Assignment 的 ToolSpec、`required_tools` 和 Scratch 工具，属于 Worker 运行协议。
+- `acp_host.rs` 负责把上下文能力导出给外部 ACP，不产生新的业务工具。
+- `learning.rs`、`observations.rs`、`self_check.rs` 读取工具名或临时组装工具，改名时需要同步更新，但它们不应成为新的工具 owner。
+- `prompts.rs` 是工具使用说明的重要来源，不能在改名时遗漏。
+
+`ant3-server/src/api/worker.rs` 和 `ant3-platform/src/worker_runtime.rs` 负责远程工具授权和执行。前者处理 `Operation::Board`、`ToolPermit`、`ToolReceipt`、`PublishFile`，后者创建 `AuthorizedRegistry`。这两处属于调用通道和 Host，不迁入 `plugins/tools`。
+
+远程和客户端入口还需要检查以下文件。
+
+```text
+crates/ant3-server/src/api/handlers.rs
+crates/ant3-server/src/api/worker.rs
+crates/ant3-server/src/api/workshop/capabilities.rs
+crates/ant3-server/src/api/workshop/checkpoints.rs
+crates/ant3-server/src/api/workshop/dispatch.rs
+crates/ant3-server/src/api/workshop/participation.rs
+crates/ant3-server/src/api/workshop/sync.rs
+crates/ant3-cli/src/mcp.rs
+crates/ant3-cli/src/client.rs
+crates/ant3-cli/src/commands.rs
+crates/ant3-cli/src/debug.rs
+crates/ant3-cli/src/main.rs
+crates/ant3-cli/src/task_output.rs
+crates/ant3-cli/examples/composed-preset.json
+```
+
+Server 文件负责把工具目录和远程调用映射到稳定 HTTP/Workshop 契约，CLI 文件负责 Operator MCP、能力查询、命令行输出和示例 Preset。
+
+### 0.5.4 Platform 的工具目录、业务 Host 和权限
+
+```text
+crates/ant3-platform/src/core_host.rs
+crates/ant3-platform/src/worker_host.rs
+crates/ant3-platform/src/worker_runtime.rs
+crates/ant3-platform/src/colony_environment.rs
+crates/ant3-platform/src/imported_history.rs
+crates/ant3-platform/src/sources.rs
+crates/ant3-platform/src/limits.rs
+crates/ant3-platform/src/settings/
+crates/ant3-platform/src/workspaces/
+crates/ant3-platform/src/workspaces/specs.rs
+crates/ant3-platform/src/collaboration/chat_execution.rs
+crates/ant3-platform/src/collaboration/messaging/mod.rs
+crates/ant3-platform/src/colony_knowledge/harvest.rs
+crates/ant3-platform/src/colony_knowledge/subject.rs
+crates/ant3-platform/src/control/organization.rs
+crates/ant3-platform/src/control/presets/mod.rs
+crates/ant3-platform/src/control/presets/config.rs
+crates/ant3-platform/src/control/presets/types.rs
+crates/ant3-platform/src/scheduling/audit.rs
+crates/ant3-platform/src/scheduling/leases.rs
+crates/ant3-platform/src/scheduling/routing.rs
+crates/ant3-platform/src/scheduling/selfselect.rs
+crates/ant3-platform/src/scheduling/board/conversation.rs
+crates/ant3-platform/src/scheduling/board/demand.rs
+crates/ant3-platform/src/scheduling/board/handoff.rs
+crates/ant3-platform/src/scheduling/board/management.rs
+crates/ant3-platform/src/scheduling/board/mod.rs
+crates/ant3-platform/src/scheduling/board/workshop.rs
+```
+
+这些文件分别承担以下职责。
+
+- `core_host.rs` 把 Core Tool 转成 Platform Store 命令，继续留在 Platform。
+- `worker_host.rs` 把 Store 实现为 Worker Host、Workspace Host 和 Session Store，继续留在 Platform。
+- `worker_runtime.rs` 只负责创建远程工具授权 Registry，继续留在 Platform。
+- `workspaces/specs.rs` 和 `control/organization.rs` 生成组织能力包和工具目录。工具规格的 owner 应回到 Workspace 插件，Platform 保留组织包注册和权限判断。
+- `scheduling/routing.rs`、`presets/`、`scheduling/board/`、`scheduling/leases.rs` 和 `scheduling/selfselect.rs` 保存能力白名单、`required_tools` 校验、设备选择、租约和远程工具约束。改名时必须同步更新。
+- `collaboration/chat_execution.rs` 将工具事件投影成 UI 活动，继续留在 Platform，但只能消费标准化事件。
+- `colony_knowledge/` 读取网页工具回执并收割知识，后续改为消费 `source_ref`，不再依赖模型手写 URL 或 digest。
+- `collaboration/messaging/mod.rs` 和 `workspaces/specs.rs` 的组织包描述应靠近各自插件定义，Platform 只保留注册和业务 Host。
+
+### 0.5.5 Plugin API、Plugin Host 和连接器
+
+```text
+crates/ant3-plugin-api/src/tool.rs
+crates/ant3-plugin-api/src/lib.rs
+crates/ant3-plugin-api/src/model.rs
+crates/ant3-plugin-api/src/orchestrator.rs
+crates/ant3-plugin-api/src/execution.rs
+crates/ant3-plugin-api/src/permissions.rs
+crates/ant3-plugin-host/src/lib.rs
+crates/ant3-plugin-host/src/transport.rs
+crates/ant3-server/src/link/transport/ssh/tunnel.rs
+```
+
+`ant3-plugin-api` 定义 `ToolSpec`、`Capability`、`Tool`、`ToolOutput`、Context 和通用错误。`ant3-plugin-host` 负责 Plugin 注册、生命周期、授权和撤销。这两者不实现业务工具。
+
+`crates/ant3-server/src/link/transport/ssh/tunnel.rs` 使用 `PluginKind::Connector` 和 `TransportProvider`，它实现 SSH 隧道和 Relay，属于 Server 的 Link/Transport，不属于模型工具，也不迁到 `plugins/tools`。
+
+### 0.5.6 Storage、事件和工具历史
+
+工具名称会落到持久化查询、索引和事件中，以下位置必须纳入迁移清单。
+
+```text
+crates/ant3-storage/migrations/sqlite/board.sql
+crates/ant3-storage/migrations/sqlite/tool_executions.sql
+crates/ant3-storage/src/repositories/board.rs
+crates/ant3-storage/src/repositories/board_transfer.rs
+crates/ant3-storage/src/repositories/board_view.rs
+crates/ant3-storage/src/repositories/board_workshop.rs
+crates/ant3-storage/src/repositories/chat.rs
+crates/ant3-storage/src/repositories/demand.rs
+crates/ant3-storage/src/repositories/events.rs
+crates/ant3-storage/src/repositories/interaction.rs
+crates/ant3-storage/src/repositories/leases.rs
+crates/ant3-storage/src/repositories/messages.rs
+crates/ant3-storage/src/repositories/runs/claims.rs
+crates/ant3-storage/src/repositories/selfselect.rs
+crates/ant3-storage/src/repositories/splits.rs
+crates/ant3-storage/src/repositories/snapshot.rs
+crates/ant3-storage/src/repositories/telemetry_export.rs
+crates/ant3-storage/src/repositories/web_pages.rs
+```
+
+这里包含 `execution.tool_started`、`execution.tool_completed`、工具失败摘要、远程 Tool Receipt、`required_tools`、网页回读缓存、研究需求和聊天活动投影。改名时需要制定事件名称、历史查询和旧 Session 的迁移策略。
+
+### 0.5.7 文档、Prompt、Skill 和配置
+
+工具描述还存在于以下文档和资源中。
+
+```text
+docs/tool-contract-design.zh-CN.md
+docs/plugin-architecture.zh-CN.md
+docs/plugins.zh-CN.md
+docs/presets.zh-CN.md
+docs/runtime-guide.zh-CN.md
+docs/runtime.md
+docs/task-board.zh-CN.md
+docs/traces.zh-CN.md
+docs/workspace.zh-CN.md
+docs/workspaces.zh-CN.md
+docs/messaging.zh-CN.md
+docs/computer-use.zh-CN.md
+docs/capabilities.zh-CN.md
+docs/architecture-migration/02-plugin-api-host.zh-CN.md
+docs/architecture-migration/06-tool-plugins.zh-CN.md
+docs/architecture-migration/07-model-backend.zh-CN.md
+docs/architecture-migration/08-core-orchestrator.zh-CN.md
+docs/architecture-migration/09-core-activation.zh-CN.md
+docs/architecture-migration/14-runtime-acceptance-matrix.zh-CN.md
+docs/architecture-migration/14-server-worker-boundary.zh-CN.md
+plugins/skills/ant3-automation/
+plugins/skills/ant3-collaboration/
+plugins/skills/ant3-development/
+plugins/skills/ant3-documents/
+plugins/skills/ant3-research/
+plugins/skills/ant3-visual/
+crates/ant3-cli/examples/composed-preset.json
+```
+
+Prompt 和 Skill 里的工具名属于模型可见契约。改名后需要更新 manifest、指南、示例 Preset、Worker Prompt、Harness Prompt 和文档索引。
+
+### 0.5.8 当前明确的 owner 结论
+
+| 内容 | 最终 owner | 说明 |
+| --- | --- | --- |
+| 具体模型工具 | `plugins/tools/*` 或 `plugins/orchestrators/ant3-core` | 提供 ToolSpec 和执行入口 |
+| 知识搜索工具 | `plugins/knowledge/ant3-knowledge` | 由 Worker/Platform 提供 Host adapter |
+| 历史查询工具 | `plugins/memory/ant3-memory` | 由 Worker/Platform 提供 Host adapter |
+| 工具契约 | `crates/ant3-plugin-api` | 只放通用类型和协议，不放业务实现 |
+| 工具生命周期与授权 | `crates/ant3-plugin-host` | 不选择业务工具 |
+| 按 Run 组装工具 | `crates/ant3-worker` | 逐步整理到 `src/tool_assembly/` |
+| Core 业务执行 | `crates/ant3-platform/src/core_host.rs` | 将工具命令映射到 Store |
+| 持久化和工具事件 | `crates/ant3-storage` | 事件、回执、required_tools 和查询 |
+| HTTP、Daemon、Gateway、Link、SSH | `crates/ant3-server` | 处理入口、远程执行和设备传输 |
+| Operator MCP 入口 | `crates/ant3-cli` 加 `plugins/integrations/ant3-mcp` | CLI 保留入口，协议能力统一到 MCP 集成层 |
+| 模型工具编码 | `plugins/models/ant3-models` | 只做 Provider 协议映射 |
+| 工具执行循环 | `plugins/harnesses/ant3-harness` | 消费 Worker 组装的工具集合 |
+
+
+### 0.5.9 macOS、iOS 和生成文档中的工具引用
+
+App 仓库没有定义 Worker 的 ToolSpec，也不负责组装工具。它保存工具活动展示、工具选择、审批提示和旧名称兼容逻辑，必须在工具改名阶段同步更新。
+
+```text
+../ant3-app/apps/macos/src/chat.rs
+../ant3-app/apps/macos/src/view/channel/reply.rs
+../ant3-app/apps/ios/Ant3/Runtime/Activity.swift
+../ant3-app/apps/ios/Ant3/Runtime/AntAPI.swift
+../ant3-app/apps/ios/Ant3/Settings/ColonyPresets.swift
+../ant3-app/apps/ios/Ant3/Workshop/TimelineView.swift
+../ant3-app/docs/client-function-acceptance.zh-CN.md
+../ant3-app/docs/ant3-体验报告-2026-12-16.md
+```
+
+当前已发现的 App 依赖包括：
+
+- macOS 和 iOS 根据 `execution.tool_started`、`execution.tool_completed` 和 `run.question` 生成活动行、审批行和 URL 展示。
+- macOS 过滤 `platform.board.claim`、`platform.board.read`，并把 `web_fetch` 作为网页读取活动展示。
+- iOS 的 Preset 编辑器读取 Server 返回的 `toolOptions`、`preset.tools` 和 `tool_groups`。
+- iOS 的默认任务说明仍引用 `platform.workspace.publish`。
+- 两个客户端都把 `web_fetch · URL` 作为审批提示的显示格式。
+- App 验收文档记录了 `invalid_board_note`、`source_not_observed` 和工具边界回归，改名后需要保留这些历史证据的解释能力。
+
+以下生成或校验文件也属于工具目录变更的影响面。
+
+```text
+docs/capabilities.zh-CN.md
+docs/implementation-status.json
+docs/prompt-catalog.zh-CN.md
+docs/images/plugin-architecture.zh-CN.svg
+Cargo.toml
+Cargo.lock
+.github/scripts/render-progress.py
+.github/scripts/check-boundaries.py
+.github/workflows/check.yml
+```
+
+这些文件的职责是生成能力清单、检查包边界或校验交付状态。它们不实现工具，但工具包、目录和名称变化时必须重新生成或检查。
+
+## 0.6 收拢、改名和新增方案
+
+### 应收拢到 `plugins/` 的内容
+
+1. `crates/ant3-worker/src/colony_memory.rs` 拆成两个插件包。
+   - `plugins/knowledge/ant3-knowledge` 承载 `colony_environment.search`。
+   - `plugins/memory/ant3-memory` 承载 `imported_history.lookup`。
+   - 共享的 Host trait、Context、引用和错误类型放入 `ant3-plugin-api`。
+   - Worker 只负责实例化插件、绑定 Run 和提供 Host adapter。
+2. `crates/ant3-platform/src/workspaces/specs.rs` 中的 Workspace package 描述移动到 `plugins/tools/ant3-workspace` 的 package 模块。Platform 保留 `organization` 注册和 WorkspaceHost。
+3. `plugins/integrations/ant3-mcp` 继续作为 MCP 协议集成层，负责外部 MCP 工具发现、名称映射和调用。`ant3-cli` 保留 stdio 进程入口和本地 HTTP 客户端，不把 CLI 的管理命令误当成 Agent 工具插件。
+4. Core 工具继续放在 `plugins/orchestrators/ant3-core`。Core 的 Store 命令映射继续放在 Platform，二者不合并。
+
+### 明确保留在 `crates/` 的内容
+
+- Worker 的 Run 工具装配、权限求交、工作区作用域、Scratch 生命周期和 Harness 注册。
+- Platform 的 CoreHost、WorkerHost、Preset、调度、租约、审批和组织能力注册。
+- Storage 的 SQL、事件、事务、`required_tools` 和工具历史查询。
+- Server 的 HTTP、Daemon、Gateway、Link、SSH Transport 和远程 Worker API。
+- CLI 的二进制入口、HTTP Client 和 Operator MCP stdio 生命周期。
+- Plugin API 与 Plugin Host 的通用契约和生命周期机制。
+
+### 首批改名的 canonical namespace
+
+| 当前名称 | 目标名称 | 备注 |
+| --- | --- | --- |
+| `platform.board.*` | `core.board.*` | Board 读写和任务结果 |
+| `platform.board.traces` / `trace` | `core.trace.list` / `core.trace.add` | 区分读取和写入 |
+| `platform.board.note` / `notes` | `core.note.save` / `core.note.list` | 区分写入和读取 |
+| `platform.board.delivery` | `core.delivery.submit` | 仍支持 delivery/review 两种 kind |
+| `platform.board.audit.*` | `core.audit.read` / `core.audit.submit` | 只给审查 Run |
+| `platform.messaging.send` | `core.message.send` | 保持消息能力独立 |
+| `platform.workspace.*` | `workspace.file.*`、`workspace.artifact.*` | 文件和 Artifact 分层 |
+| `read`、`write`、`edit`、`apply_patch`、`find`、`grep` | `file.*` | 降低通用名称碰撞 |
+| `bash`、`exec_command`、`write_stdin` | `shell.run`、`shell.start`、`shell.session` | 保留不同生命周期 |
+| `web_search`、`web_fetch` | `web.search`、`web.read` | 搜索和原文读取分开 |
+| `information_sources` | `source.catalog` | 来源目录查询 |
+| `information_source_record` | Runtime 自动登记 | 不再作为普通模型工具 |
+| `render_preview`、`document_read`、`document_export` | `document.preview`、`document.read`、`document.export` | 保留三个动作 |
+| `media_inspect`、`media_export` | `media.inspect`、`media.export` | 保留两个动作 |
+| `visual_inspect`、`image_create` | `image.inspect`、`image.create` | 保留两个动作 |
+| `data_analysis` | `data.analyze` | 单一职责 |
+| `update_plan`、`platform.run.*` | `session.plan.update`、`session.ask_user`、`session.wait` | Harness 固定控制工具另行保留 |
+| `platform.schedule.*`、`platform.skill.*` | `schedule.*`、`skill.*` | Automation 工具 |
+| `platform.colony_environment.search` | `knowledge.search` | 移入 Knowledge 插件 |
+| `platform.imported_history.lookup` | `history.lookup` | 移入 Memory 插件 |
+
+`tool_load`、`skill_load`、`browser`、`computer_use` 暂时保留原有名称。它们分别属于 Harness 固定控制、技能加载、有状态浏览器和系统交互入口，首批改名收益低于协议迁移成本。
+
+### 明确不新增的入口
+
+当前不新增 `board.state`、`source.select`、`session.context` 和 `delivery.preflight`。现有工具和 Worker 上下文已经覆盖这些需求，增加入口会扩大模型选择空间。
+
+当前唯一有明确理由新增的是 `workspace.artifact.import`。它从 `platform.workspace.write` 的 Artifact 导入分支拆出，删除一个工具内部的二选一参数。`source_ref`、`trace_ref`、`artifact_ref` 和 `workspace_path_ref` 属于 Runtime 引用类型，不新增对应的模型工具。
+
+### 暂不暴露或自动化的能力
+
+- `platform.board.claim` 保持宿主内部动作，不放入普通 Agent 工具目录。
+- `platform.board.audit.evidence` 和 `platform.board.audit.report` 只给 Audit Run。
+- `publish_file` 只给 Scratch Worker，不放入普通 Workspace 工具目录。
+- `information_source_record` 由 `web.read` 成功回执自动触发。
+- `track_paths` 从 Shell 的模型参数中移除，由 Runtime 根据实际工作区变更计算。
+
 
 ## 1. 设计目标
 
@@ -105,7 +456,7 @@ Ant³ 需要让不同能力的模型都能在第一次调用时构造出合法�
 
 ### 2.1 来源登记要求模型复制内部 digest
 
-`web_fetch` 产生网页读取回执，`information_source_record` 需要模型重新复制 SHA-256。Browser 与 Search 插件拆分后还曾各自维护一份 Run 内状态，导致读取成功的来源无法登记。
+`web_fetch` 产生网页读取回执，旧的 `information_source_record` 需要模型重新复制 SHA-256。Browser 与 Search 插件拆分后还曾各自维护一份 Run 内状态，导致读取成功的来源无法登记。
 
 当前工具链要求模型同时记住网页是否真正读取、digest 是否来自当前 Run、来源是否可登记和登记参数的格式。模型只需要选择来源，剩余状态应由 Runtime 维护。
 
@@ -117,7 +468,7 @@ Ant³ 需要让不同能力的模型都能在第一次调用时构造出合法�
 
 ### 2.3 Shell 历史追踪参数与外部目录操作耦合
 
-`track_paths` 只接受 `ANT3_WORKSPACE` 内的相对路径，用于记录工作区文件变更。整理 Downloads 时，模型把绝对路径填入 `track_paths`，命令在启动前被拒绝。模型随后删除该参数，命令成功完成。
+旧的 `track_paths` 只接受 `ANT3_WORKSPACE` 内的相对路径，用于记录工作区文件变更。整理 Downloads 时，模型把绝对路径填入 `track_paths`，命令在启动前被拒绝。模型随后删除该参数，命令成功完成。
 
 工作区历史记录是运行时能力，外部目录操作是用户授权下的命令行为。两个概念不需要由模型在每次调用中强行绑定。
 
@@ -192,7 +543,7 @@ flowchart TD
 
 | 引用 | 产生者 | 使用者 | 最低属性 |
 | --- | --- | --- | --- |
-| `source_ref` | `web_fetch`、Browser | `information_source_record`、笔记、交付 | Run 作用域、来源 URL、读取状态 |
+| `source_ref` | `web.read`、Browser | Runtime 来源登记、笔记、知识收割、交付 | Run 作用域、来源 URL、读取状态 |
 | `trace_ref` | `platform.board.trace`、平台验证事件 | `platform.board.note` | Root 作用域、Trace Key、支持分数 |
 | `artifact_ref` | 工作区发布或交付工具 | 读取、审查、客户端展示 | Artifact ID、内容摘要、媒体类型 |
 | `workspace_path_ref` | 工作区读取或写入工具 | 编辑、历史追踪、变更展示 | Root 作用域、相对路径、版本摘要 |
@@ -207,9 +558,9 @@ flowchart TD
 ```json
 {
   "error": "invalid_workspace_path",
-  "message": "track_paths 只接受 ANT3_WORKSPACE 内的相对文件路径。操作外部目录时省略此字段。",
+  "message": "工作区历史追踪由 Runtime 计算。操作外部目录时不需要提供追踪字段。",
   "details": {
-    "field": "track_paths",
+    "field": "workspace_scope",
     "index": 0,
     "expected": "workspace_relative_path",
     "command_started": false,
@@ -242,7 +593,7 @@ flowchart TD
 
 ```json
 {
-  "name": "information_source_record",
+  "name": "core.note.save",
   "arguments": {
     "source_ref": "source_01",
     "kind": "primary",
@@ -260,11 +611,11 @@ Host 在执行前将模型调用封装为内部调用上下文。下面是设计
   "call_id": "call_…",
   "run_id": "run_…",
   "task_id": "task_…",
-  "tool": "information_source_record",
+  "tool": "core.note.save",
   "arguments": {
-    "source_ref": "source_01",
-    "kind": "primary",
-    "topics": ["reserved-domains"]
+    "key": "reserved-domains",
+    "body": "结论和来源链接",
+    "support": ["trace_01"]
   },
   "operation_key": "run_…:call_…",
   "permission_snapshot": "…",
@@ -305,9 +656,9 @@ sequenceDiagram
 
 ### 5.1 网页读取与来源登记
 
-`web_fetch` 成功后返回 `source_ref`，同时保留 URL、媒体类型、是否完整、读取时间和内部 digest。模型可以看到来源名称、摘要和引用状态，原始 digest 由 Runtime 维护。
+`web.read` 成功后返回 `source_ref`，同时保留 URL、媒体类型、是否完整、读取时间和内部 digest。模型可以看到来源名称、摘要和引用状态，原始 digest 由 Runtime 维护。
 
-`information_source_record` 只接受 `source_ref`。运行时负责检查来源属于当前 Run、来源可读、来源没有被搜索线索替代以及来源尚未登记。
+来源登记不再作为普通模型工具。`web.read` 成功后由 Runtime 生成 `source_ref` 并更新来源目录。`core.note.save`、知识收割和交付引用只接受 Runtime 产生的来源或 Trace 引用。运行时负责检查来源属于当前 Run、来源可读、来源没有被搜索线索替代以及来源尚未登记。
 
 兼容期可以接受旧 `digest` 字段，但应标记为旧接口并在 ToolSpec 中隐藏。兼容字段最终移除的条件是客户端、Preset 和历史 Session 都能完成引用迁移。
 
@@ -332,7 +683,7 @@ sequenceDiagram
 
 `bash` 和 `exec_command` 的普通调用只需要命令、工作目录选择和必要的运行预算。
 
-`track_paths` 保留为可选能力，只允许 `ANT3_WORKSPACE` 内的相对路径。对外部目录执行命令时省略它。运行时可以根据明确的工作区写入工具自动产生历史记录，Shell 调用只在模型明确声明需要追踪的情况下使用该字段。
+`track_paths` 从模型可见 schema 移除。工作区变更由 Runtime 根据实际文件操作和工作区作用域自动记录，外部目录命令不再需要模型判断历史追踪字段。
 
 错误回执需要说明命令是否启动。`command_started=false` 时模型可以安全删除该字段重试，`command_started=true` 时模型必须先读取执行结果或状态再决定下一步。
 
@@ -364,192 +715,187 @@ Prompt 只说明模型需要判断的业务流程。
 
 Prompt 不应列出一套不断增长的关键词规则，也不应把内部表名、SQL 字段和缓存实现交给模型记忆。
 
-## 7. 执行阶段划分
+## 7. 重新划分执行阶段
 
-每个阶段都通过真实 Server API、独立数据目录和临时文件目录验收。仓库禁止保留测试代码，验收使用临时脚本和真实任务，结束后清理。
+全量盘点后，实施顺序需要先解决 owner 和目录边界，再处理名称和参数。每个阶段都使用真实 Server API、独立数据目录和临时文件目录验收。仓库禁止保留测试代码，验收脚本放系统临时目录并在结束后删除。
 
-### 阶段与预计改动的 crate、目录
+### 阶段总表
 
-以下为实施范围预估，按拥有者归属列出，具体文件以阶段实施后的变更清单为准。
+| 阶段 | 目标 | 主要改动包和目录 | 验收重点 |
+| --- | --- | --- | --- |
+| 0 | 固定全量清单和旧名称基线 | 本文、`rg` 扫描清单、`ant3-harness` 事件查询、`ant3-storage` 查询 | 所有工具名称都能定位到 owner、装配点、权限点、持久化点和展示点 |
+| 1 | 收拢工具 owner | 新增 `plugins/knowledge/ant3-knowledge`、`plugins/memory/ant3-memory`，整理 Workspace package | Worker 不再直接定义知识和历史工具，插件 manifest 与 Host trait 对齐 |
+| 2 | 整理 Worker 工具装配 | `crates/ant3-worker/src/tool_assembly/`，由 `runner.rs`、`plugins.rs`、`local.rs`、`interaction/mod.rs`、`tool_hosts.rs` 收拢 | 按 Run 的工具选择仍只有 Worker 一个入口，Plugin Host 不出现业务判断 |
+| 3 | 建立 canonical 名称 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/tools/*`、`plugins/orchestrators/ant3-core/src/tools/`、`plugins/orchestrators/ant3-core/src/tools/access.rs` | 每个工具只有一个 canonical 名称，普通目录不暴露废弃或永远禁止的工具 |
+| 4 | 同步目录、权限和 Preset | `crates/ant3-platform/src/scheduling/`、`crates/ant3-platform/src/control/presets/`、`crates/ant3-platform/src/worker_runtime.rs`、`crates/ant3-plugin-api/src/permissions.rs`、`crates/ant3-plugin-api/src/execution.rs` | Preset、Core routing、remote_allowed、Queen/Worker 权限和 `required_tools` 使用同一名称 |
+| 5 | 拆分参数和 Runtime 引用 | `crates/ant3-worker/`、`crates/ant3-plugin-api/`、`plugins/tools/ant3-search/`、`plugins/tools/ant3-browser/`、`plugins/tools/ant3-workspace/`、`plugins/tools/ant3-shell/` | 移除 `track_paths`，拆出 `workspace.artifact.import`，生成 `source_ref` 和操作键 |
+| 6 | 统一回执、事件和持久化 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/harnesses/ant3-harness/`、`crates/ant3-platform/src/collaboration/chat_execution.rs`、`crates/ant3-platform/src/colony_knowledge/`、`crates/ant3-storage/src/repositories/`、`crates/ant3-storage/migrations/sqlite/tool_executions.sql`、`plugins/observers/ant3-telemetry/` | 错误、重试、副作用、工具历史和旧事件查询保持一致 |
+| 7 | 迁移外部协议和入口 | `plugins/integrations/ant3-mcp/`、`plugins/harnesses/ant3-acp/`、`crates/ant3-cli/src/mcp.rs`、`crates/ant3-server/src/api/worker.rs`、`crates/ant3-server/src/api/workshop/` | MCP、ACP、远程 Worker 和 Operator MCP 使用清晰的边界和版本协商 |
+| 8 | 更新 Prompt、Skill、文档和客户端 | `crates/ant3-worker/src/prompts.rs`、`plugins/harnesses/ant3-harness/src/prompts.rs`、`plugins/skills/`、`docs/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 模型、macOS App、iOS App 和管理客户端看到的名称与回执一致 |
+| 9 | 模型适配和真实推广 | `plugins/models/ant3-models/src/`、`plugins/harnesses/ant3-harness/`、`crates/ant3-server/src/api/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | Arche `gpt-6-luna` 以及其他能力等级模型在真实任务中完成首轮调用和恢复 |
+| 10 | 删除旧协议和完成收尾 | 全仓旧名称扫描、历史兼容层、文档和生成索引 | 旧名称只存在于明确的历史兼容边界，代码和新工具目录不再出现漂移 |
 
-| 阶段 | 预计核心改动包及目录 | 关联调用方 |
-| --- | --- | --- |
-| 0 基线观测 | `ant3-harness`（`plugins/harnesses/ant3-harness/src/engine.rs`、`trace.rs`）、`ant3-platform`（`crates/ant3-platform/src/collaboration/`） | `ant3-storage` 的事件查询；`ant3-server/src/api/` 的验收入口 |
-| 1 契约目录 | `ant3-plugin-api`（`crates/ant3-plugin-api/src/tool.rs`、`lib.rs`）、`ant3-core`（`plugins/orchestrators/ant3-core/src/tools/`）以及 `plugins/tools/` 内的各具体包 | `ant3-worker/src/plugins.rs` 与 `ant3-harness/src/registry.rs` 用于核对装配覆盖 |
-| 2 调用上下文与操作键 | `ant3-plugin-api`（Context、Call）、`ant3-harness`（`engine.rs`、`session.rs`）、`ant3-worker`（`runner.rs`、`plugins.rs`、`tool_hosts.rs`） | `ant3-plugin-host/src/lib.rs` 的授权边界；`ant3-core` / 工具插件和 `ant3-platform` 的幂等入口 |
-| 3 结构化引用 | 首批 `ant3-search`（`src/lib.rs`、`web/mod.rs`）、`ant3-browser`（`src/lib.rs`）、`ant3-worker`（`runner.rs`、`interaction/mod.rs`）、`ant3-harness`（`context.rs`、`session.rs`） | 若需共享引用类型，进入 `ant3-plugin-api`；若需持久引用，经 `ant3-platform` 到 `ant3-storage`；后续 `ant3-core` 的 Trace 和工作区工具分别加入 |
-| 4 错误与副作用 | `ant3-plugin-api`（`tool.rs`）、`ant3-harness`（`engine.rs`、`session.rs`）、`ant3-worker`（`tool_hosts.rs`、`workspaces/changes.rs`）、`ant3-shell`（`bash.rs`、`sessions.rs`） | `ant3-core` 参数验证、其他具体工具及 `ant3-platform` 的业务错误映射 |
-| 5 高摩擦工具 | `ant3-search`、`ant3-browser`、`ant3-core`（`notes.rs`、`tools/notes.rs`、`tools/board.rs`）、`ant3-shell`（`lib.rs`）、`ant3-filesystem` | `ant3-worker/src/workspaces/`、`prompts.rs`，`ant3-platform/src/scheduling/notes.rs` |
-| 6 模型适配 | `ant3-models`（`plugins/models/ant3-models/src/` 各 Provider 的 `request.rs`）、`ant3-plugin-api`（工具 Schema 契约） | `ant3-harness/src/engine.rs` 选择模型输入；如需保存 Provider 能力，涉及 `ant3-platform` 与 `ant3-storage` |
-| 7 客户端推广 | `ant3-server`（`crates/ant3-server/src/api/`）、`ant3-app` 仓库的 `apps/macos/src/api/`、`apps/ios/Ant3/Runtime/`（仅在客户端协议变化时） | `ant3-app/scripts/runtime-revision` 和真实任务验收文档 |
+### 阶段 0 · 固定全量清单和基线
 
-工具装配的业务决策始终落在 `ant3-worker`；`ant3-plugin-host` 执行通用授权，`ant3-plugin-api` 维护跨包类型，`ant3-harness` 执行已授权工具。新增共用类型和持久状态按相应包的现有边界设计，无需引入泛化 Runtime crate。
+先记录每个工具的 canonical 名称、当前名称、来源文件、Plugin ID、Owner、是否模型可见、权限入口、远程入口、事件名称、Storage 查询和 UI 展示位置。基线任务覆盖普通调用、权限拒绝、远程调用、暂停恢复、交付、审查和来源登记。
 
-### 阶段 0 · 建立基线与观测口径
+本阶段只增加报告和扫描结果，不改变工具行为。退出条件是旧名称扫描结果可以从事件、Preset、Prompt、Skill、MCP 和客户端展示位置复算。
 
-目标：知道当前不同模型在同一工具任务上的真实错误分布。
+### 阶段 1 · 将工具实现收拢到插件 owner
 
-主要包与文件：`ant3-worker` 的 `crates/ant3-worker/src/runner.rs`、`crates/ant3-worker/src/plugins.rs`，`ant3-harness` 的 `plugins/harnesses/ant3-harness/src/engine.rs`，以及 `ant3-storage` 的事件 Repository。这个阶段只增加观测字段和报告，不改变工具选择。
+先处理 Worker 中真正定义 Capability 的 `colony_memory.rs`。
 
-工作项：
+- `platform.colony_environment.search` 迁入 `plugins/knowledge/ant3-knowledge`。
+- `platform.imported_history.lookup` 迁入 `plugins/memory/ant3-memory`。
+- `ant3-plugin-api` 增加这些插件所需的最小 Host trait 和结构化引用类型。
+- Worker 只构造插件实例、绑定 Run、提供 Host adapter 和授权。
+- Workspace package 描述移到 Workspace 工具插件，Platform 保留组织包注册和业务 Host。
 
-- 固定一组不改变用户数据的真实任务，覆盖来源登记、笔记、工作区操作、审批错误和恢复重试。
-- 统计首个工具调用合法率、契约错误率、参数修正次数、任务最终成功率和副作用未知次数。
-- 区分模型参数错误、权限拒绝、网络失败、外部网站失败和工具实现错误。
-- 在已有 `execution.tool_completed` 回执上补充结构化统计字段，避免只依赖最终文本。
+退出条件是 `crates/ant3-worker/src/colony_memory.rs` 不再包含面向模型的 ToolSpec 或 Capability 定义。
 
-交付物：基线报告、任务清单、指标定义和错误分类表。
+### 阶段 2 · 整理 Worker 的工具装配边界
 
-退出条件：同一任务可以在独立数据库中重复运行，所有指标都能从事件回执重算。
+创建 `crates/ant3-worker/src/tool_assembly/`，收拢以下职责。
 
-### 阶段 1 · 工具契约目录
+```text
+tool_assembly/mod.rs
+  RunToolAssembly、工具装配入口和最终 ToolSet
+tool_assembly/factories.rs
+  PluginDirectory、插件工厂和实例构造
+tool_assembly/grants.rs
+  Run、Preset、角色、阶段和权限过滤
+tool_assembly/local.rs
+  Filesystem、Shell、Scratch 和 Workspace 装配
+tool_assembly/interaction.rs
+  Browser、Documents、Media、Image、Analysis、Computer Use 装配
+tool_assembly/hosts.rs
+  ToolHost、BrowserHost、WorkspaceHost 和 Knowledge/Memory Host adapter
+```
 
-目标：为每个工具标出模型参数、Runtime 参数、Host 状态和副作用。
+`ant3-plugin-host` 继续只提供通用机制。退出条件是 `runner.rs` 仍然是 Worker 的唯一装配入口，业务工具选择没有散落到 Plugin Host、Server 或 Platform。
 
-主要包与文件：`ant3-plugin-api` 的 `crates/ant3-plugin-api/src/tool.rs`、`crates/ant3-plugin-api/src/lib.rs`，`plugins/tools/*/` 的各工具规格，`plugins/orchestrators/ant3-core/src/tools/` 的 Core 工具规格。这里定义“工具长什么样”，不负责选择当前 Run 装哪些工具。
+### 阶段 3 · 建立 canonical 工具名称
 
-工作项：
+按 `0.6` 的映射更新 ToolSpec 和 Plugin manifest。第一批处理 Core、Workspace、Filesystem、Shell、Web 和来源工具。`tool_load`、`skill_load`、Browser、Computer Use 保持原名，避免把执行控制和有状态交互入口混入普通改名批次。
 
-- 盘点 `ToolSpec`、Capability、Core 工具、通用工具插件和本机工具。
-- 为每个工具定义最小合法调用、可选能力、引用类型和可恢复错误。
-- 给参数增加字段描述、枚举、范围、模式和 `additionalProperties=false`。
-- 标记可以从模型参数移到 Runtime 的字段。
+本阶段只改变名称和目录描述，不同时改变业务参数。退出条件是每个 ToolSpec、Plugin manifest 和权限判断只保留一个 canonical 名称。
 
-交付物：工具契约清单、参数归属表、Schema 兼容性表。
+### 阶段 4 · 同步能力目录、权限和 Preset
 
-退出条件：每个工具都能回答普通调用需要模型提供哪些字段，以及哪些字段由 Runtime 自动提供。
+同步检查以下文件和路径。
 
-### 阶段 2 · Runtime 调用封装与操作键
+- `plugins/orchestrators/ant3-core/src/tools/access.rs`
+- `plugins/orchestrators/ant3-core/src/scheduling/routing.rs`
+- `crates/ant3-platform/src/scheduling/routing.rs`
+- `crates/ant3-platform/src/scheduling/leases.rs`
+- `crates/ant3-platform/src/scheduling/selfselect.rs`
+- `crates/ant3-platform/src/scheduling/board/`
+- `crates/ant3-platform/src/control/presets/`
+- `crates/ant3-plugin-api/src/permissions.rs`
+- `crates/ant3-plugin-api/src/execution.rs`
+- `crates/ant3-platform/src/worker_runtime.rs`
+- `crates/ant3-worker/src/remote.rs`
 
-目标：让模型不再生成运行时已经掌握的身份和幂等字段。
+重点处理 `required_tools`、`remote_allowed`、Preset 工具锁、Queen/Worker 权限、Scratch 工具和设备能力摘要。退出条件是本地 Run、远程 Run、Preset 路由和管理能力列表对同一工具使用同一名称。
 
-主要包与文件：组装 owner 是 `ant3-worker`。现有入口为 `crates/ant3-worker/src/runner.rs`、`crates/ant3-worker/src/plugins.rs`、`crates/ant3-worker/src/interaction/mod.rs`、`crates/ant3-worker/src/local.rs` 和 `crates/ant3-worker/src/tool_hosts.rs`。目标整理目录为 `crates/ant3-worker/src/tool_assembly/`。`ant3-plugin-host` 的 `crates/ant3-plugin-host/src/lib.rs` 只补通用 Host 能力，不接收业务装配策略。
+### 阶段 5 · 拆分模型参数和 Runtime 引用
 
-工作项：
+先移除 Shell 的 `track_paths` 模型字段，由 Runtime 计算工作区变更。再将 Workspace 的双模式写入拆成 `workspace.file.write` 和 `workspace.artifact.import`。
 
-- 在 Host 装配阶段统一注入 Run、Task、Instance、权限、作用域和工作区信息。
-- 由 Runtime 基于 `Call.id` 生成稳定 `operation_key`，重试沿用原调用上下文。
-- 保留现有命令幂等、CAS、租约和审批机制。
-- 为旧工具提供兼容适配，避免一次性改变历史 Session 和旧客户端。
+网页读取成功后由 Runtime 产生 `source_ref`，来源登记、知识收割、Board Note 和交付引用都使用该对象。模型不再复制 digest、内部路径或跨 Run ID。
 
-交付物：调用封装类型、字段迁移表、旧参数兼容策略。
+退出条件是普通调用只包含模型必须决定的业务参数，作用域、调用关联、幂等键和引用状态由 Host 注入或解析。
 
-退出条件：模型省略内部身份字段时，工具仍能完成正确的作用域校验和幂等处理。
+### 阶段 6 · 统一回执、事件和持久化
 
-### 阶段 3 · 结构化对象引用
+修改公共错误和回执契约，再同步以下层。
 
-目标：消除跨工具复制 digest、路径和隐藏 ID 的调用错误。
+- `crates/ant3-plugin-api/src/tool.rs`
+- `plugins/harnesses/ant3-harness/src/engine.rs`
+- `crates/ant3-worker/src/workspaces/changes.rs`
+- `crates/ant3-platform/src/collaboration/chat_execution.rs`
+- `crates/ant3-platform/src/colony_knowledge/harvest.rs`
+- `crates/ant3-storage/migrations/sqlite/tool_executions.sql`
+- `crates/ant3-storage/src/repositories/events.rs`
+- `crates/ant3-storage/src/repositories/interaction.rs`
+- `crates/ant3-storage/src/repositories/demand.rs`
+- `crates/ant3-storage/src/repositories/web_pages.rs`
+- `crates/ant3-storage/src/repositories/telemetry_export.rs`
 
-主要包与文件：网页来源先改 `plugins/tools/ant3-search/src/lib.rs`、`plugins/tools/ant3-search/src/web/mod.rs`、`plugins/tools/ant3-browser/src/lib.rs`，由 `crates/ant3-worker/src/tool_hosts.rs` 提供宿主适配。已读取网页的共享缓存和作用域查询位于 `crates/ant3-platform/src/scheduling/board/web_pages.rs`。Trace 和 Artifact 引用分别落在 `plugins/orchestrators/ant3-core/src/tools/`、`crates/ant3-platform/src/scheduling/traces.rs` 和 `crates/ant3-platform/src/workspaces/`。
+统一记录字段、错误字段、作用域、是否启动、实际副作用、重试建议和引用状态。迁移期间保留旧事件的读取能力，新的事件只写 canonical 名称。
 
-工作项：
+### 阶段 7 · 迁移 MCP、ACP 和远程入口
 
-- 首先实现 `source_ref`，打通 `web_fetch` 到 `information_source_record`。
-- 再评估 `trace_ref`、`artifact_ref` 和 `workspace_path_ref`。
-- 明确引用的作用域、生命周期、会话压缩保留方式和重启恢复方式。
-- 兼容旧 digest 和旧 ID，记录迁移使用情况。
+`plugins/integrations/ant3-mcp` 负责外部 MCP 工具的发现、命名和调用。`crates/ant3-cli/src/mcp.rs` 继续负责 Operator MCP 的 stdio 入口，管理工具和 Agent Run 工具保持两个目录。
 
-交付物：引用类型定义、引用解析器、引用生命周期说明、兼容字段退场条件。
+同步检查：
 
-退出条件：模型只选择工具回执中的引用即可完成跨工具操作，无法伪造或跨 Run 重用引用。
+- `plugins/integrations/ant3-mcp/src/{external.rs,mcp.rs,lib.rs}`
+- `plugins/harnesses/ant3-acp/src/`
+- `crates/ant3-server/src/api/worker.rs`
+- `crates/ant3-server/src/api/workshop/`
+- `crates/ant3-cli/src/{mcp.rs,client.rs,main.rs,commands.rs,debug.rs}`
 
-### 阶段 4 · 统一错误与副作用协议
+退出条件是外部 MCP、ACP、远程 Worker 和 Operator MCP 都能协商工具目录，并且不会把传输 Connector 当成模型工具。
 
-目标：让模型收到错误后知道是否可以安全修正和重试。
+### 阶段 8 · 更新 Prompt、Skill、文档和客户端
 
-主要包与文件：错误类型的公共契约在 `crates/ant3-plugin-api/src/tool.rs`，Harness 回执投影在 `plugins/harnesses/ant3-harness/src/engine.rs`，Worker 的参数前置校验在 `crates/ant3-worker/src/workspaces/changes.rs`，Core 工具错误在 `plugins/orchestrators/ant3-core/src/tools/`，业务错误映射在 `crates/ant3-platform/src/`。`ant3-server` 只负责把 HTTP 错误映射到客户端，不定义 Tool Error 语义。
+同步更新 Worker Prompt、Harness Prompt、Core Prompt、Skill manifest、Skill guide、Preset 示例、工具文档、能力文档和 App 展示。工具活动展示统一消费 `execution.tool_*` 事件中的 canonical 名称，不再在 Platform UI 代码里维护旧名称分支。
 
-工作项：
+macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 引用，不参与工具组装。客户端协议变化时单独验收 App，内核工具改动不直接把插件实现移进 App 仓库。
 
-- 统一 `error`、`message`、`details` 的结构。
-- 为参数错误补充字段、期望格式、未启动状态和安全重试信息。
-- 为已启动命令、部分写入、租约丢失和不确定结果补充副作用状态。
-- 让 Harness 在保留完整回执的同时，向模型投影最小必要错误上下文。
+### 阶段 9 · 模型适配和真实推广
 
-交付物：Tool Error 版本契约、错误分类表、重试决策表。
+在 `plugins/models/ant3-models/src/` 检查所有 Provider 的 ToolSpec 编码、严格 schema、工具调用 ID 和错误解码。使用 Arche `gpt-6-luna` 以及低、中、高能力模型分别执行真实任务，记录首轮合法率、自动修正率、最终成功率和未知副作用率。
 
-退出条件：参数错误可以由模型基于回执修正，副作用未知时不会盲目重复执行。
+验收入口使用真实 Server API、独立数据目录和临时工作区。仓库不保留测试代码。
 
-### 阶段 5 · 高摩擦工具改造
+### 阶段 10 · 删除旧协议和收尾
 
-目标：优先降低已经在真实任务中暴露问题的工具调用成本。
+执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。旧名称只保留在明确的历史读取或协议版本转换边界中。删除旧字段、临时兼容代码和重复目录前，先确认历史 Session、远程设备和 App API 已完成迁移。
 
-主要包与文件：来源登记使用 `plugins/tools/ant3-search/` 和 `plugins/tools/ant3-browser/`，Board Note 和 Trace 使用 `plugins/orchestrators/ant3-core/src/tools/`，Shell 使用 `plugins/tools/ant3-shell/`，工作区历史跟踪使用 `crates/ant3-worker/src/workspaces/changes.rs`，文件工具使用 `plugins/tools/ant3-filesystem/`，交付工具使用 `plugins/tools/ant3-workspace/`。这些插件实现工具，仍由 `ant3-worker` 组装到当前 Run。
-
-顺序建议：
-
-1. 来源读取与登记
-2. Board 笔记与 Trace 引用
-3. Bash、`exec_command` 和工作区历史
-4. 文件读写和版本摘要
-5. 交付物、审查和任务引导
-
-每个工具都按同一模板完成：最小调用、Schema、Runtime 注入、结构化错误、兼容期、真实任务验收。
-
-退出条件：三类已知问题的首轮参数错误不再出现，错误恢复仍保留真实副作用边界。
-
-### 阶段 6 · 模型适配与能力分层
-
-目标：让不同模型共享同一工具契约，同时适配不同的结构化输出能力。
-
-主要包与文件：Provider 请求格式在 `plugins/models/ant3-models/src/`，模型循环和工具 Schema 投影在 `plugins/harnesses/ant3-harness/src/engine.rs`、`plugins/harnesses/ant3-harness/src/registry.rs`，公共 ToolSpec 仍在 `crates/ant3-plugin-api/src/tool.rs`。这里不复制低能力模型专用的工具实现，也不把模型适配逻辑放进 `ant3-plugin-host`。
-
-工作项：
-
-- 支持严格 Schema 的模型使用严格结构化工具调用。
-- 只支持普通 JSON 的模型使用同一 Schema，并接受 Runtime 二次校验和错误恢复。
-- 对模型服务记录 Schema 支持能力、最大参数长度、工具调用格式和错误处理限制。
-- 不为低能力模型复制一套隐藏规则，使用同一契约的清晰描述和结构化回执。
-
-交付物：Provider 能力矩阵、Schema 降级策略、模型分组基线报告。
-
-退出条件：模型差异主要体现为任务策略和推理质量，工具参数合法率差异达到可观测且可解释的范围。
-
-### 阶段 7 · 真实任务推广
-
-目标：将改造后的契约接入真实客户端和远程环境。
-
-主要包与文件：Server 入口在 `crates/ant3-server/src/api/`，Gateway 和 Link 在 `crates/ant3-server/src/gateway/`、`crates/ant3-server/src/link/`，macOS 客户端在 `ant3-app/apps/macos/`，iOS 客户端在 `ant3-app/apps/ios/`。这些目录消费稳定的任务、历史和错误回执，不参与 Worker 的工具选择或插件装配。
-
-工作项：
-
-- 使用 Arche `gpt-6-luna` 完成本机、手机 Gateway 和远程环境的任务验收。
-- 覆盖普通任务、继续任务、审批、引导、暂停恢复、交付和审查。
-- 对比改造前后的首轮合法率、错误恢复次数和最终任务成功率。
-- 更新 App 的运行时修订并完成 macOS 安装，记录 iOS 环境限制。
-
-退出条件：真实客户端不需要了解内部参数迁移细节，已有数据、历史 Session 和旧客户端仍能按兼容策略工作。
 
 ## 8. 建议的观测指标
 
-下面是讨论用指标，不在本阶段直接设为发布门槛。
+下面是全量工具改造的观测口径，不能用模型最终回复中的“完成”替代结构化事件。
 
 | 指标 | 定义 |
 | --- | --- |
 | 首轮合法调用率 | Run 中第一个工具调用没有契约错误的比例 |
-| 契约错误率 | 工具调用中返回参数或引用错误的比例 |
+| 契约错误率 | 工具调用中返回参数、权限、引用或作用域错误的比例 |
 | 自主修正率 | 收到可恢复错误后，模型在不需要人工介入的情况下完成正确重试的比例 |
 | 业务成功率 | 任务达到实际业务完成状态的比例 |
 | 未知副作用率 | 工具结果无法判定是否产生副作用的比例 |
 | 伪造引用拒绝率 | 未观察、跨 Run 或过期引用被正确拒绝的比例 |
 | 过度参数率 | 普通调用携带不必要内部字段的比例 |
+| 目录漂移数 | ToolSpec、Preset、权限、Storage、Prompt、Skill、MCP 或 App 中出现未登记名称的数量 |
+| 远程目录一致率 | 本地 Run、远程 Worker、ACP 和 MCP 看到同一 canonical 名称的比例 |
 
-指标必须从结构化事件回执计算，不能根据模型最终回复是否说“完成”来推断。
+## 9. 需要逐项确认的设计决策
 
-## 9. 首轮讨论决策点
-
-建议按以下顺序逐项确认。
-
-1. `source_ref` 是否采用 Run 作用域，还是需要支持跨 Run 的持久化来源引用。
-2. Runtime 生成 `operation_key` 后，哪些工具继续允许模型显式提供兼容字段。
-3. `trace_ref` 是否与现有 Trace Key 共用字符串，还是增加带作用域的结构化对象。
-4. 工具错误中的 `effect` 和 `retry` 是否作为所有工具统一字段。
-5. 首批改造优先覆盖来源登记、笔记和 Shell，还是先完成全量工具契约目录。
-6. 不同模型的严格 Schema 支持能力是否写入模型服务配置，还是由 Provider 适配器静态声明。
-7. 首轮真实验收的模型集合、任务集合和可接受错误率。
+1. `platform.colony_environment.search` 和 `platform.imported_history.lookup` 是否按本稿拆成 Knowledge 与 Memory 两个插件包。
+2. Workspace package 描述是否移动到 `ant3-workspace`，Platform 只保留组织包注册和业务 Host。
+3. Core、Workspace、Filesystem、Shell、Web 的 canonical 名称是否采用本稿映射。
+4. `information_source_record` 是否改为 `web.read` 成功后的 Runtime 自动登记。
+5. `workspace.artifact.import` 是否作为第一批新增入口。
+6. `source_ref` 是否使用 Run 作用域，是否需要支持跨 Run 的持久化来源引用。
+7. 旧名称是否只在 Server/MCP 协议转换层保留，Worker 内部不同时注册两套同义工具。
+8. Operator MCP 工具是否继续由 CLI 维护目录，`ant3-mcp` 只负责协议和外部工具集成。
+9. 首批真实验收是否覆盖来源登记、Board Note、Shell 工作区、Workspace Artifact、远程 Worker 和 Operator MCP。
 
 ## 10. 当前结论
 
-让弱模型一次性写对参数，靠增加提示词细节的收益有限。更稳定的路径是减少模型必须构造的字段，使用运行时生成的作用域和操作键，用工具回执产生的结构化引用传递对象，并让错误回执表达字段、作用域和副作用状态。
+工具治理的边界需要按职责拆开。
 
-这套设计保留 Agent 的判断空间。模型决定做什么以及何时结束，Runtime 决定调用是否有权执行、引用是否有效、重试是否安全，工具负责执行并报告事实。
+- 具体模型工具和工具 schema 归插件。
+- 工具契约归 `ant3-plugin-api`。
+- 工具生命周期和授权归 `ant3-plugin-host`。
+- 按 Run 选工具和组装工具归 `ant3-worker`。
+- Core 工具的业务命令映射归 `ant3-platform`。
+- 持久化、工具回执和历史查询归 `ant3-storage`。
+- HTTP、Daemon、Gateway、Link、SSH 和远程调用入口归 `ant3-server`。
+- Operator MCP 的进程入口归 `ant3-cli`，协议集成归 `plugins/integrations/ant3-mcp`。
+- 模型协议中的 ToolSpec 编码归 `plugins/models/ant3-models`。
+- 工具执行循环归 `plugins/harnesses/ant3-harness`。
+
+最先需要物理收拢的是 Worker 中的知识和历史工具定义，以及 Platform 中脱离工具插件的 Workspace package 描述。最先需要改名的是 Core、Workspace、Filesystem、Shell、Web 和来源工具。最先需要新增的模型入口只有 `workspace.artifact.import`。其余候选能力先由 Runtime 上下文、结构化引用和自动登记解决，避免扩大工具目录。
