@@ -10,11 +10,11 @@ use ant3_plugin_api::orchestrator::roles::AntKind;
 use ant3_plugin_api::identity::valid_name;
 use crate::store::Store;
 use ant3_core::algorithms::division::{POOR_PRESET_FAILURES, SELF_SELECT_POOL_DEFAULT};
-use ant3_core::energy::{
+use ant3_plugin_api::orchestrator::energy::{
     ENERGY_ACCEPT_REFUND, ENERGY_COMPLETE_REFUND, ENERGY_DEFAULT,
     ENERGY_UNKNOWN_COST,
 };
-use ant3_core::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
+use ant3_plugin_api::orchestrator::traces::{PERCEPTION_THRESHOLD, TRACE_HALF_LIFE_MS, TRACE_MAX_STRENGTH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -285,7 +285,7 @@ impl Settings {
             return Err(fault(400, "invalid_settings"));
         }
         let e = &self.energy;
-        if !(1..=ant3_core::energy::ENERGY_MAX).contains(&e.default_budget)
+        if !(1..=ant3_plugin_api::orchestrator::energy::ENERGY_MAX).contains(&e.default_budget)
             || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.unknown_cost)
             || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.complete_refund)
             || !(0..=ant3_plugin_api::orchestrator::limits::ENERGY_ADJUSTMENT_MAX).contains(&e.accept_refund)

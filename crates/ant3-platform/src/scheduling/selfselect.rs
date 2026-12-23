@@ -81,7 +81,7 @@ fn respond_to_checks(
         else {
             continue;
         };
-        let strength = ant3_core::algorithms::traces::effective_strength_with(
+        let strength = ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
             raw_strength,
             updated_at,
             now(),
@@ -252,7 +252,7 @@ impl Store {
         let mut draw = Draw::new(at as u64);
         let mut claimed_agents = HashSet::new();
         for task in candidates.tasks {
-            let strength = ant3_core::algorithms::traces::effective_strength_with(
+            let strength = ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                 task.strength,
                 task.updated_at,
                 at,

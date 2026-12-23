@@ -55,6 +55,8 @@ Platform 的路由入口现在通过 `ant3-plugin-api::orchestrator::Orchestrato
 
 角色身份、角色权限、ReviewLevel 和协作偏好也已提升到 `ant3-plugin-api::orchestrator::{roles,collaboration}`。Core 保留重导出，配置和控制面直接使用公共契约对象。
 
+能量预算、痕迹数据和蒸发/强化/排序算法已提升到 `ant3-plugin-api::orchestrator::{energy,traces,algorithms}`。Core 继续重导出，Platform 不再从 Core 实现读取这些共享纯规则。
+
 ## 第一批运行路径
 
 ```mermaid

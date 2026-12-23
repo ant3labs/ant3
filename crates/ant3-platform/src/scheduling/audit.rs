@@ -447,7 +447,7 @@ fn accepted_effects(
         .database()
         .trace_view(&root, task["id"].as_str().unwrap_or_default())?
         .map(|(_, value, _, _, updated_at)| {
-            ant3_core::algorithms::traces::effective_strength_with(
+            ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                 value,
                 updated_at,
                 at,
@@ -461,11 +461,11 @@ fn accepted_effects(
         Some(ant3_storage::repositories::audit::AuditTraceWrite {
             root,
             key: task["id"].as_str().unwrap_or_default().to_owned(),
-            kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND.into(),
-            amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
-            strength: ant3_core::algorithms::traces::reinforce_with(
+            kind: ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND.into(),
+            amount: ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+            strength: ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
                 base,
-                ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                 settings.max_strength,
             ),
             reason: "accepted".into(),

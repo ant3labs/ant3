@@ -100,6 +100,9 @@ pub struct RunDisposition {
 }
 
 /// Shared limits, role identities, and collaboration preferences form part of the Orchestrator host contract.
+pub mod algorithms;
 pub mod collaboration;
+pub mod energy;
 pub mod limits;
 pub mod roles;
+pub mod traces;

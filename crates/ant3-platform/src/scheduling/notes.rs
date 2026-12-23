@@ -21,7 +21,7 @@ fn support_score(database: &ant3_storage::Database, root: &str, support: &[Strin
             total += trace.1;
         }
     }
-    Ok(ant3_core::algorithms::traces::quantize_strength(total))
+    Ok(ant3_plugin_api::orchestrator::algorithms::traces::quantize_strength(total))
 }
 
 impl Store {

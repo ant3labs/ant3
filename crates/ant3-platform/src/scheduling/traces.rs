@@ -9,9 +9,9 @@ use ant3_storage::now;
 use crate::store::Store;
 use serde_json::{Value, json};
 
-use ant3_core::traces::*;
-use ant3_core::algorithms::traces::*;
-pub use ant3_core::traces::TraceInput;
+use ant3_plugin_api::orchestrator::traces::*;
+use ant3_plugin_api::orchestrator::algorithms::traces::*;
+pub use ant3_plugin_api::orchestrator::traces::TraceInput;
 
 
 impl Store {

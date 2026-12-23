@@ -306,7 +306,7 @@ impl Store {
             let strength = context
                 .trace
                 .map(|(raw, updated)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                         raw,
                         updated,
                         now(),
@@ -331,7 +331,7 @@ impl Store {
         let current = context
             .trace
             .map(|(raw, updated)| {
-                ant3_core::algorithms::traces::effective_strength_with(
+                ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                     raw,
                     updated,
                     now(),
@@ -339,7 +339,7 @@ impl Store {
                 )
             })
             .unwrap_or_default();
-        let trace_strength = ant3_core::algorithms::traces::reinforce_with(
+        let trace_strength = ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
             current,
             current,
             settings.traces.max_strength,

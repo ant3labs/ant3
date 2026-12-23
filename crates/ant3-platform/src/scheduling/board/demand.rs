@@ -2,7 +2,7 @@
 //! Observation never dispatches work. Peers may take a check in place or
 //! explicitly recruit through the same atomic opportunity path as open.
 use super::*;
-use ant3_core::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
+use ant3_plugin_api::orchestrator::algorithms::traces::{effective_strength_with, penalize, reinforce_with, TRACE_AGENT_AMOUNT, TRACE_REUSE_AMOUNT};
 use std::collections::BTreeSet;
 
 pub(crate) use ant3_core::workshop::demand::trail;

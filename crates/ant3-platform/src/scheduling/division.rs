@@ -32,7 +32,7 @@ impl Store {
             } else {
                 None
             },
-            "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
+            "cost_efficiency": ant3_plugin_api::orchestrator::algorithms::traces::quantize_strength(eff),
             "response_threshold": cost_adjusted_threshold(base, eff),
         }))
     }
@@ -53,7 +53,7 @@ impl Store {
                         "successes": successes,
                         "failures": failures,
                         "energy_spent": energy_spent,
-                        "cost_efficiency": ant3_core::algorithms::traces::quantize_strength(eff),
+                        "cost_efficiency": ant3_plugin_api::orchestrator::algorithms::traces::quantize_strength(eff),
                         "response_threshold": cost_adjusted_threshold(response_threshold(successes, failures), eff),
                     })
                 })

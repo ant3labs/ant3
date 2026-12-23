@@ -35,7 +35,7 @@ pub use workshop::SwarmAction;
 pub use ant3_core::board::{
     BoardVerification, PublishInput, ReviewDecision, ReviewInput, SplitInput,
 };
-pub use ant3_core::traces::TraceInput;
+pub use ant3_plugin_api::orchestrator::traces::TraceInput;
 impl Store {
     pub fn offer_source(&self, worker: &str, label: &str) -> PResult<()> {
         self.database().offer_source(worker, label, now() + 15_000)
@@ -171,7 +171,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
         value["trace"] = json!({
             "key":value["id"],
             "kind":items[0],
-            "strength":ant3_core::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
+            "strength":ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(items[1].as_f64().unwrap_or_default(),items[4].as_i64().unwrap_or_default(),now(),half_life),
             "raw_strength":items[1],"deposits":items[2],"created_at":items[3],"updated_at":items[4]
         });
     } else {
@@ -685,7 +685,7 @@ impl Store {
                 let strength = candidate
                     .trace_updated_at
                     .map(|updated_at| {
-                        ant3_core::algorithms::traces::effective_strength_with(
+                        ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                             candidate.trace_strength,
                             updated_at,
                             now(),
@@ -700,7 +700,7 @@ impl Store {
                 )
             })
             .collect::<Vec<_>>();
-        let order = ant3_core::algorithms::traces::offer_order(
+        let order = ant3_plugin_api::orchestrator::algorithms::traces::offer_order(
             &entries,
             settings.traces.exploration,
             now() as u64,
@@ -750,7 +750,7 @@ impl Store {
             let current = self.database().trace_view(id, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -761,13 +761,13 @@ impl Store {
             Some(ant3_storage::repositories::reviews::TraceCredit {
                 root: id,
                 key: id,
-                kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
-                amount: ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                kind: ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND,
+                amount: ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                 reason: "accepted",
                 source_run: &input.run_id,
-                strength: ant3_core::algorithms::traces::reinforce_with(
+                strength: ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
                     base,
-                    ant3_core::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
+                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_ACCEPTED_AMOUNT,
                     settings.max_strength,
                 ),
             })
@@ -935,7 +935,7 @@ impl Store {
         for trace in &mut field {
             let strength = trace["strength"].as_f64().unwrap_or_default();
             let updated = trace["updated_at"].as_i64().unwrap_or_default();
-            trace["strength"] = json!(ant3_core::algorithms::traces::effective_strength_with(
+            trace["strength"] = json!(ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                 strength, updated, at, settings.traces.half_life_ms(),
             ));
         }
@@ -1020,7 +1020,7 @@ impl Store {
             let current = self.database().trace_view(root, id)?;
             let base = current
                 .map(|(_, strength, _, _, updated_at)| {
-                    ant3_core::algorithms::traces::effective_strength_with(
+                    ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                         strength,
                         updated_at,
                         at,
@@ -1033,11 +1033,11 @@ impl Store {
                     root,
                     key: id,
                     run,
-                    kind: ant3_core::algorithms::traces::RESULT_TRACE_KIND,
-                    amount: ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
-                    strength: ant3_core::algorithms::traces::reinforce_with(
+                    kind: ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND,
+                    amount: ant3_plugin_api::orchestrator::algorithms::traces::TRACE_REUSE_AMOUNT,
+                    strength: ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
                         base,
-                        ant3_core::algorithms::traces::TRACE_REUSE_AMOUNT,
+                        ant3_plugin_api::orchestrator::algorithms::traces::TRACE_REUSE_AMOUNT,
                         settings.max_strength,
                     ),
                     at,
@@ -1452,7 +1452,7 @@ impl Store {
             .database()
             .trace_view(root, key)?
             .map(|(_, value, _, _, updated_at)| {
-                ant3_core::algorithms::traces::effective_strength_with(
+                ant3_plugin_api::orchestrator::algorithms::traces::effective_strength_with(
                     value,
                     updated_at,
                     at,
@@ -1461,9 +1461,9 @@ impl Store {
             })
             .unwrap_or_default();
         let strength = if amount < 0.0 {
-            ant3_core::algorithms::traces::penalize(base, -amount)
+            ant3_plugin_api::orchestrator::algorithms::traces::penalize(base, -amount)
         } else {
-            ant3_core::algorithms::traces::reinforce_with(
+            ant3_plugin_api::orchestrator::algorithms::traces::reinforce_with(
                 base,
                 amount,
                 settings.traces.max_strength,
@@ -1475,7 +1475,7 @@ impl Store {
             kind: if reason == "recruitment" {
                 "recruitment".into()
             } else {
-                ant3_core::algorithms::traces::RESULT_TRACE_KIND.into()
+                ant3_plugin_api::orchestrator::algorithms::traces::RESULT_TRACE_KIND.into()
             },
             amount,
             strength,
@@ -1601,7 +1601,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     claimed,
-                                    ant3_core::algorithms::traces::TRACE_COMPLETION_AMOUNT,
+                                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_COMPLETION_AMOUNT,
                                     "completion",
                                     Some(&member.run),
                                 )?,
@@ -1611,7 +1611,7 @@ impl Store {
                                     &settings,
                                     task["root_id"].as_str().unwrap_or_default(),
                                     &key,
-                                    ant3_core::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
+                                    ant3_plugin_api::orchestrator::algorithms::traces::TRACE_RECRUITMENT_AMOUNT,
                                     "recruitment",
                                     Some(&member.run),
                                 )?);
@@ -1719,7 +1719,7 @@ impl Store {
                                     &settings,
                                     root,
                                     claimed,
-                                    -ant3_core::algorithms::traces::TRACE_FAILURE_PENALTY,
+                                    -ant3_plugin_api::orchestrator::algorithms::traces::TRACE_FAILURE_PENALTY,
                                     "failure",
                                     Some(&member.run),
                                 )?);

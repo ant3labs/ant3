@@ -229,9 +229,15 @@ crates/
 ├── ant3-plugin-api/
 │   ├── src/
 │   │   ├── orchestrator/
+│   │   │   ├── algorithms/
+│   │   │   │   ├── energy.rs
+│   │   │   │   ├── mod.rs
+│   │   │   │   └── traces.rs
 │   │   │   ├── collaboration.rs
+│   │   │   ├── energy.rs
 │   │   │   ├── limits.rs
-│   │   │   └── roles.rs
+│   │   │   ├── roles.rs
+│   │   │   └── traces.rs
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs
