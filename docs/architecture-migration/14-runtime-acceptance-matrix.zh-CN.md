@@ -28,6 +28,7 @@
 | ACP 同 daemon 跨 Run 续接（独立端口 7471 再验收） | 同一实例的两次 Direct Run | 通过 | 实例 `dea037ab477645c994da8f513729b1c9` 的 Run `bd7d844389f74ee5a7f58b8181748a29` 与 `cfc5fb85f8e04c02ad32676cb0d279bb` 返回 `CROSS_RUN_ONE`、`CROSS_RUN_TWO`，两次报告共用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044`，`session_recreated=false` |
 | ACP daemon 重启 `session/load`（独立端口 7471 再验收） | 同一数据目录重启后 Direct Run | 通过 | Run `b9d533cccdc64062a1e0b4fd0e4867ec` 返回 `RESTART_THREE`，报告复用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044` 且 `session_recreated=false` |
 | ACP Board 暂停恢复（独立端口 7471 再验收） | Board control pause/resume | 通过 | Task `16ba0f2677794a199445cd52ddf25546`、Run `48c997699f954fb0bf90d25628bbc9e6` 事件依次包含 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`、第二轮 `execution.acp_result(stopReason=end_turn)` 和 `run.settled(state=completed)`，输出 `PAUSE_RESUME_OK` |
+| ACP Board `session/load` 拒绝后的失败结算（2026-12-23） | Board pause → daemon restart → resume + executor rejects `session/load` and fallback `session/new` | 通过 | 隔离端口 `51245`，Task `60569c73cac549b88e8cdd1d3a2b184f`、Run `e82cc814502e45afa9ef9d8de930b5f2`。首轮事件含 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`。重启后恢复事件含 `run.resume_requested`、`run.resumed(resume_count=1)`、`execution.acp_started`、`execution.acp_failed(error=acp_remote_error)` 和 `run.settled(state=failed)`，Run report 为 `acp_remote_error`。控制面将任务重新置为 `pending` 以保留重试语义。 |
 | CLI | `ant3 board publish`、`ant3 board show` | 通过 | 阶段 11 CLI 发布返回任务，任务最终 completed，重复幂等请求复用同一任务 |
 | MCP stdio | `ant3 mcp serve --transport stdio` | 通过 | 当前 `main` 的 initialize 返回 MCP `2026-07-28`，`tools/list` 返回只读工具目录，入口复用本机 HTTP 和 token |
 | 外部 MCP Server 导入 | `ExternalMcpPlugin::connect` + stdio Server | 通过 | 隔离 fake MCP Server 完成 `server/discover`、`tools/list` 和 `tools/call`。Ant³ 导入工具 `mcp.external.fake.echo_remote`，调用返回 `{"remote":true,"echo":"hello"}` |
@@ -40,5 +41,5 @@
 
 - MCP 的只读 stdio 入口、外部 MCP Server 导入、`--allow-write` 的实例状态变更、Board ACP 执行和官方 Codex ACP 审查已经在当前 `main` 复核。
 - 设备连接的 HTTP Gateway、配对、撤销和 Worker Connector 已有真实证据。SSH 隧道、多设备网络切换和跨设备 Workshop 仍未完成。
-- ACP 跨 Run、daemon 重启、Board 暂停恢复和 Board 权限拒绝已有阶段 5 的真实记录。恢复失败后的完整 Board 结算证据仍需在执行器不支持 `session/load` 的 Board 场景中补充。
+- ACP 跨 Run、daemon 重启、Board 暂停恢复、Board 权限拒绝，以及执行器拒绝 `session/load` 后的 Board 失败结算均已有真实记录。失败任务回到 `pending` 是当前控制面的重试语义。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。

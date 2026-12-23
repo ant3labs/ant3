@@ -56,7 +56,7 @@ Storage 边界的代码验收已完成。剩余工作属于真实 daemon 运行�
 
 #### 2. ACP 运行边界复核
 
-阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消、启动失败结算、暂停恢复和权限拒绝已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c26` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。跨 Run、daemon 重启成功恢复、Board 暂停恢复和 Board 权限拒绝的最新真实记录见阶段 5 和 Runtime 矩阵。仍待补充的单项是执行器拒绝 `session/load` 时，Board 恢复失败后的完整结算证据。
+阶段 5 的全新数据库 Board `task()` 回执投影、真实 Board ACP、权限审批、Timeline 游标、取消、启动失败结算、暂停恢复、权限拒绝和 `session/load` 拒绝后的失败结算已经完成验收。Board ACP Run `6395a81a72ca402fac0eb6601a6c7003` 使用官方 Codex ACP 完成，权限 Run `494402503c274dc88f15a936847f4c26` 的 `run.question`、`run.approval_decided` 和 ACP 回执均已记录，取消 Run `fe174f4c6eb54a919d61489b242c7e7a` 最终为 `cancelled`，失败 Run `9a3dc10373bc4e6291176532f5c92b8d` 保留 `execution.acp_failed` 和 `run.settled(state=failed)`。Board 恢复失败 Run `e82cc814502e45afa9ef9d8de930b5f2` 的 `run.resumed`、`execution.acp_failed` 和 `run.settled(state=failed)` 记录见 Runtime 矩阵。
 
 #### 3. 配置来源已形成公开 precedence 契约
 
@@ -69,7 +69,7 @@ Direct Run、Core Run、ACP Run、CLI、MCP、HTTP Gateway、配对撤销和 SSH
 ### 阶段 14 的收口顺序
 
 1. Storage 代码边界已经收口。后续只对 `ant3-storage` Repository API 做回归核对，禁止在 Platform、Server、Worker、CLI、Link、Telemetry 或插件中新增 SQLite 类型、SQL 字符串和事务入口。
-2. 阶段 5 的 Board ACP、审批、取消、时间线、失败结算、跨 Run、daemon 重启、暂停恢复和权限拒绝已经有记录。后续只需补执行器不支持 `session/load` 时的 Board 恢复失败结算，并把该证据固定到运行矩阵。
+2. 阶段 5 的 Board ACP、审批、取消、时间线、失败结算、跨 Run、daemon 重启、暂停恢复、权限拒绝和 `session/load` 拒绝后的 Board 失败结算已经有记录。失败任务回到 `pending` 是控制面的重试语义。
 3. 按配置 precedence 文档收口新增配置键，新增入口必须加入配置表和对应服务 API。
 4. 更新旧路径文档。迁移历史中的 `ant3-domain` 文本可以保留作为历史记录，当前源码结构和操作入口不得继续链接到已删除的 `crates/ant3-domain`。
 5. 只有上述阻塞项有证据闭环后，才把阶段状态改为已完成，并开始阶段 15 的 App 接入。App 阶段不承担内核迁移和兼容清理。

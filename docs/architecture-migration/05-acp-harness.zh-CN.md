@@ -1,6 +1,6 @@
 # 阶段 5：ACP 统一接入
 
-状态：**运行验收完成，session 恢复和 Board 交互控制已有真实证据，执行器拒绝 `session/load` 时的 Board 回退结算证据待补**
+状态：**运行验收完成，session 恢复、Board 交互控制和执行器拒绝 `session/load` 时的 Board 失败结算均有真实证据**
 
 本阶段把外部 Codex、Claude Code、Gemini CLI 等 ACP Agent 作为 Harness 插件接入。Worker 保留运行调度、授权工具、工作区和 Storage 资源，ACP 插件负责 ACP v1 stdio 会话、JSON-RPC 帧、模型选择、会话句柄、取消、权限请求和执行时间线。
 
@@ -98,8 +98,9 @@ Board ACP 的暂停和恢复也已在隔离 daemon 上完成。Task `53b76a4e6a7
 | 同一实例跨 Run | 实例 `dea037ab477645c994da8f513729b1c9` 的 Direct Run `bd7d844389f74ee5a7f58b8181748a29` 返回 `CROSS_RUN_ONE`，Run `cfc5fb85f8e04c02ad32676cb0d279bb` 返回 `CROSS_RUN_TWO`，两次报告共用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044`，均为 `session_recreated=false`。 |
 | daemon 重启后的 `session/load` | 停止并重新启动同一数据目录两次后，Run `b9d533cccdc64062a1e0b4fd0e4867ec` 返回 `RESTART_THREE`，仍复用 `session_id=38c9b807-0b7d-4f74-9715-8862995e0044`，`session_recreated=false`。 |
 | Board ACP 暂停恢复 | Task `16ba0f2677794a199445cd52ddf25546`、Run `48c997699f954fb0bf90d25628bbc9e6` 记录 `run.pause_requested`、`execution.acp_result(stopReason=cancelled)`、`run.paused`、`run.resume_requested`、`run.resumed(resume_count=1)`，第二轮返回 `PAUSE_RESUME_OK`，最终 `run.settled(state=completed)`。 |
+| Board 恢复失败结算 | Task `60569c73cac549b88e8cdd1d3a2b184f`、Run `e82cc814502e45afa9ef9d8de930b5f2` 使用一次性 ACP executor。首轮暂停后重启 daemon，恢复阶段的 `session/load` 和回退 `session/new` 均被执行器拒绝。事件含 `run.resume_requested`、`run.resumed(resume_count=1)`、`execution.acp_started`、`execution.acp_failed(error=acp_remote_error)` 和 `run.settled(state=failed)`，Run report 为 `acp_remote_error`。控制面随后将任务重新置为 `pending`，保留重试语义。 |
 
-本轮验收使用隔离 fake ACP executor 验证宿主的协议和持久化路径，不能替代官方供应商 ACP 的模型质量验收。跨 Run、daemon 重启 `session/load` 和 Board 暂停恢复的宿主闭环已再次通过，临时 daemon 和数据目录均已清理。
+本轮验收使用隔离 fake ACP executor 验证宿主的协议和持久化路径，不能替代官方供应商 ACP 的模型质量验收。跨 Run、daemon 重启 `session/load`、Board 暂停恢复和执行器拒绝 `session/load` 时的 Board 失败结算均已通过，临时 daemon 和数据目录均已清理。
 
 ## 当前阶段 5 剩余问题
 
