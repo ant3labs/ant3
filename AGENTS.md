@@ -81,6 +81,85 @@ Use the existing `ant3.db` as the preferred store for Ant³ configuration, appli
   the workspace check and strict Clippy. Existing compatibility shims must be
   removed in the same phase that introduces their typed Storage replacement.
 
+# Architecture Guard
+
+The workspace layout and dependency graph are part of the product contract.
+Treat a crate move as an architecture change, even when Rust code still
+compiles after the move.
+
+- `crates/` contains host, control-plane, runtime, storage, protocol and CLI
+  crates. `plugins/` contains pluggable implementations grouped by
+  `harnesses/`, `models/`, `orchestrators/`, `tools/`, `skills/`,
+  `integrations/`, `observers/` and `transports/`.
+- `crates/ant3-distributed` is an explicitly isolated development crate. It
+  must not enter the normal dependency closure of Core, Platform, Worker,
+  Server, Link or the CLI until the distributed-workshop phase is deliberately
+  reopened.
+- Do not add a second crate, compatibility alias, duplicate package, catch-all
+  directory or root-level implementation to avoid choosing an owner. A new
+  workspace member requires a reviewed entry in
+  `.github/scripts/check-boundaries.py`, the architecture migration docs and
+  the relevant plugin catalog.
+- `ant3-plugin-api` stays dependency-free from workspace crates. The Plugin
+  Host may depend on Plugin API, and official plugins may depend on their
+  declared contract crates. Tool plugins must not depend on Server, Platform,
+  Worker or Storage. Core must not depend on Storage, HTTP or a concrete
+  runtime crate.
+- Platform owns control-plane decisions and application orchestration. Server
+  owns HTTP, authentication, daemon composition and transport adaptation.
+  Worker owns approved Run execution, leases, cancellation, workspace
+  execution and Harness selection. Server handlers must not bypass Platform to
+  invoke Worker business logic.
+
+## Storage implementation procedure
+
+Every persistent read and write follows this sequence.
+
+1. Name the owning domain and locate its Repository under
+   `crates/ant3-storage/src/repositories/`. Split repositories by domain. Keep
+   `repositories/mod.rs` limited to module declarations and shared exports.
+2. Add typed input, output and command methods to Storage. The method owns the
+   SQL, transaction boundary, idempotency check, event write and error mapping
+   needed for that operation.
+3. Put table creation, indexes, views, compatibility columns, user-version
+   upgrades and seed data under `crates/ant3-storage/migrations/sqlite/*.sql`.
+   `Database` loads those files. Do not create a parallel Rust migration
+   engine or a request-path `CREATE TABLE`.
+4. Call the typed Storage method from Platform, Server, Worker, CLI, Link,
+   Telemetry or a plugin. Upper layers receive domain values and result types.
+   They never receive `Connection`, `Transaction`, SQL fragments or a closure
+   that can access one.
+5. Reads and writes use the same boundary. A `SELECT` in a business workflow
+   is still a Storage operation. A cache, export cursor, settings lookup,
+   pairing state or CLI state does not create an exception.
+6. Before committing, run `python3 .github/scripts/check-boundaries.py`.
+   Persistent SQL, SQLite APIs outside Storage, a misplaced `.sql` file, an
+   unregistered workspace path or a forbidden dependency edge must fail the
+   change.
+
+`ant3-storage` may use its own private `Database::lock`, `transaction` and
+`immediate_transaction` helpers to implement Repository atomicity. Those
+helpers are implementation details and must not appear in any upper-layer
+public API.
+
+## Required architecture checks
+
+For Rust or workspace changes, run the following before delivery.
+
+```sh
+python3 .github/scripts/check-boundaries.py
+/opt/homebrew/bin/cargo check --locked --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo run --locked --example quickstart --offline
+python3 .github/scripts/render-progress.py --check
+git diff --check
+```
+
+The boundary script maintains explicit package-to-directory and normal
+workspace-edge registries. A directory move, new workspace member or new
+normal dependency edge is expected to fail that script until the registries,
+dependency review and migration documentation are updated in the same change.
+
 # Kernel Updates and macOS Installation
 
 After changing or syncing the kernel code in this repository, rebuild and install the Ant³ macOS app locally from the corresponding kernel checkout by default. This also applies to kernel-only updates. Follow `AGENTS.md` in the adjacent `ant3-app` repository for the Debug build, installation, and verification. Confirm that Cargo resolves the kernel dependencies to the updated checkout.
