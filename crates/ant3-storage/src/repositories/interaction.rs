@@ -60,13 +60,16 @@ pub fn approval_decision(
     id: &str,
     at: i64,
 ) -> PResult<Option<bool>> {
-    Ok(tx
+    let decision = tx
         .query_row(
             "SELECT CASE WHEN a.expires_at<=?3 OR r.state!='running' OR r.cancel_requested OR EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id) THEN 0 ELSE a.decision END FROM run_approvals a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.id=?2",
             params![run, id, at],
-            |row| row.get(0),
+            |row| row.get::<_, Option<bool>>(0),
         )
-        .optional()?)
+        .optional()?;
+    // A pending approval has a NULL decision. A missing approval cannot grant
+    // permission and must not keep the Worker waiting indefinitely.
+    Ok(decision.unwrap_or(Some(false)))
 }
 
 pub fn close_approval(tx: &Transaction<'_>, run: &str, id: &str) -> PResult<bool> {

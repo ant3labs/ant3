@@ -850,9 +850,27 @@ Native 和 ACP 均完成真实产品调用。多设备远程 Scratch 的真实�
 #### 验收发现的权限遗留问题
 
 1. Preset 的 `tool_groups=[read]` 与 `workspace_write=true` 组合仍暴露 `platform.workspace.publish`，Run `f7e8da99ce1b42249e9313706b7126f2` 的有效权限显示 `publish=true`。`ant3-plugin-api/src/execution.rs` 的 `workspace_tool` 未将发布纳入工具组，当前只由宿主写权限限制。将宿主写权限设为 false 后，发布入口消失，实际读取仍成功。阶段 4 统一 Preset 与权限时需明确发布能力的工具组。
-2. Direct Run `dd4b2a80263b473396ff44a52a33cfd1` 在 Ask 模式调用 write 时，发出 `run.question` 审批事件后 8ms 即返回 `approval_denied`，`changed=false`，文件未创建；后续审批 HTTP 请求返回 `409 approval_closed`。已定位到现有 `crates/ant3-storage/src/repositories/interaction.rs` 的 `approval_decision` 对未决 SQL NULL 使用 bool 读取，查询失败后 Worker 的审批适配器返回拒绝。该问题涉及宿主审批与 Storage，需单独修复并验证允许、拒绝、取消和过期路径。阶段 2 保持该业务契约的现有实现。
+2. Direct Run `dd4b2a80263b473396ff44a52a33cfd1` 在 Ask 模式调用 write 时，发出 `run.question` 审批事件后 8ms 即返回 `approval_denied`，`changed=false`，文件未创建；后续审批 HTTP 请求返回 `409 approval_closed`。原因是 `crates/ant3-storage/src/repositories/interaction.rs` 的 `approval_decision` 对未决 SQL NULL 使用 bool 读取，查询失败后 Worker 的审批适配器返回拒绝。该问题已在阶段 2 结束后的独立修复中解决，见下方验收记录。
 
 这次验收的数据与文件运行时均位于隔离临时目录，验收结束后清理。
+
+#### 审批状态修复及独立验收（2026-12-24）
+
+`ant3-storage/src/repositories/interaction.rs` 将审批决定读取为 `Option<bool>`。SQL NULL 对应等待用户，`Some(true)` 对应允许，`Some(false)` 对应拒绝或审批失效。记录缺失时返回拒绝，使 Worker 可以结束等待。既有取消、暂停、过期及 Run 状态判断继续生效。
+
+使用 Arche `gpt-6-luna` 在独立 daemon（端口 `58435`）执行四个 Direct Run，同时检查实际审批事件、数据库决定和文件写入。
+
+| 路径 | Run | 实际结果 |
+| --- | --- | --- |
+| 未决等待 | 下列四个 Direct Run | 发出审批事件后至少等待 2.5 秒，Run 均为 running，decision 为 NULL，目标文件均未创建 |
+| 允许一次 | `33e07771e0e144d88e21525dfdb42188` | 审批接口返回 allowed=true，重复请求返回同一回执，write 成功，文件内容 `approval-allow-verified`，Run completed |
+| 拒绝 | `c5107dd94b3541c19ad945db7f6c1dbb` | 审批接口返回 allowed=false，write 返回 `approval_denied`、`changed=false`，无文件 |
+| 取消 | `d7775f02ffcf49f8929e30d509bb3ec9` | Run cancelled，write 返回 `changed=false`，无文件，取消后提交允许返回 `409 approval_closed` |
+| 过期 | `4e529a1c2f544dfcb08a6bc79905becb` | 将隔离数据库内本次审批的到期时间提前，实际 Worker 返回 `approval_denied`、无文件；过期后提交允许返回 `409 approval_closed` |
+| 记录缺失 | `208bf62f240c4e42a730ca05c36d95b5` | 移除隔离数据库中的本次未决审批记录，Worker 返回 `approval_denied`、`changed=false`，无文件，Run 正常结算 |
+| Board 整项授权 | `8a1d11612243494d8d48c86adcbdf227` | 首次 write 等待人工操作；允许整项任务后两次 write 成功，第二次生成 `scope=task`、`automatic=true` 的授权事件，Run completed |
+
+原生 workspace check、严格 Clippy、离线 quickstart、依赖边界及能力索引检查通过。过期场景只修改隔离数据库内本次审批的到期时间，避免等待真实的 15 分钟。验收数据清理后，生产数据库及默认审批时限保持原有配置。
 
 ### 阶段 3 · 建立 canonical 工具名称
 
