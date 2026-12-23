@@ -9,7 +9,7 @@ license = "MIT"
 [features]
 default = ["desktop", "ssh"]
 ssh = ["dep:ant3-ssh"]
-desktop = ["ant3-worker/desktop"]
+desktop = ["ant3-platform/desktop"]
 
 [dependencies]
 async-trait = "0.1"
@@ -24,7 +24,6 @@ anyhow = "1"
 ant3-link = { path = "../ant3-link" }
 ant3-platform = { path = "../ant3-platform" }
 ant3-models = { path = "../../plugins/models/ant3-models" }
-ant3-worker = { path = "../ant3-worker", default-features = false }
 ant3 = { package = "ant3-harness", path = "../../plugins/harnesses/ant3-harness" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

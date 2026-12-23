@@ -6,6 +6,8 @@
 
 本轮完成了阶段 5 反向依赖清理的第一批。`ant3-worker` 已移除对 `ant3-platform` 的 Cargo 依赖。Worker 现在只接受 `ant3_worker::Host`，其能力由 Worker 自有的 `WorkerHost` 契约声明。Platform 在 `src/worker_host.rs` 为自己的 `Store` 提供实现，Server 在 daemon 装配时创建一次 Host 并注入 Worker、索引器、标题生成器、工作区路由和远程 Workshop transport。
 
+随后 Server 已移除对 `ant3-worker` 的直接 Cargo 依赖。ACP executor、Host、Remote protocol、Cancellations、MCP bridge 和 self-check 均通过 `ant3-platform::worker_runtime` 暴露，Server 只保留 HTTP、Link、ACP 配置和 daemon composition。
+
 ```mermaid
 flowchart LR
     Server["ant3-server\nHTTP / Link / daemon composition"] --> Platform["ant3-platform\ncontrol plane / Store"]

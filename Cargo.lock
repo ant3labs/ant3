@@ -526,7 +526,6 @@ dependencies = [
  "ant3-ssh",
  "ant3-storage",
  "ant3-telemetry",
- "ant3-worker",
  "anyhow",
  "async-trait",
  "axum",

@@ -277,7 +277,7 @@ pub async fn start_with_desktop_preferences(
     let mut store = Store::open(&database)?;
     if !kernel.is_empty() { store.apply_kernel_options(&kernel)?; }
     let acp = match acp_executors {
-        Some(path) => ant3_worker::AcpExecutors::load(&path)?.into(),
+        Some(path) => ant3_platform::worker_runtime::AcpExecutors::load(&path)?.into(),
         None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,
     };
     if let Some(path) = imported_history_db {

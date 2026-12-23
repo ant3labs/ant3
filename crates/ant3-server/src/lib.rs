@@ -12,7 +12,7 @@ pub use bootstrap::{
 
 pub type ServerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub use ant3_platform::worker_runtime::check_harness;
-pub use ant3_worker::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
+pub use ant3_platform::worker_runtime::{COLONY_ENVIRONMENT_MCP_FLAG, colony_environment_mcp};
 
 pub use ant3_platform::settings::tuning;
 

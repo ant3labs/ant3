@@ -1,7 +1,7 @@
 use ant3_platform::storage::ids::ResourceId;
 use super::*;
 use sha2::{Digest, Sha256};
-use ant3_worker::{AcpExecutors, AcpSource};
+use ant3_platform::worker_runtime::{AcpExecutors, AcpSource};
 
 fn tool_options() -> Value {
     let files = ant3_platform::worker_runtime::file_runtime_available();

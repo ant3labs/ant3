@@ -6,6 +6,10 @@ rust-version = "1.99"
 license = "MIT"
 description = "Local Ant³ control plane and inspection console"
 
+[features]
+default = ["desktop"]
+desktop = ["ant3-worker/desktop"]
+
 [dependencies]
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
