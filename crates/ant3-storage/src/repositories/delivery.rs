@@ -91,7 +91,8 @@ pub fn brief_rows(tx: &Transaction<'_>, task: &str) -> PResult<Vec<BriefRow>> {
                 CASE WHEN state='completed' THEN substr(json_extract(result,'$.output'),1,401) END,
                 (SELECT label FROM board_evidence_sources WHERE task_id=board_tasks.id),json_extract(result,'$.runtime_sample'),json_extract(result,'$.source')
          FROM board_tasks WHERE parent_id=?1 AND state IN ('completed','failed','blocked','cancelled')
-         AND source_run_id=(SELECT source_run_id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
+         AND source_run_id=(SELECT source_run_id FROM board_tasks WHERE parent_id=?1 AND source_run_id IS NOT NULL
+             AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
              ORDER BY created_at DESC,rowid DESC LIMIT 1) ORDER BY created_at,id LIMIT 17",
     )?;
     statement

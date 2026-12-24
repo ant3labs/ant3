@@ -12,7 +12,7 @@ pub fn cycle(tx: &Transaction<'_>, root: &str) -> PResult<i64> {
 pub fn goal_view(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
     let start = cycle(tx, root)?;
     let items = gaps(tx, root, start)?;
-    let (instructions, acceptance, enabled, split) = root_details(tx, root, start)?;
+    let (instructions, acceptance, split) = root_details(tx, root, start)?;
     let areas = crate::repositories::coverage::view_rows(tx, root, start)?;
     let mut supported = 0;
     let mut limited = 0;
@@ -42,7 +42,8 @@ pub fn goal_view(tx: &Transaction<'_>, root: &str) -> PResult<Value> {
         } else {
             "solo"
         },
-        "can_recruit": enabled && !split && !closing(tx, root, start)?,
+        "has_split": split,
+        "can_recruit": recruitment_open(tx, root, start)?,
     });
     if !areas.is_empty() {
         let assists = crate::repositories::coverage::assist_rows(tx, root, start)?
@@ -178,12 +179,30 @@ pub fn gaps(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<GapRow>
         .map_err(Into::into)
 }
 
-pub fn root_details(
+fn root_details(
     tx: &Transaction<'_>,
     root: &str,
     cycle: i64,
-) -> PResult<(String, String, bool, bool)> {
-    Ok(tx.query_row("SELECT substr(instructions,1,1200),substr(acceptance,1,600),collaboration,EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?)
+) -> PResult<(String, String, bool)> {
+    Ok(tx.query_row("SELECT substr(instructions,1,1200),substr(acceptance,1,600),EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)
+}
+
+// A split Run activates staged work when it finishes. Do not open a second
+// coordination path while the parent still depends on that work. Once the
+// fixed contributions settle, the integration Run may delegate new gaps.
+fn recruitment_open(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<bool> {
+    if closing(tx, root, cycle)? {
+        return Ok(false);
+    }
+    Ok(tx.query_row(
+        "SELECT g.collaboration AND NOT EXISTS (
+            SELECT 1 FROM board_tasks child WHERE child.parent_id=g.id
+                AND child.source_run_id IS NOT NULL
+                AND child.state IN ('staged','pending','running','waiting')
+         ) FROM board_tasks g WHERE g.id=?",
+        [root],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn delete_assist(tx: &Transaction<'_>, root: &str, cycle: i64, gap: &str) -> PResult<()> {
@@ -580,8 +599,7 @@ fn check_open_scope(tx: &Transaction<'_>, command: &WorkshopOpenCommand<'_>) -> 
     if scope.root != command.root || cycle(tx, command.root)? != command.cycle {
         return Err(crate::fault(409, "swarm_closed_or_split"));
     }
-    let (_, _, enabled, split) = root_details(tx, command.root, command.cycle)?;
-    if !enabled || split || closing(tx, command.root, command.cycle)? {
+    if !recruitment_open(tx, command.root, command.cycle)? {
         return Err(crate::fault(409, "swarm_closed_or_split"));
     }
     Ok(())
@@ -724,7 +742,7 @@ impl crate::Database {
             }
             if scope.root != command.root
                 || cycle(tx, command.root)? != command.cycle
-                || closing(tx, command.root, command.cycle)?
+                || !recruitment_open(tx, command.root, command.cycle)?
             {
                 return Err(crate::fault(409, "swarm_closed_or_split"));
             }
@@ -990,7 +1008,7 @@ impl crate::Database {
             }
             if scope.root != command.root
                 || cycle(tx, command.root)? != command.cycle
-                || closing(tx, command.root, command.cycle)?
+                || !recruitment_open(tx, command.root, command.cycle)?
             {
                 return Err(crate::fault(409, "swarm_closed_or_split"));
             }
@@ -1063,7 +1081,7 @@ impl crate::Database {
             }
             if scope.root != command.root
                 || cycle(tx, command.root)? != command.cycle
-                || closing(tx, command.root, command.cycle)?
+                || !recruitment_open(tx, command.root, command.cycle)?
             {
                 return Err(crate::fault(409, "swarm_closed_or_split"));
             }
@@ -1269,8 +1287,7 @@ impl crate::Database {
                 return Err(crate::fault(409, "swarm_requires_active_collaboration"));
             }
             let start = cycle(tx, &scope.root)?;
-            let (_, _, enabled, split) = root_details(tx, &scope.root, start)?;
-            if !enabled || split || closing(tx, &scope.root, start)? {
+            if !recruitment_open(tx, &scope.root, start)? {
                 return Err(crate::fault(409, "swarm_closed_or_split"));
             }
             let gap = command.gap.trim().to_lowercase();

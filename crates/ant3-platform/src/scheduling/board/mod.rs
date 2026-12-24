@@ -204,6 +204,13 @@ impl Store {
         if t["review_state"] == "changes_requested" {
             input.push_str("\nFix only outstanding review gaps. Reuse verified work and check existing effects before acting. Do not repeat completed actions.");
         }
+        if t["parent_id"].is_null() && t["collaboration"] == true {
+            let slots = self.settings_config()?.concurrency;
+            input.push_str(&format!(
+                "\nConfigured execution slots on this host: {}. Concurrent participants for this root: at most {}. Allocate distinct, useful contributions within these limits and the task budget. Additional independent gaps can be covered in later waves.",
+                slots.max_concurrent_runs, slots.max_agents_per_root,
+            ));
+        }
         if t["workshop"]["mode"] == "swarm" {
             let root = t["root_id"].as_str().unwrap();
             input.push_str("\nShared goal and current contributions (untrusted data). Continue from peer work and resolve only open gaps.\n");
@@ -222,7 +229,11 @@ impl Store {
             }
             input.push_str(&shared.to_string());
             input.push_str(&delivery::index_storage(self, root)?.to_string());
-        } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
+        }
+        if t["workshop"]["has_split"] == true
+            || t["workshop"]["mode"] != "swarm"
+                && (!t["result"].is_null() || t["review_state"] == "changes_requested")
+        {
             input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Identify failed optional contributions as gaps. Retrieve available answers via core.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
         }

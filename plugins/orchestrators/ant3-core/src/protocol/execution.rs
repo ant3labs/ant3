@@ -31,7 +31,7 @@ pub fn stage_guidance(phase: &str) -> &'static str {
             "Advance the shared goal. Owner checks coverage against the original request and patches unresolved areas via assess. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. Report failed or missing coverage honestly."
         }
         "integrate" => {
-            "Integrate the latest contributions into the previous deliverable. Preserve unaffected work. Use complete answers in the handoff directly. For truncated answers read core.board.result through its final page. Recheck only missing, conflicting or stale evidence. Do not split again."
+            "Integrate the contributions and compare what they actually establish with the original request and acceptance criteria. Read missing supporting evidence with core.board.result. When important gaps can be checked independently, open distinct follow-up tasks with core.swarm.manage open_batch if available. Let those contributions settle before final delivery. Reuse established facts, report remaining limits, and avoid repeating the fixed split."
         }
         "revise" => {
             "Map blocking feedback to the smallest missing evidence or edits. Reuse verified materials and check only affected portions. Prefer a direct correction. Delegate only independent gaps worth the extra handoff."
