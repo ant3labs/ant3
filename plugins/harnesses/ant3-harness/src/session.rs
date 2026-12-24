@@ -58,6 +58,9 @@ pub struct RequestRecord {
     pub stable_web_history: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lean_web_history: bool,
+    /// Web evidence identifiers are model-facing; raw content digests stay in tool receipts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_reference_projection: bool,
     /// None for a normal reply; internal requests are also durable and replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
@@ -353,6 +356,15 @@ impl Session {
         }
         if r.compact_tool_history_v2 {
             crate::context::reuse_web_payloads(&mut input)?;
+        }
+        if r.source_reference_projection {
+            for turn in &mut input.turns {
+                if let Turn::Tools(items) = turn {
+                    for item in items.iter_mut().filter(|item| matches!(item.call.name.as_str(), "web.read" | "web.search" | "browser")) {
+                        if let Some(fields) = item.output.content.as_object_mut() { fields.remove("digest"); }
+                    }
+                }
+            }
         }
         Ok(input)
     }

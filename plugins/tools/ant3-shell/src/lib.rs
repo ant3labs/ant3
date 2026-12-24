@@ -30,14 +30,7 @@ pub trait ShellHost: WorkspaceAccess {
         &self,
         delivery: &str,
         root: &Path,
-        paths: &Value,
     ) -> Result<Option<Box<dyn CommandChange>>>;
-}
-
-fn tracking_schema() -> Value {
-    json!({"type":"array","maxItems":32,
-        "items":{"type":"string","minLength":1,"maxLength":512},
-        "description":"Optional history tracking for regular files under ANT3_WORKSPACE that the command intends to change. Supply workspace-relative paths such as reports/notes.md. Omit this field for commands operating on external directories, read-only commands and scratch files. This field controls history tracking only, not the command's working directory or permission to run."})
 }
 
 pub fn plugin(

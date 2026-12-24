@@ -24,13 +24,13 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         2 => (
             "core.board.split",
-            "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Declare essential tools in required_tools. Mark self-contained reasoning and independent scratch work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again. Use a stable command_key for retries.",
-            json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["tasks","command_key"]}),
+            "Split your claimed task into independent subtasks with title, instructions and acceptance. Describe each independent contribution once. Declare essential tools in required_tools. Mark self-contained reasoning and independent scratch work portable. The colony chooses ants through normal recruitment and self-selection. Execution may move between available runtimes without changing the ant or duplicating the contribution. The control plane chooses Presets and starts peers; you do not assign identities. Children activate after this Run succeeds. After submitting, finish this Run instead of waiting. Once all children complete, the parent task returns to the board for integration by an ordinary peer. A task can be split once per human review cycle; do not split a child-integration continuation again.",
+            json!({"type":"object","additionalProperties":false,"properties":{"tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":task}},"required":["tasks"]}),
         ),
         4 => (
             "core.board.progress",
-            "Report concrete progress, findings or blockers on your claimed task. This records progress, not completion or human approval. Update at meaningful milestones; use a stable command_key for retries.",
-            json!({"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_PROGRESS_BYTES},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["message","command_key"]}),
+            "Report concrete progress, findings or blockers on your claimed task. This records progress, not completion or human approval. Update at meaningful milestones.",
+            json!({"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_PROGRESS_BYTES}},"required":["message"]}),
         ),
         5 => (
             "core.trace.list",
@@ -39,20 +39,21 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         6 => (
             "core.trace.add",
-            "Deposit one bounded pheromone signal on a shared trail so peers can find it: kind finding (a discovered fact), path (a promising approach or source) or blocker (a dead end to avoid). Use a short stable key, an optional note, and a stable command_key for retries. Deposits are quota-limited per Run; strength is fixed by the platform and evaporates over time. Verified quality signals (completion, acceptance, reuse) are deposited by the platform, not by you.",
-            json!({"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},"kind":{"type":"string","enum":["finding","path","blocker"]},"note":{"type":"string","maxLength":500},"command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["key","kind","command_key"]}),
+            "Deposit one bounded pheromone signal on a shared trail so peers can find it: kind finding (a discovered fact), path (a promising approach or source) or blocker (a dead end to avoid). Use a short stable key, an optional note. Deposits are quota-limited per Run; strength is fixed by the platform and evaporates over time. Verified quality signals (completion, acceptance, reuse) are deposited by the platform, not by you.",
+            json!({"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},"kind":{"type":"string","enum":["finding","path","blocker"]},"note":{"type":"string","maxLength":500}},"required":["key","kind"]}),
         ),
         7 => (
             "core.delivery.submit",
-            "Present a standalone deliverable (delivery) or request explicit sign-off (review). After file publication omit summary and reply briefly with findings, limitations and file ID unless full text was requested. For an inline document supply summary and return full Markdown. Check the returned preflight for missing contributions and files before finalizing. Cite relevant published files as [name](ant3-artifact:ID). Ordinary replies need no call. This cannot grant permission or accept work.",
+            "Present a standalone deliverable (delivery) or request explicit sign-off (review). After file publication omit summary and reply briefly with findings, limitations and file ID unless full text was requested. For an inline document supply summary and return full Markdown. Check the returned preflight for missing contributions and files before finalizing. Cite relevant published files as [name](ant3-artifact:ID). Optionally include source_refs from readable sources in this Run. Ordinary replies need no call. This cannot grant permission or accept work.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "kind":{"type":"string","enum":["delivery","review"]},
+                "source_refs":ant3_plugin_api::tool::source_references_schema(),
                 "summary":{"type":"string","minLength":1,"maxLength":240,"description":"One or two plain sentences with the main finding and important limitations. No status or approval claims."}
             },"required":["kind"]}),
         ),
         8 => (
             "core.swarm.manage",
-            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. To invite a peer for an independent read-only open area, use recruit with just gap_key and command_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Set portable for self-contained text checks that need only the shared board. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
+            "For small read-only checks offer a fresh gap_key and title to live peers. Take or release by gap_key. To invite a peer for an independent read-only open area, use recruit with just gap_key. Challenge a settled key with gap_key and reason if evidence changes. Any peer can open an independent gap with gap_key, title, instructions, acceptance. Set portable for self-contained text checks that need only the shared board. Owner can assess areas in one patch. Use stable keys and unchanged objectives. Evidence holds the next check for open, an actionable brief with acceptance for delegate (recruits immediately), verified references for supported, or attempts and stopping reason for limited. Only owner can converge with reason after resolving every area.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "action":{"type":"string","enum":["open","assess","converge","offer","recruit","take","release","challenge"]},
                 "areas":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
@@ -62,9 +63,8 @@ fn spec(kind: u8) -> ToolSpec {
                     "evidence":{"type":"string","maxLength":1024}}}},
                 "gap_key":{"type":"string","maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
-                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string"},
-                "command_key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}
-            },"required":["action","command_key"]}),
+                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string"}
+            },"required":["action"]}),
         ),
         _ => (
             "core.board.result",
@@ -102,7 +102,6 @@ struct Claim {
 #[serde(deny_unknown_fields)]
 struct Split {
     tasks: Vec<SplitTask>,
-    command_key: String,
 }
 #[derive(Deserialize)]
 struct SplitTask {
@@ -118,7 +117,6 @@ struct SplitTask {
 #[serde(deny_unknown_fields)]
 struct Progress {
     message: String,
-    command_key: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,7 +125,6 @@ struct TraceDeposit {
     kind: String,
     #[serde(default)]
     note: String,
-    command_key: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,7 +163,7 @@ impl Tool for BoardTool {
     }
     async fn execute(
         &self,
-        _: &Context,
+        context: &Context,
         args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
@@ -227,7 +224,7 @@ impl Tool for BoardTool {
                             .map(|task| task.publication)
                             .collect(),
                     },
-                    key: input.command_key,
+                    key: context.operation_key(&self.spec().name),
                     portable,
                     sources,
                     requirements,
@@ -238,7 +235,7 @@ impl Tool for BoardTool {
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
                 Command::Progress {
                     message: input.message,
-                    key: input.command_key,
+                    key: context.operation_key(&self.spec().name),
                 }
             }
             5 => {
@@ -263,7 +260,7 @@ impl Tool for BoardTool {
                         kind: input.kind,
                         note: input.note,
                     },
-                    key: input.command_key,
+                    key: context.operation_key(&self.spec().name),
                 }
             }
             7 => {
@@ -279,19 +276,18 @@ impl Tool for BoardTool {
                     }
                     receipt["summary"] = json!(summary);
                 }
+                if let Some(refs) = args.get("source_refs") {
+                    let refs: Vec<String> = serde_json::from_value(refs.clone()).map_err(|_| Error::new("invalid_source_reference"))?;
+                    receipt["source_refs"] = json!(refs);
+                }
                 Command::Delivery { receipt }
             }
             8 => {
-                let mut args = args;
-                let key = args
-                    .as_object_mut()
-                    .and_then(|o| o.remove("command_key"))
-                    .ok_or_else(|| Error::new("invalid_arguments"))?;
                 let action =
                     serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
                 Command::Swarm {
                     action,
-                    key: key.as_str().unwrap_or_default().into(),
+                    key: context.operation_key("core.swarm.manage"),
                 }
             }
             _ => {

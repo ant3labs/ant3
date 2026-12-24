@@ -126,6 +126,14 @@ impl Process {
         })
     }
 
+    async fn stop(mut self) {
+        drop(self._group);
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
+        if let Some(change) = self.changes.take() {
+            change.finish().await;
+        }
+    }
+
     async fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
         let exit = self
             .child
@@ -257,7 +265,7 @@ impl Tool for SessionTool {
                 } else {
                     "Start Bash in the workspace. background=true returns a session_id immediately; use shell.session for status, logs or input. Sessions last only for this active Run; finish before waiting or answering."
                 },
-                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"},"track_paths":tracking_schema()}),
+                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"}}),
                 "command",
             ),
             "shell.session" => (
@@ -325,7 +333,7 @@ impl Tool for SessionTool {
                 let command = string("command")?;
                 let changes = self
                     .host
-                    .track_command(&self.run, &self.root, &args["track_paths"])
+                    .track_command(&self.run, &self.root)
                     .await?;
                 let process = Process::launch(
                     &self.root,
@@ -346,6 +354,7 @@ impl Tool for SessionTool {
                 sessions.insert(id.clone(), process);
                 json!({"running":true,"session_id":id})
             } else if args["cancel"] == true {
+                process.stop().await;
                 json!({"running":false,"cancelled":true})
             } else {
                 if let Some(chars) = args["chars"].as_str().filter(|text| !text.is_empty()) {
@@ -361,7 +370,13 @@ impl Tool for SessionTool {
                 if args["eof"] == true {
                     process.input.take();
                 }
-                let mut receipt = process.poll(&args, cancel).await?;
+                let mut receipt = match process.poll(&args, cancel).await {
+                    Ok(receipt) => receipt,
+                    Err(error) => {
+                        process.stop().await;
+                        return Err(error);
+                    }
+                };
                 if receipt["running"] == true {
                     receipt["session_id"] = json!(id);
                     sessions.insert(id, process);

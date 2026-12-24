@@ -117,6 +117,10 @@ pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
 }
 
 pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
+    if let Some(refs) = receipt.get("source_refs") {
+        let refs: Vec<String> = serde_json::from_value(refs.clone())?;
+        receipt["sources"] = json!(store.resolve_source_refs(run, &refs)?);
+    }
     let preflight = store.database().delivery_preflight(run)?;
     let mut files = manifest_rows(preflight.manifest);
     let truncated = files.len() > MAX_FILES;

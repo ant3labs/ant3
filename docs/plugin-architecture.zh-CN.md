@@ -248,10 +248,10 @@ flowchart TB
 | --- | --- | --- |
 | `ant3-filesystem` | `file.read`、`file.write`、`file.edit`、`file.patch`、`file.find`、`file.grep` | 路径解析、分页、摘要冲突、原子写入、变更记录 |
 | `ant3-shell` | `shell.run`、`shell.start`、`shell.session` | Bash / PowerShell、进程会话、前后台、限时与部分输出 |
-| `ant3-workspace` | `workspace.file.list`、`workspace.file.read`、`workspace.file.write`、`workspace.artifact.publish`、`workspace.artifact.list`、`workspace.artifact.read`、`workspace.scratch.publish` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
+| `ant3-workspace` | `workspace.file.list`、`workspace.file.read`、`workspace.file.write`、`workspace.artifact.import`、`workspace.artifact.publish`、`workspace.artifact.list`、`workspace.artifact.read`、`workspace.scratch.publish` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
 | `ant3-browser` | `browser` | 标签页、导航、快照、交互、提取、验证、上传下载 |
 | `ant3-computer-use` | `computer_use` | 驱动发现、系统授权、应用与窗口、截屏、键鼠和释放。原生依赖按平台裁剪 |
-| `ant3-search` | `web.search`、`source.catalog`、`information_source_record` | 搜索供应商、浏览器搜索适配、来源和引用记录；web.read 由 Browser 注册 |
+| `ant3-search` | `web.search`、`source.catalog` | 搜索供应商、浏览器搜索适配、来源和引用记录；web.read 由 Browser 注册 |
 | `ant3-documents` | `document.read`、`document.export`、`document.preview` | 解析、渲染预览、转换及导出 |
 | `ant3-media` | `media.inspect`、`media.export` | 媒体检查、转码和导出 |
 | `ant3-image` | `image.inspect`、`image.create` | 图像检查、生成与编辑 |

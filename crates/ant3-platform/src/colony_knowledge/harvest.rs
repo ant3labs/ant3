@@ -13,6 +13,8 @@ struct Candidate {
     #[serde(default)]
     quote: String,
     #[serde(default)]
+    source_ref: Option<String>,
+    #[serde(default)]
     days: Option<i64>,
     #[serde(default, rename = "coverage_key")]
     _coverage_key: Option<String>,
@@ -28,16 +30,16 @@ pub(crate) fn valid(v: &Value) -> bool {
 }
 
 pub(crate) fn schema() -> Value {
-    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires a short exact supporting quote from web.read or public browser text, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
+    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires the source_ref and a short exact supporting quote from a readable web.read or public browser receipt, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
     "items":{"type":"object","additionalProperties":false,"required":["topic","aspect","text","state"],"properties":{
         "coverage_key":{"type":"string","maxLength":128,"description":"Matching coverage area key, if present."},"topic":{"type":"string","maxLength":64},"aliases":{"type":"array","items":{"type":"string","maxLength":64},"maxItems":4},
         "aspect":{"type":"string","maxLength":96},"text":{"type":"string","maxLength":240},
-        "quote":{"type":"string","maxLength":160},"state":{"type":"string","enum":["known","open","review"]},
+        "quote":{"type":"string","maxLength":160},"source_ref":{"type":"string","pattern":"^src_[a-f0-9]{32}$"},"state":{"type":"string","enum":["known","open","review"]},
         "days":{"type":"integer","minimum":1,"maximum":365}}}})
 }
 
 // Only trust a passage present in the immutable tool receipts. Never accept a model-supplied URL.
-fn passage(report: &Value, quote: &str) -> Option<String> {
+fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
     if !(8..=160).contains(&quote.chars().count()) {
         return None;
     }
@@ -48,12 +50,13 @@ fn passage(report: &Value, quote: &str) -> Option<String> {
         let browser = r["call"]["name"] == "browser";
         let c = if browser || r["call"]["name"] == "web.read" {
             &r["output"]["content"]
-        } else if r["tool"] == "web.read" {
+        } else if matches!(r["tool"].as_str(), Some("web.read" | "browser")) {
             r
         } else {
             return None;
         };
-        if c["needs_render"] == true
+        if c["source_ref"] != reference || c["source_status"] != "readable"
+            || c["needs_render"] == true
             || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))
             || c["found"] == false
@@ -171,14 +174,14 @@ fn ingest_storage(
     let old = database.knowledge_body_by_id(&id)?;
     let mut revision = 1;
     let quote = c.quote.trim();
-    let source = passage(&snapshot["report"], quote)
+    let source = c.source_ref.as_deref().and_then(|reference| passage(&snapshot["report"], reference, quote)
         .or_else(|| {
             snapshot["contributions"]
                 .as_array()?
                 .iter()
                 .filter(|child| child["state"] == "completed")
-                .find_map(|child| passage(child, quote))
-        })
+                .find_map(|child| passage(child, reference, quote))
+        }))
         .unwrap_or_default();
     if source.is_empty() {
         c.quote.clear();
@@ -297,6 +300,7 @@ pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) ->
                     text,
                     state,
                     quote: String::new(),
+                    source_ref: None,
                     days: None,
                     _coverage_key: None,
                 },

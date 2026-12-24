@@ -474,6 +474,7 @@ impl AuthorizedRegistry {
             run_id: self.run_id.clone(),
             source: "plugin".into(),
             event_id: self.run_id.clone(),
+            call_id: name.into(),
             task: String::new(),
             original_text: String::new(),
             metadata: Value::Null,

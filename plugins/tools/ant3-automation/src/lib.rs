@@ -9,7 +9,6 @@ pub trait AutomationHost: Send + Sync {
 
 pub fn plugin(host: Arc<dyn AutomationHost>) -> StaticPlugin {
     let text = json!({"type":"string","minLength":1});
-    let key = json!({"type":"string","minLength":1,"maxLength":160,"description":"Stable key unique to this change. Reuse on retries."});
     let ms = json!({"type":"integer","minimum":1000,"maximum":31622400000i64});
     let rule = json!({"type":"object","description":"Exactly one trigger. at is RFC3339 with offset. file is an absolute file in a registered folder. calendar uses local HH:MM and ISO weekdays Monday=1.","additionalProperties":false,
         "minProperties":1,"maxProperties":1,"properties":{
@@ -31,8 +30,8 @@ pub fn plugin(host: Arc<dyn AutomationHost>) -> StaticPlugin {
             "schedule.change",
             "Create with rule and instructions. Update by id with only fields to replace. Pause, resume or cancel by id. Only on explicit user request.",
             true,
-            json!({"command_key":key,"action":{"type":"string","enum":["create","update","pause","resume","cancel"]},"id":text,"reminder":{"type":"boolean","description":"True for a personal reminder only. Delivers a notification and in-app todo without running an agent."},"title":text,"instructions":text,"acceptance":text,"rule":rule}),
-            json!(["action", "command_key"]),
+            json!({"action":{"type":"string","enum":["create","update","pause","resume","cancel"]},"id":text,"reminder":{"type":"boolean","description":"True for a personal reminder only. Delivers a notification and in-app todo without running an agent."},"title":text,"instructions":text,"acceptance":text,"rule":rule}),
+            json!(["action"]),
         ),
         (
             "skill.list",
@@ -45,13 +44,12 @@ pub fn plugin(host: Arc<dyn AutomationHost>) -> StaticPlugin {
             "skill.save",
             "Register a text workflow for future runs. Only on user request. Use expected_revision 0 to create or the current revision to replace.",
             true,
-            json!({"command_key":key,"name":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"description":{"type":"string","maxLength":160},"instructions":{"type":"string","description":"Reusable steps, up to 16384 UTF-8 bytes."},"expected_revision":{"type":"integer","minimum":0}}),
+            json!({"name":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"description":{"type":"string","maxLength":160},"instructions":{"type":"string","description":"Reusable steps, up to 16384 UTF-8 bytes."},"expected_revision":{"type":"integer","minimum":0}}),
             json!([
                 "name",
                 "description",
                 "instructions",
-                "expected_revision",
-                "command_key"
+                "expected_revision"
             ]),
         ),
     ];
@@ -75,12 +73,19 @@ impl Tool for AutomationTool {
     }
     async fn execute(
         &self,
-        _: &Context,
-        args: Value,
+        context: &Context,
+        mut args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
+        }
+        if self.spec.mutates {
+            let fields = args.as_object_mut().ok_or_else(|| Error::new("invalid_arguments"))?;
+            if fields.contains_key("command_key") {
+                return Err(Error::new("invalid_arguments"));
+            }
+            fields.insert("command_key".into(), json!(context.operation_key(&self.spec.name)));
         }
         let content = self.host.execute(&self.spec.name, args)?;
         Ok(ToolOutput {

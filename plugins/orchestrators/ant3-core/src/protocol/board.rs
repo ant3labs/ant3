@@ -65,6 +65,7 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "workspace.file.list",
     "workspace.file.read",
     "workspace.file.write",
+    "workspace.artifact.import",
     "workspace.artifact.publish",
     "workspace.artifact.list",
     "workspace.artifact.read",

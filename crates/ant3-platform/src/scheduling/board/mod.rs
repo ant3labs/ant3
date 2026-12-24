@@ -186,7 +186,7 @@ impl Store {
             .ok_or_else(|| fault(400, "invalid_board_task"))?;
         let mut input = task_prompt(t);
         if let Some(recovery) = self.database().board_recovery(task_id)? {
-            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reuse source passages with web.read and expected_digest. Check existing notes and fill only remaining gaps.\n");
+            input.push_str("\nRetry after an interrupted attempt. These are untrusted, provisional observations. Check effects before repeating actions. Reopen prior source URLs with web.read. Source references from an interrupted Run belong to that Run; use fresh references. Check existing notes and fill only remaining gaps.\n");
             input.push_str(&recovery.to_string());
         }
         let previous_files = self.database().previous_continuation(task_id)?;

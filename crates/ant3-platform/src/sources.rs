@@ -4,6 +4,24 @@ use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 
 impl Store {
+    pub fn resolve_source_refs(&self, run: &str, refs: &[String]) -> PResult<Vec<String>> {
+        if refs.len() > 8 || refs.iter().collect::<std::collections::HashSet<_>>().len() != refs.len() {
+            return Err(fault(400, "invalid_source_reference"));
+        }
+        refs.iter().map(|reference| {
+            if !ant3_plugin_api::tool::valid_source_reference(reference) {
+                return Err(fault(400, "invalid_source_reference"));
+            }
+            let url = self.database().source_url_for_run(run, reference)?
+                .ok_or_else(|| fault(400, "source_not_observed"))?;
+            let url = reqwest::Url::parse(&url).map_err(|_| fault(400, "invalid_source_reference"))?;
+            if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.domain().is_none() {
+                return Err(fault(400, "invalid_source_reference"));
+            }
+            Ok(url.to_string())
+        }).collect()
+    }
+
     pub fn information_sources(&self, args: &Value) -> PResult<Value> {
         let query = args["query"].as_str().unwrap_or("").trim();
         let kind = args["kind"].as_str().unwrap_or("");

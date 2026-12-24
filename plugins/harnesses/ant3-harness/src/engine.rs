@@ -361,6 +361,7 @@ impl Ant {
             run_id: uuid::Uuid::new_v4().to_string(),
             source: event.source,
             event_id: event.id,
+            call_id: String::new(),
             task: request.task,
             original_text: request.text.clone(),
             metadata: event.payload.get("context").cloned().unwrap_or(Value::Null),
@@ -546,7 +547,7 @@ impl Ant {
                             session.requests.push(session::RequestRecord {
                                 compact_tool_history_v1:false,compact_tool_history_v2:false,
                                 compact_web_history_v1:false,
-                                compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,
+                                compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,source_reference_projection:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
@@ -598,7 +599,7 @@ impl Ant {
                 session.requests.push(session::RequestRecord {
                     compact_tool_history_v1:false,compact_tool_history_v2:self.compact_tool_history && !self.compact_context,
                     compact_web_history_v1:false,
-                    compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,
+                    compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,source_reference_projection:true,
                     purpose:None,
                     run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
@@ -1136,8 +1137,11 @@ impl Ant {
             let local_progress = ToolProgress::default();
             let progress = progress.unwrap_or(&local_progress);
             mutating_dispatch = tool.spec().mutates;
-            let future =
-                tool.execute_with_progress(ctx, call.arguments.clone(), child.clone(), progress);
+            let mut call_context = ctx.clone();
+            call_context.call_id = call.id.clone();
+            let future = tool.execute_with_progress(
+                &call_context, call.arguments.clone(), child.clone(), progress,
+            );
             let started = tokio::time::Instant::now();
             let mut interval =
                 tokio::time::interval_at(started + Duration::from_secs(2), Duration::from_secs(2));

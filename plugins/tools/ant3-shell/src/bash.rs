@@ -166,7 +166,6 @@ impl Tool for Bash {
             parameters: json!({"type":"object","properties":{"command":{"type":"string"},
                 "timeout_seconds":{"type":"integer","minimum":1,"maximum":COMMAND_MAX_SECONDS,
                     "description":format!("Override both limits with a fixed deadline in seconds. Default: stop after {COMMAND_IDLE_SECONDS}s without output or {COMMAND_TIMEOUT_SECONDS}s total. Use shell.start for longer jobs.")},
-                "track_paths":tracking_schema(),
                 "max_output_bytes":{"type":"integer","minimum":1024,"maximum":OUTPUT_LIMIT,
                     "description":"Per stream, default 16384. Longer output retains the start and final diagnostics. Narrow commands when truncated."}
             },"required":["command"],"additionalProperties":false}),
@@ -214,7 +213,7 @@ impl Tool for Bash {
             .unwrap_or(&self.workspace);
         let changes = self
             .host
-            .track_command(&context.event_id, &self.workspace, &args["track_paths"])
+            .track_command(&context.event_id, &self.workspace)
             .await?;
         if let Some(change) = &changes {
             change.set_temp(&mut command);
@@ -229,11 +228,12 @@ impl Tool for Bash {
                 .stderr(Stdio::piped()),
         )
         .map_err(io)?;
-        let mut content = budget.collect(process, progress, cancel, limit).await?;
-        content["workdir"] = json!(cwd);
+        let result = budget.collect(process, progress, cancel, limit).await;
         if let Some(change) = changes {
             change.finish().await;
         }
+        let mut content = result?;
+        content["workdir"] = json!(cwd);
         Ok(ToolOutput {
             changed: content["success"] == true,
             content,

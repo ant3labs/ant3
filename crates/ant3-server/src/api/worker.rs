@@ -225,7 +225,8 @@ pub(super) async fn service(
             let ctx = ant3_plugin_api::tool::Context {
                 run_id: lease.run_id.clone(),
                 source: "workshop".into(),
-                event_id: call.id,
+                event_id: lease.run_id.clone(),
+                call_id: call.id,
                 task: String::new(),
                 original_text: String::new(),
                 metadata: Value::Null,

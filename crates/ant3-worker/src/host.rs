@@ -220,6 +220,7 @@ pub trait WebHost: Send + Sync {
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
     fn remember_public_page(&self, run: &str, page: PublicPage);
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>>;
+    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>>;
 }
 
 pub trait ApprovalHost: Send + Sync {

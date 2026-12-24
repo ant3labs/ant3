@@ -145,6 +145,7 @@ fn tool_action(name: &str) -> Action {
         | "file.write"
         | "write_file"
         | "workspace.file.write"
+            | "workspace.artifact.import"
         | "file.edit"
         | "file.patch"
         | "workspace.file.list"

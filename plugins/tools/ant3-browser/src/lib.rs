@@ -9,11 +9,10 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 pub trait BrowserHost: Send + Sync {
     fn resolve(&self, path: &str) -> Result<PathBuf>;
     fn proxy(&self) -> Result<Option<String>>;
-    fn observe(&self, content: &Value);
 }
 
 pub fn plugin(host: Arc<dyn BrowserHost>, frames: FrameSink) -> StaticPlugin {
-    plugin_with_capabilities(host, frames, Vec::new())
+    plugin_with_capabilities(host, frames, Vec::new(), None)
 }
 
 pub fn plugin_with_web(
@@ -26,7 +25,8 @@ pub fn plugin_with_web(
     plugin_with_capabilities(
         host,
         frames,
-        vec![ant3_search::web_fetch_capability(web_host, run, research)],
+        vec![ant3_search::web_fetch_capability(web_host.clone(), run, research)],
+        Some(BrowserResearch { host: web_host, run: run.into(), research: research.clone() }),
     )
 }
 
@@ -34,11 +34,13 @@ fn plugin_with_capabilities(
     host: Arc<dyn BrowserHost>,
     frames: FrameSink,
     mut extra: Vec<Capability>,
+    research: Option<BrowserResearch>,
 ) -> StaticPlugin {
     let browser = Arc::new(Browser {
         host,
         frames,
         worker: Default::default(),
+        research,
     });
     let spec = browser.spec();
     let capability = Capability::new(spec, move |args, cancel| {
@@ -56,9 +58,16 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use obscura_browser::{BrowserContext, LifecycleState, Page, PageError};
 use tokio::sync::{mpsc, oneshot};
 
+struct BrowserResearch {
+    host: Arc<dyn ant3_search::WebHost>,
+    run: String,
+    research: ant3_search::RunResearch,
+}
+
 struct Browser {
     host: Arc<dyn BrowserHost>,
     frames: FrameSink,
+    research: Option<BrowserResearch>,
     worker: tokio::sync::OnceCell<mpsc::Sender<Job>>,
 }
 struct Job {
@@ -151,8 +160,10 @@ impl Browser {
         let (mut content, image) = rx
             .await
             .map_err(|_| "browser_stopped_outcome_unknown".to_owned())??;
-        if visit {
-            self.host.observe(&content);
+        if visit && content["public_visit"] == true
+            && let Some(research) = &self.research
+        {
+            research.research.observe_browser(research.host.as_ref(), &research.run, &mut content).await;
         }
         if let Some(path) = destination {
             let data = image.ok_or_else(|| "download_unavailable".to_owned())?;
@@ -206,6 +217,7 @@ impl State {
     ) -> Result<(Value, Option<Vec<u8>>)> {
         let invalid = || "invalid_browser_arguments".to_owned();
         let action = args["action"].as_str().ok_or_else(invalid)?;
+        let mut public_origin = None;
         if let Some(id) = args["tab_id"].as_u64() {
             if !self.tabs.contains_key(&id) {
                 return Err("unknown_tab".to_owned());
@@ -259,6 +271,12 @@ impl State {
                     )));
                 }
                 let context = self.context.clone().unwrap();
+                if let Ok(url) = reqwest::Url::parse(&url)
+                    && url.scheme() == "https"
+                    && context.cookie_jar.get_cookie_header(&url).is_empty()
+                {
+                    public_origin = Some(url.origin());
+                }
                 let mut page = Page::new(uuid::Uuid::new_v4().to_string(), context);
                 page.set_viewport(viewport);
                 page.set_navigation_timeout(Duration::from_secs(25));
@@ -447,6 +465,9 @@ impl State {
             .find(|event| event.resource_type == "Document" && event.url == url)
             .map(|event| event.status);
         content["status"] = json!(status);
+        content["public_visit"] = json!(public_origin.is_some_and(|origin|
+            reqwest::Url::parse(&url).is_ok_and(|final_url| final_url.origin() == origin)));
+
         if page.lifecycle == LifecycleState::Failed {
             content["navigation_incomplete"] = json!(true);
         }

@@ -84,9 +84,7 @@ pub trait AcpWorkspaceProvider: Send + Sync {
         &self,
         delivery: &str,
         root: &std::path::Path,
-        paths: &Value,
     ) -> Result<Option<Box<dyn AcpWorkspaceChange>>>;
-    fn tracking_schema(&self) -> Value;
 }
 
 #[async_trait]
@@ -406,6 +404,7 @@ impl AcpExecutors {
             &Context {
                 run_id: run.into(),
                 event_id: run.into(),
+                call_id: session_id.clone().unwrap_or_default(),
                 source: "platform".into(),
                 task: "agent".into(),
                 original_text: String::new(),
@@ -449,8 +448,6 @@ struct Prompt {
     session_id: Option<String>,
     #[serde(default)]
     history: Vec<ExternalTurn>,
-    #[serde(default)]
-    track_paths: Value,
 }
 
 impl AcpSessionRunner {
@@ -491,7 +488,7 @@ impl AcpSessionRunner {
         let changes = self
             .host
             .workspace
-            .start(&context.event_id, &self.workspace, &input.track_paths)
+            .start(&context.event_id, &self.workspace)
             .await?;
         let existing = if let Some(handle) = requested_handle.as_deref() {
             let sessions = sessions.lock().await;

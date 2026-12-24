@@ -3,28 +3,11 @@
 use super::*;
 use ant3::Error;
 use ant3_plugin_host::WriteGuard;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-
-fn file_digest(mut file: fs::File) -> PResult<String> {
-    let mut sha = Sha256::new();
-    let mut buffer = [0; 65536];
-    loop {
-        let count = std::io::Read::read(&mut file, &mut buffer)
-            .map_err(|_| fault(500, "workspace_io_error"))?;
-        if count == 0 {
-            break;
-        }
-        sha.update(&buffer[..count]);
-    }
-    Ok(format!(
-        "sha256:{}",
-        sha.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    ))
-}
+use std::sync::{
+    Arc, LazyLock, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 
 fn error(e: Fault) -> Error {
     Error::new(e.1)
@@ -32,6 +15,7 @@ fn error(e: Fault) -> Error {
 
 pub(crate) struct FileChange {
     _lock: WriteGuard,
+    _capture: CaptureGuard,
     store: Host,
     run: String,
     path: String,
@@ -62,6 +46,7 @@ impl FileChange {
             return Ok(None);
         }
         let lock = WriteGuard::try_file(target.clone()).map_err(|code| fault(409, code))?;
+        let capture = CaptureGuard::start(root);
         let previous = if target.try_exists().map_err(io)? {
             let Some(expected) = expected else {
                 return Err(fault(409, "edit_conflict"));
@@ -79,6 +64,7 @@ impl FileChange {
         };
         Ok(Some(Self {
             _lock: lock,
+            _capture: capture,
             store: store.clone(),
             run: run.into(),
             path,
@@ -95,23 +81,142 @@ impl FileChange {
     }
 }
 
-// Inspect only the files a command explicitly declares. Never enumerate the
-// workspace, hold a write lock during a process, or write back command output.
-const MAX_TRACKED_FILES: usize = 32;
+// Detect overlapping in-process writes. A shared workspace snapshot cannot
+// attribute changes to one command when another writer overlaps it.
+static CAPTURES: LazyLock<Mutex<BTreeMap<PathBuf, Vec<Weak<AtomicBool>>>>> =
+    LazyLock::new(Default::default);
+struct CaptureGuard {
+    root: PathBuf,
+    overlap: Arc<AtomicBool>,
+}
+impl CaptureGuard {
+    fn start(root: &Path) -> Self {
+        let overlap = Arc::new(AtomicBool::new(false));
+        let mut captures = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let active = captures.entry(root.to_owned()).or_default();
+        active.retain(|previous| {
+            if let Some(previous) = previous.upgrade() {
+                previous.store(true, Ordering::Relaxed);
+                overlap.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
+        });
+        active.push(Arc::downgrade(&overlap));
+        Self {
+            root: root.to_owned(),
+            overlap,
+        }
+    }
+    fn overlapped(&self) -> bool {
+        self.overlap.load(Ordering::Relaxed)
+    }
+}
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        let mut captures = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = captures.get_mut(&self.root) {
+            active.retain(|other| {
+                !other.ptr_eq(&Arc::downgrade(&self.overlap)) && other.strong_count() > 0
+            });
+            if active.is_empty() {
+                captures.remove(&self.root);
+            }
+        }
+    }
+}
+
+// Bounded observations of the default workspace. Private scratch, dependency
+// trees and symlinks are excluded. An unavailable snapshot never blocks a command.
+const MAX_SNAPSHOT_ENTRIES: usize = 4096;
+const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+#[derive(Default)]
+struct Snapshot {
+    files: BTreeMap<String, Option<Vec<u8>>>,
+    complete: bool,
+    limited: bool,
+}
+impl Snapshot {
+    fn read(root: &Path) -> PResult<Self> {
+        let mut snapshot = Self {
+            complete: true,
+            ..Default::default()
+        };
+        let mut directories = vec![root.to_owned()];
+        let mut entries = 0;
+        let mut remaining = MAX_SNAPSHOT_BYTES;
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(directory).map_err(io)? {
+                let entry = entry.map_err(io)?;
+                entries += 1;
+                if entries > MAX_SNAPSHOT_ENTRIES {
+                    snapshot.complete = false;
+                    snapshot.limited = true;
+                    return Ok(snapshot);
+                }
+                let path = entry.path();
+                let kind = entry.file_type().map_err(io)?;
+                if kind.is_dir() {
+                    if !entry.file_name().eq_ignore_ascii_case(".tmp")
+                        && !ant3_plugin_api::environment::skip_directory(&path)
+                    {
+                        directories.push(path);
+                    }
+                    continue;
+                }
+                let Some(name) = path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .filter(|name| relative(name).is_ok())
+                else {
+                    continue;
+                };
+                if !kind.is_file() {
+                    snapshot
+                        .files
+                        .insert(name.replace(std::path::MAIN_SEPARATOR, "/"), None);
+                    continue;
+                }
+                let size = entry.metadata().map_err(io)?.len();
+                let contents = if size <= MAX_BYTES as u64 && size <= remaining as u64 {
+                    let mut bytes = Vec::new();
+                    fs::File::open(&path)
+                        .map_err(io)?
+                        .take(size + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(io)?;
+                    if bytes.len() as u64 == size {
+                        remaining -= bytes.len();
+                        Some(bytes)
+                    } else {
+                        snapshot.limited = true;
+                        None
+                    }
+                } else {
+                    snapshot.limited = true;
+                    None
+                };
+                snapshot
+                    .files
+                    .insert(name.replace(std::path::MAIN_SEPARATOR, "/"), contents);
+            }
+        }
+        Ok(snapshot)
+    }
+}
+
 pub(crate) struct CommandChange {
     temporary: PathBuf,
     store: Host,
     run: String,
     root: PathBuf,
-    before: BTreeMap<String, Option<Vec<u8>>>,
+    capture: CaptureGuard,
+    before: Option<Snapshot>,
 }
 impl CommandChange {
-    pub async fn start(
-        store: &Host,
-        delivery: &str,
-        root: &Path,
-        paths: &Value,
-    ) -> ant3::Result<Option<Self>> {
+    pub async fn start(store: &Host, delivery: &str, root: &Path) -> ant3::Result<Option<Self>> {
         if store.workspace_root().as_deref().ok() != Some(root) {
             return Ok(None);
         }
@@ -120,73 +225,25 @@ impl CommandChange {
         let temporary =
             resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
         fs::create_dir_all(&temporary).map_err(io).map_err(error)?;
-        let mut change = Self {
+        let capture = CaptureGuard::start(root);
+        let root = root.to_owned();
+        let scan_root = root.clone();
+        let before = if capture.overlapped() {
+            None
+        } else {
+            tokio::task::spawn_blocking(move || Snapshot::read(&scan_root))
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+        };
+        Ok(Some(Self {
             temporary,
             store: store.clone(),
             run: run.into(),
-            root: root.into(),
-            before: BTreeMap::new(),
-        };
-        if paths.is_null() {
-            return Ok(Some(change));
-        }
-        let paths = paths
-            .as_array()
-            .filter(|v| v.len() <= MAX_TRACKED_FILES)
-            .ok_or_else(|| {
-                Error::new("invalid_track_paths").explain(
-                    "track_paths must be a list of workspace-relative file paths. Omit it for external directories, read-only commands and scratch.",
-                    json!({"field":"track_paths","max_items":MAX_TRACKED_FILES,"command_started":false}),
-                )
-            })?
-            .clone();
-        tokio::task::spawn_blocking(move || -> ant3::Result<Self> {
-            let mut remaining = MAX_ARTIFACT_BYTES;
-            for (index, value) in paths.into_iter().enumerate() {
-                let invalid = |code: &str| {
-                    Error::new(code).explain(
-                        "track_paths must contain regular workspace-relative paths under ANT3_WORKSPACE. Omit it for external directories and scratch files.",
-                        json!({"field":"track_paths","index":index,"command_started":false}),
-                    )
-                };
-                let path = value
-                    .as_str()
-                    .ok_or_else(|| invalid("invalid_track_paths"))?;
-                let path = relative(path).map_err(|e| invalid(&e.1))?;
-                if path.as_os_str().is_empty()
-                    || path
-                        .iter()
-                        .next()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(".tmp"))
-                {
-                    return Err(invalid("invalid_track_paths"));
-                }
-                let name = path
-                    .to_string_lossy()
-                    .replace(std::path::MAIN_SEPARATOR, "/");
-                if change.before.contains_key(&name) {
-                    continue;
-                }
-                let file = resolved(&change.root, &name).map_err(error)?;
-                let old = if file.try_exists().map_err(io).map_err(error)? {
-                    if file.metadata().map_err(io).map_err(error)?.len() > remaining as u64 {
-                        return Err(Error::new("workspace_artifact_too_large"));
-                    }
-                    let bytes = read_publication(&file).map_err(error)?;
-                    remaining = remaining
-                        .checked_sub(bytes.len())
-                        .ok_or_else(|| Error::new("workspace_artifact_too_large"))?;
-                    Some(bytes)
-                } else {
-                    None
-                };
-                change.before.insert(name, old);
-            }
-            Ok(change)
-        })
-        .await
-        .map_err(|_| Error::new("workspace_operation_failed"))?
-        .map(Some)
+            root,
+            capture,
+            before,
+        }))
     }
 
     pub fn set_temp(&self, command: &mut tokio::process::Command) {
@@ -196,37 +253,76 @@ impl CommandChange {
         }
     }
 
-    // A tracking failure must not turn an already-executed command into a
-    // failed call that the agent might repeat.
+    fn tracking_failure(&self, reason: &str) {
+        let _ = self.store.record(
+            "workspace.tracking_failed",
+            &self.run,
+            json!({"error":reason}),
+        );
+    }
+
+    // Never convert an executed command into a retryable failure because the
+    // history observation could not be recorded.
     pub async fn finish(self) {
-        if self.before.is_empty() {
-            return;
-        }
         let _ = tokio::task::spawn_blocking(move || {
-            for (path, old) in self.before {
-                let record = || -> PResult<()> {
-                    let file = resolved(&self.root, &path)?;
-                    let hash = if file.try_exists().map_err(io)? {
-                        if !file.is_file() {
-                            return Err(fault(400, "workspace_file_invalid"));
-                        }
-                        Some(file_digest(fs::File::open(file).map_err(io)?)?)
-                    } else {
-                        None
-                    };
-                    self.store.record_workspace_change(
-                        &self.run,
-                        &path,
-                        old.as_deref(),
-                        hash.as_deref(),
-                    )
+            if self.capture.overlapped() {
+                self.tracking_failure("overlapping_workspace_writes");
+                return;
+            }
+            let Some(before) = &self.before else {
+                self.tracking_failure("workspace_snapshot_unavailable");
+                return;
+            };
+            let Ok(after) = Snapshot::read(&self.root) else {
+                self.tracking_failure("workspace_snapshot_unavailable");
+                return;
+            };
+            if self.capture.overlapped() {
+                self.tracking_failure("overlapping_workspace_writes");
+                return;
+            }
+            if before.limited || after.limited {
+                self.tracking_failure("workspace_snapshot_limited");
+            }
+            for (path, bytes) in &after.files {
+                let Some(bytes) = bytes else {
+                    continue;
                 };
-                if let Err(e) = record() {
-                    let _ = self.store.record(
-                        "workspace.tracking_failed",
-                        &self.run,
-                        json!({"path":path,"error":e.1}),
-                    );
+                let old = match before.files.get(path) {
+                    Some(Some(old)) if old == bytes => continue,
+                    Some(Some(old)) => Some(old.as_slice()),
+                    Some(None) => continue,
+                    None if before.complete => None,
+                    None => continue,
+                };
+                if self.capture.overlapped() {
+                    self.tracking_failure("overlapping_workspace_writes");
+                    return;
+                }
+                if self
+                    .store
+                    .record_workspace_change(&self.run, path, old, Some(&digest(bytes)))
+                    .is_err()
+                {
+                    self.tracking_failure("workspace_history_write_failed");
+                }
+            }
+            for (path, old) in &before.files {
+                if let Some(old) = old
+                    && !after.files.contains_key(path)
+                    && resolved(&self.root, path).is_ok_and(|p| matches!(p.try_exists(), Ok(false)))
+                {
+                    if self.capture.overlapped() {
+                        self.tracking_failure("overlapping_workspace_writes");
+                        return;
+                    }
+                    if self
+                        .store
+                        .record_workspace_change(&self.run, path, Some(old), None)
+                        .is_err()
+                    {
+                        self.tracking_failure("workspace_history_write_failed");
+                    }
                 }
             }
         })

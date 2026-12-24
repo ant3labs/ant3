@@ -20,7 +20,7 @@
 
 三条路径都先借助 `source.catalog` 的优质内容来源库挑选站点、主题与搜索模板；检索结果只是线索，用 `web.read` 打开 results 中的原始链接查证。站内搜索若解析不到结果或返回 `needs_render`，改用 `browser`。
 
-用 `web.read` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回 expected_digest 和 byte_offset。动态内容缺失时按权限调用 browser。仅在读到有用原文时，将此次读取的 digest 和可选 kind、topics 交给 `information_source_record`，同一运行对同一站点只计一次。每次最多提供 4 个公开主题短标签，只接受页面中出现的标签。新发现的站点最多保留 6 个去重标签，内置分类和标签保持不变。可访问性、曾经有用和事实可信度分别判断。
+用 `web.read` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回同一 Run 的 `source_ref` 和 `byte_offset`。搜索快照使用独立 `search_ref`。动态内容缺失时按权限调用 browser。可读的原文回执由执行端自动登记并返回 `source_ref`，同一 Run 对同一站点只增加一次有用记录。来源引用绑定当前 Run 和原始快照，普通搜索线索、空白页和未读到正文的结果不产生证据引用；公共 Browser 页面也可产生来源引用。可访问性、曾经可读和事实可信度分别判断。
 
 宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。macOS 上的公开网页读取和检索在没有显式代理时遵循系统静态 HTTP(S) 代理与绕过设置，付费搜索 API 仍使用显式配置。`browser` 也支持环境代理。不自动导入系统 PAC。
 

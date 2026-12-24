@@ -41,6 +41,22 @@ impl Store {
             .to_owned();
         let command_scope = format!("note:{run}");
         let fingerprint = serde_json::to_string(input)?;
+        let sources = self.resolve_source_refs(run, &input.source_refs)?;
+        let mut body = input.body.clone();
+        for url in &sources {
+            if !body.contains(url.as_str()) {
+                body.push_str("\n\n");
+                body.push_str(url);
+            }
+        }
+        if body.len() > crate::core_host::limits::BOARD_NOTE_BYTES {
+            return Err(fault(400, "invalid_board_note"));
+        }
+        for trace in &input.support {
+            if self.database().trace_view(&root, trace)?.is_none() {
+                return Err(fault(400, "invalid_trace_reference"));
+            }
+        }
         let score = support_score(self.database(), &root, &input.support)?;
         let incumbent = self.database().active_note(&root, &input.key)?;
         let (
@@ -132,7 +148,7 @@ impl Store {
             &fingerprint,
             &root,
             &input.key,
-            &input.body,
+            &body,
             &serde_json::to_string(&input.support)?,
             run,
             score,
@@ -152,9 +168,11 @@ impl Store {
             &root,
             run,
             if !matches!(response["adjudication"].as_str(), Some("created"|"cas_update")) { "conflict" } else { "note" },
-            &json!({"key":input.key,"revision":response["revision"],"status":response["status"],"excerpt":input.body.chars().take(320).collect::<String>()}),
+            &json!({"key":input.key,"revision":response["revision"],"status":response["status"],"excerpt":body.chars().take(320).collect::<String>()}),
             now(),
         )?;
+        let mut response = response;
+        if !sources.is_empty() { response["sources"] = json!(sources); }
         Ok(response)
     }
     /// Resolve all selected revisions in a single snapshot. Only the run's

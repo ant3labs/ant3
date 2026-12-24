@@ -331,6 +331,9 @@ impl ant3_worker::host::WebHost for Store {
     fn remember_public_page(&self, run: &str, page: PublicPage) {
         self.remember_public_page(run, page)
     }
+    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>> {
+        self.database().web_snapshot_reference(run, reference, searching)
+    }
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>> {
         self.peer_web_receipt(run, url)
     }

@@ -66,10 +66,9 @@ impl ant3_shell::ShellHost for ToolHost {
         &self,
         delivery: &str,
         root: &Path,
-        paths: &Value,
     ) -> Result<Option<Box<dyn ant3_shell::CommandChange>>> {
         Ok(
-            crate::workspaces::changes::CommandChange::start(&self.store, delivery, root, paths)
+            crate::workspaces::changes::CommandChange::start(&self.store, delivery, root)
                 .await?
                 .map(|change| Box::new(change) as Box<dyn ant3_shell::CommandChange>),
         )
@@ -111,6 +110,9 @@ impl ant3_search::WebHost for ToolHost {
     fn remember_public_page(&self, run: &str, page: ant3_search::PublicPage) {
         self.store.remember_public_page(run, page);
     }
+    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> Result<Option<(String, String)>> {
+        self.store.web_snapshot_reference(run, reference, searching).map_err(error)
+    }
     fn peer_web_receipt(&self, run: &str, url: &str) -> Result<Option<Value>> {
         self.store.peer_web_receipt(run, url).map_err(error)
     }
@@ -150,7 +152,6 @@ use ant3_plugin_api::workspace::{PublishInput, WriteInput};
 use ant3_workspace::WorkspaceCommand;
 
 pub(super) struct BrowserHost {
-    pub(super) store: Host,
     pub(super) root: std::path::PathBuf,
 }
 
@@ -163,15 +164,7 @@ impl ant3_browser::BrowserHost for BrowserHost {
         ant3_search::web::proxy().map_err(|error| error.code)
     }
 
-    fn observe(&self, content: &Value) {
-        ant3_search::web::observe_browser(
-            &ToolHost {
-                store: self.store.clone(),
-                run: String::new(),
-            },
-            content,
-        );
-    }
+
 }
 
 #[derive(Clone)]
@@ -249,17 +242,7 @@ impl ant3_workspace::WorkspaceHost for WorkspaceHost {
         let directory = workdir(&self.store, args)?;
         if let Some(fields) = args.as_object_mut() {
             fields.remove("workdir");
-            // The same relative path in two projects must not replay the other project's receipt.
-            if let Some(dir) = &directory
-                && let Some(key) = fields.get_mut("command_key")
-                && let Some(raw) = key.as_str().filter(|s| {
-                    !s.is_empty() && s.len() <= ant3_plugin_api::identity::COMMAND_KEY_BYTES
-                })
-            {
-                *key = Value::String(crate::workspaces::digest(
-                    serde_json::to_vec(&(dir, raw)).map_err(|_| Error::new("invalid_arguments"))?,
-                ));
-            }
+
         }
         Ok(directory)
     }

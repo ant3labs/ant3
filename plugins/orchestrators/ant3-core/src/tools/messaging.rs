@@ -10,8 +10,8 @@ use std::sync::Arc;
 fn spec() -> ToolSpec {
     ToolSpec {
         name:"core.message.send".into(),
-        description:"Send task data to an existing Agent in this fleet or engaged on the same shared board root. Admission is not consumption. Recipient will run when ready; do not send acknowledgement-only reply loops. Reuse key and identical content after uncertain transport outcomes.".into(),
-        parameters:json!({"type":"object","properties":{"recipient_id":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":crate::limits::AGENT_MESSAGE_BYTES},"key":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::COMMAND_KEY_BYTES}},"required":["recipient_id","text","key"],"additionalProperties":false}),
+        description:"Send task data to an existing Agent in this fleet or engaged on the same shared board root. Admission is not consumption. Recipient will run when ready; do not send acknowledgement-only reply loops. Inspect receipts before repeating a message with an uncertain outcome.".into(),
+        parameters:json!({"type":"object","properties":{"recipient_id":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":crate::limits::AGENT_MESSAGE_BYTES}},"required":["recipient_id","text"],"additionalProperties":false}),
         mutates:true,
     }
 }
@@ -38,7 +38,6 @@ struct SendTool {
 struct Input {
     recipient_id: String,
     text: String,
-    key: String,
 }
 #[async_trait::async_trait]
 impl Tool for SendTool {
@@ -47,7 +46,7 @@ impl Tool for SendTool {
     }
     async fn execute(
         &self,
-        _: &Context,
+        context: &Context,
         arguments: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
@@ -59,7 +58,7 @@ impl Tool for SendTool {
         let receipt = self.host.execute(Command::Message {
             recipient: input.recipient_id,
             text: input.text,
-            key: input.key,
+            key: context.operation_key("core.message.send"),
         })?;
         // A receipt proves a durable admission; a replay may return this same receipt.
         Ok(ToolOutput {

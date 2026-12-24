@@ -43,7 +43,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
             "workspace.artifact.publish" | "core.delivery.submit" => {
                 item["receipt"] = content.clone();
             }
-            "web.read" if content["digest"].is_string() => {
+            "web.read" | "browser" if content["source_status"] == "readable" && content["digest"].is_string() => {
                 // Preserve distinct passages from the same source. Repeated
                 // reads and failed literal searches add no supporting text.
                 if excerpts {
@@ -51,7 +51,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                         continue;
                     }
                     if let (Some(source), Some(digest), Some(text)) = (
-                        content["source"].as_str(),
+                        content["source"].as_str().or_else(|| content["url"].as_str()),
                         content["digest"].as_str(),
                         content["text"].as_str(),
                     ) && (text.is_empty() || !seen_passages.insert((source, digest, text)))
@@ -59,8 +59,10 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                         continue;
                     }
                 }
-                item["source"] = content["source"].clone();
+                item["source"] = content.get("source").unwrap_or(&content["url"]).clone();
                 item["digest"] = content["digest"].clone();
+                item["source_ref"] = content["source_ref"].clone();
+                item["source_status"] = content["source_status"].clone();
                 if excerpts && let Some(text) = content["text"].as_str() {
                     let center = content["match_byte"]
                         .as_u64()

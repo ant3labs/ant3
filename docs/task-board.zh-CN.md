@@ -167,4 +167,4 @@ cargo run --locked -p ant3-cli -- up
 - 「下午三点提醒我开会」使用纯提醒，到期直接交付，不再发起模型调用。手机在 Ant³ 任务列表中显示待办。系统通知依赖客户端同步和设备授权。
 - 「把刚才的方法保存成晨报技能」将文本工作流写入现有数据库。新执行可以加载它。修改需提供当前版本，不能覆盖内置技能。计划可在执行指令中引用技能名。
 
-`schedule.list` 和 `skill.list` 可查询列表或详情。`schedule.change` 支持 create、update、pause、resume、cancel，`skill.save` 支持创建与更新。每个变更使用独立的 command_key，重试复用原键和参数。恢复周期任务会跳过暂停期间的次数，过期的一次性任务需先修改时间。
+`schedule.list` 和 `skill.list` 可查询列表或详情。`schedule.change` 支持 create、update、pause、resume、cancel，`skill.save` 支持创建与更新。每次调用由运行时生成幂等操作键。结果不明确时先查询实际日程或技能版本。恢复周期任务会跳过暂停期间的次数，过期的一次性任务需先修改时间。

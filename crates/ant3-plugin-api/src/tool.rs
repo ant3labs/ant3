@@ -36,9 +36,19 @@ pub struct Context {
     pub run_id: String,
     pub source: String,
     pub event_id: String,
+    /// Identity of the admitted tool call within this delivery.
+    pub call_id: String,
     pub task: String,
     pub original_text: String,
     pub metadata: Value,
+}
+impl Context {
+    /// Deterministic key for replay of this admitted operation. Business keys
+    /// (note identity, schedule identity, versions) remain separate.
+    pub fn operation_key(&self, tool: &str) -> String {
+        let identity = serde_json::json!([self.source, self.event_id, self.call_id, tool]);
+        crate::workspace::digest(identity.to_string())
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ToolSpec {
@@ -128,4 +138,27 @@ pub struct PublicPage {
     pub text: String,
     pub digest: String,
     pub incomplete: bool,
+}
+
+/// Opaque reference to an observed snapshot, scoped to its execution Run.
+/// It identifies evidence; a caller must still check the recorded receipt.
+pub fn source_reference(run: &str, url: &str, digest: &str) -> String {
+    let identity = serde_json::json!([run, url, digest]);
+    let digest = crate::workspace::digest(identity.to_string());
+    let hex = digest
+        .strip_prefix("sha256:")
+        .expect("workspace digest uses SHA-256");
+    format!("src_{}", &hex[..32])
+}
+
+pub fn valid_source_reference(reference: &str) -> bool {
+    reference.strip_prefix("src_").is_some_and(|suffix| {
+        suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+pub fn source_references_schema() -> Value {
+    serde_json::json!({"type":"array","maxItems":8,"uniqueItems":true,
+        "description":"Optional source_ref values from readable web.read or public browser receipts in this Run.",
+        "items":{"type":"string","pattern":"^src_[a-f0-9]{32}$"}})
 }

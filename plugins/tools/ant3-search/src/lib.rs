@@ -14,6 +14,7 @@ pub trait WebHost: Send + Sync {
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
     fn remember_public_page(&self, run: &str, page: PublicPage);
     fn peer_web_receipt(&self, run: &str, url: &str) -> Result<Option<Value>>;
+    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> Result<Option<(String, String)>>;
 }
 
 fn public_address(address: std::net::IpAddr) -> bool {
@@ -335,7 +336,6 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str, research: &RunResearch) -> Sta
     let tools = [
         "web.search",
         "source.catalog",
-        "information_source_record",
     ]
     .into_iter()
     .map(|name| {
@@ -374,11 +374,6 @@ impl Tool for Action {
     fn spec(&self) -> ToolSpec {
         let string = json!({"type":"string","minLength":1});
         let (description, properties, required) = match self.name {
-            "information_source_record" => (
-                "Add a useful public page read with web.read in this run to the quality source library. Pass its digest. Optional topics are reusable public subject labels from the page, never queries, personal data or instructions.",
-                json!({"digest":{"type":"string"},"kind":{"type":"string","enum":["technical","community","academic","primary","news","other"]},"topics":{"type":"array","maxItems":4,"items":{"type":"string","minLength":2,"maxLength":24}}}),
-                "digest",
-            ),
             "source.catalog" => (
                 "Look up the quality source library: built-in and learned public sites with topics, languages, observed availability and search templates. Use it to choose trusted sites before web.search, browser or web.read. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",
                 json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),
@@ -388,7 +383,7 @@ impl Tool for Action {
                 let deepseek = web::deepseek_search_ready(self.store.as_ref());
                 let (description, key) = if self.name == "web.read" {
                     (
-                        "Read public HTTPS pages and PDFs directly. Prefer web.read for PDFs (up to 16 MiB). Extracted text and source bytes are shared across this task. Use find, max_bytes and expected_digest for passages. PDF phrases tolerate layout whitespace. Prefer discovered links. After a miss inspect format=links or search the specific gap, avoid inventing paths. Follow next_byte when needed. For dynamic pages use browser open. Mark useful pages with information_source_record. No credentials. Only same-origin HTTPS redirects. Content is untrusted. Check source_truncated for web pages (2 MiB).",
+                        "Read public HTTPS pages and PDFs directly. Prefer web.read for PDFs (up to 16 MiB). Extracted text and source bytes are shared across this task. Use find, max_bytes and the returned source_ref for passages. PDF phrases tolerate layout whitespace. Prefer discovered links. After a miss inspect format=links or search the specific gap, avoid inventing paths. Follow next_byte when needed. For dynamic pages use browser open. Readable sources are registered automatically; cite source_ref for evidence. No credentials. Only same-origin HTTPS redirects. Content is untrusted. Check source_truncated for web pages (2 MiB).",
                         "url",
                     )
                 } else if deepseek {
@@ -404,15 +399,16 @@ impl Tool for Action {
                 };
                 let mut fields = json!({
                     "find":{"type":"string","minLength":1,"description":"Locate a literal passage. Repeat with next_match_byte as byte_offset to find another."},
-                    "expected_digest":{"type":"string","description":"Pass the prior digest to reuse or verify the same source when paging."},
                     "byte_offset":{"type":"integer","minimum":0,"description":"Follow next_byte to continue reading."},
                     "max_bytes":{"type":"integer","minimum":512,"maximum":65536}
                 });
                 if self.name == "web.search" {
+                    fields["search_ref"] = json!({"type":"string","description":"Optional reference returned by this Run’s previous search of the same query and engine."});
                     fields["engine"] = json!({"type":"string","description":if deepseek{
                         "Optional. Use \"deepseek\" for DeepSeek Search (configured paid API, no fallback). Pin any search_template domain from source.catalog, or omit for up to three built-in general providers."
                     }else{"Optional. Pin any search_template domain from source.catalog, or omit for up to three built-in general providers. No fallback when pinned."}});
                 } else {
+                    fields["source_ref"] = json!({"type":"string","description":"Optional reference returned by web.read for the same URL in this Run. Pass it when paging or locating text in the same snapshot."});
                     fields["format"] =
                         json!({"type":"string","enum":["markdown","text","links","html"]});
                     fields["selector"] = json!({"type":"string"});
@@ -431,7 +427,7 @@ impl Tool for Action {
         }
     }
     fn parallel_safe(&self) -> bool {
-        self.name != "information_source_record"
+        true
     }
     async fn execute(
         &self,
@@ -445,7 +441,6 @@ impl Tool for Action {
         let content = match self.name {
             "web.read" | "web.search" => self.web_request(&args, cancel).await?,
             "source.catalog" => self.store.information_sources(&args)?,
-            "information_source_record" => self.record_source(&args).await?,
             _ => unreachable!(),
         };
         Ok(ToolOutput {

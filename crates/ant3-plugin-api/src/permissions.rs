@@ -17,10 +17,11 @@ impl ApprovalMode {
             | "file.edit"
             | "file.patch"
             | "workspace.file.write"
+            | "workspace.artifact.import"
             | "media.export"
             | "image.create"
             | "document.export"
-            | "information_source_record" => self == Self::Ask,
+            => self == Self::Ask,
             "schedule.change"
             | "skill.save"
             | "workspace.artifact.publish"

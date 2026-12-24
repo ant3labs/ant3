@@ -158,14 +158,14 @@ fn blocked(text: &str) -> Option<&'static str> {
     None
 }
 
-pub fn observe_browser(store: &dyn WebHost, content: &Value) {
+pub fn observe_browser(store: &dyn WebHost, content: &Value) -> bool {
     let Some(host) = content["url"].as_str().and_then(site) else {
-        return;
+        return false;
     };
     let status = content["status"].as_u64().unwrap_or_default();
     let text = content["text"].as_str().unwrap_or("").trim();
     let title = content["title"].as_str().unwrap_or("");
-    let state = if status >= 400 {
+    let state = if !(200..300).contains(&status) {
         "network_error"
     } else if let Some(block) = blocked(&format!("<title>{title}</title>")) {
         block
@@ -175,11 +175,12 @@ pub fn observe_browser(store: &dyn WebHost, content: &Value) {
         "readable"
     };
     let _ = store.observe_site(&host, state, None);
+    state == "readable"
 }
 
 #[derive(Default)]
 pub(super) struct Research {
-    observed: HashMap<String, String>,
+    references: HashMap<String, (String, String)>,
     recorded: std::collections::HashSet<String>,
     leads: std::collections::HashSet<String>,
     missing: std::collections::HashSet<String>,
@@ -191,6 +192,41 @@ pub(super) struct Research {
 }
 
 impl Research {
+    fn register(&mut self, store: &dyn WebHost, run: &str, page: &mut Value, search: bool) {
+        let Some(url) = page["source"].as_str() else { return; };
+        let Some(digest) = page["digest"].as_str() else { return; };
+        if !search && (page["needs_render"] == true || page["found"] == false
+            || page["format"] == "links" || page["text"].as_str().is_none_or(|text| text.trim().is_empty())) {
+            page["source_status"] = json!(if page["format"] == "links" { "lead" } else { "unreadable" });
+            page["source_ref"] = Value::Null;
+            return;
+        }
+        let reference = if search {
+            source_reference(run, url, digest).replacen("src_", "search_", 1)
+        } else {
+            source_reference(run, url, digest)
+        };
+        let host = (!search).then(|| site(url)).flatten();
+        let record = (url.to_owned(), digest.to_owned());
+        self.references.insert(reference.clone(), record);
+        if search {
+            page["search_ref"] = json!(reference);
+        } else {
+            page["source_ref"] = json!(reference);
+            page["source_status"] = json!("readable");
+            if let Some(host) = host {
+                if self.recorded.contains(&host) {
+                    page["source_registration"] = json!("already_registered");
+                } else if store.mark_useful_site(&host, None, &[]).is_ok() {
+                    self.recorded.insert(host);
+                    page["source_registration"] = json!("registered");
+                } else {
+                    page["source_registration"] = json!("unavailable");
+                }
+            }
+        }
+    }
+
     fn default_limit(&self, args: &Value) -> usize {
         let scale = if self.read_bytes >= 64 * 1024 { 2 } else { 1 };
         if let Some(needle) = args["find"].as_str() {
@@ -306,71 +342,6 @@ impl Research {
 }
 
 impl Action {
-    pub(super) async fn record_source(&self, args: &Value) -> Result<Value> {
-        let kind = args["kind"].as_str();
-        if kind.is_some_and(|k| {
-            !matches!(
-                k,
-                "technical" | "community" | "academic" | "primary" | "news" | "other"
-            )
-        }) {
-            return Err(Error::new("invalid_source_kind"));
-        }
-        let mut digest = normalize_digest(args["digest"].as_str().unwrap_or_default());
-        let cache = self.sources.lock().await;
-        let mut useful = self.useful.lock().await;
-        // Handles are local to this run. Never relax expected_digest for reads.
-        let prefix = digest.strip_prefix("sha256:").unwrap_or(&digest);
-        if (16..64).contains(&prefix.len()) && prefix.bytes().all(|c| c.is_ascii_hexdigit()) {
-            let full = format!("sha256:{}", prefix.to_ascii_lowercase());
-            let mut matches = useful.observed.keys().filter(|key| key.starts_with(&full));
-            if let Some(key) = matches.next() {
-                if matches.next().is_some() {
-                    return Err(Error::new("ambiguous_source_digest"));
-                }
-                digest = key.clone();
-            }
-        }
-        let source = cache.iter().find(|s| digest == s.digest && s.eligible);
-        if source.is_none()
-            && !useful.observed.contains_key(&digest)
-            && cache.iter().any(|s| s.digest == digest && !s.eligible)
-        {
-            return Err(Error::new("source_not_readable").explain(
-                "This receipt is a lead or has no readable passage. Obtain readable source text before recording it.", Value::Null));
-        }
-        let host = useful
-            .observed
-            .get(&digest)
-            .cloned()
-            .ok_or_else(|| {
-                Error::new("source_not_observed").explain(
-                    "Use a digest returned by a readable web.read in this Run before recording the source.",
-                    json!({"field":"digest","required_receipt":"readable web.read"}),
-                )
-            })?;
-        if useful.recorded.contains(&host) {
-            return Ok(json!({"domain":host,"already_recorded":true}));
-        }
-        let topics: Vec<_> = args["topics"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(4)
-            .filter_map(Value::as_str)
-            .filter(|label| {
-                (2..=24).contains(&label.chars().count())
-                    && label.chars().any(char::is_alphabetic)
-                    && label.chars().all(|c| c.is_alphanumeric() || c == '-')
-                    && source.is_some_and(|s| {
-                        site(&s.url).as_ref() == Some(&host) && s.text.contains(label)
-                    })
-            })
-            .collect();
-        self.store.mark_useful_site(&host, kind, &topics)?;
-        useful.recorded.insert(host.clone());
-        Ok(json!({"domain":host,"outcome":"useful"}))
-    }
     pub(super) async fn web_request(
         &self,
         args: &Value,
@@ -396,8 +367,17 @@ impl Action {
                 fetch_document(url, api_query, token.as_deref()).await
             })
             .await;
+        let mut research = self.useful.lock().await;
+        if let Ok(page) = &mut result {
+            // A cached peer receipt must receive a reference scoped to this Run.
+            if let Some(fields) = page.as_object_mut() {
+                fields.remove("source_ref");
+                fields.remove("source_status");
+                fields.remove("source_registration");
+            }
+            research.register(self.store.as_ref(), &self.run, page, self.name == "web.search");
+        }
         if self.name == "web.read" {
-            let mut research = self.useful.lock().await;
             match &mut result {
                 Ok(page) => {
                     if page["format"] == "links"
@@ -454,12 +434,28 @@ impl Action {
             }
         }
         let commercial = searching && deepseek_engine(args);
-        let normalized = args
-            .get("expected_digest")
-            .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_digest")))
-            .transpose()?
-            .map(normalize_digest);
-        let expected = normalized.as_deref();
+        let reference_field = if searching { "search_ref" } else { "source_ref" };
+        if args.get("expected_digest").is_some() || args.get(if searching { "source_ref" } else { "search_ref" }).is_some() {
+            return Err(Error::new("invalid_arguments"));
+        }
+        let reference = if let Some(raw) = args.get(reference_field) {
+            let reference = raw.as_str().ok_or_else(|| Error::new("invalid_source_reference"))?;
+            let entry = self.useful.lock().await.references.get(reference).cloned();
+            let entry = match entry {
+                Some(entry) => Some(entry),
+                None => self.store.web_snapshot_reference(&self.run, reference, searching)?,
+            };
+            let (url, digest) = entry.filter(|(url, _)| targets.iter().any(|target| target.url.as_str() == url))
+                .filter(|_| reference.starts_with(if searching { "search_" } else { "src_" }))
+                .ok_or_else(|| Error::new("invalid_source_reference").explain(
+                    "Use a reference returned for the same source in this Run, or omit the reference to read afresh.",
+                    json!({"field":reference_field}),
+                ))?;
+            // A search snapshot must stay pinned to the observed provider.
+            targets.retain(|target| target.url.as_str() == url);
+            Some(digest)
+        } else { None };
+        let expected = reference.as_deref();
         if let Some(digest) = expected {
             let key = commercial
                 .then(|| ant3_filesystem::digest(args["query"].as_str().unwrap().as_bytes()));
@@ -511,11 +507,6 @@ impl Action {
             page["reused_at"] = json!(at);
             page["reuse_scope"] = json!(if peer { "peer" } else { "run" });
             if page["needs_render"] != true {
-                self.useful
-                    .lock()
-                    .await
-                    .observed
-                    .insert(source.digest.clone(), targets[0].host.clone());
                 let mut cache = self.sources.lock().await;
                 if !cache
                     .iter()
@@ -553,10 +544,6 @@ impl Action {
                     .as_str()
                     .is_some_and(|s| s.len() <= limit as usize)
             {
-                self.useful.lock().await.observed.insert(
-                    page["digest"].as_str().unwrap().to_owned(),
-                    targets[0].host.clone(),
-                );
                 page["reuse_scope"] = json!("peer");
                 return Ok(page);
             }
@@ -634,11 +621,6 @@ impl Action {
                                 incomplete: s.incomplete,
                             },
                         );
-                        self.useful
-                            .lock()
-                            .await
-                            .observed
-                            .insert(s.digest.clone(), host);
                     }
                     let mut cache = self.sources.lock().await;
                     if cache.len() == 8 {
@@ -676,16 +658,6 @@ impl Action {
         }
         last.details["attempts"] = json!(attempts);
         Err(last)
-    }
-}
-
-fn normalize_digest(raw: &str) -> String {
-    let value = raw.trim();
-    let hex = value.strip_prefix("sha256:").unwrap_or(value);
-    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        format!("sha256:{}", hex.to_ascii_lowercase())
-    } else {
-        raw.into()
     }
 }
 
@@ -759,13 +731,40 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
             page["truncated"] = json!(true)
         }
         page["needs_render"] =
-            json!(text.trim().is_empty() || (text.len() < 240 && s.text.contains("<script")));
+            json!(text.trim().is_empty());
         if page["needs_render"] == true {
-            page["source_recordable"] = json!(false);
+            page["source_status"] = json!("unreadable");
             page["next_action"] =
                 json!("Use browser open for JavaScript and verify the rendered page.")
         }
         return Ok(page);
     }
     s.page(args)
+}
+
+impl RunResearch {
+    pub async fn observe_browser(&self, store: &dyn WebHost, run: &str, content: &mut Value) {
+        if !observe_browser(store, content) {
+            return;
+        }
+        let Some(url) = content["url"].as_str() else { return; };
+        let Some(text) = content["text"].as_str() else { return; };
+        let digest = ant3_plugin_api::workspace::digest(text);
+        let reference = source_reference(run, url, &digest);
+        let host = site(url);
+        content["source_ref"] = json!(reference);
+        content["digest"] = json!(digest);
+        content["source_status"] = json!("readable");
+        let mut research = self.useful.lock().await;
+        if let Some(host) = host {
+            if research.recorded.contains(&host) {
+                content["source_registration"] = json!("already_registered");
+            } else if store.mark_useful_site(&host, None, &[]).is_ok() {
+                research.recorded.insert(host);
+                content["source_registration"] = json!("registered");
+            } else {
+                content["source_registration"] = json!("unavailable");
+            }
+        }
+    }
 }

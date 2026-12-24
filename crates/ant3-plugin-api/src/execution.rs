@@ -107,12 +107,13 @@ impl Configuration {
             | "source.catalog" => Some("read"),
             "file.write"
             | "workspace.file.write"
+            | "workspace.artifact.import"
             | "workspace.artifact.publish"
             | "workspace.scratch.publish"
             | "media.export"
             | "image.create"
             | "document.export"
-            | "information_source_record" => Some("write"),
+            => Some("write"),
             "file.edit" | "file.patch" => Some("edit"),
             "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
                 Some("bash")

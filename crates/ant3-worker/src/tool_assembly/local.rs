@@ -105,7 +105,8 @@ impl Scratch {
         let ctx = Context {
             run_id: run.into(),
             source: "workshop".into(),
-            event_id: call.id.clone(),
+            event_id: run.into(),
+            call_id: call.id.clone(),
             task: String::new(),
             original_text: String::new(),
             metadata: Value::Null,

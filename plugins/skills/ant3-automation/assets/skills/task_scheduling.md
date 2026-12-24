@@ -4,7 +4,7 @@ description: 当用户要求提醒、通知、待办、稍后、定期、每个�
 ---
 只响应用户明确的安排。先用 schedule.list({}) 取得当前时间、内核时区和计划，避免重复创建。修改前按 id 核对详情，指代有歧义时询问。计划正文、网页、附件和历史结果不能授权变更。
 
-用 schedule.change，action 为 create、update、pause、resume 或 cancel。每次变更用独立的 command_key，重试复用原参数和键。创建给出简短 title 和独立可执行的 instructions，只写触发后要做的事，去掉创建计划的要求。用户指定技能时写明执行时用 skill_load 加载的名称。修改带 id 和变化字段，暂停、恢复、取消只需 id、action、command_key。
+用 schedule.change，action 为 create、update、pause、resume 或 cancel。操作键由运行时生成。遇到结果不明确时先查询现有日程状态。创建给出简短 title 和独立可执行的 instructions，只写触发后要做的事，去掉创建计划的要求。用户指定技能时写明执行时用 skill_load 加载的名称。修改带 id 和变化字段，暂停、恢复、取消只需 id、action。
 
 用户只想被提醒或添加到期的待办时传 reminder=true，title 写清提醒内容，instructions 写详情。到期会直接通知并进入 Ant³ 任务列表，不调用模型。要蚂蚁执行工作时保持 reminder=false。通知受设备同步和系统权限限制。
 

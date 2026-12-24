@@ -2,7 +2,7 @@ use ant3_acp::{
     AcpApprovalProvider, AcpEventSink, AcpHost, AcpWorkspaceChange, AcpWorkspaceProvider,
 };
 use ant3_plugin_api::permissions::ApprovalMode;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -115,21 +115,14 @@ impl AcpWorkspaceProvider for WorkspaceHost {
         &self,
         delivery: &str,
         _root: &Path,
-        paths: &Value,
     ) -> ant3::Result<Option<Box<dyn AcpWorkspaceChange>>> {
         crate::workspaces::changes::CommandChange::start(
             &self.store,
             delivery,
             &self.workspace,
-            paths,
         )
         .await
         .map(|change| change.map(|change| Box::new(Change(change)) as Box<dyn AcpWorkspaceChange>))
     }
 
-    fn tracking_schema(&self) -> Value {
-        json!({"type":"array","maxItems":32,
-            "items":{"type":"string","minLength":1,"maxLength":512},
-            "description":"Optional regular files this call intends to change, relative to ANT3_WORKSPACE."})
-    }
 }

@@ -13,6 +13,33 @@ pub fn task_scope_tx(tx: &Transaction<'_>, task: &str) -> PResult<(String, i64)>
 }
 
 impl crate::Database {
+    /// Resolve evidence only from a completed tool receipt owned by this Run.
+    pub fn source_url_for_run(&self, run: &str, reference: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT coalesce(json_extract(body,'$.data.output.content.source'),json_extract(body,'$.data.output.content.url'))
+             FROM events WHERE subject=?1 AND kind='execution.tool_completed'
+               AND json_extract(body,'$.data.call.name') IN ('web.read','browser')
+               AND json_extract(body,'$.data.output.content.source_ref')=?2
+               AND json_extract(body,'$.data.output.content.source_status')='readable'
+             ORDER BY seq DESC LIMIT 1",
+            params![run, reference], |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>> {
+        let (tool, field) = if searching { ("web.search", "$.data.output.content.search_ref") }
+            else { ("web.read", "$.data.output.content.source_ref") };
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT json_extract(body,'$.data.output.content.source'), json_extract(body,'$.data.output.content.digest')
+             FROM events WHERE subject=?1 AND kind='execution.tool_completed'
+               AND json_extract(body,'$.data.call.name')=?2 AND json_extract(body,?3)=?4
+             ORDER BY seq DESC LIMIT 1", params![run, tool, field, reference],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?)
+    }
+
     pub fn public_page_scope(&self, run: &str) -> PResult<(String, i64)> {
         self.transaction(|tx| {
             let scope = crate::repositories::board::scope(tx, run)?
@@ -104,7 +131,7 @@ pub fn recovery_tx(tx: &Transaction<'_>, id: &str, cycle: i64) -> PResult<Option
         if !seen.insert(digest.clone()) {
             continue;
         }
-        let item = json!({"url":url,"digest":digest,"byte_offset":offset,"excerpt":excerpt});
+        let item = json!({"url":url,"byte_offset":offset,"excerpt":excerpt});
         let size = item.to_string().len();
         if size > room {
             continue;

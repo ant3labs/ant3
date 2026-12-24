@@ -14,7 +14,7 @@ macOS App 默认直接使用 `~/.ant3/`。数据库、令牌和内核状态仍�
 
 Shell、后台命令和 ACP 默认直接使用设备工作区，`ANT3_WORKSPACE` 指向真实目录。指定的外部工作目录仍然有效。命令不会在启动时复制整个工作区，也不会在结束时遍历工作区或合并文件。其他任务能立即看到已经写入的内容，包括写到一半的文件。写重要文件时优先用带摘要校验的文件工具。直接运行的命令可能互相覆盖，取消命令也不会撤销已经写入的文件。
 
-内核在 `ant3.db` 记录文件工具写入的路径、任务、运行、时间和内容摘要，历史版本按摘要去重。`shell.run` 和 `shell.start` 可通过 `track_paths` 声明本次预计修改的普通文件。ACP Harness 由 Host 统一注入工作区变更跟踪。路径相对 `ANT3_WORKSPACE`，最多 32 项，排除 `.tmp`、目录和符号链接，执行前读取的旧内容合计上限为 256 MiB。命令完成后只记录声明范围内发生的变化。后台会话需要通过 `shell.session` 确认退出。未声明的路径、取消或中断的执行可能没有版本记录。同一路径同时被其他进程修改时，前后对比无法确认每一次写入的来源。
+内核在 `ant3.db` 记录文件工具写入的路径、任务、运行、时间和内容摘要，历史版本按摘要去重。`shell.run`、`shell.start` 及 ACP 的宿主在执行前后自动观察默认工作区。每次快照最多遍历 4096 个目录项，读取最多 64 MiB 的内容，每个文件最多 8 MiB；排除 `.tmp`、依赖目录及符号链接。后台会话通过 `shell.session` 结束或查询退出状态后记录变化。超限、读取失败和宿主内重叠写入记录 `workspace.tracking_failed`，命令仍正常执行。外部进程并发修改无法仅凭前后快照判断写入归属。
 
 ## 文件交接流程
 
@@ -49,12 +49,13 @@ Shell、后台命令和 ACP 默认直接使用设备工作区，`ANT3_WORKSPACE`
 |---|---|---|
 | `workspace.file.list` | `path`，根目录为 `""` | 按名称排序，每页 200 项，传入上页的 `next_offset` 作为 `offset` |
 | `workspace.file.read` | `path` | 读取 UTF-8 文件 |
-| `workspace.file.write` | `path`、`content`、`command_key` | 新建文件，替换共享文件需 `expected_digest` |
-| `workspace.artifact.publish` | `name`、`command_key`，以及 `path` / `value` 二选一 | 发布文件或结构化 JSON 快照 |
+| `workspace.file.write` | `path`、`content` | 新建文件，替换共享文件需 `expected_digest` |
+| `workspace.artifact.import` | `artifact_id`、`path` | 将完成 Run 的可读快照复制到默认工作区新路径，支持二进制 |
+| `workspace.artifact.publish` | `name`，以及 `path` / `value` 二选一 | 发布文件或结构化 JSON 快照 |
 | `workspace.artifact.list` | 空对象或 `history_query`、`offset` | 默认查询本实例产物，提供检索词时分页查找已完成任务和交付物 |
 | `workspace.artifact.read` | `artifact_id` | 读取不可变原文、摘要、来源 Run 与状态 |
 
-工作区文本与 JSON 原文每份最多 8 MiB，文件快照每份最多 256 MiB，列表每次最多 200 项（Agent 共享产物查询为最近 100 项）。写入采用完整替换，不提供删除和追加。相同 `command_key` 与相同输入重放取得原回执，改变输入返回冲突；发布回执重放不会重新读取已改变的原文件。
+工作区文本与 JSON 原文每份最多 8 MiB，文件快照每份最多 256 MiB，列表每次最多 200 项（Agent 共享产物查询为最近 100 项）。写入采用完整替换，不提供删除和追加。同一 Run 的实际工具 Call 由运行时生成幂等操作键。同一操作与相同输入重放取得原回执，改变输入返回冲突；发布回执重放不会重新读取已改变的原文件。
 
 工作区工具只接受相对路径，拒绝 `..`、绝对路径和符号链接。此约束仅限定这些文件工具的路径解析；ACP 执行器以 daemon 所在操作系统用户权限执行，当前没有操作系统沙箱。
 

@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 4 能力目录、权限与 Preset 治理完成，iOS 真机构建验收待补
+状态：阶段 5 参数和 Runtime 引用改造完成；阶段 6 回执与事件统一待实施；iOS 真机构建验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -614,9 +614,10 @@ flowchart TD
 {
   "name": "core.note.save",
   "arguments": {
-    "source_ref": "source_01",
-    "kind": "primary",
-    "topics": ["reserved-domains"]
+    "key": "reserved-domains",
+    "body": "已读取的来源说明。",
+    "expected_revision": 0,
+    "source_refs": ["src_<由工具回执生成的值>"]
   }
 }
 ```
@@ -634,7 +635,8 @@ Host 在执行前将模型调用封装为内部调用上下文。下面是设计
   "arguments": {
     "key": "reserved-domains",
     "body": "结论和来源链接",
-    "support": ["trace_01"]
+    "support": ["trace_01"],
+    "source_refs": ["src_<由工具回执生成的值>"]
   },
   "operation_key": "run_…:call_…",
   "permission_snapshot": "…",
@@ -675,7 +677,7 @@ sequenceDiagram
 
 ### 5.1 网页读取与来源登记
 
-`web.read` 成功后返回 `source_ref`，同时保留 URL、媒体类型、是否完整、读取时间和内部 digest。模型可以看到来源名称、摘要和引用状态，原始 digest 由 Runtime 维护。
+`web.read` 成功后返回 `source_ref`，同时保留 URL、媒体类型、是否完整、读取时间和内部 digest。模型可以看到来源名称、摘要和引用状态，原始 digest 由 Runtime 维护，留在真实执行报告和客户端历史中；Harness 的模型请求投影只保留可用引用。
 
 来源登记不再作为普通模型工具。`web.read` 成功后由 Runtime 生成 `source_ref` 并更新来源目录。`core.note.save`、知识收割和交付引用只接受 Runtime 产生的来源或 Trace 引用。运行时负责检查来源属于当前 Run、来源可读、来源没有被搜索线索替代以及来源尚未登记。
 
@@ -692,7 +694,8 @@ sequenceDiagram
   "key": "beijing-weather",
   "body": "北京明日天气约为阴转晴，来源链接见正文。",
   "expected_revision": 0,
-  "support": ["trace_weather_01"]
+  "support": ["trace_weather_01"],
+  "source_refs": ["src_<由工具回执生成的值>"]
 }
 ```
 
@@ -700,7 +703,7 @@ sequenceDiagram
 
 ### 5.3 Shell 与工作区历史
 
-`bash` 和 `exec_command` 的普通调用只需要命令、工作目录选择和必要的运行预算。
+`shell.run` 和 `shell.start` 的普通调用只需要命令、工作目录选择和必要的运行预算。
 
 `track_paths` 从模型可见 schema 移除。工作区变更由 Runtime 根据实际文件操作和工作区作用域自动记录，外部目录命令不再需要模型判断历史追踪字段。
 
@@ -954,6 +957,37 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 网页读取成功后由 Runtime 产生 `source_ref`，来源登记、知识收割、Board Note 和交付引用都使用该对象。模型不再复制 digest、内部路径或跨 Run ID。
 
 退出条件是普通调用只包含模型必须决定的业务参数，作用域、调用关联、幂等键和引用状态由 Host 注入或解析。
+
+#### 阶段 5 实施范围（2026-12-24）
+
+| 包与目录 | 改动 |
+| --- | --- |
+| `ant3-plugin-api/src/tool.rs`、`ant3-harness/src/engine.rs`、`ant3-plugin-host/src/lib.rs`、`ant3-worker/src/tool_assembly/local.rs`、`ant3-server/src/api/worker.rs` | Context 携带真实 Call ID。业务操作键根据调用来源、交付事件、Call ID 和工具名称生成；注册目录仍由 Worker 组装。业务版本和稳定对象名称保留。 |
+| `ant3-core/src/tools/{board,notes,messaging}.rs`、`ant3-automation/src/lib.rs`、`ant3-workspace/src/lib.rs` | 模型参数移除内部操作键，包括消息工具曾称作 `key` 的幂等字段。Board Note 的业务 `key` 和 `expected_revision` 保留，计划和技能的业务 ID/版本保留。 |
+| `ant3-shell/src/`、`ant3-worker/src/workspaces/changes.rs`、`ant3-worker/src/{acp_host,tool_assembly/hosts}.rs`、`ant3-acp/src/lib.rs` | Shell 与 ACP 自动观察默认工作区前后快照，排除 scratch、依赖目录、符号链接；每个快照最多 4096 个目录项和 64 MiB，单文件最多 8 MiB。过大、读取失败及宿主内重叠写入记录跟踪失败。命令执行不依赖模型申报路径。 |
+| `ant3-workspace/src/lib.rs`、`ant3-plugin-api/src/{execution,permissions}.rs`、`ant3-core/src/protocol/board.rs`、`ant3-worker/src/tool_assembly/grants.rs` | `workspace.file.write` 创建或按版本替换文本；`workspace.artifact.import` 复制可读的完成快照至默认工作区新路径，独立写权限、审批及必要工具目录。 |
+| `ant3-search/src/{lib,web/mod}.rs`、`ant3-browser/src/lib.rs`、`ant3-platform/src/sources.rs`、`ant3-storage/src/repositories/web_pages.rs` | 可读原文自动登记，`source_ref` 是 Run、URL、原始快照摘要形成的不可变标识（`src_` 加 32 位十六进制字符串）；`search_ref` 独立表示检索快照。再次读取依据当前 Run 的记录解析引用，拒绝伪造或跨 Run 引用。公共 Browser 的无既有 Cookie 同源访问在取得正文时生成证据引用。 |
+| `ant3-core/src/notes.rs`、`ant3-platform/src/scheduling/notes.rs`、`scheduling/board/{delivery,handoff}.rs`、`colony_knowledge/harvest.rs`、`scheduling/audit.rs` | `source_refs` 可用于笔记和交付回执，Storage 仅从当前 Run 已完成的可信工具回执解析 URL，笔记保留正文与来源链接。知识收割从相应冻结报告中的引用与原文引用句共同校验。现有 Trace key 与 Artifact ID 分别经 Root 和可读快照权限校验。 |
+
+文件修改仍需提供实际业务版本 `expected_digest`，笔记和技能修改仍需 `expected_revision`，因为并发覆盖决策由调用方决定。读取网页的快照一致性改由 `source_ref` 处理。源目录的自动登记表示读到正文，不代表验证网页陈述。完整回执及副作用分类仍由阶段 6 统一。
+
+#### 阶段 5 真实验收（2026-12-24）
+
+使用独立数据目录、独立临时工作区和端口 `58435`，由 Arche Responses Provider 的 `gpt-6-luna` 执行真实 Board 任务。全部验收均经 Server API 和实际 Run、Session、文件、知识接口读回。原生 Cargo 工作区检查、严格 Clippy、离线 Quickstart、依赖与 Storage 边界、生成索引及 App 锁定工作区检查通过。
+
+| 验收项 | 实际结果 |
+| --- | --- |
+| 模型工具 Schema | 实际 Session 请求中 `shell.run`、`shell.start` 无 `track_paths`；`core.note.save` 只要求 `key`、`body`、`expected_revision`；`workspace.file.write` 只要求 `path`、`content`；新 `workspace.artifact.import` 只要求 `artifact_id`、`path`。`schedule.change`、`skill.save`、`core.board.progress` 和 `core.message.send` 无内部操作键。网页请求启用 `source_reference_projection`。 |
+| Shell 自动变更 | Run `c9b2b9bbafdb42c59dadfadaed838a9f` 先创建 `phase5-shell.txt` 再覆盖，两个 Shell 调用 exit_code=0；Workspace 历史有两条记录，第二条保存旧摘要与新摘要。外部临时目录操作实际成功，未进入默认工作区版本记录。 |
+| 后台 Shell | Run `0e2a89a429a049048a7b908bfecc3075` 通过 `shell.start` 与 `shell.session` 确认退出码 0，`file.read` 回读实际内容，Workspace 历史有 `phase5-background.txt` 新增记录。 |
+| Workspace 文本和制品 | Run `c9b2b9bbafdb42c59dadfadaed838a9f` 写入并发布 `ARTIFACT-5`，制品 `b176cf6b9319421383a02b837fff94bd`。独立根 Run `fd074239468b4f46a7bab86449326955` 越权导入返回 `workspace_artifact_out_of_scope`、目标未创建；同一任务续作 Run `b5f5036b1fe241f3ab441c8d9e3259f9` 使用新工具成功导入，读回内容与摘要一致。 |
+| 网页引用和登记 | Run `b782450a61014330a83522ba821ed8c1` 首次 `web.read` 生成 `src_1b819e8dee4e3983eb3f904b34a04778`，第二次显式使用同一 `source_ref` 查找原文，`found=true`、`reuse_scope=run`、`source_registration=already_registered`，两次调用均成功。跨 Run 引用 Run `d7e2d2db04ce48d689e1dc9bd8113d89` 实际返回 `invalid_source_reference`。 |
+| 搜索快照 | Run `d751739cdb2a4bb7957934d0d531d76c` 两次 `web.search` 使用同一 `search_ref`，第二次 `reuse_scope=run`。 |
+| 笔记、交付与 Browser | Run `e0d61afd32dd450f8e9bb7bc7cf2a260` 成功调用 `core.note.save`（revision 1）和 `core.delivery.submit`，两次宿主均解析到 `https://example.com/`。Browser Run `149e6cbf0d5d4c3590e3db6729a30608` 公开同源访问 HTTP 200，自动取得 `source_ref` 并成功用于笔记。 |
+| 知识收割 | Run `c00525c26bba44c68080deafa250d5e0` 读取公开原文，独立审查 Run `43249c8ff34b47ffa900f1726f539dba` 通过 `core.audit.submit` 提交引用、精确引文与 `known` 候选；知识接口读回 Example Domain 记录，状态 `known`、来源 URL 和引文相符，来源 Run 与原执行一致。 |
+| 日程与技能 | Run `13b9165e963748a4b7feaf835fc02cf5` 创建并取消隔离提醒，技能保存版本 1、读回版本 1。取消后按 ID 查询日程返回 `schedule_not_found`，活动列表不再显示该项。 |
+
+首轮网页 Run `01a2549ecc15493dbed670bbc9e0b247` 发现静态短正文被旧的动态页面推测标记需要渲染，模型将原始摘要误写为引用。修复后按实际提取是否为空判断需要渲染，缩短证据标识并从新模型请求投影移除内部 digest。最终显式引用验收两次合法调用均成功，原始输入和返回仍保存在执行记录中。ACP Host 的自动快照契约已同步及编译验证，独立 ACP 运行和协议验收纳入阶段 7；本机 iOS 完整构建仍需 Xcode。
 
 ### 阶段 6 · 统一回执、事件和持久化
 

@@ -25,6 +25,8 @@ pub struct NoteInput {
     /// Trace keys whose strength supports this claim (evidence backing).
     #[serde(default)]
     pub support: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_refs: Vec<String>,
 }
 impl NoteInput {
     pub fn validate(&self) -> Result<()> {
@@ -48,6 +50,11 @@ impl NoteInput {
                 "support accepts distinct Trace keys. Use keys returned by core.trace.list, put webpage links in body, and omit support when no applicable trace is available.",
                 json!({"field":"support","format":"[A-Za-z0-9._-]+","max_items":crate::limits::BOARD_NOTE_SUPPORT,"max_key_bytes":ant3_plugin_api::identity::IDENTIFIER_BYTES}),
             ));
+        }
+        if self.source_refs.len() > 8 || self.source_refs.iter().any(|r| !ant3_plugin_api::tool::valid_source_reference(r))
+            || self.source_refs.iter().collect::<std::collections::HashSet<_>>().len() != self.source_refs.len()
+        {
+            return Err(Error::new("invalid_source_reference"));
         }
         Ok(())
     }

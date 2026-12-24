@@ -295,7 +295,7 @@ pub(super) fn effective_permissions(tools: &[String], mode: permissions::Approva
     json!({
         "mode": mode,
         "approval_checks": checks,
-        "workspace_write": has("file.write") || has("file.edit") || has("file.patch") || has("workspace.file.write"),
+        "workspace_write": has("file.write") || has("file.edit") || has("file.patch") || has("workspace.file.write") || has("workspace.artifact.import"),
         "publish": has("workspace.artifact.publish"),
         "shell": has("shell.run") || has("shell.start"),
         "web_fetch": has("web.read"),

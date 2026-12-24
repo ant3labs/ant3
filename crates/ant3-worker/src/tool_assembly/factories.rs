@@ -156,7 +156,6 @@ fn interaction_directory() -> &'static PluginDirectory<InteractionContext, Stati
                 });
                 Ok(ant3_browser::plugin_with_web(
                     Arc::new(BrowserHost {
-                        store: context.store.clone(),
                         root: context.root.clone(),
                     }),
                     sink,
