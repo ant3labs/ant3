@@ -53,6 +53,8 @@ pub enum SwarmAction {
     },
     Assess {
         areas: Vec<Area>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     Converge {
         reason: String,

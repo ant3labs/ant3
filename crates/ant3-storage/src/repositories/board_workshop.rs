@@ -439,6 +439,7 @@ pub struct WorkshopAssessCommand<'a> {
     pub root: &'a str,
     pub cycle: i64,
     pub areas: Vec<WorkshopAssessArea>,
+    pub reason: Option<&'a str>,
     pub budget: Value,
     pub collaboration_allowed: bool,
     pub max_children: usize,
@@ -693,23 +694,6 @@ impl crate::Database {
 
     pub fn workshop_budget_inputs(&self, root: &str) -> PResult<(i64, Option<i64>, i64)> {
         self.transaction(|tx| budget_inputs(tx, root))
-    }
-
-    pub fn workshop_receipt(
-        &self,
-        scope: &str,
-        key: &str,
-        fingerprint: &str,
-        value: Value,
-    ) -> PResult<Value> {
-        self.immediate_transaction(|tx| {
-            if let Some(value) =
-                crate::repositories::board_transitions::replay(tx, scope, key, fingerprint)?
-            {
-                return Ok(value);
-            }
-            crate::repositories::board_transitions::receipt(tx, scope, key, fingerprint, value)
-        })
     }
 
     pub fn workshop_recruit_command(&self, command: WorkshopRecruitCommand<'_>) -> PResult<Value> {
@@ -1003,6 +987,9 @@ impl crate::Database {
                 .claimed
                 .as_deref()
                 .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if claimed != command.root {
+                return Err(crate::fault(409, "swarm_goal_owner_required"));
+            }
             if !task_owned(tx, claimed, command.run)? {
                 return Err(crate::fault(409, "swarm_requires_active_collaboration"));
             }
@@ -1011,6 +998,23 @@ impl crate::Database {
                 || !recruitment_open(tx, command.root, command.cycle)?
             {
                 return Err(crate::fault(409, "swarm_closed_or_split"));
+            }
+            let mut view = goal_view(tx, command.root)?;
+            let coverage = view["coverage"].take();
+            let next_action = match coverage["unresolved"].as_array() {
+                None => Some("Use assess to record material areas and their evidence before converging."),
+                Some(unresolved) if !unresolved.is_empty() => {
+                    Some("Assess unresolved keys with specific evidence or documented limits before converging.")
+                }
+                Some(_) => None,
+            };
+            if let Some(next_action) = next_action {
+                let response = serde_json::json!({
+                    "converged": false, "coverage": coverage, "next_action": next_action,
+                });
+                return crate::repositories::board_transitions::receipt(
+                    tx, command.scope, command.key, command.fingerprint, response,
+                );
             }
             let items = gaps(tx, command.root, command.cycle)?;
             let mut retired = 0;
@@ -1076,6 +1080,9 @@ impl crate::Database {
                 .claimed
                 .as_deref()
                 .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+            if claimed != command.root {
+                return Err(crate::fault(409, "coverage_goal_owner_required"));
+            }
             if !task_owned(tx, claimed, command.run)? {
                 return Err(crate::fault(409, "swarm_requires_active_collaboration"));
             }
@@ -1145,6 +1152,7 @@ impl crate::Database {
                 &serde_json::json!({
                     "changes": changes,
                     "more": command.areas.len() > 8,
+                    "reason": command.reason,
                     "supported": coverage["supported"],
                     "limited": coverage["limited"],
                     "remaining": coverage["unresolved"].as_array().map_or(0, Vec::len),

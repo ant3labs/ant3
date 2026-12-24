@@ -2,7 +2,7 @@
 use crate::board::PublishInput;
 use crate::protocol::board::SwarmAction;
 use ant3_plugin_api::error::{PResult, fault};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub fn gap_key(key: &str) -> PResult<String> {
     let key = key.trim().to_lowercase();
@@ -51,21 +51,14 @@ pub fn validate_action(action: &SwarmAction, owner: bool, view: &Value) -> PResu
     }
     match action {
         SwarmAction::Assess { .. } if !owner => Err(fault(409, "coverage_goal_owner_required")),
+        SwarmAction::Converge { .. } if !owner => Err(fault(409, "swarm_goal_owner_required")),
         SwarmAction::Converge { reason }
-            if !owner
-                || view["coverage"].is_null()
-                || reason.trim().is_empty()
-                || reason.len() > crate::limits::TASK_PROGRESS_BYTES =>
+            if reason.trim().is_empty() || reason.len() > crate::limits::TASK_PROGRESS_BYTES =>
         {
-            Err(fault(409, "swarm_goal_owner_and_reason_required"))
+            Err(fault(400, "invalid_swarm_convergence_reason"))
         }
         _ => Ok(()),
     }
-}
-
-pub fn unresolved_convergence(view: &Value) -> Option<Value> {
-    (!view["coverage"]["unresolved"].as_array().unwrap().is_empty()).then(||json!({"converged":false,"coverage":view["coverage"],
-        "next_action":"Assess unresolved keys with specific evidence or documented limits before converging."}))
 }
 
 pub fn contribution(title: &str, instructions: &str, acceptance: &str) -> PublishInput {

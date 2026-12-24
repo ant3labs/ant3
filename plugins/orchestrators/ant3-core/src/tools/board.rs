@@ -53,7 +53,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         8 => (
             "core.swarm.manage",
-            "Open multiple independent contributions with open_batch and tasks. Each item gives gap_key, title, instructions and acceptance, and may declare indispensable required_tools. Set portable only for self-contained work that can run in another environment with those tools. Created and existing tasks already participate; follow their task_id without recruiting them again. For one contribution use open. For a small read-only check offer a gap_key and title to live peers; take or release by gap_key. Recruit by gap_key only for an open area with no task. Challenge a settled key if evidence changes. The owner can assess areas in one patch and converge after resolving them. In assess, provide the next check for open, a brief for delegate, verified references for supported, or documented limits for limited.",
+            "Open multiple independent contributions with open_batch and tasks. Each item gives gap_key, title, instructions and acceptance, and may declare indispensable required_tools. Set portable only for self-contained work that can run in another environment with those tools. Created and existing tasks already participate; follow their task_id without recruiting them again. For one contribution use open. For a small read-only check offer a gap_key and title to live peers; take or release by gap_key. Recruit by gap_key only for an open area with no task. Challenge a settled key if evidence changes. The root owner can assess areas in one patch with an optional reason, then converge with a reason after recording and resolving coverage. In assess, provide the next check for open, a brief for delegate, verified references for supported, or documented limits for limited. A fixed split with no open swarm work can be integrated and delivered directly.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "action":{"type":"string","enum":["open","open_batch","assess","converge","offer","recruit","take","release","challenge"]},
                 "tasks":{"type":"array","minItems":1,"maxItems":crate::limits::BOARD_SPLIT_CHILDREN,"items":{
@@ -70,7 +70,7 @@ fn spec(kind: u8) -> ToolSpec {
                     "evidence":{"type":"string","maxLength":1024}}}},
                 "gap_key":{"type":"string","maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},
                 "title":task["properties"]["title"],"instructions":task["properties"]["instructions"],
-                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string"}
+                "acceptance":task["properties"]["acceptance"],"portable":task["properties"]["portable"],"required_tools":task["properties"]["required_tools"],"reason":{"type":"string","description":"Required by converge and challenge. Optional overall rationale for assess; each area still needs its own evidence."}
             },"required":["action"]}),
         ),
         _ => (

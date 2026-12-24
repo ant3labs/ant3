@@ -167,12 +167,6 @@ impl Store {
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let view = self.database().workshop_goal(root)?;
         crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
-        if let Some(response) = crate::core_host::workshop::swarm::unresolved_convergence(&view) {
-            let scope = format!("swarm:{run}");
-            return self
-                .database()
-                .workshop_receipt(&scope, key, fingerprint, response);
-        }
         let cycle = self.database().workshop_cycle(root)?;
         let scope = format!("swarm:{run}");
         self.database().workshop_converge_command(
@@ -196,7 +190,7 @@ impl Store {
         key: &str,
         fingerprint: &str,
     ) -> PResult<Value> {
-        let SwarmAction::Assess { areas } = action else {
+        let SwarmAction::Assess { areas, reason } = action else {
             unreachable!()
         };
         let scope = self.database().active_board_scope(run)?;
@@ -208,6 +202,10 @@ impl Store {
             .ok_or_else(|| fault(409, "board_claim_required"))?;
         let view = self.database().workshop_goal(root)?;
         crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
+        let reason = reason.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if reason.is_some_and(|s| s.len() > crate::core_host::limits::TASK_PROGRESS_BYTES) {
+            return Err(fault(400, "invalid_swarm_assessment_reason"));
+        }
         let normalized = crate::core_host::workshop::coverage::normalize(areas)?;
         let settings = self.settings_config()?;
         let (available, average, pending) = self.database().workshop_budget_inputs(root)?;
@@ -243,6 +241,7 @@ impl Store {
                 root,
                 cycle,
                 areas,
+                reason,
                 budget,
                 collaboration_allowed: demand::allowed(&settings),
                 max_children: crate::core_host::limits::BOARD_SPLIT_CHILDREN,
