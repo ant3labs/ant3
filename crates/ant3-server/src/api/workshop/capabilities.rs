@@ -43,11 +43,11 @@ pub(crate) fn local_capabilities(
         })
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
-    let scratch_tools = ant3_platform::worker_runtime::scratch_tools(worker_host);
+    let temporary_workspace_tools = ant3_platform::worker_runtime::temporary_workspace_tools(worker_host);
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":crate::link::device_kind(),
-        "model":model,"scratch_v1":!scratch_tools.is_empty(),"scratch_tools":scratch_tools,"tools":tools,
+        "model":model,"temporary_workspace_v1":!temporary_workspace_tools.is_empty(),"temporary_workspace_tools":temporary_workspace_tools,"tools":tools,
         "permissions":permissions,"effective":effective,"cost":cost,"free":(settings.concurrency.max_concurrent_runs as usize).saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )

@@ -60,7 +60,7 @@ pub(crate) fn workspace_path(root: &Path, instance: &str) -> PResult<PathBuf> {
     Ok(root.to_owned())
 }
 
-fn scratch(task: &str) -> PResult<String> {
+fn task_temporary_path(task: &str) -> PResult<String> {
     if !valid_name(task) {
         return Err(fault(400, "invalid_task_id"));
     }
@@ -69,7 +69,7 @@ fn scratch(task: &str) -> PResult<String> {
 
 fn temporary_path(store: &Host, instance: &str) -> PResult<String> {
     match store.workspace_owner(instance)? {
-        Some((task, _)) => scratch(&task),
+        Some((task, _)) => task_temporary_path(&task),
         None if valid_name(instance) => Ok(format!(".tmp/agent-{instance}")),
         None => Err(fault(400, "invalid_instance_id")),
     }

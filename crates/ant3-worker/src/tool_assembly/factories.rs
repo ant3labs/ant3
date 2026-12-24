@@ -265,8 +265,8 @@ pub(super) fn search_plugin(
     )
 }
 
-pub(super) fn scratch_plugin(store: &Host, run: &str, root: PathBuf) -> StaticPlugin {
-    ant3_workspace::scratch_plugin(
+pub(super) fn temporary_workspace_plugin(store: &Host, run: &str, root: PathBuf) -> StaticPlugin {
+    ant3_workspace::temporary_workspace_plugin(
         Arc::new(ToolHost {
             store: store.clone(),
             run: run.into(),

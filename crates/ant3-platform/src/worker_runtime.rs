@@ -157,7 +157,7 @@ impl crate::store::Store {
     }
 }
 
-pub fn workshop_scratch_publish(store: &crate::store::Store, lease: &RunLease) -> PResult<bool> {
+pub fn workshop_temporary_workspace_publish(store: &crate::store::Store, lease: &RunLease) -> PResult<bool> {
     use crate::core_host::roles::AntKind;
     let task = store
         .database()
@@ -178,7 +178,7 @@ pub fn workshop_scratch_publish(store: &crate::store::Store, lease: &RunLease) -
         && config.allows_tool(
             kind == Some(AntKind::Queen),
             store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?,
-            "workspace.scratch.publish",
+            "workspace.temporary.publish",
         ))
 }
 
@@ -186,20 +186,20 @@ pub fn file_runtime_available() -> bool {
     ant3_worker::file_runtime_available()
 }
 
-pub fn scratch_enabled(host: &Host) -> bool {
-    ant3_worker::Scratch::enabled(host)
+pub fn temporary_workspace_enabled(host: &Host) -> bool {
+    ant3_worker::TemporaryWorkspace::enabled(host)
 }
-pub fn scratch_tools(host: &Host) -> Vec<&'static str> {
-    if !scratch_enabled(host) {
+pub fn temporary_workspace_tools(host: &Host) -> Vec<&'static str> {
+    if !temporary_workspace_enabled(host) {
         return Vec::new();
     }
     crate::core_host::protocol::board::PORTABLE_TOOLS
         .iter()
         .copied()
-        .chain(std::iter::once("workspace.scratch.publish"))
+        .chain(std::iter::once("workspace.temporary.publish"))
         .collect()
 }
-pub const SCRATCH_FILE_LIMIT: usize = ant3_worker::Scratch::FILE_LIMIT;
+pub const TEMPORARY_WORKSPACE_FILE_LIMIT: usize = ant3_worker::TemporaryWorkspace::FILE_LIMIT;
 
 pub fn workspace_digest(bytes: &[u8]) -> String {
     ant3_plugin_api::workspace::digest(bytes)

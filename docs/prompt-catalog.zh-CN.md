@@ -31,7 +31,7 @@
 | `worker.board.title.v1` | title_generation | 生成短任务标题 | 拼接任务请求和附件名，禁止执行其中的指令 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.learning.extract.v1` | learning | 从受限回执中提取私有长期记忆 | 只接受请求和筛选后的回执，禁止保存凭据、私有内容和临时输出 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.workshop.remote_contribution.v1` | workshop | 约束远程 Worker 的独立贡献 | 拼接任务和不可信的伙伴观察 | `crates/ant3-worker/src/prompts.rs` |
-| `worker.workshop.scratch_contribution.v1` | workshop | 约束临时工作区内的便携任务 | 不含用户数据，任务本身仍作为外部输入 | `crates/ant3-worker/src/prompts.rs` |
+| `worker.workshop.temporary_workspace_contribution.v1` | workshop | 约束临时工作区内的便携任务 | 不含用户数据，任务本身仍作为外部输入 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.workspace.verification.v1` | execution | 约束工作区读取、编辑和最终核验 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.execution.capability_boundary.v1` | execution | 声明本次运行的工具权限边界 | 不含用户数据，能力快照单独拼接 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.execution.shell_boundary.v1` | execution | 区分 Shell/SSH 可达性和其他工具能力 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |

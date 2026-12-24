@@ -133,7 +133,7 @@ impl Tool for WorkspaceTool {
 }
 
 fn publish_file_spec() -> ToolSpec {
-    ToolSpec{name:"workspace.scratch.publish".into(),description:"Publish a finished file from this temporary workspace to the shared task. Maximum 1 MiB per file. Return its artifact ID to the parent.".into(),mutates:true,parameters:json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})}
+    ToolSpec{name:"workspace.temporary.publish".into(),description:"Publish a finished file from this temporary workspace to the shared task. Maximum 1 MiB per file. Return its artifact ID to the parent.".into(),mutates:true,parameters:json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})}
 }
 
 pub enum WorkspaceCommand {
@@ -315,9 +315,9 @@ fn artifact_page(mut file: Value, i: &Artifact) -> Result<Value> {
     Ok(file)
 }
 
-pub const SCRATCH_FILE_LIMIT: usize = 1024 * 1024;
+pub const TEMPORARY_WORKSPACE_FILE_LIMIT: usize = 1024 * 1024;
 
-fn read_scratch_file(path: &Path) -> Result<Vec<u8>> {
+fn read_temporary_workspace_file(path: &Path) -> Result<Vec<u8>> {
     let invalid = || Error::new("invalid_workspace_publication");
     if !path.is_file() {
         return Err(invalid());
@@ -325,17 +325,17 @@ fn read_scratch_file(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| {
-            file.take(SCRATCH_FILE_LIMIT as u64 + 1)
+            file.take(TEMPORARY_WORKSPACE_FILE_LIMIT as u64 + 1)
                 .read_to_end(&mut bytes)
         })
         .map_err(|_| invalid())?;
-    if bytes.len() > SCRATCH_FILE_LIMIT {
+    if bytes.len() > TEMPORARY_WORKSPACE_FILE_LIMIT {
         return Err(Error::new("workspace_artifact_too_large"));
     }
     Ok(bytes)
 }
 
-/// Shared listing for the live workspace and isolated scratch directories.
+/// Shared listing for the live workspace and isolated temporary workspaces.
 pub fn directory_page(
     root: &Path,
     directory: &Path,
@@ -367,26 +367,26 @@ pub fn directory_page(
 }
 
 /// Tools that operate only on the temporary workspace of a remote lease.
-pub fn scratch_plugin(host: Arc<dyn WorkspaceAccess>, root: PathBuf) -> StaticPlugin {
+pub fn temporary_workspace_plugin(host: Arc<dyn WorkspaceAccess>, root: PathBuf) -> StaticPlugin {
     StaticPlugin::from_tools(
         "ant3-workspace",
         vec![
-            Arc::new(ScratchList {
+            Arc::new(TemporaryWorkspaceList {
                 host: host.clone(),
                 root: root.clone(),
             }),
-            Arc::new(ScratchPublication { host, root }),
+            Arc::new(TemporaryWorkspacePublication { host, root }),
         ],
     )
 }
 
-struct ScratchList {
+struct TemporaryWorkspaceList {
     host: Arc<dyn WorkspaceAccess>,
     root: PathBuf,
 }
 
 #[async_trait::async_trait]
-impl Tool for ScratchList {
+impl Tool for TemporaryWorkspaceList {
     fn spec(&self) -> ToolSpec {
         spec(0)
     }
@@ -420,13 +420,13 @@ impl Tool for ScratchList {
     }
 }
 
-struct ScratchPublication {
+struct TemporaryWorkspacePublication {
     host: Arc<dyn WorkspaceAccess>,
     root: PathBuf,
 }
 
 #[async_trait::async_trait]
-impl Tool for ScratchPublication {
+impl Tool for TemporaryWorkspacePublication {
     fn spec(&self) -> ToolSpec {
         publish_file_spec()
     }
@@ -449,7 +449,7 @@ impl Tool for ScratchPublication {
             .and_then(|s| s.to_str())
             .ok_or_else(invalid)?;
         let file = self.host.resolve(&self.root, path).map_err(|_| invalid())?;
-        let bytes = read_scratch_file(&file)?;
+        let bytes = read_temporary_workspace_file(&file)?;
         let digest = format!(
             "sha256:{}",
             Sha256::digest(&bytes)

@@ -43,9 +43,9 @@ impl Model for CheckModel {
     }
 }
 
-struct Scratch(PathBuf);
+struct TemporaryDirectory(PathBuf);
 
-impl Drop for Scratch {
+impl Drop for TemporaryDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
@@ -64,12 +64,12 @@ pub async fn check_harness(
     #[cfg(unix)]
     builder.mode(0o700);
     builder.create(&path)?;
-    let scratch = Scratch(path);
-    let cwd = workspace.unwrap_or(&scratch.0).canonicalize()?;
+    let temporary_directory = TemporaryDirectory(path);
+    let cwd = workspace.unwrap_or(&temporary_directory.0).canonicalize()?;
     if !cwd.is_dir() {
         return Err("the Harness shell check requires a directory".into());
     }
-    std::fs::write(scratch.0.join("marker"), MARKER)?;
+    std::fs::write(temporary_directory.0.join("marker"), MARKER)?;
 
     let mut registry = Registry::default();
     registry.source(Arc::new(InputSource))?;
@@ -79,7 +79,7 @@ pub async fn check_harness(
         &mut plugin_host,
         &store,
         "self-check",
-        scratch.0.clone(),
+        temporary_directory.0.clone(),
         workspace.map(|_| cwd.clone()),
         |name| matches!(name, "shell.run" | "file.read"),
     )

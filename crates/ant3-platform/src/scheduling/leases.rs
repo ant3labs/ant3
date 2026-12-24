@@ -44,7 +44,7 @@ impl Store {
             false,
         )
     }
-    pub fn claim_workspace_run(
+    pub fn claim_temporary_workspace_run(
         &self,
         worker: &str,
         duration: Duration,
@@ -187,7 +187,7 @@ impl Store {
     }
 }
 
-// Never replay a command whose side effects may have escaped the scratch directory.
+// Never replay a command whose side effects may have escaped the temporary workspace.
 fn deadline(at: i64, duration: Duration) -> PResult<i64> {
     let milliseconds = i64::try_from(duration.as_millis())
         .ok()
@@ -231,13 +231,13 @@ impl Store {
             .effective_permissions_from_storage(self.database(), kind.unwrap_or(AntKind::Worker))?;
         if required.is_empty()
             || !crate::board::portable_tools(&required)
-            || (tool != "workspace.scratch.publish" && !required.iter().any(|name| name == tool))
+            || (tool != "workspace.temporary.publish" && !required.iter().any(|name| name == tool))
             || !self.supports_required_tools(&config, kind, permissions, &required)?
-            || (tool == "workspace.scratch.publish"
+            || (tool == "workspace.temporary.publish"
                 && !config.allows_tool(
                     kind == Some(AntKind::Queen),
                     permissions,
-                    "workspace.scratch.publish",
+                    "workspace.temporary.publish",
                 ))
             || permissions.approval_mode() != permissions::ApprovalMode::FullAccess
         {

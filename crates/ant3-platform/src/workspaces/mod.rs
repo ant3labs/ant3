@@ -23,7 +23,7 @@ fn format_digest(bytes: &[u8]) -> String {
     )
 }
 impl Store {
-    /// Resolve the task that owns this instance's private scratch files.
+    /// Resolve the task that owns this instance's private temporary files.
     pub fn workspace_owner(&self, instance: &str) -> PResult<Option<(String, Vec<String>)>> {
         self.database().workspace_owner(instance)
     }

@@ -34,7 +34,7 @@ ant3-worker/src/runner.rs
        ├─ factories.rs：构造 Core、Session、Automation、Workspace、
        │                Knowledge、Memory、Filesystem、Shell 和交互插件
        ├─ context.rs：Native 上下文工具与 ACP 的 MCP Bridge
-       ├─ local.rs：Filesystem、Shell、远程 Scratch 组装
+       ├─ local.rs：Filesystem、Shell、远程临时工作区组装
        ├─ interaction.rs：Search 与交互插件组装、帧和审批描述
        ├─ hosts.rs：工具访问宿主业务的适配器
        └─ 将获准工具注册进 Harness Registry，返回 ToolSet
@@ -61,7 +61,7 @@ crates/ant3-worker/src/tool_assembly/
 ├── factories.rs    # PluginDirectory 和插件工厂注册
 ├── grants.rs       # RunToolPolicy、Capability 授权、调用守卫
 ├── context.rs      # Knowledge、Memory 的选择与 ACP MCP 导出
-├── local.rs        # Shell、Filesystem、远程 Scratch 装配
+├── local.rs        # Shell、Filesystem、远程临时工作区装配
 ├── interaction.rs  # Search、Browser、Documents、Media、Image、Analysis 装配
 └── hosts.rs        # ToolHost、BrowserHost、WorkspaceHost、KnowledgeHost、HistoryHost
 ```
@@ -89,7 +89,7 @@ ant3-harness      执行已组装的工具集合
 | --- | --- | --- |
 | `plugins/tools/ant3-filesystem/` | `read`、`write`、`edit`、`apply_patch`、`find`、`grep` | 保留在 `plugins/tools`，工具名改为 `file.*` |
 | `plugins/tools/ant3-shell/` | `bash`、`exec_command`、`write_stdin` | 保留在 `plugins/tools`，工具名改为 `shell.*` |
-| `plugins/tools/ant3-workspace/` | 工作区文件、Artifact 和 Scratch 发布 | 保留在 `plugins/tools`，拆分文件和 Artifact 语义 |
+| `plugins/tools/ant3-workspace/` | 工作区文件、Artifact 和临时工作区发布 | 保留在 `plugins/tools`，拆分文件和 Artifact 语义 |
 | `plugins/tools/ant3-browser/` | 有状态浏览器 | 保留在 `plugins/tools`，保留一个浏览器会话入口 |
 | `plugins/tools/ant3-search/` | `web_search`、`web_fetch`、来源目录和来源登记 | 保留在 `plugins/tools`，来源登记改为 Runtime 自动动作 |
 | `plugins/tools/ant3-documents/` | 文档读取、预览和导出 | 保留在 `plugins/tools`，改为 `document.*` |
@@ -166,7 +166,7 @@ crates/ant3-worker/src/self_check.rs
 
 - `runner.rs` 调用 `tool_assembly::RunToolAssembly::register` 构建 Native Run 的工具与技能目录。
 - `tool_assembly/hosts.rs` 提供工具 Host adapter。`host.rs` 和 `workspaces/` 提供 Worker 的宿主契约和工作区操作。
-- `remote.rs` 负责远程 Assignment 的 ToolSpec、`required_tools` 和 Scratch 工具，属于 Worker 运行协议。
+- `remote.rs` 负责远程 Assignment 的 ToolSpec、`required_tools` 和临时工作区工具，属于 Worker 运行协议。
 - `acp_host.rs` 将 `tool_assembly/context.rs` 的 ContextHost 注入 ACP Harness，后者在会话初始化时获得授权的 MCP Bridge。
 - `learning.rs`、`observations.rs`、`self_check.rs` 读取工具名或临时组装工具，改名时需要同步更新，但它们不应成为新的工具 owner。
 - `prompts.rs` 是工具使用说明的重要来源，不能在改名时遗漏。
@@ -499,7 +499,7 @@ Arche 当前未提供 `gpt-5.6-luna` 可用通道；`qwen3.6-flash` 的 Response
 
 ### 明确保留在 `crates/` 的内容
 
-- Worker 的 Run 工具装配、权限求交、工作区作用域、Scratch 生命周期和 Harness 注册。
+- Worker 的 Run 工具装配、权限求交、工作区作用域、临时工作区生命周期和 Harness 注册。
 - Platform 的 CoreHost、WorkerHost、Preset、调度、租约、审批和组织能力注册。
 - Storage 的 SQL、事件、事务、`required_tools` 和工具历史查询。
 - Server 的 HTTP、Daemon、Gateway、Link、SSH Transport 和远程 Worker API。
@@ -554,7 +554,7 @@ Arche 当前未提供 `gpt-5.6-luna` 可用通道；`qwen3.6-flash` 的 Response
 
 - `platform.board.claim` 保持宿主内部动作，不放入普通 Agent 工具目录。
 - `platform.board.audit.evidence` 和 `platform.board.audit.report` 只给 Audit Run。
-- `publish_file` 只给 Scratch Worker，不放入普通 Workspace 工具目录。
+- `publish_file` 只给临时工作区 Worker，不放入普通 Workspace 工具目录。
 - `information_source_record` 由 `web.read` 成功回执自动触发。
 - `track_paths` 从 Shell 的模型参数中移除，由 Runtime 根据实际工作区变更计算。
 
@@ -918,7 +918,7 @@ tool_assembly/grants.rs
 tool_assembly/context.rs
   Knowledge、Memory 的可用性选择、Native 与 ACP MCP Bridge
 tool_assembly/local.rs
-  Filesystem、Shell 和远程 Scratch 装配
+  Filesystem、Shell 和远程临时工作区装配
 tool_assembly/interaction.rs
   Search、Browser、Documents、Media、Image、Analysis、Computer Use 装配
 tool_assembly/hosts.rs
@@ -929,7 +929,7 @@ Native Run 由 `runner.rs` 创建 `RunToolAssembly`，显式传入 Preset、权�
 
 Core、Session、Automation、Workspace 工厂和本机、交互工厂统一归 `factories.rs`。Core 工具授权调用既有 Core 策略，Session 的追问/等待、Automation 根任务与技能限制、Workspace 权限、审批、认领及外部目录守卫统一在 Worker 装配模块执行。交互工厂失败会直接返回错误，避免把整组交互插件静默省略。
 
-ACP 将同一模块中的 ContextHost 注入外部 Harness，Native 与 MCP 共用 ContextTools 的可用性检查、插件工厂和 PluginGrant 授权实现。远程执行协议仍由 `remote.rs` 处理，Scratch 运行时使用 `local.rs` 的相同 Filesystem/Shell 工厂和授权函数，仅暴露 `required_tools` 中允许的便携操作与 `publish_file`。CLI Harness 自检也复用本机装配入口。
+ACP 将同一模块中的 ContextHost 注入外部 Harness，Native 与 MCP 共用 ContextTools 的可用性检查、插件工厂和 PluginGrant 授权实现。远程执行协议仍由 `remote.rs` 处理，临时工作区运行时使用 `local.rs` 的相同 Filesystem/Shell 工厂和授权函数，仅暴露 `required_tools` 中允许的便携操作与 `publish_file`。CLI Harness 自检也复用本机装配入口。
 
 `ant3-plugin-host` 继续提供通用生命周期和授权机制，Worker 负责业务工具选择。
 
@@ -949,7 +949,7 @@ ACP 将同一模块中的 ContextHost 注入外部 Harness，Native 与 MCP 共�
 | 本机工具自检 | `ant3 doctor --harness` 返回 `Built-in Harness OK.`，验证共享 Filesystem/Shell 装配及实际执行 |
 | 工程检查 | 原生 workspace check、严格 Clippy、离线 quickstart、依赖边界、能力索引与改动文件格式检查通过 |
 
-Native 和 ACP 均完成真实产品调用。多设备远程 Scratch 的真实任务领取与发布仍待跨设备运行验收，本阶段已复用相同 Filesystem/Shell 工厂和授权路径。
+Native 和 ACP 均完成真实产品调用。多设备远程临时工作区的真实任务领取与发布仍待跨设备运行验收，本阶段已复用相同 Filesystem/Shell 工厂和授权路径。
 
 #### 验收发现的权限遗留问题
 
@@ -1013,7 +1013,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - `crates/ant3-platform/src/worker_runtime.rs`
 - `crates/ant3-worker/src/remote.rs`
 
-重点处理 `required_tools`、`remote_allowed`、Preset 工具锁、Queen/Worker 权限、Scratch 工具和设备能力摘要。退出条件是本地 Run、远程 Run、Preset 路由和管理能力列表对同一工具使用同一名称。
+重点处理 `required_tools`、`remote_allowed`、Preset 工具锁、Queen/Worker 权限、临时工作区工具和设备能力摘要。退出条件是本地 Run、远程 Run、Preset 路由和管理能力列表对同一工具使用同一名称。
 
 #### 阶段 4 实施范围（2026-12-24）
 
@@ -1024,8 +1024,8 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 | Preset 和自选池 | `ant3-platform/src/control/presets/{mod,config}.rs`；`ant3-storage/src/repositories/{presets,selfselect}.rs`、`runs/startup.rs` | 新实例及管理目录使用当前组织能力锁，拒绝重复或未知工具组。自选蚁池在配置保存、启动和扫池时同步 model、agent、agent_only、tools、tool_groups、skills，忙碌实例保留已有 Run 快照，空闲时应用最新选择。认领事务核对候选快照与 ready 状态，防止在检查与认领之间使用过期权限。 |
 | 任务路由与认领 | `ant3-core/src/protocol/board.rs`、`scheduling/routing.rs`；`ant3-platform/src/scheduling/{routing,selfselect,leases}.rs`、`board/mod.rs` | `required_tools` 只接受合法 canonical 名称且要求唯一。分类、预分配、自选、认领及 Native Run 实际装配后均校验必要能力；无运行时的工具不能使 Preset 成为合格候选。新增文件查找、精确补丁、文档预览、Workspace 和上下文等可声明的本地能力。 |
 | Native / ACP 上下文 | `ant3-worker/src/runner.rs`、`acp_host.rs`、`tool_assembly/{context,grants}.rs` | 读取同一个 Preset 过滤 Knowledge、History。ACP `execution.profile.tools` 如实列出 Ant³ 提供的上下文工具，其他外部执行器自带工具仍由外部执行器协议管理。 |
-| 远程 Run / Scratch | `ant3-platform/src/worker_runtime.rs`、`scheduling/leases.rs`；`ant3-worker/src/remote.rs`、`tool_assembly/local.rs`；`ant3-server/src/api/worker.rs`；`ant3-storage/src/repositories/runs/claims.rs` | 阶段 4 的 Scratch 允许清单包含 `file.read`、`file.write`、`file.edit`、`shell.run`，后续扩展见本节补充；以 Core 的同一清单检查。远程启动直接检查实际保存的 `required_tools`，要求 FullAccess 与任务对应的权限。远程 Core 工具取远程清单、角色和 Run 策略的交集。仅 origin Preset 授权写组时提供 `workspace.scratch.publish`，每次实际调用仍由 Host 检查。远程 `execution.profile` 记录授权名称，工具事件保留同一名称。agent_only 的实例不进入远程 native 候选。 |
-| 管理端和设备目录 | `ant3-server/src/api/handlers.rs`、`api/workshop/capabilities.rs`；`ant3-core/src/workshop/dispatch.rs` | `tool_options` 增加每个设置组的实际 `tools`，`supported` 来自插件目录。Workshop 设备报告默认 Worker 的 canonical `tools` 和可提供的 `scratch_tools`。自动设备路由支持 `requirements.required_tools` 作为设备筛选条件；子任务 `required_tools` 仍由 Core 持久化和验收。 |
+| 远程 Run / 临时工作区 | `ant3-platform/src/worker_runtime.rs`、`scheduling/leases.rs`；`ant3-worker/src/remote.rs`、`tool_assembly/local.rs`；`ant3-server/src/api/worker.rs`；`ant3-storage/src/repositories/runs/claims.rs` | 阶段 4 的临时工作区允许清单包含 `file.read`、`file.write`、`file.edit`、`shell.run`，后续扩展见本节补充；以 Core 的同一清单检查。远程启动直接检查实际保存的 `required_tools`，要求 FullAccess 与任务对应的权限。远程 Core 工具取远程清单、角色和 Run 策略的交集。仅 origin Preset 授权写组时提供 `workspace.temporary.publish`，每次实际调用仍由 Host 检查。远程 `execution.profile` 记录授权名称，工具事件保留同一名称。agent_only 的实例不进入远程 native 候选。 |
+| 管理端和设备目录 | `ant3-server/src/api/handlers.rs`、`api/workshop/capabilities.rs`；`ant3-core/src/workshop/dispatch.rs` | `tool_options` 增加每个设置组的实际 `tools`，`supported` 来自插件目录。Workshop 设备报告默认 Worker 的 canonical `tools` 和可提供的 `temporary_workspace_tools`。自动设备路由支持 `requirements.required_tools` 作为设备筛选条件；子任务 `required_tools` 仍由 Core 持久化和验收。 |
 
 `read`、`write`、`edit`、`bash` 等设置分类 ID 沿用，模型工具目录和回执使用阶段 3 的 canonical 名称。`external` 权限仍约束外部 Agent 和有状态交互，公共网页读取与搜索由 Web 工具组和审批模式控制。阶段 5 继续处理业务参数、Runtime 引用及来源自动登记。
 
@@ -1037,17 +1037,19 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - Preset API 拒绝重复工具组和作为组 ID 的 `file.read`（400 `invalid_preset_tools`）；新发布的 `stage4-lock-probe@1.0.0` 组织锁列出六个 canonical Workspace 工具。Board `ae3d8164cce948d38e1b7f7a915c290c` 的 `file.find` 子任务 `2e6059d3c21b4b50b7ffbba54d1d0f3a` 完成，`document.preview` 子任务 `7d1ffea298434112a62b3218ffe993ea` 在无文件运行时环境保持未路由。
 - ACP Arche `gpt-6-luna` 的 Run `f2caac7d0b0244d4a6dba3820998b17c` 在关闭 read 组后没有暴露 Knowledge/History。开启 read 组的 Run `064cab816693469c98f287d8995591aa` 的 profile 列出 `knowledge.search`、`history.lookup`，实际 MCP 返回索引文件和历史验证码 `OAK-4444`。
 - 配对 Gateway 远程 Worker Run `8bed32c14133464ca4f22ee55f78a5ea` 实际远程认领并返回 37×41=1517。
-- 使用 Mac 和开发机 code-neo 的两个独立 daemon 建立真实 Tailnet Workshop。Linux peer 目录列出 canonical Scratch 工具且不包含 macOS `computer_use`。自动设备路由拒绝旧 `read`（400 `invalid_workshop_requirements`），Linux+`computer_use` 返回 503 `workshop_capability_unavailable`，`document.preview` 将任务 `c802b26ec24649808a905e4df8aabd50` 路由到拥有文件运行时的 Mac，任务完成。
-- 跨设备 Scratch Run `14752920713c4078b1a7e1dd853b1eb7` 在 Linux 实际执行 `file.write`、`file.edit`、`file.read` 和 `workspace.scratch.publish`。Mac 通过 Artifact API 读回 `S4-REMOTE-C`，制品 `dd28faaf08644a86bf368902f6111b6d` 校验通过。同一根任务 `35831e9dd3124a0c9d3a1b8a52e2e0c4` 完成，其中一个远程认领在没有提交工具副作用时重新排队，由 Mac 完成。
+- 使用 Mac 和开发机 code-neo 的两个独立 daemon 建立真实 Tailnet Workshop。Linux peer 目录列出 canonical 临时工作区工具且不包含 macOS `computer_use`。自动设备路由拒绝旧 `read`（400 `invalid_workshop_requirements`），Linux+`computer_use` 返回 503 `workshop_capability_unavailable`，`document.preview` 将任务 `c802b26ec24649808a905e4df8aabd50` 路由到拥有文件运行时的 Mac，任务完成。
+- 跨设备临时工作区 Run `14752920713c4078b1a7e1dd853b1eb7` 在 Linux 实际执行 `file.write`、`file.edit`、`file.read` 和 `workspace.scratch.publish`。Mac 通过 Artifact API 读回 `S4-REMOTE-C`，制品 `dd28faaf08644a86bf368902f6111b6d` 校验通过。同一根任务 `35831e9dd3124a0c9d3a1b8a52e2e0c4` 完成，其中一个远程认领在没有提交工具副作用时重新排队，由 Mac 完成。
 - 自选池回归发现旧实例的工具组之前只在创建时确定，导致关闭 write 后旧 Worker 仍能获得发布能力。修复后使用同一个工作坊数据库重启，16 个 ready Worker 的快照均为当前 read、bash 两组；运行中再次修改组后，ready 快照同步更新。最终 Board `acab0449de6f4f5d87088ca220d28197` 三个 shell 子任务全部完成，其中 Linux 远程 Run `0b91d181cce7405bb0c37ec787d8202b` 的目录只有所需 `shell.run` 和允许的 Core 工具，不含 `workspace.scratch.publish`；Shell 回执 exit_code=0，结果返回 `S4-SHELL-1`。先前 Run `83dadfa7cc444266a39df4a465121840` 曾在成功收到 Shell 回执后因远程执行未完成而按既有不确定结果机制标记 interrupted；上述独立补跑成功。
 
 - 在同一自选池中进一步验证 `agent_only=true`、`agent.executor=arche` 同步至 16 个 ready Worker，恢复 Native 配置后全部回到布尔 false 并清除 executor。最终版本关闭 visual 组时，自动设备路由要求 `document.preview` 得到 503；开启 visual 且禁用全部技能后，任务 `8d6c20286a5a424381df07054878a55d` 完成。Run `8c4e58ec49d149b68785402425031549` 的实际目录含 `document.preview`、Core 协作工具，未包含关闭的发布、日程和自定义技能管理能力。App 原生 Cargo 锁定工作区检查通过。
 
-#### 文件搜索与 Scratch 基础工具补充（2026-12-24）
+#### 文件搜索与临时工作区基础工具补充（2026-12-24）
+
+运行机制统一命名为 Temporary Workspace（临时工作区）。Worker 类型为 `TemporaryWorkspace`，成果发布工具使用 `workspace.temporary.publish`；设备能力字段使用 `temporary_workspace_v1`、`temporary_workspace_tools`，远程 Assignment 使用 `temporary_workspace_publish`，远程认领操作使用 `offer_temporary_workspace`。上文实际旧 Run 的回执名称按当时记录保留。
 
 - `plugins/tools/ant3-filesystem/src/search.rs` 使用 `regex`、`globset` 与 `ignore`（ripgrep 生态的 Rust 库）完成文本匹配、路径 Glob 和 `.gitignore` 遍历。`file.grep` 的 `query` 默认仍为字面文本，`regex=true` 开启正则，`ignore_case=true` 忽略大小写；`file.grep` 和 `file.find` 均接受 `glob`，`file.find` 可以仅提供 Glob。无斜杠的 Glob 匹配任意层级文件名，带斜杠的 Glob 相对于 `path`。`respect_gitignore` 默认为 true，可设 false 查询被忽略文件，与 `include_generated` 独立。保留游标分页、行号、字节列号、上下文和搜索预算。
 - `plugins/orchestrators/ant3-core/src/protocol/board.rs` 的 `PORTABLE_TOOLS` 新增 `file.patch`、`file.find`、`file.grep`、`workspace.file.list`；Board 工具描述与设备能力目录由同一清单派生。
-- `crates/ant3-worker/src/tool_assembly/local.rs` 在远程临时工作区装配所声明的基础工具。`plugins/tools/ant3-workspace/src/lib.rs` 提供同名 `workspace.file.list` 的 Scratch 实现，与本地工作区共享目录分页逻辑。现有任务授权、FullAccess 与禁止外部 workdir 的边界保持有效。
+- `crates/ant3-worker/src/tool_assembly/local.rs` 在远程临时工作区装配所声明的基础工具。`plugins/tools/ant3-workspace/src/lib.rs` 提供同名 `workspace.file.list` 的临时工作区实现，与本地工作区共享目录分页逻辑。现有任务授权、FullAccess 与禁止外部 workdir 的边界保持有效。
 
 - 隔离 daemon（端口 `58448`）使用 Arche `gpt-6-luna` 验收，Direct Run `59f9416f008b4fa7a89942f8adc2a99b` 完成十次工具调用：三页正则忽略大小写搜索无重复，Glob 只返回预期文件，保留字面搜索，非法正则与 Glob 分别返回 `invalid_search_pattern` / `invalid_search_glob`，目录读取成功。Run `420c173f8196498baf287396805a3f23` 验证默认忽略规则仅返回两个匹配文件，关闭 `.gitignore` 后四个，同时包含生成目录后五个；精确目录查找及默认大小写匹配成功。首次 Direct Run 使用不适用的 `workdir` 示例导致 `invalid_workspace_path`，改为该模式的工作区相对路径后完成。
 
@@ -1065,7 +1067,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 | --- | --- |
 | `ant3-plugin-api/src/tool.rs`、`ant3-harness/src/engine.rs`、`ant3-plugin-host/src/lib.rs`、`ant3-worker/src/tool_assembly/local.rs`、`ant3-server/src/api/worker.rs` | Context 携带真实 Call ID。业务操作键根据调用来源、交付事件、Call ID 和工具名称生成；注册目录仍由 Worker 组装。业务版本和稳定对象名称保留。 |
 | `ant3-core/src/tools/{board,notes,messaging}.rs`、`ant3-automation/src/lib.rs`、`ant3-workspace/src/lib.rs` | 模型参数移除内部操作键，包括消息工具曾称作 `key` 的幂等字段。Board Note 的业务 `key` 和 `expected_revision` 保留，计划和技能的业务 ID/版本保留。 |
-| `ant3-shell/src/`、`ant3-worker/src/workspaces/changes.rs`、`ant3-worker/src/{acp_host,tool_assembly/hosts}.rs`、`ant3-acp/src/lib.rs` | Shell 与 ACP 自动观察默认工作区前后快照，排除 scratch、依赖目录、符号链接；每个快照最多 4096 个目录项和 64 MiB，单文件最多 8 MiB。过大、读取失败及宿主内重叠写入记录跟踪失败。命令执行不依赖模型申报路径。 |
+| `ant3-shell/src/`、`ant3-worker/src/workspaces/changes.rs`、`ant3-worker/src/{acp_host,tool_assembly/hosts}.rs`、`ant3-acp/src/lib.rs` | Shell 与 ACP 自动观察默认工作区前后快照，排除临时文件、依赖目录、符号链接；每个快照最多 4096 个目录项和 64 MiB，单文件最多 8 MiB。过大、读取失败及宿主内重叠写入记录跟踪失败。命令执行不依赖模型申报路径。 |
 | `ant3-workspace/src/lib.rs`、`ant3-plugin-api/src/{execution,permissions}.rs`、`ant3-core/src/protocol/board.rs`、`ant3-worker/src/tool_assembly/grants.rs` | `workspace.file.write` 创建或按版本替换文本；`workspace.artifact.import` 复制可读的完成快照至默认工作区新路径，独立写权限、审批及必要工具目录。 |
 | `ant3-search/src/{lib,web/mod}.rs`、`ant3-browser/src/lib.rs`、`ant3-platform/src/sources.rs`、`ant3-storage/src/repositories/web_pages.rs` | 可读原文自动登记，`source_ref` 是 Run、URL、原始快照摘要形成的不可变标识（`src_` 加 32 位十六进制字符串）；`search_ref` 独立表示检索快照。再次读取依据当前 Run 的记录解析引用，拒绝伪造或跨 Run 引用。公共 Browser 的无既有 Cookie 同源访问在取得正文时生成证据引用。 |
 | `ant3-core/src/notes.rs`、`ant3-platform/src/scheduling/notes.rs`、`scheduling/board/{delivery,handoff}.rs`、`colony_knowledge/harvest.rs`、`scheduling/audit.rs` | `source_refs` 可用于笔记和交付回执，Storage 仅从当前 Run 已完成的可信工具回执解析 URL，笔记保留正文与来源链接。知识收割从相应冻结报告中的引用与原文引用句共同校验。现有 Trace key 与 Artifact ID 分别经 Root 和可读快照权限校验。 |

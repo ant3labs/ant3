@@ -25,7 +25,7 @@ impl ApprovalMode {
             "schedule.change"
             | "skill.save"
             | "workspace.artifact.publish"
-            | "workspace.scratch.publish" => {
+            | "workspace.temporary.publish" => {
                 matches!(self, Self::Ask | Self::AcceptEdits)
             }
             "web.read" | "web.search" => matches!(self, Self::Ask | Self::AcceptEdits),

@@ -62,7 +62,7 @@
 | `platform.workspace.publish` | `workspace.artifact.publish` | `ant3-workspace` | `plugins/tools/ant3-workspace/src/lib.rs` | 发布不可变 Artifact |
 | `platform.workspace.artifacts` | `workspace.artifact.list` | `ant3-workspace` | `plugins/tools/ant3-workspace/src/lib.rs` | 列出 Artifact 和历史 |
 | `platform.workspace.read_artifact` | `workspace.artifact.read` | `ant3-workspace` | `plugins/tools/ant3-workspace/src/lib.rs` | 读取 Artifact |
-| `publish_file` | `workspace.scratch.publish` | `ant3-workspace` | `plugins/tools/ant3-workspace/src/lib.rs` | 仅 Scratch Worker 可见 |
+| `publish_file` | `workspace.temporary.publish` | `ant3-workspace` | `plugins/tools/ant3-workspace/src/lib.rs` | 仅临时工作区 Worker 可见 |
 
 ### 2.3 Web、Browser、内容和分析工具
 
@@ -168,4 +168,4 @@
 
 阶段 3 已完成本表 50 个 Agent 工具的直接改名、Skill 动态资源读取工具、20 个 Operator MCP 入口和相关调用引用的同步。四个固定名称继续沿用，`information_source_record` 的退役和 `workspace.artifact.import` 的新增留给阶段 5。实际 Run 与 MCP 验收记录见[工具调用契约设计的阶段 3](tool-contract-design.zh-CN.md#阶段-3--建立-canonical-工具名称)。
 
-阶段 4 按 Worker 实际插件工厂、Core 工具授权策略及公共权限契约统一路由、Preset、远程 Scratch 与设备能力目录，对 `required_tools` 使用 canonical 名称验证，并同步自选池空闲实例的执行配置。验收记录见[工具调用契约设计的阶段 4](tool-contract-design.zh-CN.md#阶段-4--同步能力目录权限和-preset)。
+阶段 4 按 Worker 实际插件工厂、Core 工具授权策略及公共权限契约统一路由、Preset、远程临时工作区与设备能力目录，对 `required_tools` 使用 canonical 名称验证，并同步自选池空闲实例的执行配置。验收记录见[工具调用契约设计的阶段 4](tool-contract-design.zh-CN.md#阶段-4--同步能力目录权限和-preset)。

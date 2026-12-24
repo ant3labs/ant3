@@ -248,11 +248,11 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    let workspace =
-                        ant3_platform::worker_runtime::scratch_enabled(&app.worker_host)
-                            && peer.mirror.read().unwrap().capabilities["scratch_v1"] == true;
-                    let offer = if workspace {
-                        worker::Operation::OfferWorkspace
+                    let temporary_workspace =
+                        ant3_platform::worker_runtime::temporary_workspace_enabled(&app.worker_host)
+                            && peer.mirror.read().unwrap().capabilities["temporary_workspace_v1"] == true;
+                    let offer = if temporary_workspace {
+                        worker::Operation::OfferTemporaryWorkspace
                     } else {
                         worker::Operation::Offer
                     };
@@ -261,7 +261,7 @@ pub(crate) fn start(
                         && let Ok(assignment) = serde_json::from_value(value)
                     {
                         let peer = peer.clone();
-                        let store = workspace.then(|| app.worker_host.clone());
+                        let store = temporary_workspace.then(|| app.worker_host.clone());
                         running.spawn(async move {
                             let _permit = permit;
                             let _core = core;

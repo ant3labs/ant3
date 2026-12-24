@@ -21,7 +21,7 @@ pub(super) async fn service(
         .ok_or_else(|| fault(403, "worker_pairing_required"))?;
     let store = &app.store;
     let lease = match &mut operation {
-        Operation::Claim | Operation::Offer | Operation::OfferWorkspace => None,
+        Operation::Claim | Operation::Offer | Operation::OfferTemporaryWorkspace => None,
         Operation::ToolPermit { lease, .. }
         | Operation::ToolReceipt { lease, .. }
         | Operation::PublishFile { lease, .. }
@@ -42,8 +42,8 @@ pub(super) async fn service(
         )?;
     }
     let result = match operation {
-        Operation::Claim | Operation::Offer | Operation::OfferWorkspace => {
-            if matches!(operation, Operation::Offer | Operation::OfferWorkspace) {
+        Operation::Claim | Operation::Offer | Operation::OfferTemporaryWorkspace => {
+            if matches!(operation, Operation::Offer | Operation::OfferTemporaryWorkspace) {
                 let peer = member
                     .as_ref()
                     .ok_or_else(|| fault(403, "workshop_required"))?;
@@ -60,10 +60,10 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if matches!(operation, Operation::OfferWorkspace)
-                && ant3_platform::worker_runtime::scratch_enabled(&app.worker_host)
+            let claim = if matches!(operation, Operation::OfferTemporaryWorkspace)
+                && ant3_platform::worker_runtime::temporary_workspace_enabled(&app.worker_host)
             {
-                store.claim_workspace_run(worker, LEASE_DURATION)?
+                store.claim_temporary_workspace_run(worker, LEASE_DURATION)?
             } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?
             } else {
@@ -96,8 +96,11 @@ pub(super) async fn service(
             } else {
                 vec![]
             };
-            let scratch_publish = member.is_some()
-                && ant3_platform::worker_runtime::workshop_scratch_publish(store, &claim.lease)?;
+            let temporary_workspace_publish = member.is_some()
+                && ant3_platform::worker_runtime::workshop_temporary_workspace_publish(
+                    store,
+                    &claim.lease,
+                )?;
             let required_tools: Vec<String> =
                 serde_json::from_value(claim.payload["required_tools"].clone()).unwrap_or_default();
             let mut visible = tools
@@ -105,16 +108,16 @@ pub(super) async fn service(
                 .map(|tool| tool.name.clone())
                 .collect::<Vec<_>>();
             visible.extend(required_tools.iter().cloned());
-            if scratch_publish {
-                visible.push("workspace.scratch.publish".into());
+            if temporary_workspace_publish {
+                visible.push("workspace.temporary.publish".into());
             }
             visible.sort();
             store.for_execution(claim.lease.clone()).record("execution.profile", &claim.lease.run_id, json!({
                 "executor":"remote","worker_id":worker,"preset":preset.name,"version":preset.version,
-                "tools":visible,"required_tools":required_tools,"interactive":false,"scratch":!required_tools.is_empty(),
+                "tools":visible,"required_tools":required_tools,"interactive":false,"temporary_workspace":!required_tools.is_empty(),
             }))?;
             json!(Assignment {
-                scratch_publish,
+                temporary_workspace_publish,
                 required_tools,
                 tools,
                 checkpoint: claim.payload["checkpoint"]
@@ -186,13 +189,13 @@ pub(super) async fn service(
             let bytes = STANDARD
                 .decode(data)
                 .map_err(|_| fault(400, "invalid_artifact"))?;
-            if bytes.len() > ant3_platform::worker_runtime::SCRATCH_FILE_LIMIT
+            if bytes.len() > ant3_platform::worker_runtime::TEMPORARY_WORKSPACE_FILE_LIMIT
                 || workspaces::digest(&bytes) != digest
             {
                 return Err(fault(400, "invalid_artifact"));
             }
             let id = workspaces::digest(serde_json::to_vec(&(&name, &digest))?);
-            store.remote_tool_permit(&lease, "workspace.scratch.publish", &id, &digest)?;
+            store.remote_tool_permit(&lease, "workspace.temporary.publish", &id, &digest)?;
             let input = ant3_plugin_api::workspace::PublishInput {
                 name: name.clone(),
                 path: Some(name),
@@ -205,7 +208,7 @@ pub(super) async fn service(
                 store,
                 &lease,
                 worker,
-                "workspace.scratch.publish",
+                "workspace.temporary.publish",
                 &id,
                 json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}),
             )?;

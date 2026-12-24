@@ -4,7 +4,7 @@
 //! semantics shared by gateway and workshop transports.
 
 use crate::Host;
-use crate::Scratch;
+use crate::TemporaryWorkspace;
 use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
 use ant3_plugin_api::lease::RunLease;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub const OUTPUT_BYTES: usize = 256 * 1024;
 pub enum Operation {
     Claim,
     Offer,
-    OfferWorkspace,
+    OfferTemporaryWorkspace,
     ToolPermit {
         lease: RunLease,
         name: String,
@@ -85,7 +85,7 @@ pub struct Assignment {
     #[serde(default)]
     pub required_tools: Vec<String>,
     #[serde(default)]
-    pub scratch_publish: bool,
+    pub temporary_workspace_publish: bool,
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -133,7 +133,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         checkpoint,
         mut tools,
         required_tools,
-        scratch_publish,
+        temporary_workspace_publish,
         ..
     } = assignment;
     transport
@@ -161,21 +161,26 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     };
     let result = async {
         let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), &lease.run_id)?;
-        let scratch = if required_tools.is_empty() {
+        let temporary_workspace = if required_tools.is_empty() {
             None
         } else {
             let Some(store) = transport.workshop_store() else {
-                return Err("workspace not offered".into());
+                return Err("temporary workspace not offered".into());
             };
-            let work = Scratch::new(store, &lease.run_id, &required_tools, scratch_publish)
-                .map_err(|error| -> Box<dyn Error + Send + Sync> { error.into() })?;
+            let work = TemporaryWorkspace::new(
+                store,
+                &lease.run_id,
+                &required_tools,
+                temporary_workspace_publish,
+            )
+            .map_err(|error| -> Box<dyn Error + Send + Sync> { error.into() })?;
             tools.extend(work.specs());
             Some(work)
         };
-        let instructions = if scratch.is_some() {
+        let instructions = if temporary_workspace.is_some() {
             format!(
                 "{instructions}\n{}",
-                super::prompts::SCRATCH_CONTRIBUTION.text
+                super::prompts::TEMPORARY_WORKSPACE_CONTRIBUTION.text
             )
         } else {
             instructions
@@ -201,7 +206,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             turns: vec![],
         };
         let mut cursor = 0;
-        let limit = if scratch.is_some() { 16 } else { 6 };
+        let limit = if temporary_workspace.is_some() { 16 } else { 6 };
         for round in 0..=limit {
             if transport.workshop_store().is_some()
                 && !input.tools.is_empty()
@@ -233,8 +238,8 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                 if !input.tools.iter().any(|tool| tool.name == call.name) {
                     return Err("unavailable workshop tool".into());
                 }
-                let value = if let Some(work) = &scratch
-                    && call.name == "workspace.scratch.publish"
+                let value = if let Some(work) = &temporary_workspace
+                    && call.name == "workspace.temporary.publish"
                 {
                     match work.run(&lease.run_id, call, cancel.clone()).await {
                         Ok(output) => {
@@ -258,7 +263,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                             serde_json::json!({"content":{"error":error.to_string()},"changed":false})
                         }
                     }
-                } else if let Some(work) = &scratch
+                } else if let Some(work) = &temporary_workspace
                     && required_tools.contains(&call.name)
                 {
                     let digest =

@@ -1,4 +1,4 @@
-//! Filesystem, Shell and portable scratch tool assembly.
+//! Filesystem, Shell and portable temporary workspace tool assembly.
 use crate::*;
 use std::path::PathBuf;
 
@@ -24,15 +24,15 @@ pub(crate) fn local_tools(
 
 /// A fresh working directory, not an OS sandbox. Only trusted, full-access
 /// workshop members may run these tools. Never inherit the daemon project cwd.
-pub struct Scratch {
+pub struct TemporaryWorkspace {
     _dir: tempfile::TempDir,
     tools: Vec<Arc<dyn Tool>>,
     _host: ant3_plugin_host::PluginHost,
     store: Host,
 }
 
-impl Scratch {
-    pub const FILE_LIMIT: usize = ant3_workspace::SCRATCH_FILE_LIMIT;
+impl TemporaryWorkspace {
+    pub const FILE_LIMIT: usize = ant3_workspace::TEMPORARY_WORKSPACE_FILE_LIMIT;
     pub fn enabled(store: &Host) -> bool {
         store.workshop_permissions(AntKind::Worker).is_ok_and(|p| {
             p.mode == Some(permissions::ApprovalMode::FullAccess)
@@ -66,9 +66,9 @@ impl Scratch {
                 super::grants::register_tools(
                     &mut plugin_host,
                     run,
-                    super::factories::scratch_plugin(store, run, dir.path().to_owned()),
+                    super::factories::temporary_workspace_plugin(store, run, dir.path().to_owned()),
                     |name| {
-                        (publish && name == "workspace.scratch.publish")
+                        (publish && name == "workspace.temporary.publish")
                             || required.iter().any(|required| required == name)
                     },
                 )

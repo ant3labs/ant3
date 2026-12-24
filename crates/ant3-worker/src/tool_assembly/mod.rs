@@ -13,7 +13,7 @@ pub(crate) use grants::RunToolPolicy;
 pub(crate) use hosts::{ToolHost, workdir};
 pub(crate) use interaction::Frames;
 pub use interaction::file_runtime_available;
-pub use local::Scratch;
+pub use local::TemporaryWorkspace;
 pub(crate) use local::local_tools;
 
 use crate::{Host, recovery::core_error};

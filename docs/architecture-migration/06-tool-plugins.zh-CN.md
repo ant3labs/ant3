@@ -64,7 +64,7 @@ flowchart TB
 | --- | --- | --- |
 | [ant3-filesystem](../../plugins/tools/ant3-filesystem/) | read、write、edit、apply_patch、find、grep | 原子文件修改、摘要、补丁、分页、目录检索；宿主注入路径解析、文件读取、写锁与变更记录 |
 | [ant3-shell](../../plugins/tools/ant3-shell/) | bash、exec_command、write_stdin | 命令预算、输出截断、进程组、后台会话、输入输出与取消；宿主注入工作区和命令文件变更跟踪 |
-| [ant3-workspace](../../plugins/tools/ant3-workspace/) | platform.workspace.list/read/write/publish/artifacts/read_artifact、publish_file | 规格、参数校验、类型化操作请求、交付回执投影、Scratch 文件发布准备；宿主管理授权、事务、交付物及远端租约传输 |
+| [ant3-workspace](../../plugins/tools/ant3-workspace/) | platform.workspace.list/read/write/publish/artifacts/read_artifact、publish_file | 规格、参数校验、类型化操作请求、交付回执投影、临时工作区文件发布准备；宿主管理授权、事务、交付物及远端租约传输 |
 | [ant3-browser](../../plugins/tools/ant3-browser/) | browser、web_fetch | Obscura 页面运行时、DOM、JavaScript、渲染和指定 URL 获取；web_fetch 由 Browser 插件注册 |
 | [ant3-search](../../plugins/tools/ant3-search/) | web_search、information_sources、information_source_record | 搜索供应商、浏览器搜索适配、来源质量、引用和 Run 内缓存；搜索结果可通过 Browser 读取动态页面 |
 | [ant3-documents](../../plugins/tools/ant3-documents/) | document_read、document_export、render_preview | Office/PDF/ZIP 提取、导出、渲染预览；共享受控 Python 运行时、图片回传与新文件写入 |
@@ -76,7 +76,7 @@ flowchart TB
 
 Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 和 `web_fetch`，Search 注册 `web_search`、`information_sources` 与 `information_source_record`。当前 `web_fetch` 的安全抓取、PDF 提取和 Run 内页面缓存实现仍位于 `ant3-search`，由 Browser 在装配时注册。下一步可将这部分实现文件迁入 Browser，迁移期间不改变工具名和宿主契约。
 
-全部 12 个预制通用工具插件均进入 workspace。Worker 原 actions.rs、actions/web、interaction/files、workspaces/text、workspaces/documents、process.rs、limits.rs 的具体工具实现已迁出；local.rs 缩为宿主装配与 Scratch 生命周期管理。Worker 的 tool_hosts.rs 负责服务注入，workspaces/tools.rs 负责工作区类型化操作到宿主业务服务的适配。
+全部 12 个预制通用工具插件均进入 workspace。Worker 原 actions.rs、actions/web、interaction/files、workspaces/text、workspaces/documents、process.rs、limits.rs 的具体工具实现已迁出；local.rs 缩为宿主装配与临时工作区生命周期管理。Worker 的 tool_hosts.rs 负责服务注入，workspaces/tools.rs 负责工作区类型化操作到宿主业务服务的适配。
 
 工具调用的 Context、结构化 Error、ToolSpec、ToolOutput、ToolProgress、Tool trait 从 Harness 提炼到 Plugin API 的 tool 模块，Harness 重导出这些类型。StaticPlugin::from_tools 复用原插件清单与授权体系，保留原来的实时进度、错误细节和回执。在 MCP Bridge 中保留 AuthorizedRegistry 的 Run 上下文。Session 控制工具通过插件注册后仍由 Harness 的状态机执行暂停和恢复。
 
@@ -108,7 +108,7 @@ Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 
 - 原生 CLI 构建、离线 quickstart、产品既有 `ant3 doctor --harness` 通过。Quickstart 输出 `Ant³: 4 characters.`、`Duplicate delivery reused the settled run: true`。
 - Workspace 依赖边界、工具插件源码 SQLite 访问扫描、Python 操作脚本语法和进度索引检查均通过。
 - 真实隔离 daemon 使用 `/tmp/ant3-stage6-tools.nc130r17` 和端口 51088，`/health` 返回 HTTP 200。临时 Run `3cfcde7c5cc24f9d82d5c17e71e542b5`（worker-ant、原生 Harness、gpt-6.3-astra）结算为 `completed`，八条工具调用回执均无错误。实际调用 update_plan、write、bash、information_sources、platform.workspace.list、read、grep、find。write/read 持有相同摘要，读取 21 字节文本 `Ant3 plugin migration`；bash exit_code=0、stdout=`stage6 shell ok`；workspace.list 返回新文件；grep 命中第 1 行；find 命中文件名；update_plan 返回 updated=true；来源查询返回空列表。模型最终报告与实际工具回执一致。
-- 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端 Scratch 发布未逐项执行真实请求。
+- 隔离 daemon 已正常停止，临时数据库、工作区及临时文件已清理。当前设备的默认 Python 文件运行时未安装，Documents、Media、Image、Analysis 的运行验收待补。Shell 后台会话、文件补丁、Web 外网抓取、Automation 修改、Session 停车/恢复及远端临时工作区发布未逐项执行真实请求。
 - 阶段 5 的 ACP 运行验收已完成。客户端改造及本地安装按已确定顺序留到 App 接入阶段。
 
 工具治理阶段 2 将 Worker 侧的插件工厂、按 Run 授权、调用守卫、宿主适配器和 ACP 上下文导出集中到 `crates/ant3-worker/src/tool_assembly/`。原生 Run 的最终目录由 `RunToolAssembly::register` 生成，通用授权机制由 Plugin Host 提供。

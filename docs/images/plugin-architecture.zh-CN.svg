@@ -262,7 +262,7 @@
 <text x="1192" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-workspace</text>
 <text x="1688" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">工作区与交付</text>
 <text x="1192" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.workspace.{list,read,write}</text>
-<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">publish · artifacts · read_artifact · workspace.scratch.publish</text>
+<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">publish · artifacts · read_artifact · workspace.temporary.publish</text>
 </g>
 <g>
 <rect x="66" y="1898" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>

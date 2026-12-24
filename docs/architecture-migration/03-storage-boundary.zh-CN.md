@@ -50,7 +50,7 @@ flowchart TB
 | `CREATE TABLE`、`CREATE INDEX`、`CREATE VIEW`、`ALTER TABLE` | Storage migrations | 不允许在其他 crate 出现 |
 | schema version 和版本条件 | Storage | 不允许 Platform 注入版本迁移闭包 |
 | 业务查询、插入、更新、删除 | Storage repository/API | 业务层只能调用类型化方法 |
-| 临时表和请求级 scratch 数据 | 发起该请求的业务模块 | 仅限 `TEMP`，不能改变持久 schema |
+| 临时表和请求级临时数据 | 发起该请求的业务模块 | 仅限 `TEMP`，不能改变持久 schema |
 | 外部数据库导入 | Storage migration/import API | Link 只提供旧文件路径和协议数据 |
 | SQLite 连接、事务和锁 | Storage | 上层不得取得裸连接或裸事务 |
 

@@ -127,7 +127,7 @@ impl Drop for CaptureGuard {
     }
 }
 
-// Bounded observations of the default workspace. Private scratch, dependency
+// Bounded observations of the default workspace. Private temporary files, dependency
 // trees and symlinks are excluded. An unavailable snapshot never blocks a command.
 const MAX_SNAPSHOT_ENTRIES: usize = 4096;
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;

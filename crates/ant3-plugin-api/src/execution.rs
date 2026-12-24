@@ -109,7 +109,7 @@ impl Configuration {
             | "workspace.file.write"
             | "workspace.artifact.import"
             | "workspace.artifact.publish"
-            | "workspace.scratch.publish"
+            | "workspace.temporary.publish"
             | "media.export"
             | "image.create"
             | "document.export"
