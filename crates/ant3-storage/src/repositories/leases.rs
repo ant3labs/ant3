@@ -426,7 +426,7 @@ impl crate::Database {
         state: &str,
         report: serde_json::Value,
         at: i64,
-    ) -> PResult<()> {
+    ) -> PResult<bool> {
         self.immediate_transaction(|tx| {
             let (agent, dispatched) = lease_owner_tx(
                 tx,
@@ -442,7 +442,8 @@ impl crate::Database {
             }
             crate::repositories::runs::finish_run_tx(tx, &lease.run_id, &agent, state, report, at)?;
             release_tx(tx, &lease.run_id)?;
-            crate::repositories::lifecycle::reconcile_tx(tx, at)
+            crate::repositories::lifecycle::reconcile_tx(tx, at)?;
+            Ok(crate::repositories::runs::run_state_tx(tx, &lease.run_id)? == "completed")
         })
     }
 

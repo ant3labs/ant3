@@ -483,6 +483,81 @@ impl ToolStats {
     }
 }
 
+fn attach_attempt(attributes: &mut Vec<KeyValue>, attempt: &Value) {
+    for (field, key) in [
+        ("attempt_id", "ant3.model.attempt_id"),
+        ("purpose", "ant3.model.purpose"),
+        ("cache_phase", "ant3.model.cache_phase"),
+        ("model_failure", "ant3.model.failure"),
+    ] {
+        if let Some(value) = attempt[field].as_str() {
+            attributes.push(KeyValue::new(key, value.to_owned()));
+        }
+    }
+    if let Some(queued) = attempt["admission"]["queued_ms"].as_i64() {
+        attributes.push(KeyValue::new("ant3.model.queue_ms", queued));
+    }
+    if let Some(transport) = attempt["transport"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+    {
+        attributes.push(KeyValue::new(
+            "ant3.model.http_attempts",
+            transport.len() as i64,
+        ));
+        if let Some(last) = transport.last() {
+            for (field, key) in [
+                ("sent_at_ms", "ant3.model.sent_at_ms"),
+                ("http_status", "http.response.status_code"),
+                ("first_output_ms", "ant3.model.http_first_output_ms"),
+            ] {
+                if let Some(value) = last[field].as_i64() {
+                    attributes.push(KeyValue::new(key, value));
+                }
+            }
+        }
+    }
+}
+
+fn standalone_attempt(attempt: &Value, at: i64) -> SpanData {
+    let model = attempt["model"].as_str().unwrap_or("model");
+    let mut span = Span {
+        name: format!(
+            "{} · {}",
+            model,
+            attempt["purpose"].as_str().unwrap_or("model")
+        ),
+        kind: "LLM",
+        start: attempt["transport"][0]["sent_at_ms"].as_i64().unwrap_or(at),
+        input: json!({"request_index":attempt["request_index"]}),
+        attributes: vec![KeyValue::new("gen_ai.request.model", model.to_owned())],
+    };
+    attach_attempt(&mut span.attributes, attempt);
+    let usage = &attempt["usage"];
+    span.attributes
+        .push(KeyValue::new("ant3.usage_missing", !usage.is_object()));
+    for (field, key) in [
+        ("input", "gen_ai.usage.input_tokens"),
+        ("output", "gen_ai.usage.output_tokens"),
+        ("cached_input", "gen_ai.usage.cache_read_input_tokens"),
+    ] {
+        if let Some(tokens) = usage[field].as_i64() {
+            span.attributes.push(KeyValue::new(key, tokens));
+        }
+    }
+    if let Some((input, output)) = openai_cost(model, usage) {
+        span.attributes.extend([
+            KeyValue::new("gen_ai.usage.cost", input + output),
+            KeyValue::new("ant3.cost_basis", "openai_standard_usd_estimate"),
+        ]);
+    }
+    span.finish(
+        at,
+        json!({"error":attempt["error"]}),
+        attempt["error"].is_string(),
+    )
+}
+
 fn next_run(
     database: &ant3_storage::Database,
     enabled_at: i64,
@@ -510,7 +585,23 @@ fn next_run(
         output,
         error,
         instructions,
+        auxiliary_attempt,
+        event_at,
+        queued_at,
     } = next;
+    if let Some(body) = auxiliary_attempt {
+        let attempt: Value = serde_json::from_str(&body)?;
+        let mut span = standalone_attempt(&attempt, event_at);
+        span.span_context = context(&root, span_id(&format!("{run}:aux:{seq}")));
+        span.parent_span_id = span_id(&run);
+        span.attributes.extend([
+            KeyValue::new("session.id", conversation_id(database, &root)?),
+            KeyValue::new("ant3.run_id", run),
+            KeyValue::new("ant3.root_id", root),
+            KeyValue::new("ant3.preset", preset),
+        ]);
+        return Ok(Some((seq, vec![span])));
+    }
     let verdict = database.telemetry_run_verdict(&run)?;
 
     let mut session_id = conversation_id(database, &root)?;
@@ -520,7 +611,10 @@ fn next_run(
         kind: "EXECUTOR",
         start,
         input: json!({"task_id":task,"request":text(&json!(instructions))}),
-        attributes: vec![KeyValue::new("ant3.run.state", state.clone())],
+        attributes: vec![
+            KeyValue::new("ant3.run.state", state.clone()),
+            KeyValue::new("ant3.run.queue_ms", (start - queued_at).max(0)),
+        ],
     };
     if let Some(code) = &error {
         agent
@@ -710,6 +804,20 @@ fn next_run(
                     ));
                 }
             }
+            "execution.model_attempt" => {
+                if body["purpose"] == "learning" {
+                    continue;
+                }
+                if body["purpose"] == "compaction" {
+                    spans.push(standalone_attempt(&body, at));
+                } else if let Some(span) = pending.get_mut("model") {
+                    attach_attempt(&mut span.attributes, &body);
+                    if body["error"].is_string() {
+                        let span = pending.remove("model").expect("pending span");
+                        spans.push(span.finish(at, json!({"error":body["error"]}), true));
+                    }
+                }
+            }
             "execution.tool_started" => {
                 let call = &data["call"];
                 let name = call["name"].as_str().unwrap_or("tool");
@@ -770,7 +878,12 @@ fn next_run(
                         ),
                         KeyValue::new("ant3.tool.estimated", elapsed.is_none()),
                     ]);
-                    for (key, value) in [("execution", &receipt["execution"]), ("effect", &receipt["effect"]), ("retry", &receipt["retry"]), ("error_code", &receipt["error"]["code"])] {
+                    for (key, value) in [
+                        ("execution", &receipt["execution"]),
+                        ("effect", &receipt["effect"]),
+                        ("retry", &receipt["retry"]),
+                        ("error_code", &receipt["error"]["code"]),
+                    ] {
                         if let Some(value) = value.as_str() {
                             span.attributes.push(KeyValue::new(format!("ant3.tool.{key}"), value.to_owned()));
                         }
@@ -875,6 +988,8 @@ fn next_run(
                     "run.question" if approval => "wait.approval",
                     "run.question" => "wait.user",
                     "run.paused" => "wait.pause",
+                    "run.waiting" if body["reason"] == "model_capacity" => "wait.model_capacity",
+                    "run.waiting" if body["reason"] == "model_recovery" => "wait.model_recovery",
                     _ => "wait.timer",
                 };
                 pending.insert(

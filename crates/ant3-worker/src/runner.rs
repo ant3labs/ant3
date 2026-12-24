@@ -1,6 +1,6 @@
 use super::recovery::core_error;
 use super::*;
-use ant3_plugin_api::model::{CapacityWait, ModelPurpose};
+use ant3_plugin_api::model::{CapacityAdmission, CapacityWait, ModelPurpose};
 
 fn run_delivery_id(run: &str, resume_count: u32) -> String {
     if resume_count == 0 {
@@ -199,6 +199,7 @@ impl Model for StreamingModel {
         tokio::pin!(future);
         let mut timer = tokio::time::interval(Duration::from_millis(150));
         let mut offset = 0;
+        let mut admitted = None;
         loop {
             let outcome = tokio::select! {
                 result=&mut future=>Some(result),
@@ -215,6 +216,7 @@ impl Model for StreamingModel {
                     ),
                     "model_admitted",
                 )?;
+                admitted = Some(admission);
             }
             let text = live.text_so_far();
             if !live.is_internal() && text.len() > offset {
@@ -229,6 +231,15 @@ impl Model for StreamingModel {
                 offset = text.len();
             }
             if let Some(result) = outcome {
+                record_model_attempt(
+                    &self.store,
+                    &self.run,
+                    &generation,
+                    &self.provider.metadata(),
+                    live,
+                    admitted,
+                    &result,
+                );
                 if !live.is_internal()
                     && !result
                         .as_ref()
@@ -261,6 +272,20 @@ impl Model for StreamingModel {
                 return result;
             }
         }
+    }
+}
+
+pub(super) fn record_model_attempt(
+    store: &Host,
+    run: &str,
+    attempt: &str,
+    model: &Value,
+    live: &LiveOutput,
+    admission: Option<CapacityAdmission>,
+    result: &Result<ModelReply>,
+) {
+    if let Some(attempt) = live.attempt_record(attempt, model, admission, result) {
+        let _ = store.record("execution.model_attempt", run, attempt);
     }
 }
 #[async_trait::async_trait]
@@ -315,6 +340,7 @@ pub(super) async fn execute(
     work: &Value,
     cancel: CancellationToken,
     acp: &AcpExecutors,
+    learning: &mut Option<super::learning::Job>,
 ) -> PResult<Value> {
     let agent = work["instance_id"]
         .as_str()
@@ -706,35 +732,33 @@ pub(super) async fn execute(
     }
     let mut plugin_host = PluginHost::default();
     let frames = Frames::default();
-    let model: Arc<dyn Model> = if preset.protocol == Protocol::Demo && provider.is_err() {
-        {
-            return Err(fault(400, "model_not_configured"));
-        }
-    } else {
-        Arc::new(StreamingModel {
-            frames: frames.clone(),
-            provider: plugin_host
-                .activate_model_for(
-                    ant3_models::plugin(provider?),
-                    run,
-                    ant3_plugin_host::ModelCall {
-                        purpose: if phase == "integrate" || root && phase == "swarm" {
-                            ModelPurpose::Summary
-                        } else {
-                            ModelPurpose::Execution
-                        },
-                        park_run: true,
-                        queued_at_ms: work["model_queued_at_ms"].as_i64(),
+    if preset.protocol == Protocol::Demo && provider.is_err() {
+        return Err(fault(400, "model_not_configured"));
+    }
+    let provider = provider?;
+    let model: Arc<dyn Model> = Arc::new(StreamingModel {
+        frames: frames.clone(),
+        provider: plugin_host
+            .activate_model_for(
+                ant3_models::plugin(provider.clone()),
+                run,
+                ant3_plugin_host::ModelCall {
+                    purpose: if phase == "integrate" || root && phase == "swarm" {
+                        ModelPurpose::Summary
+                    } else {
+                        ModelPurpose::Execution
                     },
-                )
-                .map_err(|error| fault(500, &error))?,
-            workspace: workspace
-                .clone()
-                .filter(|_| audit.is_none() && allows("file.read")),
-            store: store.clone(),
-            run: run.into(),
-        })
-    };
+                    park_run: true,
+                    queued_at_ms: work["model_queued_at_ms"].as_i64(),
+                },
+            )
+            .map_err(|error| fault(500, &error))?,
+        workspace: workspace
+            .clone()
+            .filter(|_| audit.is_none() && allows("file.read")),
+        store: store.clone(),
+        run: run.into(),
+    });
     let cache_scope = if native {
         store.prompt_cache_namespace().ok().map(|namespace| {
             format!(
@@ -821,6 +845,7 @@ pub(super) async fn execute(
         }
     }
     if !tools.is_empty() {
+        initial.sort_unstable();
         registry
             .provide("progressive-tools", Arc::new(initial.clone()))
             .map_err(core_error)?;
@@ -1138,6 +1163,7 @@ pub(super) async fn execute(
         .await
         .map_err(core_error)?;
     let report = super::harness::native_report(report).map_err(core_error)?;
+    let finished = completion_report(serde_json::to_value(&report)?, root);
     if root
         && !cancel.is_cancelled()
         && report.error.is_none()
@@ -1146,22 +1172,13 @@ pub(super) async fn execute(
         && let Some(request) = memory_request
         && std::env::var_os("ANT3_DISABLE_MEMORY_LEARNING").is_none()
     {
-        let outcome = super::learning::extract(
-            store,
-            model.as_ref(),
-            run,
-            request,
-            &report,
-            cancel.child_token(),
-        )
-        .await;
-        let summary = match outcome {
-            Ok(saved) => json!({"saved":saved}),
-            Err(error) => json!({"error":error.1}),
-        };
-        let _ = store.record("memory.extracted", run, summary);
+        *learning = Some(super::learning::Job {
+            provider,
+            request: request.to_owned(),
+            report,
+        });
     }
-    Ok(completion_report(serde_json::to_value(report)?, root))
+    Ok(finished)
 }
 
 fn completion_report(mut report: Value, root: bool) -> Value {

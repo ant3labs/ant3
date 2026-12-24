@@ -343,6 +343,7 @@ impl Ant {
             if !task.skills.is_empty() {
                 names.push("skill_load".into());
             }
+            names.sort_unstable();
             tools.push(ToolSpec {
                 name: "tool_load".into(),
                 description: crate::prompts::TOOL_LOAD_DESCRIPTION.text.into(),
@@ -392,6 +393,9 @@ impl Ant {
         };
         let delivery = serde_json::to_string(&(&ctx.source, &ctx.event_id))
             .map_err(|_| Error::new("protocol"))?;
+        let run_group = ctx.event_id.rsplit_once(":resume:")
+            .filter(|(_, part)| part.parse::<u32>().is_ok())
+            .map_or(ctx.event_id.as_str(), |(run, _)| run).to_owned();
         let mut session = store.load(session_id).await?;
         session.ensure_supported()?;
         if session.active_run.is_some() {
@@ -483,6 +487,7 @@ impl Ant {
         let mut total_cached = Some(0u64);
         let mut generation = Duration::ZERO;
         let mut model_retry_checkpoint = false;
+        let mut undispatched_request = None;
         let mut input_limit_error = None;
         let mut input_limit_repair_attempted = false;
         // Deltas of the model call in flight, kept so an interrupted call still
@@ -530,6 +535,9 @@ impl Ant {
             let round_limit = u64::from(self.limits.rounds);
             'rounds: for round in (0u64..).take_while(|r| round_limit == u64::from(u32::MAX) || *r < round_limit) {
                 if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
+                // Keep the schemas in the same order regardless of which tool
+                // call or skill made an authorized definition visible.
+                tools.sort_by(|left, right| left.name.cmp(&right.name));
                 self.remaining(start)?;
                 let mut input_cursor = 0;
                 if self.user_input {
@@ -589,7 +597,7 @@ impl Ant {
                                 compact_tool_history_v1:false,compact_tool_history_v2:false,
                                 compact_web_history_v1:false,
                                 compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,source_reference_projection:false,
-                                purpose:Some("compaction".into()), run_id:ctx.run_id.clone(), model:model_id.clone(),
+                                purpose:Some("compaction".into()), run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
                             });
@@ -604,6 +612,7 @@ impl Ant {
                                 r=tokio::time::timeout(self.remaining(start)?, model.complete(input,&internal,cancel.clone()))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
                             };
                             if outcome.as_ref().err().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
+                                undispatched_request = session.requests.len().checked_sub(1);
                                 model_retry_checkpoint = durable_model_recovery;
                                 return outcome.map(|_| ());
                             }
@@ -650,7 +659,7 @@ impl Ant {
                     compact_web_history_v1:false,
                     compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,source_reference_projection:true,
                     purpose:None,
-                    run_id:ctx.run_id.clone(), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
+                    run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
                 });
                 let mut input = session.request_input(session.requests.len()-1)?;
@@ -742,6 +751,7 @@ impl Ant {
                 };
                 if outcome.as_ref().err().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
                     // The prepared request is already in the append-only checkpoint.
+                    undispatched_request = session.requests.len().checked_sub(1);
                     model_retry_checkpoint = durable_model_recovery;
                     live_unreported = false;
                     return outcome.map(|_| ());
@@ -1177,6 +1187,9 @@ impl Ant {
         let model_retry_checkpoint = model_retry_checkpoint && !cancel.is_cancelled();
         if model_retry_checkpoint {
             report.metadata["model_retry_checkpoint"] = json!(true);
+            if let Some(index) = undispatched_request {
+                report.metadata["undispatched_request"] = json!(index);
+            }
         }
         session.active_run = None;
         session.active_delivery = None;
@@ -1436,12 +1449,19 @@ impl Ant {
         purpose: &str,
     ) -> Result<Value> {
         use sha2::{Digest, Sha256};
+        let run_group = session.requests.last().and_then(|request| request.run_group.as_deref());
+        let undispatched: BTreeSet<_> = session.completed.values()
+            .filter_map(|report| report.metadata["undispatched_request"].as_u64()).collect();
         let previous = session
             .requests
             .iter()
+            .enumerate()
             .rev()
             .skip(1)
-            .find(|r| r.purpose.is_none());
+            .find(|(index, request)| request.purpose.is_none()
+                && request.run_group.as_deref() == run_group
+                && !undispatched.contains(&(*index as u64)))
+            .map(|(_, request)| request);
         let through = session.compaction.as_ref().map_or(0, |c| c.through);
         let previous_tools = previous.map(|r| {
             r.override_input
@@ -1493,7 +1513,7 @@ impl Ant {
                 .collect::<String>()
         });
         Ok(
-            json!({"purpose":purpose,"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
+            json!({"purpose":purpose,"request_index":session.requests.len().saturating_sub(1),"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
             "tool_count":tools.len(),"tool_schema_bytes":encoded.len(),"tool_fingerprint":Sha256::digest(&encoded).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
             "compaction_generation":compaction_generation,"compaction_through":through}),
         )

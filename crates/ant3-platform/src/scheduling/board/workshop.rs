@@ -3,6 +3,8 @@
 use super::*;
 
 pub use crate::core_host::protocol::board::SwarmAction;
+use crate::core_host::protocol::board::SwarmOpening;
+use ant3_storage::repositories::board_workshop::{WorkshopOpenCommand, WorkshopOpening};
 
 impl Store {
     pub fn swarm_action(&self, run: &str, action: &SwarmAction, key: &str) -> PResult<Value> {
@@ -51,8 +53,48 @@ impl Store {
                 },
             );
         }
-        if matches!(action, SwarmAction::Open { .. }) {
-            return self.swarm_open(run, action, key, &fingerprint);
+        match action {
+            SwarmAction::Open {
+                portable,
+                required_tools,
+                gap_key,
+                title,
+                instructions,
+                acceptance,
+            } => {
+                let item = SwarmOpening {
+                    gap_key: gap_key.clone(),
+                    title: title.clone(),
+                    instructions: instructions.clone(),
+                    acceptance: acceptance.clone(),
+                    required_tools: required_tools.clone(),
+                    portable: *portable == Some(true),
+                };
+                return self.swarm_open(
+                    run,
+                    vec![(json!(gap_key), prepare_open(item))],
+                    false,
+                    key,
+                    &fingerprint,
+                );
+            }
+            SwarmAction::OpenBatch { tasks } => {
+                if tasks.is_empty() || tasks.len() > crate::core_host::limits::BOARD_SPLIT_CHILDREN
+                {
+                    return Err(fault(400, "invalid_swarm_batch"));
+                }
+                let items = tasks
+                    .iter()
+                    .map(|raw| {
+                        let item = serde_json::from_value(raw.clone())
+                            .map_err(|_| fault(400, "invalid_swarm_open_item"))
+                            .and_then(prepare_open);
+                        (json!(raw["gap_key"].as_str()), item)
+                    })
+                    .collect();
+                return self.swarm_open(run, items, true, key, &fingerprint);
+            }
+            _ => {}
         }
         if matches!(action, SwarmAction::Converge { .. }) {
             return self.swarm_converge(run, action, key, &fingerprint);
@@ -66,31 +108,16 @@ impl Store {
     fn swarm_open(
         &self,
         run: &str,
-        action: &SwarmAction,
+        items: Vec<(Value, PResult<WorkshopOpening>)>,
+        batch: bool,
         key: &str,
         fingerprint: &str,
     ) -> PResult<Value> {
-        let SwarmAction::Open {
-            portable,
-            required_tools,
-            gap_key,
-            title,
-            instructions,
-            acceptance,
-        } = action
-        else {
-            unreachable!()
-        };
         let scope = self.database().active_board_scope(run)?;
         let root = scope["root_id"]
             .as_str()
             .ok_or_else(|| fault(403, "board_claim_required"))?;
         let cycle = self.database().workshop_cycle(root)?;
-        let view = self.database().workshop_goal(root)?;
-        let claimed = scope["claimed_task_id"]
-            .as_str()
-            .ok_or_else(|| fault(409, "board_claim_required"))?;
-        crate::core_host::workshop::swarm::validate_action(action, claimed == root, &view)?;
         let settings = self.settings_config()?;
         let (available, average, pending) = self.database().workshop_budget_inputs(root)?;
         let budget = crate::core_host::scheduling::board::split_budget(
@@ -100,37 +127,12 @@ impl Store {
             0,
             settings.energy.unknown_cost,
         );
-        let gap = crate::core_host::workshop::swarm::gap_key(gap_key)?;
-        let ledger = view
-            .get("coverage")
-            .cloned()
-            .unwrap_or_else(|| json!({"supported":0,"limited":0,"unresolved":[],"areas":[]}));
-        crate::core_host::workshop::swarm::open_allowed(
-            &gap,
-            &ledger,
-            view["assists"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-            view["opportunities"].as_array().map_or(0, Vec::len),
-            &budget,
-        )?;
-        validate_required_tools(required_tools, *portable == Some(true))?;
-        let publication =
-            crate::core_host::workshop::swarm::contribution(title, instructions, acceptance);
-        publication.validate()?;
         let scope = format!("swarm:{run}");
         self.database().workshop_open_command(
-            ant3_storage::repositories::board_workshop::WorkshopOpenCommand {
+            WorkshopOpenCommand {
                 run,
                 root,
                 cycle,
-                gap: &gap,
-                title: &publication.title,
-                instructions: &publication.instructions,
-                acceptance: &publication.acceptance,
-                required_tools,
-                portable: *portable == Some(true),
                 max_children: crate::core_host::limits::BOARD_SPLIT_CHILDREN,
                 remaining_energy: budget["remaining_energy"].as_i64().unwrap_or_default(),
                 estimated_child_capacity: budget["estimated_child_capacity"]
@@ -141,6 +143,8 @@ impl Store {
                 fingerprint,
                 at: now(),
             },
+            items,
+            batch,
         )
     }
 
@@ -450,4 +454,23 @@ impl Store {
         }
         Ok(Some(delta))
     }
+}
+
+fn prepare_open(item: SwarmOpening) -> PResult<WorkshopOpening> {
+    let gap = crate::core_host::workshop::swarm::gap_key(&item.gap_key)?;
+    validate_required_tools(&item.required_tools, item.portable)?;
+    let publication = crate::core_host::workshop::swarm::contribution(
+        &item.title,
+        &item.instructions,
+        &item.acceptance,
+    );
+    publication.validate()?;
+    Ok(WorkshopOpening {
+        gap,
+        title: publication.title,
+        instructions: publication.instructions,
+        acceptance: publication.acceptance,
+        required_tools: item.required_tools,
+        portable: item.portable,
+    })
 }

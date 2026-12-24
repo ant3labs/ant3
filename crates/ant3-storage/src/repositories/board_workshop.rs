@@ -375,16 +375,19 @@ pub struct WorkshopChallengeCommand<'a> {
     pub at: i64,
 }
 
+pub struct WorkshopOpening {
+    pub gap: String,
+    pub title: String,
+    pub instructions: String,
+    pub acceptance: String,
+    pub required_tools: Vec<String>,
+    pub portable: bool,
+}
+
 pub struct WorkshopOpenCommand<'a> {
     pub run: &'a str,
     pub root: &'a str,
     pub cycle: i64,
-    pub gap: &'a str,
-    pub title: &'a str,
-    pub instructions: &'a str,
-    pub acceptance: &'a str,
-    pub required_tools: &'a [String],
-    pub portable: bool,
     pub max_children: usize,
     pub remaining_energy: i64,
     pub estimated_child_capacity: i64,
@@ -550,6 +553,115 @@ fn relay_progress_tx(
         }
     }
     Ok(())
+}
+
+fn check_open_scope(tx: &Transaction<'_>, command: &WorkshopOpenCommand<'_>) -> PResult<()> {
+    use crate::repositories::board;
+    let scope =
+        board::scope(tx, command.run)?.ok_or_else(|| crate::fault(403, "board_claim_required"))?;
+    if scope.state != "running" || scope.cancelled {
+        return Err(crate::fault(403, "board_run_not_active"));
+    }
+    let root = board::task_base(tx, &scope.root)?
+        .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
+    if !matches!(
+        root["state"].as_str(),
+        Some("pending" | "running" | "waiting")
+    ) {
+        return Err(crate::fault(403, "board_root_not_active"));
+    }
+    let claimed = scope
+        .claimed
+        .as_deref()
+        .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
+    if !task_owned(tx, claimed, command.run)? {
+        return Err(crate::fault(409, "swarm_requires_active_collaboration"));
+    }
+    if scope.root != command.root || cycle(tx, command.root)? != command.cycle {
+        return Err(crate::fault(409, "swarm_closed_or_split"));
+    }
+    let (_, _, enabled, split) = root_details(tx, command.root, command.cycle)?;
+    if !enabled || split || closing(tx, command.root, command.cycle)? {
+        return Err(crate::fault(409, "swarm_closed_or_split"));
+    }
+    Ok(())
+}
+
+// Rejections are evaluated before the first write so a batch can accept its
+// other items. A storage failure aborts the whole transaction and receipt.
+fn open_workshop_item(
+    tx: &Transaction<'_>,
+    command: &WorkshopOpenCommand<'_>,
+    item: &WorkshopOpening,
+) -> PResult<Value> {
+    use crate::repositories::{board, board_transitions, coverage};
+    let items = gaps(tx, command.root, command.cycle)?;
+    if let Some((task_id, gap, title, state, error, run_id)) =
+        items.iter().find(|(_, gap, _, _, _, _)| gap == &item.gap)
+    {
+        if board::task_tools(tx, task_id)? != item.required_tools {
+            return Err(crate::fault(409, "board_requirements_conflict"));
+        }
+        return Ok(json!({
+            "existing":{"task_id":task_id,"key":gap,"title":title,"state":state,"error":error,"run_id":run_id},
+            "created":false,
+        }));
+    }
+    let areas = coverage::view_rows(tx, command.root, command.cycle)?;
+    if let Some((_, _, status, _)) = areas.iter().find(|(key, _, _, _)| key == &item.gap) {
+        if status != "open" {
+            return Err(crate::fault(409, "coverage_reopen_required"));
+        }
+    } else if areas.len() >= command.max_children {
+        return Err(crate::fault(409, "coverage_capacity_exhausted"));
+    }
+    if coverage::assist_rows(tx, command.root, command.cycle)?
+        .iter()
+        .any(|(key, _, taken_by)| key == &item.gap && taken_by.is_some())
+    {
+        return Err(crate::fault(409, "assist_in_progress"));
+    }
+    if items.len() >= command.max_children
+        || command.remaining_energy <= 0
+        || command.estimated_child_capacity <= 0
+    {
+        return Err(crate::fault(409, "swarm_budget_exhausted"));
+    }
+    let task = uuid::Uuid::new_v4().simple().to_string();
+    board_transitions::insert_task(
+        tx,
+        board_transitions::TaskInsert {
+            id: &task,
+            root: command.root,
+            parent: Some(command.root),
+            title: &item.title,
+            instructions: &item.instructions,
+            acceptance: &item.acceptance,
+            depth: 1,
+            source: None,
+            state: "pending",
+            created_at: command.at,
+        },
+    )?;
+    if !item.required_tools.is_empty() {
+        board::set_required_tools(tx, &task, &item.required_tools)?;
+    }
+    if item.portable {
+        mark_portable(tx, &task)?;
+    }
+    insert_opportunity(
+        tx,
+        &task,
+        command.root,
+        command.cycle,
+        &item.gap,
+        command.run,
+    )?;
+    delete_assist(tx, command.root, command.cycle, &item.gap)?;
+    let opened =
+        json!({"task_id":task,"key":item.gap,"title":item.title,"created":true,"state":"pending"});
+    signal_tx(tx, command.root, command.run, "opened", &opened, command.at)?;
+    Ok(opened)
 }
 
 impl crate::Database {
@@ -800,123 +912,53 @@ impl crate::Database {
         })
     }
 
-    pub fn workshop_open_command(&self, command: WorkshopOpenCommand<'_>) -> PResult<Value> {
+    pub fn workshop_open_command(
+        &self,
+        mut command: WorkshopOpenCommand<'_>,
+        items: Vec<(Value, PResult<WorkshopOpening>)>,
+        batch: bool,
+    ) -> PResult<Value> {
         self.immediate_transaction(|tx| {
-            if let Some(value) = crate::repositories::board_transitions::replay(
-                tx,
-                command.scope,
-                command.key,
-                command.fingerprint,
-            )? {
+            use crate::repositories::board_transitions::{receipt, replay};
+            if let Some(value) = replay(tx, command.scope, command.key, command.fingerprint)? {
                 return Ok(value);
             }
-            let scope = crate::repositories::board::scope(tx, command.run)?
-                .ok_or_else(|| crate::fault(403, "board_claim_required"))?;
-            if scope.state != "running" || scope.cancelled {
-                return Err(crate::fault(403, "board_run_not_active"));
-            }
-            let root_state = crate::repositories::board::task_base(tx, &scope.root)?
-                .and_then(|task| task["state"].as_str().map(str::to_owned))
-                .ok_or_else(|| crate::fault(404, "board_task_not_found"))?;
-            if ["failed", "blocked", "cancelled", "completed"].contains(&root_state.as_str()) {
-                return Err(crate::fault(403, "board_root_not_active"));
-            }
-            let claimed = scope
-                .claimed
-                .as_deref()
-                .ok_or_else(|| crate::fault(409, "board_claim_required"))?;
-            if !task_owned(tx, claimed, command.run)? {
-                return Err(crate::fault(409, "swarm_requires_active_collaboration"));
-            }
-            if scope.root != command.root
-                || cycle(tx, command.root)? != command.cycle
-                || closing(tx, command.root, command.cycle)?
-            {
-                return Err(crate::fault(409, "swarm_closed_or_split"));
-            }
-            let existing = gaps(tx, command.root, command.cycle)?
-                .into_iter()
-                .find(|(_, gap, _, _, _, _)| gap == command.gap);
-            if let Some((task_id, gap, title, state, error, run_id)) = existing {
-                if crate::repositories::board::task_tools(tx, &task_id)? != command.required_tools {
-                    return Err(crate::fault(409, "board_requirements_conflict"));
+            check_open_scope(tx, &command)?;
+            let mut results = Vec::with_capacity(items.len());
+            for (index, (key, item)) in items.into_iter().enumerate() {
+                let result = item.and_then(|item| open_workshop_item(tx, &command, &item));
+                if !batch {
+                    return receipt(tx, command.scope, command.key, command.fingerprint, result?);
                 }
-                return crate::repositories::board_transitions::receipt(
-                    tx,
-                    command.scope,
-                    command.key,
-                    command.fingerprint,
-                    serde_json::json!({
-                        "existing": {"task_id":task_id,"key":gap,"title":title,"state":state,"error":error,"run_id":run_id},
-                        "created": false
-                    }),
-                );
+                let row = match result {
+                    Ok(mut value) => {
+                        let created = value["created"] == true;
+                        if created {
+                            command.estimated_child_capacity =
+                                command.estimated_child_capacity.saturating_sub(1);
+                        } else {
+                            for field in ["task_id", "key", "state"] {
+                                value[field] = value["existing"][field].clone();
+                            }
+                        }
+                        value["status"] = json!(if created { "created" } else { "existing" });
+                        value
+                    }
+                    Err(error) if error.0 == 400 || error.0 == 409 => {
+                        json!({"key":key,"status":"rejected","error":error.1})
+                    }
+                    Err(error) => return Err(error),
+                };
+                let mut row = row;
+                row["index"] = json!(index);
+                results.push(row);
             }
-            let areas = crate::repositories::coverage::view_rows(tx, command.root, command.cycle)?;
-            if let Some((_, _, status, _)) = areas.iter().find(|(key, _, _, _)| key == command.gap) {
-                if status != "open" {
-                    return Err(crate::fault(409, "coverage_reopen_required"));
-                }
-            } else if areas.len() >= command.max_children {
-                return Err(crate::fault(409, "coverage_capacity_exhausted"));
-            }
-            if crate::repositories::coverage::assist_rows(tx, command.root, command.cycle)?
-                .iter()
-                .any(|(key, _, taken_by)| key == command.gap && taken_by.is_some())
-            {
-                return Err(crate::fault(409, "assist_in_progress"));
-            }
-            if gaps(tx, command.root, command.cycle)?.len() >= command.max_children
-                || command.remaining_energy <= 0
-                || command.estimated_child_capacity == 0
-            {
-                return Err(crate::fault(409, "swarm_budget_exhausted"));
-            }
-            let task = uuid::Uuid::new_v4().simple().to_string();
-            crate::repositories::board_transitions::insert_task(
-                tx,
-                crate::repositories::board_transitions::TaskInsert {
-                    id: &task,
-                    root: command.root,
-                    parent: Some(command.root),
-                    title: command.title,
-                    instructions: command.instructions,
-                    acceptance: command.acceptance,
-                    depth: 1,
-                    source: None,
-                    state: "pending",
-                    created_at: command.at,
-                },
-            )?;
-            if !command.required_tools.is_empty() {
-                crate::repositories::board::set_required_tools(tx, &task, command.required_tools)?;
-            }
-            if command.portable {
-                mark_portable(tx, &task)?;
-            }
-            insert_opportunity(
-                tx,
-                &task,
-                command.root,
-                command.cycle,
-                command.gap,
-                command.run,
-            )?;
-            delete_assist(tx, command.root, command.cycle, command.gap)?;
-            let opened = serde_json::json!({
-                "task_id":task,
-                "key":command.gap,
-                "title":command.title,
-                "created":true,
-                "state":"pending"
-            });
-            signal_tx(tx, command.root, command.run, "opened", &opened, command.at)?;
-            crate::repositories::board_transitions::receipt(
+            receipt(
                 tx,
                 command.scope,
                 command.key,
                 command.fingerprint,
-                opened,
+                json!({"items":results}),
             )
         })
     }

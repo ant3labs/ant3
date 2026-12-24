@@ -331,8 +331,14 @@ impl ant3_worker::host::WebHost for Store {
     fn remember_public_page(&self, run: &str, page: PublicPage) {
         self.remember_public_page(run, page)
     }
-    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>> {
-        self.database().web_snapshot_reference(run, reference, searching)
+    fn web_snapshot_reference(
+        &self,
+        run: &str,
+        reference: &str,
+        searching: bool,
+    ) -> PResult<Option<(String, String)>> {
+        self.database()
+            .web_snapshot_reference(run, reference, searching)
     }
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>> {
         self.peer_web_receipt(run, url)
@@ -363,7 +369,7 @@ impl ant3_worker::host::LeaseHost for Store {
     fn begin_run_dispatch(&self, lease: &RunLease) -> PResult<()> {
         self.begin_run_dispatch(lease)
     }
-    fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<()> {
+    fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<bool> {
         self.finish_run_lease(lease, state, report)
     }
     fn for_execution(&self, lease: RunLease) -> ant3_worker::Host {

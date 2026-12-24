@@ -345,6 +345,9 @@ pub fn settle_run_tx(
 ) -> PResult<()> {
     settle_cleanup_tx(tx, run, agent, state, report, at)?;
     let mut settled = serde_json::json!({"instance_id":agent,"state":state});
+    if report["usage"].is_object() {
+        settled["usage"] = report["usage"].clone();
+    }
     #[cfg(debug_assertions)]
     {
         settled["debug_build"] = serde_json::json!(true);

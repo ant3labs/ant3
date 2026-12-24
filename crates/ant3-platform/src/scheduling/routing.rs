@@ -180,6 +180,7 @@ impl Router {
     }
     async fn select(
         &self,
+        store: &Store,
         orchestrator: &dyn PresetRouter,
         task: &Value,
         catalog: &[Value],
@@ -197,17 +198,38 @@ impl Router {
             .as_ref()
             .ok_or_else(|| fault(400, "model_not_configured"))?;
         let child = cancel.child_token();
-        let output = LiveOutput::internal();
+        let output =
+            LiveOutput::internal().with_purpose(ant3_plugin_api::model::ModelPurpose::Routing);
         let result = tokio::select! {
-            _ = cancel.cancelled() => Err(fault(409, "routing_cancelled")),
-            reply = model.complete(input, &output, child.clone()) => {
-                reply.map_err(|error| fault(502, &error.code))
-                    .and_then(|reply| orchestrator.resolve_preset(task["id"].as_str().unwrap(), reply, catalog)
-                        .map_err(|error| fault(error.status, &error.code)))
-            }
+            _ = cancel.cancelled() => Err(ant3::Error::new("routing_cancelled")),
+            reply = model.complete(input, &output, child.clone()) => reply,
         };
         child.cancel();
+        let task_id = task["id"].as_str().unwrap();
+        if let Some(attempt) = output.attempt_record(
+            &uuid::Uuid::new_v4().to_string(),
+            &model.metadata(),
+            output.take_admission(),
+            &result,
+        ) {
+            let _ = store.record("execution.model_attempt", task_id, attempt);
+        }
         result
+            .map_err(|error| {
+                fault(
+                    if error.code == "routing_cancelled" {
+                        409
+                    } else {
+                        502
+                    },
+                    &error.code,
+                )
+            })
+            .and_then(|reply| {
+                orchestrator
+                    .resolve_preset(task_id, reply, catalog)
+                    .map_err(|error| fault(error.status, &error.code))
+            })
     }
     pub fn dispatch_roots(&self, store: &Store, models: &Models) -> PResult<()> {
         if !store.core_enabled()? {
@@ -327,7 +349,8 @@ impl Router {
                     Ok(core) => core,
                     Err(error) => return store.finish_board_route(id, attempt, Some(&error)),
                 };
-                let selection = router.select(orchestrator.as_ref(), &task, &catalog, cancel);
+                let selection =
+                    router.select(&store, orchestrator.as_ref(), &task, &catalog, cancel);
                 tokio::pin!(selection);
                 let choice = loop {
                     tokio::select! {

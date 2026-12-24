@@ -1087,5 +1087,60 @@
     "ko": "요청된 결과를 제공하고 검증합니다. 독립 검토에서는 보존된 근거를 바탕으로 기준 충족 여부를 판단합니다.",
     "ru": "Предоставляет и проверяет запрошенный результат. При независимой проверке оценивает соответствие критериям по зафиксированным данным.",
     "sv": "Levererar och verifierar det begärda resultatet. Vid oberoende granskning bedöms kraven utifrån sparat underlag."
+  },
+  "等待专题结果": {
+    "en": "Waiting for contributions",
+    "es": "Esperando contribuciones",
+    "pt-BR": "Aguardando contribuições",
+    "fr": "En attente de contributions",
+    "de": "Warten auf Beiträge",
+    "ja": "個別タスクの結果を待機中",
+    "ko": "개별 작업 결과 대기 중",
+    "ru": "Ожидание результатов подзадач",
+    "sv": "Väntar på bidrag"
+  },
+  "必要专题未完成": {
+    "en": "A required contribution is unfinished",
+    "es": "Una contribución necesaria está incompleta",
+    "pt-BR": "Uma contribuição necessária está incompleta",
+    "fr": "Une contribution requise est inachevée",
+    "de": "Ein erforderlicher Beitrag ist unvollständig",
+    "ja": "必須の個別タスクが未完了です",
+    "ko": "필수 개별 작업이 완료되지 않았습니다",
+    "ru": "Обязательная подзадача не завершена",
+    "sv": "Ett obligatoriskt bidrag är inte klart"
+  },
+  "已保留部分结果，可继续补查": {
+    "en": "Partial results saved. You can continue the remaining work.",
+    "es": "Resultados parciales guardados. Puedes continuar el trabajo pendiente.",
+    "pt-BR": "Resultados parciais salvos. É possível continuar o trabalho restante.",
+    "fr": "Résultats partiels conservés. Vous pouvez poursuivre le travail restant.",
+    "de": "Teilergebnisse gespeichert. Die übrige Arbeit kann fortgesetzt werden.",
+    "ja": "部分結果を保存しました。残りの作業を続けられます。",
+    "ko": "부분 결과를 저장했습니다. 남은 작업을 계속할 수 있습니다.",
+    "ru": "Частичные результаты сохранены. Оставшуюся работу можно продолжить.",
+    "sv": "Delresultat sparades. Det återstående arbetet kan fortsättas."
+  },
+  "已回传 {} Token": {
+    "en": "{} tokens reported",
+    "es": "{} tokens informados",
+    "pt-BR": "{} tokens informados",
+    "fr": "{} jetons déclarés",
+    "de": "{} gemeldete Token",
+    "ja": "報告されたトークン数 {}",
+    "ko": "보고된 토큰 {}개",
+    "ru": "Получено данных о {} токенах",
+    "sv": "{} rapporterade token"
+  },
+  "命中缓存的输入": {
+    "en": "Cached input",
+    "es": "Entrada en caché",
+    "pt-BR": "Entrada em cache",
+    "fr": "Entrée en cache",
+    "de": "Eingabe aus dem Cache",
+    "ja": "キャッシュ済み入力",
+    "ko": "캐시된 입력",
+    "ru": "Ввод из кеша",
+    "sv": "Cachelagrad indata"
   }
 }

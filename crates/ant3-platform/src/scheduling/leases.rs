@@ -159,7 +159,7 @@ impl Store {
             .renew_run_lease(lease, deadline(at, duration)?, at)
     }
 
-    pub fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<()> {
+    pub fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<bool> {
         if !matches!(state, "completed" | "cancelled" | "failed" | "interrupted") {
             return Err(fault(400, "invalid_run_outcome"));
         }

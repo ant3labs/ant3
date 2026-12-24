@@ -1,6 +1,6 @@
 # Ant³ 蚁群执行稳定性整改方案
 
-2026-12-24 · 第一、二批已实现，第三批待实施
+2026-12-24 · 第一、二、三批已实现
 
 ## 1. 目标与事故基线
 
@@ -113,6 +113,8 @@ Qwen 的应用内子任务调度低于 0.4 秒。专题并发启动后，已完�
 | 长等待释放 Worker 执行名额 | `ant3-worker` · [runner.rs](../crates/ant3-worker/src/runner.rs)、[scheduler.rs](../crates/ant3-worker/src/scheduler.rs)；`ant3-storage` · [runs/settlement.rs](../crates/ant3-storage/src/repositories/runs/settlement.rs)、[leases.rs](../crates/ant3-storage/src/repositories/leases.rs) | 接入第一批的等待与恢复路径，记录服务与等待原因。长退避后释放执行租约，达到恢复条件时重新认领，取消时退出等待并清理模型名额。 |
 
 ### 6.3 第三批 · 分工、上下文与客户端
+
+工作坊通过 `open_batch` 在同一事务中开放独立专题和保存逐项回执。汇总默认读取短结论与证据引用，可按页回查原始报告。Harness 按工具名固定请求中定义的顺序，按 Run 区分首轮、稳定续轮、工具变化和压缩。模型请求事件保留获得容量、HTTP 发送、首次输出及供应商用量。Mac 和 iOS 使用共享活动项呈现等待、部分产出、依赖失败和已回传用量。
 
 | 改动 | Cargo crate 或客户端与文件 | 要改的行为 |
 | --- | --- | --- |

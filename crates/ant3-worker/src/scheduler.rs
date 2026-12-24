@@ -78,6 +78,7 @@ async fn run_workers(
     WorkerServices { acp, work_gate }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
+    let learning_slot = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let worker_id = new_id();
     loop {
         if shutdown.is_cancelled() {
@@ -120,7 +121,10 @@ async fn run_workers(
                     let store = store.clone();
                     let cancellations = cancellations.clone();
                     let models = active_models;
+                    let learning_slot = learning_slot.clone();
+                    let learning_cancel = shutdown.child_token();
                     tasks.spawn(async move {
+                        let mut learning = None;
                         let outcome = match store.begin_run_dispatch(&lease) {
                             Err(error) if error.1 == "run_dispatch_cancelled" => {
                                 Err(fault(409, "cancelled"))
@@ -146,6 +150,7 @@ async fn run_workers(
                                             &payload,
                                             cancel.clone(),
                                             &executors,
+                                            &mut learning,
                                         )
                                         .await
                                     }
@@ -166,8 +171,23 @@ async fn run_workers(
                             Some(_) => "failed",
                         };
                         cancellations.lock().await.remove(&run);
-                        if let Err(error) = store.finish_run_lease(&lease, state, report) {
-                            eprintln!("Cannot settle {run}: {error}");
+                        match store.finish_run_lease(&lease, state, report) {
+                            Ok(true) if let Some(job) = learning => {
+                                if let Ok(permit) = learning_slot.try_acquire_owned() {
+                                    tokio::spawn(async move {
+                                        let _permit = permit;
+                                        job.run(store, run, learning_cancel).await;
+                                    });
+                                } else {
+                                    let _ = store.record(
+                                        "memory.extracted",
+                                        &run,
+                                        json!({"skipped":"busy"}),
+                                    );
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(error) => eprintln!("Cannot settle {run}: {error}"),
                         }
                     });
                     continue;

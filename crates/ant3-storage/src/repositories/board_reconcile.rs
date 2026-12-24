@@ -117,7 +117,25 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
             super::board_transitions::set_result(tx, &task, report.as_deref())?;
         }
         BoardMutation::Settle { task, state, error } => {
+            let previous = super::board::task_base(tx, &task)?;
+            if previous.as_ref().is_some_and(|value| {
+                value["state"] == state && value["error"].as_str() == error.as_deref()
+            }) {
+                return Ok(());
+            }
             super::board_transitions::settle(tx, &task, &state, error.as_deref(), now())?;
+            if let Some(previous) = previous {
+                let partial = &previous["result"];
+                super::events::append_tx(
+                    tx,
+                    "board.task_settled",
+                    &task,
+                    &serde_json::json!({"state":state,"error":error,"run_id":previous["run_id"],
+                        "partial_delivery":partial["partial_delivery"].is_object(),
+                        "partial_output":partial_output(partial)}),
+                    now(),
+                )?;
+            }
         }
         BoardMutation::ActivateChildren { task, run } => {
             let count = super::board_transitions::activate_children(tx, &task, &run)?;
@@ -277,15 +295,18 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 ) {
                     return Ok(());
                 }
+                let mut output = None;
                 if let Some(report) = &failure.partial_report {
                     super::board_transitions::set_result(tx, &root, Some(report))?;
+                    output = partial_output(&serde_json::from_str(report)?);
                 }
                 super::board_transitions::settle(tx, &root, "failed", Some(&failure.error), now())?;
                 super::events::append_tx(
                     tx,
                     "board.task_settled",
                     &root,
-                    &serde_json::json!({"state":"failed","error":failure.error,"partial_delivery":failure.partial_report.is_some()}),
+                    &serde_json::json!({"state":"failed","error":failure.error,
+                        "partial_delivery":failure.partial_report.is_some(),"partial_output":output}),
                     now(),
                 )?;
                 return Ok(());
@@ -331,6 +352,17 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
         }
     }
     Ok(())
+}
+
+fn partial_output(report: &Value) -> Option<String> {
+    report["partial_delivery"].is_object().then(|| {
+        report["output"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(1200)
+            .collect()
+    })
 }
 
 impl crate::Database {

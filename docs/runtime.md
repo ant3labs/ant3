@@ -46,6 +46,8 @@ Provider capacity and rate-limit responses reduce the group's active ceiling and
 
 A native Run that would spend more than five seconds waiting for capacity saves its session and parks with reason `model_capacity`. The existing lease transaction releases the worker slot. The persisted wait keeps the capacity group, queue timestamp and deadline. On re-claim, the Run continues without repeating confirmed tool operations or spending a provider recovery attempt on queue admission. Plain queue saturation is rechecked on a short timer. During a known cooldown the Run uses the cooldown deadline. External ACP model queues belong to their executors.
 
+The native Worker records each admitted model call as `execution.model_attempt`, linked to its Run and request index. It records queue time separately from HTTP sends and the time to the first observed output. Providers can send multiple HTTP requests for one model call, and each send has its own timing. Usage and cache counters are populated from the provider reply when available. The task timeline shows reported usage separately from the terminal state. Private learning is bounded background work scheduled after the Run settles and carries separate usage.
+
 ### Task questions and operator updates
 
 Native model runs can use `session.ask_user` to ask one question with up to five optional choices. Only the asking run parks. A reply targets its question ID and records the answer and wakeup in one transaction. The same run resumes with the answer and its existing receipts. Duplicate submissions share the original command receipt. On restart an answered turn can be queued again if no tool dispatch was recorded.

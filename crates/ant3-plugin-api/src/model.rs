@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
     Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{code}")]
@@ -132,6 +133,15 @@ pub struct CapacityAdmission {
     pub limit: usize,
     pub total_in_flight: usize,
     pub total_limit: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TransportAttempt {
+    pub sent_at_ms: u64,
+    pub first_output_ms: Option<u64>,
+    pub http_status: Option<u16>,
+    #[serde(skip)]
+    started: Instant,
 }
 
 pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;
@@ -280,8 +290,67 @@ pub struct LiveOutput {
     metadata: Mutex<Value>,
     purpose: Option<ModelPurpose>,
     admission: Mutex<Option<CapacityAdmission>>,
+    attempts: Mutex<Vec<TransportAttempt>>,
+    observing_first_output: AtomicBool,
 }
 impl LiveOutput {
+    /// Record usage and transport facts without model text, request bodies or credentials.
+    pub fn attempt_record(
+        &self,
+        id: &str,
+        model: &Value,
+        admission: Option<CapacityAdmission>,
+        result: &Result<ModelReply>,
+    ) -> Option<Value> {
+        let transport = self.take_transport_attempts();
+        if transport.is_empty() && admission.is_none() {
+            return None;
+        }
+        let cache = self.metadata();
+        let error = result.as_ref().err();
+        Some(json!({
+            "attempt_id":id,"model":model["model"],"protocol":model["protocol"],
+            "purpose":admission.as_ref().map(|entry| entry.purpose).or(self.purpose()),
+            "request_index":cache["request_index"],"cache_phase":cache["cache_phase"],
+            "admission":admission,"transport":transport,
+            "usage":result.as_ref().ok().and_then(|reply| reply.usage.as_ref()),
+            "error":error.map(|error| &error.code),"model_failure":error.and_then(FailureKind::from_error),
+        }))
+    }
+
+    pub fn request_sent(&self) {
+        if let Ok(mut attempts) = self.attempts.lock() {
+            attempts.push(TransportAttempt {
+                sent_at_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64,
+                first_output_ms: None,
+                http_status: None,
+                started: Instant::now(),
+            });
+            self.observing_first_output.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn response_status(&self, status: u16) {
+        if let Some(attempt) = self.attempts.lock().unwrap().last_mut() {
+            attempt.http_status = Some(status);
+        }
+    }
+
+    pub fn first_output(&self) {
+        if self.observing_first_output.swap(false, Ordering::Relaxed)
+            && let Some(attempt) = self.attempts.lock().unwrap().last_mut()
+        {
+            attempt.first_output_ms = Some(attempt.started.elapsed().as_millis() as u64);
+        }
+    }
+
+    pub fn take_transport_attempts(&self) -> Vec<TransportAttempt> {
+        self.observing_first_output.store(false, Ordering::Relaxed);
+        std::mem::take(&mut *self.attempts.lock().unwrap())
+    }
     pub fn with_purpose(mut self, purpose: ModelPurpose) -> Self {
         self.purpose = Some(purpose);
         self
@@ -334,6 +403,9 @@ impl LiveOutput {
     }
     pub fn record_fragment(&self, delta: &str) {
         if !delta.is_empty() {
+            if self.observing_first_output.load(Ordering::Relaxed) {
+                self.first_output();
+            }
             self.activity
                 .fetch_add(delta.len() as u64, Ordering::Relaxed);
         }

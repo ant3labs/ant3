@@ -220,7 +220,12 @@ pub trait WebHost: Send + Sync {
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
     fn remember_public_page(&self, run: &str, page: PublicPage);
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>>;
-    fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>>;
+    fn web_snapshot_reference(
+        &self,
+        run: &str,
+        reference: &str,
+        searching: bool,
+    ) -> PResult<Option<(String, String)>>;
 }
 
 pub trait ApprovalHost: Send + Sync {
@@ -237,7 +242,7 @@ pub trait LeaseHost: Send + Sync {
     fn claim_run_lease(&self, worker_id: &str, duration: Duration) -> PResult<Option<ClaimedRun>>;
     fn renew_run_lease(&self, lease: &RunLease, duration: Duration) -> PResult<()>;
     fn begin_run_dispatch(&self, lease: &RunLease) -> PResult<()>;
-    fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<()>;
+    fn finish_run_lease(&self, lease: &RunLease, state: &str, report: Value) -> PResult<bool>;
     fn for_execution(&self, lease: RunLease) -> Host;
     fn record(&self, kind: &str, subject: &str, body: Value) -> PResult<()>;
     fn charge_turn(&self, root: &str, run: &str, cost: i64) -> PResult<()>;

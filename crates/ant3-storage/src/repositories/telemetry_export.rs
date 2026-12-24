@@ -32,6 +32,9 @@ pub struct TelemetryRun {
     pub output: Option<String>,
     pub error: Option<String>,
     pub instructions: Option<String>,
+    pub auxiliary_attempt: Option<String>,
+    pub event_at: i64,
+    pub queued_at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -125,14 +128,17 @@ impl Database {
                         i.preset_name,coalesce(m.root_id,t.root_id,r.id),
                         coalesce(m.claimed_task_id,m.task_id,v.task_id),
                         substr(json_extract(r.report,'$.output'),1,4097),
-                        json_extract(r.report,'$.error.code'),substr(t.instructions,1,4097)
+                        json_extract(r.report,'$.error.code'),substr(t.instructions,1,4097),
+                        CASE WHEN e.kind='execution.model_attempt' THEN e.body END,e.at,r.created_at
                  FROM events e JOIN runs r ON e.subject=r.id JOIN instances i ON i.id=r.instance_id
                  LEFT JOIN board_members m ON m.run_id=r.id
                  LEFT JOIN board_verifications v ON v.run_id=r.id
                  LEFT JOIN board_tasks t ON t.id=coalesce(m.claimed_task_id,m.task_id,v.task_id)
                  WHERE e.seq>(SELECT last_seq FROM otel_export WHERE id=?2 AND enabled=1 AND enabled_at=?1)
-                    AND e.kind='run.settled'
-                    AND coalesce(json_extract(e.body,'$.debug_build'),0)=?2
+                    AND ((e.kind='run.settled' AND coalesce(json_extract(e.body,'$.debug_build'),0)=?2)
+                        OR (e.kind='execution.model_attempt' AND json_extract(e.body,'$.purpose')='learning'
+                            AND EXISTS (SELECT 1 FROM events d WHERE d.subject=r.id AND d.kind='run.settled'
+                                AND coalesce(json_extract(d.body,'$.debug_build'),0)=?2)))
                     AND r.created_at>=?1 AND r.finished_at IS NOT NULL
                  ORDER BY e.seq LIMIT 1",
                 params![enabled_at, debug],
@@ -149,6 +155,9 @@ impl Database {
                         output: row.get(8)?,
                         error: row.get(9)?,
                         instructions: row.get(10)?,
+                        auxiliary_attempt: row.get(11)?,
+                        event_at: row.get(12)?,
+                        queued_at: row.get(13)?,
                     })
                 },
             )
@@ -173,7 +182,7 @@ impl Database {
         let mut events = connection.prepare(
             "SELECT kind,at,body FROM events WHERE subject=? AND kind IN (
                 'execution.profile','execution.started','execution.text_delta','execution.plan_updated',
-                'execution.model_started','execution.model_completed','execution.tool_started',
+                'execution.model_started','execution.model_completed','execution.model_attempt','execution.tool_started',
                 'execution.tool_completed','execution.skill_loaded','run.input_applied',
                 'run.transferred','run.paused','run.resumed','run.waiting','run.question',
                 'run.question_expired','knowledge.recall','knowledge.write','research.demand',

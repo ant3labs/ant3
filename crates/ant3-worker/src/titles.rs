@@ -46,7 +46,7 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
                 },
             )
             .map_err(|error| ant3_storage::error::fault(500, &error))?;
-            generate(&hosted, request, &job.attachments).await
+            generate(store, &job.task, &hosted, request, &job.attachments).await
         }
         None => None,
     };
@@ -54,7 +54,13 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
     Ok(true)
 }
 
-async fn generate(model: &dyn Model, request: &str, attachments: &[String]) -> Option<String> {
+async fn generate(
+    store: &Host,
+    task: &str,
+    model: &dyn Model,
+    request: &str,
+    attachments: &[String],
+) -> Option<String> {
     let input = ModelInput {
         system: super::prompts::TITLE.text.into(),
         text: json!({
@@ -67,14 +73,24 @@ async fn generate(model: &dyn Model, request: &str, attachments: &[String]) -> O
     };
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
-    let output = LiveOutput::internal().with_max_output_tokens(256);
+    let output = LiveOutput::internal()
+        .with_max_output_tokens(256)
+        .with_purpose(ant3_plugin_api::model::ModelPurpose::Title);
     let result = tokio::time::timeout(
         Duration::from_secs(3),
         model.complete(input, &output, cancel.clone()),
     )
-    .await;
+    .await
+    .unwrap_or_else(|_| Err(ant3::Error::new("title_model_timeout")));
+    if let Some(attempt) = output.attempt_record(
+        &uuid::Uuid::new_v4().to_string(),
+        &model.metadata(),
+        output.take_admission(),
+        &result,
+    ) {
+        let _ = store.record("execution.model_attempt", task, attempt);
+    }
     result
-        .ok()?
         .ok()
         .filter(|reply| reply.calls.is_empty())
         .map(|reply| reply.text)

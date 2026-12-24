@@ -84,7 +84,7 @@ impl Provider {
         {
             body["prompt_cache_key"] = json!(key);
         }
-        let mut response = self.send_model_request(path, &body, &cancel).await?;
+        let mut response = self.send_model_request(path, &body, live, &cancel).await?;
         if body.get("prompt_cache_key").is_some() && matches!(response.status().as_u16(), 400 | 422)
         {
             let status = response.status().as_u16();
@@ -98,7 +98,7 @@ impl Provider {
             self.cache_key_rejected
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             body.as_object_mut().unwrap().remove("prompt_cache_key");
-            response = self.send_model_request(path, &body, &cancel).await?;
+            response = self.send_model_request(path, &body, live, &cancel).await?;
         }
         self.decode_response(response, streaming, &names, live, cancel)
             .await
@@ -108,6 +108,7 @@ impl Provider {
         &self,
         path: &str,
         body: &Value,
+        live: &LiveOutput,
         cancel: &CancellationToken,
     ) -> Result<reqwest::Response> {
         let mut request = self.client.post(format!("{}/{path}", self.base)).json(body);
@@ -122,7 +123,12 @@ impl Provider {
         tokio::select! {
             biased;
             _=cancel.cancelled()=>Err(Error::new("cancelled")),
-            response=request.send()=>response.map_err(network_error),
+            response=async {
+                live.request_sent();
+                let response = request.send().await.map_err(network_error)?;
+                live.response_status(response.status().as_u16());
+                Ok(response)
+            }=>response,
         }
     }
 
@@ -159,6 +165,9 @@ impl Provider {
                 .is_some_and(|v| v.starts_with("text/event-stream"))
         {
             let mut reply = streaming::receive(response, &self.protocol, live, cancel).await?;
+            if !reply.text.is_empty() || !reply.calls.is_empty() || reply.reasoning.is_some() {
+                live.first_output();
+            }
             for call in &mut reply.calls {
                 if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
                     call.name = original.clone();
@@ -185,6 +194,9 @@ impl Provider {
         let body =
             serde_json::from_slice(&bytes).map_err(|_| Error::new("provider_protocol_error"))?;
         let mut reply = crate::wire::decode(&self.protocol, body)?;
+        if !reply.text.is_empty() || !reply.calls.is_empty() || reply.reasoning.is_some() {
+            live.first_output();
+        }
         for call in &mut reply.calls {
             if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
                 call.name = original.clone();

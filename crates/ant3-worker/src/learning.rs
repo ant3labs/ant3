@@ -2,6 +2,29 @@
 use super::*;
 use ant3_plugin_api::learning::Evidence;
 
+pub(super) struct Job {
+    pub provider: std::sync::Arc<ant3_models::Provider>,
+    pub request: String,
+    pub report: Report,
+}
+
+impl Job {
+    pub(super) async fn run(self, store: Host, run: String, cancel: CancellationToken) {
+        let result =
+            match ant3_plugin_host::HostedModel::new(ant3_models::plugin(self.provider), &run) {
+                Ok(model) => {
+                    extract(&store, &model, &run, &self.request, &self.report, cancel).await
+                }
+                Err(error) => Err(fault(500, &error)),
+            };
+        let summary = match result {
+            Ok(saved) => json!({"saved":saved}),
+            Err(error) => json!({"error":error.1}),
+        };
+        let _ = store.record("memory.extracted", &run, summary);
+    }
+}
+
 fn safe(value: &str, limit: usize) -> bool {
     ant3_plugin_api::security::safe_memory_text(value, limit)
 }
@@ -67,7 +90,7 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
     }
 }
 
-pub(super) async fn extract(
+async fn extract(
     store: &Host,
     model: &dyn Model,
     run: &str,
@@ -94,13 +117,24 @@ pub(super) async fn extract(
     let live = LiveOutput::internal()
         .with_max_output_tokens(640)
         .with_purpose(ant3_plugin_api::model::ModelPurpose::Learning);
-    let reply = tokio::select! {
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let result = tokio::select! {
         biased;
-        _=cancel.cancelled()=>return Ok(0),
+        _=cancel.cancelled()=>Err(Error::new("cancelled")),
         result=tokio::time::timeout(Duration::from_secs(8),model.complete(input,&live,cancel.clone()))=>result
-            .map_err(|_|fault(408,"memory_timeout"))?
-            .map_err(|_|fault(502,"memory_model_failed"))?,
+            .unwrap_or_else(|_| Err(Error::new("memory_timeout"))),
     };
+    let admission = live.take_admission();
+    super::runner::record_model_attempt(
+        store,
+        run,
+        &attempt,
+        &model.metadata(),
+        &live,
+        admission,
+        &result,
+    );
+    let reply = result.map_err(|error| fault(502, &error.code))?;
     if !reply.calls.is_empty() || cancel.is_cancelled() {
         return Ok(0);
     }

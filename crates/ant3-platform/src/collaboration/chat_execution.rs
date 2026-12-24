@@ -224,8 +224,12 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     if let Some(exit) = exit.filter(|exit| *exit != 0) {
         action.push_section("退出码", &exit.to_string(), true, false);
     }
-    action.json_section("返回结果", completed.then(|| data.get("output")).flatten())
-        .json_section("执行回执", data.get("receipt").filter(|receipt| receipt.is_object()))
+    action
+        .json_section("返回结果", completed.then(|| data.get("output")).flatten())
+        .json_section(
+            "执行回执",
+            data.get("receipt").filter(|receipt| receipt.is_object()),
+        )
 }
 
 fn acp_tool(update: &Value, turn: &str) -> Action {
@@ -284,8 +288,14 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
             false,
         )
         .section("路径", raw_input["path"].as_str(), true)
-        .json_section("输入参数", update.get("rawInput").filter(|value| !value.is_null()))
-        .json_section("返回结果", update.get("rawOutput").filter(|value| !value.is_null()))
+        .json_section(
+            "输入参数",
+            update.get("rawInput").filter(|value| !value.is_null()),
+        )
+        .json_section(
+            "返回结果",
+            update.get("rawOutput").filter(|value| !value.is_null()),
+        )
         .section(
             "输出",
             raw_output
@@ -452,9 +462,35 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         "run.waiting" if body["reason"] == "model_capacity" => {
             Action::new("activity", "等待模型容量")
         }
-        "run.waiting" if body["reason"] == "model_recovery" => {
-            Action::new("activity", "模型响应中断，等待恢复")
-                .section("错误", error(&body["error"]), false)
+        "run.waiting" if body["reason"] == "model_recovery" => Action::new(
+            "activity",
+            "模型响应中断，等待恢复",
+        )
+        .section("错误", error(&body["error"]), false),
+        "board.swarm_wait" | "board.children_activated" => Action::new("activity", "等待专题结果"),
+        "board.task_settled" if body["error"] == "board_child_failed" => {
+            Action::new("error", "必要专题未完成").status("failed")
+        }
+        "board.task_settled" if body["partial_delivery"] == true => Action::new(
+            "activity",
+            "已保留部分结果，可继续补查",
+        )
+        .section("结果", body["partial_output"].as_str(), false),
+        "run.settled" if body["usage"].is_object() => {
+            let usage = &body["usage"];
+            let total = usage["input"]
+                .as_u64()?
+                .saturating_add(usage["output"].as_u64()?);
+            Action::new("activity", "已回传 {} Token")
+                .argument(total)
+                .section(
+                    "命中缓存的输入",
+                    usage["cached_input"]
+                        .as_u64()
+                        .map(|tokens| tokens.to_string())
+                        .as_deref(),
+                    false,
+                )
         }
         "run.resumed" => Action::new("activity", "等待结束，继续执行"),
         "run.paused" => Action::new("activity", "执行已暂停，可以补充要求后继续"),

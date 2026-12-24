@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum CoverageStatus {
@@ -30,6 +31,9 @@ pub enum SwarmAction {
         instructions: String,
         acceptance: String,
     },
+    OpenBatch {
+        tasks: Vec<Value>,
+    },
     Offer {
         gap_key: String,
         title: String,
@@ -53,6 +57,19 @@ pub enum SwarmAction {
     Converge {
         reason: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwarmOpening {
+    pub gap_key: String,
+    pub title: String,
+    pub instructions: String,
+    pub acceptance: String,
+    #[serde(default)]
+    pub portable: bool,
+    #[serde(default)]
+    pub required_tools: Vec<String>,
 }
 
 pub const REQUIRED_TOOLS: &[&str] = &[

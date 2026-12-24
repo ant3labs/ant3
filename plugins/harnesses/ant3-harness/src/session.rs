@@ -1,6 +1,9 @@
 //! Portable conversation checkpoints. Storage implementations must atomically
 //! compare revisions; a stale writer must never overwrite another turn.
-use crate::{Call, Error, ModelInput, Observation, Report, Result, ToolExecution, ToolOutput, ToolProgress, ToolReceipt, ToolSpec, Turn};
+use crate::{
+    Call, Error, ModelInput, Observation, Report, Result, ToolExecution, ToolOutput, ToolProgress,
+    ToolReceipt, ToolSpec, Turn,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -68,6 +71,8 @@ pub struct RequestRecord {
     #[serde(default)]
     pub override_input: Option<ModelInput>,
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_group: Option<String>,
     pub model: String,
     pub model_metadata: Value,
     pub system: String,
@@ -360,8 +365,15 @@ impl Session {
         if r.source_reference_projection {
             for turn in &mut input.turns {
                 if let Turn::Tools(items) = turn {
-                    for item in items.iter_mut().filter(|item| matches!(item.call.name.as_str(), "web.read" | "web.search" | "browser")) {
-                        if let Some(fields) = item.output.content.as_object_mut() { fields.remove("digest"); }
+                    for item in items.iter_mut().filter(|item| {
+                        matches!(
+                            item.call.name.as_str(),
+                            "web.read" | "web.search" | "browser"
+                        )
+                    }) {
+                        if let Some(fields) = item.output.content.as_object_mut() {
+                            fields.remove("digest");
+                        }
                     }
                 }
             }

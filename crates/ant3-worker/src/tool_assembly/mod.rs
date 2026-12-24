@@ -221,7 +221,19 @@ impl RunToolAssembly<'_> {
         // Specialized capabilities remain available through gradual loading.
         let initial = names
             .iter()
-            .filter(|name| policy.audit || INITIAL_WORK_TOOLS.contains(&name.as_str()))
+            .filter(|name| {
+                policy.audit
+                    || INITIAL_WORK_TOOLS.contains(&name.as_str())
+                    || policy.board
+                        && !policy.solo
+                        && matches!(
+                            name.as_str(),
+                            "core.board.list"
+                                | "core.board.result"
+                                | "core.board.split"
+                                | "core.swarm.manage"
+                        )
+            })
             .cloned()
             .collect();
         let mut available = names.clone();

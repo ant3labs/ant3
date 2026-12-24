@@ -21,7 +21,6 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
         .unwrap_or_default();
     let mut result = json!({"observation_count": observations.len()});
     for key in [
-        "output",
         "summary",
         "error",
         "completion_kind",
@@ -30,6 +29,18 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
     ] {
         if let Some(value) = report.get(key) {
             result[key] = value.clone();
+        }
+    }
+    if let Some(output) = report.get("output") {
+        if excerpts {
+            result["output"] = output.clone();
+        } else if let Some(text) = output.as_str() {
+            let preview: String = text.chars().take(1200).collect();
+            if preview.len() < text.len() {
+                result["output_truncated"] = json!(true);
+                result["output_characters"] = json!(text.chars().count());
+            }
+            result["output"] = json!(preview);
         }
     }
     let mut evidence = Vec::new();
@@ -67,6 +78,21 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                 item["digest"] = content["digest"].clone();
                 item["source_ref"] = receipt["references"]["source_ref"].clone();
                 item["source_status"] = content["source_status"].clone();
+                if !excerpts {
+                    item["truncated"] =
+                        json!(content["truncated"] == true || content["source_truncated"] == true);
+                    if !seen_passages.insert((
+                        content
+                            .get("source")
+                            .unwrap_or(&content["url"])
+                            .as_str()
+                            .unwrap_or_default(),
+                        content["digest"].as_str().unwrap_or_default(),
+                        "",
+                    )) {
+                        continue;
+                    }
+                }
                 if excerpts && let Some(text) = content["text"].as_str() {
                     let center = content["match_byte"]
                         .as_u64()
@@ -78,6 +104,22 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                     item["excerpt"] = json!(
                         &text[start..text.floor_char_boundary((start + 768).min(text.len()))]
                     );
+                }
+            }
+            "web.read" | "web.search" | "browser" if !excerpts => {
+                if let Some(code) = receipt["error"]["code"]
+                    .as_str()
+                    .or_else(|| content["error"].as_str())
+                {
+                    item["error"] = json!(code);
+                } else if content["found"] == false
+                    || content["results"].as_array().is_some_and(Vec::is_empty)
+                {
+                    item["source_status"] = json!("empty");
+                } else if content["source_status"] == "unreadable" {
+                    item["source_status"] = json!("unreadable");
+                } else {
+                    continue;
                 }
             }
             "shell.run" | "shell.start" | "shell.session" if receipt["exit_code"].is_number() => {
