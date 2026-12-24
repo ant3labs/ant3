@@ -2,9 +2,12 @@
 
 use super::state::{finish_context_tx, paused_tx, resume_count_tx, set_waiting_tx};
 use crate::PResult;
+use ant3_plugin_api::model::FailureKind;
 use serde_json::{Value, json};
 
 const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
+const MODEL_RECOVERY_DELAYS_SECONDS: [u64; 2] = [5, 20];
+const MAX_AUTOMATIC_RETRY_AFTER_SECONDS: u64 = 120;
 
 /// Apply the execution report and settle or park the run in one transaction.
 ///
@@ -100,6 +103,30 @@ pub fn finish_run_tx(
             fields.remove("wait");
             fields.remove("question");
         }
+    } else if state == "failed" && report["metadata"]["model_retry_checkpoint"] == true {
+        if cancelled {
+            state = "cancelled";
+            report["error"] = json!({"code":"cancelled"});
+        } else if !pause_requested && let Some(wake_at) = model_recovery_deadline(&report, at) {
+            let attempts = report["model_recovery_attempts"]
+                .as_u64()
+                .unwrap_or_default()
+                + 1;
+            let kind = report["error"]["details"]["model_failure"].clone();
+            report["model_recovery_attempts"] = json!(attempts);
+            report["wait"] =
+                json!({"wake_at_ms":wake_at,"reason":"model_recovery","model_failure":kind});
+            set_waiting_tx(tx, run, &report, Some(wake_at))?;
+            crate::repositories::events::append_tx(
+                tx,
+                "run.waiting",
+                run,
+                &json!({"instance_id":agent,"wake_at_ms":wake_at,"reason":"model_recovery",
+                    "model_failure":kind,"attempt":attempts,"error":report["error"]}),
+                at,
+            )?;
+            return Ok(());
+        }
     } else if state == "completed" && !report["wait"].is_null() {
         let wake_at_ms = report["wait"]["wake_at_ms"]
             .as_i64()
@@ -131,11 +158,35 @@ pub fn finish_run_tx(
     crate::repositories::runs::settle_run_tx(tx, run, agent, state, &report, at)
 }
 
+fn model_recovery_deadline(report: &Value, at: i64) -> Option<i64> {
+    let details = &report["error"]["details"];
+    if !FailureKind::from_details(details)?.can_resume() {
+        return None;
+    }
+    if report["observations"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item["receipt"]["effect"] == "unknown" || item["receipt"]["execution"] == "unknown"
+        })
+    }) {
+        return None;
+    }
+    let attempts = report["model_recovery_attempts"]
+        .as_u64()
+        .unwrap_or_default();
+    let delay = *MODEL_RECOVERY_DELAYS_SECONDS.get(usize::try_from(attempts).ok()?)?;
+    let retry_after = details["retry_after_seconds"].as_u64().unwrap_or_default();
+    (retry_after <= MAX_AUTOMATIC_RETRY_AFTER_SECONDS)
+        .then(|| at.saturating_add((delay.max(retry_after) * 1000) as i64))
+}
+
 fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<Value> {
     let previous: Value = previous
         .map(serde_json::from_str)
         .transpose()?
         .unwrap_or(Value::Null);
+    if let Some(attempts) = previous["model_recovery_attempts"].as_u64() {
+        current["model_recovery_attempts"] = json!(attempts);
+    }
     if let Some(mut observations) = previous["observations"].as_array().cloned() {
         if let Some(current_observations) = current["observations"].as_array() {
             observations.extend(current_observations.iter().cloned());

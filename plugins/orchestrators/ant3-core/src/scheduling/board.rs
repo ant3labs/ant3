@@ -78,6 +78,19 @@ pub fn validate_split(
     if input.tasks.is_empty() || input.tasks.len() > crate::limits::BOARD_SPLIT_CHILDREN {
         return Err(fault(400, "invalid_board_split"));
     }
+    if input
+        .optional_tasks
+        .iter()
+        .any(|index| *index >= input.tasks.len())
+        || input
+            .optional_tasks
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != input.optional_tasks.len()
+    {
+        return Err(fault(400, "invalid_optional_task_index"));
+    }
     if portable.iter().any(|index| *index >= input.tasks.len())
         || requirements.iter().any(|(idx, _)| {
             *idx >= input.tasks.len() || sources.iter().any(|(source, _)| source == idx)

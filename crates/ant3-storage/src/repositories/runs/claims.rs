@@ -10,7 +10,8 @@ pub fn claim_candidate_tx(
     Ok(tx.query_row(
         "SELECT r.id,r.instance_id,m.task_id,r.input,i.snapshot,coalesce(w.resume_count,0),
                 r.state,json_extract(r.report,'$.question.id'),
-                coalesce(json_extract(r.report,'$.operator_paused'),0)
+                coalesce(json_extract(r.report,'$.operator_paused'),0),
+                json_extract(r.report,'$.wait.reason')
          FROM runs r JOIN instances i ON i.id=r.instance_id
          LEFT JOIN run_waits w ON w.run_id=r.id LEFT JOIN board_members m ON m.run_id=r.id
          LEFT JOIN board_tasks t ON t.id=m.task_id LEFT JOIN board_evidence_sources src ON src.task_id=t.id
@@ -38,7 +39,7 @@ pub fn claim_candidate_tx(
         params![at, remote, replacement, workspace],
         |row| Ok((
             row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
-            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?,
+            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?,
         )),
     ).optional()?)
 }

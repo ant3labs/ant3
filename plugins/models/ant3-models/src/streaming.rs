@@ -90,5 +90,5 @@ pub(crate) async fn receive(
             return decoder.finish();
         }
     }
-    Err(Error::new("provider_incomplete"))
+    Err(crate::errors::incomplete(&Value::Null, "stream_eof"))
 }

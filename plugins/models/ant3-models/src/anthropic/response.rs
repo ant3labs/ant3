@@ -17,7 +17,9 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     if ![Some("end_turn"), Some("tool_use"), Some("stop_sequence")]
         .contains(&body["stop_reason"].as_str())
     {
-        return Err(Error::new("provider_incomplete"));
+        return Err(crate::errors::incomplete_with_reason(
+            &body, "message_stop", body["stop_reason"].as_str(),
+        ));
     }
     let content = body["content"].as_array().ok_or_else(malformed)?;
     for block in content {

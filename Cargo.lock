@@ -442,6 +442,7 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "async-trait",
+ "httpdate",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

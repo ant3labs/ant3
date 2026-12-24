@@ -1057,6 +1057,10 @@ pub(super) async fn execute(
         json!(
             "The user answered your question. Continue the same task with the answer and the recorded tool results."
         )
+    } else if work["wait_reason"] == "model_recovery" {
+        json!(
+            "The previous model response was interrupted. Continue this task from its recorded results and any useful draft text. Complete only outstanding work, and do not repeat effects that already have receipts."
+        )
     } else {
         json!(
             "The runtime timer has elapsed. Continue the same task from its recorded tool results. Recheck the pending operation using its existing identity. Do not repeat effects already submitted."
@@ -1073,7 +1077,7 @@ pub(super) async fn execute(
             event: HarnessEvent {
                 source: "platform".into(),
                 id: run_delivery_id(run, resume_count),
-                payload: json!({"text":text}),
+                payload: json!({"text":text,"durable_model_recovery":true}),
             },
             model: "selected".into(),
             cancel: cancel.clone(),
@@ -1102,6 +1106,7 @@ pub(super) async fn execute(
     let report = super::harness::native_report(report).map_err(core_error)?;
     if root
         && !cancel.is_cancelled()
+        && report.error.is_none()
         && report.wait.is_none()
         && report.question.is_none()
         && let Some(request) = memory_request

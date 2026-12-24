@@ -319,6 +319,7 @@ crates/
 │   │       ├── upgrade-45.sql
 │   │       ├── upgrade-46.sql
 │   │       ├── upgrade-47.sql
+│   │       ├── upgrade-48.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── registry/

@@ -156,6 +156,9 @@ impl BoardVerification {
 #[serde(deny_unknown_fields)]
 pub struct SplitInput {
     pub tasks: Vec<PublishInput>,
+    /// Positions of advisory contributions. Unspecified dependencies remain required.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_tasks: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

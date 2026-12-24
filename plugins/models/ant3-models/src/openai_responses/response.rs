@@ -15,7 +15,13 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     };
     let malformed = || Error::new("provider_protocol_error");
     if body["status"] != "completed" {
-        return Err(Error::new("provider_incomplete"));
+        return Err(if body["error"].is_object() {
+            let mut error = crate::errors::stream_error(&body);
+            error.details["provider_status"] = body["status"].clone();
+            error
+        } else {
+            crate::errors::incomplete(&body, "response_body")
+        });
     }
     let output = body["output"].as_array().ok_or_else(malformed)?;
     for item in output {
@@ -25,7 +31,7 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
                     .as_str()
                     .is_some_and(|status| status != "completed")
                 {
-                    return Err(Error::new("provider_incomplete"));
+                    return Err(crate::errors::incomplete(&body, "incomplete_function_call"));
                 }
                 reply.calls.push(Call {
                     id: tool_call_id(item, "call_id")?,
@@ -37,7 +43,7 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
                 if let Some(content) = item["content"].as_array() {
                     for block in content {
                         if block["type"] == "refusal" {
-                            return Err(Error::new("provider_refusal"));
+                            return Err(crate::errors::refusal());
                         }
                         if block["type"] == "output_text" {
                             reply

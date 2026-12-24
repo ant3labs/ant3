@@ -223,7 +223,7 @@ impl Store {
             input.push_str(&shared.to_string());
             input.push_str(&delivery::index_storage(self, root)?.to_string());
         } else if !t["result"].is_null() || t["review_state"] == "changes_requested" {
-            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Retrieve missing answers via core.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
+            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Identify failed optional contributions as gaps. Retrieve available answers via core.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
         }
         for answer in self
@@ -1350,7 +1350,10 @@ impl Store {
         let bound = sources.into_iter().enumerate().collect::<Vec<_>>();
         self.split_with_sources(
             run,
-            &SplitInput { tasks },
+            &SplitInput {
+                tasks,
+                optional_tasks: vec![],
+            },
             "runtime-observations",
             &portable,
             &bound,
@@ -1393,15 +1396,20 @@ impl Store {
             return Err(fault(409, "split_requires_collaboration"));
         }
         let portable_set: std::collections::BTreeSet<_> = portable.iter().copied().collect();
-        let fingerprint = if !requirements.is_empty() {
-            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources,"requirements":requirements}).to_string()
+        let mut identity = if !requirements.is_empty() {
+            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources,"requirements":requirements})
         } else if !sources.is_empty() {
-            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources}).to_string()
+            json!({"tasks":input.tasks,"portable":portable_set,"sources":sources})
         } else if portable_set.is_empty() {
-            serde_json::to_string(input)?
+            // Preserve the original request fingerprint for existing receipts.
+            serde_json::to_value(input)?
         } else {
-            json!({"tasks":input.tasks,"portable":portable_set}).to_string()
+            json!({"tasks":input.tasks,"portable":portable_set})
         };
+        if !input.optional_tasks.is_empty() {
+            identity["optional_tasks"] = json!(input.optional_tasks);
+        }
+        let fingerprint = identity.to_string();
         let parent = scope["claimed_task_id"]
             .as_str()
             .ok_or_else(|| fault(409, "board_claim_required"))?;
@@ -1441,6 +1449,7 @@ impl Store {
                     title: child.title.clone(),
                     instructions: child.instructions.clone(),
                     acceptance: child.acceptance.clone(),
+                    required_for_parent: !input.optional_tasks.contains(&index),
                     required_tools: requirements
                         .iter()
                         .find(|(i, _)| *i == index)
@@ -1548,7 +1557,7 @@ impl Store {
     ) -> PResult<Option<Vec<ant3_storage::repositories::board_reconcile::BoardMutation>>> {
         let cycle = self.database().workshop_cycle(root)?;
         let items = self.database().board_gap_views(root, cycle)?;
-        let settled = items.len() - crate::core_host::workshop::swarm::settled_count(&items);
+        let settled = crate::core_host::workshop::swarm::settled_count(&items);
         let open = items.len() - settled;
         if open == 0 {
             let ledger = crate::core_host::workshop::coverage::summary(
@@ -1579,6 +1588,8 @@ impl Store {
                 root: root.to_owned(),
                 run: run.to_owned(),
                 settled,
+                open,
+                wait_for_all: false,
             },
         ]))
     }
@@ -1588,31 +1599,45 @@ impl Store {
         root: &str,
     ) -> PResult<Option<Vec<ant3_storage::repositories::board_reconcile::BoardMutation>>> {
         let cycle = self.database().workshop_cycle(root)?;
-        if !self.database().board_opportunities_active(root, cycle)? {
+        let Some(wait) = self.database().board_swarm_wait(root, cycle)? else {
             return Ok(None);
-        }
-        let (seq, previous) = self.database().board_swarm_wait(root)?;
+        };
         let items = self.database().board_gap_views(root, cycle)?;
         let done = crate::core_host::workshop::swarm::settled_count(&items);
-        let changed = self.database().board_workshop_changed(root, seq)?;
-        if !crate::core_host::workshop::swarm::should_wake(
-            done,
-            items.len(),
-            previous,
-            self.database().board_workshop_closing(root, cycle)?,
-            changed,
-        ) {
-            return Ok(Some(Vec::new()));
-        }
+        let failed = if wait.wait_for_all {
+            if done < items.len() {
+                return Ok(Some(Vec::new()));
+            }
+            let task = self.board_task(root)?;
+            let report = &task["result"];
+            Some(ant3_storage::repositories::board_reconcile::FailedSwarm {
+                error: report["error"]["code"]
+                    .as_str()
+                    .unwrap_or("board_run_failed")
+                    .into(),
+                partial_report: delivery::partial_report(self, &task, report, &items)?
+                    .map(|partial| partial.to_string()),
+            })
+        } else {
+            if !crate::core_host::workshop::swarm::should_wake(
+                done,
+                items.len(),
+                wait.settled,
+                self.database().board_workshop_closing(root, cycle)?,
+                self.database().board_workshop_changed(root, wait.seq)?,
+            ) {
+                return Ok(Some(Vec::new()));
+            }
+            None
+        };
         Ok(Some(vec![
-            ant3_storage::repositories::board_reconcile::BoardMutation::ResumeParent {
-                parent: root.to_owned(),
-                completed_children: done,
-            },
-            ant3_storage::repositories::board_reconcile::BoardMutation::Event {
-                kind: "board.swarm_ready".into(),
-                subject: root.to_owned(),
-                body: json!({"settled":done,"open":items.len().saturating_sub(done)}),
+            ant3_storage::repositories::board_reconcile::BoardMutation::WakeSwarm {
+                root: root.to_owned(),
+                cycle,
+                wait_seq: wait.seq,
+                settled: done,
+                open: items.len() - done,
+                failed,
             },
         ]))
     }
@@ -1789,6 +1814,41 @@ impl Store {
                                 run: member.run.clone(),
                                 reason: error.into(),
                             });
+                        } else if root == claimed
+                            && failed_state == "failed"
+                            && let Some(report) = report_value.as_ref()
+                            && ant3_plugin_api::model::FailureKind::from_details(
+                                &report["error"]["details"],
+                            )
+                            .is_some_and(ant3_plugin_api::model::FailureKind::can_resume)
+                        {
+                            let cycle = self.database().workshop_cycle(root)?;
+                            let items = self.database().board_gap_views(root, cycle)?;
+                            let settled = crate::core_host::workshop::swarm::settled_count(&items);
+                            let open = items.len() - settled;
+                            if open > 0 {
+                                mutations.push(BoardMutation::ParkParent {
+                                    root: root.into(),
+                                    run: member.run.clone(),
+                                    settled,
+                                    open,
+                                    wait_for_all: true,
+                                });
+                            } else {
+                                if let Some(partial) =
+                                    delivery::partial_report(self, &task, report, &items)?
+                                {
+                                    mutations.push(BoardMutation::SetResult {
+                                        task: claimed.clone(),
+                                        report: Some(partial.to_string()),
+                                    });
+                                }
+                                mutations.push(BoardMutation::Settle {
+                                    task: claimed.clone(),
+                                    state: failed_state.into(),
+                                    error: Some(error.into()),
+                                });
+                            }
                         } else {
                             if root == claimed
                                 && self.database().board_opportunities_active(
@@ -1895,33 +1955,32 @@ impl Store {
         }
 
         for parent in self.database().board_waiting_parents()? {
-            if let Some(wake) = self.wake_mutations(&parent)?
-                && !wake.is_empty()
-            {
-                self.database().board_reconcile_mutations(wake)?;
+            if let Some(wake) = self.wake_mutations(&parent)? {
+                if !wake.is_empty() {
+                    self.database().board_reconcile_mutations(wake)?;
+                }
                 continue;
             }
-            let (count, done, failed) = self.database().board_child_counts(&parent)?;
-            match crate::core_host::scheduling::settlement::parent_action(count, done, failed) {
+            let children = self.database().board_child_counts(&parent)?;
+            match crate::core_host::scheduling::settlement::parent_action(
+                children.total,
+                children.completed,
+                children.failed,
+                children.required_failed,
+            ) {
                 crate::core_host::scheduling::settlement::ParentAction::Block => {
-                    self.database().board_reconcile_mutations(vec![
-                        BoardMutation::Settle {
+                    self.database()
+                        .board_reconcile_mutations(vec![BoardMutation::Settle {
                             task: parent.clone(),
                             state: "blocked".into(),
                             error: Some("board_child_failed".into()),
-                        },
-                        BoardMutation::CancelDescendants {
-                            root: parent,
-                            reason: "board_ancestor_blocked".into(),
-                            unknown_cost: settings.energy.unknown_cost,
-                        },
-                    ])?;
+                        }])?;
                 }
                 crate::core_host::scheduling::settlement::ParentAction::Resume => {
                     self.database().board_reconcile_mutations(vec![
                         BoardMutation::ResumeParent {
                             parent,
-                            completed_children: done,
+                            completed_children: children.completed,
                         },
                     ])?;
                 }

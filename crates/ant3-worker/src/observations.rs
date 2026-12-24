@@ -66,7 +66,10 @@ fn parse(text: &str, capacity: usize) -> Option<Plan> {
                 briefs.context.trim()
             );
         }
-        crate::orchestration::board::SplitInput { tasks }
+        crate::orchestration::board::SplitInput {
+            tasks,
+            optional_tasks: vec![],
+        }
     } else {
         serde_json::from_str(text.trim()).ok()?
     };

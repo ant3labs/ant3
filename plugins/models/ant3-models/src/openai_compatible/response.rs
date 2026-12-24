@@ -20,11 +20,11 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
         .ok_or_else(malformed)?;
     let finish = choice["finish_reason"].as_str().ok_or_else(malformed)?;
     if !["stop", "tool_calls"].contains(&finish) {
-        return Err(Error::new("provider_incomplete"));
+        return Err(crate::errors::incomplete_with_reason(&body, "chat_finish", Some(finish)));
     }
     let message = &choice["message"];
     if message["refusal"].as_str().is_some() {
-        return Err(Error::new("provider_refusal"));
+        return Err(crate::errors::refusal());
     }
     reply.text = message["content"].as_str().unwrap_or_default().into();
     append_reasoning(

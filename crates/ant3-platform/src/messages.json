@@ -362,6 +362,17 @@
     "ru": "Выполнение не завершено",
     "sv": "Körningen slutfördes inte"
   },
+  "模型响应中断，等待恢复": {
+    "en": "Model response interrupted, waiting to resume",
+    "es": "Respuesta del modelo interrumpida, a la espera de reanudar",
+    "pt-BR": "Resposta do modelo interrompida, aguardando retomada",
+    "fr": "Réponse du modèle interrompue, en attente de reprise",
+    "de": "Modellantwort unterbrochen, Fortsetzung steht aus",
+    "ja": "モデルの応答が中断されました。再開を待っています",
+    "ko": "모델 응답이 중단되어 재개를 기다리는 중",
+    "ru": "Ответ модели прерван, ожидается возобновление",
+    "sv": "Modellsvaret avbröts, väntar på att återuppta"
+  },
   "等待结束，继续执行": {
     "en": "Resuming after waiting",
     "es": "Reanudando tras la espera",

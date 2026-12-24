@@ -449,6 +449,10 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         "execution.started" | "execution.model_started" | "execution.model_progress" => {
             Action::new("hidden", "")
         }
+        "run.waiting" if body["reason"] == "model_recovery" => {
+            Action::new("activity", "模型响应中断，等待恢复")
+                .section("错误", error(&body["error"]), false)
+        }
         "run.resumed" => Action::new("activity", "等待结束，继续执行"),
         "run.paused" => Action::new("activity", "执行已暂停，可以补充要求后继续"),
         "run.input_applied" => Action::new("activity", "已应用新的任务输入"),

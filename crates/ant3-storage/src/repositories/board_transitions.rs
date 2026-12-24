@@ -362,9 +362,11 @@ pub fn coverage_retried(tx: &Transaction<'_>, root: &str, start: i64) -> PResult
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.coverage_retry')",
         params![root,start],|row|row.get(0))?)
 }
-pub fn park_parent(tx: &Transaction<'_>, root: &str) -> PResult<()> {
-    tx.execute("UPDATE board_tasks SET state='waiting' WHERE id=?", [root])?;
-    Ok(())
+pub fn park_parent(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<bool> {
+    Ok(tx.execute(
+        "UPDATE board_tasks SET state='waiting' WHERE id=? AND run_id=? AND state='running'",
+        params![root, run],
+    )? == 1)
 }
 
 pub fn reviewer_exists(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<bool> {
@@ -422,8 +424,24 @@ pub fn waiting_parents(tx: &Transaction<'_>) -> PResult<Vec<String>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-pub fn child_counts(tx: &Transaction<'_>, parent: &str) -> PResult<(usize, usize, usize)> {
-    Ok(tx.query_row("SELECT count(*),coalesce(sum(state='completed'),0),coalesce(sum(state IN ('failed','blocked','cancelled')),0) FROM board_tasks WHERE parent_id=?1 AND source_run_id=(SELECT run_id FROM board_tasks WHERE id=?1)",[parent],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)
+pub struct ChildSettlementCounts {
+    pub total: usize,
+    pub completed: usize,
+    pub failed: usize,
+    pub required_failed: usize,
+}
+
+pub fn child_counts(tx: &Transaction<'_>, parent: &str) -> PResult<ChildSettlementCounts> {
+    Ok(tx.query_row(
+        "SELECT count(*), count(*) FILTER (WHERE state='completed'),
+                count(*) FILTER (WHERE state IN ('failed','blocked','cancelled')),
+                count(*) FILTER (WHERE required_for_parent=1 AND state IN ('failed','blocked','cancelled'))
+         FROM board_tasks WHERE parent_id=?1 AND source_run_id=(SELECT run_id FROM board_tasks WHERE id=?1)",
+        [parent],
+        |row| Ok(ChildSettlementCounts {
+            total: row.get(0)?, completed: row.get(1)?, failed: row.get(2)?, required_failed: row.get(3)?,
+        }),
+    )?)
 }
 
 pub struct ReviewRecord<'a> {

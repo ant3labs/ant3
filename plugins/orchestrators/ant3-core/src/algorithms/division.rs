@@ -123,6 +123,23 @@ pub fn response_probability(stimulus: f64, threshold: f64) -> f64 {
 
 use serde_json::Value;
 pub fn provider_unavailable(report: &Value) -> bool {
+    use ant3_plugin_api::model::FailureKind;
+    let details = &report["error"]["details"];
+    if let Some(kind) = FailureKind::from_details(details) {
+        return matches!(
+            kind,
+            FailureKind::Capacity
+                | FailureKind::RateLimit
+                | FailureKind::Transport
+                | FailureKind::Incomplete
+                | FailureKind::Authentication
+                | FailureKind::Permission
+                | FailureKind::Configuration
+        );
+    }
+    if details["provider_error_code"] == "prefill_memory_exceeded" {
+        return true;
+    }
     match report["error"]["code"].as_str().unwrap_or_default() {
         "provider_network_error"
         | "provider_timeout"

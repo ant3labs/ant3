@@ -135,6 +135,21 @@ impl Provider {
         cancel: CancellationToken,
     ) -> Result<ModelReply> {
         let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                value.parse::<u64>().ok().or_else(|| {
+                    let when = httpdate::parse_http_date(value).ok()?;
+                    Some(
+                        when.duration_since(std::time::SystemTime::now())
+                            .unwrap_or_default()
+                            .as_secs()
+                            .saturating_add(1),
+                    )
+                })
+            });
         if streaming
             && status.is_success()
             && response
@@ -161,7 +176,11 @@ impl Provider {
         }
         if !status.is_success() {
             let provider_error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
-            return Err(self.http_error(status.as_u16(), &provider_error));
+            let mut error = self.http_error(status.as_u16(), &provider_error);
+            if let Some(seconds) = retry_after {
+                error.details["retry_after_seconds"] = json!(seconds);
+            }
+            return Err(error);
         }
         let body =
             serde_json::from_slice(&bytes).map_err(|_| Error::new("provider_protocol_error"))?;

@@ -53,13 +53,18 @@ pub enum ParentAction {
     Block,
 }
 
-pub fn parent_action(count: usize, done: usize, failed: usize) -> ParentAction {
-    if failed > 0 {
-        ParentAction::Block
-    } else if count > 0 && count == done {
-        ParentAction::Resume
-    } else {
+pub fn parent_action(
+    count: usize,
+    completed: usize,
+    failed: usize,
+    required_failed: usize,
+) -> ParentAction {
+    if count == 0 || completed + failed < count {
         ParentAction::Wait
+    } else if required_failed > 0 {
+        ParentAction::Block
+    } else {
+        ParentAction::Resume
     }
 }
 

@@ -26,6 +26,43 @@ impl ModelServiceError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    Capacity,
+    RateLimit,
+    InputLimit,
+    OutputLimit,
+    Incomplete,
+    Transport,
+    Authentication,
+    Permission,
+    Policy,
+    Configuration,
+    RequestRejected,
+}
+
+impl FailureKind {
+    pub fn from_error(error: &Error) -> Option<Self> {
+        Self::from_details(&error.details)
+    }
+
+    pub fn from_details(details: &Value) -> Option<Self> {
+        serde_json::from_value(details.get("model_failure")?.clone()).ok()
+    }
+
+    pub fn can_resume(self) -> bool {
+        matches!(
+            self,
+            Self::Capacity
+                | Self::RateLimit
+                | Self::Incomplete
+                | Self::OutputLimit
+                | Self::Transport
+        )
+    }
+}
+
 pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;
 pub const CONTEXT_TRIGGER_PERCENT: usize = 80;
 pub const CONTEXT_TARGET_PERCENT: usize = 60;

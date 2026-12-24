@@ -8,6 +8,11 @@ use serde_json::Value;
 
 pub use super::board::UnprocessedMember;
 
+pub struct FailedSwarm {
+    pub error: String,
+    pub partial_report: Option<String>,
+}
+
 pub enum BoardMutation {
     SetResult {
         task: String,
@@ -81,6 +86,16 @@ pub enum BoardMutation {
         root: String,
         run: String,
         settled: usize,
+        open: usize,
+        wait_for_all: bool,
+    },
+    WakeSwarm {
+        root: String,
+        cycle: i64,
+        wait_seq: i64,
+        settled: usize,
+        open: usize,
+        failed: Option<FailedSwarm>,
     },
     ResumeParent {
         parent: String,
@@ -220,13 +235,74 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
         } => {
             super::board_transitions::cancel_descendants(tx, &root, &reason, now(), unknown_cost)?;
         }
-        BoardMutation::ParkParent { root, run, settled } => {
-            super::board_transitions::park_parent(tx, &root)?;
+        BoardMutation::ParkParent {
+            root,
+            run,
+            settled,
+            open,
+            wait_for_all,
+        } => {
+            if super::board_transitions::park_parent(tx, &root, &run)? {
+                super::events::append_tx(
+                    tx,
+                    "board.swarm_wait",
+                    &root,
+                    &serde_json::json!({"source_run_id":run,"settled":settled,"open":open,"wait_for_all":wait_for_all}),
+                    now(),
+                )?;
+            }
+        }
+        BoardMutation::WakeSwarm {
+            root,
+            cycle,
+            wait_seq,
+            settled,
+            open,
+            failed,
+        } => {
+            let Some(wait) = super::board_workshop::swarm_wait(tx, &root, cycle)? else {
+                return Ok(());
+            };
+            if super::board_workshop::cycle(tx, &root)? != cycle
+                || wait.seq != wait_seq
+                || wait.wait_for_all != failed.is_some()
+            {
+                return Ok(());
+            }
+            if let Some(failure) = failed {
+                if super::board_workshop::gaps(tx, &root, cycle)?.iter().any(
+                    |(_, _, _, state, _, _)| {
+                        matches!(state.as_str(), "pending" | "running" | "waiting")
+                    },
+                ) {
+                    return Ok(());
+                }
+                if let Some(report) = &failure.partial_report {
+                    super::board_transitions::set_result(tx, &root, Some(report))?;
+                }
+                super::board_transitions::settle(tx, &root, "failed", Some(&failure.error), now())?;
+                super::events::append_tx(
+                    tx,
+                    "board.task_settled",
+                    &root,
+                    &serde_json::json!({"state":"failed","error":failure.error,"partial_delivery":failure.partial_report.is_some()}),
+                    now(),
+                )?;
+                return Ok(());
+            }
+            super::board_transitions::resume_parent(tx, &root)?;
             super::events::append_tx(
                 tx,
-                "board.swarm_wait",
+                "board.continuation_ready",
                 &root,
-                &serde_json::json!({"source_run_id":run,"settled":settled}),
+                &serde_json::json!({"completed_children":settled}),
+                now(),
+            )?;
+            super::events::append_tx(
+                tx,
+                "board.swarm_ready",
+                &root,
+                &serde_json::json!({"wait_seq":wait_seq,"settled":settled,"open":open}),
                 now(),
             )?;
         }
@@ -291,7 +367,10 @@ impl crate::Database {
         self.transaction(super::board_transitions::waiting_parents)
     }
 
-    pub fn board_child_counts(&self, parent: &str) -> PResult<(usize, usize, usize)> {
+    pub fn board_child_counts(
+        &self,
+        parent: &str,
+    ) -> PResult<super::board_transitions::ChildSettlementCounts> {
         self.transaction(|tx| super::board_transitions::child_counts(tx, parent))
     }
 
@@ -326,8 +405,12 @@ impl crate::Database {
         self.transaction(|tx| super::board_workshop::gap_views(tx, root, cycle))
     }
 
-    pub fn board_swarm_wait(&self, root: &str) -> PResult<(i64, usize)> {
-        self.transaction(|tx| super::board_workshop::swarm_wait(tx, root))
+    pub fn board_swarm_wait(
+        &self,
+        root: &str,
+        cycle: i64,
+    ) -> PResult<Option<super::board_workshop::SwarmWait>> {
+        self.transaction(|tx| super::board_workshop::swarm_wait(tx, root, cycle))
     }
 
     pub fn board_workshop_changed(&self, root: &str, seq: i64) -> PResult<bool> {

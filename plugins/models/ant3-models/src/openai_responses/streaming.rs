@@ -29,10 +29,12 @@ impl StreamDecoder for Decoder {
                 return Ok(true);
             }
             Some("response.failed") if !v["response"]["error"].is_null() => {
-                return Err(crate::errors::stream_error(&v["response"]));
+                let mut error = crate::errors::stream_error(&v["response"]);
+                error.details["terminal_event"] = v["type"].clone();
+                return Err(error);
             }
-            Some("response.failed" | "response.incomplete") => {
-                return Err(Error::new("provider_incomplete"));
+            Some(event @ ("response.failed" | "response.incomplete")) => {
+                return Err(crate::errors::incomplete(&v["response"], event));
             }
             _ => {}
         }

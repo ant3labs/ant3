@@ -8,6 +8,7 @@ pub struct SplitChild {
     pub title: String,
     pub instructions: String,
     pub acceptance: String,
+    pub required_for_parent: bool,
     pub required_tools: Option<Vec<String>>,
     pub portable: bool,
     pub source: Option<String>,
@@ -54,6 +55,12 @@ impl crate::Database {
                         created_at: command.at,
                     },
                 )?;
+                if !child.required_for_parent {
+                    tx.execute(
+                        "UPDATE board_tasks SET required_for_parent=0 WHERE id=?",
+                        [&child.id],
+                    )?;
+                }
                 if let Some(required) = &child.required_tools {
                     crate::repositories::board::set_required_tools(tx, &child.id, required)?;
                 }

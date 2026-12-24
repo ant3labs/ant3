@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":format!("List only indispensable tools. These narrow eligibility, never grant permission. Portable temporary workspace tools: {}.", PORTABLE_TOOLS.join(", "))},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh temporary workspace. Declare required_tools for temporary workspace files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"optional":{"type":"boolean","description":"True for advisory evidence the parent can deliver without, provided it explains any gap. Omit for a required prerequisite."},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":format!("List only indispensable tools. These narrow eligibility, never grant permission. Portable temporary workspace tools: {}.", PORTABLE_TOOLS.join(", "))},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh temporary workspace. Declare required_tools for temporary workspace files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "core.board.list",
@@ -107,6 +107,8 @@ struct Split {
 struct SplitTask {
     #[serde(default)]
     portable: bool,
+    #[serde(default)]
+    optional: bool,
     evidence_source: Option<String>,
     #[serde(default)]
     required_tools: Vec<String>,
@@ -216,8 +218,15 @@ impl Tool for BoardTool {
                     .filter(|(_, t)| !t.required_tools.is_empty())
                     .map(|(i, t)| (i, t.required_tools.clone()))
                     .collect::<Vec<_>>();
+                let optional_tasks = input
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, task)| task.optional.then_some(index))
+                    .collect();
                 Command::Split {
                     input: SplitInput {
+                        optional_tasks,
                         tasks: input
                             .tasks
                             .into_iter()

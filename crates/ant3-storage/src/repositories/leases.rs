@@ -305,6 +305,7 @@ impl crate::Database {
                 state,
                 question,
                 operator_resume,
+                wait_reason,
             )) = candidate
             else {
                 if request.remote {
@@ -342,7 +343,7 @@ impl crate::Database {
                     tx,
                     "run.resumed",
                     &run,
-                    &json!({"instance_id":agent,"resume_count":resume_count}),
+                    &json!({"instance_id":agent,"resume_count":resume_count,"reason":wait_reason}),
                     request.at,
                 )?;
             }
@@ -365,6 +366,7 @@ impl crate::Database {
                 "user_answered":answered,
                 "question_timed_out":timed_out,
                 "operator_resume":operator_resume,
+                "wait_reason":wait_reason,
             });
             if let Some(task_id) = task.as_deref() {
                 payload["task_id"] = json!(task_id);

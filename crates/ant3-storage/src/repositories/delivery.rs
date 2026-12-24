@@ -77,6 +77,9 @@ pub fn prior_publication_rows(
 pub struct BriefRow {
     pub id: String,
     pub title: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub required: bool,
     pub answer: Option<String>,
     pub label: Option<String>,
     pub runtime: Option<String>,
@@ -84,9 +87,10 @@ pub struct BriefRow {
 }
 pub fn brief_rows(tx: &Transaction<'_>, task: &str) -> PResult<Vec<BriefRow>> {
     let mut statement = tx.prepare(
-        "SELECT id,substr(title,1,100),substr(json_extract(result,'$.output'),1,401),
+        "SELECT id,substr(title,1,100),state,error,required_for_parent,
+                CASE WHEN state='completed' THEN substr(json_extract(result,'$.output'),1,401) END,
                 (SELECT label FROM board_evidence_sources WHERE task_id=board_tasks.id),json_extract(result,'$.runtime_sample'),json_extract(result,'$.source')
-         FROM board_tasks WHERE parent_id=?1 AND state='completed'
+         FROM board_tasks WHERE parent_id=?1 AND state IN ('completed','failed','blocked','cancelled')
          AND source_run_id=(SELECT source_run_id FROM board_tasks WHERE parent_id=?1 AND created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
              ORDER BY created_at DESC,rowid DESC LIMIT 1) ORDER BY created_at,id LIMIT 17",
     )?;
@@ -95,10 +99,13 @@ pub fn brief_rows(tx: &Transaction<'_>, task: &str) -> PResult<Vec<BriefRow>> {
             Ok(BriefRow {
                 id: row.get(0)?,
                 title: row.get(1)?,
-                answer: row.get(2)?,
-                label: row.get(3)?,
-                runtime: row.get(4)?,
-                source: row.get(5)?,
+                state: row.get(2)?,
+                error: row.get(3)?,
+                required: row.get(4)?,
+                answer: row.get(5)?,
+                label: row.get(6)?,
+                runtime: row.get(7)?,
+                source: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()

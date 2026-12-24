@@ -237,8 +237,21 @@ pub fn workshop_events(
     .collect::<Result<Vec<_>, _>>()
     .map_err(Into::into)
 }
-pub fn swarm_wait(tx: &Transaction<'_>, root: &str) -> PResult<(i64, usize)> {
-    Ok(tx.query_row("SELECT seq,json_extract(body,'$.settled') FROM events WHERE subject=? AND kind='board.swarm_wait' ORDER BY seq DESC LIMIT 1", [root], |row| Ok((row.get(0)?,row.get(1)?)))?)
+pub struct SwarmWait {
+    pub seq: i64,
+    pub settled: usize,
+    pub wait_for_all: bool,
+}
+
+pub fn swarm_wait(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Option<SwarmWait>> {
+    Ok(tx.query_row(
+        "SELECT e.seq,json_extract(e.body,'$.settled'),coalesce(json_extract(e.body,'$.wait_for_all'),0)
+         FROM events e JOIN board_tasks t ON t.id=e.subject
+         WHERE t.id=? AND t.state='waiting' AND e.seq>? AND e.kind='board.swarm_wait'
+           AND json_extract(e.body,'$.source_run_id')=t.run_id
+         ORDER BY e.seq DESC LIMIT 1",
+        params![root,cycle], |row| Ok(SwarmWait { seq:row.get(0)?,settled:row.get(1)?,wait_for_all:row.get(2)? }),
+    ).optional()?)
 }
 pub fn workshop_changed(tx: &Transaction<'_>, root: &str, seq: i64) -> PResult<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE subject=? AND seq>? AND kind='board.workshop' AND json_extract(body,'$.change') IN ('note','artifact','conflict','reopened','offered'))", params![root,seq], |row| row.get(0))?)

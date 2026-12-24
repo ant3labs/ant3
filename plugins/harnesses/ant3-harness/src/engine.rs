@@ -1,6 +1,7 @@
 //! Bounded model/tool execution and durable session settlement.
 use crate::context::SessionBudget;
 use crate::*;
+use ant3_plugin_api::model::FailureKind;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -31,6 +32,7 @@ fn transient_model_error(code: &str) -> bool {
 
 async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result<()>>>(
     cancel: &CancellationToken,
+    durable_recovery: bool,
     mut request: impl FnMut() -> F,
     notify: impl Fn(Value) -> N,
 ) -> Result<T> {
@@ -40,7 +42,16 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
             return Err(Error::new("cancelled"));
         }
         let error = match request().await {
-            Err(error) if transient_model_error(&error.code) => error,
+            Err(error)
+                if FailureKind::from_error(&error).map_or_else(
+                    || transient_model_error(&error.code),
+                    |kind| !durable_recovery
+                        && matches!(kind, FailureKind::Transport | FailureKind::Capacity | FailureKind::RateLimit)
+                        && transient_model_error(&error.code),
+                ) =>
+            {
+                error
+            }
             result => return result,
         };
         let Some((index, seconds)) = delays.next() else {
@@ -288,7 +299,7 @@ impl Ant {
             .models
             .get(model)
             .ok_or_else(|| Error::new("unknown_model"))?;
-        let budget = self.compact_context.then(|| {
+        let mut budget = self.compact_context.then(|| {
             self.context_budget
                 .clone()
                 .unwrap_or_else(|| model.context_budget())
@@ -386,7 +397,12 @@ impl Ant {
         if session.active_run.is_some() {
             return Err(Error::new("session_busy"));
         }
-        let fingerprint = event.payload.to_string();
+        let durable_model_recovery = event.payload["durable_model_recovery"] == true;
+        let mut fingerprint_input = event.payload.clone();
+        if let Some(object) = fingerprint_input.as_object_mut() {
+            object.remove("durable_model_recovery");
+        }
+        let fingerprint = fingerprint_input.to_string();
         // A retry may follow a lost host acknowledgement. Replay any successful
         // attempt before allocating a new delivery, including successful retries.
         let retry = event.payload.get("retry").and_then(Value::as_bool) == Some(true);
@@ -462,6 +478,9 @@ impl Ant {
         let mut total_output = 0u64;
         let mut total_cached = Some(0u64);
         let mut generation = Duration::ZERO;
+        let mut model_retry_checkpoint = false;
+        let mut input_limit_error = None;
+        let mut input_limit_repair_attempted = false;
         // Deltas of the model call in flight, kept so an interrupted call still
         // contributes the text the user already saw.
         let live = LiveOutput::default();
@@ -540,10 +559,17 @@ impl Ant {
                     let projected = session.projected_input(&instructions, &tools)?;
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
                     self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
-                    if used >= budget.trigger_tokens() {
-                        while used > budget.target_tokens() {
+                    let forced = input_limit_error.take();
+                    if used >= budget.trigger_tokens() || forced.is_some() {
+                        let target = if forced.is_some() {
+                            budget.target_tokens().min(used.saturating_sub(1))
+                        } else {
+                            budget.target_tokens()
+                        };
+                        while used > target {
                             let before = used;
                             let Some((through, mut input)) = budget.plan(&session)? else {
+                                if let Some(error) = forced { return Err(error); }
                                 if before <= budget.input_limit() { break; }
                                 return Err(Error::new("context_limit"));
                             };
@@ -574,7 +600,10 @@ impl Ant {
                             };
                             generation += began.elapsed();
                             self.trace(&ctx,"compaction_reply",json!({"reply":outcome.as_ref().ok(),"error":outcome.as_ref().err()})).await;
-                            let reply = outcome?;
+                            let reply = outcome.inspect_err(|error| {
+                                model_retry_checkpoint = durable_model_recovery && FailureKind::from_error(error)
+                                    .is_some_and(FailureKind::can_resume);
+                            })?;
                             if let Some(tokens) = &reply.usage {
                                 saw_usage = true;
                                 total_input += tokens.input;
@@ -663,7 +692,7 @@ impl Ant {
                 live.reset();
                 live_unreported = true;
                 let model_cancel = cancel.child_token();
-                let response = tokio::time::timeout(remaining, retry_model(&model_cancel, || {
+                let response = tokio::time::timeout(remaining, retry_model(&model_cancel, durable_model_recovery, || {
                     live.reset();
                     model.complete(input.clone(), &live, model_cancel.clone())
                 }, |mut data| {
@@ -715,6 +744,17 @@ impl Ant {
                     }
                     Ok(reply)
                 }) {
+                    Err(error) if FailureKind::from_error(&error) == Some(FailureKind::InputLimit)
+                        && !input_limit_repair_attempted && round + 1 < round_limit =>
+                    {
+                        let window = budget.get_or_insert_with(|| model.context_budget());
+                        window.validate()?;
+                        self.trace(&ctx, "model_response_rejected", json!({"error":error,"recovery":"compact_context"})).await;
+                        input_limit_error = Some(error);
+                        input_limit_repair_attempted = true;
+                        live_unreported = false;
+                        continue;
+                    }
                     Err(error) if matches!(error.code.as_str(), "malformed_tool_json" | "invalid_tool_call_id" | "duplicate_call_id") => {
                         let retry = !tool_response_repair_attempted && round + 1 < round_limit;
                         self.emit(&ctx, &sequence, "model_response_rejected", json!({
@@ -731,7 +771,10 @@ impl Ant {
                         live_unreported = false;
                         continue;
                     }
-                    other => other?,
+                    other => other.inspect_err(|error| {
+                        model_retry_checkpoint = durable_model_recovery && FailureKind::from_error(error)
+                            .is_some_and(FailureKind::can_resume);
+                    })?,
                 };
                 if let Some(tokens) = &reply.usage {
                     saw_usage = true;
@@ -1116,13 +1159,29 @@ impl Ant {
             session.turns.push(Turn::Assistant(partial));
         }
         report.execution_ms = Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let model_retry_checkpoint = model_retry_checkpoint && !cancel.is_cancelled();
+        if model_retry_checkpoint {
+            report.metadata["model_retry_checkpoint"] = json!(true);
+        }
         session.active_run = None;
         session.active_delivery = None;
         session.completed.insert(delivery, report.clone());
         if let Err(error) = session.checkpoint(store, session_id).await {
             report.wait = None;
             report.question = None;
+            if model_retry_checkpoint {
+                report.metadata = Value::Null;
+            }
             report.error.get_or_insert(error);
+        } else if model_retry_checkpoint {
+            let _ = self.emit(
+                &ctx,
+                &sequence,
+                "model_response_interrupted",
+                json!({"error":report.error}),
+            )
+            .await;
+            return Ok(report);
         } else if report.wait.is_some() || report.question.is_some() {
             // The host publishes the wait after committing its scheduler state.
             return Ok(report);

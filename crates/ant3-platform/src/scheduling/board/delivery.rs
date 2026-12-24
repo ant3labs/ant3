@@ -94,7 +94,8 @@ pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
             .answer
             .as_ref()
             .is_some_and(|s| s.chars().count() <= 400);
-        let mut item = json!({"task_id":row.id,"title":row.title,
+        let mut item = json!({"task_id":row.id,"title":row.title,"state":row.state,
+            "error":row.error,"required_for_parent":row.required,
             "complete_answer":full,"answer":row.answer.unwrap_or_default()});
         if let Some(label) = row.label {
             item["source_label"] = json!(label);
@@ -114,6 +115,87 @@ pub(super) fn brief_storage(store: &Store, task: &str) -> PResult<Value> {
     Ok(
         json!({"latest_children":children,"more_children":truncated,"publications":index_storage(store,task)?}),
     )
+}
+
+pub(super) fn partial_report(
+    store: &Store,
+    task: &Value,
+    report: &Value,
+    opportunities: &[Value],
+) -> PResult<Option<Value>> {
+    let root = task["root_id"].as_str().unwrap_or_default();
+    let handoff = brief_storage(store, root)?;
+    let mut children = handoff["latest_children"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for item in opportunities
+        .iter()
+        .filter(|item| item["state"] == "completed")
+    {
+        if children.len() >= 16 {
+            break;
+        }
+        let Some(id) = item["task_id"].as_str() else {
+            continue;
+        };
+        if children.iter().any(|child| child["task_id"] == id) {
+            continue;
+        }
+        if let Some(child) = store.database().board_task_base(id)? {
+            let answer = child["result"]["output"].as_str().unwrap_or_default();
+            let excerpt: String = answer.chars().take(400).collect();
+            children.push(
+                json!({"task_id":id,"title":item["title"],"state":item["state"],
+                "answer":excerpt,"complete_answer":excerpt.len()==answer.len()}),
+            );
+        }
+    }
+    let mut output = String::from("Partial results · model response could not be completed");
+    let mut has_evidence = false;
+    for child in &children {
+        let title = child["title"].as_str().unwrap_or_default();
+        if child["state"] == "completed" {
+            has_evidence = true;
+            let answer = child["answer"].as_str().unwrap_or_default();
+            output.push_str(&format!("\n\n{title}\n{answer}"));
+        } else if let Some(error) = child["error"].as_str() {
+            output.push_str(&format!("\n\nUnfinished · {title} ({error})"));
+        }
+    }
+    let mut retained_notes = Vec::new();
+    for note in task["notes"].as_array().into_iter().flatten().take(8) {
+        if let Some(body) = note["body"].as_str() {
+            has_evidence = true;
+            let excerpt: String = body.chars().take(400).collect();
+            output.push_str(&format!("\n\n{excerpt}"));
+            retained_notes
+                .push(json!({"key":note["key"],"revision":note["revision"],"excerpt":excerpt}));
+        }
+    }
+    let mut files = Vec::new();
+    for file in handoff["publications"]["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if file["role"] != "previous" {
+            files.push(file.clone());
+        }
+    }
+    if !files.is_empty() {
+        has_evidence = true;
+    }
+    if !has_evidence {
+        return Ok(None);
+    }
+    let mut partial = report.clone();
+    partial["output"] = json!(output);
+    partial["partial_delivery"] = json!({
+        "children":children,"opportunities":opportunities,
+        "notes":retained_notes,"files":files,
+    });
+    Ok(Some(partial))
 }
 
 pub(crate) fn preflight(store: &Store, run: &str, mut receipt: Value) -> PResult<Value> {
