@@ -278,10 +278,10 @@ fn web_research_guidance(tools: &[String], deepseek: bool) -> String {
         }
     }
     if tools.iter().any(|name| name == "browser") {
-        paths.push("browser for search engines or site search that need JavaScript or interaction");
+        paths.push("browser to search sites directly or read rendered and interactive original pages, including when earlier observations favor browser access");
     }
     if tools.iter().any(|name| name == "web.read") {
-        paths.push("web.read to read original pages and PDFs");
+        paths.push("web.read for efficiently fetching static original pages and PDFs");
     }
     format!(
         "\n{}",

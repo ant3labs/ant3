@@ -18,7 +18,7 @@ pub fn proxy() -> Result<Option<String>> {
     Ok(Some(raw))
 }
 
-pub(super) fn check_response(response: &reqwest::Response, public: bool) -> Result<()> {
+pub(super) async fn check_response(response: &mut reqwest::Response, public: bool) -> Result<()> {
     let status = response.status();
     let headers = response.headers();
     let challenge = if headers
@@ -45,17 +45,31 @@ pub(super) fn check_response(response: &reqwest::Response, public: bool) -> Resu
         return Ok(());
     }
     let mut details = json!({"status":status.as_u16()});
+    if public
+        && matches!(status.as_u16(), 401 | 403 | 429)
+        && let Some(reason) = blocked_response(response).await
+    {
+        let message = match reason {
+            "challenge" => {
+                "The site returned an access verification page. No requested content was retrieved. Use another permitted source or a browser for an authorized interactive visit."
+            }
+            _ => "The site returned a sign-in page. Authorized access is required.",
+        };
+        details["evidence"] = json!("response_html");
+        return Err(Error::new(reason).explain(message, details));
+    }
     let (code, message) = match (public, status.as_u16()) {
         (true, 403) => (
             "web_access_denied",
-            "The site refused this request (HTTP 403). Use another permitted source.".into(),
+            "The site refused this request (HTTP 403). Use another permitted source, or an authorized interactive browser visit if appropriate.".into(),
         ),
         (true, 401) => (
             "login_required",
             "The site requires authorized access (HTTP 401).".into(),
         ),
         (true, 429) => {
-            if let Some(seconds) = headers
+            if let Some(seconds) = response
+                .headers()
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.parse::<u64>().ok())
@@ -73,6 +87,32 @@ pub(super) fn check_response(response: &reqwest::Response, public: bool) -> Resu
         ),
     };
     Err(Error::new(code).explain(message, details))
+}
+
+// Error pages sometimes identify an access challenge only in the HTML title.
+// Read a bounded prefix without delaying or replacing the known HTTP status.
+async fn blocked_response(response: &mut reqwest::Response) -> Option<&'static str> {
+    let media = response
+        .headers()
+        .get("content-type")?
+        .to_str()
+        .ok()?
+        .to_ascii_lowercase();
+    if !media.starts_with("text/html") {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        while bytes.len() < 8192 {
+            let Ok(Some(chunk)) = response.chunk().await else {
+                break;
+            };
+            let count = chunk.len().min(8192 - bytes.len());
+            bytes.extend_from_slice(&chunk[..count]);
+        }
+    })
+    .await;
+    blocked(&decode_page(bytes, &media, true).ok()?)
 }
 
 pub(super) fn request_failure(error: reqwest::Error, phase: &'static str) -> Error {
@@ -158,6 +198,10 @@ fn blocked(text: &str) -> Option<&'static str> {
     None
 }
 
+pub fn blocked_title(title: &str) -> Option<&'static str> {
+    blocked(&format!("<title>{title}</title>"))
+}
+
 pub fn observe_browser(store: &dyn WebHost, content: &Value) -> bool {
     let Some(host) = content["url"].as_str().and_then(site) else {
         return false;
@@ -165,10 +209,10 @@ pub fn observe_browser(store: &dyn WebHost, content: &Value) -> bool {
     let status = content["status"].as_u64().unwrap_or_default();
     let text = content["text"].as_str().unwrap_or("").trim();
     let title = content["title"].as_str().unwrap_or("");
-    let state = if !(200..300).contains(&status) {
-        "network_error"
-    } else if let Some(block) = blocked(&format!("<title>{title}</title>")) {
+    let state = if let Some(block) = blocked_title(title) {
         block
+    } else if !(200..300).contains(&status) {
+        "network_error"
     } else if text.is_empty() {
         "empty"
     } else {

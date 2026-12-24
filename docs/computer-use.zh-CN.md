@@ -1,6 +1,6 @@
 # 浏览器与电脑操作
 
-内置模型使用 [Browser 插件](../plugins/tools/ant3-browser/) 和由 Worker 装配的 [Computer Use 插件](../plugins/tools/ant3-computer-use/)，按任务目标自行选择方法。搜索时模型可在 `web.search` 内置搜索源、DeepSeek Search（`web.search` 传 `engine="deepseek"`）和 `browser` 之间自行选择。公开文本优先使用已有的 `web.read`，需要 JavaScript、交互或渲染验证时使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
+内置模型使用 [Browser 插件](../plugins/tools/ant3-browser/) 和由 Worker 装配的 [Computer Use 插件](../plugins/tools/ant3-computer-use/)，按任务目标自行选择方法。搜索时模型可在 `web.search` 内置搜索源、DeepSeek Search（`web.search` 传 `engine="deepseek"`）和 `browser` 之间自行选择。静态文本及 PDF 适合使用 `web.read`，需要 JavaScript、交互、渲染验证或已有访问观察更适合浏览器时直接使用 `browser`，本机应用通过 `computer_use` 操作。外接 ACP 执行器仍使用各自的工具集。
 
 两项工具沿用命令工具白名单和外部执行权限，受任务认领与审批约束。改变审批档位会保留已有工具限制。“自动”允许读取已有浏览器页面（snapshot、extract、screenshot）以及查询桌面权限和工具说明（permissions、describe）。打开新页面、操作控件或读取本机窗口仍需审批。“完全访问”对已启用工具免除应用内审批，系统授权仍独立生效。公开搜索和网页读取使用 web.search 和 web.read，在“自动”和“完全访问”下无需审批。
 
@@ -16,15 +16,15 @@
 
 - **`web.search` 内置路径**：走目录中的通用搜索源。未指定 `engine` 时最多依次尝试三个候选，每个最多 6 秒，连接超时 4 秒；可能向多个服务发送同一公开查询，超时、验证页和异常响应会降低近期优先级。可把 `engine` 指定为 `source.catalog` 里带 `search_template` 的任意站点域名（通用搜索、新闻、社区、技术、学术），直接进行站内检索。设置 `ANT3_SEARCH_URL` 后只使用该入口。
 - **DeepSeek Search**：`web.search` 传 `engine="deepseek"`；旧的 `engine="api"` 继续作为兼容别名。它使用已配置的搜索 API，无自动回退，详见下节。
-- **`browser`**：前两条路径被阻断、结果较弱，或页面需要 JavaScript/交互时，用浏览器打开搜索引擎或 `search_template` 对应的搜索 URL，读取渲染后的结果。
+- **`browser`**：根据站点访问情况、结果质量及交互需求，直接用浏览器打开搜索引擎或 `search_template` 对应的搜索 URL，读取渲染后的结果。
 
-三条路径都先借助 `source.catalog` 的优质内容来源库挑选站点、主题与搜索模板；检索结果只是线索，用 `web.read` 打开 results 中的原始链接查证。站内搜索若解析不到结果或返回 `needs_render`，改用 `browser`。
+三条路径都先借助 `source.catalog` 的优质内容来源库挑选站点、主题与搜索模板；检索结果只是线索，根据原始页面的格式、交互需求和已观察到的可用性选择 `web.read` 或 `browser` 查证。站内搜索若解析不到结果或返回 `needs_render`，可使用 `browser`。
 
 用 `web.read` 读取公开 HTTPS 正文，支持 markdown、text、links、html 和 CSS selector。分页时保持格式、选择器不变，传回同一 Run 的 `source_ref` 和 `byte_offset`。搜索快照使用独立 `search_ref`。动态内容缺失时按权限调用 browser。可读的原文回执由执行端自动登记并返回 `source_ref`，同一 Run 对同一站点只增加一次有用记录。来源引用绑定当前 Run 和原始快照，普通搜索线索、空白页和未读到正文的结果不产生证据引用；公共 Browser 页面也可产生来源引用。可访问性、曾经可读和事实可信度分别判断。
 
 宿主可设置 `ANT3_WEB_PROXY` 为 HTTP 或 HTTPS 代理地址，供静态读取、搜索及浏览器共享。仅使用可信代理，目标地址还需通过公网校验。macOS 上的公开网页读取和检索在没有显式代理时遵循系统静态 HTTP(S) 代理与绕过设置，付费搜索 API 仍使用显式配置。`browser` 也支持环境代理。不自动导入系统 PAC。
 
-`web.read` 区分站点安全验证（`challenge`）、访问拒绝（`web_access_denied`）、授权要求（`login_required`）和请求限流（`web_rate_limited`），保留 HTTP 状态码。安全验证页和拒绝页不能作为原文证据；使用其他获准的来源或交互式浏览器访问。
+`web.read` 区分站点安全验证（`challenge`）、访问拒绝（`web_access_denied`）、授权要求（`login_required`）和请求限流（`web_rate_limited`），保留 HTTP 状态码。HTTP 响应头和有明确验证页标记的 HTML 均可用于判定安全验证。安全验证页和拒绝页不能作为原文证据；使用其他获准的来源或有授权的交互式浏览器访问。
 
 `browser` 导航超时时，主文档已经收到且可读取时保留标签页和正文快照，并返回 `navigation_incomplete=true`。主文档未到达时返回 `browser_navigation_timeout`，网络失败和客户端重定向链上限分别返回 `browser_navigation_network_error` 和 `browser_navigation_chain_limit`。
 
