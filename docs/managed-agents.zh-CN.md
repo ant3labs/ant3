@@ -297,7 +297,7 @@ Preset 参数校验位于领域层。接入外部智能体时，ACP 管理会话
 
 创建或扩缩容 Agent 池的接纳回执包含 Operation ID。用 `ant3 operations show ID` 或 `GET /api/v1/operations/{id}` 查询进度。Run、任务和 Operation 各自保存执行或接纳状态。工作坊时间线通过 SSE 续读，跨资源的统一订阅仍待设计。[群聊与时间线](chat.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
-MCP stdio 用本地平台 token 访问 daemon，默认开放查询，`--allow-write` 开放已注册的写工具。远程 MCP 工具加载、插件 rollout、细粒度授权与审批是后续设计。[MCP 入口实现](../crates/ant3-cli/src/mcp.rs) · [路线图](roadmap.zh-CN.md)
+`ant3 mcp serve` 通过本地平台 token 访问 daemon，默认提供 11 个 `operator.*` 查询工具。`--allow-write` 将目录扩展至 20 项，包括 `operator.board.publish`、`operator.message.send` 和 `operator.run.cancel`。执行任务中的 `file.*`、`core.*` 等工具由 Worker 按 Run 装配。[MCP 入口实现](../crates/ant3-cli/src/mcp.rs) · [路线图](roadmap.zh-CN.md)
 
 ## 11. 本地启动与首次体验
 

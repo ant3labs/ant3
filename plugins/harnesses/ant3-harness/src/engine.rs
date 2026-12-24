@@ -477,6 +477,9 @@ impl Ant {
                 instructions.push_str(&format!("\n\n{}", rendered));
             }
 
+            if !tools.is_empty() || progressive || !task.skills.is_empty() {
+                instructions.push_str(crate::prompts::TOOL_RECEIPT_GUIDANCE.text);
+            }
             let mut loaded_skills = self.visible_skill_names(&session);
             if progressive {
                 instructions.push_str(crate::prompts::PROGRESSIVE_TOOL_GUIDANCE.text);

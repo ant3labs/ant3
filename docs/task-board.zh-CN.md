@@ -73,7 +73,7 @@ CLI 共用 `--port`、`--data-dir` 配置，输出 JSON：
 ./target/debug/ant3 board review TASK_ID --file review.json --key review-1
 ```
 
-任务板尚未添加 MCP 工具；已有 MCP 入口提供实例、Run、消息、Preset 与插件操作。
+通过 `ant3 mcp serve --allow-write` 启用 Operator MCP 的 `operator.board.publish`。发布回执给出任务 ID，后续可用 `operator.event.list` 查看调度事件、用 `operator.run.read` 查看具体 Run，或通过上面的 CLI 与 HTTP 查询任务。
 
 请求示例见 [board-task.json](../crates/ant3-cli/examples/board-task.json)：
 

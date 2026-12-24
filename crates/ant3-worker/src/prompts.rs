@@ -80,7 +80,7 @@ pub(crate) const TEMPORARY_WORKSPACE_CONTRIBUTION: Spec = Spec {
     purpose: "Constrain portable work to its declared temporary workspace",
     stage: "workshop",
     contains_user_data: false,
-    text: "Use the declared tools in a fresh temporary working directory for this contribution only. Stay within it. Do not access host data, network or external services. Verify outputs, use workspace.temporary.publish for each deliverable before finishing and cite its returned ID. Temporary files are discarded.",
+    text: "Use the declared tools in a fresh temporary working directory for this contribution only. Stay within it. Do not access host data, network or external services. Read each execution receipt and verify outputs. If retry is inspect_effects, inspect the destination before attempting further changes. When workspace.temporary.publish is available, publish each deliverable before finishing and cite the returned artifact ID. Temporary files are discarded.",
 };
 
 pub(crate) const WORKSPACE_VERIFICATION: Spec = Spec {
@@ -88,7 +88,7 @@ pub(crate) const WORKSPACE_VERIFICATION: Spec = Spec {
     purpose: "Require evidence-backed workspace edits and verification",
     stage: "execution",
     contains_user_data: false,
-    text: "Verify the workspace and local guidance. Preserve unrelated changes. Read named paths directly, batching independent reads. Use file.find for unknown paths, file.write(create_only=true) for new files and expected_digest for paging and edits. Re-read on conflict. Check final contents or rendered output and exit status. Fix failures and recheck. Stop once current evidence covers the request.",
+    text: "Verify the workspace and local guidance. Preserve unrelated changes. Read named paths directly, batching independent reads. Use file.find for unknown paths. Use file.write with create_only=true for new files. For an existing shared file, copy expected_digest from file.read when paging or editing. Re-read on edit_conflict. Verify the final file contents or rendered output, and check exit status and observed effects for commands. Stop once current evidence covers the request.",
 };
 
 pub(crate) const CAPABILITY_BOUNDARY: Spec = Spec {

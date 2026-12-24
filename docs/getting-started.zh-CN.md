@@ -109,6 +109,6 @@ Agent 池管理同一个 Preset 的多个实例。`finite` 创建一次性批次
 ant3 mcp serve --transport stdio --data-dir /path/to/.ant3
 ```
 
-MCP stdio 默认公开查询工具，`--allow-write` 启用写工具。它复用本机 HTTP API 和平台 token，stdout 用于 JSON-RPC。[MCP 客户端示例](../crates/ant3-cli/examples/mcp.json) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
+MCP stdio 默认公开查询工具，`--allow-write` 启用写工具。它复用本机 HTTP API 和平台 token，stdout 用于 JSON-RPC。Codex 可通过 `codex mcp add ant3 -- ant3 --data-dir /path/to/.ant3 mcp serve --port 7333` 注册该入口，其他 stdio MCP 客户端使用同一条启动命令。独立运行的 `ant3` Server 足以提供此入口。[MCP 客户端示例](../crates/ant3-cli/examples/mcp.json) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
 平台容量、运行边界与验收范围见[当前平台状态](status.zh-CN.md)。开发检查以 [贡献指南](../CONTRIBUTING.md) 为准。

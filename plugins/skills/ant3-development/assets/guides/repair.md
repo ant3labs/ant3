@@ -1,5 +1,5 @@
 Identify the checkout from the user's path, registered environment and build manifests. Inspect guidance, branch, dirty files and active configuration. Trace a concrete failing example from entry point through state changes to persistence or transport. For a stale result, compare task, run, turn and artifact IDs at each boundary. For a UI race, vary event ordering and capture the first divergent state.
 
-Keep a failing input or targeted test. Read the current file and use file.patch with its expected_digest. On conflict re-read and preserve concurrent edits. For a protocol change check an older client, missing fields, persistence after restart and both sides of serialization. For a schema change test existing and fresh data.
+Keep a failing input or targeted test. Read the current file and use file.patch with its expected_digest. On conflict re-read and preserve concurrent edits. For a protocol change verify the current caller, the emitted payload and readback after restart. For a schema change test existing and fresh data.
 
 Rerun the distinguishing test, then build affected targets. Check the final diff per repository. For requested installation verify the dependency path, built revision, installed binary and running process. Exercise the original path against the running version and label any separate device left untested.

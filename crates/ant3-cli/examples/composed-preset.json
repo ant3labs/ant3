@@ -1,8 +1,8 @@
 {
   "name": "topic-inspector",
   "version": "1.0.0",
-  "extends": {"name": "researcher", "version": "1.0.0"},
-  "objective": "检查 {{topic}}，只依据工具回执报告统计结果",
+  "extends": {"name": "worker-ant", "version": "1.0.0"},
+  "objective": "检查 {{topic}}，根据工具回执与实际读回结果报告统计，引用已发布的 Artifact ID",
   "plugins": [
     {"id": "platform.workspace", "version": "1.0.0"}
   ],

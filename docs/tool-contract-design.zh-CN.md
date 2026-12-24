@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 7 的 MCP、ACP 和远程入口已实施并通过真实验收；下一阶段为 Prompt、Skill、文档及客户端同步；iOS 真机构建验收待补
+状态：阶段 8 的 Prompt、Skill、文档和客户端同步已实施，内核与 macOS 本地验收通过；下一阶段为模型适配和真实推广；iOS 整包构建及设备验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -1161,6 +1161,19 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 同步更新 Worker Prompt、Harness Prompt、Core Prompt、Skill manifest、Skill guide、Preset 示例、工具文档、能力文档和 App 展示。工具活动展示统一消费 `execution.tool_*` 事件中的 canonical 名称，不再在 Platform UI 代码里维护旧名称分支。
 
 macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 引用，不参与工具组装。客户端协议变化时单独验收 App，内核工具改动不直接把插件实现移进 App 仓库。
+
+#### 阶段 8 实施与验收（2026-12-24）
+
+| 责任 | 实施结果 |
+| --- | --- |
+| `ant3-harness`、`ant3-worker`、`ant3-core` | Native 请求加入 `harness.tools.receipt_guidance.v1`，按 `outcome`、`execution`、`effect` 和 `retry` 解释回执。Worker 同步文件版本、临时工作区发布提示，Core 让子任务按自己的授权目录调用工具，交接使用当前 Run 的 `source_refs`。 |
+| `ant3-skill-development`、`ant3-skill-collaboration` | 文件管理说明 Glob、忽略规则与游标，验证工作流登记 `file.read` 和 `shell.run`，程序运行及协作指引统一使用对应工具和回执状态。 |
+| `ant3-cli/examples` 与入口文档 | Preset 示例可直接继承内置 `worker-ant@1.0.0`，固定 Workspace 组织包和 Artifact 引用。文档给出实际可用的 Operator MCP、Server API 与查询入口。 |
+| `ant3-platform` 与 macOS、iOS App | 历史展示直接下发 `presentation.tool_name`，按实际 canonical 名称取图标，执行回执仍与输入参数、返回结果一起展开。投影版本更新为 2，iOS 可在联网后按版本原位刷新已有缓存。 |
+
+- 配置 Arche `gpt-6-luna` 的隔离 Server 上，Board Run `028be04e22064e3a8af0c6d07f76f360` 依次调用 `skill_load`、`skill.dev.read`、`file.find` 和 `file.grep`。两种搜索都只命中 `report.md`，忽略规则排除了包含相同文本的 `ignored.md`。历史接口返回 canonical `tool_name`、执行回执及投影版本 2。
+- 发布 `topic-inspector@1.0.0` 示例并创建实例。Direct Run `e58e92ef401740e6bea23b671eb2ead5` 加载 `verification` 后只调用一次 `shell.run`。命令退出 7，回执报告 `effect=committed` 与 `retry=inspect_effects`，模型读回实际文件后报告结果。Session 中的实际模型输入包含新回执指引。
+- 使用真实历史响应运行 iOS Action 解码代码，核对 `skill.dev.read` 和 `file.grep` 的调用合并、名称、图标和执行回执段，以及英文标题。Swift 语法和本地化资源校验通过，本机缺少完整 Xcode，整包构建与设备安装尚待验收。
 
 ### 阶段 9 · 模型适配和真实推广
 

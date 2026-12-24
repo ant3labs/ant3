@@ -42,6 +42,13 @@ pub(crate) const SKILL_LOAD_DESCRIPTION: Spec = Spec {
     contains_user_data: false,
     text: "Select a skill by its exact listed name. Read its workflow and make its common tools and reference reader callable on the next model turn. The result lists additional related tools that can be loaded individually. Reuse instructions and tools already visible.",
 };
+pub(crate) const TOOL_RECEIPT_GUIDANCE: Spec = Spec {
+    id: "harness.tools.receipt_guidance.v1",
+    purpose: "Interpret tool execution facts and choose the appropriate recovery",
+    stage: "execution",
+    contains_user_data: false,
+    text: "\n\nRead the tool result and its receipt together. `outcome` describes the return, `execution` records dispatch, and `effect` records observed changes. Treat a running command as pending. On failure follow `retry` if supplied: correct_arguments means fix the indicated inputs; safe_after_refresh means read the latest state before retrying; inspect_effects means inspect the destination and account for any changes before deciding the next action; do_not_retry means use a different authorized approach or report the blocker. A failed command may have committed changes. Verify the requested result before reporting completion.",
+};
 pub(crate) const REPEATED_TOOL_CYCLE: Spec = Spec {
     id: "harness.recovery.repeated_tool_cycle.v1",
     purpose: "Stop a repeated deterministic tool cycle",
@@ -104,6 +111,7 @@ pub(crate) const CATALOG: &[Spec] = &[
     SKILL_GUIDANCE,
     PROGRESSIVE_TOOL_GUIDANCE,
     SKILL_LOAD_DESCRIPTION,
+    TOOL_RECEIPT_GUIDANCE,
     REPEATED_TOOL_CYCLE,
     MALFORMED_TOOL_JSON,
     EMPTY_RESPONSE,

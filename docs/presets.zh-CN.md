@@ -10,8 +10,8 @@
 {
   "name": "topic-inspector",
   "version": "1.0.0",
-  "extends": {"name": "researcher", "version": "1.0.0"},
-  "objective": "检查 {{topic}}，只依据工具回执报告统计结果",
+  "extends": {"name": "worker-ant", "version": "1.0.0"},
+  "objective": "检查 {{topic}}，根据工具回执与实际读回结果报告统计，引用已发布的 Artifact ID",
   "plugins": [
     {"id": "platform.workspace", "version": "1.0.0"}
   ],
@@ -25,14 +25,14 @@
 }
 ```
 
-发布父级后：
+启动 daemon 后可发布这个衍生示例：
 
 ```sh
 ./target/debug/ant3 presets publish --file crates/ant3-cli/examples/composed-preset.json
 ./target/debug/ant3 fleets create --file crates/ant3-cli/examples/parameterized-fleet.json --key topic-inspector-1
 ```
 
-示例依赖已发布的 `researcher@1.0.0`。`platform.workspace@1.0.0` 由运行时内置。无需供应商凭证的验证可使用 `ant3 doctor --harness` 或测试 fixture。
+示例继承内置 `worker-ant@1.0.0`。`platform.workspace@1.0.0` 是内置组织能力包的 ID，其工具目录使用 `workspace.file.*` 和 `workspace.artifact.*` 名称。无需供应商凭证的内置 Harness 验证使用 `ant3 doctor --harness`。
 
 ## 继承与能力锁
 

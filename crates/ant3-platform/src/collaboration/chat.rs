@@ -206,7 +206,7 @@ impl Store {
         } else {
             self.database().chat_latest_public_seq()?
         };
-        Ok(json!({"events":events,"cursor":cursor,"has_more":has_more,"tool_details_version":1}))
+        Ok(json!({"events":events,"cursor":cursor,"has_more":has_more,"tool_details_version":execution::TOOL_DETAILS_VERSION}))
     }
 }
 

@@ -80,6 +80,7 @@
     },
     "verification": {
       "initial_tools": [
+        "file.read",
         "document.preview",
         "image.inspect",
         "document.read",
@@ -88,6 +89,7 @@
         "workspace.artifact.read"
       ],
       "related_tools": [
+        "shell.run",
         "browser",
         "computer_use",
         "shell.start",

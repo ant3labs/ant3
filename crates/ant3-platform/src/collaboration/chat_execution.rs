@@ -3,6 +3,7 @@ use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
 use serde::Serialize;
 use serde_json::Value;
 
+pub(super) const TOOL_DETAILS_VERSION: u8 = 2;
 const DETAIL_LIMIT: usize = 4096;
 const JSON_DETAIL_LIMIT: usize = 16 * 1024;
 
@@ -13,6 +14,8 @@ pub(super) struct Action {
     title_key: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     title_argument: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
     language: &'static str,
     status: Option<&'static str>,
     group: Option<String>,
@@ -35,11 +38,19 @@ impl Action {
             title: String::new(),
             title_key,
             title_argument: None,
+            tool_name: None,
             language: Language::default().tag(),
             status: None,
             group: None,
             sections: Vec::new(),
         }
+    }
+
+    fn named_tool(mut self, name: &str) -> Self {
+        self.title_key = "调用 {}";
+        self.title_argument = Some(name.to_owned());
+        self.tool_name = Some(name.to_owned());
+        self
     }
 
     fn argument(mut self, argument: impl ToString) -> Self {
@@ -137,27 +148,16 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
 
 fn tool_action(name: &str) -> Action {
     let kind = match name {
-        "shell.run" | "command_execution" | "shell.start" | "terminal" | "terminal.exec" => {
-            "command"
-        }
-        "file.read"
-        | "read_file"
-        | "workspace.file.read"
-        | "file.write"
-        | "write_file"
-        | "workspace.file.write"
-            | "workspace.artifact.import"
-        | "file.edit"
-        | "file.patch"
-        | "workspace.file.list"
-        | "list_files"
-        | "workspace.artifact.publish" => "file",
+        "shell.run" | "shell.start" | "shell.session" => "command",
+        "file.read" | "file.write" | "file.edit" | "file.patch" | "workspace.file.read"
+        | "workspace.file.write" | "workspace.file.list" | "workspace.artifact.import"
+        | "workspace.artifact.publish" | "workspace.temporary.publish" => "file",
         _ => "tool",
     };
     if name.is_empty() {
         Action::new(kind, "调用工具")
     } else {
-        Action::new(kind, "调用 {}").argument(name)
+        Action::new(kind, "调用工具").named_tool(name)
     }
 }
 
@@ -182,7 +182,7 @@ fn native_tool(kind: &str, data: &Value) -> Action {
         "running"
     };
     let action = if name == "web.read" && arguments["url"].is_string() {
-        Action::new("fetch", "调用 {}").argument(name).section(
+        Action::new("fetch", "调用工具").named_tool(name).section(
             "URL",
             arguments["url"].as_str(),
             false,
@@ -263,8 +263,7 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
         _ => tool_action(name),
     };
     if !name.is_empty() {
-        action.title_key = "调用 {}";
-        action.title_argument = Some(name.to_owned());
+        action = action.named_tool(name);
     } else if update["sessionUpdate"] == "tool_call_update" {
         // Partial ACP updates may omit the name; clients merge them into the original call.
         action.title_key = "调用工具";
