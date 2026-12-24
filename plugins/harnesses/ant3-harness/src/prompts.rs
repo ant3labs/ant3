@@ -19,7 +19,7 @@ pub(crate) const TOOL_LOAD_DESCRIPTION: Spec = Spec {
     purpose: "Describe progressive loading of authorized tools",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "Make additional tools callable. Choose 1–8 exact names from the names enum, for example {\"names\":[\"file.write\"]} if that name is listed. The next model turn receives their full argument schemas. Call already visible functions directly. Pass {} to see what all authorized tools do. Loading executes no business operation.",
+    text: "Make additional tools callable. Choose 1–8 exact names from the names enum, for example {\"names\":[\"file.patch\"]} if that name is listed and its function is missing. The next model turn receives their full argument schemas. Call already visible functions directly. Pass {} to see what all authorized tools do. Loading executes no business operation.",
 };
 pub(crate) const SKILL_GUIDANCE: Spec = Spec {
     id: "harness.skills.selection.v1",

@@ -228,7 +228,9 @@ sequenceDiagram
 
 `skill_load` 返回的是说明文字，不执行说明里的脚本。`FileBundle` 把技能说明、资源目录和相关工具名组织在一起；需要具体文件时，由 manifest 声明的 `skill.<领域>.read` 工具按资源 ID 读取，例如 `skill.dev.read`。磁盘资源读取有路径检查、符号链接越界检查和 64 KiB 文件大小限制。
 
-默认 Worker 在 `crates/ant3-worker/src/tool_assembly/mod.rs` 选择当前授权的常用入口工具，在 `runner.rs` 注册 `progressive-tools`。普通任务首轮最多六个常用业务工具（`workspace.file.list`、`workspace.file.read`、`file.read`、`shell.run`、`web.search`、`web.read`），加上按权限提供的 `tool_load`、`skill_load` 和会话控制工具。显式要求的工具及审查工具直接提供。`tool_load` 参数中的 `names` 枚举列出当前 Run 全部已授权工具的准确名称，`tool_load({})` 返回工具用途与当前可调用名单，`tool_load({"names":[...]})` 一次最多加载 8 个工具定义。`FileBundle` 的 `initial_tools` 描述技能加载时优先关联的工具，有参考资源时还会添加对应资源读取工具，最终仍受任务授权过滤。加载成功后的下一次模型请求提供完整 schema。
+默认 Worker 在 `crates/ant3-worker/src/tool_assembly/mod.rs` 选择当前授权的通用入口工具，在 `runner.rs` 注册 `progressive-tools`。普通任务首轮最多六个常用业务工具（`file.read`、`file.write`、`file.edit`、`shell.run`、`file.find`、`file.grep`），加上按权限提供的 `tool_load`、`skill_load` 和会话控制工具。显式要求的工具及审查工具直接提供。`tool_load` 参数中的 `names` 枚举列出当前 Run 全部已授权工具的准确名称，`tool_load({})` 返回工具用途与当前可调用名单，`tool_load({"names":[...]})` 一次最多加载 8 个工具定义。`FileBundle` 的 `initial_tools` 描述技能加载时优先关联的工具，有参考资源时还会添加对应资源读取工具，最终仍受任务授权过滤。加载成功后的下一次模型请求提供完整 schema。
+
+`web.search`、`web.read`、`browser` 都在按需目录中。通过 `skill_load` 加载 `deep_research` 时，三个 Web 工具与 `source.catalog` 在各自授权范围内同时可用，由模型自主选择搜索、直接读取或浏览器路径。详见[默认渐进加载结构图](tool-contract-design.zh-CN.md#默认渐进加载)。
 
 同一 Run 在等待、提问或暂停后恢复时，从已保存的加载回执恢复当前仍有权限的工具定义。新的 Run（包括复用旧实例的续作）重新采用入口目录，历史技能正文仍可以作为上下文复用。这样长会话的首轮 schema 不会随着历史使用不断增长。
 

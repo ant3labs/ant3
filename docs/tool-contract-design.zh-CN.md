@@ -385,6 +385,46 @@ Cargo.lock
 
 ### 默认渐进加载
 
+首轮目录采用通用执行和只读检索能力。参考 [Pi Agent 的默认及只读工具定义](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/src/core/tools/index.ts)，读取、写入、编辑和命令执行可以组合完成大量开放式任务。Ant³ 的 Shell 可能需要单独审批，因此同时提供无需 Shell 的文件定位和内容检索能力。
+
+```mermaid
+flowchart TD
+    A["AI 模型"] --> B["默认业务工具"]
+    A --> C["运行时控制工具"]
+
+    B --> B1["file.read"]
+    B --> B2["file.write"]
+    B --> B3["file.edit"]
+    B --> B4["shell.run"]
+    B --> B5["file.find"]
+    B --> B6["file.grep"]
+
+    C --> C1["tool_load"]
+    C --> C2["skill_load"]
+    C --> C3["session.ask_user"]
+    C --> C4["session.wait"]
+
+    C1 --> D["按需加载单个工具"]
+    C2 --> E["按需加载专业能力"]
+
+    E --> E1["Web 检索与浏览"]
+    E --> E2["文档与数据分析"]
+    E --> E3["图像与媒体"]
+    E --> E4["任务协作"]
+    E --> E5["记忆与知识"]
+```
+
+| 首轮业务工具 | 基础能力 |
+| --- | --- |
+| `file.read` | 读取授权工作区内的文本、文档、归档成员或图片 |
+| `file.write` | 创建与写入文件 |
+| `file.edit` | 精确、原子地编辑已有文件 |
+| `shell.run` | 执行命令和调用系统程序 |
+| `file.find` | 定位文件和目录 |
+| `file.grep` | 查找文件内容 |
+
+`workspace.file.list` 与 `workspace.file.read` 移入按需目录，保留各自的完整工具契约。`web.search`、`web.read`、`browser` 全部按需加载。`deep_research` 的 `initial_tools` 同时声明三个 Web 工具及 `source.catalog`，根据当前 Run 权限加载全部可用选项，模型根据目标网站、源内容、可用性与交互需要选择。对明确的单个工具需求，可以直接使用 `tool_load`。`browser_operation` 继续提供专门的页面交互工作流程。工具排序优先展示通用执行和检索入口，其余工具沿用注册顺序，无额外的 Web 路径优先级。
+
 | Crate / 文件 | 职责 |
 | --- | --- |
 | `crates/ant3-worker/src/tool_assembly/mod.rs` | 组装完整的 Run 授权目录，选择六个常用入口工具的授权交集，审查工具直接提供 |
@@ -393,11 +433,33 @@ Cargo.lock
 | `plugins/harnesses/ant3-harness/src/prompts.rs` | 说明何时直接调用、加载单个工具或加载相关技能，避免额外的强制加载步骤 |
 | `plugins/models/ant3-models/src/wire.rs`、`openai_responses/request.rs`、`openai_compatible/request.rs`、`anthropic/request.rs` | 普通点分段工具名使用简短的协议函数标识（例如 `ant3-workspace-file-write`），并在描述中提供 canonical 名称，模型可将加载回执中的名称对应到实际函数定义 |
 | `plugins/tools/ant3-filesystem/src/search.rs` | 补足文件查找的最小参数示例与错误修正提示 |
+| `plugins/tools/ant3-filesystem/src/text.rs`、`crates/ant3-worker/src/tool_assembly/hosts.rs` | 明确共享工作区既有文件修改时 `expected_digest` 的要求，在冲突回执中提示重新读取及核对版本 |
 | `plugins/skills/*/assets/manifest.json` | 已声明的 `initial_tools`、`related_tools` 和参考资源作为技能渐进加载依据 |
+| `plugins/skills/ant3-research/assets/manifest.json`、`skills/deep_research.md` | 同时提供授权的搜索、直接读取和浏览器能力，说明模型自主选择路径的工作流程 |
 
 新 Run 使用少量常用工具作为起点，普通工作目标只需约十个首轮函数定义（包含两个加载入口及两个会话控制入口）。专用工具继续存在于 `tool_load` 的授权枚举，模型可直接选取名称，一次加载最多八个。未知名称、参数错误返回可执行的修正提示。同一 Run 的暂停或提问恢复保留已加载定义，新 Run 的工具入口重新收敛。完整权限、审批及具体业务执行继续由原有 Run 级工具实现处理。
 
-#### 实际模型验收（2026-12-24）
+#### 通用工具首轮目录及 Web 选择验收
+
+使用隔离 Server 和真实 Arche 模型请求核验 `gpt-6-luna`（Responses）和 `qwen3.6-flash`（Chat Completions）。开启协作时，两种模型的首轮为六个通用业务工具与四个控制入口，授权名称枚举共有 46 个。关闭协作时首轮仍为 10 个，授权枚举为 36 个。禁用工作区写入、Shell 和外部设备交互时，首轮仅有 `file.read`、`file.find`、`file.grep` 与四个控制入口，共 7 个，授权枚举为 33 个。
+
+| 验收场景 | `gpt-6-luna` Run | `qwen3.6-flash` Run |
+| --- | --- | --- |
+| 通用工具组合定位、修改文件并创建报告，实际核验内容 | `04ba190e45a74e2aa7f79aa5c7464e96` | `5def7aff25a1433284ef593023767bf0` |
+| 加载 `deep_research` 后自主选择直接读取静态网页 | `e02ecfbe2b77443a9b56015c8a47f46e` | `f3a38d9f3a04499f9a95f46edacc9b6b` |
+| 加载同一技能并通过浏览器确认实际渲染页面 | `b516982576d0427cb973e7dfe833daf4` | `3c6e6828c512410cb68d47299c0ec41c` |
+| 搜索 IANA 原文、选择读取路径并交付 | `0059cd372171489e9fea37728bcc6593` | `71886b54283940fc9421b88e8550bae4` |
+| 单个工具需求直接通过 `tool_load` 加载 `web.read` | `e63fcd7cb400401cbcb7e4d05026b5ee` | `53b63f31062c4671a628e0d50a31f978` |
+| 权限受限时加载研究技能，确认只加载许可的 Web 路径 | `4bd4c971ac264683b5bd6b55254b61af` | `9ce44440a8cf4dffb4341a29d1a6b965` |
+| 故意省略修改版本后按冲突回执修正并实际写入 | 由正常编辑场景核验版本参数 | `0cb966434a904a7fb7ae8cbad516dbc3` |
+
+实际模型请求显示，普通任务首轮没有 Web 工具，加载 `deep_research` 后下一轮同时包含 `web.search`、`web.read`、`browser`、`source.catalog`，以及 `skill.research.read`（共 15 个函数定义）。明确只读取网页时，两款模型都只加载 `web.read`，下一轮为 11 个函数定义。限制外部设备交互时，研究技能仍可加载授权的公共网页读取和搜索，`browser` 未进入模型请求。
+
+两种模型最终均使用 `file.edit` 成功写入既有文件，并在参数中携带 `file.read` 返回的 `expected_digest`，新文件内容均为 `total=53`。Flash 在故意遗漏版本的验收中得到带字段名和路径的 `edit_conflict` 回执，随后重新读取并使用正确版本完成编辑。Flash 在 IANA 搜索中遇到 HTTP 301，随后自行选择 Browser 完成取证。首次协作搜索虽已完成网页取证，但 Flash 的任务板发生重复调度，隔离任务被取消；关闭协作后重跑的 `71886b54283940fc9421b88e8550bae4` 已完整结算。一次浏览器场景中 Flash 也有额外的工具名错误和交付尝试，所需页面标题和链接仍由实测浏览器结果证实。该记录用于区分工具可用性与模型执行判断。
+
+#### 首次渐进加载实现的实际模型验收（2026-12-24）
+
+以下记录来自重新评估首轮工具目录之前的实现，保留作为渐进加载、恢复与权限机制的历史验收证据。
 
 通过隔离 Server 的真实 API 执行任务，使用 Arche `gpt-6-luna`（Responses）与 `qwen3.6-flash`（Chat Completions）。普通 Worker 在全权限环境中有 42 个业务工具和 4 个加载、会话控制函数，首轮仅提供 10 个函数定义；完整的 46 个授权名称仍可在 `tool_load` 枚举中发现。直接 Run 无会话控制函数时首轮为 8 个。显式限制工作区写入、Shell 和外部交互后，两种模型的首轮均为 9 个，完整枚举为 33 个，写入工具、Shell、浏览器和电脑控制工具均不在枚举中。
 

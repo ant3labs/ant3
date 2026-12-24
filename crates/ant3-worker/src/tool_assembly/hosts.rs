@@ -48,7 +48,16 @@ impl ant3_filesystem::FilesystemHost for ToolHost {
     ) -> Result<Option<Box<dyn ant3_filesystem::FileChange>>> {
         Ok(
             crate::workspaces::changes::FileChange::start(&self.store, run, root, path, expected)
-                .map_err(error)?
+                .map_err(|fault| {
+                    if fault.1 == "edit_conflict" {
+                        Error::new("edit_conflict").explain(
+                            "Read the existing file with file.read, reconcile any changes, and retry with its exact digest as expected_digest. For a new file, omit expected_digest.",
+                            json!({"path":path,"field":"expected_digest"}),
+                        )
+                    } else {
+                        error(fault)
+                    }
+                })?
                 .map(|change| Box::new(change) as Box<dyn ant3_filesystem::FileChange>),
         )
     }

@@ -15,17 +15,17 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             vec!["path"],
         ),
         "file.write" => (
-            "Write a local UTF-8 file including parent directories. Use create_only=true for new files without a prior lookup. Use file.edit for targeted changes.",
+            "Write a local UTF-8 file including parent directories. For a new file, use create_only=true and omit expected_digest. For an existing shared workspace file, first use file.read and supply its returned digest as expected_digest. Use file.edit for targeted changes.",
             json!({"path":string,"content":string,"create_only":{"type":"boolean","description":"Fail on an existing path. Incompatible with expected_digest."}}),
             vec!["path", "content"],
         ),
         "file.patch" => (
-            "Atomically patch one existing file. Start each hunk with @@ for unique context, or @@ N to require the first original line at 1-based line N (e.g. @@ 42). Prefix full lines with space (context), - (remove) or + (insert). No filenames. All hunks must match the original exactly and not overlap.",
+            "Atomically patch one existing file. Read it first and supply the returned digest as expected_digest for a shared workspace file. Start each hunk with @@ for unique context, or @@ N to require the first original line at 1-based line N (e.g. @@ 42). Prefix full lines with space (context), - (remove) or + (insert). No filenames. All hunks must match the original exactly and not overlap.",
             json!({"path":string,"patch":string}),
             vec!["path", "patch"],
         ),
         _ => (
-            "Atomically edit one file. Supply edits (each old_text must match the original exactly once; no overlaps) or a single old_text and new_text pair. Re-read on conflict.",
+            "Atomically edit one existing file. Read it first with file.read and copy the returned digest into expected_digest for a shared workspace file. Supply edits (each old_text must match the original exactly once; no overlaps) or a single old_text and new_text pair. Re-read on conflict.",
             json!({"path":string,"old_text":string,"new_text":string,"edits":{"type":"array","items":pair,"minItems":1,"maxItems":128}}),
             vec!["path"],
         ),
@@ -36,9 +36,12 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
         properties["max_bytes"] = json!({"type":"integer","minimum":512,"maximum":65536});
         properties["entry"] = json!({"type":"string","minLength":1,"description":"Exact UTF-8 member of a ZIP or Office archive for source inspection. XLSX previews preserve raw XML. Match shared-string indices to xl/sharedStrings.xml and check formulas against cached values."});
     }
-    properties["expected_digest"] = json!({
-        "type":"string","description":"For existing UTF-8 text, pass the previous read's full-file digest when paging or modifying. On edit_conflict read again and reconcile changes."
-    });
+    let digest_description = if name == "file.read" {
+        "When reading another page, copy the previous read's full-file digest to verify the source is unchanged."
+    } else {
+        "Required for an existing shared workspace file. Copy the exact digest returned by file.read. For a new file, omit this field. On edit_conflict read again and reconcile changes."
+    };
+    properties["expected_digest"] = json!({"type":"string","description":digest_description});
     ToolSpec {
         name: name.into(),
         description: description.into(),

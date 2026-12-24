@@ -27,10 +27,10 @@
       "initial_tools": [
         "web.search",
         "web.read",
+        "browser",
         "source.catalog"
       ],
       "related_tools": [
-        "browser",
         "document.read",
         "core.note.save",
         "core.note.list",

@@ -23,6 +23,15 @@ use ant3_storage::error::PResult;
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 
+const INITIAL_WORK_TOOLS: &[&str] = &[
+    "file.read",
+    "file.write",
+    "file.edit",
+    "shell.run",
+    "file.find",
+    "file.grep",
+];
+
 /// Inspect the same plugin factories as native Run assembly. No capability is
 /// started or authorized here; routing and settings consume their descriptions.
 pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
@@ -188,11 +197,13 @@ impl RunToolAssembly<'_> {
             }
         }
         if !policy.audit {
-            // Keep the authorized catalog order used by the native Harness.
-            names.sort_by_key(|name| match name.as_str() {
-                "web.read" | "web.search" => 0,
-                "file.read" | "file.find" | "file.grep" | "shell.run" => 1,
-                _ => 2,
+            // Present general execution and read-only discovery first.
+            // Preserve registration order for the remaining capabilities.
+            names.sort_by_key(|name| {
+                INITIAL_WORK_TOOLS
+                    .iter()
+                    .position(|entry| *entry == name.as_str())
+                    .unwrap_or(INITIAL_WORK_TOOLS.len())
             });
         }
         names.extend(
@@ -206,22 +217,11 @@ impl RunToolAssembly<'_> {
             .map_err(core_error)?,
         );
         let skills = registry.skill_names();
-        // Ordinary work starts with a small set of common capabilities. The
-        // authorized catalog stays complete; skills and tool_load reveal the rest.
+        // Start ordinary work with authorized general-purpose tools.
+        // Specialized capabilities remain available through gradual loading.
         let initial = names
             .iter()
-            .filter(|name| {
-                policy.audit
-                    || matches!(
-                        name.as_str(),
-                        "workspace.file.list"
-                            | "workspace.file.read"
-                            | "file.read"
-                            | "shell.run"
-                            | "web.search"
-                            | "web.read"
-                    )
-            })
+            .filter(|name| policy.audit || INITIAL_WORK_TOOLS.contains(&name.as_str()))
             .cloned()
             .collect();
         let mut available = names.clone();
