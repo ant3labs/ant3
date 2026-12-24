@@ -9,6 +9,7 @@ pub use ant3_plugin_api::tool::PublicPage;
 pub trait WebHost: Send + Sync {
     fn deepseek_search_api_key(&self) -> Result<Option<String>>;
     fn list_sources(&self, args: &Value) -> Result<Value>;
+    fn change_source(&self, change: ant3_plugin_api::source::Change, key: &str) -> Result<Value>;
     fn observe_site(&self, host: &str, outcome: &str, kind: Option<&str>) -> Result<()>;
     fn mark_useful_site(&self, host: &str, kind: Option<&str>, topics: &[&str]) -> Result<()>;
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
@@ -336,6 +337,7 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str, research: &RunResearch) -> Sta
     let tools = [
         "web.search",
         "source.catalog",
+        "source.manage",
     ]
     .into_iter()
     .map(|name| {
@@ -375,9 +377,29 @@ impl Tool for Action {
         let string = json!({"type":"string","minLength":1});
         let (description, properties, required) = match self.name {
             "source.catalog" => (
-                "Look up the quality source library: built-in and learned public sites with topics, languages, observed availability and search templates. Use it to choose trusted sites before web.search, browser or web.read. Optional query matches topics, language, name or domain. explore shows least recently visited. History is not proof of trust.",
-                json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),
+                "Search the local directory of public sites by domain, name, topics or languages. Use an exact domain or a few topic terms. Explore prioritizes least recently visited sites among equally relevant matches. Include deleted records only for maintenance, then use their domain and revision with source.manage. History is not proof of trust.",
+                json!({"query":{"type":"string"},"kind":{"type":"string"},"explore":{"type":"boolean"},"include_deleted":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}}),
                 "",
+            ),
+            "source.manage" => (
+                "Maintain one public site in the shared directory, only when the user requests a directory change. Create supplies source. Update supplies the current revision from source.catalog and a complete replacement of editable metadata. Delete hides the site from discovery and recommendation; restore re-enables it. Delete and restore also require the current revision. Historical references remain intact.",
+                json!({
+                    "action":{"type":"string","enum":["create","update","delete","restore"]},
+                    "domain":{"type":"string","description":"The directory key, for example example.org."},
+                    "revision":{"type":"integer","minimum":0,"description":"Required for update, delete and restore. Omit for create."},
+                    "source":{"type":"object","additionalProperties":false,
+                        "description":"Required for create and update. Preserve unchanged fields on update. Supply empty arrays to clear tags. Omit search_template or set it to null to clear it.",
+                        "properties":{
+                            "name":{"type":"string"},"url":{"type":"string","description":"Public HTTPS page on this site."},
+                            "kind":{"type":"string","enum":["search","news","community","technical","academic","primary","other"]},
+                            "topics":{"type":"array","maxItems":16,"items":{"type":"string"}},
+                            "languages":{"type":"array","maxItems":16,"items":{"type":"string"}},
+                            "search_template":{"type":["string","null"],"description":"HTTPS search URL on this site with one {query} placeholder in the path or a query value."}
+                        },
+                        "required":["name","url","kind","topics","languages"]
+                    }
+                }),
+                "action",
             ),
             "web.read" | "web.search" => {
                 let deepseek = web::deepseek_search_ready(self.store.as_ref());
@@ -423,15 +445,19 @@ impl Tool for Action {
             name: self.name.into(),
             description: description.into(),
             mutates: !self.parallel_safe(),
-            parameters: json!({"type":"object","properties":properties,"required":if required.is_empty(){vec![]}else{vec![required]},"additionalProperties":false}),
+            parameters: json!({"type":"object","properties":properties,"required":match self.name {
+                "source.manage" => vec!["action", "domain"],
+                _ if required.is_empty() => vec![],
+                _ => vec![required],
+            },"additionalProperties":false}),
         }
     }
     fn parallel_safe(&self) -> bool {
-        true
+        self.name != "source.manage"
     }
     async fn execute(
         &self,
-        _: &Context,
+        context: &Context,
         args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
@@ -441,6 +467,10 @@ impl Tool for Action {
         let content = match self.name {
             "web.read" | "web.search" => self.web_request(&args, cancel).await?,
             "source.catalog" => self.store.list_sources(&args)?,
+            "source.manage" => {
+                let change = serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                self.store.change_source(change, &context.operation_key(self.name))?
+            }
             _ => unreachable!(),
         };
         Ok(ToolOutput {

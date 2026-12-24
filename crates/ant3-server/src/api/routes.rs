@@ -160,6 +160,10 @@ pub fn router(app: App) -> Router {
             delete(delete_model_service).post(default_model_service),
         )
         .route("/api/v1/settings/catalog", get(settings_catalog))
+        .route(
+            "/api/v1/settings/information-sources",
+            get(information_sources).post(change_information_source),
+        )
         .route("/api/v1/settings", get(settings).post(update_settings))
         .route(
             "/api/v1/plugins/ant3-core",

@@ -11,7 +11,7 @@ pub mod error;
 pub mod registry;
 pub mod repositories;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 49;
+pub const SCHEMA_VERSION: i64 = 50;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),

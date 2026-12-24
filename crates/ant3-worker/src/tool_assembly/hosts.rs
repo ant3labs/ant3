@@ -101,6 +101,9 @@ impl ant3_search::WebHost for ToolHost {
     fn list_sources(&self, args: &Value) -> Result<Value> {
         self.store.list_sources(args).map_err(error)
     }
+    fn change_source(&self, change: ant3_plugin_api::source::Change, key: &str) -> Result<Value> {
+        self.store.change_source(change, key).map_err(error)
+    }
     fn observe_site(&self, host: &str, outcome: &str, kind: Option<&str>) -> Result<()> {
         self.store.observe_site(host, outcome, kind).map_err(error)
     }

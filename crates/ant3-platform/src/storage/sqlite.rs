@@ -139,17 +139,6 @@ impl Store {
     pub fn set_default_model_service(&self, id: &str) -> PResult<()> {
         self.database.set_default_model_service(id)
     }
-    pub fn storage_list_sources(
-        &self,
-        kind: &str,
-        query: &str,
-        limit: u64,
-        offset: u64,
-        explore: bool,
-    ) -> PResult<(Vec<Value>, bool)> {
-        self.database
-            .list_sources(kind, query, limit, offset, explore)
-    }
     pub fn storage_source_candidates(&self, task: &str, words: &str) -> PResult<Vec<Value>> {
         self.database.source_candidates(task, words)
     }

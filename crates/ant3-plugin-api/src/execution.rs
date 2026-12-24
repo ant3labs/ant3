@@ -53,7 +53,7 @@ impl Configuration {
 
     fn group<'a>(name: &'a str, category: &'a str) -> &'a str {
         match name {
-            "web.read" | "web.search" | "source.catalog" => "web",
+            "web.read" | "web.search" | "source.catalog" | "source.manage" => "web",
             "browser" | "computer_use" => name,
             "image.create" => "image_create",
             "image.inspect" | "document.preview" => "visual",
@@ -74,7 +74,7 @@ impl Configuration {
     pub(crate) fn workspace_category(name: &str) -> Option<&'static str> {
         match name {
             "schedule.list" | "skill.list" => Some("read"),
-            "schedule.change" | "skill.save" => Some("write"),
+            "schedule.change" | "skill.save" | "source.manage" => Some("write"),
             "file.read"
             | "workspace.file.read"
             | "file.find"

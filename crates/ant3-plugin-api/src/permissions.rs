@@ -24,6 +24,7 @@ impl ApprovalMode {
             => self == Self::Ask,
             "schedule.change"
             | "skill.save"
+            | "source.manage"
             | "workspace.artifact.publish"
             | "workspace.temporary.publish" => {
                 matches!(self, Self::Ask | Self::AcceptEdits)

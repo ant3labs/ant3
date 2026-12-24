@@ -316,6 +316,9 @@ impl ant3_worker::host::WebHost for Store {
     fn list_sources(&self, args: &Value) -> PResult<Value> {
         self.list_sources(args)
     }
+    fn change_source(&self, change: ant3_plugin_api::source::Change, key: &str) -> PResult<Value> {
+        self.change_source(change, key)
+    }
     fn source_candidates(&self, task: &str) -> PResult<Vec<Value>> {
         self.source_candidates(task)
     }

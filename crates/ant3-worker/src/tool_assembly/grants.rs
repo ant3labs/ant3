@@ -177,7 +177,7 @@ impl Tool for ClaimedTool {
             .iter()
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
-            let prompt = if matches!(name.as_str(), "schedule.change" | "skill.save") {
+            let prompt = if matches!(name.as_str(), "schedule.change" | "skill.save" | "source.manage") {
                 format!("{name} · {args}")
             } else if matches!(name.as_str(), "computer_use" | "browser") {
                 super::interaction::approval(&name, &args)
@@ -329,7 +329,8 @@ impl RunToolPolicy<'_> {
     }
 
     pub(super) fn allows(&self, name: &str) -> bool {
-        self.configuration
+        (name != "source.manage" || self.root || self.direct())
+            && self.configuration
             .allows_tool(self.queen(), self.permissions, name)
     }
 

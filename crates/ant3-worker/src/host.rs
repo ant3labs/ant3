@@ -214,6 +214,7 @@ pub trait MemoryHost: Send + Sync {
 pub trait WebHost: Send + Sync {
     fn deepseek_search_api_key(&self) -> PResult<Option<String>>;
     fn list_sources(&self, args: &Value) -> PResult<Value>;
+    fn change_source(&self, change: ant3_plugin_api::source::Change, key: &str) -> PResult<Value>;
     fn source_candidates(&self, task: &str) -> PResult<Vec<Value>>;
     fn observe_site(&self, host: &str, outcome: &str, kind: Option<&str>) -> PResult<()>;
     fn mark_useful_site(&self, host: &str, kind: Option<&str>, topics: &[&str]) -> PResult<()>;

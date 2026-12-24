@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS information_source (
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS information_source_kind ON information_source(kind, domain);
+CREATE TABLE IF NOT EXISTS information_source_catalog_state (
+    domain TEXT PRIMARY KEY REFERENCES information_source(domain) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    deleted_at INTEGER
+);
 -- Candidates only: no seed is presented as successfully probed.
 INSERT OR IGNORE INTO information_source(domain,url,name,kind,search_template,topics,languages,origin) VALUES
 ('cn.bing.com','https://cn.bing.com/','Bing 中国','search','https://cn.bing.com/search?q={query}','["通用"]','["多语言"]','builtin'),
@@ -38,3 +43,28 @@ INSERT OR IGNORE INTO information_source(domain,url,name,kind,search_template,to
 ('github.com','https://github.com/','GitHub','technical','https://github.com/search?q={query}&type=repositories','["技术", "开源"]','["多语言"]','builtin'),
 ('stackoverflow.com','https://stackoverflow.com/','Stack Overflow','technical','https://stackoverflow.com/search?q={query}','["技术"]','["en"]','builtin'),
 ('scholar.google.com','https://scholar.google.com/','Google Scholar','academic','https://scholar.google.com/scholar?q={query}','["学术"]','["多语言"]','builtin');
+
+CREATE VIRTUAL TABLE IF NOT EXISTS information_source_fts
+    USING fts5(domain, name, topics, languages, tokenize='trigram');
+
+CREATE TRIGGER IF NOT EXISTS information_source_fts_insert AFTER INSERT ON information_source
+BEGIN
+    INSERT INTO information_source_fts(domain,name,topics,languages)
+    VALUES(new.domain,new.name,new.topics,new.languages);
+END;
+CREATE TRIGGER IF NOT EXISTS information_source_fts_update
+AFTER UPDATE OF domain,name,topics,languages ON information_source
+WHEN old.domain IS NOT new.domain OR old.name IS NOT new.name
+     OR old.topics IS NOT new.topics OR old.languages IS NOT new.languages
+BEGIN
+    UPDATE information_source_fts SET domain=new.domain,name=new.name,
+        topics=new.topics,languages=new.languages WHERE domain=old.domain;
+END;
+CREATE TRIGGER IF NOT EXISTS information_source_fts_delete AFTER DELETE ON information_source
+BEGIN
+    DELETE FROM information_source_fts WHERE domain=old.domain;
+END;
+
+INSERT INTO information_source_fts(domain,name,topics,languages)
+SELECT domain,name,topics,languages FROM information_source
+WHERE domain NOT IN (SELECT domain FROM information_source_fts);

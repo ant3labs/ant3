@@ -652,6 +652,32 @@ pub(super) fn key(headers: &HeaderMap) -> PResult<&str> {
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| fault(400, "idempotency_key_required"))
 }
+
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct InformationSourceQuery {
+    query: Option<String>,
+    kind: Option<String>,
+    explore: Option<bool>,
+    include_deleted: Option<bool>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+pub(super) async fn information_sources(
+    State(app): State<App>,
+    Query(query): Query<InformationSourceQuery>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.list_sources(&serde_json::to_value(query)?)?))
+}
+
+pub(super) async fn change_information_source(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(change): Json<ant3_plugin_api::source::Change>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.change_source(change, key(&headers)?)?))
+}
+
 pub(super) async fn fleets(State(app): State<App>) -> PResult<Json<Value>> {
     Ok(Json(json!({"fleets":app.store.fleets()?})))
 }

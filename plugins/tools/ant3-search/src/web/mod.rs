@@ -151,23 +151,7 @@ pub fn approval(store: &dyn WebHost, args: &Value) -> Result<Vec<String>> {
 
 pub(crate) fn site(raw: &str) -> Option<String> {
     let url = source_url(raw, None).ok()?;
-    let host = url.domain()?.trim_end_matches('.');
-    if !host.contains('.')
-        || [
-            "local",
-            "localhost",
-            "internal",
-            "invalid",
-            "test",
-            "lan",
-            "home",
-        ]
-        .iter()
-        .any(|suffix| host.ends_with(&format!(".{suffix}")))
-    {
-        return None;
-    }
-    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+    ant3_plugin_api::source::catalog_domain(url.domain()?)
 }
 
 fn blocked(text: &str) -> Option<&'static str> {
