@@ -1,5 +1,6 @@
 {
   "id": "ant3.skills.documents",
+  "resource_tool": "skill.docs.read",
   "name": "Ant³ Documents Skills",
   "version": "1.3.1",
   "description": "Document production and structured data analysis workflows.",

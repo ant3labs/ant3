@@ -385,6 +385,8 @@ Cargo.lock
 
 完整当前名称、目标名称、Owner 和文件基线见 [docs/tool-inventory-baseline.zh-CN.md](tool-inventory-baseline.zh-CN.md)。
 
+技能参考资源的工具名称使用 `skill.<领域>.read`，由每个 Skill Bundle 的 `assets/manifest.json` 中 `resource_tool` 显式声明。当前内置名称为 `skill.dev.read`、`skill.docs.read`、`skill.research.read`、`skill.visual.read`、`skill.collab.read`。Bundle ID 独立保留，用于内部身份；资源读取使用原有 `id` 参数并继续受当前 Run 授权的资源枚举限制。普通内置工具名称以两到三个语义段为主，避免把 crate 或插件的完整标识重复拼进工具名称。实际验收使用独立 daemon（端口 `58436`）及 Arche Responses Provider `gpt-6-luna`，Run `5031c9728eca473fba82725462d123f2` 完成。五次 `skill_load` 后分别调用 `skill.dev.read`（repair）、`skill.docs.read`（word）、`skill.research.read`（evidence）、`skill.visual.read`（layout）与 `skill.collab.read`（coordination），五次资源回执均成功。实际模型请求目录只列出五个新名称，普通 Worker 的协作资源枚举仅包含 `coordination`，审查专用 `verdict` 未进入该目录。原生 Cargo、严格 Clippy、离线 Quickstart、架构边界和生成索引检查通过。
+
 ### 应收拢到 `plugins/` 的内容
 
 1. `crates/ant3-worker/src/colony_memory.rs` 拆成两个插件包。
@@ -881,7 +883,7 @@ Native 和 ACP 均完成真实产品调用。多设备远程 Scratch 的真实�
 
 本阶段只改变可改名工具的名称和目录描述，不同时改变业务参数。退出条件是每个可改名 ToolSpec、Plugin manifest 和权限判断只保留一个目标名称，四个固定入口继续使用原名称。
 
-此次直接切换阶段 0 清单中的 50 个 Agent 工具名称（包括仅宿主内部使用的 `core.board.claim`），20 个 Operator MCP 工具名称及 Knowledge/History 的 MCP 导出。Skill bundle 的动态资源读取工具同步采用 `skill.resource.read.<bundle_id>`，仍各自只提供获授权的资源。Provider 对工具名称做协议所需的可逆编码，Harness、回执和 UI 继续使用 canonical 名称。
+此次直接切换阶段 0 清单中的 50 个 Agent 工具名称（包括仅宿主内部使用的 `core.board.claim`），20 个 Operator MCP 工具名称及 Knowledge/History 的 MCP 导出。Skill bundle 的动态资源读取工具在阶段 3 曾采用 `skill.resource.read.<bundle_id>`，后续已按 0.6 节缩短为 manifest 显式声明的 `skill.<领域>.read`，仍各自只提供获授权的资源。Provider 对工具名称做协议所需的可逆编码，Harness、回执和 UI 继续使用 canonical 名称。
 
 `information_source_record` 在阶段 5 引入 Runtime 自动登记时删除；`workspace.artifact.import` 同样留给阶段 5 拆分参数，阶段 3 的 `workspace.file.write` 仍支持原参数及 Artifact 导入分支。
 

@@ -96,7 +96,7 @@
 | `platform.skill.save` | `skill.save` | `ant3-automation` | `plugins/tools/ant3-automation/src/lib.rs` | 保存技能 |
 | `tool_load` | `tool_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权工具 |
 | `skill_load` | `skill_load` | Harness | `plugins/harnesses/ant3-harness/src/engine.rs` | 固定名称，渐进加载已授权技能 |
-| `skill_read_*_resource` | `skill.resource.read.<bundle_id>` | Harness | `plugins/harnesses/ant3-harness/src/skills.rs` | 按 Skill bundle 动态提供已授权资源 |
+| `skill_read_*_resource` | `skill.<领域>.read`（阶段 3 后续缩短） | Harness | `plugins/harnesses/ant3-harness/src/skills.rs` | 按 Skill bundle 动态提供已授权资源 |
 | `platform.colony_environment.search` | `knowledge.search` | Knowledge plugin | `plugins/knowledge/ant3-knowledge`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 搜索外部工作区索引 |
 | `platform.imported_history.lookup` | `history.lookup` | Memory plugin | `plugins/memory/ant3-memory`，Worker adapter 位于 `crates/ant3-worker/src/tool_assembly/hosts.rs` | 查询导入历史 |
 

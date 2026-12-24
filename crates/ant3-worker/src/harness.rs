@@ -153,9 +153,9 @@ pub(super) fn register(
             .manifest
             .resources
             .retain(|resource| resource_ids.contains(&resource.id));
-        if !bundle.manifest.resources.is_empty() {
-            let name = bundle.resource_tool_name();
-            registry.tool(bundle.resource_tool())?;
+        if let Some(tool) = bundle.resource_tool() {
+            let name = tool.spec().name;
+            registry.tool(tool)?;
             resource_tools.push(name);
         }
     }

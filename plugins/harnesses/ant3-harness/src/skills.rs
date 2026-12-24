@@ -39,6 +39,9 @@ pub struct SkillPolicy {
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
+    /// Public tool name for the bundle’s reference reader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_tool: Option<String>,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -125,6 +128,14 @@ fn parse_skill(text: &str) -> Result<(SkillInfo, String)> {
     }
     Ok((info, body.trim().into()))
 }
+fn validate_resource_tool(manifest: &Manifest) -> Result<()> {
+    match (&manifest.resource_tool, manifest.resources.is_empty()) {
+        (Some(name), false) => crate::name(name),
+        (None, true) => Ok(()),
+        _ => Err(Error::new("capability_manifest_invalid")),
+    }
+}
+
 impl FileBundle {
     pub fn embedded(files: &'static [(&'static str, &'static str)]) -> Result<Self> {
         let text = files
@@ -135,6 +146,7 @@ impl FileBundle {
         let manifest: Manifest =
             serde_json::from_str(text).map_err(|_| Error::new("capability_manifest_invalid"))?;
         crate::name(&manifest.id)?;
+        validate_resource_tool(&manifest)?;
         Ok(Self {
             root: PathBuf::new(),
             embedded: Some(files),
@@ -155,6 +167,7 @@ impl FileBundle {
         let manifest: Manifest = serde_json::from_str(&bounded_text(&manifest_path)?)
             .map_err(|_| Error::new("capability_manifest_invalid"))?;
         crate::name(&manifest.id)?;
+        validate_resource_tool(&manifest)?;
         if manifest.name.trim().is_empty()
             || manifest.name.len() > 256
             || manifest.version.is_empty()
@@ -278,13 +291,18 @@ impl FileBundle {
             .ok_or_else(|| Error::new("unknown_capability_resource"))?;
         self.text(&item.path)
     }
-    pub fn resource_tool_name(&self) -> String {
-        format!("skill.resource.read.{}", self.manifest.id)
+    pub fn resource_tool_name(&self) -> Option<&str> {
+        self.manifest
+            .resource_tool
+            .as_deref()
+            .filter(|_| !self.manifest.resources.is_empty())
     }
-    pub fn resource_tool(&self) -> Arc<dyn Tool> {
-        Arc::new(ResourceReader {
+    pub fn resource_tool(&self) -> Option<Arc<dyn Tool>> {
+        let name = self.resource_tool_name()?;
+        Some(Arc::new(ResourceReader {
+            name: name.to_owned(),
             bundle: self.clone(),
-        })
+        }))
     }
 }
 struct FileSkill {
@@ -299,15 +317,15 @@ impl Skill for FileSkill {
     }
     fn tools(&self) -> Vec<String> {
         let mut tools = self.bundle.manifest.tools.clone();
-        if !self.bundle.manifest.resources.is_empty() {
-            tools.push(self.bundle.resource_tool_name());
+        if let Some(name) = self.bundle.resource_tool_name() {
+            tools.push(name.to_owned());
         }
         tools
     }
     fn initial_tools(&self) -> Vec<String> {
         let mut tools = self.bundle.manifest.initial_tools.clone();
-        if !self.bundle.manifest.resources.is_empty() {
-            tools.push(self.bundle.resource_tool_name());
+        if let Some(name) = self.bundle.resource_tool_name() {
+            tools.push(name.to_owned());
         }
         tools
     }
@@ -325,10 +343,9 @@ impl Skill for FileSkill {
                 return Err(Error::new("skill_changed_during_run"));
             }
             let mut instructions = body;
-            if !bundle.manifest.resources.is_empty() {
+            if let Some(name) = bundle.resource_tool_name() {
                 instructions.push_str(&format!(
-                    "\n\nReference resources (read by ID through {} and never execute scripts):",
-                    bundle.resource_tool_name()
+                    "\n\nReference resources (read by ID through {name} and never execute scripts):"
                 ));
                 for resource in &bundle.manifest.resources {
                     instructions.push_str(&format!("\n{}: {}", resource.id, resource.description));
@@ -349,6 +366,7 @@ impl Skill for FileSkill {
     }
 }
 struct ResourceReader {
+    name: String,
     bundle: FileBundle,
 }
 #[async_trait]
@@ -358,7 +376,7 @@ impl Tool for ResourceReader {
     }
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: self.bundle.resource_tool_name(),
+            name: self.name.clone(),
             description: format!(
                 "Read a reference resource declared by the {} plugin by ID",
                 self.bundle.manifest.name
