@@ -47,7 +47,7 @@ pub(crate) fn local_capabilities(
     let busy = store.running_workshop_tasks()?;
     Ok(
         json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device_kind":crate::link::device_kind(),
-        "model":model,"temporary_workspace_v1":!temporary_workspace_tools.is_empty(),"temporary_workspace_tools":temporary_workspace_tools,"tools":tools,
+        "model":model,"worker_protocol_version":ant3_platform::worker_runtime::WORKER_PROTOCOL_VERSION,"temporary_workspace_v1":!temporary_workspace_tools.is_empty(),"temporary_workspace_tools":temporary_workspace_tools,"tools":tools,
         "permissions":permissions,"effective":effective,"cost":cost,"free":(settings.concurrency.max_concurrent_runs as usize).saturating_sub(busy),"folders":folders,
         "xcode":std::path::Path::new("/Applications/Xcode.app/Contents/Developer").exists()}),
     )

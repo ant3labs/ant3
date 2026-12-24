@@ -15,7 +15,7 @@ use ant3_plugin_api::lease::RunLease;
 use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use ant3_storage::error::PResult;
 use ant3_storage::error::fault;
-pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport};
+pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport, WORKER_PROTOCOL_VERSION, supports_temporary_workspace};
 use serde_json::Value;
 use std::sync::Arc;
 

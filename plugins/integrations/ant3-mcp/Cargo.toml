@@ -25,6 +25,7 @@ mcp = [
 ]
 
 [dependencies]
+async-trait = "0.1"
 ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
 ant3-plugin-host = { path = "../../../crates/ant3-plugin-host" }
 axum = { version = "0.8", optional = true }

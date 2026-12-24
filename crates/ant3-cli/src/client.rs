@@ -243,6 +243,15 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+pub(crate) fn mcp_error(error: Box<dyn std::error::Error + Send + Sync>) -> ant3_plugin_api::tool::Error {
+    use ant3_plugin_api::tool::Error;
+    if let Some(error) = error.downcast_ref::<HttpError>() {
+        return Error::new(&error.code).explain("The Ant³ Server rejected the operator request.", json!({"status":error.status.as_u16()}));
+    }
+    Error::new("operator_request_failed").explain("Check the local Server and inspect the operation before repeating a write.", Value::Null)
+}
+
+
 impl PlatformClient {
     pub fn local(port: u16, data_dir: &Path) -> ClientResult<Self> {
         let token_path = data_dir.join("token");

@@ -6,7 +6,11 @@
 //! Resources and prompts remain remote MCP concepts and are not silently
 //! converted into tools.
 
-use ant3_plugin_api::{Capability, Output, Plugin, PluginManifest, Result, Spec};
+use ant3_plugin_api::{
+    Capability, Plugin, PluginKind, PluginManifest, Result,
+    identity::valid_name,
+    tool::{self, Context, Error, ToolOutput, ToolRetry, ToolSpec},
+};
 use rmcp::{
     ClientServiceExt, Peer,
     model::{
@@ -23,12 +27,13 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 /// Transport used to reach an external MCP Server.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum ExternalMcpTransport {
     /// Connect to a Streamable HTTP MCP endpoint.
     Http {
@@ -49,26 +54,44 @@ struct ExternalSession {
     stop: CancellationToken,
 }
 
+const DISCOVERY_LIMIT: Duration = Duration::from_secs(30);
+const CALL_LIMIT: Duration = Duration::from_secs(60);
+const MAX_TOOL_PAGES: usize = 16;
+const MAX_TOOLS: usize = 256;
+const MAX_CONTENT_BYTES: usize = 256 * 1024;
+
 impl ExternalSession {
     async fn call(
         &self,
         name: &str,
         arguments: Value,
         cancel: CancellationToken,
-        mutates: bool,
-    ) -> Result<Output> {
-        let arguments = arguments
-            .as_object()
-            .cloned()
-            .ok_or_else(|| "invalid_tool_arguments".to_owned())?;
+    ) -> tool::Result<ToolOutput> {
+        let arguments = arguments.as_object().cloned().ok_or_else(|| {
+            Error::new("invalid_tool_arguments").before_execution(ToolRetry::CorrectArguments)
+        })?;
+        if cancel.is_cancelled() || self.stop.is_cancelled() {
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
+        }
         let request = CallToolRequestParams::new(name.to_owned()).with_arguments(arguments);
         let response = tokio::select! {
-            _ = cancel.cancelled() => return Err("cancelled".into()),
-            _ = self.stop.cancelled() => return Err("external_mcp_server_stopped".into()),
-            response = self.peer.call_tool(request) => response
+            _ = cancel.cancelled() => return Ok(unknown("cancelled")),
+            _ = self.stop.cancelled() => return Ok(unknown("external_mcp_server_stopped")),
+            response = tokio::time::timeout(CALL_LIMIT, self.peer.call_tool(request)) => response
+        };
+        match response {
+            Ok(Ok(response)) => output_from_remote(response),
+            Ok(Err(_)) => Ok(unknown("external_mcp_call_failed")),
+            Err(_) => Ok(unknown("external_mcp_call_timeout")),
         }
-        .map_err(|error| format!("external_mcp_call_failed: {error}"))?;
-        output_from_remote(response, mutates)
+    }
+}
+
+fn unknown(code: &str) -> ToolOutput {
+    ToolOutput {
+        content: serde_json::json!({"error":code,"outcome_unknown":true,
+        "message":"The external server did not confirm the result. Inspect its state before repeating the call."}),
+        changed: false,
     }
 }
 
@@ -83,6 +106,7 @@ impl Drop for ExternalSession {
 pub struct ExternalMcpPlugin {
     manifest: PluginManifest,
     capabilities: Vec<Capability>,
+    protocol_version: ProtocolVersion,
     session: Arc<ExternalSession>,
 }
 
@@ -93,13 +117,31 @@ impl ExternalMcpPlugin {
         mut manifest: PluginManifest,
         transport: ExternalMcpTransport,
     ) -> Result<Self> {
-        let running = connect_transport(transport).await?;
-        let tools = running
-            .peer()
-            .list_tools(None)
-            .await
-            .map_err(|error| format!("external_mcp_tools_list_failed: {error}"))?
-            .tools;
+        if manifest.kind != PluginKind::Tool || !valid_name(&manifest.id) {
+            return Err("invalid_external_mcp_tool_manifest".into());
+        }
+        let (running, tools, protocol_version) = tokio::time::timeout(DISCOVERY_LIMIT, async {
+            let running = connect_transport(transport).await?;
+            let info = running
+                .peer()
+                .peer_info()
+                .ok_or("external_mcp_peer_info_missing")?;
+            if info.capabilities.tools.is_none() {
+                return Err("external_mcp_tools_not_supported".into());
+            }
+            let tools = running
+                .peer()
+                .list_all_tools_with_max_pages(MAX_TOOL_PAGES)
+                .await
+                .map_err(|_| "external_mcp_tools_list_failed".to_owned())?
+                .items;
+            if tools.len() > MAX_TOOLS {
+                return Err("external_mcp_tools_limit".into());
+            }
+            Ok::<_, String>((running, tools, info.protocol_version.clone()))
+        })
+        .await
+        .map_err(|_| "external_mcp_discovery_timeout".to_owned())??;
         let session = Arc::new(ExternalSession {
             peer: running.peer().clone(),
             running: Mutex::new(Some(running)),
@@ -113,8 +155,13 @@ impl ExternalMcpPlugin {
         Ok(Self {
             manifest,
             capabilities,
+            protocol_version,
             session,
         })
+    }
+
+    pub fn protocol_version(&self) -> &str {
+        self.protocol_version.as_str()
     }
 
     pub fn remote_tool_count(&self) -> usize {
@@ -133,6 +180,15 @@ impl Plugin for ExternalMcpPlugin {
 
     fn stop(&self) -> Result<()> {
         self.session.stop.cancel();
+        if let Some(running) = self
+            .session
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            running.cancellation_token().cancel();
+        }
         Ok(())
     }
 }
@@ -160,7 +216,7 @@ async fn connect_transport(
             client_info
                 .serve_with_lifecycle(transport, lifecycle)
                 .await
-                .map_err(|error| format!("external_mcp_http_connect_failed: {error}"))
+                .map_err(|_| "external_mcp_http_connect_failed".into())
         }
         ExternalMcpTransport::Stdio { command, args, env } => {
             let mut command = Command::new(command);
@@ -175,7 +231,7 @@ async fn connect_transport(
             client_info
                 .serve_with_lifecycle(transport, lifecycle)
                 .await
-                .map_err(|error| format!("external_mcp_stdio_connect_failed: {error}"))
+                .map_err(|_| "external_mcp_stdio_connect_failed".into())
         }
     }
 }
@@ -191,6 +247,9 @@ fn build_capabilities(
     for tool in tools {
         let remote_name = tool.name.to_string();
         let exposed_name = format!("mcp.{prefix}.{}", sanitize_name(&remote_name));
+        if !valid_name(&exposed_name) {
+            return Err("invalid_external_mcp_tool_name".into());
+        }
         if !names.insert(exposed_name.clone()) {
             return Err("external_mcp_duplicate_tool_name".into());
         }
@@ -200,45 +259,68 @@ fn build_capabilities(
             .and_then(|annotations| annotations.read_only_hint)
             .unwrap_or(false);
         let mutates = !read_only;
-        let parallel_safe = tool
-            .annotations
-            .as_ref()
-            .and_then(|annotations| annotations.idempotent_hint)
-            .unwrap_or(false);
-        let session = Arc::clone(session);
         let parameters = Value::Object(tool.input_schema.as_ref().clone());
         let description = tool
             .description
             .map(|description| description.into_owned())
             .unwrap_or_else(|| format!("External MCP tool {remote_name}"));
-        capabilities.push(Capability::new(
-            Spec {
+        if description.len() > 8192 || parameters.to_string().len() > 32 * 1024 {
+            return Err("external_mcp_tool_schema_too_large".into());
+        }
+        capabilities.push(Capability::from_tool(Arc::new(ExternalTool {
+            spec: ToolSpec {
                 name: exposed_name,
                 description,
                 parameters,
                 mutates,
-                parallel_safe,
             },
-            move |arguments, cancel| {
-                let session = Arc::clone(&session);
-                let remote_name = remote_name.clone();
-                async move { session.call(&remote_name, arguments, cancel, mutates).await }
-            },
-        ));
+            remote_name,
+            session: session.clone(),
+        })));
     }
     Ok(capabilities)
 }
 
-fn output_from_remote(result: CallToolResult, mutates: bool) -> Result<Output> {
+struct ExternalTool {
+    spec: ToolSpec,
+    remote_name: String,
+    session: Arc<ExternalSession>,
+}
+
+#[async_trait::async_trait]
+impl tool::Tool for ExternalTool {
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+    async fn execute(
+        &self,
+        _: &Context,
+        arguments: Value,
+        cancel: CancellationToken,
+    ) -> tool::Result<ToolOutput> {
+        self.session
+            .call(&self.remote_name, arguments, cancel)
+            .await
+    }
+}
+
+fn output_from_remote(result: CallToolResult) -> tool::Result<ToolOutput> {
     let content = result
         .structured_content
         .unwrap_or_else(|| serde_json::to_value(result.content).unwrap_or(Value::Null));
-    if result.is_error == Some(true) {
-        return Err(format!("external_mcp_tool_error: {content}"));
+    if content.to_string().len() > MAX_CONTENT_BYTES {
+        return Ok(unknown("external_mcp_result_too_large"));
     }
-    Ok(Output {
+    if result.is_error == Some(true) {
+        return Ok(ToolOutput {
+            content: serde_json::json!({"error":"external_mcp_tool_error","remote_result":content}),
+            changed: false,
+        });
+    }
+    // MCP annotations describe expected behavior and cannot attest to a committed change.
+    Ok(ToolOutput {
         content,
-        changed: mutates,
+        changed: false,
     })
 }
 

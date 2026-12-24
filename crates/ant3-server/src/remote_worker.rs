@@ -1,6 +1,9 @@
 //! Command-line execution device connected to a colony's sharing gateway.
 use crate::link::{Connector, Invitation, Routes};
-use crate::{ServerResult, api::worker::Operation};
+use crate::{
+    ServerResult,
+    api::worker::{Operation, WORKER_PROTOCOL_VERSION},
+};
 use ant3_models::Models;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,7 +60,7 @@ pub async fn run_with_ready(
     loop {
         tokio::select! {
             result = &mut stop => return Ok(result?),
-            result = rpc(&connector, &connection.token, &Operation::Claim) => {
+            result = rpc(&connector, &connection.token, &Operation::Claim { protocol_version: WORKER_PROTOCOL_VERSION }) => {
                 match result {
                     Ok(Value::Null) => {}
                     Ok(assignment) => {
@@ -196,7 +199,7 @@ impl std::error::Error for AuthorizationLost {}
 async fn rpc(connector: &Connector, token: &str, operation: &Operation) -> ServerResult<Value> {
     let response = connector.worker_request(token, operation).await?;
     let status = response.status();
-    if matches!(status.as_u16(), 401 | 403) && matches!(operation, Operation::Claim) {
+    if matches!(status.as_u16(), 401 | 403) && matches!(operation, Operation::Claim { .. }) {
         return Err(AuthorizationLost.into());
     }
     if status.is_success() {

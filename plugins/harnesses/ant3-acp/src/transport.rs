@@ -1,7 +1,7 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
 use crate::{AcpApprovalProvider, AcpHost, AcpWorkspaceChange};
-use ant3_plugin_api::CancellationToken;
+use ant3_plugin_api::{CancellationToken, environment::CONTEXT_MCP_SERVER};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
@@ -12,6 +12,7 @@ use tokio::{
 use crate::limits::ACP_FRAME_BYTES as MAX_FRAME;
 use crate::limits::ACP_OUTPUT_BYTES as MAX_OUTPUT;
 type ProtocolResult<T> = Result<T, &'static str>;
+const ACP_PROTOCOL_VERSION: u64 = 1;
 type ApprovalContext = (
     Arc<dyn AcpApprovalProvider>,
     String,
@@ -28,6 +29,7 @@ pub(super) struct Session {
     next_id: u64,
     id: String,
     _memory_bridge: Option<ant3_mcp::mcp::Bridge>,
+    pub(super) tool_catalog: Value,
     has_history: bool,
     history_guidance: Option<String>,
     pub(super) approval_context: Option<ApprovalContext>,
@@ -223,6 +225,7 @@ impl Session {
             next_id: 0,
             id: String::new(),
             _memory_bridge: None,
+            tool_catalog: Value::Null,
             has_history: false,
             history_guidance: None,
             approval_context: None,
@@ -231,13 +234,16 @@ impl Session {
             .request(
                 "initialize",
                 json!({
-                    "protocolVersion":1,"clientCapabilities":{},
+                    "protocolVersion":ACP_PROTOCOL_VERSION,"clientCapabilities":{},
                     "clientInfo":{"name":"ant3","version":env!("CARGO_PKG_VERSION")}
                 }),
             )
             .await?;
-        if initialized["protocolVersion"] != 1 {
+        if initialized["protocolVersion"] != ACP_PROTOCOL_VERSION {
             return Err("acp_unsupported_protocol_version");
+        }
+        if restore.is_some() && initialized["agentCapabilities"]["loadSession"] != true {
+            return Err("acp_session_resume_unsupported");
         }
         if let Some(method) = &executor.auth_method {
             if !initialized["authMethods"]
@@ -254,7 +260,26 @@ impl Session {
         let mut servers = choice
             .map(|choice| choice.mcp_servers.clone())
             .unwrap_or_default();
-        let supports_http = initialized["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+        let mcp = &initialized["agentCapabilities"]["mcpCapabilities"];
+        let supports_http = mcp["http"] == true;
+        let mut names = std::collections::BTreeSet::new();
+        for server in &servers {
+            let name = server["name"]
+                .as_str()
+                .filter(|name| ant3_plugin_api::identity::valid_name(name))
+                .ok_or("acp_invalid_mcp_server_name")?;
+            if name == CONTEXT_MCP_SERVER || !names.insert(name.to_owned()) {
+                return Err("acp_duplicate_mcp_server_name");
+            }
+            match server["type"].as_str() {
+                Some("http") if supports_http => {}
+                Some("sse") if mcp["sse"] == true => {}
+                None | Some("stdio") if server["command"].is_string() => {}
+                _ => return Err("acp_mcp_transport_unsupported"),
+            }
+        }
+        let mut context_transport = None;
+        let mut tools = Vec::new();
         if let Some(resources) = host
             .context
             .prepare(supports_http)
@@ -262,13 +287,18 @@ impl Session {
             .map_err(|_| "colony_memory_bridge_failed")?
         {
             if let Some(server) = resources.server {
-                servers.retain(|server| server["name"] != "ant3_colony_environment");
+                context_transport = Some(if supports_http { "http" } else { "stdio" });
                 servers.push(server);
+            }
+            if let Some(bridge) = &resources.bridge {
+                tools.extend_from_slice(bridge.tools());
             }
             session._memory_bridge = resources.bridge;
             session.has_history = resources.has_history;
             session.history_guidance = resources.history_guidance;
         }
+        session.tool_catalog = json!({"protocol_version":ACP_PROTOCOL_VERSION,"context_transport":context_transport,
+            "tools":tools,"configured_servers":names,"resumed":restore.is_some()});
         let created = if let Some(session_id) = restore {
             session
                 .request(

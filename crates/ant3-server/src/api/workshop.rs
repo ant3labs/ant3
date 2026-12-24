@@ -248,13 +248,20 @@ pub(crate) fn start(
                     let Ok(permit) = gate.clone().try_read_owned() else {
                         continue;
                     };
-                    let temporary_workspace =
-                        ant3_platform::worker_runtime::temporary_workspace_enabled(&app.worker_host)
-                            && peer.mirror.read().unwrap().capabilities["temporary_workspace_v1"] == true;
+                    let protocol_version = worker::WORKER_PROTOCOL_VERSION;
+                    let remote_workspace = {
+                        let mirror = peer.mirror.read().unwrap();
+                        if mirror.capabilities["worker_protocol_version"] != protocol_version { continue; }
+                        let tools = serde_json::from_value::<Vec<String>>(mirror.capabilities["temporary_workspace_tools"].clone()).unwrap_or_default();
+                        ant3_platform::worker_runtime::supports_temporary_workspace(&tools)
+                    };
+                    let tools: Vec<String> = ant3_platform::worker_runtime::temporary_workspace_tools(&app.worker_host)
+                        .into_iter().map(str::to_owned).collect();
+                    let temporary_workspace = remote_workspace && ant3_platform::worker_runtime::supports_temporary_workspace(&tools);
                     let offer = if temporary_workspace {
-                        worker::Operation::OfferTemporaryWorkspace
+                        worker::Operation::OfferTemporaryWorkspace { protocol_version, tools }
                     } else {
-                        worker::Operation::Offer
+                        worker::Operation::Offer { protocol_version }
                     };
                     if let Ok(value) = peer.worker(&offer).await
                         && !value.is_null()

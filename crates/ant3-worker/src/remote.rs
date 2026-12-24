@@ -9,19 +9,39 @@ use ant3::{
     CancellationToken, LiveOutput, Model, ModelInput, ToolExecution, ToolOutput, ToolProgress,
     ToolReceipt,
 };
-use ant3_plugin_api::{lease::RunLease, tool::ToolOutcome};
+use ant3_plugin_api::lease::RunLease;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
 
 pub const OUTPUT_BYTES: usize = 256 * 1024;
+/// Covers assignment catalogs and the structured receipt exchange.
+pub const WORKER_PROTOCOL_VERSION: u16 = 1;
+
+pub fn supports_temporary_workspace(tools: &[String]) -> bool {
+    let supported = crate::orchestration::protocol::board::PORTABLE_TOOLS;
+    tools.len() == supported.len() + 1
+        && supported
+            .iter()
+            .all(|name| tools.iter().any(|tool| tool == name))
+        && tools
+            .iter()
+            .any(|name| name == "workspace.temporary.publish")
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
-    Claim,
-    Offer,
-    OfferTemporaryWorkspace,
+    Claim {
+        protocol_version: u16,
+    },
+    Offer {
+        protocol_version: u16,
+    },
+    OfferTemporaryWorkspace {
+        protocol_version: u16,
+        tools: Vec<String>,
+    },
     ToolPermit {
         lease: RunLease,
         name: String,
@@ -32,12 +52,12 @@ pub enum Operation {
         lease: RunLease,
         name: String,
         id: String,
-        success: bool,
-        exit_code: Option<i32>,
+        receipt: Box<ToolReceipt>,
         digest: String,
     },
     PublishFile {
         lease: RunLease,
+        id: String,
         name: String,
         data: String,
         digest: String,
@@ -78,6 +98,7 @@ pub enum Outcome {
 
 #[derive(Serialize, Deserialize)]
 pub struct Assignment {
+    pub protocol_version: u16,
     pub lease: RunLease,
     pub task: String,
     pub instructions: String,
@@ -130,6 +151,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     assignment: Assignment,
 ) -> RemoteResult<()> {
     let Assignment {
+        protocol_version,
         lease,
         task,
         instructions,
@@ -139,6 +161,52 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         temporary_workspace_publish,
         ..
     } = assignment;
+    if protocol_version != WORKER_PROTOCOL_VERSION {
+        return Err("worker_protocol_unsupported".into());
+    }
+    if !crate::orchestration::protocol::board::portable_tools(&required_tools)
+        || (temporary_workspace_publish && required_tools.is_empty())
+        || tools
+            .iter()
+            .any(|tool| !crate::orchestration::tools::remote_allowed(&tool.name))
+    {
+        return Err("invalid_worker_assignment_catalog".into());
+    }
+    let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), &lease.run_id)?;
+    let temporary_workspace = if required_tools.is_empty() {
+        None
+    } else {
+        let store = transport
+            .workshop_store()
+            .ok_or("temporary workspace not offered")?;
+        let work = TemporaryWorkspace::new(
+            store,
+            &lease.run_id,
+            &required_tools,
+            temporary_workspace_publish,
+        )?;
+        let specifications = work.specs();
+        if specifications.len() != required_tools.len() + usize::from(temporary_workspace_publish)
+            || !required_tools
+                .iter()
+                .all(|name| specifications.iter().any(|spec| &spec.name == name))
+            || (temporary_workspace_publish
+                && !specifications
+                    .iter()
+                    .any(|spec| spec.name == "workspace.temporary.publish"))
+        {
+            return Err("incomplete_temporary_workspace_catalog".into());
+        }
+        tools.extend(specifications);
+        Some(work)
+    };
+    let names = tools
+        .iter()
+        .map(|tool| &tool.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    if names.len() != tools.len() {
+        return Err("duplicate_worker_assignment_tool".into());
+    }
     transport
         .call(&Operation::Start {
             lease: lease.clone(),
@@ -163,23 +231,6 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         observed: (0, 0),
     };
     let result = async {
-        let model = ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), &lease.run_id)?;
-        let temporary_workspace = if required_tools.is_empty() {
-            None
-        } else {
-            let Some(store) = transport.workshop_store() else {
-                return Err("temporary workspace not offered".into());
-            };
-            let work = TemporaryWorkspace::new(
-                store,
-                &lease.run_id,
-                &required_tools,
-                temporary_workspace_publish,
-            )
-            .map_err(|error| -> Box<dyn Error + Send + Sync> { error.into() })?;
-            tools.extend(work.specs());
-            Some(work)
-        };
         let instructions = if temporary_workspace.is_some() {
             format!(
                 "{instructions}\n{}",
@@ -261,6 +312,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                             let receipt = transport
                                 .call(&Operation::PublishFile {
                                     lease: lease.clone(),
+                                    id: call.id.clone(),
                                     name: field("name")?,
                                     data: field("data")?,
                                     digest: field("digest")?,
@@ -303,18 +355,12 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                     );
                     let digest =
                         ant3_plugin_api::workspace::digest(serde_json::to_vec(&output.content)?);
-                    let exit_code = receipt.exit_code.and_then(|code| i32::try_from(code).ok());
-                    let success = matches!(
-                        receipt.outcome,
-                        ToolOutcome::Returned | ToolOutcome::Running
-                    ) && (call.name != "shell.run" || exit_code == Some(0));
                     transport
                         .call(&Operation::ToolReceipt {
                             lease: lease.clone(),
                             name: call.name.clone(),
                             id: call.id.clone(),
-                            success,
-                            exit_code,
+                            receipt: Box::new(receipt.clone().remote_summary()),
                             digest,
                         })
                         .await?;
@@ -327,16 +373,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                         })
                         .await?;
                     let output = serde_json::from_value(result.clone())?;
-                    let receipt = match result.get("receipt") {
-                        Some(receipt) => serde_json::from_value(receipt.clone())?,
-                        None => ToolReceipt::from_output(
-                            &output,
-                            ToolExecution::Dispatched,
-                            spec.mutates,
-                            &progress,
-                            None,
-                        ),
-                    };
+                    let receipt = serde_json::from_value(result["receipt"].clone())?;
                     (output, receipt)
                 };
                 actions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

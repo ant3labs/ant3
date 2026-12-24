@@ -274,9 +274,11 @@ dependencies = [
 name = "ant3-cli"
 version = "0.1.1"
 dependencies = [
+ "ant3-mcp",
  "ant3-plugin-api",
  "ant3-server",
  "ant3-storage",
+ "async-trait",
  "chrono",
  "clap",
  "flate2",
@@ -404,6 +406,7 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "ant3-plugin-host",
+ "async-trait",
  "axum",
  "reqwest 0.13.5",
  "rmcp",

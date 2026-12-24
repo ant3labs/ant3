@@ -428,6 +428,8 @@ fn valid_id(id: &str) -> bool {
 #[derive(Clone)]
 struct ActiveSession {
     executor: String,
+    run: String,
+    workspace: PathBuf,
     session: Arc<Mutex<Session>>,
 }
 
@@ -491,15 +493,20 @@ impl AcpSessionRunner {
             .start(&context.event_id, &self.workspace)
             .await?;
         let existing = if let Some(handle) = requested_handle.as_deref() {
-            let sessions = sessions.lock().await;
-            let active = sessions.get(handle).cloned();
-            if active
-                .as_ref()
-                .is_some_and(|active| active.executor != input.executor)
-            {
-                return Err(Error::new("acp_session_not_found"));
-            }
-            active.map(|active| (handle.to_owned(), active.session))
+            let mut sessions = sessions.lock().await;
+            if let Some(active) = sessions.get(handle).cloned() {
+                if active.executor != input.executor || active.workspace != self.workspace {
+                    return Err(Error::new("acp_session_not_found"));
+                }
+                if active.run == context.event_id {
+                    Some((handle.to_owned(), active.session))
+                } else {
+                    // A resumed conversation needs the current Run's bridge and approval scope.
+                    let _idle = active.session.try_lock().map_err(|_| Error::new("acp_session_busy"))?;
+                    sessions.remove(handle);
+                    None
+                }
+            } else { None }
         } else {
             None
         };
@@ -529,7 +536,7 @@ impl AcpSessionRunner {
                         changes.as_deref(), &self.host, handle,
                     )) => match result.unwrap_or(Err("acp_setup_timeout")) {
                         Ok(session) => Ok(session),
-                        Err("acp_session_resume_failed") => {
+                        Err("acp_session_resume_failed" | "acp_session_resume_unsupported") => {
                             session_recreated = true;
                             tokio::time::timeout(Duration::from_secs(30), Session::open(
                                 executor, &workspace, self.choice.as_ref(), default_model.as_deref(),
@@ -569,22 +576,22 @@ impl AcpSessionRunner {
                     self.mode,
                 ));
             }
-            let handle = if session_recreated {
-                session.id().to_owned()
-            } else {
-                requested_handle.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-            };
+            // The peer's session identifier is the token expected by session/load.
+            let handle = session.id().to_owned();
             let session = Arc::new(Mutex::new(session));
             sessions.lock().await.insert(
                 handle.clone(),
                 ActiveSession {
                     executor: input.executor.clone(),
+                    run: context.event_id.clone(),
+                    workspace: self.workspace.clone(),
                     session: session.clone(),
                 },
             );
             (handle, session)
         };
         let mut session = session.lock().await;
+        self.host.events.record("execution.acp_catalog", &context.event_id, session.tool_catalog.clone()).map_err(Error::new)?;
         let prompt = if session_recreated && !input.history.is_empty() {
             let history = input
                 .history

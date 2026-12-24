@@ -5,7 +5,7 @@ use ant3_plugin_api::tool::{ToolEffect, ToolExecution, ToolOutcome, ToolOutput, 
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) const OUTPUT_BYTES: usize = ant3_platform::worker_runtime::REMOTE_OUTPUT_BYTES;
-pub(crate) use ant3_platform::worker_runtime::{Assignment, Operation, Outcome};
+pub(crate) use ant3_platform::worker_runtime::{Assignment, Operation, Outcome, WORKER_PROTOCOL_VERSION};
 
 pub(super) async fn service(
     State(app): State<App>,
@@ -22,7 +22,7 @@ pub(super) async fn service(
         .ok_or_else(|| fault(403, "worker_pairing_required"))?;
     let store = &app.store;
     let lease = match &mut operation {
-        Operation::Claim | Operation::Offer | Operation::OfferTemporaryWorkspace => None,
+        Operation::Claim { .. } | Operation::Offer { .. } | Operation::OfferTemporaryWorkspace { .. } => None,
         Operation::ToolPermit { lease, .. }
         | Operation::ToolReceipt { lease, .. }
         | Operation::PublishFile { lease, .. }
@@ -43,8 +43,18 @@ pub(super) async fn service(
         )?;
     }
     let result = match operation {
-        Operation::Claim | Operation::Offer | Operation::OfferTemporaryWorkspace => {
-            if matches!(operation, Operation::Offer | Operation::OfferTemporaryWorkspace) {
+        Operation::Claim { protocol_version } | Operation::Offer { protocol_version }
+        | Operation::OfferTemporaryWorkspace { protocol_version, .. } => {
+            if protocol_version != WORKER_PROTOCOL_VERSION {
+                return Err(fault(409, "worker_protocol_unsupported"));
+            }
+            let temporary_workspace = if let Operation::OfferTemporaryWorkspace { tools, .. } = &operation {
+                if !ant3_platform::worker_runtime::supports_temporary_workspace(tools) {
+                    return Err(fault(409, "worker_tool_catalog_mismatch"));
+                }
+                ant3_platform::worker_runtime::temporary_workspace_enabled(&app.worker_host)
+            } else { false };
+            if matches!(operation, Operation::Offer { .. } | Operation::OfferTemporaryWorkspace { .. }) {
                 let peer = member
                     .as_ref()
                     .ok_or_else(|| fault(403, "workshop_required"))?;
@@ -61,9 +71,7 @@ pub(super) async fn service(
             if shutdown.is_some_and(|token| token.is_cancelled()) {
                 return Err(fault(503, "worker_unavailable"));
             }
-            let claim = if matches!(operation, Operation::OfferTemporaryWorkspace)
-                && ant3_platform::worker_runtime::temporary_workspace_enabled(&app.worker_host)
-            {
+            let claim = if temporary_workspace {
                 store.claim_temporary_workspace_run(worker, LEASE_DURATION)?
             } else if member.is_some() {
                 store.claim_workshop_run(worker, LEASE_DURATION, store.max_concurrent_runs()?)?
@@ -114,10 +122,11 @@ pub(super) async fn service(
             }
             visible.sort();
             store.for_execution(claim.lease.clone()).record("execution.profile", &claim.lease.run_id, json!({
-                "executor":"remote","worker_id":worker,"preset":preset.name,"version":preset.version,
+                "executor":"remote","worker_id":worker,"preset":preset.name,"version":preset.version,"worker_protocol_version":protocol_version,
                 "tools":visible,"required_tools":required_tools,"interactive":false,"temporary_workspace":!required_tools.is_empty(),
             }))?;
             json!(Assignment {
+                protocol_version,
                 temporary_workspace_publish,
                 required_tools,
                 tools,
@@ -147,30 +156,16 @@ pub(super) async fn service(
             store.remote_tool_permit(&lease, &name, &id, &digest)?;
             json!({})
         }
-        Operation::ToolReceipt {
-            lease,
-            name,
-            id,
-            success,
-            exit_code,
-            digest,
-        } => {
+        Operation::ToolReceipt { lease, name, id, receipt, digest } => {
             if member.is_none() {
                 return Err(fault(403, "workshop_required"));
             }
-            let mut content = json!({"success":success,"exit_code":exit_code,"digest":digest});
-            if !success { content["error"] = json!("remote_tool_failed"); }
-            // This transport reports status and digest, and does not attest
-            // to launch or changes in the peer's temporary workspace.
-            let receipt = ToolReceipt::from_output(
-                &ToolOutput { content: content.clone(), changed: false },
-                ToolExecution::Unknown, true, &ToolProgress::default(), None,
-            );
-            record_tool(store, &lease, worker, &name, &id, receipt, content)?;
+            record_tool(store, &lease, worker, &name, &id, *receipt, json!({"digest":digest}))?;
             json!({})
         }
         Operation::PublishFile {
             lease,
+            id,
             name,
             data,
             digest,
@@ -196,7 +191,7 @@ pub(super) async fn service(
             {
                 return Err(fault(400, "invalid_artifact"));
             }
-            let id = workspaces::digest(serde_json::to_vec(&(&name, &digest))?);
+            let publication_key = workspaces::digest(serde_json::to_vec(&(&name, &digest))?);
             store.remote_tool_permit(&lease, "workspace.temporary.publish", &id, &digest)?;
             let input = ant3_plugin_api::workspace::PublishInput {
                 name: name.clone(),
@@ -205,7 +200,7 @@ pub(super) async fn service(
             };
             let receipt = store
                 .for_execution(lease.clone())
-                .publish_workspace_artifact(&lease.run_id, &input, &id, |_, _| Ok(bytes))?;
+                .publish_workspace_artifact(&lease.run_id, &input, &publication_key, |_, _| Ok(bytes))?;
             let content = json!({"digest":digest,"artifact_id":receipt["id"]});
             let tool_receipt = ToolReceipt::from_output(
                 &ToolOutput { content: content.clone(), changed: true },

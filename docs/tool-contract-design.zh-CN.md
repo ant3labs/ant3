@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 6 回执、事件和持久化已实施并通过 Native 验收；下一阶段为 MCP、ACP 和远程入口验收；iOS 真机构建验收待补
+状态：阶段 7 的 MCP、ACP 和远程入口已实施并通过真实验收；下一阶段为 Prompt、Skill、文档及客户端同步；iOS 真机构建验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -1138,6 +1138,23 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - `crates/ant3-cli/src/{mcp.rs,client.rs,main.rs,commands.rs,debug.rs}`
 
 退出条件是外部 MCP、ACP、远程 Worker 和 Operator MCP 都能协商工具目录，并且不会把传输 Connector 当成模型工具。
+
+#### 阶段 7 实施与验收（2026-12-24）
+
+| 入口 | 责任与行为 |
+| --- | --- |
+| 外部 MCP | `plugins/integrations/ant3-mcp/src/external.rs` 通过官方 `rmcp` 协商 MCP 版本并分页发现工具，调用宿主显式授予 `mcp.<server>.<tool>`。发现有页数、工具数和时间预算，外部结果和错误经结构化回执返回。远端读写提示用于声明意图，无法证明实际副作用。 |
+| Operator MCP | `crates/ant3-cli/src/mcp.rs` 持有 `operator.*` 工具目录、读写授权和本机 HTTP 调用，`ant3-mcp/src/mcp.rs` 负责 SDK stdio 生命周期与版本协商。默认只读目录包含 11 项，`--allow-write` 目录包含 20 项。 |
+| ACP | `ant3-acp/src/{lib,transport}.rs` 验证 ACP v1 和服务器传输能力，记录实际下发的桥接目录。续作使用执行器返回的完整 Session ID 进行 `session/load`，同时为新 Run 重新绑定工具和审批上下文。`ant3-worker/src/tool_assembly/context.rs` 只导出该 Run 授权的 Knowledge/History，MCP Bridge 记录 canonical 工具事件及阶段 6 回执。外部 ACP 工具按 provider 给出的 server 与 tool 展示其实际命名空间。 |
+| Gateway、Workshop 与 Connector | `ant3-worker/src/remote.rs` 定义 Worker 协议 v1 和工具目录。`ant3-server` 在发出租约前核对版本及临时工作区目录，Worker 在开始执行前校验 Assignment 并确认本地已有所需工具。跨设备只回传摘要、结构化执行事实和发布制品标识。`ant3-plugin-host` 校验 Connector 只提供设备传输能力。 |
+
+实际验收使用隔离 daemon、官方 Codex ACP `2.12.0` 和 Arche `gpt-6-luna`，跨设备使用 Mac 与开发机 `code-neo` 的隔离 Tailnet Workshop：
+
+- 外部 MCP 客户端经 stdio 与官方文件系统 Server 协商 `2026-07-28`，发现 18 项工具。Plugin Host 单独授权 `mcp.stage7-filesystem.read_text_file`，读回 `stage7-external-mcp-maple-923`，停止插件后调用被拒绝。
+- Operator MCP 通过官方生命周期完成 `2026-07-28` 发现和 `2025-11-25` 初始化。默认目录只暴露 11 项查询；写目录包含 20 项。实际通过 `operator.fleet.create` 创建隔离 fleet，`operator.operation.read` 核对操作 `bafa89d7c2b746f0857963427f7b9c89` 完成。
+- ACP Board Run `4792ebfa12784103818435674e0b21d8` 通过 HTTP Bridge 成功调用 `knowledge.search`，通过另一个真实文件系统 MCP Server 读回同一标记。后续 Board Run `5f935f0e908f408f88dd63dfae7d4650` 的工具回执归属新 Run。两次在同一实例上的 Direct Run `be4f5bd7eb9b44a2b672c9f5bd5608c7`、`01ef1d821fbe4fb9998922a159b0a210` 读回标记，第二次 `resumed=true`，执行器 Session ID 一致。
+- Gateway `worker join` 实际从 Linux 配对到 Mac，认证状态为 `accepted`，Host 收到 Worker v1 的 `Claim` 轮询。Workshop 的真实对端版本 `99` 和只声明 `operator.snapshot` 的临时工作区目录分别被拒绝为 `worker_protocol_unsupported` 和 `worker_tool_catalog_mismatch`，HTTP 均为 409。
+- Workshop 根任务 `7de9c00aa25a4879b9e79020bf983d78` 完成。子任务在 Linux Worker Run `17263435ad3e450a9b1ba3e845fa3319` 使用协议 v1 运行。Mac 收到 `file.write`、`file.grep`、`workspace.file.list`、`workspace.temporary.publish` 的结构化回执，并通过 Artifact API 读回制品 `d1e7f19338104f7f9641337e232269d3` 中的 `STAGE7-PORTABLE-913`。文件写入与制品发布均报告 `effect=committed`。
 
 ### 阶段 8 · 更新 Prompt、Skill、文档和客户端
 

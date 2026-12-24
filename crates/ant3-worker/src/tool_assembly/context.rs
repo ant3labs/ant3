@@ -6,6 +6,7 @@ use super::{
 use crate::Host;
 use ant3_acp::{AcpContextProvider, AcpContextResources};
 use ant3_mcp::mcp::Bridge;
+use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
 use ant3_plugin_host::{AuthorizedRegistry, PluginHost};
 use ant3_storage::error::{PResult, fault};
 use serde_json::json;
@@ -127,13 +128,21 @@ impl AcpContextProvider for ContextHost {
         let (plugin_host, tools) = selection
             .mcp_tools(&self.store, &self.run)
             .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
-        let bridge = Bridge::start("ant3_colony_environment", plugin_host, tools)
+        let store = self.store.clone();
+        let run = self.run.clone();
+        let record = std::sync::Arc::new(move |kind: &str, body| {
+            store
+                .record(kind, &run, body)
+                .map(|_| ())
+                .map_err(|error| error.1.to_owned())
+        });
+        let bridge = Bridge::start(CONTEXT_MCP_SERVER, plugin_host, tools, record)
             .await
             .map_err(|_| "colony_memory_bridge_failed".to_owned())?;
         let server = if supports_http {
-            json!({"type":"http","name":"ant3_colony_environment","url":bridge.url(),"headers":[]})
+            json!({"type":"http","name":CONTEXT_MCP_SERVER,"url":bridge.url(),"headers":[]})
         } else {
-            json!({"name":"ant3_colony_environment","command":std::env::current_exe().map_err(|_| "colony_memory_bridge_failed")?,"args":[crate::COLONY_ENVIRONMENT_MCP_FLAG,bridge.url()],"env":[]})
+            json!({"name":CONTEXT_MCP_SERVER,"command":std::env::current_exe().map_err(|_| "colony_memory_bridge_failed")?,"args":[crate::COLONY_ENVIRONMENT_MCP_FLAG,bridge.url()],"env":[]})
         };
         Ok(Some(AcpContextResources {
             bridge: Some(bridge),

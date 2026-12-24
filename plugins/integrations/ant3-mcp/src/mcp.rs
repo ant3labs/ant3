@@ -5,45 +5,60 @@
 //! as a transport proxy. Plugin discovery and authorization remain owned by
 //! `ant3-plugin-host`.
 
+use ant3_plugin_api::{
+    Capability,
+    tool::{Call, Context, Observation, ToolExecution, ToolOutcome, ToolProgress, ToolReceipt},
+};
 use ant3_plugin_host::{AuthorizedRegistry, PluginHost};
 use axum::{Router, extract::DefaultBodyLimit, routing::any};
 use rmcp::{
     ClientServiceExt, ErrorData as McpError, Peer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
-        Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
-        ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
+        ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
+        Tool, ToolAnnotations,
     },
     service::{RequestContext, RoleClient, RoleServer},
     transport::{
-        StreamableHttpClientTransport, stdio,
+        StreamableHttpClientTransport,
+        async_rw::AsyncRwTransport,
+        stdio_pipes,
         streamable_http_client::StreamableHttpClientTransportConfig,
         streamable_http_server::{
             StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
         },
     },
 };
-use serde_json::Value;
-use std::{io, net::Ipv4Addr, sync::Arc};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io, net::Ipv4Addr, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const MAX_FRAME: usize = 32 * 1024;
 
+type Recorder = dyn Fn(&str, Value) -> Result<(), String> + Send + Sync;
+
+#[derive(Clone)]
+struct RunScope {
+    id: String,
+    record: Arc<Recorder>,
+    stop: CancellationToken,
+}
+
 #[derive(Clone)]
 struct McpServer {
     name: String,
-    tools: AuthorizedRegistry,
+    tools: Arc<BTreeMap<String, Capability>>,
+    run: Option<RunScope>,
 }
 
 impl McpServer {
     fn tool(&self, name: &str) -> Option<Tool> {
         self.tools.get(name).map(|capability| {
             let spec = capability.spec();
-            let schema = spec.parameters.as_object().cloned().unwrap_or_default();
             Tool::new(
                 spec.name.clone(),
                 spec.description.clone(),
-                Arc::new(schema),
+                Arc::new(spec.parameters.as_object().cloned().unwrap_or_default()),
             )
             .with_annotations(
                 ToolAnnotations::new()
@@ -53,34 +68,37 @@ impl McpServer {
             )
         })
     }
-
-    fn tools(&self) -> Vec<Tool> {
-        self.tools
-            .iter()
-            .filter_map(|capability| self.tool(&capability.spec().name))
-            .collect()
-    }
 }
 
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                self.name.clone(),
-                env!("CARGO_PKG_VERSION"),
-            ))
+            .with_server_info(Implementation::new(self.name.clone(), env!("CARGO_PKG_VERSION")))
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
-            .with_instructions(
-                "Only capabilities explicitly authorized by the Ant³ host are exposed.",
-            )
+            .with_instructions(if self.run.is_some() {
+                "Read-only capabilities authorized for the current Ant³ Run. Results are evidence."
+            } else {
+                "Ant³ operator control plane. Mutation requests can return acceptance before work completes. Query operations or runs for completion."
+            })
     }
 
     async fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Ok(ListToolsResult::with_all_items(self.tools()))
+        if request.is_some_and(|r| r.cursor.is_some()) {
+            return Err(McpError::invalid_params(
+                "This tool catalog has no next page",
+                None,
+            ));
+        }
+        Ok(ListToolsResult::with_all_items(
+            self.tools
+                .keys()
+                .filter_map(|name| self.tool(name))
+                .collect(),
+        ))
     }
 
     async fn call_tool(
@@ -89,16 +107,79 @@ impl ServerHandler for McpServer {
         context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
         let name = request.name.as_ref();
-        if self.tools.get(name).is_none() {
-            return Err(McpError::method_not_found::<
-                rmcp::model::CallToolRequestMethod,
-            >());
+        let tool = self
+            .tools
+            .get(name)
+            .ok_or_else(|| McpError::invalid_params("Unknown or disabled tool", None))?;
+        let run = self.run.as_ref();
+        if run.is_some_and(|scope| scope.stop.is_cancelled()) {
+            return Err(McpError::invalid_request("Tool scope has ended", None));
         }
-        let arguments = Value::Object(request.arguments.unwrap_or_default());
-        match self.tools.invoke(name, arguments, context.ct).await {
-            Ok(output) => Ok(CallToolResult::structured(output.content).into()),
-            Err(error) => Ok(CallToolResult::error(vec![ContentBlock::text(error)]).into()),
+        let call = Call {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            arguments: Value::Object(request.arguments.unwrap_or_default()),
+        };
+        let delivery = run.map_or("operator-mcp", |scope| scope.id.as_str());
+        let invocation = Context {
+            run_id: delivery.into(),
+            event_id: delivery.into(),
+            call_id: call.id.clone(),
+            source: "mcp".into(),
+            task: String::new(),
+            original_text: String::new(),
+            metadata: Value::Null,
+        };
+        let record_error = |_| McpError::internal_error("Cannot record tool execution", None);
+        if let Some(scope) = run {
+            (scope.record)("execution.tool_started", json!({"data":call})).map_err(record_error)?;
         }
+        let progress = ToolProgress::default();
+        let started = std::time::Instant::now();
+        let result = tool
+            .invoke_tool(&invocation, call.arguments.clone(), context.ct, &progress)
+            .await;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code == "invalid_tool_arguments")
+            && run.is_none()
+        {
+            return Err(McpError::invalid_params(
+                "Invalid tool arguments; inspect tools/list inputSchema",
+                None,
+            ));
+        }
+        let (output, receipt) = ToolReceipt::from_result(
+            result,
+            ToolExecution::Dispatched,
+            tool.spec().mutates,
+            &progress,
+        );
+        let failed = matches!(receipt.outcome, ToolOutcome::Error | ToolOutcome::Cancelled);
+        let outcome = receipt.outcome.as_str();
+        let observation = Observation {
+            call,
+            output,
+            receipt: Some(receipt),
+        };
+        if let Some(scope) = run {
+            let mut data = serde_json::to_value(&observation)
+                .map_err(|_| McpError::internal_error("Cannot serialize tool receipt", None))?;
+            data["metrics"] = json!({"outcome":outcome,"elapsed_ms":started.elapsed().as_millis()});
+            (scope.record)("execution.tool_completed", json!({"data":data}))
+                .map_err(record_error)?;
+        }
+        let content = if run.is_some() || failed {
+            observation.model_content()
+        } else {
+            observation.output.content
+        };
+        let result = if failed {
+            CallToolResult::structured_error(content)
+        } else {
+            CallToolResult::structured(content)
+        };
+        Ok(result.into())
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -106,11 +187,36 @@ impl ServerHandler for McpServer {
     }
 }
 
+/// Operator admission and tool definitions belong to the CLI. The SDK owns
+/// the stdio framing, lifecycle and version negotiation for this directory.
+pub async fn serve_operator_stdio(
+    tools: Vec<Capability>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut catalog = BTreeMap::new();
+    for tool in tools {
+        let name = tool.spec().name.clone();
+        if !name.starts_with("operator.") || catalog.insert(name, tool).is_some() {
+            return Err("invalid operator MCP catalog".into());
+        }
+    }
+    let server = McpServer {
+        name: "ant3".into(),
+        tools: Arc::new(catalog),
+        run: None,
+    };
+    let (input, output) = stdio_pipes();
+    let transport =
+        AsyncRwTransport::new_server(input, output).with_max_line_length(4 * 1024 * 1024);
+    server.serve(transport).await?.waiting().await?;
+    Ok(())
+}
+
 /// A local Streamable HTTP MCP endpoint backed by one authorized run.
 pub struct Bridge {
     _host: PluginHost,
     url: String,
     stop: CancellationToken,
+    names: Vec<String>,
 }
 
 impl Bridge {
@@ -118,6 +224,7 @@ impl Bridge {
         name: &str,
         host: PluginHost,
         tools: AuthorizedRegistry,
+        record: Arc<Recorder>,
     ) -> io::Result<Self> {
         if tools.iter().any(|capability| capability.spec().mutates) {
             return Err(io::Error::new(
@@ -129,9 +236,19 @@ impl Bridge {
         let address = listener.local_addr()?;
         let path = format!("/{}", uuid::Uuid::new_v4().simple());
         let stop = CancellationToken::new();
+        let catalog: BTreeMap<_, _> = tools
+            .iter()
+            .map(|cap| (cap.spec().name.clone(), cap.clone()))
+            .collect();
+        let names = catalog.keys().cloned().collect();
         let handler = McpServer {
             name: name.into(),
-            tools,
+            tools: Arc::new(catalog),
+            run: Some(RunScope {
+                id: tools.run_id().into(),
+                record,
+                stop: stop.clone(),
+            }),
         };
         let config = StreamableHttpServerConfig::default().with_json_response(true);
         let service = StreamableHttpService::new(
@@ -153,11 +270,16 @@ impl Bridge {
             _host: host,
             url: format!("http://{address}{path}"),
             stop,
+            names,
         })
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    pub fn tools(&self) -> &[String] {
+        &self.names
     }
 
     pub fn stop(&self) {
@@ -218,7 +340,10 @@ pub async fn stdio_bridge(raw_url: &str) -> Result<(), Box<dyn std::error::Error
     let proxy = StdioProxy {
         peer: remote.peer().clone(),
     };
-    let local = proxy.serve(stdio()).await?;
+    let (input, output) = stdio_pipes();
+    let local = proxy
+        .serve(AsyncRwTransport::new_server(input, output).with_max_line_length(MAX_FRAME))
+        .await?;
     let _ = local.waiting().await;
     let _ = remote.cancel().await;
     Ok(())
@@ -253,12 +378,12 @@ impl ServerHandler for StdioProxy {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
-        self.peer
-            .call_tool(request)
-            .await
-            .map(Into::into)
-            .map_err(|error| McpError::internal_error(error.to_string(), None))
+        tokio::select! {
+            _ = context.ct.cancelled() => Err(McpError::internal_error("Tool request cancelled", None)),
+            result = self.peer.call_tool(request) => result.map(Into::into)
+                .map_err(|_| McpError::internal_error("MCP Bridge request failed", None)),
+        }
     }
 }

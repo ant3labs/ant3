@@ -11,6 +11,8 @@ ssh = ["ant3-server/ssh"]
 desktop = ["ant3-server/desktop"]
 
 [dependencies]
+ant3-mcp = { path = "../../plugins/integrations/ant3-mcp" }
+async-trait = "0.1"
 ant3-storage = { path = "../ant3-storage" }
 unicode-width = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }

@@ -6,6 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub const CONTEXT_MCP_SERVER: &str = "ant3_colony_environment";
 pub const DIRECTORY_ROOTS: usize = 512;
 pub const INDEX_ENTRIES: usize = 250_000;
 

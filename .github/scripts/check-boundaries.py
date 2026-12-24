@@ -60,7 +60,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-analysis': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-automation': {'ant3-plugin-api'},
     'ant3-browser': {'ant3-plugin-api', 'ant3-search'},
-    'ant3-cli': {'ant3-plugin-api', 'ant3-server', 'ant3-storage'},
+    'ant3-cli': {'ant3-mcp', 'ant3-plugin-api', 'ant3-server', 'ant3-storage'},
     'ant3-computer-use': {'ant3-plugin-api'},
     'ant3-core': {'ant3-plugin-api'},
     'ant3-distributed': set(),

@@ -1,4 +1,5 @@
 use crate::language::Language;
+use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -244,10 +245,13 @@ fn acp_tool(update: &Value, turn: &str) -> Action {
             .then(|| update["title"].as_str())
             .flatten()
     });
-    let name = raw_input["tool"]
-        .as_str()
-        .or_else(|| update["name"].as_str())
-        .unwrap_or_default();
+    let tool_name = raw_input["tool"].as_str().or_else(|| update["name"].as_str()).unwrap_or_default();
+    let external_name = raw_input["server"].as_str().filter(|server| {
+        meta["is_mcp_tool_call"] == true && *server != CONTEXT_MCP_SERVER
+            && ant3_plugin_api::identity::valid_name(server)
+            && ant3_plugin_api::identity::valid_name(tool_name)
+    }).map(|server| format!("mcp.{server}.{tool_name}"));
+    let name = external_name.as_deref().unwrap_or(tool_name);
     let mut action = match (command, update["kind"].as_str()) {
         (Some(_), _) => Action::new("command", "运行命令"),
         (_, Some("read")) => Action::new("file", "读取文件"),

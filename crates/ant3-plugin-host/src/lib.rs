@@ -153,7 +153,9 @@ impl PluginHost {
         {
             return Err("plugin_orchestrator_manifest_mismatch".into());
         }
-        if manifest.kind == PluginKind::Connector && plugin.transport_provider().is_none() {
+        if manifest.kind == PluginKind::Connector
+            && (plugin.transport_provider().is_none() || !manifest.capabilities.is_empty())
+        {
             return Err("plugin_transport_manifest_mismatch".into());
         }
         let revocation = Arc::new(AtomicBool::new(true));

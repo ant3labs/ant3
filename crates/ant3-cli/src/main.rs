@@ -294,12 +294,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             },
     } = args.command
     {
-        return ant3_cli::mcp::McpServer::new(connection.client(&data_dir)?, allow_write)
-            .serve(
-                tokio::io::BufReader::new(tokio::io::stdin()),
-                tokio::io::stdout(),
-            )
-            .await;
+        return ant3_cli::mcp::serve(connection.client(&data_dir)?, allow_write).await;
     }
 
     let override_mode = if args.json {
