@@ -1,6 +1,7 @@
 use crate::Protocol;
 use crate::{Models, Provider};
 use ant3_plugin_api::error::{PResult, fault};
+use ant3_plugin_api::model::ModelSpeed;
 use serde_json::Value;
 use std::collections::BTreeMap;
 const DEFAULT_REASONING_EFFORT: &str = "high";
@@ -17,6 +18,8 @@ pub struct ModelOptions {
     pub reasoning: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<ModelSpeed>,
 }
 
 pub fn valid_reasoning_effort(level: &str) -> bool {

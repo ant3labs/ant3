@@ -832,6 +832,7 @@ pub(super) async fn save_provider(
     Ok(Json(json!({"saved":true})))
 }
 use ant3_platform::storage::sqlite::ModelServiceInput;
+use ant3_plugin_api::model::ModelSelection;
 
 pub(super) async fn model_services(State(app): State<App>) -> PResult<Json<Value>> {
     let models = app.store.configured_models(&app.models).1;
@@ -868,6 +869,15 @@ pub(super) async fn default_model_service(
     Path(id): Path<String>,
 ) -> PResult<Json<Value>> {
     app.store.update_model_service(&id, false)?;
+    model_services(State(app)).await
+}
+
+pub(super) async fn select_model_service(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(selection): Json<ModelSelection>,
+) -> PResult<Json<Value>> {
+    app.store.select_model_service(&id, &selection)?;
     model_services(State(app)).await
 }
 

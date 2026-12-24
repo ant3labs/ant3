@@ -157,7 +157,9 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/api/v1/settings/model-services/{id}",
-            delete(delete_model_service).post(default_model_service),
+            delete(delete_model_service)
+                .post(default_model_service)
+                .put(select_model_service),
         )
         .route("/api/v1/settings/catalog", get(settings_catalog))
         .route(

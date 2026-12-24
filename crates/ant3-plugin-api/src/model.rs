@@ -12,6 +12,30 @@ use std::sync::{
 };
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSpeed {
+    #[default]
+    Standard,
+    Fast,
+}
+
+impl ModelSpeed {
+    pub fn supports_fast(protocol: &str) -> bool {
+        matches!(protocol, "openai-compatible" | "openai-responses")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSelection {
+    pub model: String,
+    #[serde(default)]
+    pub activate: bool,
+    pub reasoning_effort: Option<String>,
+    pub speed: Option<ModelSpeed>,
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{code}")]
 pub struct ModelServiceError {

@@ -79,7 +79,10 @@ fn settings_route(method: &Method, path: &str) -> bool {
                 "documents",
             ],
         ) => true,
-        (&Method::POST | &Method::DELETE, ["", "api", "v1", "settings", "model-services", id])
+        (
+            &Method::POST | &Method::PUT | &Method::DELETE,
+            ["", "api", "v1", "settings", "model-services", id],
+        )
         | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
         | (
             &Method::POST,

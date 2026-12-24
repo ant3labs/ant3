@@ -6,6 +6,7 @@ use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use ant3_plugin_api::model::ModelSelection;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -342,6 +343,18 @@ impl Store {
         } else {
             self.set_default_model_service(id)?;
         }
+        self.refresh_model_services()
+    }
+
+    pub fn select_model_service(&self, id: &str, selection: &ModelSelection) -> PResult<()> {
+        if selection
+            .reasoning_effort
+            .as_deref()
+            .is_some_and(|level| !ant3_models::valid_reasoning_effort(level))
+        {
+            return Err(fault(400, "invalid_model_reasoning"));
+        }
+        self.database().select_model_service(id, selection)?;
         self.refresh_model_services()
     }
 

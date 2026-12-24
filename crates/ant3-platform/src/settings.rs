@@ -68,6 +68,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let rights = ExecutionPermissions {
+            mode: Some(ant3_plugin_api::permissions::ApprovalMode::FullAccess),
+            ..ExecutionPermissions::default()
+        };
         Self {
             core_enabled: true,
             collaboration: true,
@@ -79,7 +83,11 @@ impl Default for Settings {
             self_select: SelfSelectSettings::default(),
             energy: EnergySettings::default(),
             acp_default_models: BTreeMap::new(),
-            ant_permissions: AntPermissions::default(),
+            ant_permissions: AntPermissions {
+                queen: rights,
+                worker: rights,
+                soldier: rights,
+            },
         }
     }
 }

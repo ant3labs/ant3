@@ -1,7 +1,9 @@
 //! Storage records for configured model services.
 
 use crate::{Database, PResult, fault};
+use ant3_plugin_api::model::{ModelSelection, ModelSpeed};
 use rusqlite::{OptionalExtension as _, params};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
 pub struct ModelServiceRecord {
@@ -175,6 +177,25 @@ impl Database {
 
     pub fn save_model_service(&self, input: &ModelServiceWrite<'_>) -> PResult<()> {
         self.immediate_transaction(|tx| {
+            let prior_options: Option<String> = tx.query_row(
+                "SELECT options FROM model_services WHERE id=?1 AND protocol=?2 AND base_url=?3",
+                params![input.id, input.protocol, input.base_url],
+                |row| row.get(0),
+            ).optional()?;
+            let mut options: serde_json::Map<String, Value> = serde_json::from_str(input.options)?;
+            if let Some(prior) = prior_options {
+                let prior: serde_json::Map<String, Value> = serde_json::from_str(&prior)?;
+                let models: Vec<String> = serde_json::from_str(input.models)?;
+                for model in models {
+                    if let Some(speed) = prior.get(&model).and_then(|options| options.get("speed")) {
+                        let current = options.entry(model).or_insert_with(|| json!({"input_types": ["text"]}));
+                        if let Some(fields) = current.as_object_mut() {
+                            fields.entry("speed").or_insert_with(|| speed.clone());
+                        }
+                    }
+                }
+            }
+            let options = serde_json::to_string(&options)?;
             let updated = tx.execute(
                 "UPDATE model_services SET protocol=?,name=?,base_url=?,models=?,api_key=?,
                     default_model=?,reasoning=?,options=?,capacity=coalesce(?,capacity) WHERE id=?",
@@ -186,7 +207,7 @@ impl Database {
                     input.api_key,
                     input.default_model,
                     input.reasoning,
-                    input.options,
+                    options,
                     input.capacity,
                     input.id
                 ],
@@ -207,10 +228,48 @@ impl Database {
                         input.api_key,
                         input.default_model,
                         input.reasoning,
-                        input.options,
+                        options,
                         input.capacity,
                         input.is_default
                     ],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn select_model_service(&self, id: &str, selection: &ModelSelection) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let (protocol, models, options): (String, String, String) = tx.query_row(
+                "SELECT protocol,models,options FROM model_services WHERE id=?1", [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            ).optional()?.ok_or_else(|| fault(404, "model_service_missing"))?;
+            let models: Vec<String> = serde_json::from_str(&models)?;
+            if !models.contains(&selection.model) {
+                return Err(fault(400, "invalid_default_model"));
+            }
+            if selection.speed == Some(ModelSpeed::Fast) && !ModelSpeed::supports_fast(&protocol) {
+                return Err(fault(400, "model_speed_not_supported"));
+            }
+            if selection.reasoning_effort.is_some() || selection.speed.is_some() {
+                let mut options: serde_json::Map<String, Value> = serde_json::from_str(&options)?;
+                let entry = options.entry(selection.model.clone()).or_insert_with(|| json!({"input_types": ["text"]}));
+                if let Some(level) = &selection.reasoning_effort {
+                    entry["reasoning_effort"] = json!(level);
+                }
+                if let Some(speed) = selection.speed {
+                    entry["speed"] = json!(speed);
+                }
+                tx.execute(
+                    "UPDATE model_services SET options=?2 WHERE id=?1",
+                    params![id, serde_json::to_string(&options)?],
+                )?;
+            }
+            if selection.activate {
+                tx.execute("UPDATE model_services SET is_default=0 WHERE is_default=1 AND id<>?1", [id])?;
+                tx.execute(
+                    "UPDATE model_services SET is_default=1,default_model=?2 WHERE id=?1",
+                    params![id, selection.model],
                 )?;
             }
             Ok(())

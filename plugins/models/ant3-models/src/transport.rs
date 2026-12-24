@@ -8,7 +8,7 @@ use crate::{
 use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
-    model::{LiveOutput, ModelInput, ModelReply},
+    model::{LiveOutput, ModelInput, ModelReply, ModelSpeed},
     tool::{Error, Result},
 };
 use serde_json::{Value, json};
@@ -72,6 +72,20 @@ impl Provider {
             return Err(Error::new("provider_tool_alias_collision"));
         }
         let mut body = crate::wire::request_body(self, &input, live.max_output_tokens());
+        if matches!(self.protocol, Protocol::OpenaiCompatible | Protocol::OpenaiResponses) {
+            let tier = match self.options.speed {
+                Some(ModelSpeed::Fast) => Some("fast"),
+                _ if reqwest::Url::parse(&self.base)
+                    .is_ok_and(|url| url.host_str() == Some("api.openai.com")) =>
+                {
+                    Some("default")
+                }
+                _ => None,
+            };
+            if let Some(tier) = tier {
+                body["service_tier"] = json!(tier);
+            }
+        }
         body["stream"] = json!(streaming);
         if streaming && self.protocol == Protocol::OpenaiCompatible {
             body["stream_options"] = json!({"include_usage":true});
