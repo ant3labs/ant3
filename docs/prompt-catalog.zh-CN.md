@@ -53,7 +53,7 @@
 
 Native Harness 的模型可见工具说明、技能加载说明、重试反馈和工具循环保护统一放在 `plugins/harnesses/ant3-harness/src/prompts.rs`。这些文本全部使用英文。技能正文、Preset 指令、用户请求和工具回执仍是外部输入，保留原语言并在运行时按不可信数据处理。
 
-当前登记项包括工具与技能加载说明、`MALFORMED_TOOL_JSON`、`EMPTY_RESPONSE`、`REPEATED_TOOL_CYCLE`、`TOOL_BATCH_EMPTY`、`REPEATED_FAILURE`、运行中断判定 `INTERRUPT_DECISION` 和上下文压缩 `COMPACTION_SUMMARY`。工具描述本身也属于模型可见提示词，因此与 system 指令使用同一套英文和审查规则。
+当前登记项包括工具与技能加载说明、`MALFORMED_TOOL_JSON`、`EMPTY_RESPONSE`、`REPEATED_TOOL_CYCLE`、`TOOL_BATCH_EMPTY`、新增工具定义后直接返回时的 `LOAD_COMPLETION_CHECK`、`REPEATED_FAILURE`、运行中断判定 `INTERRUPT_DECISION` 和上下文压缩 `COMPACTION_SUMMARY`。工具描述本身也属于模型可见提示词，因此与 system 指令使用同一套英文和审查规则。
 
 ## 仍属于运行时扩展输入的内容
 

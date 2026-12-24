@@ -228,9 +228,13 @@ sequenceDiagram
 
 `skill_load` 返回的是说明文字，不执行说明里的脚本。`FileBundle` 把技能说明、资源目录和相关工具名组织在一起；需要具体文件时，由 manifest 声明的 `skill.<领域>.read` 工具按资源 ID 读取，例如 `skill.dev.read`。磁盘资源读取有路径检查、符号链接越界检查和 64 KiB 文件大小限制。
 
-宿主可以注册 `progressive-tools` 服务来限制首轮工具 schema，此时 `tool_load({})` 返回当前任务的授权工具目录，`tool_load({"names":[...]})` 一次最多加载 8 个工具定义。默认 Worker 会直接把 Run 已授权的工具目录交给模型，由模型选择调用路径。`FileBundle` 的 `initial_tools` 描述技能加载时优先关联的工具，有参考资源时还会添加对应资源读取工具，最终仍受任务授权过滤。
+默认 Worker 在 `crates/ant3-worker/src/tool_assembly/mod.rs` 选择当前授权的常用入口工具，在 `runner.rs` 注册 `progressive-tools`。普通任务首轮最多六个常用业务工具（`workspace.file.list`、`workspace.file.read`、`file.read`、`shell.run`、`web.search`、`web.read`），加上按权限提供的 `tool_load`、`skill_load` 和会话控制工具。显式要求的工具及审查工具直接提供。`tool_load` 参数中的 `names` 枚举列出当前 Run 全部已授权工具的准确名称，`tool_load({})` 返回工具用途与当前可调用名单，`tool_load({"names":[...]})` 一次最多加载 8 个工具定义。`FileBundle` 的 `initial_tools` 描述技能加载时优先关联的工具，有参考资源时还会添加对应资源读取工具，最终仍受任务授权过滤。加载成功后的下一次模型请求提供完整 schema。
 
-同一会话后续输入会从成功的加载回执恢复工具名，再匹配当前仍授权的工具定义，避免每条消息从零加载。技能正文作为历史工具结果保留，历史压缩后可能进入摘要。`loaded_skills` 这个集合只防止当前 Run 重复读取，并非永久“已加载”标记。
+同一 Run 在等待、提问或暂停后恢复时，从已保存的加载回执恢复当前仍有权限的工具定义。新的 Run（包括复用旧实例的续作）重新采用入口目录，历史技能正文仍可以作为上下文复用。这样长会话的首轮 schema 不会随着历史使用不断增长。
+
+如果按指定名称成功加载工具后的下一轮直接提出最终答复，Harness 会让模型再检查一次用户要求是否还需要实际执行工具。该检查每次 Run 至多一次，由模型决定继续执行或返回已经完成的信息类结果。
+
+技能正文作为历史工具结果保留，历史压缩后可能进入摘要。`loaded_skills` 识别当前上下文中仍有效的技能正文；新 Run 需要重新取得该技能的工具定义时，`skill_load` 可再次加载关联工具。
 
 ## 5. 时序图三：如何防止重复保存与并发覆盖
 
@@ -417,7 +421,7 @@ Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 
 
 [打开源码](../plugins/harnesses/ant3-harness/src/registry.rs)。保存名称到实现的映射，比如模型名到 `Model`、工具名到 `Tool`。名称重复时拒绝注册，避免无意替换原能力。
 
-`provide<T>` / `service<T>` 提供带类型检查的共享能力。需要压缩首轮 schema 时，宿主可以把 `progressive-tools` 注册为入口工具名列表，默认 Worker 不注册这个服务。
+`provide<T>` / `service<T>` 提供带类型检查的共享能力。默认 Worker 将 `progressive-tools` 注册为入口工具名列表；独立使用 Harness 的宿主可以指定自己的入口目录。
 
 `register` 先克隆注册表，再在副本上登记；全部成功才替换原表，避免“装了一半”。这里事务化的是注册表变化，不会回滚注册函数擅自进行的外部网络请求或共享对象内部修改，因此安装函数应只登记能力。
 
@@ -523,7 +527,7 @@ cargo doc --locked --workspace --no-deps
 | `AgentDriver` | 运行一轮执行并处理报告；需要自定义循环时实现此接口 |
 | `Transport` | 在宿主授权下发送结果，记录确定或未知的外部回执 |
 
-使用渐进工具加载时，宿主注册 `progressive-tools` 入口列表，模型通过 `tool_load` 与 `skill_load` 按需加载获准能力。默认 Worker 直接提供完整的 Run 授权目录。具体业务的数据校验、事务和外部授权在宿主工具中完成。
+默认 Worker 注册 `progressive-tools` 入口列表，模型通过 `tool_load` 与 `skill_load` 按需加载获准能力。完整 Run 授权目录仍用于路由和权限校验。具体业务的数据校验、事务和外部授权在宿主工具中完成。
 
 ## 11. 为什么代码这样设计
 

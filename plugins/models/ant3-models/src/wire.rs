@@ -46,8 +46,19 @@ pub(crate) fn image_message(value: &Value, protocol: &Protocol) -> Value {
 }
 
 pub(crate) fn wire_tool_name(name: &str) -> String {
+    // Dotted canonical names have a readable protocol representation. The
+    // ant3- prefix is reserved and hyphens separate the original components.
+    if name.contains('.')
+        && name.len() <= 59
+        && name.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return format!("ant3-{}", name.replace('.', "-"));
+    }
     if !name.is_empty()
         && name.len() <= 64
+        && !name.starts_with("ant3-")
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
@@ -70,6 +81,16 @@ pub(crate) fn wire_tool_name(name: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     format!("ant3_{stem}_{}", &digest[..16])
+}
+
+/// Link the provider-safe function identifier to the canonical name used by
+/// the authorization catalog, skills and receipts.
+pub(crate) fn wire_tool_description(tool: &ant3_plugin_api::tool::ToolSpec) -> String {
+    if wire_tool_name(&tool.name) == tool.name {
+        tool.description.clone()
+    } else {
+        format!("Canonical tool: {}. {}", tool.name, tool.description)
+    }
 }
 pub(crate) fn required(body: &Value, key: &str) -> Result<String> {
     body[key]

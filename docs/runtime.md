@@ -8,7 +8,7 @@ Detailed behavior and integration boundaries for the Rust runtime. Start with th
 | --- | --- |
 | Models | `Model`: portable request/reply, optional provider Token usage and opaque continuation; reports live deltas into `LiveOutput` |
 | Inputs | `Source`: decode a channel event; networking belongs to the host |
-| Presets | `AgentProfile`: instructions, visible tools and selected skills |
+| Presets | `AgentProfile`: instructions, authorized tools and selected skills |
 | Tools | `Tool`: validate, execute, return a truthful result |
 | Prompts | `PromptSection`: ordered, context-aware contributions; optional `InteractionPrinciples` |
 | Skills/resources | `skills::Skill`, `FileBundle`: reloadable instructions and bounded resource reads |
@@ -28,7 +28,7 @@ Consecutive authorized read calls in one model reply execute in batches of at mo
 
 Normal model requests emit `model_progress` every 30 seconds while pending. Long calls emit `tool_progress` after two seconds, then when output counts change (at most once every two seconds) or after 30 seconds of silence. Tools can override `execute_with_progress` and report observed byte counts through `ToolProgress`. Tools that implement only `execute` still report elapsed time. These events contain timing and counts. The tool receipt still carries the output and remains authoritative.
 
-The optional `progressive-tools` service can expose a small entry catalog when a host has a deliberate schema-budget constraint. The default Worker path publishes the complete Run-authorized tool catalog and lets the model choose from it directly. `skill_load` returns guidance and the bundle's declared tool relationships, including its resource reader. A host that enables progressive loading can still use `tool_load({})` to discover the authorized catalog and `tool_load({"names":[...]})` to load selected schemas. Successful load receipts preserve schemas across turns.
+The native Worker registers the `progressive-tools` service by default. Its entry catalog includes authorized common file, shell and web tools, explicitly required tools, and audit tools for an audit Run. `tool_load` publishes the exact authorized names as an enum. `tool_load({})` returns descriptions and currently active names; `tool_load({"names":[...]})` loads up to eight definitions for subsequent model requests. `skill_load` reads a relevant workflow and loads its declared authorized initial tools, including its resource reader. Tool loading never executes the loaded capability. The next model request carries the full schemas. If a proposed final reply immediately follows a successful named tool load, the Harness asks the model once to check whether the requested outcome requires using the visible tools. The Worker restores successful load receipts on resume of the same Run; a new Run starts with its entry catalog. Standalone hosts can choose their own entry list with the same service.
 
 Installation functions passed to `Registry::register` must only register owned capabilities; registration is transactional, so a failing install leaves the previous registry intact. This does not roll back external effects or mutations inside shared objects. Rust `Arc`/`Drop` provide resource ownership; the runtime never unloads native code under a running future.
 

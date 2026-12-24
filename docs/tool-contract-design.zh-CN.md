@@ -383,6 +383,43 @@ Cargo.lock
 
 本轮改名采用直接切换策略。运行时不接受可改名工具的旧名称输入，代码中不注册旧名别名，不同时暴露可改名工具的旧名和目标名，不维护旧事件写入分支。`tool_load`、`skill_load`、`browser`、`computer_use` 是固定入口，继续使用原名称。其他旧名称只出现在阶段 0 基线和历史证据中，便于确认扫描覆盖范围。
 
+### 默认渐进加载
+
+| Crate / 文件 | 职责 |
+| --- | --- |
+| `crates/ant3-worker/src/tool_assembly/mod.rs` | 组装完整的 Run 授权目录，选择六个常用入口工具的授权交集，审查工具直接提供 |
+| `crates/ant3-worker/src/runner.rs` | 加入显式要求的工具，恢复当前 Run 的成功加载回执，注册 `progressive-tools`，在 `execution.profile.initial_tools` 记录业务入口名单 |
+| `plugins/harnesses/ant3-harness/src/engine.rs` | 初始 schema 投影、`tool_load` 精确名称枚举与目录、`skill_load` 工作流及资源入口加载、下一轮 schema 放行和错误回执，以及新增定义后直接结束时的一次模型复核 |
+| `plugins/harnesses/ant3-harness/src/prompts.rs` | 说明何时直接调用、加载单个工具或加载相关技能，避免额外的强制加载步骤 |
+| `plugins/models/ant3-models/src/wire.rs`、`openai_responses/request.rs`、`openai_compatible/request.rs`、`anthropic/request.rs` | 普通点分段工具名使用简短的协议函数标识（例如 `ant3-workspace-file-write`），并在描述中提供 canonical 名称，模型可将加载回执中的名称对应到实际函数定义 |
+| `plugins/tools/ant3-filesystem/src/search.rs` | 补足文件查找的最小参数示例与错误修正提示 |
+| `plugins/skills/*/assets/manifest.json` | 已声明的 `initial_tools`、`related_tools` 和参考资源作为技能渐进加载依据 |
+
+新 Run 使用少量常用工具作为起点，普通工作目标只需约十个首轮函数定义（包含两个加载入口及两个会话控制入口）。专用工具继续存在于 `tool_load` 的授权枚举，模型可直接选取名称，一次加载最多八个。未知名称、参数错误返回可执行的修正提示。同一 Run 的暂停或提问恢复保留已加载定义，新 Run 的工具入口重新收敛。完整权限、审批及具体业务执行继续由原有 Run 级工具实现处理。
+
+#### 实际模型验收（2026-12-24）
+
+通过隔离 Server 的真实 API 执行任务，使用 Arche `gpt-6-luna`（Responses）与 `qwen3.6-flash`（Chat Completions）。普通 Worker 在全权限环境中有 42 个业务工具和 4 个加载、会话控制函数，首轮仅提供 10 个函数定义；完整的 46 个授权名称仍可在 `tool_load` 枚举中发现。直接 Run 无会话控制函数时首轮为 8 个。显式限制工作区写入、Shell 和外部交互后，两种模型的首轮均为 9 个，完整枚举为 33 个，写入工具、Shell、浏览器和电脑控制工具均不在枚举中。
+
+| 场景 | `gpt-6-luna` Run | `qwen3.6-flash` Run |
+| --- | --- | --- |
+| 常用文件读取并汇总 | `733b806c43164b0fa1391c059b239d69` | `c5f618f0635745a19418f8b60f33ff30` |
+| 加载工作区写入工具并核验实际文件 | `e5a12d79e8ac44a0bebc3447a63d0ea1` | `e05e41aeb11c4e54afe0be5a30424a64` |
+| 加载 `file_management` 与 inventory 资源，精确查找并读取文件 | `17d253094645416baf4cf51d6b806a83` | `270befe495364329ad734d900fa41c95` |
+| 发现、加载笔记工具并核验持久化 | `5f0c08cd74b6402da12462888524d67b` | `ae5dc9be68aa45909ef2230f504199c0` |
+| 同一实例直接 Run 加载工具，下一 Run 回到八个入口 | `012ffe14ec9f49bda6dd52a6208795dc` / `530f038c31ca42adb2adb2ee7a615262` | `962303d7981a4a1aab0eb9ffe0ca12d4` / `56d8fb97de61412b96791b17e614ddba` |
+| 权限受限时读取文件，枚举不含被禁用的写入、Shell 和设备交互工具 | `de81da6d9c964cd598e59e61d7c5e20a` | `cd96f842da07457bb9592e58be1ad863` |
+| 定时等待后使用已加载定义并核验两个真实文件 | `3a5a3885de904e74bd4231e567430c9a` | `528d19bc98fa4f5c9f4e7ea3fe10e8af` / `72bdd4da8a664c5c9a385f870f42f0e9` |
+| 重复加载后一次完成度复核，无文件写入 | `856fb705af5d40e693196a2da12a38a0` | `3446bae2c3bf4760861858c378bcc9d0` |
+
+上述实际业务操作均完成。同一实例两次直接 Run 的首次请求工具数均为 8，第二个 Run 未继承前一个 Run 加载的写入定义。等待恢复时，已加载定义直接进入恢复后的第一个模型请求，两种模型均成功写入并读取实际文件。
+
+Flash 的一次文件查找误将布尔值 `true` 写成字符串，收到带有效参数示例的回执后修正并查找成功；迭代中两次在加载定义后提前结束等待任务（其中一次是重复加载后），随后扩展结束前的一次复核，并通过两次定时恢复验收。Flash 在重复加载信息任务中错误地将 `workspace.file.write.content` 描述为可选，实际 schema 仍要求 `path` 和 `content`；其业务写入任务均提供了两个字段。上述现象表明调用定义、权限校验和恢复可用，模型本身仍可能出现错误判断。
+
+Arche 当前未提供 `gpt-5.6-luna` 可用通道；`qwen3.6-flash` 的 Responses 调用返回 `provider_incomplete`，同一服务的 Chat Completions 通道可执行上述真实工具任务。
+
+### 工具名称与技能资源
+
 完整当前名称、目标名称、Owner 和文件基线见 [docs/tool-inventory-baseline.zh-CN.md](tool-inventory-baseline.zh-CN.md)。
 
 技能参考资源的工具名称使用 `skill.<领域>.read`，由每个 Skill Bundle 的 `assets/manifest.json` 中 `resource_tool` 显式声明。当前内置名称为 `skill.dev.read`、`skill.docs.read`、`skill.research.read`、`skill.visual.read`、`skill.collab.read`。Bundle ID 独立保留，用于内部身份；资源读取使用原有 `id` 参数并继续受当前 Run 授权的资源枚举限制。普通内置工具名称以两到三个语义段为主，避免把 crate 或插件的完整标识重复拼进工具名称。实际验收使用独立 daemon（端口 `58436`）及 Arche Responses Provider `gpt-6-luna`，Run `5031c9728eca473fba82725462d123f2` 完成。五次 `skill_load` 后分别调用 `skill.dev.read`（repair）、`skill.docs.read`（word）、`skill.research.read`（evidence）、`skill.visual.read`（layout）与 `skill.collab.read`（coordination），五次资源回执均成功。实际模型请求目录只列出五个新名称，普通 Worker 的协作资源枚举仅包含 `coordination`，审查专用 `verdict` 未进入该目录。原生 Cargo、严格 Clippy、离线 Quickstart、架构边界和生成索引检查通过。

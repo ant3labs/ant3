@@ -19,28 +19,28 @@ pub(crate) const TOOL_LOAD_DESCRIPTION: Spec = Spec {
     purpose: "Describe progressive loading of authorized tools",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "Load up to 8 authorized tool definitions by name. Prefer skill_load to read a relevant skill and load its common tools. Use this only when the skill catalog does not provide the needed tool. Pass {} to inspect the complete authorized catalog without executing a business operation.",
+    text: "Make additional tools callable. Choose 1–8 exact names from the names enum, for example {\"names\":[\"file.write\"]} if that name is listed. The next model turn receives their full argument schemas. Call already visible functions directly. Pass {} to see what all authorized tools do. Loading executes no business operation.",
 };
 pub(crate) const SKILL_GUIDANCE: Spec = Spec {
     id: "harness.skills.selection.v1",
     purpose: "Explain how to select and reuse skills",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "\n\nAvailable skills are names for skill_load, not business tools. Choose skills according to the user's goal and deliverables. For specialized production, multi-step work or acceptance checks, prefer loading the most relevant workflow even when basic tools are already available. Reuse loaded instructions and tools. Simple questions and casual conversation can proceed directly. The current authorization and load receipts define the usable tools.",
+    text: "\n\nSkills provide workflows, common tools and reference resources. For specialized work, use skill_load with the most relevant skill name. For a single missing tool use tool_load directly when available. Reuse instructions already in the conversation. Simple questions and tasks with the tools already visible can proceed directly.",
 };
 pub(crate) const PROGRESSIVE_TOOL_GUIDANCE: Spec = Spec {
     id: "harness.tools.progressive_loading.v1",
     purpose: "Explain how to inspect or load deferred tools",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "When a needed tool is missing and its name is unknown, call tool_load({}) to inspect the authorized catalog. When its name is known, call tool_load({\"names\":[\"tool_name\"]}) to load its definition.",
+    text: "\n\nAdditional authorized tools are listed in tool_load's names enum. Use visible functions by their supplied identifiers. For a missing tool, call tool_load with its exact listed canonical name; use {} when you need descriptions to choose. After loading, use the newly visible function and its schema in the next model turn. Function descriptions identify their canonical names when the protocol encodes them differently. A previously used tool may need loading again on a new task.",
 };
 pub(crate) const SKILL_LOAD_DESCRIPTION: Spec = Spec {
     id: "harness.skills.skill_load.v1",
     purpose: "Describe skill loading and tool reuse",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "Read a relevant skill, load its common tools and return the remaining tool catalog for the next turn. Do not reload instructions or tools that are already loaded.",
+    text: "Select a skill by its exact listed name. Read its workflow and make its common tools and reference reader callable on the next model turn. The result lists additional related tools that can be loaded individually. Reuse instructions and tools already visible.",
 };
 pub(crate) const REPEATED_TOOL_CYCLE: Spec = Spec {
     id: "harness.recovery.repeated_tool_cycle.v1",
@@ -68,14 +68,21 @@ pub(crate) const TOOL_BATCH_EMPTY: Spec = Spec {
     purpose: "Explain why a progressive tool batch loaded nothing",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "This batch loaded no tools. names must contain 1–8 authorized tool names. Use tool_load({}) to inspect the catalog.",
+    text: "Pass {} to inspect the catalog, or {\"names\":[\"exact_tool_name\"]} with 1–8 names from the authorized enum. Wait for the next model turn to call the loaded tools.",
+};
+pub(crate) const LOAD_COMPLETION_CHECK: Spec = Spec {
+    id: "harness.recovery.load_completion.v1",
+    purpose: "Check a proposed final reply immediately following a named tool load",
+    stage: "recovery",
+    contains_user_data: false,
+    text: "The previous tool call only loaded definitions. Check the user's actual requested outcome. If an operation is still needed, use the now-visible function and verify its result. If the user requested only information, return the completed answer. Do not report an operation as done without its result.",
 };
 pub(crate) const REPEATED_FAILURE: Spec = Spec {
     id: "harness.recovery.repeated_failure.v1",
     purpose: "Stop repeated contract failures while preserving successful effects",
     stage: "recovery",
     contains_user_data: false,
-    text: "The same call failed its argument or tool contract three times, or an already loaded skill was loaded again. The turn stopped. Successful operations were preserved and the remaining goal is unfinished.",
+    text: "The same call failed its argument or tool contract three times, or repeated an already completed load without progress. The turn stopped. Successful operations were preserved and the remaining goal is unfinished.",
 };
 pub(crate) const INTERRUPT_DECISION: Spec = Spec {
     id: "harness.control.interrupt_decision.v1",
@@ -101,6 +108,7 @@ pub(crate) const CATALOG: &[Spec] = &[
     MALFORMED_TOOL_JSON,
     EMPTY_RESPONSE,
     TOOL_BATCH_EMPTY,
+    LOAD_COMPLETION_CHECK,
     REPEATED_FAILURE,
     INTERRUPT_DECISION,
     COMPACTION_SUMMARY,

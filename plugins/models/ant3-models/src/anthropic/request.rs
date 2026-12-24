@@ -2,7 +2,7 @@ use ant3_plugin_api::model::{ModelBackend, ModelInput};
 
 use crate::{
     Provider,
-    wire::{image_message, wire_tool_name},
+    wire::{image_message, wire_tool_description, wire_tool_name},
 };
 use ant3_plugin_api::model::Turn;
 use serde_json::{Value, json};
@@ -65,7 +65,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                     "max_tokens":max_tokens,"stream":false,
                     "thinking":{"type":"enabled","budget_tokens":MODEL_REASONING_BUDGET_TOKENS}});
     if !input.tools.is_empty() {
-        body["tools"]=json!(input.tools.iter().map(|tool|json!({"name":wire_tool_name(&tool.name),"description":tool.description,"input_schema":tool.parameters})).collect::<Vec<_>>());
+        body["tools"]=json!(input.tools.iter().map(|tool|json!({"name":wire_tool_name(&tool.name),"description":wire_tool_description(tool),"input_schema":tool.parameters})).collect::<Vec<_>>());
     }
     body
 }

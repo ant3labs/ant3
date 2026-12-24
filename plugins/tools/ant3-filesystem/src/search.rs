@@ -164,8 +164,18 @@ fn search_page(
     max_entries: usize,
     max_bytes: usize,
 ) -> Result<Value> {
-    let options: Search =
-        serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+    let invalid = || {
+        let example = if name == "file.find" {
+            json!({"query":"example.txt","exact_name":true})
+        } else {
+            json!({"query":"example text"})
+        };
+        Error::new("invalid_arguments").explain(
+            "Use the query string for the name or text to search. exact_name is a boolean for file.find. Omit path to search the default workspace, and use only fields in the tool schema.",
+            json!({"example":example}),
+        )
+    };
+    let options: Search = serde_json::from_value(args).map_err(|_| invalid())?;
     let query = options.query.as_str();
     let limit = options.limit.unwrap_or(100);
     let filtered = !options.extensions.is_empty()
@@ -188,7 +198,7 @@ fn search_page(
             && (options.context != 0 || options.whole_word || options.regex || options.ignore_case))
         || (options.exact_name && query.is_empty())
     {
-        return Err(Error::new("invalid_arguments"));
+        return Err(invalid());
     }
     let scope = host.resolve(&root, &options.path)?;
     let glob = options.glob_matcher()?;
@@ -477,13 +487,14 @@ pub(super) fn spec(name: &str) -> ToolSpec {
     let string = json!({"type":"string","minLength":1});
     let (description, properties, required) = match name {
         "file.find" | "file.grep" => {
-            let mut fields = json!({"query":string,"path":string,"suffix":string,
+            let mut fields = json!({"query":{"type":"string","minLength":1,"description":"Name or text to search for."},"path":{"type":"string","minLength":1,"description":"Directory relative to the workspace. Omit to search its root."},"suffix":string,
                     "glob":{"type":"string","minLength":1,"description":"File glob, e.g. *.rs at any depth or src/**/*.rs relative to path. Use / as the separator."},
                     "respect_gitignore":{"type":"boolean","default":true,"description":"Respect project .gitignore files by default. Set false to search ignored files."},
                     "include_generated":{"type":"boolean","description":"Include generated/dependency directories normally skipped. Independent of respect_gitignore."},"limit":{"type":"integer","minimum":1,"maximum":100},
                     "cursor":{"type":"string","description":"Repeat the same search with next_cursor until null, even after an empty page. Restart after project changes."}});
             fields["max_depth"] = json!({"type":"integer","minimum":1,"description":"Limit traversal relative to path. Start shallow for broad discovery."});
             let description = if name == "file.find" {
+                fields["query"]["description"] = json!("Name to find. For exact matching, put the basename here and set exact_name=true.");
                 fields["extensions"] =
                     json!({"type":"array","items":{"type":"string"},"maxItems":64});
                 for field in [
@@ -494,8 +505,8 @@ pub(super) fn spec(name: &str) -> ToolSpec {
                 ] {
                     fields[field] = json!({"type":"integer","minimum":0});
                 }
-                fields["exact_name"] = json!({"type":"boolean","description":"Match query as a file or directory basename. Report matching directories without descending into them. Skip dependency and generated trees by default."});
-                "Find workspace files by literal query, glob or metadata (extensions, byte range, modified Unix seconds [since,before)). Glob alone can find files. Respects .gitignore by default. Skips .git, target and node_modules unless include_generated. Check next_cursor, skipped and excluded_dirs."
+                fields["exact_name"] = json!({"type":"boolean","description":"Set true to match the basename supplied in query. Example: {\"query\":\"example.txt\",\"exact_name\":true}. Report matching directories without descending into them. Skip dependency and generated trees by default."});
+                "Find workspace files by literal query, glob or metadata (extensions, byte range, modified Unix seconds [since,before)). Example: {\"query\":\"example.txt\",\"exact_name\":true}. Glob alone can find files. Respects .gitignore by default. Skips .git, target and node_modules unless include_generated. Check next_cursor, skipped and excluded_dirs."
             } else {
                 fields["regex"] = json!({"type":"boolean","default":false,"description":"Treat query as a Rust regular expression. Default is literal text."});
                 fields["ignore_case"] = json!({"type":"boolean","default":false,"description":"Match text case-insensitively."});

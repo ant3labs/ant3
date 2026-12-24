@@ -316,13 +316,26 @@ impl Ant {
             tools.extend(
                 available_tools
                     .iter()
-                    .filter(|t| initial.contains(&t.name))
+                    .filter(|t| {
+                        initial.contains(&t.name) || task.required_tool.as_ref() == Some(&t.name)
+                    })
                     .cloned(),
             );
+            let mut names = task.tools.clone();
+            names.push("tool_load".into());
+            if self.timer_wait {
+                names.push(WAIT_TOOL.into());
+            }
+            if self.user_input {
+                names.push(ASK_TOOL.into());
+            }
+            if !task.skills.is_empty() {
+                names.push("skill_load".into());
+            }
             tools.push(ToolSpec {
                 name: "tool_load".into(),
                 description: crate::prompts::TOOL_LOAD_DESCRIPTION.text.into(),
-                parameters: json!({"type":"object","properties":{"names":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string"}}},"additionalProperties":false}),
+                parameters: json!({"type":"object","properties":{"names":{"type":"array","description":"Exact authorized tool names. Omit names to see descriptions. Visible tools can already be called.","minItems":1,"maxItems":8,"items":{"type":"string","enum":names}}},"additionalProperties":false}),
                 mutates: false,
             });
         }
@@ -434,6 +447,7 @@ impl Ant {
         let mut seen = BTreeSet::new();
         let mut tool_json_repair_attempted = false;
         let mut empty_response_repair_attempted = false;
+        let mut load_completion_checked = false;
         // Contract failures retain their shorter per-call limit.
         let mut stalled_call: Option<(String, usize)> = None;
         let mut repetitions = Repetitions::default();
@@ -464,14 +478,14 @@ impl Ant {
             }
 
             let mut loaded_skills = self.visible_skill_names(&session);
+            if progressive {
+                instructions.push_str(crate::prompts::PROGRESSIVE_TOOL_GUIDANCE.text);
+            }
             if !task.skills.is_empty() {
                 let catalog = task.skills.iter().map(|name| {
                     self.registry.skills.get(name).map(|s| s.info()).ok_or_else(|| Error::new("unknown_skill"))
                 }).collect::<Result<Vec<_>>>()?;
                 instructions.push_str(crate::prompts::SKILL_GUIDANCE.text);
-                if progressive {
-                    instructions.push_str(crate::prompts::PROGRESSIVE_TOOL_GUIDANCE.text);
-                }
                 instructions.push_str("\nSkill names and purposes:");
                 for skill in catalog {
                     instructions.push_str(&format!("\n{}: {}", skill.name, skill.description));
@@ -482,17 +496,9 @@ impl Ant {
                 instructions.push_str("\n\n");
                 instructions.push_str(&self.task_context);
             }
-            // Tools this session loaded in an earlier turn stay loaded. A block
-            // that resets to the starting set every turn would force the model to
-            // re-load what it already has and would move the provider's cached
-            // prefix at the tools boundary, discarding the whole history behind it.
-            let already_loaded = Self::loaded_tool_names(&session);
-            for name in already_loaded {
-                if let Some(spec) = available_tools.iter().find(|t| t.name == name)
-                    && !tools.iter().any(|loaded| loaded.name == spec.name) {
-                    tools.push(spec.clone());
-                }
-            }
+            // The host supplies the initial catalog for this delivery, including
+            // any definitions retained for a resumed Run. Unrelated turns must
+            // not accumulate every schema ever loaded by the session.
             let round_limit = u64::from(self.limits.rounds);
             'rounds: for round in (0u64..).take_while(|r| round_limit == u64::from(u32::MAX) || *r < round_limit) {
                 if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
@@ -762,6 +768,18 @@ impl Ant {
                     if self.user_input && store.operator_input().await?.cursor != input_cursor {
                         continue 'rounds;
                     }
+                    // A named schema load does not perform the requested operation.
+                    // Let the model check its proposed answer once using the newly
+                    // visible definitions; information-only tasks may still finish.
+                    if progressive && !load_completion_checked && report.observations.last().is_some_and(|item| {
+                        item.call.name == "tool_load"
+                            && item.output.content["loaded"].as_array().is_some_and(|names| !names.is_empty())
+                            && item.output.content.get("error").is_none()
+                    }) {
+                        load_completion_checked = true;
+                        session.turns.push(Turn::Context(json!({"execution_feedback":crate::prompts::LOAD_COMPLETION_CHECK.text})));
+                        continue 'rounds;
+                    }
                     if task.required_tool.as_ref().is_some_and(|n| !report.observations.iter().any(|o| &o.call.name == n && o.output.changed)) { return Err(Error::new("required_tool_not_completed")); }
                     report.output = Some(reply.text);
                     return Ok(());
@@ -862,7 +880,11 @@ impl Ant {
                         if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                         self.remaining(start)?;
                         if !admitted_tools.iter().any(|t| t.name == call.name) {
-                            denied = Some(Self::tool_not_allowed(task, &call.name));
+                            denied = Some(if tools.iter().any(|t| t.name == call.name) {
+                                Error::new("tool_not_allowed").explain("This tool became available after this model request. Use its full schema in the next model turn.", Value::Null)
+                            } else {
+                                Self::tool_not_allowed(task, &call.name)
+                            });
                         }
                         session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:original_call.clone(), effective:call.clone(), denied:denied.clone() });
                         if self.user_input {
@@ -913,39 +935,29 @@ impl Ant {
                             report.wait = wait;
                             ToolOutput { content, changed: false }
                         } else if progressive && call.name == "tool_load" {
-                            let names = call.arguments.get("names").and_then(Value::as_array);
-                            if call.arguments.as_object().is_some_and(|o| o.is_empty()) {
-                                ToolOutput { content:json!({"available":Self::tool_catalog(&available_tools)}), changed:false }
-                            } else if call.arguments.as_object().is_none_or(|o| o.len()!=1) || names.is_none_or(|names| names.is_empty() || names.len()>8 || names.iter().any(|n| n.as_str().is_none_or(|n| !task.tools.iter().any(|t|t==n)))) {
-                                let invalid_name = names.and_then(|names| names.iter().filter_map(Value::as_str).find(|name| !task.tools.iter().any(|tool| tool == name)));
-                                let error = Self::tool_not_allowed(task, invalid_name.unwrap_or(""));
-                                ToolOutput { content:json!({"error":error.code,"message":error.message,"hint":crate::prompts::TOOL_BATCH_EMPTY.text}), changed:false }
-                            } else {
-                                let selected: Vec<_> = available_tools.iter().filter(|t| names.unwrap().iter().any(|n| n.as_str()==Some(t.name.as_str()))).cloned().collect();
-                                for spec in &selected {
-                                    if !tools.iter().any(|t| t.name==spec.name) { tools.push(spec.clone()); }
-                                }
-                                ToolOutput {content:json!({"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>()}),changed:false}
-                            }
+                            Self::load_tools(&available_tools, &mut tools, &call.arguments)
                         } else if call.name == "skill_load" && !task.skills.is_empty() {
                             let name=call.arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                            if !task.skills.iter().any(|allowed| allowed==name) {
-                                ToolOutput{content:json!({"error":"unknown_skill","message":"Choose a skill from the available catalog."}),changed:false}
-                            } else if loaded_skills.contains(name) {
-                                ToolOutput{content:json!({"name":name,"already_loaded":true}),changed:false}
+                            if !call.arguments.as_object().is_some_and(|object| object.len() == 1) || !task.skills.iter().any(|allowed| allowed==name) {
+                                ToolOutput{content:json!({"error":"unknown_skill","message":"Pass {\"name\":\"exact_skill_name\"} using one skill from the name enum.","available":task.skills}),changed:false}
                             } else {
                                 let provider=self.registry.skills.get(name).ok_or_else(||Error::new("unknown_skill"))?;
-                                let loaded=tokio::select!{biased;_=cancel.cancelled()=>return Err(Error::new("cancelled")),r=tokio::time::timeout(self.remaining(start)?,provider.load(cancel.clone()))=>r.map_err(|_|Error::new("timeout"))??};
                                 let initial = provider.initial_tools();
                                 let selected: Vec<_> = available_tools.iter().filter(|t| initial.contains(&t.name)).cloned().collect();
-                                for spec in &selected {
-                                    if !tools.iter().any(|t| t.name == spec.name) { tools.push(spec.clone()); }
+                                let already_loaded = loaded_skills.contains(name) && selected.iter().all(|spec| tools.iter().any(|t| t.name == spec.name));
+                                if already_loaded {
+                                    ToolOutput{content:json!({"name":name,"already_loaded":true}),changed:false}
+                                } else {
+                                    let loaded=tokio::select!{biased;_=cancel.cancelled()=>return Err(Error::new("cancelled")),r=tokio::time::timeout(self.remaining(start)?,provider.load(cancel.clone()))=>r.map_err(|_|Error::new("timeout"))??};
+                                    for spec in &selected {
+                                        if !tools.iter().any(|t| t.name == spec.name) { tools.push(spec.clone()); }
+                                    }
+                                    let related = provider.tools();
+                                    let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
+                                    loaded_skills.insert(name.to_owned());
+                                    self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id,"tools":selected.iter().map(|t| &t.name).collect::<Vec<_>>()})).await?;
+                                    ToolOutput{content:json!({"name":loaded.info.name,"revision":loaded.revision,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                                 }
-                                let related = provider.tools();
-                                let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
-                                loaded_skills.insert(name.to_owned());
-                                self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id,"tools":selected.iter().map(|t| &t.name).collect::<Vec<_>>()})).await?;
-                                ToolOutput{content:json!({"name":loaded.info.name,"revision":loaded.revision,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
                             let error = Self::tool_not_allowed(task, &call.name);
@@ -982,7 +994,7 @@ impl Ant {
                     let contract_error = output.content.get("error").and_then(Value::as_str)
                         .is_some_and(|code| matches!(code.split(':').next().unwrap_or(code).trim(),
                             "invalid_arguments" | "tool_not_allowed" | "unknown_skill"));
-                    let redundant_load = call.name == "skill_load"
+                    let redundant_load = matches!(call.name.as_str(), "skill_load" | "tool_load")
                         && output.content.get("already_loaded").and_then(Value::as_bool) == Some(true);
                     if !output.changed && (contract_error || redundant_load || read_failed) {
                         let key = json!([call.name, call.arguments, output.content]).to_string();
@@ -1205,6 +1217,67 @@ impl Ant {
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("timeout"))
     }
+    fn load_tools(available: &[ToolSpec], active: &mut Vec<ToolSpec>, args: &Value) -> ToolOutput {
+        if args.as_object().is_some_and(|object| object.is_empty()) {
+            return ToolOutput {
+                content: json!({"available":Self::tool_catalog(available),"active":active.iter().map(|tool| &tool.name).collect::<Vec<_>>()}),
+                changed: false,
+            };
+        }
+        let names = args.get("names").and_then(Value::as_array).filter(|names| {
+            args.as_object().is_some_and(|object| object.len() == 1)
+                && !names.is_empty()
+                && names.len() <= 8
+                && names.iter().all(Value::is_string)
+        });
+        let Some(names) = names else {
+            return ToolOutput {
+                content: json!({"error":"invalid_arguments","message":crate::prompts::TOOL_BATCH_EMPTY.text}),
+                changed: false,
+            };
+        };
+        let unknown: Vec<_> = names
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| {
+                !available
+                    .iter()
+                    .chain(active.iter())
+                    .any(|tool| tool.name == *name)
+            })
+            .collect();
+        if !unknown.is_empty() {
+            let authorized_names = available
+                .iter()
+                .chain(active.iter().filter(|tool| {
+                    !available.iter().any(|spec| spec.name == tool.name)
+                }))
+                .map(|tool| &tool.name)
+                .collect::<Vec<_>>();
+            return ToolOutput {
+                content: json!({"error":"tool_not_allowed","message":crate::prompts::TOOL_BATCH_EMPTY.text,"unknown_names":unknown,"authorized_names":authorized_names}),
+                changed: false,
+            };
+        }
+        let selected: Vec<_> = available
+            .iter()
+            .filter(|tool| {
+                names
+                    .iter()
+                    .any(|name| name.as_str() == Some(tool.name.as_str()))
+            })
+            .collect();
+        let before = active.len();
+        for spec in &selected {
+            if !active.iter().any(|tool| tool.name == spec.name) {
+                active.push((*spec).clone());
+            }
+        }
+        ToolOutput {
+            content: json!({"loaded":names,"already_loaded":before == active.len(),"message":"Use the visible functions with these canonical names in the next model turn. No further load is needed."}),
+            changed: false,
+        }
+    }
     fn tool_catalog(tools: &[ToolSpec]) -> String {
         tools
             .iter()
@@ -1330,29 +1403,6 @@ impl Ant {
             "tool_count":tools.len(),"tool_schema_bytes":encoded.len(),"tool_fingerprint":Sha256::digest(&encoded).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
             "compaction_generation":compaction_generation,"compaction_through":through}),
         )
-    }
-    /// Tool names successfully loaded through tool_load or skill_load. Derived from
-    /// history, so no extra checkpoint field and no risk of the two disagreeing.
-    fn loaded_tool_names(session: &session::Session) -> Vec<String> {
-        let mut names = Vec::new();
-        for turn in &session.turns {
-            let Turn::Tools(results) = turn else {
-                continue;
-            };
-            for result in results {
-                if matches!(result.call.name.as_str(), "tool_load" | "skill_load")
-                    && result.output.content.get("error").is_none()
-                    && let Some(list) = result.output.content["loaded"].as_array()
-                {
-                    for name in list.iter().filter_map(|n| n.as_str()) {
-                        if !names.iter().any(|old| old == name) {
-                            names.push(name.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-        names
     }
 }
 

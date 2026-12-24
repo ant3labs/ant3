@@ -81,6 +81,7 @@ pub(crate) struct RunToolAssembly<'a> {
 /// Ask/wait are runtime transitions and are tracked separately from ordinary tools.
 pub(crate) struct ToolSet {
     pub names: Vec<String>,
+    pub initial: Vec<String>,
     pub skills: Vec<String>,
     pub interactive: bool,
     pub available: Vec<String>,
@@ -205,7 +206,28 @@ impl RunToolAssembly<'_> {
             .map_err(core_error)?,
         );
         let skills = registry.skill_names();
+        // Ordinary work starts with a small set of common capabilities. The
+        // authorized catalog stays complete; skills and tool_load reveal the rest.
+        let initial = names
+            .iter()
+            .filter(|name| {
+                policy.audit
+                    || matches!(
+                        name.as_str(),
+                        "workspace.file.list"
+                            | "workspace.file.read"
+                            | "file.read"
+                            | "shell.run"
+                            | "web.search"
+                            | "web.read"
+                    )
+            })
+            .cloned()
+            .collect();
         let mut available = names.clone();
+        if !names.is_empty() {
+            available.push("tool_load".into());
+        }
         if !skills.is_empty() {
             available.push("skill_load".into());
         }
@@ -218,6 +240,7 @@ impl RunToolAssembly<'_> {
         let effective = grants::effective_permissions(&names, policy.permissions.approval_mode());
         Ok(ToolSet {
             names,
+            initial,
             skills,
             interactive,
             available,

@@ -8,6 +8,29 @@ fn run_delivery_id(run: &str, resume_count: u32) -> String {
         format!("{run}:resume:{resume_count}")
     }
 }
+
+// A parked Run resumes with the definitions obtained during that Run. New
+// tasks start with the common entry catalog, even when reusing an instance.
+fn resumed_tool_names(history: &ant3::session::Session, run: &str) -> Vec<String> {
+    let resume_prefix = format!("{run}:resume:");
+    history
+        .completed
+        .iter()
+        .filter(|(delivery, _)| {
+            serde_json::from_str::<(String, String)>(delivery).is_ok_and(|(source, id)| {
+                source == "platform" && (id == run || id.starts_with(&resume_prefix))
+            })
+        })
+        .flat_map(|(_, report)| &report.observations)
+        .filter(|observation| {
+            matches!(observation.call.name.as_str(), "tool_load" | "skill_load")
+                && observation.output.content.get("error").is_none()
+        })
+        .filter_map(|observation| observation.output.content["loaded"].as_array())
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect()
+}
 use super::tool_assembly::{
     ContextTools, Frames, RunToolAssembly, RunToolPolicy, ToolHost, ToolSet,
 };
@@ -712,6 +735,7 @@ pub(super) async fn execute(
         .map_err(core_error)?;
     let ToolSet {
         names: tools,
+        mut initial,
         skills,
         interactive,
         available,
@@ -747,6 +771,29 @@ pub(super) async fn execute(
             .any(|name| !available.iter().any(|tool| name.as_str() == Some(tool)))
     {
         return Err(fault(403, "board_capability_mismatch"));
+    }
+    // Explicit requirements and previously loaded definitions remain subject
+    // to the current Run's authorization.
+    let required = target
+        .as_ref()
+        .and_then(|task| task["required_tools"].as_array());
+    let resumed = if resume_count > 0 {
+        resumed_tool_names(&history, run)
+    } else {
+        Vec::new()
+    };
+    for name in &tools {
+        if (resumed.contains(name)
+            || required.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name))))
+            && !initial.contains(name)
+        {
+            initial.push(name.clone());
+        }
+    }
+    if !tools.is_empty() {
+        registry
+            .provide("progressive-tools", Arc::new(initial.clone()))
+            .map_err(core_error)?;
     }
     if tools.iter().any(|name| name == "shell.run") {
         instructions.push('\n');
@@ -798,7 +845,7 @@ pub(super) async fn execute(
         super::harness_directory::HarnessContext::native(),
     )?;
     store.record("execution.profile", run, json!({
-        "phase":phase,"skills":skills,"tools":available,"interactive":interactive,"executor":"harness",
+        "phase":phase,"skills":skills,"tools":available,"initial_tools":initial,"interactive":interactive,"executor":"harness",
         "harness_backend":native_backend.id(),
         "harness_capabilities":native_backend.capabilities(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
