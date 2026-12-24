@@ -14,6 +14,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 use tokio::{
     sync::{Mutex, OwnedRwLockWriteGuard},
@@ -57,8 +58,17 @@ impl Daemon {
         self.shutdown.cancelled().await;
     }
 
-    pub async fn wait(self) -> crate::ServerResult<()> {
-        self.task.await?
+    pub async fn wait(mut self) -> crate::ServerResult<()> {
+        tokio::select! {
+            biased;
+            result = &mut self.task => result?,
+            _ = self.shutdown.cancelled() => {
+                match tokio::time::timeout(Duration::from_secs(15), &mut self.task).await {
+                    Ok(result) => result?,
+                    Err(_) => Err("Daemon shutdown timed out while draining services".into()),
+                }
+            }
+        }
     }
 }
 
@@ -397,12 +407,14 @@ pub async fn start_with_desktop_preferences(
         let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
+        eprintln!("Daemon shutdown: waiting for control plane");
         control
             .await
             .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                 format!("Control-plane task failed: {error}").into()
             })?;
         traces.abort();
+        eprintln!("Daemon shutdown: waiting for directory index and title jobs");
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;
         titles_result?;
@@ -449,14 +461,18 @@ async fn serve_until_worker_stops(
     };
     let failed = !shutdown.is_cancelled();
     shutdown.cancel();
-    let (server_result, worker_result) = tokio::join!(server, async {
-        match worker_result {
-            Some(result) => result,
-            None => worker.await,
+    eprintln!("Daemon shutdown: draining HTTP and worker");
+    let (server_result, worker_result) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(8), server),
+        async {
+            match worker_result {
+                Some(result) => result,
+                None => worker.await,
+            }
         }
-    });
+    );
     worker_result?;
-    server_result?;
+    server_result.map_err(|_| "HTTP shutdown timed out")??;
     if failed {
         return Err("Task Worker stopped unexpectedly".into());
     }

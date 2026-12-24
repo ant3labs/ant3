@@ -64,51 +64,29 @@ pub(super) struct Browse {
     offset: usize,
 }
 
-pub(super) async fn browse(Json(input): Json<Browse>) -> PResult<Json<Value>> {
-    tokio::task::spawn_blocking(move || {
-        const PAGE: usize = 200;
-        let unavailable = || fault(400, "colony_folder_unavailable");
-        let path = input
-            .path
-            .or_else(std::env::home_dir)
-            .ok_or_else(unavailable)?;
-        if !path.is_absolute() {
-            return Err(fault(400, "invalid_colony_folder"));
-        }
-        let path = path.canonicalize().map_err(|_| unavailable())?;
-        let entries = std::fs::read_dir(&path).map_err(|_| unavailable())?;
-        let mut names = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|_| unavailable())?;
-            if let Ok(name) = entry.file_name().into_string()
-                && !name.starts_with('.')
-                && entry.file_type().is_ok_and(|kind| kind.is_dir())
-            {
-                names.push(name);
-            }
-        }
-        names.sort_unstable();
-        let end = input.offset.saturating_add(PAGE).min(names.len());
-        Ok(Json(json!({
-            "path": path.to_str().ok_or_else(unavailable)?,
-            "parent": path.parent().and_then(std::path::Path::to_str),
-            "directories": &names[input.offset.min(end)..end],
-            "next_offset": (end < names.len()).then_some(end),
-        })))
-    })
-    .await
-    .map_err(|_| fault(500, "colony_folder_unavailable"))?
+pub(super) async fn browse(
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
+    Json(input): Json<Browse>,
+) -> PResult<Json<Value>> {
+    let shutdown = shutdown.map(|s| s.0).unwrap_or_default();
+    Ok(Json(
+        ant3_platform::worker_runtime::browse_colony_folders(input.path, input.offset, &shutdown)
+            .await?,
+    ))
 }
 
 pub(super) async fn add(
     State(app): State<App>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
     Json(input): Json<Add>,
 ) -> PResult<Json<Vec<Folder>>> {
-    let folders = tokio::task::spawn_blocking(move || {
-        ant3_platform::worker_runtime::add_colony_folders(&app.worker_host, input.paths)
-    })
-    .await
-    .map_err(|_| fault(500, "colony_folder_unavailable"))??;
+    let shutdown = shutdown.map(|s| s.0).unwrap_or_default();
+    let folders = ant3_platform::worker_runtime::add_colony_folders(
+        &app.worker_host,
+        input.paths,
+        &shutdown,
+    )
+    .await?;
     Ok(Json(folders))
 }
 

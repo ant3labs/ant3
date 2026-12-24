@@ -261,7 +261,7 @@ impl Store {
                 Some(timestamp(SystemTime::now())),
                 scan.entries
                     .iter()
-                    .map(|entry| (entry.path.clone(), entry.kind, entry.modified_at))
+                    .map(|entry| (entry.path.clone(), entry.kind.as_str(), entry.modified_at))
                     .collect::<Vec<_>>(),
             ),
             Err(_) => (None, Vec::new()),

@@ -205,11 +205,14 @@ pub fn workspace_digest(bytes: &[u8]) -> String {
     ant3_plugin_api::workspace::digest(bytes)
 }
 
-pub fn add_colony_folders(
+pub use ant3_worker::colony_index::{DIRECTORY_HELPER_FLAG, browse_colony_folders, directory_helper};
+
+pub async fn add_colony_folders(
     host: &Host,
     paths: Vec<std::path::PathBuf>,
+    shutdown: &CancellationToken,
 ) -> PResult<Vec<ant3_plugin_api::environment::Folder>> {
-    ant3_worker::colony_index::add_colony_folders(host, paths)
+    ant3_worker::colony_index::add_colony_folders(host, paths, shutdown).await
 }
 
 pub fn workspace_page(host: &Host, instance: &str, path: &str, offset: usize) -> PResult<Value> {

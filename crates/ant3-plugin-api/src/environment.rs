@@ -32,11 +32,27 @@ pub struct Folder {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,
-    pub kind: &'static str,
+    pub kind: EntryKind,
     pub modified_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Directory,
+    File,
+}
+
+impl EntryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Directory => "directory",
+            Self::File => "file",
+        }
+    }
 }
 
 pub struct ScanJob {
@@ -45,6 +61,7 @@ pub struct ScanJob {
     pub generation: i64,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Scan {
     pub entries: Vec<Entry>,
     pub incomplete: bool,

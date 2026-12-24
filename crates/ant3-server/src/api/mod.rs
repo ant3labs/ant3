@@ -81,6 +81,9 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "board_result_already_reviewed" => "此结果已读。",
             "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
             "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
+            "colony_folder_timeout" => "读取文件夹超时，请检查目标设备及文件访问授权。",
+            "colony_folder_permission_denied" => "当前设备没有读取该文件夹的权限。",
+            "colony_folder_interrupted" => "文件夹操作已取消。",
             _ => match status {
                 401 => "请先验证身份。",
                 403 => "这台设备没有执行该操作的权限。",

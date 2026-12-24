@@ -195,6 +195,11 @@ enum McpCommand {
     },
 }
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(ant3_server::DIRECTORY_HELPER_FLAG))
+    {
+        return report_exit(ant3_server::directory_helper());
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -203,13 +208,9 @@ fn main() -> ExitCode {
         }
     };
     let result = runtime.block_on(run());
-    #[cfg(target_os = "macos")]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(ant3_server::desktop_runtime::FLAG)) {
-        // The server has drained. Do not delay replacement for indefinitely
-        // blocked filesystem or OS calls outside the worker lifecycle.
-        runtime.shutdown_timeout(std::time::Duration::from_secs(3));
-        return report_exit(result);
-    }
+    // The command has finished or the daemon's drain deadline elapsed. Bound
+    // the remaining runtime shutdown before the process supervisor restarts it.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(3));
     report_exit(result)
 }
 
