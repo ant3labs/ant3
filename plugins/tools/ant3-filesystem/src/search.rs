@@ -1,4 +1,7 @@
 use super::*;
+use globset::{GlobBuilder, GlobMatcher};
+use regex::{Match, Regex, RegexBuilder};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
@@ -14,6 +17,13 @@ struct Search {
     path: String,
     #[serde(default)]
     suffix: String,
+    glob: Option<String>,
+    #[serde(default = "default_true")]
+    respect_gitignore: bool,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    ignore_case: bool,
     #[serde(default)]
     include_generated: bool,
     #[serde(default)]
@@ -30,16 +40,57 @@ struct Search {
     whole_word: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Search {
-    fn column(&self, line: &str) -> Option<usize> {
+    fn grep_pattern(&self) -> Result<Regex> {
+        let pattern = if self.regex {
+            self.query.clone()
+        } else {
+            regex::escape(&self.query)
+        };
+        RegexBuilder::new(&pattern)
+            .case_insensitive(self.ignore_case)
+            .build()
+            .map_err(|error| {
+                Error::new("invalid_search_pattern").explain(
+                    error.to_string(),
+                    json!({"field":"query","regex":self.regex}),
+                )
+            })
+    }
+
+    fn glob_matcher(&self) -> Result<Option<GlobMatcher>> {
+        self.glob
+            .as_ref()
+            .map(|glob| {
+                if glob.trim_start_matches("./").is_empty() {
+                    return Err(Error::new("invalid_search_glob"));
+                }
+                GlobBuilder::new(glob.trim_start_matches("./"))
+                    .literal_separator(true)
+                    .backslash_escape(true)
+                    .build()
+                    .map(|glob| glob.compile_matcher())
+                    .map_err(|error| {
+                        Error::new("invalid_search_glob")
+                            .explain(error.to_string(), json!({"field":"glob"}))
+                    })
+            })
+            .transpose()
+    }
+
+    fn line_match<'a>(&self, pattern: &Regex, line: &'a str) -> Option<Match<'a>> {
         if !self.whole_word {
-            return line.find(&self.query);
+            return pattern.find(line);
         }
         let word = |c: char| c == '_' || c.is_alphanumeric();
-        line.match_indices(&self.query).find_map(|(i, matched)| {
-            let left = line[..i].chars().next_back();
-            let right = line[i + matched.len()..].chars().next();
-            (!left.is_some_and(word) && !right.is_some_and(word)).then_some(i)
+        pattern.find_iter(line).find(|matched| {
+            let left = line[..matched.start()].chars().next_back();
+            let right = line[matched.end()..].chars().next();
+            !left.is_some_and(word) && !right.is_some_and(word)
         })
     }
 }
@@ -95,7 +146,7 @@ fn preview(line: &str) -> &str {
 }
 
 pub(super) fn search(
-    host: &dyn FilesystemHost,
+    host: Arc<dyn FilesystemHost>,
     root: PathBuf,
     name: &str,
     args: Value,
@@ -105,7 +156,7 @@ pub(super) fn search(
 }
 
 fn search_page(
-    host: &dyn FilesystemHost,
+    host: Arc<dyn FilesystemHost>,
     root: PathBuf,
     name: &str,
     args: Value,
@@ -122,7 +173,7 @@ fn search_page(
         || options.max_bytes.is_some()
         || options.modified_since.is_some()
         || options.modified_before.is_some();
-    if (query.is_empty() && !filtered)
+    if (query.is_empty() && (name == "file.grep" || (!filtered && options.glob.is_none())))
         || (filtered && (name != "file.find" || options.exact_name))
         || options
             .extensions
@@ -133,11 +184,17 @@ fn search_page(
         || options.max_depth == Some(0)
         || (options.exact_name
             && (name != "file.find" || query.contains('/') || matches!(query, "." | "..")))
-        || (name == "file.find" && (options.context != 0 || options.whole_word))
+        || (name == "file.find"
+            && (options.context != 0 || options.whole_word || options.regex || options.ignore_case))
+        || (options.exact_name && query.is_empty())
     {
         return Err(Error::new("invalid_arguments"));
     }
     let scope = host.resolve(&root, &options.path)?;
+    let glob = options.glob_matcher()?;
+    let pattern = (name == "file.grep")
+        .then(|| options.grep_pattern())
+        .transpose()?;
     let mut results = Vec::new();
     let mut bytes = 0;
     let mut skipped = 0;
@@ -151,6 +208,10 @@ fn search_page(
         scope,
         query,
         options.suffix,
+        options.glob,
+        options.respect_gitignore,
+        options.regex,
+        options.ignore_case,
         options.include_generated,
         options.exact_name,
         options.max_depth,
@@ -163,14 +224,75 @@ fn search_page(
     ])
     .to_string();
     let mut next = None;
-    let mut excluded = 0;
-    let mut entries = walkdir::WalkDir::new(scope)
-        .follow_root_links(false)
-        .max_depth(options.max_depth.unwrap_or(usize::MAX))
-        .sort_by_file_name()
-        .into_iter();
+    let excluded = Arc::new(AtomicUsize::new(0));
+    let mut walker = ignore::WalkBuilder::new(&scope);
+    let filter_host = host.clone();
+    let filter_scope = scope.clone();
+    let filter_root = root.clone();
+    let filter_query = options.exact_name.then(|| options.query.clone());
+    let include_generated = options.include_generated;
+    let filter_excluded = excluded.clone();
+    let resume_path = resume.as_ref().map(|position| position.path.clone());
+    walker
+        .standard_filters(false)
+        .parents(options.respect_gitignore)
+        .git_ignore(options.respect_gitignore)
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(options.max_depth)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let path = entry.path();
+            let relative = path.strip_prefix(&filter_root).expect("workspace path");
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            // Skip subtrees before the resume position, keeping its ancestor chain.
+            if let Some(position) = &resume_path
+                && is_dir
+                && relative < position.as_path()
+                && !position.starts_with(relative)
+            {
+                return false;
+            }
+            if relative == Path::new(".tmp") && is_dir {
+                return false;
+            }
+            // An exact directory match is returned as a result, without searching its children.
+            if let Some(query) = &filter_query
+                && path
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|parent| *parent != filter_scope)
+                    .any(|parent| {
+                        parent
+                            .file_name()
+                            .is_some_and(|name| name == query.as_str())
+                    })
+            {
+                return false;
+            }
+            let named = filter_query
+                .as_ref()
+                .is_some_and(|query| entry.file_name() == query.as_str());
+            let generated = is_dir
+                && !include_generated
+                && if filter_query.is_some() {
+                    filter_host.skip_directory(path)
+                } else {
+                    matches!(
+                        entry.file_name().to_str(),
+                        Some(".git" | "target" | "node_modules")
+                    )
+                };
+            if generated || (named && is_dir) {
+                filter_excluded.fetch_add(1, Ordering::Relaxed);
+            }
+            !generated || named
+        });
     let mut visited = 0;
-    'files: while let Some(entry) = entries.next() {
+    'files: for entry in walker.build() {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
@@ -178,33 +300,13 @@ fn search_page(
             skipped += 1;
             continue;
         };
-        let relative = entry.path().strip_prefix(&root).unwrap();
-        if relative == std::path::Path::new(".tmp")
-            && entry.depth() > 0
-            && entry.file_type().is_dir()
-        {
-            entries.skip_current_dir();
-            continue;
+        if entry.error().is_some() {
+            skipped += 1;
         }
-        let exclude = !options.include_generated
-            && entry.depth() > 0
-            && entry.file_type().is_dir()
-            && if options.exact_name {
-                host.skip_directory(entry.path())
-            } else {
-                matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | "target" | "node_modules")
-                )
-            };
+        let relative = entry.path().strip_prefix(&root).expect("workspace path");
         if let Some(pos) = &resume {
             match relative.cmp(&pos.path) {
-                std::cmp::Ordering::Less => {
-                    if exclude || (entry.file_type().is_dir() && !pos.path.starts_with(relative)) {
-                        entries.skip_current_dir();
-                    }
-                    continue;
-                }
+                std::cmp::Ordering::Less => continue,
                 std::cmp::Ordering::Greater => return Err(stale_cursor()),
                 std::cmp::Ordering::Equal => {}
             }
@@ -225,19 +327,26 @@ fn search_page(
             Some(pos) => pos.line,
             None => 0,
         };
-        if line_start > 0 && (name != "file.grep" || !entry.file_type().is_file()) {
+        let Some(kind) = entry.file_type() else {
+            skipped += 1;
+            continue;
+        };
+        if line_start > 0 && (name != "file.grep" || !kind.is_file()) {
             return Err(stale_cursor());
         }
         let named = options.exact_name && entry.depth() > 0 && entry.file_name() == query;
-        if exclude || (named && entry.file_type().is_dir()) {
-            excluded += 1;
-            entries.skip_current_dir();
-        }
-        if !entry.file_type().is_file() && !(named && entry.file_type().is_dir()) {
+        if !kind.is_file() && !(named && kind.is_dir()) {
             continue;
         }
         let path = relative.to_string_lossy();
-        if !path.ends_with(&options.suffix) {
+        let glob_path = if options.glob.as_ref().is_some_and(|glob| glob.contains('/')) {
+            entry.path().strip_prefix(&scope).expect("search path")
+        } else {
+            Path::new(entry.file_name())
+        };
+        if !path.ends_with(&options.suffix)
+            || glob.as_ref().is_some_and(|glob| !glob.is_match(glob_path))
+        {
             if line_start > 0 {
                 return Err(stale_cursor());
             }
@@ -288,7 +397,9 @@ fn search_page(
                     break;
                 }
                 if named {
-                    results.push(json!({"path":path,"kind":if entry.file_type().is_dir() {"directory"} else {"file"}}));
+                    results.push(
+                        json!({"path":path,"kind":if kind.is_dir() {"directory"} else {"file"}}),
+                    );
                 } else {
                     results.push(json!({"path":path}));
                 }
@@ -315,14 +426,16 @@ fn search_page(
                     return Err(Error::new("cancelled"));
                 }
                 if line + 1 >= line_start
-                    && let Some(column) = options.column(content)
+                    && let Some(matched) =
+                        options.line_match(pattern.as_ref().expect("grep pattern"), content)
                 {
                     if results.len() == limit {
                         next = Some(Position::encode(relative, line + 1, &key, &text));
                         break 'files;
                     }
                     const WIDTH: usize = 512;
-                    let left = WIDTH.saturating_sub(query.len()) / 2;
+                    let column = matched.start();
+                    let left = WIDTH.saturating_sub(matched.len()) / 2;
                     let start = content.ceil_char_boundary(
                         column
                             .saturating_sub(left)
@@ -356,7 +469,7 @@ fn search_page(
         return Err(stale_cursor());
     }
     Ok(
-        json!({"matches":results,"truncated":next.is_some(),"next_cursor":next,"skipped":skipped,"excluded_dirs":excluded}),
+        json!({"matches":results,"truncated":next.is_some(),"next_cursor":next,"skipped":skipped,"excluded_dirs":excluded.load(Ordering::Relaxed),"respect_gitignore":options.respect_gitignore}),
     )
 }
 
@@ -365,7 +478,9 @@ pub(super) fn spec(name: &str) -> ToolSpec {
     let (description, properties, required) = match name {
         "file.find" | "file.grep" => {
             let mut fields = json!({"query":string,"path":string,"suffix":string,
-                    "include_generated":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},
+                    "glob":{"type":"string","minLength":1,"description":"File glob, e.g. *.rs at any depth or src/**/*.rs relative to path. Use / as the separator."},
+                    "respect_gitignore":{"type":"boolean","default":true,"description":"Respect project .gitignore files by default. Set false to search ignored files."},
+                    "include_generated":{"type":"boolean","description":"Include generated/dependency directories normally skipped. Independent of respect_gitignore."},"limit":{"type":"integer","minimum":1,"maximum":100},
                     "cursor":{"type":"string","description":"Repeat the same search with next_cursor until null, even after an empty page. Restart after project changes."}});
             fields["max_depth"] = json!({"type":"integer","minimum":1,"description":"Limit traversal relative to path. Start shallow for broad discovery."});
             let description = if name == "file.find" {
@@ -380,11 +495,13 @@ pub(super) fn spec(name: &str) -> ToolSpec {
                     fields[field] = json!({"type":"integer","minimum":0});
                 }
                 fields["exact_name"] = json!({"type":"boolean","description":"Match query as a file or directory basename. Report matching directories without descending into them. Skip dependency and generated trees by default."});
-                "Find workspace files by query or metadata (extensions, byte range, modified Unix seconds [since,before)). Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
+                "Find workspace files by literal query, glob or metadata (extensions, byte range, modified Unix seconds [since,before)). Glob alone can find files. Respects .gitignore by default. Skips .git, target and node_modules unless include_generated. Check next_cursor, skipped and excluded_dirs."
             } else {
+                fields["regex"] = json!({"type":"boolean","default":false,"description":"Treat query as a Rust regular expression. Default is literal text."});
+                fields["ignore_case"] = json!({"type":"boolean","default":false,"description":"Match text case-insensitively."});
                 fields["context"] = json!({"type":"integer","minimum":0,"maximum":3,"description":"Nearby lines before and after each hit, previewed up to 256 bytes per line."});
                 fields["whole_word"] = json!({"type":"boolean","description":"Match a complete word, bounded by characters other than letters, numbers and underscores. Useful for identifiers."});
-                "Search literal text, one hit per line. Use line and zero-based byte column as read offset and column. Narrow by path or suffix. Skips .git, target and node_modules directories unless include_generated. Check next_cursor, skipped and excluded_dirs."
+                "Search file contents by literal query or regular expression (regex=true), one hit per line. Use ignore_case for case-insensitive matching and glob to filter files. Respects .gitignore by default. Use line and zero-based byte column as read offset and column. Check next_cursor, skipped and excluded_dirs."
             };
             (
                 description,

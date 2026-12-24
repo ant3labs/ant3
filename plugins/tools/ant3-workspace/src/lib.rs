@@ -5,6 +5,7 @@ pub use package::package;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    fs,
     io::Read,
     path::{Path, PathBuf},
     sync::Arc,
@@ -325,12 +326,89 @@ fn read_scratch_file(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Prepare a temporary workspace publication for the host's remote lease transport.
+/// Shared listing for the live workspace and isolated scratch directories.
+pub fn directory_page(
+    root: &Path,
+    directory: &Path,
+    path: &str,
+    offset: usize,
+    hide_private: bool,
+) -> std::io::Result<Value> {
+    use ant3_plugin_api::workspace::WORKSPACE_TEXT_BYTES;
+    let mut files = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+    if root == directory && hide_private {
+        files.retain(|entry| !entry.file_name().eq_ignore_ascii_case(".tmp"));
+    }
+    files.sort_by_key(|entry| entry.file_name());
+    let next = (files.len().saturating_sub(offset) > 200).then(|| offset + 200);
+    let mut entries = Vec::new();
+    for entry in files.into_iter().skip(offset).take(200) {
+        let meta = entry.metadata()?;
+        let symlink = entry.file_type()?.is_symlink();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(std::io::Error::other)?
+            .to_string_lossy()
+            .into_owned();
+        entries.push(json!({"name":name,"path":relative,"kind":if symlink{"symlink"}else if meta.is_dir(){"directory"}else{"file"},"bytes":meta.len(),"readable":!symlink&&meta.is_file()&&meta.len()<=WORKSPACE_TEXT_BYTES as u64}));
+    }
+    Ok(json!({"path":path,"entries":entries,"truncated":next.is_some(),"next_offset":next}))
+}
+
+/// Tools that operate only on the temporary workspace of a remote lease.
 pub fn scratch_plugin(host: Arc<dyn WorkspaceAccess>, root: PathBuf) -> StaticPlugin {
     StaticPlugin::from_tools(
         "ant3-workspace",
-        vec![Arc::new(ScratchPublication { host, root })],
+        vec![
+            Arc::new(ScratchList {
+                host: host.clone(),
+                root: root.clone(),
+            }),
+            Arc::new(ScratchPublication { host, root }),
+        ],
     )
+}
+
+struct ScratchList {
+    host: Arc<dyn WorkspaceAccess>,
+    root: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl Tool for ScratchList {
+    fn spec(&self) -> ToolSpec {
+        spec(0)
+    }
+
+    fn parallel_safe(&self) -> bool {
+        true
+    }
+
+    async fn execute(
+        &self,
+        _: &Context,
+        args: Value,
+        cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        let input: ListInput = decode(args)?;
+        let root = self.root.clone();
+        let directory = self.host.resolve(&root, &input.path)?;
+        let content = tokio::task::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return Err(Error::new("cancelled"));
+            }
+            directory_page(&root, &directory, &input.path, input.offset, false)
+                .map_err(|_| Error::new("workspace_io_error"))
+        })
+        .await
+        .map_err(|_| Error::new("workspace_operation_failed"))??;
+        Ok(ToolOutput {
+            content,
+            changed: false,
+        })
+    }
 }
 
 struct ScratchPublication {

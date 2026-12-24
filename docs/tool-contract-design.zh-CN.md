@@ -920,7 +920,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 | Preset 和自选池 | `ant3-platform/src/control/presets/{mod,config}.rs`；`ant3-storage/src/repositories/{presets,selfselect}.rs`、`runs/startup.rs` | 新实例及管理目录使用当前组织能力锁，拒绝重复或未知工具组。自选蚁池在配置保存、启动和扫池时同步 model、agent、agent_only、tools、tool_groups、skills，忙碌实例保留已有 Run 快照，空闲时应用最新选择。认领事务核对候选快照与 ready 状态，防止在检查与认领之间使用过期权限。 |
 | 任务路由与认领 | `ant3-core/src/protocol/board.rs`、`scheduling/routing.rs`；`ant3-platform/src/scheduling/{routing,selfselect,leases}.rs`、`board/mod.rs` | `required_tools` 只接受合法 canonical 名称且要求唯一。分类、预分配、自选、认领及 Native Run 实际装配后均校验必要能力；无运行时的工具不能使 Preset 成为合格候选。新增文件查找、精确补丁、文档预览、Workspace 和上下文等可声明的本地能力。 |
 | Native / ACP 上下文 | `ant3-worker/src/runner.rs`、`acp_host.rs`、`tool_assembly/{context,grants}.rs` | 读取同一个 Preset 过滤 Knowledge、History。ACP `execution.profile.tools` 如实列出 Ant³ 提供的上下文工具，其他外部执行器自带工具仍由外部执行器协议管理。 |
-| 远程 Run / Scratch | `ant3-platform/src/worker_runtime.rs`、`scheduling/leases.rs`；`ant3-worker/src/remote.rs`、`tool_assembly/local.rs`；`ant3-server/src/api/worker.rs`；`ant3-storage/src/repositories/runs/claims.rs` | Scratch 仍只允许 `file.read`、`file.write`、`file.edit`、`shell.run`，以 Core 的同一清单检查。远程启动直接检查实际保存的 `required_tools`，要求 FullAccess 与任务对应的权限。远程 Core 工具取远程清单、角色和 Run 策略的交集。仅 origin Preset 授权写组时提供 `workspace.scratch.publish`，每次实际调用仍由 Host 检查。远程 `execution.profile` 记录授权名称，工具事件保留同一名称。agent_only 的实例不进入远程 native 候选。 |
+| 远程 Run / Scratch | `ant3-platform/src/worker_runtime.rs`、`scheduling/leases.rs`；`ant3-worker/src/remote.rs`、`tool_assembly/local.rs`；`ant3-server/src/api/worker.rs`；`ant3-storage/src/repositories/runs/claims.rs` | 阶段 4 的 Scratch 允许清单包含 `file.read`、`file.write`、`file.edit`、`shell.run`，后续扩展见本节补充；以 Core 的同一清单检查。远程启动直接检查实际保存的 `required_tools`，要求 FullAccess 与任务对应的权限。远程 Core 工具取远程清单、角色和 Run 策略的交集。仅 origin Preset 授权写组时提供 `workspace.scratch.publish`，每次实际调用仍由 Host 检查。远程 `execution.profile` 记录授权名称，工具事件保留同一名称。agent_only 的实例不进入远程 native 候选。 |
 | 管理端和设备目录 | `ant3-server/src/api/handlers.rs`、`api/workshop/capabilities.rs`；`ant3-core/src/workshop/dispatch.rs` | `tool_options` 增加每个设置组的实际 `tools`，`supported` 来自插件目录。Workshop 设备报告默认 Worker 的 canonical `tools` 和可提供的 `scratch_tools`。自动设备路由支持 `requirements.required_tools` 作为设备筛选条件；子任务 `required_tools` 仍由 Core 持久化和验收。 |
 
 `read`、`write`、`edit`、`bash` 等设置分类 ID 沿用，模型工具目录和回执使用阶段 3 的 canonical 名称。`external` 权限仍约束外部 Agent 和有状态交互，公共网页读取与搜索由 Web 工具组和审批模式控制。阶段 5 继续处理业务参数、Runtime 引用及来源自动登记。
@@ -938,6 +938,14 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - 自选池回归发现旧实例的工具组之前只在创建时确定，导致关闭 write 后旧 Worker 仍能获得发布能力。修复后使用同一个工作坊数据库重启，16 个 ready Worker 的快照均为当前 read、bash 两组；运行中再次修改组后，ready 快照同步更新。最终 Board `acab0449de6f4f5d87088ca220d28197` 三个 shell 子任务全部完成，其中 Linux 远程 Run `0b91d181cce7405bb0c37ec787d8202b` 的目录只有所需 `shell.run` 和允许的 Core 工具，不含 `workspace.scratch.publish`；Shell 回执 exit_code=0，结果返回 `S4-SHELL-1`。先前 Run `83dadfa7cc444266a39df4a465121840` 曾在成功收到 Shell 回执后因远程执行未完成而按既有不确定结果机制标记 interrupted；上述独立补跑成功。
 
 - 在同一自选池中进一步验证 `agent_only=true`、`agent.executor=arche` 同步至 16 个 ready Worker，恢复 Native 配置后全部回到布尔 false 并清除 executor。最终版本关闭 visual 组时，自动设备路由要求 `document.preview` 得到 503；开启 visual 且禁用全部技能后，任务 `8d6c20286a5a424381df07054878a55d` 完成。Run `8c4e58ec49d149b68785402425031549` 的实际目录含 `document.preview`、Core 协作工具，未包含关闭的发布、日程和自定义技能管理能力。App 原生 Cargo 锁定工作区检查通过。
+
+#### 文件搜索与 Scratch 基础工具补充（2026-12-24）
+
+- `plugins/tools/ant3-filesystem/src/search.rs` 使用 `regex`、`globset` 与 `ignore`（ripgrep 生态的 Rust 库）完成文本匹配、路径 Glob 和 `.gitignore` 遍历。`file.grep` 的 `query` 默认仍为字面文本，`regex=true` 开启正则，`ignore_case=true` 忽略大小写；`file.grep` 和 `file.find` 均接受 `glob`，`file.find` 可以仅提供 Glob。无斜杠的 Glob 匹配任意层级文件名，带斜杠的 Glob 相对于 `path`。`respect_gitignore` 默认为 true，可设 false 查询被忽略文件，与 `include_generated` 独立。保留游标分页、行号、字节列号、上下文和搜索预算。
+- `plugins/orchestrators/ant3-core/src/protocol/board.rs` 的 `PORTABLE_TOOLS` 新增 `file.patch`、`file.find`、`file.grep`、`workspace.file.list`；Board 工具描述与设备能力目录由同一清单派生。
+- `crates/ant3-worker/src/tool_assembly/local.rs` 在远程临时工作区装配所声明的基础工具。`plugins/tools/ant3-workspace/src/lib.rs` 提供同名 `workspace.file.list` 的 Scratch 实现，与本地工作区共享目录分页逻辑。现有任务授权、FullAccess 与禁止外部 workdir 的边界保持有效。
+
+- 隔离 daemon（端口 `58448`）使用 Arche `gpt-6-luna` 验收，Direct Run `59f9416f008b4fa7a89942f8adc2a99b` 完成十次工具调用：三页正则忽略大小写搜索无重复，Glob 只返回预期文件，保留字面搜索，非法正则与 Glob 分别返回 `invalid_search_pattern` / `invalid_search_glob`，目录读取成功。Run `420c173f8196498baf287396805a3f23` 验证默认忽略规则仅返回两个匹配文件，关闭 `.gitignore` 后四个，同时包含生成目录后五个；精确目录查找及默认大小写匹配成功。首次 Direct Run 使用不适用的 `workdir` 示例导致 `invalid_workspace_path`，改为该模式的工作区相对路径后完成。
 
 ### 阶段 5 · 拆分模型参数和 Runtime 引用
 

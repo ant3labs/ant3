@@ -88,7 +88,10 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "image.create",
 ];
 
-pub const PORTABLE_TOOLS: &[&str] = &["file.read", "file.write", "file.edit", "shell.run"];
+pub const PORTABLE_TOOLS: &[&str] = &[
+    "file.read", "file.write", "file.edit", "file.patch", "file.find", "file.grep",
+    "workspace.file.list", "shell.run",
+];
 
 fn unique_tools(required: &[String]) -> bool {
     required

@@ -1,6 +1,6 @@
 use super::{Command, CoreHost};
 use crate::board::{PublishInput, SplitInput};
-use crate::protocol::board::REQUIRED_TOOLS;
+use crate::protocol::board::{PORTABLE_TOOLS, REQUIRED_TOOLS};
 use crate::traces::TraceInput;
 use ant3_plugin_api::{
     CancellationToken,
@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":"List only indispensable tools. These narrow eligibility, never grant permission. Portable scratch work can require file.read, file.write, file.edit or shell.run."},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh scratch workspace. Declare required_tools for scratch files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":format!("List only indispensable tools. These narrow eligibility, never grant permission. Portable scratch tools: {}.", PORTABLE_TOOLS.join(", "))},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh scratch workspace. Declare required_tools for scratch files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "core.board.list",

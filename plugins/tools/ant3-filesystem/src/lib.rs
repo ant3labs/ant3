@@ -95,7 +95,7 @@ impl Tool for FileTool {
         tokio::task::spawn_blocking(move || {
             if matches!(name, "file.find" | "file.grep") {
                 return Ok(ToolOutput {
-                    content: search::search(host.as_ref(), root, name, args, cancel)?,
+                    content: search::search(host, root, name, args, cancel)?,
                     changed: false,
                 });
             }

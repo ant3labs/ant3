@@ -61,13 +61,16 @@ impl Scratch {
             |name| required.iter().any(|n| n == name),
         )
         .map_err(|e| Error::new(e.1))?;
-        if publish {
+        if publish || required.iter().any(|name| name == "workspace.file.list") {
             tools.extend(
                 super::grants::register_tools(
                     &mut plugin_host,
                     run,
                     super::factories::scratch_plugin(store, run, dir.path().to_owned()),
-                    |name| name == "workspace.scratch.publish",
+                    |name| {
+                        (publish && name == "workspace.scratch.publish")
+                            || required.iter().any(|required| required == name)
+                    },
                 )
                 .map_err(|e| Error::new(e.1))?,
             );

@@ -240,31 +240,16 @@ impl<'a> LocalWorkspace<'a> {
             check_scope(self.store, instance, path)?;
         }
         let directory = resolved(&root, path)?;
-        let mut entries = Vec::new();
-        let mut files = fs::read_dir(&directory)
-            .map_err(io)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(io)?;
-        if root == directory && self.directory.is_none() {
-            files.retain(|e| !e.file_name().eq_ignore_ascii_case(".tmp"));
-        }
-        files.sort_by_key(|e| e.file_name());
-        let next = (files.len().saturating_sub(offset) > 200).then(|| offset + 200);
-        for entry in files.into_iter().skip(offset).take(200) {
-            let meta = entry.metadata().map_err(io)?;
-            let symlink = entry.file_type().map_err(io)?.is_symlink();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = entry
-                .path()
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            entries.push(json!({"name":name,"path":relative,"kind":if symlink{"symlink"}else if meta.is_dir(){"directory"}else{"file"},"bytes":meta.len(),"readable":!symlink&&meta.is_file()&&meta.len()<=MAX_BYTES as u64}));
-        }
-        Ok(
-            json!({"instance_id":instance,"path":path,"entries":entries,"truncated":next.is_some(),"next_offset":next}),
+        let mut page = ant3_workspace::directory_page(
+            &root,
+            &directory,
+            path,
+            offset,
+            self.directory.is_none(),
         )
+        .map_err(io)?;
+        page["instance_id"] = json!(instance);
+        Ok(page)
     }
     pub fn workspace_read(&self, instance: &str, path: &str) -> PResult<Value> {
         let root = self.root(instance)?;
