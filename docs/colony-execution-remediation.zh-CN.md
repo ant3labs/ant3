@@ -86,7 +86,40 @@ Qwen 的应用内子任务调度低于 0.4 秒。专题并发启动后，已完�
 
 先提交内核契约，再由客户端消费新增字段。读取缺字段的旧事件时沿用现有状态展示，历史账本保留原始事实。若需要存储迁移，由 `ant3-storage` 在现有数据库内执行，通过升级前数据库副本验证旧事件、已完成证据和待恢复 Run。按服务配置逐步开启容量策略，回退时保留用于人工接续的状态和操作回执。
 
-## 6. 验收矩阵
+## 6. 改动内容、文件与 Cargo crate
+
+以下路径以各自仓库为根。内核落点按 `ant3` 的 Cargo package 名标注，macOS 对应 `ant3-app` 的 `ant3-desktop`，iOS 对应 Xcode 的 `Ant3` target。表中列出当前源码入口及计划改动，涉及持久化或接口扩展的文件按触发条件纳入当批。
+
+### 6.1 第一批 · 结算缺陷与故障恢复
+
+| 改动 | Cargo crate 与文件 | 要改的行为 |
+| --- | --- | --- |
+| **P0，可独立提交 · 修正 Luna 重复汇总的计数** | `ant3-platform` · [crates/ant3-platform/src/scheduling/board/mod.rs](../crates/ant3-platform/src/scheduling/board/mod.rs#L1544)。复用 `ant3-core` · [plugins/orchestrators/ant3-core/src/workshop/swarm.rs](../plugins/orchestrators/ant3-core/src/workshop/swarm.rs#L81) 的 `settled_count` | 在 `park_mutations` 直接取 `settled_count(&items)`，只计算一次 `open = items.len() - settled`。`wake_mutations` 已使用正确的已结算数。核对两边的事件字段含义一致。待处理数和覆盖缺口均为零时，`reconcile_with_policy` 继续走既有任务结算或验收路径。该补丁只改 Platform 的计数调用点，可先用实际任务验收。 |
+| **P0 · 防止同一批结果重复唤醒** | `ant3-platform` · [board/mod.rs](../crates/ant3-platform/src/scheduling/board/mod.rs#L1586)；`ant3-core` · [workshop/swarm.rs](../plugins/orchestrators/ant3-core/src/workshop/swarm.rs#L97)；`ant3-storage` · [board_reconcile.rs](../crates/ant3-storage/src/repositories/board_reconcile.rs)、[board_transitions.rs](../crates/ant3-storage/src/repositories/board_transitions.rs)、[board_workshop.rs](../crates/ant3-storage/src/repositories/board_workshop.rs) | Platform 按工作坊轮次读取等待位置，Core 的 `should_wake` 用同一轮次的状态判断是否产生可推进结果。Storage 在写入 `ResumeParent` 和相应事件的同一事务中核对根任务仍在等待、等待记录及来源 Run 仍有效，只有实际推进才记就绪事件。优先复用现有轮次、等待事件序号与 Run 标识；需要新持久字段时才扩展 Storage。 |
+| 保留供应商错误并用于重试决策 | `ant3-models` · [plugins/models/ant3-models/src/errors.rs](../plugins/models/ant3-models/src/errors.rs)、[openai_responses/streaming.rs](../plugins/models/ant3-models/src/openai_responses/streaming.rs)、[openai_responses/response.rs](../plugins/models/ant3-models/src/openai_responses/response.rs)、[streaming.rs](../plugins/models/ant3-models/src/streaming.rs)；`ant3-plugin-api` · [crates/ant3-plugin-api/src/model.rs](../crates/ant3-plugin-api/src/model.rs)、[tool.rs](../crates/ant3-plugin-api/src/tool.rs) | 在 HTTP、Responses 流式与非流式以及提前断流的入口保留结构化原因，复用现有错误载体的 `code` 与 `details` 表达可判定的类别、原始状态和原因。Worker 和 Core 读取相同的模型错误语义；既有工具回执的副作用字段沿用原语义。 |
+| 保存并接续失败点 | `ant3-harness` · [plugins/harnesses/ant3-harness/src/engine.rs](../plugins/harnesses/ant3-harness/src/engine.rs)、[session.rs](../plugins/harnesses/ant3-harness/src/session.rs)；`ant3-worker` · [crates/ant3-worker/src/runner.rs](../crates/ant3-worker/src/runner.rs)；`ant3-storage` · [runs/settlement.rs](../crates/ant3-storage/src/repositories/runs/settlement.rs)、[leases.rs](../crates/ant3-storage/src/repositories/leases.rs) | Harness 区分尚未接纳的模型轮次、已经确认的工具结果与副作用未知的调用。Worker 将允许恢复的失败转成带原因的等待。Storage 持久化等待和检查点关联，重新认领及完成时检查租约代次、取消状态和已有回执。 |
+| 按依赖传播失败并保留可交付成果 | `ant3-core` · [plugins/orchestrators/ant3-core/src/scheduling/settlement.rs](../plugins/orchestrators/ant3-core/src/scheduling/settlement.rs)、[protocol/board.rs](../plugins/orchestrators/ant3-core/src/protocol/board.rs)；`ant3-platform` · [board/mod.rs](../crates/ant3-platform/src/scheduling/board/mod.rs#L1757)；`ant3-storage` · [board_transitions.rs](../crates/ant3-storage/src/repositories/board_transitions.rs)、[board_reconcile.rs](../crates/ant3-storage/src/repositories/board_reconcile.rs) | 修改 `retry_claimed`、`parent_action` 及其 Platform 调用，按可恢复性、依赖必要性和已保存成果决定等待、部分交付或阻塞。退避类容量错误从执行质量扣分中排除。只有现有分工契约无法表达依赖必要性时，才扩展 Core 协议与 Storage 读写；显式取消与暂存任务仍走其既有状态转换。 |
+
+### 6.2 第二批 · 模型服务容量
+
+| 改动 | Cargo crate 与文件 | 要改的行为 |
+| --- | --- | --- |
+| 宿主统一申请和释放模型名额 | `ant3-plugin-host` · [crates/ant3-plugin-host/src/lib.rs](../crates/ant3-plugin-host/src/lib.rs)；`ant3-worker` · [runner.rs](../crates/ant3-worker/src/runner.rs)、[titles.rs](../crates/ant3-worker/src/titles.rs)、[learning.rs](../crates/ant3-worker/src/learning.rs)；`ant3-platform` · [scheduling/routing.rs](../crates/ant3-platform/src/scheduling/routing.rs) | 在已授权的 `ModelBackend` 层接入共享队列，覆盖 `activate_model` 返回的后端与 `HostedModel` 的普通、流式推理。当前 Run 与 `HostedModel::new` 各自创建 Host，队列须由宿主进程共享。调用者传入任务标识和请求用途，覆盖执行、标题、路由及记忆提炼。 |
+| 配置容量组、消费退避信号 | `ant3-platform` · [crates/ant3-platform/src/storage/model_services.rs](../crates/ant3-platform/src/storage/model_services.rs)；`ant3-storage` · [crates/ant3-storage/src/repositories/models.rs](../crates/ant3-storage/src/repositories/models.rs)、[migrations/sqlite/](../crates/ant3-storage/migrations/sqlite/)；`ant3-models` · [transport.rs](../plugins/models/ant3-models/src/transport.rs)、[errors.rs](../plugins/models/ant3-models/src/errors.rs) | 用稳定的服务标识归并共享后端的模型配置，配置或验证所得的并发额度由宿主执行。传输层转交供应商限流、容量拒绝与 `Retry-After`，宿主据此退避和恢复。服务设置通过 Storage 保存至 `ant3.db`，有新增持久字段时由 SQLite 迁移补齐。 |
+| 长等待释放 Worker 执行名额 | `ant3-worker` · [runner.rs](../crates/ant3-worker/src/runner.rs)、[scheduler.rs](../crates/ant3-worker/src/scheduler.rs)；`ant3-storage` · [runs/settlement.rs](../crates/ant3-storage/src/repositories/runs/settlement.rs)、[leases.rs](../crates/ant3-storage/src/repositories/leases.rs) | 接入第一批的等待与恢复路径，记录服务与等待原因。长退避后释放执行租约，达到恢复条件时重新认领，取消时退出等待并清理模型名额。 |
+
+### 6.3 第三批 · 分工、上下文与客户端
+
+| 改动 | Cargo crate 或客户端与文件 | 要改的行为 |
+| --- | --- | --- |
+| 批量分工与短证据回执 | `ant3-core` · [tools/board.rs](../plugins/orchestrators/ant3-core/src/tools/board.rs)、[protocol/board.rs](../plugins/orchestrators/ant3-core/src/protocol/board.rs)；`ant3-platform` · [scheduling/board/workshop.rs](../crates/ant3-platform/src/scheduling/board/workshop.rs)、[board/mod.rs](../crates/ant3-platform/src/scheduling/board/mod.rs#L1002)；`ant3-storage` · [board_workshop.rs](../crates/ant3-storage/src/repositories/board_workshop.rs)；`ant3-search` · [plugins/tools/ant3-search/src/web/mod.rs](../plugins/tools/ant3-search/src/web/mod.rs) | Core 声明批量工具参数和逐项回执；Platform 复用 `swarm_open`、`swarm_recruit` 与环境工具校验，并按需分页提供专题原文；Storage 提供稳定任务标识、证据引用和重复提交处理。只有网页工具现有回执无法区分空结果、截断和外部失败时，才在 `ant3-search` 补齐。 |
+| 工具清单与输入前缀 | `ant3-worker` · [crates/ant3-worker/src/tool_assembly/mod.rs](../crates/ant3-worker/src/tool_assembly/mod.rs)、[runner.rs](../crates/ant3-worker/src/runner.rs)；`ant3-harness` · [engine.rs](../plugins/harnesses/ant3-harness/src/engine.rs)、[session.rs](../plugins/harnesses/ant3-harness/src/session.rs)；`ant3-models` · [wire.rs](../plugins/models/ant3-models/src/wire.rs) | Worker 装配已授权工具与首轮必需工具；Harness 管理初始暴露顺序、`tool_load` 及历史裁剪，记录清单变化。模型编码层核对各协议请求对工具顺序和缓存用量的表达。 |
+| 运行事件、用量与辅助请求 | `ant3-plugin-api` · [model.rs](../crates/ant3-plugin-api/src/model.rs)、[harness.rs](../crates/ant3-plugin-api/src/harness.rs)；`ant3-plugin-host` · [lib.rs](../crates/ant3-plugin-host/src/lib.rs)；`ant3-worker` · [runner.rs](../crates/ant3-worker/src/runner.rs)、[learning.rs](../crates/ant3-worker/src/learning.rs)；`ant3-telemetry` · [plugins/observers/ant3-telemetry/src/lib.rs](../plugins/observers/ant3-telemetry/src/lib.rs) | Host 记录模型容量等待和发送，Worker 关联 Run、请求尝试及首个输出，Telemetry 按阶段与用途汇总回执，保留未知用量。记忆提炼由 Worker 在主结果持久化后调度，单列用量与失败。 |
+| 用户可见状态 | `ant3-platform` · [crates/ant3-platform/src/collaboration/chat_execution.rs](../crates/ant3-platform/src/collaboration/chat_execution.rs)；`ant3-app` · `ant3-desktop` 的 `apps/macos/src/chat.rs`、iOS `Ant3` target 的 `apps/ios/Ant3/Runtime/Activity.swift` | Platform 的 `project` 将共享状态原因转换成活动项。macOS 的 `execution_activity` 与 iOS 的 `visibleText` 等现有投影读取相同事件，兼容旧记录。若需扩展活动接口，再调整 `ant3-server` 的 [crates/ant3-server/src/api/chat.rs](../crates/ant3-server/src/api/chat.rs) 和两端活动数据类型。 |
+
+以上方案沿用现有 Cargo workspace 和数据库。第一批的计数补丁先在隔离 daemon 中走一次真实结算，查根任务状态与后续认领。其余改动按下表分别验收，以实际 API、事件及已保存成果为依据。
+
+## 7. 验收矩阵
 
 | 实际场景 | 应核对的结果 |
 | --- | --- |
