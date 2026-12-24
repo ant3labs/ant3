@@ -132,7 +132,7 @@ impl ServerHandler for McpServer {
         };
         let record_error = |_| McpError::internal_error("Cannot record tool execution", None);
         if let Some(scope) = run {
-            (scope.record)("execution.tool_started", json!({"data":call})).map_err(record_error)?;
+            (scope.record)("execution.tool_started", json!({"data":{"call":call,"mutates":tool.spec().mutates}})).map_err(record_error)?;
         }
         let progress = ToolProgress::default();
         let started = std::time::Instant::now();
@@ -156,7 +156,6 @@ impl ServerHandler for McpServer {
             &progress,
         );
         let failed = matches!(receipt.outcome, ToolOutcome::Error | ToolOutcome::Cancelled);
-        let outcome = receipt.outcome.as_str();
         let observation = Observation {
             call,
             output,
@@ -165,7 +164,7 @@ impl ServerHandler for McpServer {
         if let Some(scope) = run {
             let mut data = serde_json::to_value(&observation)
                 .map_err(|_| McpError::internal_error("Cannot serialize tool receipt", None))?;
-            data["metrics"] = json!({"outcome":outcome,"elapsed_ms":started.elapsed().as_millis()});
+            data["metrics"] = json!({"elapsed_ms":started.elapsed().as_millis()});
             (scope.record)("execution.tool_completed", json!({"data":data}))
                 .map_err(record_error)?;
         }

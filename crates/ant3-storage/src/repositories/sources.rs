@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const COOLING: &str = "(failures>0 AND last_attempt_at>unixepoch()-min(3600,300*failures))";
 
 impl Database {
-    pub fn information_sources(
+    pub fn list_sources(
         &self,
         kind: &str,
         query: &str,

@@ -25,7 +25,7 @@ pub fn plugin_with_web(
     plugin_with_capabilities(
         host,
         frames,
-        vec![ant3_search::web_fetch_capability(web_host.clone(), run, research)],
+        vec![ant3_search::web_read_capability(web_host.clone(), run, research)],
         Some(BrowserResearch { host: web_host, run: run.into(), research: research.clone() }),
     )
 }

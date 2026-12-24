@@ -711,7 +711,7 @@ fn next_run(
                 }
             }
             "execution.tool_started" => {
-                let call = data.get("call").unwrap_or(data);
+                let call = &data["call"];
                 let name = call["name"].as_str().unwrap_or("tool");
                 let args = &call["arguments"];
                 let mut input = json!({"fields":args.as_object().map(|obj|obj.keys().take(32).collect::<Vec<_>>())});
@@ -761,20 +761,7 @@ fn next_run(
                     let result = &data["output"]["content"];
                     let elapsed = data["metrics"]["elapsed_ms"].as_i64();
                     let receipt = &data["receipt"];
-                    let outcome = receipt["outcome"].as_str().or_else(|| data["metrics"]["outcome"].as_str()).unwrap_or_else(|| {
-                        if result["cancelled"] == true || result["error"] == "cancelled" {
-                            "cancelled"
-                        } else if !result["error"].is_null()
-                            || result["success"] == false
-                            || result["exit_code"].as_i64().is_some_and(|code| code != 0)
-                        {
-                            "error"
-                        } else if result["running"] == true {
-                            "running"
-                        } else {
-                            "returned"
-                        }
-                    });
+                    let outcome = receipt["outcome"].as_str().unwrap_or("unknown");
                     span.attributes.extend([
                         KeyValue::new("ant3.tool.outcome", outcome.to_owned()),
                         KeyValue::new(

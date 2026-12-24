@@ -5,37 +5,30 @@ DROP VIEW IF EXISTS tool_executions;
 CREATE VIEW tool_executions AS
 WITH calls AS (
     SELECT seq, subject AS run_id, kind,
-           coalesce(json_extract(body,'$.data.id'),json_extract(body,'$.data.call.id')) AS call_id
+           json_extract(body,'$.data.call.id') AS call_id
     FROM events WHERE kind IN ('execution.tool_started','execution.tool_completed')
 ), pairs AS (
     SELECT *, lead(seq) OVER (PARTITION BY run_id,call_id ORDER BY seq) AS next_seq FROM calls
 )
 SELECT s.seq AS start_seq, c.seq AS receipt_seq, p.run_id, p.call_id,
        b.root_id, coalesce(b.claimed_task_id,b.task_id) AS task_id,
-       coalesce(json_extract(s.body,'$.data.name'),json_extract(s.body,'$.data.call.name')) AS tool,
-       CASE WHEN json_extract(s.body,'$.data.name')='skill_load'
-            THEN json_extract(s.body,'$.data.arguments.name') END AS skill,
+       json_extract(s.body,'$.data.call.name') AS tool,
+       CASE WHEN json_extract(s.body,'$.data.call.name')='skill_load'
+            THEN json_extract(s.body,'$.data.call.arguments.name') END AS skill,
        s.at AS started_at, c.at AS finished_at,
        coalesce(json_extract(c.body,'$.data.metrics.elapsed_ms'),max(0,c.at-s.at)) AS elapsed_ms,
        json_extract(c.body,'$.data.metrics.elapsed_ms') IS NULL AND c.seq IS NOT NULL AS estimated,
-       coalesce(json_extract(c.body,'$.data.receipt.outcome'),json_extract(c.body,'$.data.metrics.outcome'), CASE
-           WHEN c.seq IS NULL THEN 'incomplete'
-           WHEN json_extract(c.body,'$.data.output.content.cancelled')=1
-                OR json_extract(c.body,'$.data.output.content.error')='cancelled' THEN 'cancelled'
-           WHEN json_extract(c.body,'$.data.output.content.error') IS NOT NULL
-                OR json_extract(c.body,'$.data.output.content.success')=0
-                OR json_extract(c.body,'$.data.output.content.exit_code')<>0 THEN 'error'
-           WHEN json_extract(c.body,'$.data.output.content.running')=1 THEN 'running'
-           ELSE 'returned' END) AS outcome,
-       coalesce(json_extract(c.body,'$.data.receipt.exit_code'),json_extract(c.body,'$.data.output.content.exit_code')) AS exit_code,
-       coalesce(json_extract(c.body,'$.data.receipt.error.code'),json_extract(c.body,'$.data.output.content.error')) AS error_code,
+       CASE WHEN c.seq IS NULL THEN 'incomplete'
+            ELSE coalesce(json_extract(c.body,'$.data.receipt.outcome'),'unknown') END AS outcome,
+       json_extract(c.body,'$.data.receipt.exit_code') AS exit_code,
+       json_extract(c.body,'$.data.receipt.error.code') AS error_code,
        json_extract(c.body,'$.data.receipt.execution') AS execution,
        json_extract(c.body,'$.data.receipt.command_started') AS command_started,
        json_extract(c.body,'$.data.receipt.effect') AS effect,
        json_extract(c.body,'$.data.receipt.retry') AS retry,
        json_extract(c.body,'$.data.receipt.references.scope') AS reference_scope,
-       coalesce(json_extract(c.body,'$.data.receipt.references.source_ref'),json_extract(c.body,'$.data.output.content.source_ref')) AS source_ref,
-       coalesce(json_extract(c.body,'$.data.receipt.references.search_ref'),json_extract(c.body,'$.data.output.content.search_ref')) AS search_ref
+       json_extract(c.body,'$.data.receipt.references.source_ref') AS source_ref,
+       json_extract(c.body,'$.data.receipt.references.search_ref') AS search_ref
 FROM pairs p JOIN events s ON s.seq=p.seq
 LEFT JOIN events c ON c.seq=p.next_seq AND c.kind='execution.tool_completed'
 LEFT JOIN board_members b ON b.run_id=p.run_id

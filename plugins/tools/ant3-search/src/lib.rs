@@ -8,7 +8,7 @@ pub use ant3_plugin_api::tool::PublicPage;
 
 pub trait WebHost: Send + Sync {
     fn deepseek_search_api_key(&self) -> Result<Option<String>>;
-    fn information_sources(&self, args: &Value) -> Result<Value>;
+    fn list_sources(&self, args: &Value) -> Result<Value>;
     fn observe_site(&self, host: &str, outcome: &str, kind: Option<&str>) -> Result<()>;
     fn mark_useful_site(&self, host: &str, kind: Option<&str>, topics: &[&str]) -> Result<()>;
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
@@ -354,7 +354,7 @@ pub fn plugin(store: Arc<dyn WebHost>, run: &str, research: &RunResearch) -> Sta
 /// Build the page-reading capability for the Browser plugin. Search owns the
 /// hardened public-fetch implementation and Browser owns its user-visible
 /// registration alongside the Obscura runtime.
-pub fn web_fetch_capability(
+pub fn web_read_capability(
     store: Arc<dyn WebHost>,
     run: &str,
     research: &RunResearch,
@@ -440,7 +440,7 @@ impl Tool for Action {
         }
         let content = match self.name {
             "web.read" | "web.search" => self.web_request(&args, cancel).await?,
-            "source.catalog" => self.store.information_sources(&args)?,
+            "source.catalog" => self.store.list_sources(&args)?,
             _ => unreachable!(),
         };
         Ok(ToolOutput {

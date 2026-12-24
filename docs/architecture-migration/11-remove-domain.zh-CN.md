@@ -43,7 +43,7 @@ ant3-domain 已从 workspace、Cargo.lock 和所有生产 Rust 依赖中删除�
 
 ## 一句话任务入口
 
-用户发布任务的外部契约现在只有 text，可选 energy_budget 和 verification。Server 将其归一化为内部任务对象，自动生成标题，并填入默认完成上下文。旧的 title、instructions、acceptance 三字段 JSON 在请求边界被拒绝。Core 内部拆分、定时任务和继续任务仍使用完整的 PublishInput，它不再暴露给用户发布入口。CLI board publish 和 MCP board_publish 已同步为 text。
+用户发布任务的外部契约现在只有 text，可选 energy_budget 和 verification。Server 将其归一化为内部任务对象，自动生成标题，并填入默认完成上下文。旧的 title、instructions、acceptance 三字段 JSON 在请求边界被拒绝。Core 内部拆分、定时任务和继续任务仍使用完整的 PublishInput，它不再暴露给用户发布入口。CLI board publish 和 MCP `operator.board.publish` 已同步为 text。
 
 ## 真实验收
 

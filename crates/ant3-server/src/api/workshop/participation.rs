@@ -232,9 +232,11 @@ pub(super) fn activity(
         let body: Value = serde_json::from_str(&raw)?;
         let d = &body["data"];
         a.data = match a.kind.as_str() {
-            "execution.tool_started" => json!({"name":d["name"],"id":d["id"]}),
+            "execution.tool_started" => json!({"name":d["call"]["name"],"id":d["call"]["id"]}),
             "execution.tool_completed" => {
-                json!({"name":d["call"]["name"],"id":d["call"]["id"],"exit_code":d["output"]["content"]["exit_code"]})
+                json!({"name":d["call"]["name"],"id":d["call"]["id"],
+                    "exit_code":d["receipt"]["exit_code"],"error":d["receipt"]["error"]["code"],
+                    "outcome":d["receipt"]["outcome"]})
             }
             "execution.model_started" => json!({"round":d["round"]}),
             _ => {

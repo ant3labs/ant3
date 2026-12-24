@@ -9,13 +9,13 @@ fn tool_options(store: &ant3_platform::store::Store) -> PResult<Value> {
     Ok(json!(
         Configuration::TOOL_GROUPS
             .iter()
-            .map(|&(id, legacy)| {
+            .map(|&id| {
                 let tools = specs
                     .iter()
                     .filter(|spec| Configuration::tool_group(&spec.name) == Some(id))
                     .map(|spec| &spec.name)
                     .collect::<Vec<_>>();
-                json!({"id":id,"legacy":legacy,"supported":!tools.is_empty(),"tools":tools})
+                json!({"id":id,"supported":!tools.is_empty(),"tools":tools})
             })
             .collect::<Vec<_>>()
     ))

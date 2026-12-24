@@ -3,7 +3,7 @@ use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
 use serde::Serialize;
 use serde_json::Value;
 
-pub(super) const TOOL_DETAILS_VERSION: u8 = 2;
+pub(super) const TOOL_DETAILS_VERSION: u8 = 3;
 const DETAIL_LIMIT: usize = 4096;
 const JSON_DETAIL_LIMIT: usize = 16 * 1024;
 
@@ -163,20 +163,20 @@ fn tool_action(name: &str) -> Action {
 
 fn native_tool(kind: &str, data: &Value) -> Action {
     let completed = kind == "execution.tool_completed";
-    let call = data.get("call").unwrap_or(data);
+    let call = &data["call"];
     let name = call["name"].as_str().unwrap_or_default();
     let arguments = &call["arguments"];
     let output = &data["output"]["content"];
     let receipt = &data["receipt"];
-    let exit = receipt["exit_code"].as_i64().or_else(|| output["exit_code"].as_i64());
-    let reason = error(&receipt["error"]).or_else(|| error(&output["error"]));
+    let exit = receipt["exit_code"].as_i64();
+    let reason = error(&receipt["error"]);
     let status = if completed {
         match receipt["outcome"].as_str() {
             Some("cancelled") => "cancelled",
             Some("error") => "failed",
             Some("running") => "running",
             Some("returned") => "completed",
-            _ => outcome(exit, !output["error"].is_null()),
+            _ => "unknown",
         }
     } else {
         "running"
@@ -220,20 +220,12 @@ fn native_tool(kind: &str, data: &Value) -> Action {
                 .or_else(|| output["stderr"]["text"].as_str()),
             true,
         )
-        .section(
-            "错误",
-            reason.or_else(|| {
-                (status == "failed")
-                    .then(|| output["message"].as_str())
-                    .flatten()
-            }),
-            false,
-        );
+        .section("错误", reason, false);
     if let Some(exit) = exit.filter(|exit| *exit != 0) {
         action.push_section("退出码", &exit.to_string(), true, false);
     }
     action.json_section("返回结果", completed.then(|| data.get("output")).flatten())
-        .json_section("执行回执", data.get("receipt"))
+        .json_section("执行回执", data.get("receipt").filter(|receipt| receipt.is_object()))
 }
 
 fn acp_tool(update: &Value, turn: &str) -> Action {

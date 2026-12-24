@@ -53,9 +53,7 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edit {
-    #[serde(alias = "oldText")]
     old_text: String,
-    #[serde(alias = "newText")]
     new_text: String,
 }
 

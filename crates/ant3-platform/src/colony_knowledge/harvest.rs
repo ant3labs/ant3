@@ -48,17 +48,19 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
         .or_else(|| report["evidence_samples"].as_array())?;
     receipts.iter().find_map(|r| {
         let browser = r["call"]["name"] == "browser";
-        let c = if browser || r["call"]["name"] == "web.read" {
-            &r["output"]["content"]
+        let (c, source_ref) = if browser || r["call"]["name"] == "web.read" {
+            let receipt = &r["receipt"];
+            if receipt["outcome"] != "returned" {
+                return None;
+            }
+            (&r["output"]["content"], &receipt["references"]["source_ref"])
         } else if matches!(r["tool"].as_str(), Some("web.read" | "browser")) {
-            r
+            // The audit projection emits this field only for a returned receipt.
+            (r, &r["source_ref"])
         } else {
             return None;
         };
-        let receipt = &r["receipt"];
-        let source_ref = receipt["references"]["source_ref"].as_str().or_else(|| c["source_ref"].as_str());
-        if source_ref != Some(reference) || c["source_status"] != "readable"
-            || receipt["outcome"].as_str().is_some_and(|outcome| outcome != "returned")
+        if source_ref.as_str() != Some(reference) || c["source_status"] != "readable"
             || c["needs_render"] == true
             || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))

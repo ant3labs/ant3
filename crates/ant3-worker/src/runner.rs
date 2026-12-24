@@ -850,7 +850,7 @@ pub(super) async fn execute(
         "harness_capabilities":native_backend.capabilities(),
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
-        "tool_groups":configuration.tool_groups,"local_tools":configuration.tools,"skill_version":super::harness::SKILL_VERSION,"solo":solo,
+        "tool_groups":configuration.tool_groups,"skill_version":super::harness::SKILL_VERSION,"solo":solo,
         "prompt_catalog":super::prompts::catalog_value(),
         "harness_prompt_catalog":ant3::prompt_catalog()
     }))?;

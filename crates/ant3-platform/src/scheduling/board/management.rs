@@ -123,7 +123,7 @@ fn save_direct(store: &Store, args: Value, scope_root: &str, turn: i64) -> PResu
     {
         return Err(invalid());
     }
-    let scope = format!("platform.skill.save:{scope_root}:{turn}");
+    let scope = format!("skill.save:{scope_root}:{turn}");
     store.database().save_user_skill_command(
         ant3_storage::repositories::user_skills::UserSkillCommand {
             scope: &scope,
@@ -167,7 +167,7 @@ fn pause_schedule_storage(
         .ok_or_else(|| fault(400, "invalid_command_key"))?;
     key_valid(&key)?;
     let fingerprint = Value::Object(fields).to_string();
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store
         .database()
         .pause_schedule_command(&scope, &key, &fingerprint, &id, now())?;
@@ -215,7 +215,7 @@ fn resume_schedule_storage(
     } else {
         None
     };
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store
         .database()
         .resume_schedule_command(&scope, &key, &fingerprint, &id, next_due, at)?;
@@ -252,7 +252,7 @@ fn update_schedule_reminder_storage(
         .ok_or_else(|| fault(400, "invalid_command_key"))?;
     key_valid(&key)?;
     let fingerprint = Value::Object(fields).to_string();
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store.database().update_schedule_reminder_command(
         &scope,
         &key,
@@ -326,7 +326,7 @@ fn update_schedule_fields_storage(
     }
     input.validate()?;
     let publication = serde_json::to_string(&input)?;
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store.database().update_schedule_fields_command(
         ant3_storage::repositories::schedules::UpdateScheduleFieldsCommand {
             scope: &scope,
@@ -442,7 +442,7 @@ fn update_schedule_rule_storage(
         _ => (None, None, None),
     };
     let publication = serde_json::to_string(&input)?;
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     let mut fingerprint_fields = original
         .as_object()
         .cloned()
@@ -552,7 +552,7 @@ fn update_schedule_instructions_storage(
     fingerprint_fields.remove("command_key");
     let fingerprint = Value::Object(fingerprint_fields).to_string();
     let publication = serde_json::to_string(&input)?;
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store.database().update_schedule_instructions_command(
         ant3_storage::repositories::schedules::UpdateScheduleInstructionsCommand {
             scope: &scope,
@@ -599,7 +599,7 @@ fn cancel_schedule_storage(
         .ok_or_else(|| fault(400, "invalid_command_key"))?;
     key_valid(&key)?;
     let fingerprint = Value::Object(fields).to_string();
-    let scope = format!("platform.schedule.change:{scope_root}:{turn}");
+    let scope = format!("schedule.change:{scope_root}:{turn}");
     store.database().cancel_schedule_command(
         ant3_storage::repositories::board_transitions::CancelScheduleCommand {
             scope: &scope,

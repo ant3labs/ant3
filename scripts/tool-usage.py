@@ -18,7 +18,9 @@ def report(path, since):
         ORDER BY seq""", (since,)):
         event = json.loads(body)['data']
         started = kind == 'execution.tool_started'
-        call = event.get('call', event)
+        call = event.get('call')
+        if not call or not call.get('name') or not call.get('id'):
+            continue
         name = call['name']
         key = run, call['id']
         row = stats[name]
@@ -35,22 +37,13 @@ def report(path, since):
         begin = pending.pop(key, None)
         row['receipts'] += 1
         metrics = event.get('metrics', {})
-        output = event['output']['content']
-        if not isinstance(output, dict):
-            output = {}
         receipt = event.get('receipt') or {}
         failure = receipt.get('error') or {}
-        error = failure.get('code', output.get('error'))
-        if output.get('cancelled') or error == 'cancelled':
-            state = 'cancelled'
-        elif error is not None or output.get('success') is False or output.get('exit_code'):
-            state = 'error'
-        else:
-            state = 'running' if output.get('running') else 'returned'
-        outcome = receipt.get("outcome") or metrics.get("outcome", state)
+        error = failure.get('code')
+        outcome = receipt.get("outcome", "unknown")
         row[outcome] += 1
         if outcome == "error":
-            details = failure.get("details", output.get("details"))
+            details = failure.get("details")
             status = details.get("status") if isinstance(details, dict) else None
             if error in ("web_http_error", "web_redirect_requires_review") and isinstance(status, int) and 100 <= status <= 599:
                 row[f"http_{status}"] += 1
@@ -58,7 +51,7 @@ def report(path, since):
             if error in ("web_http_error", "web_redirect_requires_review", "web_timeout", "web_request_failed",
                          "web_text_required", "invalid_arguments", "browser_navigation_failed"):
                 row["reason_" + error] += 1
-            elif output.get("exit_code"):
+            elif receipt.get("exit_code"):
                 row["reason_exit_code"] += 1
             else:
                 row["reason_other"] += 1

@@ -160,11 +160,11 @@
 <g>
 <rect x="66" y="1359" width="484" height="204" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="67" y="1376" width="5" height="25" rx="2" fill="#A8431B" stroke="#A8431B" stroke-width="1.6"/>
-<text x="86" y="1394" font-size="23" font-weight="700" fill="#A8431B" text-anchor="start" class="mono">platform.board.*</text>
+<text x="86" y="1394" font-size="23" font-weight="700" fill="#A8431B" text-anchor="start" class="mono">core.board.*</text>
 <text x="532" y="1393" font-size="17" font-weight="600" fill="#A8431B" text-anchor="end">协作工具</text>
-<text x="86" y="1427" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">read  /  claim  /  split  /  progress</text>
-<text x="86" y="1454" font-size="19" font-weight="450" fill="#506064" text-anchor="start">note · notes · trace · traces · swarm</text>
-<text x="86" y="1481" font-size="19" font-weight="450" fill="#506064" text-anchor="start">delivery · result · audit.evidence · audit.report</text>
+<text x="86" y="1427" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">core.board.{list,split,progress,result}</text>
+<text x="86" y="1454" font-size="19" font-weight="450" fill="#506064" text-anchor="start">core.note.* · core.trace.* · core.swarm.manage</text>
+<text x="86" y="1481" font-size="19" font-weight="450" fill="#506064" text-anchor="start">core.delivery.submit · core.audit.{read,submit}</text>
 <text x="86" y="1508" font-size="19" font-weight="450" fill="#506064" text-anchor="start">core.message.send</text>
 <text x="86" y="1535" font-size="19" font-weight="450" fill="#506064" text-anchor="start">经宿主提交请求，停用时保留协作状态</text>
 </g>
@@ -245,15 +245,15 @@
 <rect x="67" y="1809" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="86" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-filesystem</text>
 <text x="582" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">文件操作</text>
-<text x="86" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">read · write · edit · file.patch</text>
-<text x="86" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">find · grep · 路径与版本检查</text>
+<text x="86" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">file.{read,write,edit,patch}</text>
+<text x="86" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">file.find · file.grep · 路径与版本检查</text>
 </g>
 <g>
 <rect x="619" y="1792" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="620" y="1809" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="639" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-shell</text>
 <text x="1135" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">终端</text>
-<text x="639" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">bash · shell.start · shell.session</text>
+<text x="639" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">shell.run · shell.start · shell.session</text>
 <text x="639" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">前后台进程 · 日志 · 标准输入 · 终止</text>
 </g>
 <g>
@@ -261,8 +261,8 @@
 <rect x="1173" y="1809" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="1192" y="1822" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-workspace</text>
 <text x="1688" y="1821" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">工作区与交付</text>
-<text x="1192" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.workspace.{list,read,write}</text>
-<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">publish · artifacts · read_artifact · workspace.temporary.publish</text>
+<text x="1192" y="1850" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">workspace.file.{list,read,write}</text>
+<text x="1192" y="1874" font-size="19" font-weight="450" fill="#506064" text-anchor="start">workspace.artifact.* · workspace.temporary.publish</text>
 </g>
 <g>
 <rect x="66" y="1898" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
@@ -333,8 +333,8 @@
 <rect x="1173" y="2127" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
 <text x="1192" y="2140" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-automation</text>
 <text x="1688" y="2139" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">定时与技能</text>
-<text x="1192" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">platform.schedule.{list,change}</text>
-<text x="1192" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">platform.skill.{list,save}</text>
+<text x="1192" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">schedule.{list,change}</text>
+<text x="1192" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">skill.{list,save}</text>
 </g>
 <g>
 <rect x="66" y="2216" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>

@@ -839,7 +839,7 @@ impl Ant {
                                 session.checkpoint(store,session_id).await?;
                             }
                             for call in &batch {
-                                self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":false})).await?;
+                                self.emit(&ctx,&sequence,"tool_started",json!({"call":call,"mutates":false})).await?;
                             }
                             // Reuse a read only inside this already admitted parallel batch.
                             // Every provider call ID still receives its own durable receipt.
@@ -926,7 +926,7 @@ impl Ant {
                         } else {
                             session.checkpoint(store,session_id).await?;
                         }
-                        self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
+                        self.emit(&ctx,&sequence,"tool_started",json!({"call":call,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         let began = std::time::Instant::now();
                         let progress = ToolProgress::default();
                         if matches!(call.name.as_str(), "shell.run" | "shell.start") {
@@ -1054,7 +1054,7 @@ impl Ant {
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
                     // Trace and DB use the same receipt. Keep telemetry out of model history.
                     let mut receipt = serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?;
-                    receipt["metrics"] = json!({"elapsed_ms":elapsed.as_millis(),"outcome":tool_receipt.outcome.as_str()});
+                    receipt["metrics"] = json!({"elapsed_ms":elapsed.as_millis()});
                     if report.wait.is_some() || report.question.is_some() {
                         self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         // Persist the timer and its receipt together at settlement.
@@ -1212,7 +1212,7 @@ impl Ant {
                             last_bytes = output_bytes;
                             last_event = Some(now);
                             let data = json!({
-                                "id": call.id, "name": call.name,
+                                "call": {"id":call.id,"name":call.name},
                                 "elapsed_ms": (now - started).as_millis() as u64,
                                 "output_bytes": output_bytes,
                             });

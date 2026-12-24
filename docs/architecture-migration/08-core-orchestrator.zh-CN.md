@@ -104,12 +104,12 @@ flowchart TB
 
 | 能力 | 具体工具 |
 | --- | --- |
-| 任务板 | `platform.board.read`、`claim`、`split`、`result`、`progress`、`traces`、`trace`、`delivery`、`swarm` |
-| 黑板 | `platform.board.note`、`platform.board.notes` |
-| 审查 | `platform.board.audit.evidence`、`platform.board.audit.report` |
-| 消息 | `platform.messaging.send` |
+| 任务板与协作 | `core.board.list`、`core.board.split`、`core.board.result`、`core.board.progress`、`core.delivery.submit`、`core.swarm.manage` |
+| 笔记与轨迹 | `core.note.save`、`core.note.list`、`core.trace.add`、`core.trace.list` |
+| 审查 | `core.audit.read`、`core.audit.submit` |
+| 消息 | `core.message.send` |
 
-第一行的简写均使用 `platform.board.` 前缀。原 Platform 中的任务板及消息工具定义和 Worker 的任务板提示文件已移除。
+`core.board.claim` 是宿主内部动作。审查工具仅对 Audit Run 授权。
 
 ## 第二批 · 编排契约及宿主业务收口
 

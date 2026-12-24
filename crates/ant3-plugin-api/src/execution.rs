@@ -22,7 +22,6 @@ pub struct Configuration {
     pub model: Option<ModelChoice>,
     pub agent: Option<AgentChoice>,
     pub agent_only: bool,
-    pub tools: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_groups: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,21 +46,9 @@ pub struct AgentChoice {
 }
 
 impl Configuration {
-    pub const WORKSPACE_TOOLS: &'static [&'static str] = &["read", "write", "edit", "bash"];
-    pub const TOOL_GROUPS: &'static [(&'static str, &'static str)] = &[
-        ("read", "read"),
-        ("write", "write"),
-        ("edit", "edit"),
-        ("bash", "bash"),
-        ("web", "read"),
-        ("browser", "bash"),
-        ("computer_use", "bash"),
-        ("visual", "read"),
-        ("documents_read", "read"),
-        ("export", "write"),
-        ("analysis", "read"),
-        ("media", "read"),
-        ("image_create", "write"),
+    pub const TOOL_GROUPS: &'static [&'static str] = &[
+        "read", "write", "edit", "bash", "web", "browser", "computer_use", "visual",
+        "documents_read", "export", "analysis", "media", "image_create",
     ];
 
     fn group<'a>(name: &'a str, category: &'a str) -> &'a str {
@@ -139,14 +126,10 @@ impl Configuration {
         {
             return false;
         }
-        category.is_none_or(|category| match &self.tool_groups {
-            Some(groups) => groups
-                .iter()
-                .any(|tool| tool == Self::group(name, category)),
-            None => self
-                .tools
+        category.is_none_or(|category| {
+            self.tool_groups
                 .as_ref()
-                .is_none_or(|tools| tools.iter().any(|tool| tool == category)),
+                .is_none_or(|groups| groups.iter().any(|group| group == Self::group(name, category)))
         })
     }
 

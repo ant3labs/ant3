@@ -22,13 +22,13 @@ impl Store {
         }).collect()
     }
 
-    pub fn information_sources(&self, args: &Value) -> PResult<Value> {
+    pub fn list_sources(&self, args: &Value) -> PResult<Value> {
         let query = args["query"].as_str().unwrap_or("").trim();
         let kind = args["kind"].as_str().unwrap_or("");
         let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50);
         let offset = args["offset"].as_u64().unwrap_or(0).min(u32::MAX as u64);
         let (entries, more) =
-            self.storage_information_sources(kind, query, limit, offset, args["explore"] == true)?;
+            self.storage_list_sources(kind, query, limit, offset, args["explore"] == true)?;
         Ok(
             json!({"sources":entries,"next_offset":more.then_some(offset+limit),"untrusted_content":true}),
         )

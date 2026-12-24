@@ -44,7 +44,7 @@ pub(super) fn endpoints(
     let encoded = Url::parse_with_params("https://example.org/", [("q", query)]).unwrap();
     let encoded = &encoded.query().unwrap()[2..];
     if let Some(pinned) = pinned {
-        let list = store.information_sources(&json!({"query":host_key(pinned),"limit":50}))?;
+        let list = store.list_sources(&json!({"query":host_key(pinned),"limit":50}))?;
         let Some(entry) = list["sources"]
             .as_array()
             .into_iter()
@@ -68,7 +68,7 @@ pub(super) fn endpoints(
         };
         return Ok(vec![endpoint]);
     }
-    let list = store.information_sources(&json!({"kind":"search","limit":50}))?;
+    let list = store.list_sources(&json!({"kind":"search","limit":50}))?;
     let mut out = vec![];
     for entry in list["sources"].as_array().into_iter().flatten() {
         let Some(host) = entry["domain"].as_str() else {

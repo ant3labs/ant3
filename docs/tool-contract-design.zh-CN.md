@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 9 的模型适配与隔离 Server 场景验收已完成。下一阶段为旧协议清理。阶段 8 的 iOS 整包构建和设备验收待补。
+阶段 0 至 10 的工具契约改造已实施。阶段 10 完成内核与客户端协议收尾，iOS 整包构建和设备验收待补。
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -506,7 +506,7 @@ Arche 当前未提供 `gpt-5.6-luna` 可用通道；`qwen3.6-flash` 的 Response
 - CLI 的二进制入口、HTTP Client 和 Operator MCP stdio 生命周期。
 - Plugin API 与 Plugin Host 的通用契约和生命周期机制。
 
-### 首批改名的 canonical namespace
+### 阶段 0 名称与目标映射
 
 | 当前名称 | 目标名称 | 备注 |
 | --- | --- | --- |
@@ -552,10 +552,10 @@ Arche 当前未提供 `gpt-5.6-luna` 可用通道；`qwen3.6-flash` 的 Response
 
 ### 暂不暴露或自动化的能力
 
-- `platform.board.claim` 保持宿主内部动作，不放入普通 Agent 工具目录。
-- `platform.board.audit.evidence` 和 `platform.board.audit.report` 只给 Audit Run。
-- `publish_file` 只给临时工作区 Worker，不放入普通 Workspace 工具目录。
-- `information_source_record` 由 `web.read` 成功回执自动触发。
+- `core.board.claim` 保持宿主内部动作，不放入普通 Agent 工具目录。
+- `core.audit.read` 和 `core.audit.submit` 只给 Audit Run。
+- `workspace.temporary.publish` 只给临时工作区 Worker，不放入普通 Workspace 工具目录。
+- 来源登记由 `web.read` 成功回执自动触发。
 - `track_paths` 从 Shell 的模型参数中移除，由 Runtime 根据实际工作区变更计算。
 
 
@@ -664,7 +664,7 @@ flowchart TD
 | 引用 | 产生者 | 使用者 | 最低属性 |
 | --- | --- | --- | --- |
 | `source_ref` | `web.read`、Browser | Runtime 来源登记、笔记、知识收割、交付 | Run 作用域、来源 URL、读取状态 |
-| `trace_ref` | `platform.board.trace`、平台验证事件 | `platform.board.note` | Root 作用域、Trace Key、支持分数 |
+| `trace_ref` | `core.trace.add`、平台验证事件 | `core.note.save` | Root 作用域、Trace Key、支持分数 |
 | `artifact_ref` | 工作区发布或交付工具 | 读取、审查、客户端展示 | Artifact ID、内容摘要、媒体类型 |
 | `workspace_path_ref` | 工作区读取或写入工具 | 编辑、历史追踪、变更展示 | Root 作用域、相对路径、版本摘要 |
 | `run_ref` | Runtime | 引导、审批、控制、状态查询 | Task/Run 关系、当前状态 |
@@ -983,7 +983,7 @@ Native 和 ACP 均完成真实产品调用。多设备远程临时工作区的�
 
 `information_source_record` 在阶段 5 引入 Runtime 自动登记时删除；`workspace.artifact.import` 同样留给阶段 5 拆分参数，阶段 3 的 `workspace.file.write` 仍支持原参数及 Artifact 导入分支。
 
-Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 ID（例如 data_analysis）是设置契约中的分类字段，沿用原值；权限判断使用新工具名称并映射到现有分类。持久化的日程和技能命令幂等作用域也沿用原值，避免名称迁移后重复应用既有命令。阶段 4 继续治理工具目录、权限和 Preset 的语义关系。
+Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 ID（例如 data_analysis）是设置契约中的分类字段，权限判断从实际工具名称映射到分类。日程和技能命令的幂等作用域在阶段 3 沿用原值，阶段 10 一次性迁移既有记录。
 
 #### 阶段 3 实施与验收（2026-12-24）
 
@@ -1217,6 +1217,21 @@ macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 
 ### 阶段 10 · 删除旧协议和收尾
 
 执行全仓旧名称扫描，重点覆盖源码、Preset、Storage 查询、事件投影、Prompt、Skill、文档、MCP 和客户端。可改名工具的旧名称只留在阶段 0 基线和历史证据中。清理旧字段和旧事件分支后，代码、远程设备和 App API 只使用目标名称，四个固定入口继续使用原名称。
+
+#### 阶段 10 实施与验收（2026-12-24）
+
+| 包与目录 | 交付行为 |
+| --- | --- |
+| `ant3-plugin-api`、`ant3-platform`、`ant3-server`、macOS 与 iOS Preset 设置 | 执行配置只接受 `tool_groups`，目录直接列出实际工具和设备支持状态。Schema 47 将既有分类选择展开为等效工具组，保留已有显式选择和空数组。 |
+| `ant3-harness`、`ant3-mcp`、`ant3-storage`、`ant3-telemetry` | `execution.tool_started`、`execution.tool_progress` 和 `execution.tool_completed` 统一从 `data.call` 读取身份。状态、错误、退出码和引用使用 `data.receipt`。旧开始事件在升级事务中整理结构，已有名称、参数和序号保留。已有日程和技能命令的幂等作用域随同迁移。 |
+| `ant3-platform` 的来源、审查与历史投影，macOS 与 iOS 时间线 | 只有成功回执的来源引用可用于快照复用和证据登记。聊天投影版本为 3，App 使用 `tool_name` 或镜像事件的实际调用名。缺少结构化回执的历史完成事件保留原始结果，状态记为 `unknown`。 |
+| `ant3-filesystem`、当前工具文档与架构索引 | `file.edit` 只接受 `old_text` 和 `new_text`。旧工具名由阶段 0 基线、历史运行证据和数据库迁移输入记录。设置组 ID、技能 ID 和组织包 ID 仍各自独立。固定入口为 `tool_load`、`skill_load`、`browser`、`computer_use`。 |
+
+- 用阶段 9 的实际 Server 写入旧版 Preset、实例、工具活动和两条已完成的技能及日程命令，用同一数据目录启动阶段 10。12 条工具事件的名称、参数、序号与时间保留，两条命令的幂等键、指纹和响应保留。旧 `read` 与 `bash` 选择迁入 9 个等效工具组，核对了 Preset 设置、Fleet 和实例快照。Server 对旧 `tools` 请求返回 422，对 `tool_groups` 请求正常保存。
+- Arche `gpt-6-luna` 的 Board Run `2e9cf5e5ef5148f78dd4a77728262ff3` 通过 `skill_load`、`file.write`、`file.read` 写入并读回文件。历史 API 返回三次调用的真实名称、输入、返回和回执，SQLite 视图将每次开始与完成配对。独立 Run `1a17cee207454ec08d3289a496f32bd2` 用旧驼峰编辑字段得到 `invalid_arguments`，原文件字节保持一致。
+- 同一 Run `fbaadac35aae491e97ee1009d176af2a` 两次 `web.read` 得到相同摘要和 `source_ref`，第二次报告 `reuse_scope=run` 与 `already_registered`。
+- Operator MCP 的只读和写入模式分别发现 11 项和 20 项 `operator.*`，实际调用 `operator.snapshot` 成功，旧 `snapshot` 调用返回 JSON-RPC `-32602`。官方 Codex ACP 通过 MCP Bridge 执行 `knowledge.search`，Run `cf8a7cbad1c94273a65140c79136e196` 记录了配对的开始事件和成功回执。该验收在本机代理设置下显式为环回桥接配置了 `NO_PROXY`。
+- Gateway 的隔离 Worker 配对通过并完成协议 v1 的 `Claim` 轮询。此次使用同机独立进程，跨物理设备的任务分派和 Artifact 回传证据见阶段 7。macOS Rust 检查和 iOS Swift 语法检查通过，本机 Command Line Tools 环境缺完整 Xcode。
 
 
 ## 8. 建议的观测指标

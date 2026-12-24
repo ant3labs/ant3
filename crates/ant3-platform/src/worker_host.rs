@@ -313,8 +313,8 @@ impl ant3_worker::host::WebHost for Store {
     fn deepseek_search_api_key(&self) -> PResult<Option<String>> {
         self.deepseek_search_api_key()
     }
-    fn information_sources(&self, args: &Value) -> PResult<Value> {
-        self.information_sources(args)
+    fn list_sources(&self, args: &Value) -> PResult<Value> {
+        self.list_sources(args)
     }
     fn source_candidates(&self, task: &str) -> PResult<Vec<Value>> {
         self.source_candidates(task)

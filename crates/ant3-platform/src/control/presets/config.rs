@@ -300,16 +300,7 @@ pub(super) fn prepare_configuration_storage(
             || groups.iter().collect::<BTreeSet<_>>().len() != groups.len()
             || groups
                 .iter()
-                .any(|group| !Configuration::TOOL_GROUPS.iter().any(|(id, _)| group == id))
-    }) {
-        return Err(fault(400, "invalid_preset_tools"));
-    }
-    if configuration.tools.as_ref().is_some_and(|tools| {
-        tools.len() > Configuration::WORKSPACE_TOOLS.len()
-            || tools.iter().collect::<BTreeSet<_>>().len() != tools.len()
-            || tools
-                .iter()
-                .any(|tool| !Configuration::WORKSPACE_TOOLS.contains(&tool.as_str()))
+                .any(|group| !Configuration::TOOL_GROUPS.contains(&group.as_str()))
     }) {
         return Err(fault(400, "invalid_preset_tools"));
     }

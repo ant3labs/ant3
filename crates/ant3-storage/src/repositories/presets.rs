@@ -175,7 +175,6 @@ pub fn refresh_wandering_runtime_tx(tx: &Transaction<'_>) -> PResult<()> {
             '$.configuration.model',s.value->'$.model',
             '$.configuration.agent',s.value->'$.agent',
             '$.configuration.agent_only',json(coalesce(s.value->'$.agent_only','false')),
-            '$.configuration.tools',s.value->'$.tools',
             '$.configuration.tool_groups',s.value->'$.tool_groups',
             '$.configuration.skills',s.value->'$.skills') FROM settings s
          WHERE f.wandering=1 AND f.state!='terminated'
@@ -183,7 +182,6 @@ pub fn refresh_wandering_runtime_tx(tx: &Transaction<'_>) -> PResult<()> {
            AND (json_extract(f.snapshot,'$.configuration.model') IS NOT json_extract(s.value,'$.model')
              OR json_extract(f.snapshot,'$.configuration.agent') IS NOT json_extract(s.value,'$.agent')
              OR coalesce(json_extract(f.snapshot,'$.configuration.agent_only'),0) != coalesce(json_extract(s.value,'$.agent_only'),0)
-             OR json_extract(f.snapshot,'$.configuration.tools') IS NOT json_extract(s.value,'$.tools')
              OR json_extract(f.snapshot,'$.configuration.tool_groups') IS NOT json_extract(s.value,'$.tool_groups')
              OR json_extract(f.snapshot,'$.configuration.skills') IS NOT json_extract(s.value,'$.skills'))",
         [],

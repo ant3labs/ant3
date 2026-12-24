@@ -38,12 +38,16 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
     for obs in observations.iter().rev() {
         let name = obs["call"]["name"].as_str().unwrap_or_default();
         let content = &obs["output"]["content"];
+        let receipt = &obs["receipt"];
         let mut item = json!({"tool":name,"id":obs["call"]["id"]});
         match name {
             "workspace.artifact.publish" | "core.delivery.submit" => {
                 item["receipt"] = content.clone();
             }
-            "web.read" | "browser" if content["source_status"] == "readable" && content["digest"].is_string() => {
+            "web.read" | "browser"
+                if receipt["outcome"] == "returned" && content["source_status"] == "readable"
+                    && receipt["references"]["source_ref"].is_string() && content["digest"].is_string() =>
+            {
                 // Preserve distinct passages from the same source. Repeated
                 // reads and failed literal searches add no supporting text.
                 if excerpts {
@@ -61,7 +65,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                 }
                 item["source"] = content.get("source").unwrap_or(&content["url"]).clone();
                 item["digest"] = content["digest"].clone();
-                item["source_ref"] = content["source_ref"].clone();
+                item["source_ref"] = receipt["references"]["source_ref"].clone();
                 item["source_status"] = content["source_status"].clone();
                 if excerpts && let Some(text) = content["text"].as_str() {
                     let center = content["match_byte"]
@@ -76,8 +80,8 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                     );
                 }
             }
-            "shell.run" | "shell.start" | "shell.session" if content["exit_code"].is_number() => {
-                item["exit_code"] = content["exit_code"].clone();
+            "shell.run" | "shell.start" | "shell.session" if receipt["exit_code"].is_number() => {
+                item["exit_code"] = receipt["exit_code"].clone();
                 if excerpts {
                     for channel in ["stdout", "stderr"] {
                         if let Some(text) = content[channel]["text"]

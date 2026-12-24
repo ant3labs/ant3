@@ -28,7 +28,7 @@ plugins/tools/
 
 | 包 | 实际实现 |
 | --- | --- |
-| ant3-browser | `browser` 与 `web_fetch` Capability，Obscura 会话、独立 V8 线程、标签与导航、截图、DOM 操作、页面读取和文件传输。宿主注入路径解析、代理和浏览记录 |
+| ant3-browser | `browser` 与 `web.read` Capability，Obscura 会话、独立 V8 线程、标签与导航、截图、DOM 操作、页面读取和文件传输。宿主注入路径解析、代理和浏览记录 |
 | ant3-computer-use | `computer_use` Capability，CUA Driver、GuardedDriver、原生平台 Session 与窗口交互。通过 native feature 启用 |
 | ant3-plugin-api | `FrameSink` 截图回调，允许工具向宿主提交瞬时图片 |
 | ant3-worker | `interaction::plugins` 实例化工具插件；Runner 通过 `plugins::register_tools` 依据当前 Run 的权限注册、启动、授权并装配入 Harness |
@@ -62,19 +62,19 @@ flowchart TB
 
 | 插件 | 对外工具 | 迁移后的职责及宿主边界 |
 | --- | --- | --- |
-| [ant3-filesystem](../../plugins/tools/ant3-filesystem/) | read、write、edit、apply_patch、find、grep | 原子文件修改、摘要、补丁、分页、目录检索；宿主注入路径解析、文件读取、写锁与变更记录 |
-| [ant3-shell](../../plugins/tools/ant3-shell/) | bash、exec_command、write_stdin | 命令预算、输出截断、进程组、后台会话、输入输出与取消；宿主注入工作区和命令文件变更跟踪 |
-| [ant3-workspace](../../plugins/tools/ant3-workspace/) | platform.workspace.list/read/write/publish/artifacts/read_artifact、publish_file | 规格、参数校验、类型化操作请求、交付回执投影、临时工作区文件发布准备；宿主管理授权、事务、交付物及远端租约传输 |
-| [ant3-browser](../../plugins/tools/ant3-browser/) | browser、web_fetch | Obscura 页面运行时、DOM、JavaScript、渲染和指定 URL 获取；web_fetch 由 Browser 插件注册 |
-| [ant3-search](../../plugins/tools/ant3-search/) | web_search、information_sources、information_source_record | 搜索供应商、浏览器搜索适配、来源质量、引用和 Run 内缓存；搜索结果可通过 Browser 读取动态页面 |
-| [ant3-documents](../../plugins/tools/ant3-documents/) | document_read、document_export、render_preview | Office/PDF/ZIP 提取、导出、渲染预览；共享受控 Python 运行时、图片回传与新文件写入 |
-| [ant3-media](../../plugins/tools/ant3-media/) | media_inspect、media_export | 媒体检查、转码、音频与字幕 |
-| [ant3-image](../../plugins/tools/ant3-image/) | visual_inspect、image_create | 图像检查、OCR、裁剪、生成和编辑 |
-| [ant3-analysis](../../plugins/tools/ant3-analysis/) | data_analysis | CSV/JSON/用户 SQLite 快照分析与图表；SQLite 只读查询由 Storage 实现 |
-| [ant3-session](../../plugins/tools/ant3-session/) | update_plan、platform.run.ask_user、platform.run.wait | 计划参数校验、用户问题和等待请求；Harness 负责停车、检查点、恢复和回执 |
-| [ant3-automation](../../plugins/tools/ant3-automation/) | platform.schedule.list/change、platform.skill.list/save | 日程与技能工具规格及调用；Platform 保留用户根任务校验与业务事务 |
+| [ant3-filesystem](../../plugins/tools/ant3-filesystem/) | `file.read`、`file.write`、`file.edit`、`file.patch`、`file.find`、`file.grep` | 原子文件修改、摘要、补丁、分页、目录检索；宿主注入路径解析、文件读取、写锁与变更记录 |
+| [ant3-shell](../../plugins/tools/ant3-shell/) | `shell.run`、`shell.start`、`shell.session` | 命令预算、输出截断、进程组、后台会话、输入输出与取消；宿主注入工作区和命令文件变更跟踪 |
+| [ant3-workspace](../../plugins/tools/ant3-workspace/) | `workspace.file.list`、`workspace.file.read`、`workspace.file.write`、`workspace.artifact.publish`、`workspace.artifact.list`、`workspace.artifact.read`、`workspace.artifact.import`、`workspace.temporary.publish` | 规格、参数校验、类型化操作请求、交付回执投影、临时工作区文件发布准备；宿主管理授权、事务、交付物及远端租约传输 |
+| [ant3-browser](../../plugins/tools/ant3-browser/) | `browser`、`web.read` | Obscura 页面运行时、DOM、JavaScript、渲染和指定 URL 获取。Browser 插件注册 `web.read` |
+| [ant3-search](../../plugins/tools/ant3-search/) | `web.search`、`source.catalog` | 搜索供应商、浏览器搜索适配、来源质量、引用和 Run 内缓存；搜索结果可通过 Browser 读取动态页面 |
+| [ant3-documents](../../plugins/tools/ant3-documents/) | `document.read`、`document.export`、`document.preview` | Office/PDF/ZIP 提取、导出、渲染预览；共享受控 Python 运行时、图片回传与新文件写入 |
+| [ant3-media](../../plugins/tools/ant3-media/) | `media.inspect`、`media.export` | 媒体检查、转码、音频与字幕 |
+| [ant3-image](../../plugins/tools/ant3-image/) | `image.inspect`、`image.create` | 图像检查、OCR、裁剪、生成和编辑 |
+| [ant3-analysis](../../plugins/tools/ant3-analysis/) | `data.analyze` | CSV/JSON/用户 SQLite 快照分析与图表；SQLite 只读查询由 Storage 实现 |
+| [ant3-session](../../plugins/tools/ant3-session/) | `session.plan.update`、`session.ask_user`、`session.wait` | 计划参数校验、用户问题和等待请求；Harness 负责停车、检查点、恢复和回执 |
+| [ant3-automation](../../plugins/tools/ant3-automation/) | `schedule.list`、`schedule.change`、`skill.list`、`skill.save` | 日程与技能工具规格及调用；Platform 保留用户根任务校验与业务事务 |
 
-Browser 与 Search 的对外工具边界已经拆开。Browser 注册 `browser` 和 `web_fetch`，Search 注册 `web_search`、`information_sources` 与 `information_source_record`。当前 `web_fetch` 的安全抓取、PDF 提取和 Run 内页面缓存实现仍位于 `ant3-search`，由 Browser 在装配时注册。下一步可将这部分实现文件迁入 Browser，迁移期间不改变工具名和宿主契约。
+Browser 注册 `browser` 和 `web.read`。Search 注册 `web.search` 和 `source.catalog`，并提供 `web.read` 的抓取、PDF 提取与 Run 内引用实现。成功读取后的来源登记由 Runtime 完成。
 
 全部 12 个预制通用工具插件均进入 workspace。Worker 原 actions.rs、actions/web、interaction/files、workspaces/text、workspaces/documents、process.rs、limits.rs 的具体工具实现已迁出；local.rs 缩为宿主装配与临时工作区生命周期管理。Worker 的 tool_hosts.rs 负责服务注入，workspaces/tools.rs 负责工作区类型化操作到宿主业务服务的适配。
 

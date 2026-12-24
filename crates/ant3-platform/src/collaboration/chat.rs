@@ -157,19 +157,18 @@ impl Store {
                 kind if kind.starts_with("execution.acp_") => acp_activity(kind, body, language),
                 "execution.model_completed" => json!({"text":body["data"]["text"],"tools":body["data"]["tools"]}),
                 "execution.tool_started" => {
-                    let data = &body["data"];
-                    let call = data.get("call").unwrap_or(data);
+                    let call = &body["data"]["call"];
                     json!({"id":call["id"],"name":call["name"]})
                 },
                 "execution.tool_progress" => json!({
-                    "id": body["data"]["id"], "name": body["data"]["name"],
+                    "id": body["data"]["call"]["id"], "name": body["data"]["call"]["name"],
                     "elapsed_ms": body["data"]["elapsed_ms"], "output_bytes": body["data"]["output_bytes"],
                 }),
                 "execution.tool_completed" => json!({
                     "id": body["data"]["call"]["id"], "name": body["data"]["call"]["name"],
                     "changed": body["data"]["output"]["changed"],
-                    "error": body["data"].pointer("/receipt/error/code").unwrap_or(&body["data"]["output"]["content"]["error"]),
-                    "exit_code": body["data"].pointer("/receipt/exit_code").unwrap_or(&body["data"]["output"]["content"]["exit_code"]),
+                    "error": body["data"]["receipt"]["error"]["code"],
+                    "exit_code": body["data"]["receipt"]["exit_code"],
                     "receipt": body["data"]["receipt"],
                 }),
                 "execution.model_started" | "execution.model_progress" => json!({
