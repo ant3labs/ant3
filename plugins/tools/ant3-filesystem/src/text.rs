@@ -60,11 +60,11 @@ struct Edit {
 }
 
 fn invalid() -> Error {
-    Error::new("invalid_arguments")
+    Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments)
 }
 
 fn conflict(path: &str) -> Error {
-    Error::new("edit_conflict").explain(
+    Error::new("edit_conflict").before_execution(ToolRetry::SafeAfterRefresh).explain(
         "File changed or disappeared. Read again and reconcile other changes before retrying.",
         json!({"path":path}),
     )
@@ -139,7 +139,7 @@ fn parse_patch(original: &str, patch: &str) -> Result<Vec<Replacement>> {
             bounded.find(&needle)
         }
         .ok_or_else(|| {
-            Error::new("patch_context_mismatch").explain(
+            Error::new("patch_context_mismatch").before_execution(ToolRetry::SafeAfterRefresh).explain(
                 "Re-read the original lines and check the line number, indentation and context.",
                 json!({"index":index,"line":anchor}),
             )
@@ -148,7 +148,7 @@ fn parse_patch(original: &str, patch: &str) -> Result<Vec<Replacement>> {
             && let Some(last) = bounded.rfind(&needle)
             && start != last
         {
-            return Err(Error::new("edit_ambiguous").explain(
+            return Err(Error::new("edit_ambiguous").before_execution(ToolRetry::SafeAfterRefresh).explain(
                 "Add context or use @@ N with the intended original start line.",
                 json!({"index":index,"first_line":1+original[..start].matches('\n').count(),
                     "last_line":1+original[..last].matches('\n').count()}),
@@ -174,13 +174,13 @@ fn locate_edits(original: &str, edits: Vec<Edit>) -> Result<Vec<Replacement>> {
             return Err(invalid());
         }
         let Some(start) = original.find(&edit.old_text) else {
-            return Err(Error::new("edit_no_match").explain(
+            return Err(Error::new("edit_no_match").before_execution(ToolRetry::SafeAfterRefresh).explain(
                 "Read the latest file and copy the exact text, including whitespace.",
                 json!({"index":index}),
             ));
         };
         if original.rfind(&edit.old_text) != Some(start) {
-            return Err(Error::new("edit_ambiguous").explain(
+            return Err(Error::new("edit_ambiguous").before_execution(ToolRetry::SafeAfterRefresh).explain(
                 "Include enough surrounding text to identify one occurrence.",
                 json!({"index":index}),
             ));
@@ -198,7 +198,7 @@ fn replace(original: &str, mut replacements: Vec<Replacement>) -> Result<(String
     let mut line = 1;
     for (start, end, replacement) in replacements {
         if start < cursor {
-            return Err(Error::new("edit_overlap").explain(
+            return Err(Error::new("edit_overlap").before_execution(ToolRetry::CorrectArguments).explain(
                 "Combine overlapping edits into one replacement.",
                 Value::Null,
             ));

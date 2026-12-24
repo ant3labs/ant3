@@ -18,16 +18,17 @@ def report(path, since):
         ORDER BY seq""", (since,)):
         event = json.loads(body)['data']
         started = kind == 'execution.tool_started'
-        call = event if started else event['call']
+        call = event.get('call', event)
         name = call['name']
         key = run, call['id']
         row = stats[name]
         runs[name].add(run)
         if started:
-            args = json.dumps(call['arguments'], sort_keys=True).encode()
-            fingerprint = run, name, hashlib.sha256(args).digest()
-            row['same_args'] += fingerprint in seen
-            seen.add(fingerprint)
+            if 'arguments' in call:
+                args = json.dumps(call['arguments'], sort_keys=True).encode()
+                fingerprint = run, name, hashlib.sha256(args).digest()
+                row['same_args'] += fingerprint in seen
+                seen.add(fingerprint)
             row['starts'] += 1
             pending[key] = at
             continue
@@ -37,17 +38,19 @@ def report(path, since):
         output = event['output']['content']
         if not isinstance(output, dict):
             output = {}
-        error = output.get('error')
+        receipt = event.get('receipt') or {}
+        failure = receipt.get('error') or {}
+        error = failure.get('code', output.get('error'))
         if output.get('cancelled') or error == 'cancelled':
             state = 'cancelled'
         elif error is not None or output.get('success') is False or output.get('exit_code'):
             state = 'error'
         else:
             state = 'running' if output.get('running') else 'returned'
-        outcome = metrics.get("outcome", state)
+        outcome = receipt.get("outcome") or metrics.get("outcome", state)
         row[outcome] += 1
         if outcome == "error":
-            details = output.get("details")
+            details = failure.get("details", output.get("details"))
             status = details.get("status") if isinstance(details, dict) else None
             if error in ("web_http_error", "web_redirect_requires_review") and isinstance(status, int) and 100 <= status <= 599:
                 row[f"http_{status}"] += 1

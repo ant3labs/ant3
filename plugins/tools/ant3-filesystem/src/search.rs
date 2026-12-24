@@ -55,7 +55,7 @@ impl Search {
             .case_insensitive(self.ignore_case)
             .build()
             .map_err(|error| {
-                Error::new("invalid_search_pattern").explain(
+                Error::new("invalid_search_pattern").before_execution(ToolRetry::CorrectArguments).explain(
                     error.to_string(),
                     json!({"field":"query","regex":self.regex}),
                 )
@@ -67,7 +67,7 @@ impl Search {
             .as_ref()
             .map(|glob| {
                 if glob.trim_start_matches("./").is_empty() {
-                    return Err(Error::new("invalid_search_glob"));
+                    return Err(Error::new("invalid_search_glob").before_execution(ToolRetry::CorrectArguments));
                 }
                 GlobBuilder::new(glob.trim_start_matches("./"))
                     .literal_separator(true)
@@ -75,7 +75,7 @@ impl Search {
                     .build()
                     .map(|glob| glob.compile_matcher())
                     .map_err(|error| {
-                        Error::new("invalid_search_glob")
+                        Error::new("invalid_search_glob").before_execution(ToolRetry::CorrectArguments)
                             .explain(error.to_string(), json!({"field":"glob"}))
                     })
             })
@@ -135,7 +135,7 @@ impl Position {
 }
 
 fn stale_cursor() -> Error {
-    Error::new("search_cursor_stale").explain(
+    Error::new("search_cursor_stale").before_execution(ToolRetry::SafeAfterRefresh).explain(
         "Search scope or source changed. Restart without cursor.",
         Value::Null,
     )

@@ -126,23 +126,26 @@ impl Process {
         })
     }
 
-    async fn stop(mut self) {
+    async fn stop(mut self, progress: &ToolProgress) {
         drop(self._group);
         let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
-        if let Some(change) = self.changes.take() {
-            change.finish().await;
+        if let Some(change) = self.changes.take()
+            && change.finish().await
+        {
+            progress.effect_committed();
         }
     }
 
-    async fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
+    async fn status(&mut self, id: &str, logs: bool, progress: &ToolProgress) -> Result<Value> {
         let exit = self
             .child
             .try_wait()
             .map_err(|_| Error::new("command_wait_failed"))?;
         if exit.is_some()
             && let Some(change) = self.changes.take()
+            && change.finish().await
         {
-            change.finish().await;
+            progress.effect_committed();
         }
         let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
             "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
@@ -284,10 +287,25 @@ impl Tool for SessionTool {
     }
     async fn execute(
         &self,
-        _: &Context,
+        context: &Context,
         args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
+        self.execute_with_progress(context, args, cancel, &ToolProgress::default())
+            .await
+    }
+
+    async fn execute_with_progress(
+        &self,
+        _: &Context,
+        args: Value,
+        cancel: CancellationToken,
+        progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
+        progress.observe_effects();
+        if self.name == "shell.start" {
+            progress.preparing_command();
+        }
         let invalid = || Error::new("invalid_arguments");
         let string = |key: &str| {
             args[key]
@@ -309,7 +327,7 @@ impl Tool for SessionTool {
                 let content = if args["action"] == "list" {
                     let mut entries = Vec::new();
                     for (id, p) in sessions.iter_mut() {
-                        entries.push(p.status(id, false).await?);
+                        entries.push(p.status(id, false, progress).await?);
                     }
                     json!({"sessions":entries})
                 } else {
@@ -317,7 +335,7 @@ impl Tool for SessionTool {
                     sessions
                         .get_mut(id)
                         .ok_or_else(|| Error::new("command_session_closed"))?
-                        .status(id, args["action"] == "logs")
+                        .status(id, args["action"] == "logs", progress)
                         .await?
                 };
                 return Ok(ToolOutput {
@@ -331,10 +349,7 @@ impl Tool for SessionTool {
                 }
                 let directory = self.host.workdir(&args)?;
                 let command = string("command")?;
-                let changes = self
-                    .host
-                    .track_command(&self.run, &self.root)
-                    .await?;
+                let changes = self.host.track_command(&self.run, &self.root).await?;
                 let process = Process::launch(
                     &self.root,
                     directory,
@@ -342,6 +357,7 @@ impl Tool for SessionTool {
                     args["background"] == true,
                     changes,
                 )?;
+                progress.command_spawned();
                 (uuid::Uuid::new_v4().to_string(), process)
             } else {
                 let id = string("session_id")?.to_string();
@@ -354,7 +370,7 @@ impl Tool for SessionTool {
                 sessions.insert(id.clone(), process);
                 json!({"running":true,"session_id":id})
             } else if args["cancel"] == true {
-                process.stop().await;
+                process.stop(progress).await;
                 json!({"running":false,"cancelled":true})
             } else {
                 if let Some(chars) = args["chars"].as_str().filter(|text| !text.is_empty()) {
@@ -373,15 +389,17 @@ impl Tool for SessionTool {
                 let mut receipt = match process.poll(&args, cancel).await {
                     Ok(receipt) => receipt,
                     Err(error) => {
-                        process.stop().await;
+                        process.stop(progress).await;
                         return Err(error);
                     }
                 };
                 if receipt["running"] == true {
                     receipt["session_id"] = json!(id);
                     sessions.insert(id, process);
-                } else if let Some(change) = process.changes.take() {
-                    change.finish().await;
+                } else if let Some(change) = process.changes.take()
+                    && change.finish().await
+                {
+                    progress.effect_committed();
                 }
                 receipt
             }

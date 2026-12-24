@@ -42,7 +42,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                 json!({"role":"assistant","content":blocks})
             }
             Turn::Tools(observations) => {
-                json!({"role":"user","content":observations.iter().map(|o|json!({"type":"tool_result","tool_use_id":o.call.id,"content":o.output.content.to_string()})).collect::<Vec<_>>()})
+                json!({"role":"user","content":observations.iter().map(|o|json!({"type":"tool_result","tool_use_id":o.call.id,"content":o.model_content().to_string()})).collect::<Vec<_>>()})
             }
         };
         // Anthropic expects alternating roles; merge adjacent user/context blocks.

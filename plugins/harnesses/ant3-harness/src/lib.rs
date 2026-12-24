@@ -26,7 +26,8 @@ mod engine;
 pub mod limits;
 mod registry;
 pub use ant3_plugin_api::tool::{
-    Call, Context, Error, Observation, Result, Tool, ToolOutput, ToolProgress, ToolSpec,
+    Call, Context, Error, Observation, Result, Tool, ToolExecution, ToolOutput, ToolProgress,
+    ToolReceipt, ToolRetry, ToolSpec,
 };
 pub use engine::Ant;
 pub use registry::Registry;

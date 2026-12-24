@@ -20,7 +20,8 @@ impl crate::Database {
             "SELECT coalesce(json_extract(body,'$.data.output.content.source'),json_extract(body,'$.data.output.content.url'))
              FROM events WHERE subject=?1 AND kind='execution.tool_completed'
                AND json_extract(body,'$.data.call.name') IN ('web.read','browser')
-               AND json_extract(body,'$.data.output.content.source_ref')=?2
+               AND coalesce(json_extract(body,'$.data.receipt.references.source_ref'),json_extract(body,'$.data.output.content.source_ref'))=?2
+               AND coalesce(json_extract(body,'$.data.receipt.outcome'),'returned')='returned'
                AND json_extract(body,'$.data.output.content.source_status')='readable'
              ORDER BY seq DESC LIMIT 1",
             params![run, reference], |row| row.get(0),
@@ -28,14 +29,18 @@ impl crate::Database {
     }
 
     pub fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>> {
-        let (tool, field) = if searching { ("web.search", "$.data.output.content.search_ref") }
-            else { ("web.read", "$.data.output.content.source_ref") };
+        let (tool, field, legacy) = if searching {
+            ("web.search", "$.data.receipt.references.search_ref", "$.data.output.content.search_ref")
+        } else {
+            ("web.read", "$.data.receipt.references.source_ref", "$.data.output.content.source_ref")
+        };
         let connection = self.lock()?;
         Ok(connection.query_row(
             "SELECT json_extract(body,'$.data.output.content.source'), json_extract(body,'$.data.output.content.digest')
              FROM events WHERE subject=?1 AND kind='execution.tool_completed'
-               AND json_extract(body,'$.data.call.name')=?2 AND json_extract(body,?3)=?4
-             ORDER BY seq DESC LIMIT 1", params![run, tool, field, reference],
+               AND json_extract(body,'$.data.call.name')=?2 AND coalesce(json_extract(body,?3),json_extract(body,?4))=?5
+               AND coalesce(json_extract(body,'$.data.receipt.outcome'),'returned')='returned'
+             ORDER BY seq DESC LIMIT 1", params![run, tool, field, legacy, reference],
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?)
     }
@@ -110,6 +115,7 @@ pub fn recovery_tx(tx: &Transaction<'_>, id: &str, cycle: i64) -> PResult<Option
             substr(json_extract(body,'$.data.output.content.text'),1,220)
          FROM events WHERE subject=? AND kind='execution.tool_completed'
            AND json_extract(body,'$.data.call.name')='web.read'
+           AND coalesce(json_extract(body,'$.data.receipt.outcome'),'returned')='returned'
            AND json_extract(body,'$.data.output.content.source') LIKE 'https://%'
            AND json_extract(body,'$.data.output.content.text')!=''
            AND coalesce(json_extract(body,'$.data.output.content.needs_render'),0)=0

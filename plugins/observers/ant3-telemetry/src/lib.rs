@@ -711,8 +711,9 @@ fn next_run(
                 }
             }
             "execution.tool_started" => {
-                let name = data["name"].as_str().unwrap_or("tool");
-                let args = &data["arguments"];
+                let call = data.get("call").unwrap_or(data);
+                let name = call["name"].as_str().unwrap_or("tool");
+                let args = &call["arguments"];
                 let mut input = json!({"fields":args.as_object().map(|obj|obj.keys().take(32).collect::<Vec<_>>())});
                 for key in ["name", "path", "task_id", "offset", "limit", "artifact_id"] {
                     if args[key].is_string() {
@@ -722,7 +723,7 @@ fn next_run(
                     }
                 }
                 let mut attributes = vec![KeyValue::new("tool.name", name.to_owned())];
-                if let Some(id) = data["id"].as_str() {
+                if let Some(id) = call["id"].as_str() {
                     attributes.push(KeyValue::new("ant3.tool.call_id", id.to_owned()));
                 }
                 if name == "skill_load"
@@ -731,7 +732,7 @@ fn next_run(
                     attributes.push(KeyValue::new("ant3.skill.name", skill.to_owned()));
                 }
                 pending.insert(
-                    format!("tool:{}", data["id"]),
+                    format!("tool:{}", call["id"]),
                     Span {
                         name: name.to_owned(),
                         kind: "TOOL",
@@ -759,7 +760,8 @@ fn next_run(
                 if let Some(mut span) = pending.remove(&format!("tool:{}", data["call"]["id"])) {
                     let result = &data["output"]["content"];
                     let elapsed = data["metrics"]["elapsed_ms"].as_i64();
-                    let outcome = data["metrics"]["outcome"].as_str().unwrap_or_else(|| {
+                    let receipt = &data["receipt"];
+                    let outcome = receipt["outcome"].as_str().or_else(|| data["metrics"]["outcome"].as_str()).unwrap_or_else(|| {
                         if result["cancelled"] == true || result["error"] == "cancelled" {
                             "cancelled"
                         } else if !result["error"].is_null()
@@ -781,6 +783,14 @@ fn next_run(
                         ),
                         KeyValue::new("ant3.tool.estimated", elapsed.is_none()),
                     ]);
+                    for (key, value) in [("execution", &receipt["execution"]), ("effect", &receipt["effect"]), ("retry", &receipt["retry"]), ("error_code", &receipt["error"]["code"])] {
+                        if let Some(value) = value.as_str() {
+                            span.attributes.push(KeyValue::new(format!("ant3.tool.{key}"), value.to_owned()));
+                        }
+                    }
+                    if let Some(started) = receipt["command_started"].as_bool() {
+                        span.attributes.push(KeyValue::new("ant3.tool.command_started", started));
+                    }
                     let failed = matches!(outcome, "error" | "cancelled");
                     if span.name == "skill_load" {
                         let status = if failed {

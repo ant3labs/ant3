@@ -45,7 +45,7 @@ impl TemporaryWorkspace {
             || !crate::orchestration::protocol::board::portable_tools(required)
             || required.is_empty()
         {
-            return Err(Error::new("workspace_denied"));
+            return Err(Error::new("workspace_denied").before_execution(ToolRetry::DoNotRetry));
         }
         let dir = tempfile::Builder::new()
             .prefix("ant3-run-")
@@ -90,17 +90,18 @@ impl TemporaryWorkspace {
         run: &str,
         call: &Call,
         cancel: CancellationToken,
+        progress: &ToolProgress,
     ) -> Result<ToolOutput> {
         let tool = self
             .tools
             .iter()
             .find(|t| t.spec().name == call.name)
-            .ok_or_else(|| Error::new("tool_denied"))?;
+            .ok_or_else(|| Error::new("tool_denied").before_execution(ToolRetry::DoNotRetry))?;
         if !Self::enabled(&self.store)
             || call.arguments.get("workdir").is_some()
             || cancel.is_cancelled()
         {
-            return Err(Error::new("workspace_denied"));
+            return Err(Error::new("workspace_denied").before_execution(ToolRetry::DoNotRetry));
         }
         let ctx = Context {
             run_id: run.into(),
@@ -111,6 +112,7 @@ impl TemporaryWorkspace {
             original_text: String::new(),
             metadata: Value::Null,
         };
-        tool.execute(&ctx, call.arguments.clone(), cancel).await
+        tool.execute_with_progress(&ctx, call.arguments.clone(), cancel, progress)
+            .await
     }
 }

@@ -162,7 +162,7 @@ impl Tool for ClaimedTool {
             if scope["claimed_task_id"].as_str().is_none()
                 && !(self.allow_handoff && scope["handoff"] == true)
             {
-                return Err(Error::new("board_claim_required"));
+                return Err(Error::new("board_claim_required").before_execution(ToolRetry::DoNotRetry));
             }
         }
         let name = self.inner.spec().name;
@@ -202,7 +202,7 @@ impl Tool for ClaimedTool {
                 allowed = crate::acp_host::approve(&self.store, &self.run, &prompt, self.mode) => allowed,
             };
             if !approved || cancel.is_cancelled() {
-                return Err(Error::new("approval_denied"));
+                return Err(Error::new("approval_denied").before_execution(ToolRetry::DoNotRetry));
             }
         }
         let mut merged = Vec::new();
@@ -215,7 +215,7 @@ impl Tool for ClaimedTool {
                 || args.get("content").is_some()
                 || !(path.ends_with(".md") || path.ends_with(".txt"))
             {
-                return Err(Error::new("invalid_document_sections"));
+                return Err(Error::new("invalid_document_sections").before_execution(ToolRetry::CorrectArguments));
             }
             let sections = args.as_object_mut().unwrap().remove("sections").unwrap();
             let text = self.store.compose_sections(&self.run,&sections).map_err(|e| {
@@ -274,6 +274,7 @@ impl Tool for ClaimedTool {
             .execute_with_progress(context, args, cancel, progress)
             .await?;
         if let Some((change, file)) = export {
+            if output.changed { progress.effect_committed(); }
             let bytes = std::fs::read(file).map_err(|_| Error::new("workspace_io_error"))?;
             change
                 .finish(&ant3_plugin_api::workspace::digest(bytes))

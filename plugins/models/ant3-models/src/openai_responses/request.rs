@@ -34,7 +34,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
             }
             Turn::Tools(observations) => {
                 for observation in observations {
-                    history.push(json!({"type":"function_call_output","call_id":observation.call.id,"output":observation.output.content.to_string()}));
+                    history.push(json!({"type":"function_call_output","call_id":observation.call.id,"output":observation.model_content().to_string()}));
                 }
             }
         }

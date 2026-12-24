@@ -186,14 +186,14 @@ impl Capability {
         progress: &tool::ToolProgress,
     ) -> tool::Result<tool::ToolOutput> {
         if !self.active() {
-            return Err(tool::Error::new("plugin_revoked"));
+            return Err(tool::Error::new("plugin_revoked").before_execution(tool::ToolRetry::DoNotRetry));
         }
         if let CapabilityHandler::Tool(tool) = &self.handler {
             if !arguments.is_object() {
-                return Err(tool::Error::new("invalid_tool_arguments"));
+                return Err(tool::Error::new("invalid_tool_arguments").before_execution(tool::ToolRetry::CorrectArguments));
             }
             if cancel.is_cancelled() {
-                return Err(tool::Error::new("cancelled"));
+                return Err(tool::Error::new("cancelled").before_execution(tool::ToolRetry::DoNotRetry));
             }
             let output = tool
                 .execute_with_progress(context, arguments, cancel, progress)

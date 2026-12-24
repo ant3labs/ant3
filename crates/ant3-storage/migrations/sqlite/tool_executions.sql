@@ -1,6 +1,8 @@
 -- One row per invocation. Use the next event for this call, even across
 -- parallel calls, and never associate a retried ID with an earlier start.
-CREATE VIEW IF NOT EXISTS tool_executions AS
+-- Refresh this read-only projection in the existing Storage upgrade transaction.
+DROP VIEW IF EXISTS tool_executions;
+CREATE VIEW tool_executions AS
 WITH calls AS (
     SELECT seq, subject AS run_id, kind,
            coalesce(json_extract(body,'$.data.id'),json_extract(body,'$.data.call.id')) AS call_id
@@ -10,13 +12,13 @@ WITH calls AS (
 )
 SELECT s.seq AS start_seq, c.seq AS receipt_seq, p.run_id, p.call_id,
        b.root_id, coalesce(b.claimed_task_id,b.task_id) AS task_id,
-       json_extract(s.body,'$.data.name') AS tool,
+       coalesce(json_extract(s.body,'$.data.name'),json_extract(s.body,'$.data.call.name')) AS tool,
        CASE WHEN json_extract(s.body,'$.data.name')='skill_load'
             THEN json_extract(s.body,'$.data.arguments.name') END AS skill,
        s.at AS started_at, c.at AS finished_at,
        coalesce(json_extract(c.body,'$.data.metrics.elapsed_ms'),max(0,c.at-s.at)) AS elapsed_ms,
        json_extract(c.body,'$.data.metrics.elapsed_ms') IS NULL AND c.seq IS NOT NULL AS estimated,
-       coalesce(json_extract(c.body,'$.data.metrics.outcome'), CASE
+       coalesce(json_extract(c.body,'$.data.receipt.outcome'),json_extract(c.body,'$.data.metrics.outcome'), CASE
            WHEN c.seq IS NULL THEN 'incomplete'
            WHEN json_extract(c.body,'$.data.output.content.cancelled')=1
                 OR json_extract(c.body,'$.data.output.content.error')='cancelled' THEN 'cancelled'
@@ -25,7 +27,15 @@ SELECT s.seq AS start_seq, c.seq AS receipt_seq, p.run_id, p.call_id,
                 OR json_extract(c.body,'$.data.output.content.exit_code')<>0 THEN 'error'
            WHEN json_extract(c.body,'$.data.output.content.running')=1 THEN 'running'
            ELSE 'returned' END) AS outcome,
-       json_extract(c.body,'$.data.output.content.exit_code') AS exit_code
+       coalesce(json_extract(c.body,'$.data.receipt.exit_code'),json_extract(c.body,'$.data.output.content.exit_code')) AS exit_code,
+       coalesce(json_extract(c.body,'$.data.receipt.error.code'),json_extract(c.body,'$.data.output.content.error')) AS error_code,
+       json_extract(c.body,'$.data.receipt.execution') AS execution,
+       json_extract(c.body,'$.data.receipt.command_started') AS command_started,
+       json_extract(c.body,'$.data.receipt.effect') AS effect,
+       json_extract(c.body,'$.data.receipt.retry') AS retry,
+       json_extract(c.body,'$.data.receipt.references.scope') AS reference_scope,
+       coalesce(json_extract(c.body,'$.data.receipt.references.source_ref'),json_extract(c.body,'$.data.output.content.source_ref')) AS source_ref,
+       coalesce(json_extract(c.body,'$.data.receipt.references.search_ref'),json_extract(c.body,'$.data.output.content.search_ref')) AS search_ref
 FROM pairs p JOIN events s ON s.seq=p.seq
 LEFT JOIN events c ON c.seq=p.next_seq AND c.kind='execution.tool_completed'
 LEFT JOIN board_members b ON b.run_id=p.run_id
@@ -68,7 +78,7 @@ SELECT l.start_seq,l.receipt_seq,l.run_id,l.root_id,l.task_id,l.call_id,l.skill,
             WHEN json_extract(l.receipt,'$.data.output.content.already_loaded')=1 THEN 'reused'
             WHEN l.loaded_seq IS NOT NULL OR json_type(l.receipt,'$.data.output.content.instructions')='text' THEN 'loaded'
             ELSE 'unknown' END AS status,
-       json_extract(l.receipt,'$.data.output.content.error') AS error_code,
+       l.error_code,
        CASE WHEN EXISTS (SELECT 1 FROM events m WHERE m.subject=l.run_id AND m.kind='execution.model_completed'
                  AND m.seq>l.start_seq AND json_type(m.body,'$.data.skill_context')='array')
             THEN (SELECT count(*) FROM skill_contexts x WHERE x.run_id=l.run_id AND x.call_id=l.call_id

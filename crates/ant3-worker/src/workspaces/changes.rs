@@ -263,23 +263,24 @@ impl CommandChange {
 
     // Never convert an executed command into a retryable failure because the
     // history observation could not be recorded.
-    pub async fn finish(self) {
-        let _ = tokio::task::spawn_blocking(move || {
+    pub async fn finish(self) -> bool {
+        tokio::task::spawn_blocking(move || {
+            let mut observed = false;
             if self.capture.overlapped() {
                 self.tracking_failure("overlapping_workspace_writes");
-                return;
+                return observed;
             }
             let Some(before) = &self.before else {
                 self.tracking_failure("workspace_snapshot_unavailable");
-                return;
+                return observed;
             };
             let Ok(after) = Snapshot::read(&self.root) else {
                 self.tracking_failure("workspace_snapshot_unavailable");
-                return;
+                return observed;
             };
             if self.capture.overlapped() {
                 self.tracking_failure("overlapping_workspace_writes");
-                return;
+                return observed;
             }
             if before.limited || after.limited {
                 self.tracking_failure("workspace_snapshot_limited");
@@ -297,8 +298,9 @@ impl CommandChange {
                 };
                 if self.capture.overlapped() {
                     self.tracking_failure("overlapping_workspace_writes");
-                    return;
+                    return observed;
                 }
+                observed = true;
                 if self
                     .store
                     .record_workspace_change(&self.run, path, old, Some(&digest(bytes)))
@@ -314,8 +316,9 @@ impl CommandChange {
                 {
                     if self.capture.overlapped() {
                         self.tracking_failure("overlapping_workspace_writes");
-                        return;
+                        return observed;
                     }
+                    observed = true;
                     if self
                         .store
                         .record_workspace_change(&self.run, path, Some(old), None)
@@ -325,7 +328,9 @@ impl CommandChange {
                     }
                 }
             }
+            observed
         })
-        .await;
+        .await
+        .unwrap_or(false)
     }
 }

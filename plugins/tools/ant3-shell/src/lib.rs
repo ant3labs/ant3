@@ -21,7 +21,7 @@ mod sessions;
 #[async_trait::async_trait]
 pub trait CommandChange: Send + Sync {
     fn set_temp(&self, command: &mut tokio::process::Command);
-    async fn finish(self: Box<Self>);
+    async fn finish(self: Box<Self>) -> bool;
 }
 
 #[async_trait::async_trait]

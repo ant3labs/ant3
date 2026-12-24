@@ -232,6 +232,7 @@ crates/
 │   │   ├── runtime.rs
 │   │   ├── security.rs
 │   │   ├── tool.rs
+│   │   ├── tool_receipt.rs
 │   │   ├── transport.rs
 │   │   └── workspace.rs
 │   └── Cargo.toml

@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 5 参数和 Runtime 引用改造完成；阶段 6 回执与事件统一待实施；iOS 真机构建验收待补
+状态：阶段 6 回执、事件和持久化已实施并通过 Native 验收；下一阶段为 MCP、ACP 和远程入口验收；iOS 真机构建验收待补
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -673,37 +673,34 @@ flowchart TD
 
 ### 3.4 错误回执同时表达原因和副作用
 
-所有工具错误使用统一的结构化回执。
+Native 工具保留原始输出，并附上 Runtime 生成的 `receipt`。例如，Shell 参数未通过校验时，模型收到：
 
 ```json
 {
-  "error": "invalid_workspace_path",
-  "message": "工作区历史追踪由 Runtime 计算。操作外部目录时不需要提供追踪字段。",
-  "details": {
-    "field": "workspace_scope",
-    "index": 0,
-    "expected": "workspace_relative_path",
+  "error": "invalid_arguments",
+  "details": {"field": "timeout_seconds"},
+  "receipt": {
+    "outcome": "error",
+    "execution": "not_started",
     "command_started": false,
     "effect": "none",
-    "retry": "safe_without_field"
+    "retry": "correct_arguments",
+    "error": {"code": "invalid_arguments", "details": {"field": "timeout_seconds"}}
   }
 }
 ```
 
-建议的 `details` 字段如下。
-
-| 字段 | 用途 |
+| 字段 | 含义 |
 | --- | --- |
-| `field` | 指出哪个参数需要修正 |
-| `index` | 指出数组中的具体元素 |
-| `expected` | 描述结构化的期望类型或引用类型 |
-| `command_started` | 命令是否已经启动 |
-| `effect` | `none`、`committed`、`possible` 或 `unknown` |
-| `retry` | `safe`、`safe_after_refresh`、`do_not_retry` |
-| `scope` | 指出引用或版本所属的 Task、Run 或 Root |
-| `available_refs` | 只提供必要的可用引用，不泄露无关内容 |
+| `outcome` | `returned`、`running`、`error` 或 `cancelled` |
+| `execution` | `not_started` 表示预检查拒绝；`dispatched` 表示调用已交给工具；`reused` 表示同批只读调用复用了已有结果；`unknown` 表示执行信息不足 |
+| `command_started` | Shell 是否实际创建了子进程；未报告命令状态时省略 |
+| `effect` | `none`、`committed`、`possible` 或 `unknown`。`committed` 表示至少确认了一项变更；退出码与实际影响分别记录 |
+| `retry` | 失败时给出 `correct_arguments`、`safe_after_refresh`、`inspect_effects` 或 `do_not_retry` |
+| `error` | 错误码、可选说明与工具提供的业务字段，如 `field`、`index` 和 `expected` |
+| `references` | 已返回的 `source_ref` 或 `search_ref`，其作用域是当前 Run；同时记录可用的复用、登记状态及正文可读性 |
 
-错误信息不应把用户数据、密钥、完整命令或无关日志塞进模型上下文。
+回执的执行事实来自工具、宿主预检查与可观察的变更。跨设备摘要仅包含受信传输能证实的字段，缺少启动或变更证据时使用 `unknown`。历史仍可用原有输出与事件时间读回。
 
 ## 4. 建议的调用模型
 
@@ -808,7 +805,7 @@ sequenceDiagram
 
 `track_paths` 从模型可见 schema 移除。工作区变更由 Runtime 根据实际文件操作和工作区作用域自动记录，外部目录命令不再需要模型判断历史追踪字段。
 
-错误回执需要说明命令是否启动。`command_started=false` 时模型可以安全删除该字段重试，`command_started=true` 时模型必须先读取执行结果或状态再决定下一步。
+错误回执需要说明命令是否启动。模型按 `receipt.retry` 决定修正参数、刷新引用、检查实际影响或停止重试。
 
 ## 6. Schema、Prompt 和 Runtime 的分工
 
@@ -1109,6 +1106,24 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - `crates/ant3-storage/src/repositories/telemetry_export.rs`
 
 统一记录字段、错误字段、作用域、是否启动、实际副作用、重试建议和引用状态。迁移期间保留旧事件的读取能力，新的事件只写 canonical 名称。
+
+#### 阶段 6 实施与验收（2026-12-24）
+
+- `ant3-plugin-api/src/tool{,_receipt}.rs` 定义结构化回执。`ant3-harness` 将同一份回执记录到会话、Run 报告及工具完成事件，三个模型协议的请求构造器把它交给下一轮模型。观察者耗时单独保留在事件度量中。
+- `ant3-worker/src/tool_assembly/{grants,hosts}.rs` 区分审批拒绝与文件版本冲突。`ant3-shell` 在进程实际启动时记录该事实，默认工作区的变更观察以实际发现的文件变化为证据，退出码、超时和已确认变更可以同时存在。
+- `ant3-platform/src/collaboration/{chat,chat_execution}.rs` 提供历史回执与可展开详情。Storage 更新 `tool_executions` 只读视图、任务状态和研究证据查询；视图在启动事务中刷新，沿用原事件与 schema 版本。`ant3-telemetry` 与 `scripts/tool-usage.py` 优先消费新回执字段。
+- 远程 Worker 在本地模型请求使用同一回执。Host 仅持久化远程临时工作区的有界结果摘要，跨设备传输没有提供启动或副作用证据时记录 `unknown`。真实配对链路与 ACP 外部工具的协议验收仍属阶段 7。
+
+在端口 `58471` 的隔离 Server 上，使用 Arche `gpt-6-luna` 执行以下 Run。对 18 次调用逐项比对 Run 报告、原始事件及 SQLite 视图，并从 Board 历史核对结构化及展开回执。旧版本创建的隔离数据库经启动刷新了只读视图，技能视图仍可查询。
+
+| 场景 | Run | 结果 |
+| --- | --- | --- |
+| 文件版本冲突、非法超时参数、写入成功、写入后退出 7 | `9f82d4ae5ce34c3ab7fbf74f19e1d990` | 版本冲突要求读取新版本，非法参数命令未启动且无文件；退出 7 的回执仍确认已有变更并要求检查影响。 |
+| 命令写入后超时 | `e4ef1c05d08e424f80f451bc6470848b` | 命令启动，文件实际存在，回执为 `command_timeout`、`effect=committed`，Run 标记 `interrupted`。 |
+| 人工拒绝 Shell 调用 | `4849cdebbcec46a287fa837ab28baafb` | `approval_denied`、`command_started=false`、`effect=none`、`retry=do_not_retry`，目标文件不存在。 |
+| 无可观察文件变更的 Shell 返回及超时 | `2bbf23bdbcc34c4f81d20416781daa81` | 成功返回的命令报告 `possible`，超时的命令报告 `unknown`。 |
+| Board 历史与网页引用 | `930376e0f0524e44bcadb8f2cae699de`、`a6cc7098f9b141238e881920d3a7d215` | 拉取公开原文并生成 Run 范围引用；同一 Run 二次读取返回相同引用、`reuse_scope=run` 和 `already_registered`。 |
+| Board 失败状态 | `1c9df51b9b794c90966ef1308d20f65a` | 文件缺失的工具回执投影到任务交互状态，保留错误码、执行状态及重试建议。 |
 
 ### 阶段 7 · 迁移 MCP、ACP 和远程入口
 

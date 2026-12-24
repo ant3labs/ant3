@@ -830,28 +830,37 @@ impl Ant {
                                 count += 1;
                                 let shared = matches!(call.name.as_str(), "file.read" | "file.grep" | "file.find").then(|| {
                                     reads.entry((call.name.clone(), call.arguments.clone()))
-                                        .or_insert_with(|| Arc::new(tokio::sync::OnceCell::<ToolOutput>::new())).clone()
+                                        .or_insert_with(|| Arc::new(tokio::sync::OnceCell::<(ToolOutput, ToolReceipt)>::new())).clone()
                                 });
                                 let execute = self.execute_call(&ctx, &sequence, call.clone(), start, batch_cancel.clone(), None);
                                 pending.push(Box::pin(async move {
                                     let began = std::time::Instant::now();
-                                    let (call, output) = match shared {
+                                    let (call, output, receipt) = match shared {
                                         Some(result) => {
-                                            let output = result.get_or_init(|| async {execute.await.1}).await;
-                                            (call, output.clone())
+                                            let mut executed = false;
+                                            let (output, receipt) = result.get_or_init(|| async {
+                                                executed = true;
+                                                let (_, output, receipt) = execute.await;
+                                                (output, receipt)
+                                            }).await;
+                                            let mut receipt = receipt.clone();
+                                            if !executed && receipt.execution == ToolExecution::Dispatched {
+                                                receipt.execution = ToolExecution::Reused;
+                                            }
+                                            (call, output.clone(), receipt)
                                         }
                                         None => execute.await,
                                     };
-                                    (call, output, began.elapsed())
+                                    (call, output, receipt, began.elapsed())
                                 }));
                             }
                         }
                     }
-                    let (original_call, call, mut output, elapsed) = if !pending.is_empty() {
+                    let (original_call, call, mut output, tool_receipt, elapsed) = if !pending.is_empty() {
                         // Poll in this task: host task-local scope stays intact.
                         // Persist each completed receipt without waiting for a
                         // slower peer, and never drop peers on a handled error.
-                        let (index, (call, output, elapsed)) = std::future::poll_fn(|cx| {
+                        let (index, (call, output, receipt, elapsed)) = std::future::poll_fn(|cx| {
                             for (index, future) in pending.iter_mut().enumerate() {
                                 if let Poll::Ready(result) = future.as_mut().poll(cx) {
                                     return Poll::Ready((index, result));
@@ -860,7 +869,7 @@ impl Ant {
                             Poll::Pending
                         }).await;
                         drop(pending.swap_remove(index));
-                        (call.clone(), call, output, elapsed)
+                        (call.clone(), call, output, receipt, elapsed)
                     } else {
                         let call = calls.pop_front().expect("a pending call or tool future");
                         let original_call = call.clone();
@@ -900,8 +909,15 @@ impl Ant {
                         }
                         self.emit(&ctx,&sequence,"tool_started",json!({"id":call.id,"name":call.name,"arguments":call.arguments,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         let began = std::time::Instant::now();
+                        let progress = ToolProgress::default();
+                        if matches!(call.name.as_str(), "shell.run" | "shell.start") {
+                            progress.preparing_command();
+                        }
+                        let mut executed_receipt = None;
+                        let mut rejection = None;
                         let output = if let Some(error) = denied {
-                            ToolOutput { changed:false, content:json!({"error":error.code,"message":error.message}) }
+                            rejection = Some(error.rejected.unwrap_or(ToolRetry::DoNotRetry));
+                            ToolReceipt::error_output(&error, false)
                         } else if self.user_input && call.name == ASK_TOOL {
                             let ready = task.required_tool.as_ref().is_none_or(|name| {
                                 report.observations.iter().any(|observation| {
@@ -961,30 +977,36 @@ impl Ant {
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
                             let error = Self::tool_not_allowed(task, &call.name);
-                            ToolOutput { content: json!({"error":error.code,"message":error.message}), changed:false }
+                            rejection = Some(ToolRetry::DoNotRetry);
+                            ToolReceipt::error_output(&error, false)
                         } else {
                             let command_cancel = cancel.child_token();
-                            let progress = ToolProgress::default();
                             let execution = self.execute_call(&ctx, &sequence, call.clone(), start, command_cancel.clone(), Some(&progress));
                             tokio::pin!(execution);
-                            tokio::select! {
+                            let (_, output, receipt) = tokio::select! {
                                 biased;
-                                result = &mut execution => result.1,
+                                result = &mut execution => result,
                                 () = stop_command_on_update(store, model.as_ref(), &ctx, &call, input_cursor,
                                     &progress, |data| self.emit(&ctx, &sequence, "command_update", data)),
                                     if self.user_input && call.name == "shell.run" => {
                                     // Keep driving the command to a receipt, even if it had partial effects.
                                     command_cancel.cancel();
-                                    let mut output = execution.await.1;
+                                    let (call, mut output, mut receipt) = execution.await;
                                     if output.content["error"] == "cancelled" {
+                                        receipt.retry = Some(ToolRetry::DoNotRetry);
                                         output.content["interrupted_by_update"] = json!(true);
                                         output.content["recovery"] = json!("The user interrupted this command. Check for partial effects before acting. Honor stop requests and do not replay it.");
                                     }
-                                    output
+                                    (call, output, receipt)
                                 }
-                            }
+                            };
+                            executed_receipt = Some(receipt);
+                            output
                         };
-                        (original_call, call, output, began.elapsed())
+                        let receipt = executed_receipt.unwrap_or_else(|| ToolReceipt::from_output(
+                            &output, ToolExecution::Dispatched, false, &progress, rejection,
+                        ));
+                        (original_call, call, output, receipt, began.elapsed())
                     };
                     let read_failed = matches!(call.name.as_str(), "web.search" | "web.read" | "file.read")
                         && output.content.get("error").is_some_and(Value::is_string);
@@ -1008,23 +1030,12 @@ impl Ant {
                         stalled_call = None;
                         repeated_failure = false;
                     }
-                    let observation = Observation { call: original_call, output };
+                    let observation = Observation { call: original_call, output, receipt: Some(tool_receipt.clone()) };
                     report.observations.push(observation.clone());
                     session.turns.push(Turn::Tools(vec![observation.clone()]));
                     // Trace and DB use the same receipt. Keep telemetry out of model history.
                     let mut receipt = serde_json::to_value(&observation).map_err(|_| Error::new("protocol"))?;
-                    let content = &observation.output.content;
-                    let outcome = if content["cancelled"] == true || content["error"] == "cancelled" {
-                        "cancelled"
-                    } else if !content["error"].is_null() || content["success"] == false
-                        || content["exit_code"].as_i64().is_some_and(|code| code != 0) {
-                        "error"
-                    } else if content["running"] == true {
-                        "running"
-                    } else {
-                        "returned"
-                    };
-                    receipt["metrics"] = json!({"elapsed_ms":elapsed.as_millis(),"outcome":outcome});
+                    receipt["metrics"] = json!({"elapsed_ms":elapsed.as_millis(),"outcome":tool_receipt.outcome.as_str()});
                     if report.wait.is_some() || report.question.is_some() {
                         self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         // Persist the timer and its receipt together at settlement.
@@ -1032,13 +1043,13 @@ impl Ant {
                     }
                     let recorded = async {
                         session.checkpoint(store,session_id).await?;
+                        self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         for policy in &self.registry.policies {
                             tokio::select! { biased;
                                 _=cancel.cancelled()=>return Err(Error::new("cancelled")),
                                 r=tokio::time::timeout(self.remaining(start)?, policy.after_tool(&ctx, &observation))=>r.map_err(|_|Error::new("timeout"))??
                             }
                         }
-                        self.emit(&ctx,&sequence,"tool_completed",receipt).await?;
                         Ok::<_, Error>(())
                     }.await;
                     if let Err(error) = recorded {
@@ -1133,7 +1144,10 @@ impl Ant {
         start: Instant,
         cancel: CancellationToken,
         progress: Option<&ToolProgress>,
-    ) -> (Call, ToolOutput) {
+    ) -> (Call, ToolOutput, ToolReceipt) {
+        let local_progress = ToolProgress::default();
+        let progress = progress.unwrap_or(&local_progress);
+        let mut execution = ToolExecution::NotStarted;
         let mut mutating_dispatch = false;
         let result = async {
             if cancel.is_cancelled() {
@@ -1146,8 +1160,7 @@ impl Ant {
                 .ok_or_else(|| Error::new("unknown_tool"))?;
             let child = cancel.child_token();
             let deadline = self.remaining(start)?;
-            let local_progress = ToolProgress::default();
-            let progress = progress.unwrap_or(&local_progress);
+            execution = ToolExecution::Dispatched;
             mutating_dispatch = tool.spec().mutates;
             let mut call_context = ctx.clone();
             call_context.call_id = call.id.clone();
@@ -1195,21 +1208,8 @@ impl Ant {
             }
         }
         .await;
-        let output = match result {
-            Ok(output) => output,
-            Err(error) => {
-                let mut content =
-                    json!({"error":error.code,"message":error.message,"details":error.details});
-                if mutating_dispatch && error.code == "cancelled" {
-                    content["outcome_unknown"] = json!(true);
-                }
-                ToolOutput {
-                    content,
-                    changed: false,
-                }
-            }
-        };
-        (call, output)
+        let (output, receipt) = ToolReceipt::from_result(result, execution, mutating_dispatch, progress);
+        (call, output, receipt)
     }
     fn remaining(&self, start: Instant) -> Result<Duration> {
         self.limits
@@ -1502,9 +1502,10 @@ fn skipped_for_user_input(
     report: &mut Report,
     calls: VecDeque<Call>,
 ) {
-    let observations: Vec<_> = calls.into_iter().map(|call| Observation {
-        call,
-        output: ToolOutput { content: json!({"error":"superseded_by_user_input","message":"This call was never dispatched. Replan using the user's latest instructions."}), changed: false },
+    let observations: Vec<_> = calls.into_iter().map(|call| {
+        let output = ToolOutput { content: json!({"error":"superseded_by_user_input","message":"This call was never dispatched. Replan using the user's latest instructions."}), changed: false };
+        let receipt = ToolReceipt::from_output(&output, ToolExecution::NotStarted, false, &ToolProgress::default(), None);
+        Observation { call, output, receipt: Some(receipt) }
     }).collect();
     report.observations.extend(observations.iter().cloned());
     session.turns.push(Turn::Tools(observations));

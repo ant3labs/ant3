@@ -167,8 +167,10 @@ impl Store {
                 }),
                 "execution.tool_completed" => json!({
                     "id": body["data"]["call"]["id"], "name": body["data"]["call"]["name"],
-                    "changed": body["data"]["output"]["changed"], "error": body["data"]["output"]["content"]["error"],
-                    "exit_code": body["data"]["output"]["content"]["exit_code"],
+                    "changed": body["data"]["output"]["changed"],
+                    "error": body["data"].pointer("/receipt/error/code").unwrap_or(&body["data"]["output"]["content"]["error"]),
+                    "exit_code": body["data"].pointer("/receipt/exit_code").unwrap_or(&body["data"]["output"]["content"]["exit_code"]),
+                    "receipt": body["data"]["receipt"],
                 }),
                 "execution.model_started" | "execution.model_progress" => json!({
                     "round": body["data"]["round"], "elapsed_ms": body["data"]["elapsed_ms"],

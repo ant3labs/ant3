@@ -55,7 +55,10 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
         } else {
             return None;
         };
-        if c["source_ref"] != reference || c["source_status"] != "readable"
+        let receipt = &r["receipt"];
+        let source_ref = receipt["references"]["source_ref"].as_str().or_else(|| c["source_ref"].as_str());
+        if source_ref != Some(reference) || c["source_status"] != "readable"
+            || receipt["outcome"].as_str().is_some_and(|outcome| outcome != "returned")
             || c["needs_render"] == true
             || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))

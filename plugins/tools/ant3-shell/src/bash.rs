@@ -74,7 +74,14 @@ impl CommandBudget {
             let seconds = value
                 .as_u64()
                 .filter(|n| (1..=COMMAND_MAX_SECONDS).contains(n))
-                .ok_or_else(|| Error::new("invalid_arguments"))?;
+                .ok_or_else(|| {
+                    Error::new("invalid_arguments")
+                        .before_execution(ToolRetry::CorrectArguments)
+                        .explain(
+                            "timeout_seconds must be in the tool's supported range.",
+                            json!({"field":"timeout_seconds"}),
+                        )
+                })?;
             let total = Duration::from_secs(seconds);
             return Ok(Self { idle: total, total });
         }
@@ -190,21 +197,35 @@ impl Tool for Bash {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
-        let directory = self.host.workdir(&args)?;
+        progress.preparing_command();
+        let directory = self
+            .host
+            .workdir(&args)
+            .map_err(|error| error.before_execution(ToolRetry::CorrectArguments))?;
         let limit = match args.get("max_output_bytes") {
             None => 16 * 1024,
             Some(value) => value
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .filter(|n| (1024..=OUTPUT_LIMIT).contains(n))
-                .ok_or_else(|| Error::new("invalid_arguments"))?,
+                .ok_or_else(|| {
+                    Error::new("invalid_arguments")
+                        .before_execution(ToolRetry::CorrectArguments)
+                        .explain(
+                            "max_output_bytes must be in the tool's supported range.",
+                            json!({"field":"max_output_bytes"}),
+                        )
+                })?,
         };
         let budget = CommandBudget::from_args(&args)?;
-        let mut command = crate::process::shell(
-            args["command"]
-                .as_str()
-                .ok_or_else(|| Error::new("invalid_local_tool_input"))?,
-        );
+        let mut command = crate::process::shell(args["command"].as_str().ok_or_else(|| {
+            Error::new("invalid_local_tool_input")
+                .before_execution(ToolRetry::CorrectArguments)
+                .explain(
+                    "command must be a string.",
+                    json!({"field":"command","expected":"string"}),
+                )
+        })?);
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
         let cwd = directory
@@ -227,10 +248,13 @@ impl Tool for Bash {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
         )
-        .map_err(io)?;
+        .map_err(|error| io(error).before_execution(ToolRetry::DoNotRetry))?;
+        progress.command_spawned();
         let result = budget.collect(process, progress, cancel, limit).await;
-        if let Some(change) = changes {
-            change.finish().await;
+        if let Some(change) = changes
+            && change.finish().await
+        {
+            progress.effect_committed();
         }
         let mut content = result?;
         content["workdir"] = json!(cwd);

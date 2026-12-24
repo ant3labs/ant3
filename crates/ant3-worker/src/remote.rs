@@ -5,8 +5,11 @@
 
 use crate::Host;
 use crate::TemporaryWorkspace;
-use ant3::{CancellationToken, LiveOutput, Model, ModelInput};
-use ant3_plugin_api::lease::RunLease;
+use ant3::{
+    CancellationToken, LiveOutput, Model, ModelInput, ToolExecution, ToolOutput, ToolProgress,
+    ToolReceipt,
+};
+use ant3_plugin_api::{lease::RunLease, tool::ToolOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -235,13 +238,19 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             }
             let mut observations = vec![];
             for call in &reply.calls {
-                if !input.tools.iter().any(|tool| tool.name == call.name) {
-                    return Err("unavailable workshop tool".into());
-                }
-                let value = if let Some(work) = &temporary_workspace
+                let spec = input
+                    .tools
+                    .iter()
+                    .find(|tool| tool.name == call.name)
+                    .ok_or("unavailable workshop tool")?;
+                let progress = ToolProgress::default();
+                let (output, receipt) = if let Some(work) = &temporary_workspace
                     && call.name == "workspace.temporary.publish"
                 {
-                    match work.run(&lease.run_id, call, cancel.clone()).await {
+                    let result = work
+                        .run(&lease.run_id, call, cancel.clone(), &progress)
+                        .await;
+                    let result = match result {
                         Ok(output) => {
                             let field = |name: &str| {
                                 output.content[name]
@@ -257,12 +266,19 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                                     digest: field("digest")?,
                                 })
                                 .await?;
-                            serde_json::json!({"content":receipt,"changed":true})
+                            Ok(ToolOutput {
+                                content: receipt,
+                                changed: true,
+                            })
                         }
-                        Err(error) => {
-                            serde_json::json!({"content":{"error":error.to_string()},"changed":false})
-                        }
-                    }
+                        Err(error) => Err(error),
+                    };
+                    ToolReceipt::from_result(
+                        result,
+                        ToolExecution::Dispatched,
+                        spec.mutates,
+                        &progress,
+                    )
                 } else if let Some(work) = &temporary_workspace
                     && required_tools.contains(&call.name)
                 {
@@ -276,19 +292,22 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                             digest,
                         })
                         .await?;
-                    let result = match work.run(&lease.run_id, call, cancel.clone()).await {
-                        Ok(output) => serde_json::to_value(output)?,
-                        Err(error) => {
-                            serde_json::json!({"content":{"error":error.to_string()},"changed":false})
-                        }
-                    };
-                    let content = &result["content"];
-                    let exit_code = content["exit_code"]
-                        .as_i64()
-                        .and_then(|code| i32::try_from(code).ok());
-                    let success = content["error"].is_null()
-                        && (call.name != "shell.run" || exit_code == Some(0));
-                    let digest = ant3_plugin_api::workspace::digest(serde_json::to_vec(content)?);
+                    let result = work
+                        .run(&lease.run_id, call, cancel.clone(), &progress)
+                        .await;
+                    let (output, receipt) = ToolReceipt::from_result(
+                        result,
+                        ToolExecution::Dispatched,
+                        spec.mutates,
+                        &progress,
+                    );
+                    let digest =
+                        ant3_plugin_api::workspace::digest(serde_json::to_vec(&output.content)?);
+                    let exit_code = receipt.exit_code.and_then(|code| i32::try_from(code).ok());
+                    let success = matches!(
+                        receipt.outcome,
+                        ToolOutcome::Returned | ToolOutcome::Running
+                    ) && (call.name != "shell.run" || exit_code == Some(0));
                     transport
                         .call(&Operation::ToolReceipt {
                             lease: lease.clone(),
@@ -299,19 +318,32 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                             digest,
                         })
                         .await?;
-                    result
+                    (output, receipt)
                 } else {
-                    transport
+                    let result = transport
                         .call(&Operation::Board {
                             lease: lease.clone(),
                             call: call.clone(),
                         })
-                        .await?
+                        .await?;
+                    let output = serde_json::from_value(result.clone())?;
+                    let receipt = match result.get("receipt") {
+                        Some(receipt) => serde_json::from_value(receipt.clone())?,
+                        None => ToolReceipt::from_output(
+                            &output,
+                            ToolExecution::Dispatched,
+                            spec.mutates,
+                            &progress,
+                            None,
+                        ),
+                    };
+                    (output, receipt)
                 };
                 actions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 observations.push(ant3::Observation {
                     call: call.clone(),
-                    output: serde_json::from_value(value)?,
+                    output,
+                    receipt: Some(receipt),
                 });
             }
             input.turns.push(ant3::Turn::Assistant(reply));

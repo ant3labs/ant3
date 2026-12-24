@@ -3,7 +3,10 @@ use crate::CancellationToken;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+#[path = "tool_receipt.rs"]
+mod receipt;
+pub use receipt::{ToolEffect, ToolExecution, ToolOutcome, ToolReceipt, ToolRetry};
 
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error, PartialEq, Eq)]
 #[error("{code}")]
@@ -12,21 +15,38 @@ pub struct Error {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub details: Value,
+    pub details: Box<Value>,
+    /// Explicit preflight rejection from the layer that checked the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<ToolRetry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<ToolEffect>,
 }
 impl Error {
     pub fn new(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: None,
-            details: Value::Null,
+            details: Box::new(Value::Null),
+            rejected: None,
+            effect: None,
         }
     }
 }
 impl Error {
+    pub fn before_execution(mut self, retry: ToolRetry) -> Self {
+        self.rejected = Some(retry);
+        self
+    }
+
+    pub fn after_commit(mut self) -> Self {
+        self.effect = Some(ToolEffect::Committed);
+        self
+    }
+
     pub fn explain(mut self, message: impl Into<String>, details: Value) -> Self {
         self.message = Some(message.into());
-        self.details = details;
+        self.details = Box::new(details);
         self
     }
 }
@@ -72,18 +92,76 @@ pub struct ToolOutput {
 pub struct Observation {
     pub call: Call,
     pub output: ToolOutput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<ToolReceipt>,
+}
+
+impl Observation {
+    /// Keep the tool's result fields available to the model, alongside the
+    /// same execution facts that are persisted and projected to the clients.
+    pub fn model_content(&self) -> Value {
+        let mut content = self.output.content.clone();
+        if let Some(receipt) = &self.receipt {
+            if !content.is_object() || content.get("receipt").is_some() {
+                content = serde_json::json!({"result": content});
+            }
+            content["receipt"] = serde_json::to_value(receipt).expect("serializable tool receipt");
+        }
+        content
+    }
 }
 /// Counts output observed during a tool call without exposing its contents.
 #[derive(Default)]
-pub struct ToolProgress(AtomicU64);
+pub struct ToolProgress {
+    output_bytes: AtomicU64,
+    // Zero = no command facts supplied, one = pre-launch, two = spawned.
+    command: AtomicU8,
+    committed: AtomicBool,
+    observe_effects: AtomicBool,
+}
 
 impl ToolProgress {
     pub fn record_output(&self, bytes: usize) {
-        self.0.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.output_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
     pub fn output_bytes(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+        self.output_bytes.load(Ordering::Relaxed)
+    }
+
+    pub fn preparing_command(&self) {
+        self.observe_effects();
+        self.command.store(1, Ordering::Relaxed);
+    }
+
+    pub fn command_spawned(&self) {
+        self.command.store(2, Ordering::Relaxed);
+    }
+
+    pub fn command_started(&self) -> Option<bool> {
+        match self.command.load(Ordering::Relaxed) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The provider's legacy `changed` flag describes activity, not a
+    /// confirmed effect. Use observations recorded through this progress.
+    pub fn observe_effects(&self) {
+        self.observe_effects.store(true, Ordering::Relaxed);
+    }
+
+    pub fn needs_effect_observation(&self) -> bool {
+        self.observe_effects.load(Ordering::Relaxed)
+    }
+
+    pub fn effect_committed(&self) {
+        self.committed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn has_committed_effect(&self) -> bool {
+        self.committed.load(Ordering::Relaxed)
     }
 }
 

@@ -17,7 +17,7 @@ pub fn observations(
 ) -> PResult<Vec<DemandObservation>> {
     let mut statement = tx.prepare(
         "SELECT seq,json_extract(body,'$.data.call.arguments.query'),substr(json_extract(body,'$.data.output.content.text'),1,512),
-         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0))
+         ((coalesce(json_extract(body,'$.data.receipt.outcome') IN ('error','cancelled'),0) OR json_extract(body,'$.data.output.content.error') IS NOT NULL) OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0))
          FROM events WHERE subject=?1 AND kind='execution.tool_completed' AND seq>max(?2,coalesce((SELECT max(json_extract(body,'$.cursor')) FROM events WHERE subject=?1 AND kind='research.demand'),0))
          AND json_extract(body,'$.data.call.name') IN ('web.search','web.read','browser') AND json_type(body,'$.data.output.content')='object' ORDER BY seq",
     )?;
@@ -62,7 +62,7 @@ pub fn probe_observations(
 ) -> PResult<Vec<ProbeObservation>> {
     let mut statement = tx.prepare(
         "SELECT seq,json_extract(body,'$.data.call.arguments.query'),json_extract(body,'$.data.call.arguments.url'),
-         (json_extract(body,'$.data.output.content.error') IS NOT NULL OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
+         ((coalesce(json_extract(body,'$.data.receipt.outcome') IN ('error','cancelled'),0) OR json_extract(body,'$.data.output.content.error') IS NOT NULL) OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
          (SELECT json_group_array(json_extract(value,'$.url')) FROM json_each(body,'$.data.output.content.results') WHERE type='object' AND key<20),
          length(trim(json_extract(body,'$.data.output.content.text')))>0,json_extract(body,'$.data.call.name')
          FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>? AND json_extract(body,'$.data.call.name') IN ('web.search','web.read','core.delivery.submit') AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",

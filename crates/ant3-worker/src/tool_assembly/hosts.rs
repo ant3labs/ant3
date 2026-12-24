@@ -50,7 +50,7 @@ impl ant3_filesystem::FilesystemHost for ToolHost {
             crate::workspaces::changes::FileChange::start(&self.store, run, root, path, expected)
                 .map_err(|fault| {
                     if fault.1 == "edit_conflict" {
-                        Error::new("edit_conflict").explain(
+                        Error::new("edit_conflict").before_execution(ToolRetry::SafeAfterRefresh).explain(
                             "Read the existing file with file.read, reconcile any changes, and retry with its exact digest as expected_digest. For a new file, omit expected_digest.",
                             json!({"path":path,"field":"expected_digest"}),
                         )
@@ -89,8 +89,8 @@ impl ant3_shell::CommandChange for crate::workspaces::changes::CommandChange {
     fn set_temp(&self, command: &mut tokio::process::Command) {
         self.set_temp(command);
     }
-    async fn finish(self: Box<Self>) {
-        (*self).finish().await;
+    async fn finish(self: Box<Self>) -> bool {
+        (*self).finish().await
     }
 }
 

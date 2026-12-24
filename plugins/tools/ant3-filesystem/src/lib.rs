@@ -114,7 +114,7 @@ impl Tool for FileTool {
             }
             let result = text::run(host.as_ref(), &root, name, args, cancel)?;
             if let Some(change) = change {
-                change.finish(result.content["digest"].as_str().unwrap())?;
+                change.finish(result.content["digest"].as_str().unwrap()).map_err(Error::after_commit)?;
             }
             Ok(result)
         })

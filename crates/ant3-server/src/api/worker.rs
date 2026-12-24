@@ -1,6 +1,7 @@
 use super::*;
 use crate::link::WORKER_ID_HEADER;
 use ant3_plugin_api::lease::RunLease;
+use ant3_plugin_api::tool::{ToolEffect, ToolExecution, ToolOutcome, ToolOutput, ToolProgress, ToolReceipt};
 
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) const OUTPUT_BYTES: usize = ant3_platform::worker_runtime::REMOTE_OUTPUT_BYTES;
@@ -157,14 +158,15 @@ pub(super) async fn service(
             if member.is_none() {
                 return Err(fault(403, "workshop_required"));
             }
-            record_tool(
-                store,
-                &lease,
-                worker,
-                &name,
-                &id,
-                json!({"success":success,"exit_code":exit_code,"digest":digest}),
-            )?;
+            let mut content = json!({"success":success,"exit_code":exit_code,"digest":digest});
+            if !success { content["error"] = json!("remote_tool_failed"); }
+            // This transport reports status and digest, and does not attest
+            // to launch or changes in the peer's temporary workspace.
+            let receipt = ToolReceipt::from_output(
+                &ToolOutput { content: content.clone(), changed: false },
+                ToolExecution::Unknown, true, &ToolProgress::default(), None,
+            );
+            record_tool(store, &lease, worker, &name, &id, receipt, content)?;
             json!({})
         }
         Operation::PublishFile {
@@ -204,14 +206,12 @@ pub(super) async fn service(
             let receipt = store
                 .for_execution(lease.clone())
                 .publish_workspace_artifact(&lease.run_id, &input, &id, |_, _| Ok(bytes))?;
-            record_tool(
-                store,
-                &lease,
-                worker,
-                "workspace.temporary.publish",
-                &id,
-                json!({"success":true,"digest":digest,"artifact_id":receipt["id"]}),
-            )?;
+            let content = json!({"digest":digest,"artifact_id":receipt["id"]});
+            let tool_receipt = ToolReceipt::from_output(
+                &ToolOutput { content: content.clone(), changed: true },
+                ToolExecution::Dispatched, true, &ToolProgress::default(), None,
+            );
+            record_tool(store, &lease, worker, "workspace.temporary.publish", &id, tool_receipt, content)?;
             receipt
         }
         Operation::Board { lease, call } => {
@@ -234,16 +234,14 @@ pub(super) async fn service(
                 original_text: String::new(),
                 metadata: Value::Null,
             };
-            let output = tool
-                .invoke_tool(
-                    &ctx,
-                    call.arguments,
-                    ant3_plugin_api::CancellationToken::new(),
-                    &Default::default(),
-                )
-                .await
-                .map_err(|_| fault(409, "workshop_tool_failed"))?;
-            json!(output)
+            let progress = ToolProgress::default();
+            let result = tool.invoke_tool(
+                &ctx, call.arguments, ant3_plugin_api::CancellationToken::new(), &progress,
+            ).await;
+            let (output, receipt) = ToolReceipt::from_result(result, ToolExecution::Dispatched, tool.spec().mutates, &progress);
+            let mut result = serde_json::to_value(output)?;
+            result["receipt"] = serde_json::to_value(receipt)?;
+            result
         }
         Operation::Changes { lease, after } => {
             if member.is_none() {
@@ -312,12 +310,16 @@ fn record_tool(
     worker: &str,
     name: &str,
     id: &str,
+    receipt: ToolReceipt,
     mut content: Value,
 ) -> ant3_storage::error::PResult<()> {
     let run = &lease.run_id;
     let key = ant3_platform::workspaces::digest(serde_json::to_vec(&(run, id))?);
-    if content["success"] != true {
-        content["error"] = json!("remote_tool_failed");
+    let receipt = receipt.remote_summary();
+    content["success"] = json!(matches!(receipt.outcome, ToolOutcome::Returned | ToolOutcome::Running));
+    content["exit_code"] = json!(receipt.exit_code);
+    if let Some(error) = &receipt.error {
+        content["error"] = json!(error.code);
     }
     let digest = content["digest"].as_str().unwrap_or_default();
     if digest.len() != 71
@@ -326,7 +328,8 @@ fn record_tool(
     {
         return Err(ant3_storage::error::fault(400, "invalid_digest"));
     }
-    let body = json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"output":{"content":content}}});
+    let body = json!({"worker_id":worker,"data":{"call":{"id":key,"name":name},"receipt":receipt,
+        "output":{"content":content,"changed":receipt.effect==ToolEffect::Committed}}});
     store
         .for_execution(lease.clone())
         .record_remote_tool_completion(run, worker, name, &key, body)

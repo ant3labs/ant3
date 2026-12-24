@@ -1,6 +1,6 @@
 //! Portable conversation checkpoints. Storage implementations must atomically
 //! compare revisions; a stale writer must never overwrite another turn.
-use crate::{Call, Error, ModelInput, Observation, Report, Result, ToolOutput, ToolSpec, Turn};
+use crate::{Call, Error, ModelInput, Observation, Report, Result, ToolExecution, ToolOutput, ToolProgress, ToolReceipt, ToolSpec, Turn};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -466,8 +466,10 @@ impl Session {
             }
         }
         if !pending.is_empty() {
-            self.turns.push(Turn::Tools(pending.into_values().map(|call| Observation {
-                call, output: ToolOutput { changed: false, content: json!({"error":code,"message":"No durable result is available. Inspect the destination before attempting this operation again; it may already have taken effect."}) },
+            self.turns.push(Turn::Tools(pending.into_values().map(|call| {
+                let output = ToolOutput { changed: false, content: json!({"error":code,"message":"No durable result is available. Inspect the destination before attempting this operation again; it may already have taken effect."}) };
+                let receipt = ToolReceipt::from_output(&output, ToolExecution::Unknown, true, &ToolProgress::default(), None);
+                Observation { call, output, receipt: Some(receipt) }
             }).collect()));
         }
     }
