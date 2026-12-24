@@ -93,7 +93,6 @@ async fn run_workers(
                 }
             }
         }
-        let (_, active_models) = store.configured_models(&models);
         let executors = acp.snapshot();
         let capacity = store
             .max_concurrent_runs()
@@ -121,7 +120,7 @@ async fn run_workers(
                         .insert(run.clone(), cancel.clone());
                     let store = store.clone();
                     let cancellations = cancellations.clone();
-                    let models = active_models;
+                    let models = models.clone();
                     let learning_slot = learning_slot.clone();
                     let learning_cancel = shutdown.child_token();
                     tasks.spawn(async move {
@@ -145,9 +144,10 @@ async fn run_workers(
                                     RUN_LEASE_DURATION,
                                 ) {
                                     Ok(_guard) => {
+                                        let (_, active_models) = execution_store.configured_models(&models);
                                         execute(
                                             &execution_store,
-                                            &models,
+                                            &active_models,
                                             &payload,
                                             cancel.clone(),
                                             &executors,

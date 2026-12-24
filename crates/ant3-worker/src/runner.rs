@@ -349,6 +349,7 @@ pub(super) async fn execute(
         .as_str()
         .ok_or_else(|| fault(500, "invalid_work"))?;
     let resume_count = work["resume_count"].as_u64().unwrap_or(0) as u32;
+    let operator_resume = work["operator_resume"] == true;
     let snapshot = &work["snapshot"];
     let preset = runtime_preset(snapshot)?;
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
@@ -640,6 +641,11 @@ pub(super) async fn execute(
         let choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
+        let resume_input = if operator_resume && audit.is_none() {
+            store.operator_input_for_run(run)?
+        } else {
+            Default::default()
+        };
         let prompt = if let Some(audit) = &audit {
             let mut evidence = String::new();
             let mut offset = 0;
@@ -663,6 +669,13 @@ pub(super) async fn execute(
             let task = task_input.as_str().unwrap_or_default();
             let mut prompt = format!("{instructions}\n\n{task}");
             prompt.push_str(&conversation);
+            if operator_resume {
+                prompt.push_str("\nContinue the paused task using the recorded results. Verify pending effects before repeating any action.");
+            }
+            for message in &resume_input.messages {
+                prompt.push_str("\n\n");
+                prompt.push_str(message);
+            }
             prompt
         };
         let executor = choice.executor.clone();
@@ -691,7 +704,7 @@ pub(super) async fn execute(
                     payload: json!({"text":prompt}),
                 },
                 model: "external".into(),
-                cancel,
+                cancel: cancel.clone(),
                 limits: HarnessLimits {
                     rounds: u32::MAX,
                     tool_calls: u32::MAX,
@@ -715,6 +728,18 @@ pub(super) async fn execute(
             .await
             .map_err(core_error)?;
         let report = super::harness::native_report(report).map_err(core_error)?;
+        if report.error.is_none() && !cancel.is_cancelled() && !resume_input.messages.is_empty() {
+            let acknowledged = async {
+                let session = store.load(agent).await?;
+                store.checkpoint_operator_input(
+                    run, agent, session.revision, &session, resume_input.cursor, false,
+                )
+            }
+            .await;
+            if let Err(error) = acknowledged {
+                eprintln!("Cannot checkpoint ACP input for {run}: {}", error.code);
+            }
+        }
         let text = report.output.unwrap_or_default();
         let mut output = report.metadata;
         if !output.is_object() {
@@ -770,13 +795,10 @@ pub(super) async fn execute(
         None
     };
     let history = store.load(agent).await.map_err(core_error)?;
-    if let Some(previous) = history
-        .requests
-        .iter()
-        .rev()
-        .find(|request| request.purpose.is_none())
-        && model_profile(&previous.model_metadata) != model_profile(&model.metadata())
-    {
+    let model_changed = history.requests.last().is_some_and(|previous| {
+        model_profile(&previous.model_metadata) != model_profile(&model.metadata())
+    });
+    if model_changed && !operator_resume {
         return Err(fault(409, "model_profile_changed_create_new_instance"));
     }
     let mut registry = Registry::default();
@@ -1100,7 +1122,7 @@ pub(super) async fn execute(
     };
     let text = if resume_count == 0 {
         task_input
-    } else if work["operator_resume"] == true {
+    } else if operator_resume {
         json!(
             "The operator resumed this task. Continue with the latest instructions and recorded results. A stopped command may have had partial or remote effects. Check the destination before retrying. Do not repeat effects already submitted."
         )
@@ -1135,8 +1157,9 @@ pub(super) async fn execute(
                 source: "platform".into(),
                 id: run_delivery_id(run, resume_count),
                 payload: json!({"text":text,"durable_model_recovery":true,
+                    "portable_history_before":model_changed.then_some(history.turns.len()),
                     "resume_model_capacity":work["wait_reason"] == "model_capacity"
-                        && work["operator_resume"] != true && work["user_answered"] != true}),
+                        && !operator_resume && work["user_answered"] != true}),
             },
             model: "selected".into(),
             cancel: cancel.clone(),

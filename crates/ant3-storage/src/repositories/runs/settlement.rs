@@ -65,7 +65,12 @@ pub fn finish_run_tx(
             fields.remove("question");
         }
         report["operator_paused"] = json!(true);
-        set_waiting_tx(tx, run, &report, None)?;
+        let wake_at = tx.query_row(
+            "SELECT (SELECT wake_at FROM run_waits WHERE run_id=?1)",
+            [run],
+            |row| row.get(0),
+        )?;
+        set_waiting_tx(tx, run, &report, wake_at)?;
         crate::repositories::events::append_tx(
             tx,
             "run.paused",

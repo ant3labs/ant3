@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 /// Shape of a durable checkpoint. A store that meets a newer value must refuse
 /// it rather than guess at fields it does not know.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// Immutable checkpoint delta. Its index is the stable event cursor. Replay
 /// never invokes a model, tool, observer or transport.
@@ -79,6 +79,9 @@ pub struct RequestRecord {
     pub tools: Vec<ToolSpec>,
     pub history_start: usize,
     pub history_end: usize,
+    /// Earlier turns are sent without provider-specific continuation state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable_history_before: Option<usize>,
     #[serde(default)]
     pub compaction: Option<Compaction>,
 }
@@ -344,7 +347,8 @@ impl Session {
             .turns
             .get(r.history_start..r.history_end)
             .ok_or_else(|| Error::new("invalid_session_history"))?;
-        let mut input = Self::project(history, r.compaction.as_ref(), &r.system, &r.tools)?;
+        let portable_before = r.portable_history_before.unwrap_or(0).saturating_sub(r.history_start);
+        let mut input = Self::project(history, r.compaction.as_ref(), &r.system, &r.tools, portable_before)?;
         if r.compact_tool_history_v2 {
             crate::context::compact_tool_history_v2(&mut input)?;
         } else if r.compact_tool_history_v1 {
@@ -381,15 +385,12 @@ impl Session {
         Ok(input)
     }
 
-    pub(crate) fn projected_input(&self, system: &str, tools: &[ToolSpec]) -> Result<ModelInput> {
-        Self::project(&self.turns, self.compaction.as_ref(), system, tools)
-    }
-
     pub(crate) fn project(
         history: &[Turn],
         compaction: Option<&Compaction>,
         system: &str,
         tools: &[ToolSpec],
+        mut portable_before: usize,
     ) -> Result<ModelInput> {
         let projected;
         let history = if let Some(c) = compaction {
@@ -416,6 +417,7 @@ impl Session {
                         .cloned(),
                 );
             }
+            portable_before = portable_before.saturating_sub(c.through) + prefix.len();
             projected = [prefix, suffix.to_vec()].concat();
             &projected[..]
         } else {
@@ -424,11 +426,23 @@ impl Session {
         let Some(Turn::User(text)) = history.first() else {
             return Err(Error::new("invalid_session_history"));
         };
+        let turns = history.iter().enumerate().skip(1).filter_map(|(index, turn)| {
+            if index < portable_before && let Turn::Assistant(reply) = turn {
+                if reply.text.is_empty() && reply.calls.is_empty() {
+                    return None;
+                }
+                let mut reply = reply.clone();
+                reply.continuation = Value::Null;
+                reply.reasoning = None;
+                return Some(Turn::Assistant(reply));
+            }
+            Some(turn.clone())
+        }).collect();
         Ok(ModelInput {
             system: system.to_owned(),
             tools: tools.to_vec(),
             text: text.clone(),
-            turns: history[1..].to_vec(),
+            turns,
         })
     }
 

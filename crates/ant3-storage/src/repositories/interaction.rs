@@ -99,6 +99,39 @@ pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64)
     )?)
 }
 
+fn resume_paused_input_recipients(
+    tx: &Transaction<'_>,
+    root: &str,
+    run: Option<&str>,
+    input: i64,
+    at: i64,
+) -> PResult<()> {
+    // A message can arrive while the pause is still stopping the worker.
+    // Record the wake-up in the same transaction as the input in both states.
+    let mut statement = tx.prepare(
+        "INSERT INTO run_waits(run_id,wake_at)
+         SELECT r.id,?3 FROM runs r JOIN board_members m ON m.run_id=r.id
+         JOIN run_pauses p ON p.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id
+         WHERE m.root_id=?1 AND (?2 IS NULL OR r.id=?2) AND r.state IN ('running','waiting')
+           AND r.cancel_requested=0 AND c.closed=0
+         ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at WHERE run_waits.wake_at IS NULL
+         RETURNING run_id",
+    )?;
+    let recipients = statement
+        .query_map(params![root, run, at], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for recipient in recipients {
+        crate::repositories::events::append_tx(
+            tx,
+            "run.resume_requested",
+            &recipient,
+            &serde_json::json!({"input_seq":input}),
+            at,
+        )?;
+    }
+    Ok(())
+}
+
 pub fn close_run_approvals(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     tx.execute(
         "UPDATE run_approvals SET decision=0 WHERE run_id=? AND decision IS NULL",
@@ -682,6 +715,9 @@ impl crate::Database {
                 &body,
                 command.at,
             )?;
+            if command.question_id.is_none() {
+                resume_paused_input_recipients(tx, &root, run.as_deref(), seq, command.at)?;
+            }
             Ok(TaskInputResult {
                 response: serde_json::json!({"seq":seq,"task_id":root,"status":"received"}),
                 task_view: false,

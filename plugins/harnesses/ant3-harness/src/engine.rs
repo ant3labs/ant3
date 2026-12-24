@@ -403,10 +403,16 @@ impl Ant {
         }
         let durable_model_recovery = event.payload["durable_model_recovery"] == true;
         let resume_model_capacity = event.payload["resume_model_capacity"] == true;
+        let portable_history_before = event.payload["portable_history_before"]
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|&index| index <= session.turns.len())
+            .or_else(|| session.requests.last().and_then(|last| last.portable_history_before));
         let mut fingerprint_input = event.payload.clone();
         if let Some(object) = fingerprint_input.as_object_mut() {
             object.remove("durable_model_recovery");
             object.remove("resume_model_capacity");
+            object.remove("portable_history_before");
         }
         let fingerprint = fingerprint_input.to_string();
         // A retry may follow a lost host acknowledgement. Replay any successful
@@ -568,7 +574,8 @@ impl Ant {
                         crate::prompts::REPEATED_TOOL_CYCLE.text, json!({"reason":"repeated_tool_cycle","cycles":cycles})));
                 }
                 if let Some(budget) = &budget {
-                    let projected = session.projected_input(&instructions, &tools)?;
+                    let projected = session::Session::project(&session.turns, session.compaction.as_ref(),
+                        &instructions, &tools, portable_history_before.unwrap_or(0))?;
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
                     self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
                     let forced = input_limit_error.take();
@@ -599,7 +606,7 @@ impl Ant {
                                 compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,source_reference_projection:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
-                                model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
+                                portable_history_before, model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
                             });
                             session.checkpoint(store, session_id).await?;
                             self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
@@ -630,7 +637,8 @@ impl Ant {
                             } else { total_cached = None; }
                             if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                             let proposed = budget.proposed(through, &reply)?;
-                            let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools)?;
+                            let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools,
+                                portable_history_before.unwrap_or(0))?;
                             let after = context::estimated_tokens(&next)?;
                             if after >= before { return Err(Error::new("compaction_no_progress")); }
                             let previous = session.compaction.replace(proposed);
@@ -661,6 +669,7 @@ impl Ant {
                     purpose:None,
                     run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
+                    portable_history_before,
                 });
                 let mut input = session.request_input(session.requests.len()-1)?;
                 let original = (!self.registry.policies.is_empty()).then(|| serde_json::to_value(&input))
