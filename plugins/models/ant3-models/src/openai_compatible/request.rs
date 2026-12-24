@@ -26,6 +26,12 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                 if !reply.calls.is_empty() {
                     message["tool_calls"]=json!(reply.calls.iter().map(|call|json!({"id":call.id,"type":"function","function":{"name":wire_tool_name(&call.name),"arguments":call.arguments.to_string()}})).collect::<Vec<_>>());
                 }
+                if !reply.calls.is_empty()
+                    && reply.continuation["chat_completions_tool_reasoning"] == true
+                    && let Some(reasoning) = &reply.reasoning
+                {
+                    message["reasoning_content"] = json!(reasoning);
+                }
                 history.push(message);
             }
             Turn::Tools(observations) => {

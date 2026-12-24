@@ -28,6 +28,9 @@ impl StreamDecoder for Decoder {
                 self.body = v["response"].clone();
                 return Ok(true);
             }
+            Some("response.failed") if !v["response"]["error"].is_null() => {
+                return Err(crate::errors::stream_error(&v["response"]));
+            }
             Some("response.failed" | "response.incomplete") => {
                 return Err(Error::new("provider_incomplete"));
             }

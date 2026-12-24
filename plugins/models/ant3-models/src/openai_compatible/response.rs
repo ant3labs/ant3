@@ -3,8 +3,8 @@ use ant3_plugin_api::{
     tool::{Call, Error, Result},
 };
 
-use crate::wire::{append_reasoning, required, usage};
-use serde_json::Value;
+use crate::wire::{append_reasoning, parse_tool_arguments, required, tool_call_id, usage};
+use serde_json::{Value, json};
 pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     let mut reply = ModelReply {
         text: String::new(),
@@ -34,16 +34,19 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     if let Some(calls) = message["tool_calls"].as_array() {
         for call in calls {
             reply.calls.push(Call {
-                id: required(call, "id")?,
+                id: tool_call_id(call, "id")?,
                 name: required(&call["function"], "name")?,
-                arguments: serde_json::from_str(
-                    call["function"]["arguments"]
-                        .as_str()
-                        .ok_or_else(malformed)?,
-                )
-                .map_err(|_| Error::new("invalid_tool_json"))?,
+                arguments: parse_tool_arguments(&call["function"]["arguments"])?,
             });
         }
+    }
+    if finish == "tool_calls" && reply.calls.is_empty() {
+        return Err(Error::new("malformed_tool_json"));
+    }
+    // Some reasoning-enabled Chat providers require their own reasoning
+    // field when a tool result is sent back with this assistant message.
+    if !reply.calls.is_empty() && reply.reasoning.is_some() {
+        reply.continuation = json!({"chat_completions_tool_reasoning":true});
     }
     reply.usage = usage(
         &body["usage"],

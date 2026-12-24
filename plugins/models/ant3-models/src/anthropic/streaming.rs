@@ -20,6 +20,9 @@ impl StreamDecoder for Decoder {
                 let index = v["index"]
                     .as_u64()
                     .ok_or_else(|| Error::new("provider_protocol_error"))?;
+                if self.blocks.contains_key(&index) {
+                    return Err(Error::new("provider_protocol_error"));
+                }
                 let block = v["content_block"].clone();
                 if block["type"] == "text" {
                     live.text(block["text"].as_str().unwrap_or_default());
@@ -46,7 +49,7 @@ impl StreamDecoder for Decoder {
                             json!(block["text"].as_str().unwrap_or_default().to_owned() + text);
                         live.text(text);
                     }
-                    Some("input_json_delta") => {
+                    Some("input_json_delta") if block["type"] == "tool_use" => {
                         let part = v["delta"]["partial_json"]
                             .as_str()
                             .ok_or_else(|| Error::new("provider_protocol_error"))?;
@@ -61,7 +64,15 @@ impl StreamDecoder for Decoder {
                             json!(block["thinking"].as_str().unwrap_or_default().to_owned() + part);
                         live.reasoning(part);
                     }
-                    Some("signature_delta") | Some("citations_delta") => {}
+                    Some("signature_delta") if block["type"] == "thinking" => {
+                        let part = v["delta"]["signature"]
+                            .as_str()
+                            .ok_or_else(|| Error::new("provider_protocol_error"))?;
+                        block["signature"] = json!(
+                            block["signature"].as_str().unwrap_or_default().to_owned() + part
+                        );
+                    }
+                    Some("citations_delta") => {}
                     _ => return Err(Error::new("unsupported_provider_output")),
                 }
             }
@@ -82,8 +93,7 @@ impl StreamDecoder for Decoder {
         let mut content = Vec::new();
         for (mut block, args) in self.blocks.into_values() {
             if block["type"] == "tool_use" && !args.is_empty() {
-                block["input"] =
-                    serde_json::from_str(&args).map_err(|_| Error::new("invalid_tool_json"))?;
+                block["input"] = crate::wire::parse_tool_arguments(&Value::String(args))?;
             }
             content.push(block);
         }

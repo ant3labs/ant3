@@ -1,6 +1,6 @@
 # Ant³ 工具调用契约与低门槛 Agent 设计
 
-状态：阶段 8 的 Prompt、Skill、文档和客户端同步已实施，内核与 macOS 本地验收通过；下一阶段为模型适配和真实推广；iOS 整包构建及设备验收待补
+状态：阶段 9 的模型适配与隔离 Server 场景验收已完成。下一阶段为旧协议清理。阶段 8 的 iOS 整包构建和设备验收待补。
 
 范围：`ant3-plugin-api`、`ant3-plugin-host`、`ant3-worker`、`ant3-harness`、`ant3-core`、通用工具插件、`ant3-models`、`ant3-server`、`ant3-cli` 以及相邻 `ant3-app` 的工具目录消费和活动展示，涉及持久状态时经 `ant3-platform` 调用 `ant3-storage`。
 
@@ -1180,6 +1180,39 @@ macOS 和 iOS 客户端只消费稳定的 Server API、运行事件和 Artifact 
 在 `plugins/models/ant3-models/src/` 检查所有 Provider 的 ToolSpec 编码、严格 schema、工具调用 ID 和错误解码。使用 Arche `gpt-6-luna` 以及低、中、高能力模型分别执行真实任务，记录首轮合法率、自动修正率、最终成功率和未知副作用率。
 
 验收入口使用真实 Server API、独立数据目录和临时工作区。仓库不保留测试代码。
+
+#### 阶段 9 实施与验收（2026-12-24）
+
+| 包与目录 | 实施结果 |
+| --- | --- |
+| `ant3-models` 的 `src/wire.rs`、`src/openai_responses/` | 只有各层对象封闭、字段全部必填且使用支持的 Schema 关键字时才启用 `strict`。带可选字段的 ToolSpec 原样发送。未完成的函数调用不下发。 |
+| `ant3-models` 的 `src/openai_compatible/`、`src/anthropic/` | Chat Completions 在返回工具结果时一并回传供应商要求的 `reasoning_content`。Messages 收集流式 thinking 签名，回传原块与 `tool_use_id`，依据回执设置 `is_error`，并为工具调用和正文预留输出预算。 |
+| `ant3-models` 的 `src/errors.rs`、`src/streaming.rs` | 三种协议统一校验参数为 JSON 对象、调用 ID 非空。SSE 中已知的错误类型映射为对应的供应商状态码，`"error": null` 作为普通数据处理。 |
+| `ant3-harness` 的 `src/engine.rs`、`src/prompts.rs` | 参数解码失败、缺失 ID 或在当前会话重复的 ID 会在存储和派发工具前拒绝整个回复。三类错误共用一次模型重生成机会，拒绝原因和重试决定记录为 `execution.model_response_rejected`。 |
+
+四个模型通过 Arche 接入隔离 Server，每个模型执行搜索和版本化编辑两个正常任务，以及一个专门制造过期摘要冲突的任务。搜索用 `skill_load`、`file.find` 和 `file.grep` 核对 Glob、大小写与默认忽略规则。编辑用 `file.read` 获取摘要，提交一次修改后读回。验收按 Server 回执、持久事件和文件实际字节计分。
+
+| 模型 | 协议 | 首次调用合法 | 冲突自主恢复 | 业务成功 | 未知副作用 |
+| --- | --- | --- | --- | --- | --- |
+| `deepseek-v4-flash` | Chat Completions | 2/2 | 1/1 | 3/3 | 0/10 |
+| `claude-sonnet-5-5` | Anthropic Messages | 2/2 | 1/1 | 3/3 | 0/10 |
+| `claude-opus-5-5` | Anthropic Messages | 2/2 | 1/1 | 3/3 | 0/10 |
+| `gpt-6-luna` | OpenAI Responses | 2/2 | 1/1 | 3/3 | 0/10 |
+| 合计 | 三种协议 | 8/8 | 4/4 | 12/12 | 0/40 |
+
+首调指标去掉四次预设错误的首调。四次冲突均返回 `edit_conflict`、`execution=not_started`、`effect=none` 和 `retry=safe_after_refresh`，随后重读、单次提交和读回均成功。业务成功和未知副作用两列包含这四个恢复任务。
+
+| 模型 | 搜索 Run | 版本化编辑 Run | 冲突恢复 Run |
+| --- | --- | --- | --- |
+| Flash | `5eea587f41c24ed5b15b4e2c9a433570` | `85369763d19746a597a917b1ac0e0278` | `2bfc7ac42acf4ea1938636e2a476dd2b` |
+| Sonnet | `5109ac04e4a94eeab5b3d4faaa0fc6d5` | `1907fda24b4341fba6f6e18d1f6da377` | `17d8822e4d224983a09aa88b7392d079` |
+| Opus | `06eb0c7b31c24e41be27152d39cba2a5` | `1839914134cf46c098846b3a90e9f59c` | `b34b154f742a4a139db2a0208cb61845` |
+| Luna | `22a94edd49234a568bfc5dea4c3f522e` | `053030a2973241428d5aa8b89e1487d9` | `d09aa5d895464d4ba76dec191e7ef384` |
+
+- 请求观测核对了上述 12 个任务和 Flash 额外只读探针的 52 次供应商请求，均返回 HTTP 200。39 次带工具回执的续轮中，调用 ID 与结果 ID 全部配对。Luna 请求中 `skill_load` 为 `strict:true`，可选字段较多的 `file.find` 为 `strict:false`。Flash 续轮带回 `reasoning_content`，两组 Anthropic 冲突均回传 `is_error:true`。
+- Flash 只读探针 `2b474d70a5f44c92b22eaa76c48a77dd` 尝试诱发数组参数，模型直接生成了合法对象。真实样本中未观察到畸形参数或缺失、重复 ID 的重生成，也未捕获 Anthropic 的可回放 thinking 签名。对应分支完成代码审查，真实供应商复现待补。
+- Luna 超时探针 `1837eacd3e0648e1ac8bc9fa6449e6c0` 只调用一次 `shell.run`，在一秒期限内启动并超时。回执记录 `command_started=true`、`effect=unknown`、`retry=inspect_effects`，Run 进入 `interrupted`，模型准确报告回执。受控探针不计入矩阵。
+- 本地 3B 服务在模型发现时不可达。Flash、Sonnet、Opus 作为速度优先、均衡和高档样本，Luna 为基准。每个场景每个模型运行一次，任务提示包含工具和关键参数，只能比较这一组任务的实际表现。
 
 ### 阶段 10 · 删除旧协议和收尾
 

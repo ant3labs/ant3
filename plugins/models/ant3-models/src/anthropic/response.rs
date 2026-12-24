@@ -3,7 +3,7 @@ use ant3_plugin_api::{
     tool::{Call, Error, Result},
 };
 
-use crate::wire::{append_reasoning, required, usage};
+use crate::wire::{append_reasoning, object_tool_arguments, required, tool_call_id, usage};
 use serde_json::{Value, json};
 pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     let mut reply = ModelReply {
@@ -26,9 +26,9 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
                 .text
                 .push_str(block["text"].as_str().ok_or_else(malformed)?),
             Some("tool_use") => reply.calls.push(Call {
-                id: required(block, "id")?,
+                id: tool_call_id(block, "id")?,
                 name: required(block, "name")?,
-                arguments: block.get("input").cloned().ok_or_else(malformed)?,
+                arguments: object_tool_arguments(&block["input"])?,
             }),
             Some("thinking") => append_reasoning(
                 &mut reply.reasoning,

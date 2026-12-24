@@ -4,7 +4,7 @@ use crate::{
     Provider,
     wire::{image_message, wire_tool_description, wire_tool_name},
 };
-use ant3_plugin_api::model::Turn;
+use ant3_plugin_api::{model::Turn, tool::ToolOutcome};
 use serde_json::{Value, json};
 const MODEL_REASONING_BUDGET_TOKENS: usize = 24_576;
 pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>) -> Value {
@@ -42,7 +42,23 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                 json!({"role":"assistant","content":blocks})
             }
             Turn::Tools(observations) => {
-                json!({"role":"user","content":observations.iter().map(|o|json!({"type":"tool_result","tool_use_id":o.call.id,"content":o.model_content().to_string()})).collect::<Vec<_>>()})
+                let results = observations
+                    .iter()
+                    .map(|observation| {
+                        let is_error = observation.receipt.as_ref().map_or_else(
+                            || !observation.output.content["error"].is_null(),
+                            |receipt| {
+                                matches!(
+                                    receipt.outcome,
+                                    ToolOutcome::Error | ToolOutcome::Cancelled
+                                )
+                            },
+                        );
+                        json!({"type":"tool_result","tool_use_id":observation.call.id,
+                        "content":observation.model_content().to_string(),"is_error":is_error})
+                    })
+                    .collect::<Vec<_>>();
+                json!({"role":"user","content":results})
             }
         };
         // Anthropic expects alternating roles; merge adjacent user/context blocks.
@@ -62,8 +78,13 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
     }
     let max_tokens = limit.unwrap_or(provider.context_budget().output_reserve_tokens as u64);
     let mut body = json!({"model":provider.model,"system":input.system,"messages":history,
-                    "max_tokens":max_tokens,"stream":false,
-                    "thinking":{"type":"enabled","budget_tokens":MODEL_REASONING_BUDGET_TOKENS}});
+                    "max_tokens":max_tokens,"stream":false});
+    let reasoning_budget = max_tokens
+        .saturating_sub(1024)
+        .min(MODEL_REASONING_BUDGET_TOKENS as u64);
+    if reasoning_budget >= 1024 {
+        body["thinking"] = json!({"type":"enabled","budget_tokens":reasoning_budget});
+    }
     if !input.tools.is_empty() {
         body["tools"]=json!(input.tools.iter().map(|tool|json!({"name":wire_tool_name(&tool.name),"description":wire_tool_description(tool),"input_schema":tool.parameters})).collect::<Vec<_>>());
     }

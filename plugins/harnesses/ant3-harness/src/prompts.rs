@@ -63,6 +63,13 @@ pub(crate) const MALFORMED_TOOL_JSON: Spec = Spec {
     contains_user_data: false,
     text: "The previous response contained invalid JSON tool arguments, so none of its tools ran. Regenerate the current step with strict JSON arguments. Reuse successful receipts and do not repeat completed side effects.",
 };
+pub(crate) const INVALID_TOOL_CALL_ID: Spec = Spec {
+    id: "harness.recovery.invalid_tool_call_id.v1",
+    purpose: "Request a fresh tool response when call identity is malformed or repeated",
+    stage: "recovery",
+    contains_user_data: false,
+    text: "The previous model response had missing or repeated tool call identities, so none of its calls ran. Generate fresh tool calls for the current step. Continue from the results of earlier admitted calls.",
+};
 pub(crate) const EMPTY_RESPONSE: Spec = Spec {
     id: "harness.recovery.empty_response.v1",
     purpose: "Repair an empty model response",
@@ -114,6 +121,7 @@ pub(crate) const CATALOG: &[Spec] = &[
     TOOL_RECEIPT_GUIDANCE,
     REPEATED_TOOL_CYCLE,
     MALFORMED_TOOL_JSON,
+    INVALID_TOOL_CALL_ID,
     EMPTY_RESPONSE,
     TOOL_BATCH_EMPTY,
     LOAD_COMPLETION_CHECK,

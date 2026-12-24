@@ -92,6 +92,75 @@ pub(crate) fn wire_tool_description(tool: &ant3_plugin_api::tool::ToolSpec) -> S
         format!("Canonical tool: {}. {}", tool.name, tool.description)
     }
 }
+/// OpenAI strict mode requires closed objects and every property to be
+/// required, including nested objects. Keep the original schema and omission
+/// semantics when it cannot be used as-is in that mode.
+pub(crate) fn strict_tool_schema(schema: &Value) -> bool {
+    schema["type"] == "object" && strict_schema_node(schema)
+}
+
+fn strict_schema_node(schema: &Value) -> bool {
+    let Some(fields) = schema.as_object() else {
+        return false;
+    };
+    let accepts = |additional: &[&str]| {
+        fields.keys().all(|key| {
+            matches!(key.as_str(), "type" | "description" | "title")
+                || additional.contains(&key.as_str())
+        })
+    };
+    match schema["type"].as_str() {
+        Some("object") => {
+            let Some(properties) = schema["properties"].as_object() else {
+                return false;
+            };
+            let Some(required) = schema["required"].as_array() else {
+                return false;
+            };
+            accepts(&["properties", "required", "additionalProperties"])
+                && schema["additionalProperties"] == false
+                && required.len() == properties.len()
+                && properties.iter().all(|(name, value)| {
+                    required.iter().any(|item| item.as_str() == Some(name))
+                        && strict_schema_node(value)
+                })
+        }
+        Some("array") => accepts(&["items"]) && strict_schema_node(&schema["items"]),
+        Some("string" | "number" | "integer" | "boolean" | "null") => {
+            accepts(&["enum"]) && schema.get("enum").is_none_or(|items| items.is_array())
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn parse_tool_arguments(arguments: &Value) -> Result<Value> {
+    let text = arguments.as_str().ok_or_else(malformed_tool_arguments)?;
+    serde_json::from_str::<serde_json::Map<String, Value>>(text)
+        .map(Value::Object)
+        .map_err(|error| {
+            Error::new("malformed_tool_json").explain(
+                "Tool arguments must be a JSON object.",
+                json!({"line":error.line(),"column":error.column()}),
+            )
+        })
+}
+
+pub(crate) fn object_tool_arguments(arguments: &Value) -> Result<Value> {
+    if arguments.is_object() {
+        Ok(arguments.clone())
+    } else {
+        Err(malformed_tool_arguments())
+    }
+}
+
+fn malformed_tool_arguments() -> Error {
+    Error::new("malformed_tool_json").explain("Tool arguments must be a JSON object.", Value::Null)
+}
+
+pub(crate) fn tool_call_id(body: &Value, key: &str) -> Result<String> {
+    required(body, key).map_err(|_| Error::new("invalid_tool_call_id"))
+}
+
 pub(crate) fn required(body: &Value, key: &str) -> Result<String> {
     body[key]
         .as_str()

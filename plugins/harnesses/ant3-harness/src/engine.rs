@@ -444,8 +444,10 @@ impl Ant {
         let sequence = tokio::sync::Mutex::new(0);
         let start = Instant::now();
         let mut count = 0u64;
-        let mut seen = BTreeSet::new();
-        let mut tool_json_repair_attempted = false;
+        let mut seen: BTreeSet<String> = session.turns.iter().filter_map(|turn| {
+            if let Turn::Assistant(reply) = turn { Some(&reply.calls) } else { None }
+        }).flatten().map(|call| call.id.clone()).collect();
+        let mut tool_response_repair_attempted = false;
         let mut empty_response_repair_attempted = false;
         let mut load_completion_checked = false;
         // Contract failures retain their shorter per-call limit.
@@ -701,13 +703,31 @@ impl Ant {
                     }
                 };
                 generation += model_started.elapsed();
-                let reply = match outcome {
-                    Err(error) if error.code == "malformed_tool_json" && !tool_json_repair_attempted && round + 1 < round_limit => {
-                        // No reply has been admitted or dispatched yet. Retry only
-                        // generation, under the same run deadline and round budget.
-                        self.trace(&ctx, "model_response_rejected", json!({"error":error,"retry":true})).await;
-                        session.turns.push(Turn::Context(json!({"execution_feedback":crate::prompts::MALFORMED_TOOL_JSON.text})));
-                        tool_json_repair_attempted = true;
+                let reply = match outcome.and_then(|reply| {
+                    // Reject the entire response before any call is admitted. An
+                    // ID must identify one invocation in the durable conversation.
+                    let mut batch = BTreeSet::new();
+                    for call in &reply.calls {
+                        if call.id.is_empty() { return Err(Error::new("invalid_tool_call_id")); }
+                        if seen.contains(&call.id) || !batch.insert(&call.id) {
+                            return Err(Error::new("duplicate_call_id"));
+                        }
+                    }
+                    Ok(reply)
+                }) {
+                    Err(error) if matches!(error.code.as_str(), "malformed_tool_json" | "invalid_tool_call_id" | "duplicate_call_id") => {
+                        let retry = !tool_response_repair_attempted && round + 1 < round_limit;
+                        self.emit(&ctx, &sequence, "model_response_rejected", json!({
+                            "round":round + 1,"error":{"code":error.code},"retry":retry,
+                        })).await?;
+                        if !retry { return Err(error); }
+                        let feedback = if error.code == "malformed_tool_json" {
+                            crate::prompts::MALFORMED_TOOL_JSON.text
+                        } else {
+                            crate::prompts::INVALID_TOOL_CALL_ID.text
+                        };
+                        session.turns.push(Turn::Context(json!({"execution_feedback":feedback})));
+                        tool_response_repair_attempted = true;
                         live_unreported = false;
                         continue;
                     }
@@ -729,11 +749,6 @@ impl Ant {
                     empty_response_repair_attempted = true;
                     continue;
                 }
-                // Validate correlation before storing a provider reply. Malformed
-                // call IDs cannot be paired into a valid subsequent request.
-                for call in &reply.calls {
-                    if call.id.is_empty() || !seen.insert(call.id.clone()) { return Err(Error::new("duplicate_call_id")); }
-                }
                 session.turns.push(Turn::Assistant(reply.clone()));
                 live_unreported = false;
                 if self.user_input {
@@ -744,6 +759,7 @@ impl Ant {
                 } else {
                     session.checkpoint(store, session_id).await?;
                 }
+                seen.extend(reply.calls.iter().map(|call| call.id.clone()));
                 // Reasoning is carried on the completed event so a later replay
                 // shows what the model was thinking, not just what it called.
                 let mut completed = json!({"tools":reply.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),"text":reply.text});

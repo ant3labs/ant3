@@ -56,3 +56,21 @@ impl Provider {
         )
     }
 }
+
+/// Error frames may arrive after an HTTP 200. Keep terminal authentication
+/// and request errors distinct from stream errors that can be retried.
+pub(crate) fn stream_error(frame: &Value) -> Error {
+    let kind = frame["error"]["type"]
+        .as_str()
+        .or_else(|| frame["error"]["code"].as_str())
+        .or_else(|| frame["code"].as_str());
+    Error::new(match kind {
+        Some("authentication_error" | "invalid_api_key") => "provider_http_401",
+        Some("permission_error" | "insufficient_permissions") => "provider_http_403",
+        Some("invalid_request_error") => "provider_http_400",
+        Some("not_found_error" | "model_not_found") => "provider_http_404",
+        Some("rate_limit_error" | "rate_limit_exceeded") => "provider_http_429",
+        Some("overloaded_error" | "server_overloaded") => "provider_http_503",
+        _ => "provider_stream_error",
+    })
+}

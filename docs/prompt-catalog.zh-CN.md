@@ -55,7 +55,9 @@ Native Harness 的模型可见工具说明、技能加载说明、重试反馈�
 
 `harness.tools.receipt_guidance.v1` 在可调用工具的模型请求中解释回执的 `outcome`、`execution`、`effect` 和 `retry`。这段指导不拼接用户数据。Worker 与 Skill 在各自的工作流中说明如何读回文件、检查命令影响和核对引用。
 
-其余登记项包括工具与技能加载说明、`MALFORMED_TOOL_JSON`、`EMPTY_RESPONSE`、`REPEATED_TOOL_CYCLE`、`TOOL_BATCH_EMPTY`、新增工具定义后直接返回时的 `LOAD_COMPLETION_CHECK`、`REPEATED_FAILURE`、运行中断判定 `INTERRUPT_DECISION` 和上下文压缩 `COMPACTION_SUMMARY`。工具描述本身也属于模型可见提示词，因此与 system 指令使用同一套英文和审查规则。
+`harness.recovery.malformed_tool_json.v1` 和 `harness.recovery.invalid_tool_call_id.v1` 分别要求模型重新生成 JSON 参数错误、调用 ID 缺失或重复的回复。两个提示均不拼接用户数据，共用一次重生成预算，适用于该回复的工具尚未派发的情况。
+
+其余登记项包括工具与技能加载说明、`EMPTY_RESPONSE`、`REPEATED_TOOL_CYCLE`、`TOOL_BATCH_EMPTY`、新增工具定义后直接返回时的 `LOAD_COMPLETION_CHECK`、`REPEATED_FAILURE`、运行中断判定 `INTERRUPT_DECISION` 和上下文压缩 `COMPACTION_SUMMARY`。工具描述本身也属于模型可见提示词，因此与 system 指令使用同一套英文和审查规则。
 
 ## 仍属于运行时扩展输入的内容
 

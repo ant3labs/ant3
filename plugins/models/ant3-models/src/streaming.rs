@@ -81,8 +81,8 @@ pub(crate) async fn receive(
             }
             let value: Value =
                 serde_json::from_str(&frame).map_err(|_| Error::new("provider_protocol_error"))?;
-            if value.get("error").is_some() || value["type"] == "error" {
-                return Err(Error::new("provider_stream_error"));
+            if !value["error"].is_null() || value["type"] == "error" {
+                return Err(crate::errors::stream_error(&value));
             }
             done |= decoder.event(&value, live)?;
         }

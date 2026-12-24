@@ -3,7 +3,7 @@ use ant3_plugin_api::{
     tool::{Call, Error, Result},
 };
 
-use crate::wire::{append_reasoning, required, usage};
+use crate::wire::{append_reasoning, parse_tool_arguments, required, tool_call_id, usage};
 use serde_json::{Value, json};
 pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     let mut reply = ModelReply {
@@ -20,12 +20,19 @@ pub(crate) fn decode(body: Value) -> Result<ModelReply> {
     let output = body["output"].as_array().ok_or_else(malformed)?;
     for item in output {
         match item["type"].as_str() {
-            Some("function_call") => reply.calls.push(Call {
-                id: required(item, "call_id")?,
-                name: required(item, "name")?,
-                arguments: serde_json::from_str(item["arguments"].as_str().ok_or_else(malformed)?)
-                    .map_err(|_| Error::new("invalid_tool_json"))?,
-            }),
+            Some("function_call") => {
+                if item["status"]
+                    .as_str()
+                    .is_some_and(|status| status != "completed")
+                {
+                    return Err(Error::new("provider_incomplete"));
+                }
+                reply.calls.push(Call {
+                    id: tool_call_id(item, "call_id")?,
+                    name: required(item, "name")?,
+                    arguments: parse_tool_arguments(&item["arguments"])?,
+                });
+            }
             Some("message") => {
                 if let Some(content) = item["content"].as_array() {
                     for block in content {
