@@ -40,7 +40,7 @@ The platform parks the Run in SQLite, keeps its task claim and releases its work
 
 ## Model service admission
 
-The plugin host shares a process-local queue for each capacity group. Model services default to two concurrent inference requests per normalized base URL. Managed services can specify a shared group and an explicit ceiling. Execution, integration, routing, titles, learning, compaction and inference probes acquire a slot through the authorized backend. Among queued requests, integration and regular execution get earlier admission than auxiliary requests, with elapsed waiting time included in the order.
+All model services share the process-local colony slot setting (`concurrency.max_concurrent_runs`, default 16). Managed services can specify a shared group and optionally cap that group's share of the total. With no override, each group inherits the configured total. Execution, integration, routing, titles, learning, compaction and inference probes acquire a slot through the authorized backend. The same setting bounds active Runs. Among eligible queued requests, integration and regular execution get earlier admission than auxiliary requests, with elapsed waiting time included in the order.
 
 Provider capacity and rate-limit responses reduce the group's active ceiling and pause new admissions. The cooldown observes `Retry-After` when present, with minimums of five seconds for capacity and ten seconds for rate limits. Three consecutive successes after the cooldown restore one slot, up to the configured ceiling. Permits are released on completion, failure, cancellation or future drop. The queue and its adaptive state are local to the running host process.
 

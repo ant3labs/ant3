@@ -63,8 +63,8 @@ impl FailureKind {
     }
 }
 
-pub const DEFAULT_MODEL_CONCURRENCY: usize = 2;
-pub const MAX_MODEL_CONCURRENCY: usize = 256;
+pub const DEFAULT_EXECUTION_SLOTS: usize = 16;
+pub const MAX_EXECUTION_SLOTS: usize = 256;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -82,7 +82,7 @@ impl CapacitySettings {
             .is_none_or(crate::identity::valid_name)
             && self
                 .max_concurrent
-                .is_none_or(|limit| (1..=MAX_MODEL_CONCURRENCY).contains(&limit))
+                .is_none_or(|limit| (1..=MAX_EXECUTION_SLOTS).contains(&limit))
     }
 }
 
@@ -130,6 +130,8 @@ pub struct CapacityAdmission {
     pub queued_ms: u64,
     pub in_flight: usize,
     pub limit: usize,
+    pub total_in_flight: usize,
+    pub total_limit: usize,
 }
 
 pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;

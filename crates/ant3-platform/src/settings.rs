@@ -375,9 +375,11 @@ impl Store {
         Ok(self.settings_config()?.to_json())
     }
     pub fn update_settings(&self, patch: Value) -> PResult<Value> {
+        let _guard = self.settings_update.lock().unwrap();
         let next = Settings::merged(&self.settings_config()?, &patch)?;
         self.database()
             .save_platform_settings(next.core_enabled, &next.storage_rows()?, now())?;
+        ant3_plugin_host::configure_model_slots(next.concurrency.max_concurrent_runs as usize);
         let value = next.to_json();
         self.core_status()?;
         Ok(value)

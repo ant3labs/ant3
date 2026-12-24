@@ -19,6 +19,7 @@ pub struct Store {
     pub(crate) web_pages: Arc<Mutex<crate::board::PageCache>>,
     pub(crate) startup_models: Arc<std::collections::BTreeMap<String, Arc<ant3_models::Provider>>>,
     pub(super) model_services: Arc<Mutex<(u64, ant3_models::Models)>>,
+    pub(crate) settings_update: Arc<Mutex<()>>,
     shell_cwd: Option<Arc<Path>>,
     imported_history_path: Arc<Path>,
 }
@@ -40,9 +41,11 @@ impl Store {
             web_pages: Arc::default(),
             startup_models: Arc::default(),
             model_services: Arc::new(Mutex::new((0, models))),
+            settings_update: Arc::default(),
             shell_cwd: None,
             imported_history_path: path.into(),
         };
+        ant3_plugin_host::configure_model_slots(store.max_concurrent_runs()?);
         store.core_status()?;
         Ok(store)
     }

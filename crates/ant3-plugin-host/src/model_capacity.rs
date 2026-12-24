@@ -4,7 +4,7 @@ use ant3_plugin_api::{
     CancellationToken,
     model::{
         CapacityAdmission, CapacityWait, CapacityWaitReason, ContextBudget,
-        DEFAULT_MODEL_CONCURRENCY, FailureKind, LiveOutput, ModelBackend, ModelInput, ModelPurpose,
+        DEFAULT_EXECUTION_SLOTS, FailureKind, LiveOutput, ModelBackend, ModelInput, ModelPurpose,
         ModelReply, ModelServiceError,
     },
     tool::{Error, Result},
@@ -25,75 +25,89 @@ const INLINE_RUN_WAIT: Duration = Duration::from_secs(5);
 const QUEUE_RECHECK_MS: i64 = 5_000;
 const SUCCESSES_TO_INCREASE_LIMIT: usize = 3;
 
-struct Queue {
-    state: Mutex<State>,
-    changed: Notify,
+struct Admission {
+    slots: usize,
+    in_flight: usize,
+    next_ticket: u64,
+    groups: BTreeMap<String, Queue>,
 }
 
-struct State {
-    configured: usize,
+struct Queue {
+    override_limit: Option<usize>,
     limit: usize,
     in_flight: usize,
     cooldown_until_ms: i64,
     successes: usize,
-    next_ticket: u64,
     waiting: BTreeMap<u64, i64>,
 }
 
-impl Default for Queue {
-    fn default() -> Self {
+impl Queue {
+    fn new(slots: usize) -> Self {
         Self {
-            state: Mutex::new(State {
-                configured: DEFAULT_MODEL_CONCURRENCY,
-                limit: DEFAULT_MODEL_CONCURRENCY,
-                in_flight: 0,
-                cooldown_until_ms: 0,
-                successes: 0,
-                next_ticket: 0,
-                waiting: BTreeMap::new(),
-            }),
-            changed: Notify::new(),
+            override_limit: None,
+            limit: slots,
+            in_flight: 0,
+            cooldown_until_ms: 0,
+            successes: 0,
+            waiting: BTreeMap::new(),
         }
     }
-}
 
-static QUEUES: LazyLock<Mutex<BTreeMap<String, Arc<Queue>>>> = LazyLock::new(Mutex::default);
-
-fn queue_for(group: &str) -> Arc<Queue> {
-    QUEUES
-        .lock()
-        .unwrap()
-        .entry(group.into())
-        .or_default()
-        .clone()
-}
-
-/// Apply the complete model service configuration. Existing permits finish
-/// normally. Updated limits apply to the next admission on the same queue.
-pub fn configure_model_capacity(limits: BTreeMap<String, usize>) {
-    let mut queues = QUEUES.lock().unwrap();
-    for group in limits.keys() {
-        queues.entry(group.clone()).or_default();
+    fn ceiling(&self, slots: usize) -> usize {
+        self.override_limit.unwrap_or(slots).min(slots)
     }
-    for (group, queue) in queues.iter() {
-        let limit = limits
-            .get(group)
-            .copied()
-            .unwrap_or(DEFAULT_MODEL_CONCURRENCY);
-        let mut state = queue.state.lock().unwrap();
-        if state.configured != limit {
-            let was_at_configured_limit =
-                state.limit == state.configured && state.cooldown_until_ms <= now_ms();
-            state.configured = limit;
-            state.limit = if was_at_configured_limit {
-                limit
+
+    fn reconfigure(&mut self, previous_slots: usize, slots: usize, override_limit: Option<usize>) {
+        let previous = self.ceiling(previous_slots);
+        self.override_limit = override_limit;
+        let ceiling = self.ceiling(slots);
+        if previous != ceiling {
+            let at_ceiling = self.limit == previous && self.cooldown_until_ms <= now_ms();
+            self.limit = if at_ceiling {
+                ceiling
             } else {
-                state.limit.min(limit)
+                self.limit.min(ceiling)
             };
-            state.successes = 0;
-            queue.changed.notify_waiters();
+            self.successes = 0;
         }
     }
+}
+
+static ADMISSION: LazyLock<Mutex<Admission>> = LazyLock::new(|| {
+    Mutex::new(Admission {
+        slots: DEFAULT_EXECUTION_SLOTS,
+        in_flight: 0,
+        next_ticket: 0,
+        groups: BTreeMap::new(),
+    })
+});
+static CHANGED: Notify = Notify::const_new();
+
+/// Update the shared concurrency setting. Active requests finish normally.
+pub fn configure_model_slots(slots: usize) {
+    let mut state = ADMISSION.lock().unwrap();
+    let previous = state.slots;
+    state.slots = slots;
+    for queue in state.groups.values_mut() {
+        queue.reconfigure(previous, slots, queue.override_limit);
+    }
+    CHANGED.notify_waiters();
+}
+
+/// Apply optional per-service limits under the shared concurrency setting.
+pub fn configure_model_capacity(limits: BTreeMap<String, usize>) {
+    let mut state = ADMISSION.lock().unwrap();
+    let slots = state.slots;
+    for group in limits.keys() {
+        state
+            .groups
+            .entry(group.clone())
+            .or_insert_with(|| Queue::new(slots));
+    }
+    for (group, queue) in &mut state.groups {
+        queue.reconfigure(slots, slots, limits.get(group).copied());
+    }
+    CHANGED.notify_waiters();
 }
 
 /// The caller supplies the purpose and opts into parking only if it can
@@ -106,31 +120,33 @@ pub struct ModelCall {
 }
 
 struct Waiter<'a> {
-    queue: &'a Queue,
+    group: &'a str,
     ticket: u64,
 }
 
 impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        if self
-            .queue
-            .state
-            .lock()
+        let mut state = ADMISSION.lock().unwrap();
+        if state
+            .groups
+            .get_mut(self.group)
             .unwrap()
             .waiting
             .remove(&self.ticket)
             .is_some()
         {
-            self.queue.changed.notify_waiters();
+            CHANGED.notify_waiters();
         }
     }
 }
 
-struct Permit<'a>(&'a Queue);
+struct Permit<'a>(&'a str);
 
 impl Permit<'_> {
     fn observe(&self, result: &mut Result<ModelReply>, group: &str) {
-        let mut state = self.0.state.lock().unwrap();
+        let mut admission = ADMISSION.lock().unwrap();
+        let slots = admission.slots;
+        let state = admission.groups.get_mut(self.0).unwrap();
         let now = now_ms();
         match result {
             Err(error) => {
@@ -151,7 +167,7 @@ impl Permit<'_> {
                 error.details["capacity_cooldown_until_ms"] =
                     serde_json::json!(state.cooldown_until_ms);
             }
-            Ok(_) if now >= state.cooldown_until_ms && state.limit < state.configured => {
+            Ok(_) if now >= state.cooldown_until_ms && state.limit < state.ceiling(slots) => {
                 state.successes += 1;
                 if state.successes == SUCCESSES_TO_INCREASE_LIMIT {
                     state.limit += 1;
@@ -165,8 +181,10 @@ impl Permit<'_> {
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap().in_flight -= 1;
-        self.0.changed.notify_waiters();
+        let mut state = ADMISSION.lock().unwrap();
+        state.in_flight -= 1;
+        state.groups.get_mut(self.0).unwrap().in_flight -= 1;
+        CHANGED.notify_waiters();
     }
 }
 
@@ -186,100 +204,107 @@ fn priority_offset(purpose: ModelPurpose) -> i64 {
     }
 }
 
-impl Queue {
-    async fn acquire<'a>(
-        &'a self,
-        group: &str,
-        scope: &str,
-        live: &LiveOutput,
-        call: ModelCall,
-        cancel: &CancellationToken,
-    ) -> Result<Permit<'a>> {
-        let start = Instant::now();
-        let queued_at = call.queued_at_ms.unwrap_or_else(now_ms).min(now_ms());
-        let ticket = {
-            let mut state = self.state.lock().unwrap();
-            let ticket = state.next_ticket;
-            state.next_ticket += 1;
-            state.waiting.insert(
+async fn acquire<'a>(
+    group: &'a str,
+    scope: &str,
+    live: &LiveOutput,
+    call: ModelCall,
+    cancel: &CancellationToken,
+) -> Result<Permit<'a>> {
+    let start = Instant::now();
+    let queued_at = call.queued_at_ms.unwrap_or_else(now_ms).min(now_ms());
+    let ticket = {
+        let mut state = ADMISSION.lock().unwrap();
+        let ticket = state.next_ticket;
+        state.next_ticket += 1;
+        let slots = state.slots;
+        state
+            .groups
+            .entry(group.to_owned())
+            .or_insert_with(|| Queue::new(slots))
+            .waiting
+            .insert(
                 ticket,
                 queued_at.saturating_add(priority_offset(call.purpose)),
             );
-            ticket
-        };
-        let _waiter = Waiter {
-            queue: self,
-            ticket,
-        };
-        self.changed.notify_waiters();
-        loop {
-            let changed = self.changed.notified();
-            if cancel.is_cancelled() {
-                return Err(Error::new("cancelled"));
-            }
-            let now = now_ms();
-            let cooldown = {
-                let mut state = self.state.lock().unwrap();
-                if now >= state.cooldown_until_ms
-                    && state.in_flight < state.limit
-                    && state
-                        .waiting
-                        .iter()
-                        .min_by_key(|(_, order)| *order)
-                        .map(|(&id, _)| id)
-                        == Some(ticket)
-                {
-                    state.waiting.remove(&ticket);
-                    state.in_flight += 1;
-                    live.record_admission(CapacityAdmission {
-                        group: group.to_owned(),
-                        scope: scope.to_owned(),
-                        purpose: call.purpose,
-                        queued_ms: now.saturating_sub(queued_at).max(0) as u64,
-                        in_flight: state.in_flight,
-                        limit: state.limit,
-                    });
-                    self.changed.notify_waiters();
-                    return Ok(Permit(self));
-                }
-                (state.cooldown_until_ms > now).then_some(state.cooldown_until_ms)
-            };
-            let until = cooldown.unwrap_or_else(|| now.saturating_add(QUEUE_RECHECK_MS));
-            let delay = Duration::from_millis(until.saturating_sub(now) as u64);
-            let inline_left = INLINE_RUN_WAIT.saturating_sub(start.elapsed());
-            if call.park_run
-                && (inline_left.is_zero() || cooldown.is_some() && delay >= inline_left)
-            {
-                return Err(CapacityWait {
-                    group: group.to_owned(),
-                    queued_at_ms: queued_at,
-                    wake_at_ms: until,
-                    reason: if cooldown.is_some() {
-                        CapacityWaitReason::Cooldown
-                    } else {
-                        CapacityWaitReason::Queue
-                    },
-                }
-                .into_error());
-            }
-            let sleep = if call.park_run {
-                delay.min(inline_left)
+        ticket
+    };
+    let _waiter = Waiter { group, ticket };
+    CHANGED.notify_waiters();
+    loop {
+        let changed = CHANGED.notified();
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled"));
+        }
+        let now = now_ms();
+        let cooldown = {
+            let mut state = ADMISSION.lock().unwrap();
+            // A cooling service cannot block ready work from another service.
+            let next = if state.in_flight < state.slots {
+                state
+                    .groups
+                    .values()
+                    .filter(|queue| now >= queue.cooldown_until_ms && queue.in_flight < queue.limit)
+                    .flat_map(|queue| queue.waiting.iter())
+                    .min_by_key(|(id, order)| (**order, **id))
+                    .map(|(&id, _)| id)
             } else {
-                delay.min(INLINE_RUN_WAIT)
+                None
             };
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(Error::new("cancelled")),
-                _ = changed => {},
-                _ = tokio::time::sleep(sleep) => {},
+            if next == Some(ticket) {
+                state.in_flight += 1;
+                let (total_in_flight, total_limit) = (state.in_flight, state.slots);
+                let queue = state.groups.get_mut(group).unwrap();
+                queue.waiting.remove(&ticket);
+                queue.in_flight += 1;
+                live.record_admission(CapacityAdmission {
+                    group: group.to_owned(),
+                    scope: scope.to_owned(),
+                    purpose: call.purpose,
+                    queued_ms: now.saturating_sub(queued_at).max(0) as u64,
+                    in_flight: queue.in_flight,
+                    limit: queue.limit,
+                    total_in_flight,
+                    total_limit,
+                });
+                CHANGED.notify_waiters();
+                return Ok(Permit(group));
             }
+            let until = state.groups.get(group).unwrap().cooldown_until_ms;
+            (until > now).then_some(until)
+        };
+        let until = cooldown.unwrap_or_else(|| now.saturating_add(QUEUE_RECHECK_MS));
+        let delay = Duration::from_millis(until.saturating_sub(now) as u64);
+        let inline_left = INLINE_RUN_WAIT.saturating_sub(start.elapsed());
+        if call.park_run && (inline_left.is_zero() || cooldown.is_some() && delay >= inline_left) {
+            return Err(CapacityWait {
+                group: group.to_owned(),
+                queued_at_ms: queued_at,
+                wake_at_ms: until,
+                reason: if cooldown.is_some() {
+                    CapacityWaitReason::Cooldown
+                } else {
+                    CapacityWaitReason::Queue
+                },
+            }
+            .into_error());
+        }
+        let sleep = if call.park_run {
+            delay.min(inline_left)
+        } else {
+            delay.min(INLINE_RUN_WAIT)
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+            _ = changed => {},
+            _ = tokio::time::sleep(sleep) => {},
         }
     }
 }
 
 pub(crate) struct ScheduledModel {
     inner: Arc<dyn ModelBackend>,
-    queue: Arc<Queue>,
     group: String,
     scope: String,
     call: ModelCall,
@@ -297,7 +322,6 @@ impl ScheduledModel {
         };
         Arc::new(Self {
             inner,
-            queue: queue_for(&group),
             group,
             scope: scope.into(),
             call,
@@ -323,20 +347,18 @@ impl ScheduledModel {
         } else {
             0
         };
-        let permit = self
-            .queue
-            .acquire(
-                &self.group,
-                &self.scope,
-                live,
-                ModelCall {
-                    purpose,
-                    park_run,
-                    queued_at_ms: (queued_at > 0).then_some(queued_at),
-                },
-                &cancel,
-            )
-            .await?;
+        let permit = acquire(
+            &self.group,
+            &self.scope,
+            live,
+            ModelCall {
+                purpose,
+                park_run,
+                queued_at_ms: (queued_at > 0).then_some(queued_at),
+            },
+            &cancel,
+        )
+        .await?;
         let request = async {
             if streamed {
                 self.inner
@@ -395,8 +417,7 @@ impl ModelBackend for ScheduledModel {
         let live = LiveOutput::internal();
         let _permit = tokio::time::timeout(
             INLINE_RUN_WAIT,
-            self.queue
-                .acquire(&self.group, &self.scope, &live, call, &cancel),
+            acquire(&self.group, &self.scope, &live, call, &cancel),
         )
         .await
         .map_err(|_| ModelServiceError {

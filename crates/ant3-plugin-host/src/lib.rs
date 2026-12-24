@@ -23,7 +23,7 @@ use std::{
 pub use ant3_plugin_api::{Output, StaticPlugin};
 
 mod model_capacity;
-pub use model_capacity::{ModelCall, configure_model_capacity};
+pub use model_capacity::{ModelCall, configure_model_capacity, configure_model_slots};
 mod transport;
 pub use transport::HostedTransport;
 mod workspace_lock;
