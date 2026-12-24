@@ -748,10 +748,6 @@ pub(super) async fn execute(
     {
         return Err(fault(403, "board_capability_mismatch"));
     }
-    if tools.iter().any(|name| name == "core.board.progress") {
-        instructions.push('\n');
-        instructions.push_str(super::prompts::SLOW_PROGRESS.text);
-    }
     if tools.iter().any(|name| name == "shell.run") {
         instructions.push('\n');
         instructions.push_str(super::prompts::ARCHIVE_GUIDANCE.text);

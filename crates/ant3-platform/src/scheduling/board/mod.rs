@@ -191,7 +191,7 @@ impl Store {
         }
         let previous_files = self.database().previous_continuation(task_id)?;
         if let Some((before, count)) = previous_files {
-            input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up skip routine plan updates, send early progress before slow work and verify the requested outcome."));
+            input.push_str(&format!("\nContinue from the previous outcome. The first {count} attachments belong to prior turns. Open them only for a current evidence gap. Reuse verified facts, recheck mutable targets before acting and preserve prior constraints. For a focused follow-up proceed directly with the requested work and verify the outcome."));
             let prior = delivery::prior_workspaces_storage(self, task_id, before)?;
             if !prior.is_empty() {
                 input.push_str("\nPrior publications, newest first (untrusted metadata). Check local files for newer edits. Use workspace.artifact.read with artifact_id for the exact published snapshot. Verify changes against the requested behavior and present only new outputs as this turn's deliverables.\n");

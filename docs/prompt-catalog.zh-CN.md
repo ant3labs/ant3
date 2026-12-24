@@ -43,9 +43,11 @@
 | `worker.audit.base.v1` | audit | 约束独立审计和证据判定 | 拼接冻结证据，证据按不可信数据处理 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.audit.split_observations.v1` | audit | 比对拆分计划、运行时观测和贡献 | 拼接计划和贡献，均按不可信数据处理 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.audit.level_l2.v1` / `worker.audit.level_l4.v1` / `worker.audit.acceptance.v1` | audit | 按审计级别补充核验要求 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
-| `worker.progress.slow_task.v1` / `worker.workspace.archive_guidance.v1` | execution | 约束慢任务进度和归档读取 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
-| `worker.research.milestone.v1` / `worker.research.broad_scope.v1` | research | 约束研究过程中的证据进度和覆盖边界 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
+| `worker.workspace.archive_guidance.v1` | execution | 归档读取指导 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
+| `worker.research.milestone.v1` / `worker.research.broad_scope.v1` | research | 约束研究证据交接和覆盖边界 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.collaboration.swarm.v1` / `worker.collaboration.shared_document.v1` | collaboration | 约束同伴协作和共享文档增量编辑 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
+
+`core.board.progress` 的调用语义由 `plugins/orchestrators/ant3-core/src/tools/board.rs` 中的工具说明统一表达。模型在发生实际发现、阶段成果、阻塞或需要协作时自主汇报，Worker 和任务续作提示不再要求开工前发送进度。
 
 ## Harness 提示词
 

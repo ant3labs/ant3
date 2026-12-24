@@ -29,7 +29,7 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         4 => (
             "core.board.progress",
-            "Report concrete progress, findings or blockers on your claimed task. This records progress, not completion or human approval. Update at meaningful milestones.",
+            "Share a material finding, completed milestone, observed blocker or concrete coordination need from your current work when it helps the user or peers act. Begin the work directly; the runtime reports start and execution activity. Announcements of intended steps and repeated status updates add no progress. For short tasks return the completed result directly. Completion and human approval are separate board states.",
             json!({"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_PROGRESS_BYTES}},"required":["message"]}),
         ),
         5 => (
