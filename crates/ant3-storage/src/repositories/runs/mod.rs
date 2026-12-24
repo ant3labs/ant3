@@ -15,6 +15,7 @@ pub type ClaimCandidate = (
     Option<String>,
     bool,
     Option<String>,
+    Option<i64>,
 );
 
 mod claims;

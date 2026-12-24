@@ -140,7 +140,8 @@ CREATE TABLE IF NOT EXISTS model_services (
     is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
     default_model TEXT,
     reasoning TEXT NOT NULL DEFAULT '{}',
-    options TEXT NOT NULL DEFAULT '{}'
+    options TEXT NOT NULL DEFAULT '{}',
+    capacity TEXT NOT NULL DEFAULT '{}'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS model_services_one_default
 ON model_services(is_default) WHERE is_default = 1;

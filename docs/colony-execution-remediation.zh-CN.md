@@ -1,6 +1,6 @@
 # Ant³ 蚁群执行稳定性整改方案
 
-2026-12-24 · 第一批已实现，后续批次待实施
+2026-12-24 · 第一、二批已实现，第三批待实施
 
 ## 1. 目标与事故基线
 
@@ -103,6 +103,8 @@ Qwen 的应用内子任务调度低于 0.4 秒。专题并发启动后，已完�
 | 按依赖传播失败并保留可交付成果 | `ant3-core` · [plugins/orchestrators/ant3-core/src/scheduling/settlement.rs](../plugins/orchestrators/ant3-core/src/scheduling/settlement.rs)、[protocol/board.rs](../plugins/orchestrators/ant3-core/src/protocol/board.rs)；`ant3-platform` · [board/mod.rs](../crates/ant3-platform/src/scheduling/board/mod.rs#L1757)；`ant3-storage` · [board_transitions.rs](../crates/ant3-storage/src/repositories/board_transitions.rs)、[board_reconcile.rs](../crates/ant3-storage/src/repositories/board_reconcile.rs) | 修改 `retry_claimed`、`parent_action` 及其 Platform 调用，按可恢复性、依赖必要性和已保存成果决定等待、部分交付或阻塞。退避类容量错误从执行质量扣分中排除。只有现有分工契约无法表达依赖必要性时，才扩展 Core 协议与 Storage 读写；显式取消与暂存任务仍走其既有状态转换。 |
 
 ### 6.2 第二批 · 模型服务容量
+
+内核以服务地址作为默认容量组，也接受服务级 `capacity.group` 和 `capacity.max_concurrent`。数据库升级到版本 49 时保留现有服务配置，默认额度从 2 开始。容量不足和限流按组退避，成功后逐步恢复。等待超过 5 秒的原生 Run 使用持久化等待和原租约恢复路径。时间线展示持久化等待，运行事件记录获得名额时的队列耗时和额度。
 
 | 改动 | Cargo crate 与文件 | 要改的行为 |
 | --- | --- | --- |

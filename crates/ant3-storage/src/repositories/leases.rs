@@ -306,6 +306,7 @@ impl crate::Database {
                 question,
                 operator_resume,
                 wait_reason,
+                model_queued_at_ms,
             )) = candidate
             else {
                 if request.remote {
@@ -367,6 +368,7 @@ impl crate::Database {
                 "question_timed_out":timed_out,
                 "operator_resume":operator_resume,
                 "wait_reason":wait_reason,
+                "model_queued_at_ms":model_queued_at_ms,
             });
             if let Some(task_id) = task.as_deref() {
                 payload["task_id"] = json!(task_id);

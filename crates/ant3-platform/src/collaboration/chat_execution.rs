@@ -449,6 +449,9 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         "execution.started" | "execution.model_started" | "execution.model_progress" => {
             Action::new("hidden", "")
         }
+        "run.waiting" if body["reason"] == "model_capacity" => {
+            Action::new("activity", "等待模型容量")
+        }
         "run.waiting" if body["reason"] == "model_recovery" => {
             Action::new("activity", "模型响应中断，等待恢复")
                 .section("错误", error(&body["error"]), false)

@@ -1,5 +1,6 @@
 use super::recovery::core_error;
 use super::*;
+use ant3_plugin_api::model::{CapacityWait, ModelPurpose};
 
 fn run_delivery_id(run: &str, resume_count: u32) -> String {
     if resume_count == 0 {
@@ -203,6 +204,18 @@ impl Model for StreamingModel {
                 result=&mut future=>Some(result),
                 _=timer.tick()=>None,
             };
+            if let Some(admission) = live.take_admission() {
+                observation(
+                    self.store.record(
+                        "execution.model_admitted",
+                        &self.run,
+                        json!({
+                            "generation":generation,"admission":admission,
+                        }),
+                    ),
+                    "model_admitted",
+                )?;
+            }
             let text = live.text_so_far();
             if !live.is_internal() && text.len() > offset {
                 observation(
@@ -216,7 +229,12 @@ impl Model for StreamingModel {
                 offset = text.len();
             }
             if let Some(result) = outcome {
-                if !live.is_internal() {
+                if !live.is_internal()
+                    && !result
+                        .as_ref()
+                        .err()
+                        .is_some_and(|error| error.code == CapacityWait::ERROR_CODE)
+                {
                     observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
                 }
                 if let (Some(root), Ok(reply)) = (&root, &result) {
@@ -696,7 +714,19 @@ pub(super) async fn execute(
         Arc::new(StreamingModel {
             frames: frames.clone(),
             provider: plugin_host
-                .activate_model(ant3_models::plugin(provider?), run)
+                .activate_model_for(
+                    ant3_models::plugin(provider?),
+                    run,
+                    ant3_plugin_host::ModelCall {
+                        purpose: if phase == "integrate" || root && phase == "swarm" {
+                            ModelPurpose::Summary
+                        } else {
+                            ModelPurpose::Execution
+                        },
+                        park_run: true,
+                        queued_at_ms: work["model_queued_at_ms"].as_i64(),
+                    },
+                )
                 .map_err(|error| fault(500, &error))?,
             workspace: workspace
                 .clone()
@@ -1057,6 +1087,8 @@ pub(super) async fn execute(
         json!(
             "The user answered your question. Continue the same task with the answer and the recorded tool results."
         )
+    } else if work["wait_reason"] == "model_capacity" {
+        json!("Continue from the saved model step.")
     } else if work["wait_reason"] == "model_recovery" {
         json!(
             "The previous model response was interrupted. Continue this task from its recorded results and any useful draft text. Complete only outstanding work, and do not repeat effects that already have receipts."
@@ -1077,7 +1109,9 @@ pub(super) async fn execute(
             event: HarnessEvent {
                 source: "platform".into(),
                 id: run_delivery_id(run, resume_count),
-                payload: json!({"text":text,"durable_model_recovery":true}),
+                payload: json!({"text":text,"durable_model_recovery":true,
+                    "resume_model_capacity":work["wait_reason"] == "model_capacity"
+                        && work["operator_resume"] != true && work["user_answered"] != true}),
             },
             model: "selected".into(),
             cancel: cancel.clone(),

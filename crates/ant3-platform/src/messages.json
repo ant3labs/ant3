@@ -362,6 +362,17 @@
     "ru": "Выполнение не завершено",
     "sv": "Körningen slutfördes inte"
   },
+  "等待模型容量": {
+    "en": "Waiting for model capacity",
+    "es": "Esperando capacidad del modelo",
+    "pt-BR": "Aguardando capacidade do modelo",
+    "fr": "En attente de capacité du modèle",
+    "de": "Warte auf Modellkapazität",
+    "ja": "モデルの空き容量を待っています",
+    "ko": "모델 처리 용량을 기다리는 중",
+    "ru": "Ожидание свободной мощности модели",
+    "sv": "Väntar på modellkapacitet"
+  },
   "模型响应中断，等待恢复": {
     "en": "Model response interrupted, waiting to resume",
     "es": "Respuesta del modelo interrumpida, a la espera de reanudar",

@@ -78,9 +78,15 @@ impl Router {
         })
     }
     pub fn with_model(model: Arc<dyn Model>) -> PResult<Self> {
-        let hosted =
-            ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "preset-router")
-                .map_err(|error| fault(500, &error))?;
+        let hosted = ant3_plugin_host::HostedModel::new_for(
+            ant3_models::plugin(model),
+            "preset-router",
+            ant3_plugin_host::ModelCall {
+                purpose: ant3_plugin_api::model::ModelPurpose::Routing,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| fault(500, &error))?;
         Ok(Self {
             model: Some(Arc::new(hosted)),
             acp_executors: Default::default(),

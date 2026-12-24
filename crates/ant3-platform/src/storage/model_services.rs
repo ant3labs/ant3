@@ -1,6 +1,7 @@
 //! Persisted model services and the revisioned runtime provider cache.
 use crate::store::Store;
 use ant3_models::Protocol;
+use ant3_plugin_api::model::CapacitySettings;
 use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,7 @@ pub struct ModelServiceInput {
     pub reasoning: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub options: BTreeMap<String, ant3_models::ModelOptions>,
+    pub capacity: Option<CapacitySettings>,
 }
 
 impl ModelServiceInput {
@@ -37,6 +39,7 @@ pub(super) fn load(
     records: Vec<ant3_storage::repositories::models::ModelServiceRecord>,
 ) -> PResult<ant3_models::Models> {
     let mut models = ant3_models::Models::default();
+    let mut limits = BTreeMap::<String, usize>::new();
     for row in records {
         let protocol = serde_json::from_value(json!(row.protocol))?;
         let model = row.default_model;
@@ -48,19 +51,31 @@ pub(super) fn load(
         if options.reasoning.is_empty() {
             options.reasoning = reasoning.get(&model).cloned().unwrap_or_default();
         }
+        let capacity: CapacitySettings = serde_json::from_str(&row.capacity)?;
+        if !capacity.is_valid() {
+            return Err(fault(400, "invalid_model_capacity"));
+        }
         let provider = ant3_models::Provider::new_with_options(
             protocol,
             model.clone(),
             row.base_url,
             row.api_key,
             options,
-        )?;
+        )?
+        .with_capacity(&capacity);
+        if let Some(limit) = capacity.max_concurrent {
+            limits
+                .entry(provider.capacity_group().to_owned())
+                .and_modify(|current| *current = (*current).min(limit))
+                .or_insert(limit);
+        }
         let protocol = provider.protocol.clone();
         models.set_provider(provider)?;
         if row.is_default {
             models.preferred = Some(models.get(&protocol)?);
         }
     }
+    ant3_plugin_host::configure_model_capacity(limits);
     Ok(models)
 }
 
@@ -143,6 +158,7 @@ impl Store {
                 api_key: Some(provider.key_for_storage().to_owned()),
                 reasoning: BTreeMap::new(),
                 options: BTreeMap::new(),
+                capacity: None,
             },
             Some(id),
         )
@@ -181,6 +197,7 @@ impl Store {
             api_key,
             reasoning: BTreeMap::new(),
             options: BTreeMap::new(),
+            capacity: None,
         })
     }
 
@@ -189,6 +206,13 @@ impl Store {
     }
 
     fn save_service(&self, input: ModelServiceInput, startup_id: Option<&str>) -> PResult<()> {
+        if input
+            .capacity
+            .as_ref()
+            .is_some_and(|capacity| !capacity.is_valid())
+        {
+            return Err(fault(400, "invalid_model_capacity"));
+        }
         let protocol = json!(input.protocol);
         let name = input.name.trim();
         let base = input.base_url.trim().trim_end_matches('/');
@@ -288,6 +312,11 @@ impl Store {
         }
         let reasoning_json = json!(input.reasoning).to_string();
         let options_json = json!(input.options).to_string();
+        let capacity_json = input
+            .capacity
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         self.save_model_service_record(&ant3_storage::repositories::models::ModelServiceWrite {
             id: &id,
             protocol: protocol.as_str().unwrap_or_default(),
@@ -298,13 +327,10 @@ impl Store {
             default_model,
             reasoning: &reasoning_json,
             options: &options_json,
+            capacity: capacity_json.as_deref(),
             is_default: startup_id.is_none() || self.startup_default_id() == startup_id,
         })?;
-        let current = load(self.model_service_records()?)?;
-        let mut cache = self.model_services.lock().unwrap();
-        cache.1 = current;
-        cache.0 += 1;
-        Ok(())
+        self.refresh_model_services()
     }
 
     pub fn update_model_service(&self, id: &str, delete: bool) -> PResult<()> {
@@ -316,9 +342,12 @@ impl Store {
         } else {
             self.set_default_model_service(id)?;
         }
-        let current = load(self.model_service_records()?)?;
+        self.refresh_model_services()
+    }
+
+    fn refresh_model_services(&self) -> PResult<()> {
         let mut cache = self.model_services.lock().unwrap();
-        cache.1 = current;
+        cache.1 = load(self.model_service_records()?)?;
         cache.0 += 1;
         Ok(())
     }
@@ -328,6 +357,22 @@ impl Store {
         input: ModelServiceInput,
     ) -> PResult<ant3_models::Provider> {
         let base = input.base_url.trim().trim_end_matches('/');
+        let capacity = match &input.capacity {
+            Some(settings) => settings.clone(),
+            None => input
+                .id
+                .as_deref()
+                .map(|id| self.database().provider_fields(id))
+                .transpose()?
+                .flatten()
+                .filter(|saved| saved.base_url.trim_end_matches('/') == base)
+                .map(|saved| serde_json::from_str(&saved.capacity))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        if !capacity.is_valid() {
+            return Err(fault(400, "invalid_model_capacity"));
+        }
         let model = input
             .selected_model()?
             .or_else(|| input.models.first().map(String::as_str))
@@ -358,7 +403,8 @@ impl Store {
             base.into(),
             key,
             options,
-        )?)
+        )?
+        .with_capacity(&capacity))
     }
 
     pub fn model_services(&self) -> PResult<Vec<Value>> {
@@ -370,11 +416,12 @@ impl Store {
                     serde_json::from_str(&record.reasoning).unwrap_or_default();
                 let options: BTreeMap<String, ant3_models::ModelOptions> =
                     serde_json::from_str(&record.options).unwrap_or_default();
+                let capacity: CapacitySettings = serde_json::from_str(&record.capacity)?;
                 Ok(
                     json!({"id":record.id,"protocol":record.protocol,"name":record.name,
                     "base_url":record.base_url,"models":models,"has_key":record.has_key,
                     "is_default":record.is_default,"default_model":record.default_model,
-                    "reasoning":reasoning,"options":options}),
+                    "reasoning":reasoning,"options":options,"capacity":capacity}),
                 )
             })
             .collect()

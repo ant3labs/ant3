@@ -16,6 +16,7 @@ pub struct ModelServiceRecord {
     pub api_key: String,
     pub reasoning: String,
     pub options: String,
+    pub capacity: String,
 }
 
 pub struct ModelServiceWrite<'a> {
@@ -28,10 +29,18 @@ pub struct ModelServiceWrite<'a> {
     pub default_model: &'a str,
     pub reasoning: &'a str,
     pub options: &'a str,
+    pub capacity: Option<&'a str>,
     pub is_default: bool,
 }
 
-pub type ProviderFields = (String, String, String, String, String);
+pub struct ProviderFields {
+    pub protocol: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: String,
+    pub options: String,
+    pub capacity: String,
+}
 
 pub fn provider_fields_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -39,16 +48,13 @@ pub fn provider_fields_tx(
 ) -> PResult<Option<ProviderFields>> {
     Ok(tx
         .query_row(
-            "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
+            "SELECT protocol,base_url,api_key,models,options,capacity FROM model_services WHERE id=?",
             [id],
             |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+                Ok(ProviderFields {
+                    protocol: row.get(0)?, base_url: row.get(1)?, api_key: row.get(2)?,
+                    models: row.get(3)?, options: row.get(4)?, capacity: row.get(5)?,
+                })
             },
         )
         .optional()?)
@@ -67,6 +73,7 @@ fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelServiceRecord> {
         api_key: row.get(8)?,
         reasoning: row.get(9)?,
         options: row.get(10)?,
+        capacity: row.get(11)?,
     })
 }
 
@@ -75,16 +82,13 @@ impl Database {
         let connection = self.lock()?;
         Ok(connection
             .query_row(
-                "SELECT protocol,base_url,api_key,models,options FROM model_services WHERE id=?",
+                "SELECT protocol,base_url,api_key,models,options,capacity FROM model_services WHERE id=?",
                 [id],
                 |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
+                    Ok(ProviderFields {
+                        protocol: row.get(0)?, base_url: row.get(1)?, api_key: row.get(2)?,
+                        models: row.get(3)?, options: row.get(4)?, capacity: row.get(5)?,
+                    })
                 },
             )
             .optional()?)
@@ -115,7 +119,7 @@ impl Database {
         let connection = self.lock()?;
         let mut query = connection.prepare(
             "SELECT id,protocol,name,base_url,models,api_key != '',is_default,
-                    default_model,api_key,reasoning,options
+                    default_model,api_key,reasoning,options,capacity
              FROM model_services ORDER BY is_default,rowid",
         )?;
         Ok(query
@@ -131,7 +135,7 @@ impl Database {
         Ok(connection
             .query_row(
                 "SELECT id,protocol,name,base_url,models,api_key != '',is_default,
-                        default_model,api_key,reasoning,options
+                        default_model,api_key,reasoning,options,capacity
                  FROM model_services WHERE protocol=?
                  ORDER BY is_default DESC,rowid DESC LIMIT 1",
                 [protocol],
@@ -173,7 +177,7 @@ impl Database {
         self.immediate_transaction(|tx| {
             let updated = tx.execute(
                 "UPDATE model_services SET protocol=?,name=?,base_url=?,models=?,api_key=?,
-                    default_model=?,reasoning=?,options=? WHERE id=?",
+                    default_model=?,reasoning=?,options=?,capacity=coalesce(?,capacity) WHERE id=?",
                 params![
                     input.protocol,
                     input.name,
@@ -183,14 +187,15 @@ impl Database {
                     input.default_model,
                     input.reasoning,
                     input.options,
+                    input.capacity,
                     input.id
                 ],
             )?;
             if updated == 0 {
                 tx.execute(
                     "INSERT INTO model_services(id,protocol,name,base_url,models,api_key,
-                        default_model,reasoning,options,is_default)
-                     VALUES(?,?,?,?,?,?,?,?,?, ? AND NOT EXISTS(
+                        default_model,reasoning,options,capacity,is_default)
+                     VALUES(?,?,?,?,?,?,?,?,?, coalesce(?, '{}'), ? AND NOT EXISTS(
                         SELECT 1 FROM model_services WHERE is_default=1))
                      ON CONFLICT(id) DO NOTHING",
                     params![
@@ -203,6 +208,7 @@ impl Database {
                         input.default_model,
                         input.reasoning,
                         input.options,
+                        input.capacity,
                         input.is_default
                     ],
                 )?;

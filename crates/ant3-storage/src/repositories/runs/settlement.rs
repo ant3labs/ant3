@@ -2,7 +2,7 @@
 
 use super::state::{finish_context_tx, paused_tx, resume_count_tx, set_waiting_tx};
 use crate::PResult;
-use ant3_plugin_api::model::FailureKind;
+use ant3_plugin_api::model::{CapacityWait, FailureKind};
 use serde_json::{Value, json};
 
 const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
@@ -29,6 +29,8 @@ pub fn finish_run_tx(
         report
     };
     let pause_requested = paused_tx(tx, run)?;
+    let capacity_checkpoint = report["error"]["code"] == CapacityWait::ERROR_CODE
+        && report["metadata"]["model_retry_checkpoint"] == true;
 
     // Preserve outcome_unknown in the session-facing report while turning a
     // controlled stop into an explicit partial-effects marker.
@@ -55,7 +57,7 @@ pub fn finish_run_tx(
     if pause_requested
         && !cancelled
         && !outcome_unknown(&report)
-        && (state == "completed" || report["error"]["code"] == "cancelled")
+        && (state == "completed" || report["error"]["code"] == "cancelled" || capacity_checkpoint)
     {
         if let Some(fields) = report.as_object_mut() {
             fields.remove("error");
@@ -107,6 +109,22 @@ pub fn finish_run_tx(
         if cancelled {
             state = "cancelled";
             report["error"] = json!({"code":"cancelled"});
+        } else if capacity_checkpoint && !pause_requested {
+            if has_unconfirmed_effects(&report) {
+                state = "interrupted";
+            } else {
+                let wait: CapacityWait =
+                    serde_json::from_value(report["error"]["details"].clone())?;
+                report["wait"] = json!({
+                    "wake_at_ms":wait.wake_at_ms,"reason":"model_capacity",
+                    "group":wait.group,"capacity_reason":wait.reason,"queued_at_ms":wait.queued_at_ms,
+                });
+                set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
+                let mut event = report["wait"].clone();
+                event["instance_id"] = json!(agent);
+                crate::repositories::events::append_tx(tx, "run.waiting", run, &event, at)?;
+                return Ok(());
+            }
         } else if !pause_requested && let Some(wake_at) = model_recovery_deadline(&report, at) {
             let attempts = report["model_recovery_attempts"]
                 .as_u64()
@@ -116,6 +134,9 @@ pub fn finish_run_tx(
             report["model_recovery_attempts"] = json!(attempts);
             report["wait"] =
                 json!({"wake_at_ms":wake_at,"reason":"model_recovery","model_failure":kind});
+            if let Some(group) = report["error"]["details"]["capacity_group"].as_str() {
+                report["wait"]["group"] = json!(group);
+            }
             set_waiting_tx(tx, run, &report, Some(wake_at))?;
             crate::repositories::events::append_tx(
                 tx,
@@ -163,11 +184,7 @@ fn model_recovery_deadline(report: &Value, at: i64) -> Option<i64> {
     if !FailureKind::from_details(details)?.can_resume() {
         return None;
     }
-    if report["observations"].as_array().is_some_and(|items| {
-        items.iter().any(|item| {
-            item["receipt"]["effect"] == "unknown" || item["receipt"]["execution"] == "unknown"
-        })
-    }) {
+    if has_unconfirmed_effects(report) {
         return None;
     }
     let attempts = report["model_recovery_attempts"]
@@ -175,8 +192,22 @@ fn model_recovery_deadline(report: &Value, at: i64) -> Option<i64> {
         .unwrap_or_default();
     let delay = *MODEL_RECOVERY_DELAYS_SECONDS.get(usize::try_from(attempts).ok()?)?;
     let retry_after = details["retry_after_seconds"].as_u64().unwrap_or_default();
-    (retry_after <= MAX_AUTOMATIC_RETRY_AFTER_SECONDS)
-        .then(|| at.saturating_add((delay.max(retry_after) * 1000) as i64))
+    (retry_after <= MAX_AUTOMATIC_RETRY_AFTER_SECONDS).then(|| {
+        at.saturating_add((delay.max(retry_after) * 1000) as i64)
+            .max(
+                details["capacity_cooldown_until_ms"]
+                    .as_i64()
+                    .unwrap_or_default(),
+            )
+    })
+}
+
+fn has_unconfirmed_effects(report: &Value) -> bool {
+    report["observations"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item["receipt"]["effect"] == "unknown" || item["receipt"]["execution"] == "unknown"
+        })
+    })
 }
 
 fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<Value> {

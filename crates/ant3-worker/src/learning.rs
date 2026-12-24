@@ -39,7 +39,10 @@ fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
         if !failed && matches!(tool, "web.read" | "web.search" | "browser") {
             continue;
         }
-        if !failed && matches!(tool, "shell.run" | "shell.start" | "shell.session") && exit != Some(0) {
+        if !failed
+            && matches!(tool, "shell.run" | "shell.start" | "shell.session")
+            && exit != Some(0)
+        {
             continue;
         }
         let mut entry = json!({"index": index, "tool": tool, "failed": failed, "exit": exit, "error": error.filter(|value| safe(value, 80))});
@@ -88,7 +91,9 @@ pub(super) async fn extract(
         turns: Vec::new(),
     };
     let guard = cancel.clone().drop_guard();
-    let live = LiveOutput::internal().with_max_output_tokens(640);
+    let live = LiveOutput::internal()
+        .with_max_output_tokens(640)
+        .with_purpose(ant3_plugin_api::model::ModelPurpose::Learning);
     let reply = tokio::select! {
         biased;
         _=cancel.cancelled()=>return Ok(0),

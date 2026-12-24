@@ -146,7 +146,7 @@ fn model_provider_from_fields(
     choice: &ModelChoice,
     saved: Option<ant3_storage::repositories::models::ProviderFields>,
 ) -> PResult<Arc<ant3_models::Provider>> {
-    let Some((protocol, base, key, models, options)) = saved else {
+    let Some(saved) = saved else {
         let provider = store
             .startup_models
             .get(&choice.service)
@@ -156,22 +156,25 @@ fn model_provider_from_fields(
         }
         return Ok(provider.clone());
     };
-    if !serde_json::from_str::<Vec<String>>(&models)?.contains(&choice.model) {
+    if !serde_json::from_str::<Vec<String>>(&saved.models)?.contains(&choice.model) {
         return Err(fault(400, "preset_model_not_available"));
     }
     let options = serde_json::from_str::<
         std::collections::BTreeMap<String, ant3_models::ModelOptions>,
-    >(&options)
+    >(&saved.options)
     .unwrap_or_default()
     .remove(&choice.model)
     .unwrap_or_default();
-    Ok(Arc::new(ant3_models::Provider::new_with_options(
-        serde_json::from_value(json!(protocol))?,
-        choice.model.clone(),
-        base,
-        key,
-        options,
-    )?))
+    Ok(Arc::new(
+        ant3_models::Provider::new_with_options(
+            serde_json::from_value(json!(saved.protocol))?,
+            choice.model.clone(),
+            saved.base_url,
+            saved.api_key,
+            options,
+        )?
+        .with_capacity(&serde_json::from_str(&saved.capacity)?),
+    ))
 }
 
 pub(super) fn refresh_organization_locks(definition: &mut Value) {

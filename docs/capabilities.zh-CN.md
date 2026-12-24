@@ -239,6 +239,7 @@ crates/
 ├── ant3-plugin-host/
 │   ├── src/
 │   │   ├── lib.rs
+│   │   ├── model_capacity.rs
 │   │   ├── transport.rs
 │   │   └── workspace_lock.rs
 │   └── Cargo.toml
@@ -320,6 +321,7 @@ crates/
 │   │       ├── upgrade-46.sql
 │   │       ├── upgrade-47.sql
 │   │       ├── upgrade-48.sql
+│   │       ├── upgrade-49.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── registry/

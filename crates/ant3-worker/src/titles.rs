@@ -37,9 +37,15 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
         [..request.floor_char_boundary(crate::orchestration::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
         Some(model) => {
-            let hosted =
-                ant3_plugin_host::HostedModel::new(ant3_models::plugin(model), "board-title")
-                    .map_err(|error| ant3_storage::error::fault(500, &error))?;
+            let hosted = ant3_plugin_host::HostedModel::new_for(
+                ant3_models::plugin(model),
+                &job.task,
+                ant3_plugin_host::ModelCall {
+                    purpose: ant3_plugin_api::model::ModelPurpose::Title,
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| ant3_storage::error::fault(500, &error))?;
             generate(&hosted, request, &job.attachments).await
         }
         None => None,

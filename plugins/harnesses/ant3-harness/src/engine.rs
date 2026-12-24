@@ -1,7 +1,7 @@
 //! Bounded model/tool execution and durable session settlement.
 use crate::context::SessionBudget;
 use crate::*;
-use ant3_plugin_api::model::FailureKind;
+use ant3_plugin_api::model::{CapacityWait, FailureKind, ModelPurpose};
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -398,9 +398,11 @@ impl Ant {
             return Err(Error::new("session_busy"));
         }
         let durable_model_recovery = event.payload["durable_model_recovery"] == true;
+        let resume_model_capacity = event.payload["resume_model_capacity"] == true;
         let mut fingerprint_input = event.payload.clone();
         if let Some(object) = fingerprint_input.as_object_mut() {
             object.remove("durable_model_recovery");
+            object.remove("resume_model_capacity");
         }
         let fingerprint = fingerprint_input.to_string();
         // A retry may follow a lost host acknowledgement. Replay any successful
@@ -438,9 +440,11 @@ impl Ant {
         }
         session.active_run = Some(ctx.run_id.clone());
         session.active_delivery = Some(delivery.clone());
-        session.active_start = session.turns.len();
         session.inputs.insert(delivery.clone(), fingerprint);
-        session.turns.push(Turn::User(request.text));
+        if !resume_model_capacity || session.turns.is_empty() {
+            session.active_start = session.turns.len();
+            session.turns.push(Turn::User(request.text));
+        }
         if let Some(context) = event.payload.get("model_context").filter(|v| !v.is_null()) {
             session.turns.push(Turn::Context(context.clone()));
         }
@@ -591,13 +595,18 @@ impl Ant {
                             });
                             session.checkpoint(store, session_id).await?;
                             self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
-                            let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64);
+                            let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64)
+                                .with_purpose(ModelPurpose::Compaction);
                             internal.set_metadata(self.call_metadata(&session, &[], "compaction")?);
                             let began = Instant::now();
                             let outcome = tokio::select! { biased;
                                 _=cancel.cancelled()=>Err(Error::new("cancelled")),
                                 r=tokio::time::timeout(self.remaining(start)?, model.complete(input,&internal,cancel.clone()))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
                             };
+                            if outcome.as_ref().err().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
+                                model_retry_checkpoint = durable_model_recovery;
+                                return outcome.map(|_| ());
+                            }
                             generation += began.elapsed();
                             self.trace(&ctx,"compaction_reply",json!({"reply":outcome.as_ref().ok(),"error":outcome.as_ref().err()})).await;
                             let reply = outcome.inspect_err(|error| {
@@ -731,6 +740,12 @@ impl Ant {
                         }
                     }
                 };
+                if outcome.as_ref().err().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
+                    // The prepared request is already in the append-only checkpoint.
+                    model_retry_checkpoint = durable_model_recovery;
+                    live_unreported = false;
+                    return outcome.map(|_| ());
+                }
                 generation += model_started.elapsed();
                 let reply = match outcome.and_then(|reply| {
                     // Reject the entire response before any call is admitted. An
@@ -1174,13 +1189,14 @@ impl Ant {
             }
             report.error.get_or_insert(error);
         } else if model_retry_checkpoint {
-            let _ = self.emit(
-                &ctx,
-                &sequence,
-                "model_response_interrupted",
-                json!({"error":report.error}),
-            )
-            .await;
+            if !report.error.as_ref().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
+                let _ = self.emit(
+                    &ctx,
+                    &sequence,
+                    "model_response_interrupted",
+                    json!({"error":report.error}),
+                ).await;
+            }
             return Ok(report);
         } else if report.wait.is_some() || report.question.is_some() {
             // The host publishes the wait after committing its scheduler state.

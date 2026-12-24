@@ -22,6 +22,8 @@ use std::{
 
 pub use ant3_plugin_api::{Output, StaticPlugin};
 
+mod model_capacity;
+pub use model_capacity::{ModelCall, configure_model_capacity};
 mod transport;
 pub use transport::HostedTransport;
 mod workspace_lock;
@@ -298,6 +300,15 @@ impl PluginHost {
     /// Typed model capabilities are authorized by plugin identity, independently
     /// of the JSON tool capability list.
     pub fn authorize_model(&self, grant: &PluginGrant, id: &str) -> Result<Arc<dyn ModelBackend>> {
+        self.authorize_model_for(grant, id, ModelCall::default())
+    }
+
+    fn authorize_model_for(
+        &self,
+        grant: &PluginGrant,
+        id: &str,
+        call: ModelCall,
+    ) -> Result<Arc<dyn ModelBackend>> {
         let plugin = self.authorized_plugin(grant, id)?;
         if !grant.capabilities.is_empty() {
             return Err("plugin_model_permission_denied".into());
@@ -305,6 +316,7 @@ impl PluginHost {
         plugin
             .plugin
             .model_backend()
+            .map(|backend| model_capacity::ScheduledModel::wrap(backend, &grant.run_id, call))
             .ok_or_else(|| "plugin_model_backend_missing".into())
     }
 
@@ -313,6 +325,15 @@ impl PluginHost {
         plugin: Arc<dyn Plugin>,
         run: &str,
     ) -> Result<Arc<dyn ModelBackend>> {
+        self.activate_model_for(plugin, run, ModelCall::default())
+    }
+
+    pub fn activate_model_for(
+        &mut self,
+        plugin: Arc<dyn Plugin>,
+        run: &str,
+        call: ModelCall,
+    ) -> Result<Arc<dyn ModelBackend>> {
         if run.trim().is_empty() {
             return Err("invalid_plugin_run_id".into());
         }
@@ -320,7 +341,7 @@ impl PluginHost {
         let grant = PluginGrant::for_run(run).plugin(&id);
         self.register(plugin)?;
         self.start(&id)?;
-        self.authorize_model(&grant, &id)
+        self.authorize_model_for(&grant, &id, call)
     }
 
     pub fn authorize_orchestrator(
@@ -530,8 +551,12 @@ pub struct HostedModel {
 
 impl HostedModel {
     pub fn new(plugin: Arc<dyn Plugin>, scope: &str) -> Result<Self> {
+        Self::new_for(plugin, scope, ModelCall::default())
+    }
+
+    pub fn new_for(plugin: Arc<dyn Plugin>, scope: &str, call: ModelCall) -> Result<Self> {
         let mut host = PluginHost::default();
-        let backend = host.activate_model(plugin, scope)?;
+        let backend = host.activate_model_for(plugin, scope, call)?;
         Ok(Self {
             _host: host,
             backend,

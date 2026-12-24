@@ -820,7 +820,7 @@ pub(super) async fn model_services(State(app): State<App>) -> PResult<Json<Value
 #[derive(serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub(super) enum ServiceChange {
-    Save(ModelServiceInput),
+    Save(Box<ModelServiceInput>),
     Import { import_startup: String },
 }
 
@@ -829,7 +829,7 @@ pub(super) async fn save_model_service(
     Json(input): Json<ServiceChange>,
 ) -> PResult<Json<Value>> {
     match input {
-        ServiceChange::Save(input) => app.store.save_model_service(input)?,
+        ServiceChange::Save(input) => app.store.save_model_service(*input)?,
         ServiceChange::Import { import_startup } => {
             app.store.import_startup_model(&import_startup)?
         }

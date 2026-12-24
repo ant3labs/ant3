@@ -3,7 +3,7 @@ use crate::config::{ModelOptions, mapped_reasoning_effort};
 use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
-    model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply},
+    model::{CapacitySettings, ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply},
     tool::Result,
 };
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ pub struct Provider {
     pub protocol: Protocol,
     pub model: String,
     pub base: String,
+    capacity_group: String,
     pub(crate) key: String,
     pub(crate) codex_config: bool,
     pub(crate) reasoning_effort: String,
@@ -72,6 +73,7 @@ impl Provider {
             protocol,
             model,
             base: base.trim_end_matches('/').into(),
+            capacity_group: format!("endpoint:{}", url.as_str().trim_end_matches('/')),
             key,
             codex_config: false,
             reasoning_effort,
@@ -88,12 +90,26 @@ impl Provider {
         }
     }
 
+    pub fn capacity_group(&self) -> &str {
+        &self.capacity_group
+    }
+
+    pub fn with_capacity(mut self, settings: &CapacitySettings) -> Self {
+        if let Some(group) = &settings.group {
+            self.capacity_group = format!("group:{group}");
+        }
+        self
+    }
+
     pub fn key_for_storage(&self) -> &str {
         &self.key
     }
 }
 #[async_trait::async_trait]
 impl ModelBackend for Provider {
+    fn capacity_group(&self) -> Option<&str> {
+        Some(self.capacity_group())
+    }
     fn context_budget(&self) -> ContextBudget {
         let mut budget = ContextBudget::default();
         if let Some(window) = self.options.context_window_tokens {

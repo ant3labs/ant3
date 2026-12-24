@@ -5,7 +5,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
@@ -61,6 +61,75 @@ impl FailureKind {
                 | Self::Transport
         )
     }
+}
+
+pub const DEFAULT_MODEL_CONCURRENCY: usize = 2;
+pub const MAX_MODEL_CONCURRENCY: usize = 256;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapacitySettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrent: Option<usize>,
+}
+
+impl CapacitySettings {
+    pub fn is_valid(&self) -> bool {
+        self.group
+            .as_deref()
+            .is_none_or(crate::identity::valid_name)
+            && self
+                .max_concurrent
+                .is_none_or(|limit| (1..=MAX_MODEL_CONCURRENCY).contains(&limit))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelPurpose {
+    #[default]
+    Execution,
+    Summary,
+    Routing,
+    Title,
+    Learning,
+    Compaction,
+    Probe,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapacityWaitReason {
+    Queue,
+    Cooldown,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CapacityWait {
+    pub group: String,
+    pub reason: CapacityWaitReason,
+    pub queued_at_ms: i64,
+    pub wake_at_ms: i64,
+}
+
+impl CapacityWait {
+    pub const ERROR_CODE: &str = "model_capacity_wait";
+
+    pub fn into_error(self) -> Error {
+        Error::new(Self::ERROR_CODE).explain("Waiting for model capacity", json!(self))
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CapacityAdmission {
+    pub group: String,
+    pub scope: String,
+    pub purpose: ModelPurpose,
+    pub queued_ms: u64,
+    pub in_flight: usize,
+    pub limit: usize,
 }
 
 pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;
@@ -165,6 +234,10 @@ pub trait ModelBackend: Send + Sync {
     fn metadata(&self) -> Value {
         Value::Null
     }
+    /// Stable capacity identity for invocations into a shared service.
+    fn capacity_group(&self) -> Option<&str> {
+        None
+    }
     /// `live` receives provider deltas as they arrive, so an interrupted call
     /// still has a durable prefix. Adapters that do not stream ignore it.
     async fn complete(
@@ -203,8 +276,28 @@ pub struct LiveOutput {
     internal: bool,
     max_output_tokens: Option<u64>,
     metadata: Mutex<Value>,
+    purpose: Option<ModelPurpose>,
+    admission: Mutex<Option<CapacityAdmission>>,
 }
 impl LiveOutput {
+    pub fn with_purpose(mut self, purpose: ModelPurpose) -> Self {
+        self.purpose = Some(purpose);
+        self
+    }
+
+    pub fn purpose(&self) -> Option<ModelPurpose> {
+        self.purpose
+    }
+
+    pub fn record_admission(&self, admission: CapacityAdmission) {
+        if let Ok(mut slot) = self.admission.lock() {
+            *slot = Some(admission);
+        }
+    }
+
+    pub fn take_admission(&self) -> Option<CapacityAdmission> {
+        self.admission.lock().ok()?.take()
+    }
     /// Internal model work must not publish text or reasoning to a chat surface.
     pub fn internal() -> Self {
         Self {

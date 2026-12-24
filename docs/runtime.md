@@ -38,6 +38,14 @@ A host that enables `Ant::with_timer_wait` exposes `session.wait`. The model cal
 
 The platform parks the Run in SQLite, keeps its task claim and releases its worker slot. When the deadline is due, it claims the same Run and continues in the same session with a fresh delivery ID. Earlier outcomes remain in the conversation and in the final Run report. Recovery can park a completed timer receipt after a crash between the session checkpoint and the scheduler write. A resumed delivery without an admitted turn can be queued again. A running tool with an uncertain result still uses interrupted recovery. Cancellation clears a parked timer and preserves previous receipts.
 
+## Model service admission
+
+The plugin host shares a process-local queue for each capacity group. Model services default to two concurrent inference requests per normalized base URL. Managed services can specify a shared group and an explicit ceiling. Execution, integration, routing, titles, learning, compaction and inference probes acquire a slot through the authorized backend. Among queued requests, integration and regular execution get earlier admission than auxiliary requests, with elapsed waiting time included in the order.
+
+Provider capacity and rate-limit responses reduce the group's active ceiling and pause new admissions. The cooldown observes `Retry-After` when present, with minimums of five seconds for capacity and ten seconds for rate limits. Three consecutive successes after the cooldown restore one slot, up to the configured ceiling. Permits are released on completion, failure, cancellation or future drop. The queue and its adaptive state are local to the running host process.
+
+A native Run that would spend more than five seconds waiting for capacity saves its session and parks with reason `model_capacity`. The existing lease transaction releases the worker slot. The persisted wait keeps the capacity group, queue timestamp and deadline. On re-claim, the Run continues without repeating confirmed tool operations or spending a provider recovery attempt on queue admission. Plain queue saturation is rechecked on a short timer. During a known cooldown the Run uses the cooldown deadline. External ACP model queues belong to their executors.
+
 ### Task questions and operator updates
 
 Native model runs can use `session.ask_user` to ask one question with up to five optional choices. Only the asking run parks. A reply targets its question ID and records the answer and wakeup in one transaction. The same run resumes with the answer and its existing receipts. Duplicate submissions share the original command receipt. On restart an answered turn can be queued again if no tool dispatch was recorded.
