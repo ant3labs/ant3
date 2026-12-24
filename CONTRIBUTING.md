@@ -45,11 +45,13 @@ python3 .github/scripts/render-progress.py --check
 python3 .github/scripts/check-boundaries.py
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo run --locked --example quickstart
+cargo run --locked --example quickstart --offline
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```
 
-Run `python3 .github/scripts/render-progress.py` after updating the implementation status JSON or changing the source tree under `crates/`. Format new Rust code with `rustfmt --edition 2024 path/to/file.rs` and keep formatting changes within the patch's scope. CI runs the checks above on Ubuntu with stable Rust. [Check workflow](.github/workflows/check.yml)
+Run `python3 .github/scripts/render-progress.py` after updating the implementation status JSON or changing the source tree under `crates/`. Format new Rust code with `rustfmt --edition 2024 path/to/file.rs` and keep formatting changes within the patch's scope.
+
+Pull requests into `main` run the capability index and boundary checks, Cargo check, and Clippy on Ubuntu. Changes limited to root or `docs/` Markdown skip CI, except for the generated capability index and the getting-started guide it references. Direct pushes rely on local validation. Use **Actions → Check → Run workflow** to run all the checks above, including the offline quickstart and API documentation build. [Check workflow](.github/workflows/check.yml)
 
 ## Review expectations
 
