@@ -12,7 +12,7 @@ use ant3_storage::now;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
-const PARALLEL_ROUTING_DECISIONS: usize = 8;
+pub(crate) const PARALLEL_ROUTING_DECISIONS: usize = 8;
 
 #[derive(Clone)]
 pub struct Router {

@@ -2,12 +2,12 @@
 
 ## 如何确认实际生效值
 
-Mac Debug 选择「设置 → 开发者 → 内核参数」。页面连接本机内核，显示当前值和参数名。修改后点「保存」，失败时整批不写入。点「重新读取」放弃编辑，点「恢复默认」先填入出厂值，保存后生效。Release 隐藏这个页面。OpenObserve 另有独立页面和 Debug、Release 两份配置。
+「设置 → 蚁群 → 协作」显示并发槽、单任务上限、待命池和内核容量边界。Mac Debug 的「设置 → 开发者 → 内核参数」提供其他本机参数。修改后点「保存」，失败时整批不写入。点「重新读取」放弃编辑，点「恢复默认」先填入出厂值，保存后生效。OpenObserve 另有独立页面和 Debug、Release 两份配置。
 
 在 Mac 上退出图形应用后，可从终端带参数打开 Debug 应用。保持应用管理本机 daemon 的方式。
 
 ```sh
-open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 --kernel concurrency.max_agents_per_root=4 --kernel self_select.enabled=true --kernel self_select.pool_max=16
+open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 --kernel concurrency.max_agents_per_root=null --kernel self_select.enabled=true --kernel self_select.pool_max=16
 ```
 
 独立 CLI 部署可在启动命令后增加同名参数，例如 `ant3 up --kernel traces.half_life_minutes=15 --kernel traces.exploration=true`。独立 CLI 在工作线程启动前写入，Mac 应用在首次连接本机内核后写入一次，不会因重连反复覆盖。Mac 参数不可和外部运行时或自选数据目录混用。
@@ -20,8 +20,8 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | --- | --- | --- |
 | collaboration | true | 新任务发布时记录协作意愿。关闭后新任务单兵执行，已认领任务保留。 |
 | self_select.enabled | false | 协作任务由待命池竞争认领。关闭时走默认工蚁和候选选型，回收空闲待命实例。 |
-| concurrency.max_concurrent_runs | 16 | 1–256。全局同时执行的 Run 数量，设置变更从下一轮调度生效。 |
-| concurrency.max_agents_per_root | 4 | 1–16。同一根任务同时占用的 Agent 数量。 |
+| concurrency.max_concurrent_runs | 16 | 1–256。限制本机同时执行的 Run 和宿主管理的并发模型请求，设置变更从下一轮调度生效。 |
+| concurrency.max_agents_per_root | 随全局 | 可选 1–256。显式设置时，单个根任务最多使用该值和全局并发槽中较小的数量。设为 `null` 恢复跟随。已保存的数字仍按显式上限读取。 |
 | self_select.pool_max | 16 | 1–256。按经验分配待命实例份额，实际数量受容量和候选限制。 |
 | self_select.poor_failures | 3 | 1–100。预设无成功记录且失败累计达到阈值时退出待命池。 |
 | traces.exploration | false | 在常规候选排序中加入探索。自选模式有独立响应概率。 |

@@ -208,7 +208,7 @@ impl Store {
             let slots = self.settings_config()?.concurrency;
             input.push_str(&format!(
                 "\nConfigured execution slots on this host: {}. Concurrent participants for this root: at most {}. Allocate distinct, useful contributions within these limits and the task budget. Additional independent gaps can be covered in later waves.",
-                slots.max_concurrent_runs, slots.max_agents_per_root,
+                slots.max_concurrent_runs, slots.effective_max_agents_per_root(),
             ));
         }
         if t["workshop"]["mode"] == "swarm" {

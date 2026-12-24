@@ -45,7 +45,7 @@ pub(super) async fn snapshot(
     executors: Option<axum::Extension<AcpSource>>,
 ) -> PResult<Json<Value>> {
     let settings = app.store.settings_config()?;
-    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":settings.concurrency.max_concurrent_runs,"max_agents_per_root":settings.concurrency.max_agents_per_root,"max_concurrent_runs":ant3_platform::collaboration::workshop::limits::MAX_CONCURRENT_RUNS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_CHILDREN},"settings":settings.to_json(),"version":env!("CARGO_PKG_VERSION")});
+    let mut value = json!({"messages":app.store.recent_messages()?,"capacity":app.store.capacity()?,"fleets":app.store.fleets()?,"presets":app.store.preset_catalog(language)?,"plugins":app.store.list("plugins")?,"instances":app.store.list("instances")?,"runs":app.store.list("runs")?,"models":app.store.configured_models(&app.models).1.describe(),"limits":{"instances":ant3_platform::limits::INSTANCES,"workers":settings.concurrency.max_concurrent_runs,"max_agents_per_root":settings.concurrency.effective_max_agents_per_root(),"max_concurrent_runs":ant3_platform::collaboration::workshop::limits::MAX_CONCURRENT_RUNS,"runs_displayed":ant3_storage::repositories::SNAPSHOT_RUNS,"collection_limit":ant3_storage::repositories::SNAPSHOT_COLLECTION,"board_tasks_per_root":null,"board_split_depth":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_DEPTH,"board_split_children":ant3_platform::collaboration::workshop::limits::BOARD_SPLIT_CHILDREN},"settings":settings.to_json(),"version":env!("CARGO_PKG_VERSION")});
     value["core_plugin"] = app.store.core_status()?;
     value["tool_options"] = tool_options(&app.store)?;
     value["skill_options"] = skill_options(&app.store.user_skill_names()?);
@@ -907,7 +907,7 @@ fn agent_connections(
 }
 
 pub(super) async fn settings(State(app): State<App>) -> PResult<Json<Value>> {
-    Ok(Json(app.store.settings()?))
+    Ok(Json(app.store.colony_settings_view(app.store.settings()?)?))
 }
 
 #[derive(Deserialize)]
@@ -933,7 +933,8 @@ pub(super) async fn update_settings(
     State(app): State<App>,
     Json(input): Json<Value>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.update_settings(input)?))
+    let settings = app.store.update_settings(input)?;
+    Ok(Json(app.store.colony_settings_view(settings)?))
 }
 
 pub(super) async fn events(

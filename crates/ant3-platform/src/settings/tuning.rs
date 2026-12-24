@@ -14,7 +14,7 @@ fields! {
     "core_enabled","蚁群编排插件","关闭后停止接收新的蚁群工作，在途执行收尾，直接执行保持可用。";
     "collaboration","允许协作","新任务可共享线索和招募同伴。关闭后新任务单独执行。";
     "concurrency.max_concurrent_runs","蚁群并发槽","此设备同时发送的模型请求总数及正在执行的任务上限。范围 1–256，默认 16，调整后从下一次调度生效。";
-    "concurrency.max_agents_per_root","单根任务协作宽度","1–16 只同时参与同一根任务。默认 4。";
+    "concurrency.max_agents_per_root","单根任务协作宽度","默认随全局并发槽。可设 1–256 作为额外上限，null 恢复跟随。";
     "self_select.enabled","待命蚂蚁自选认领","协作任务由待命蚂蚁竞争认领。关闭时使用默认分派。";
     "self_select.pool_max","待命池上限","1–256 个实例。仅自选模式使用。默认 16。";
     "self_select.poor_failures","淘汰阈值","1–100 次。没有成功记录且失败达到此值的预设退出待命池。";
@@ -49,6 +49,7 @@ pub fn defaults() -> BTreeMap<String, Value> {
 pub fn patch(args: &[String]) -> PResult<Value> {
     let mut result = json!({});
     let defaults = defaults();
+    let mut seen = std::collections::BTreeSet::new();
     for arg in args {
         let (key, raw) = arg
             .split_once('=')
@@ -56,13 +57,16 @@ pub fn patch(args: &[String]) -> PResult<Value> {
         let default = defaults
             .get(key)
             .ok_or_else(|| fault(400, "unknown_kernel_option"))?;
-        if !field(&result, key).is_null() {
+        if !seen.insert(key) {
             return Err(fault(400, "duplicate_kernel_option"));
         }
         let value: Value =
             serde_json::from_str(raw).map_err(|_| fault(400, "invalid_kernel_value"))?;
-        if !(value.is_boolean() && default.is_boolean() || value.is_number() && default.is_number())
-        {
+        let valid = match key {
+            "concurrency.max_agents_per_root" => value.is_null() || value.is_i64(),
+            _ => value.is_boolean() && default.is_boolean() || value.is_number() && default.is_number(),
+        };
+        if !valid {
             return Err(fault(400, "invalid_kernel_value"));
         }
         if let Some((group, k)) = key.split_once('.') {

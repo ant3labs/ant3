@@ -105,15 +105,23 @@ pub struct SelfSelectSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct ConcurrencySettings {
     pub max_concurrent_runs: i64,
-    pub max_agents_per_root: i64,
+    pub max_agents_per_root: Option<i64>,
 }
 
 impl Default for ConcurrencySettings {
     fn default() -> Self {
         Self {
             max_concurrent_runs: crate::core_host::limits::DEFAULT_MAX_CONCURRENT_RUNS as i64,
-            max_agents_per_root: crate::core_host::limits::DEFAULT_MAX_AGENTS_PER_ROOT as i64,
+            max_agents_per_root: None,
         }
+    }
+}
+
+impl ConcurrencySettings {
+    pub fn effective_max_agents_per_root(&self) -> i64 {
+        self.max_agents_per_root
+            .unwrap_or(self.max_concurrent_runs)
+            .min(self.max_concurrent_runs)
     }
 }
 
@@ -303,8 +311,9 @@ impl Settings {
         let c = &self.concurrency;
         if !(1..=crate::core_host::limits::MAX_CONCURRENT_RUNS as i64)
             .contains(&c.max_concurrent_runs)
-            || !(1..=crate::core_host::limits::MAX_AGENTS_PER_ROOT as i64)
-                .contains(&c.max_agents_per_root)
+            || c.max_agents_per_root.is_some_and(|limit| {
+                !(1..=crate::core_host::limits::MAX_CONCURRENT_RUNS as i64).contains(&limit)
+            })
         {
             return Err(fault(400, "invalid_settings"));
         }
@@ -369,10 +378,36 @@ impl Store {
         Ok(self.settings_config()?.concurrency.max_concurrent_runs as usize)
     }
     pub fn max_agents_per_root(&self) -> PResult<usize> {
-        Ok(self.settings_config()?.concurrency.max_agents_per_root as usize)
+        Ok(self.settings_config()?.concurrency.effective_max_agents_per_root() as usize)
     }
     pub fn settings(&self) -> PResult<Value> {
         Ok(self.settings_config()?.to_json())
+    }
+
+    pub fn colony_settings_view(&self, mut value: Value) -> PResult<Value> {
+        let concurrency: ConcurrencySettings = serde_json::from_value(value["concurrency"].clone())?;
+        let models = self.model_services()?;
+        let services = self.effective_model_services(&models).into_iter().map(|service| {
+            json!({
+                "id": service["id"],
+                "name": service["name"],
+                "group": service["capacity"]["group"],
+                "max_concurrent": service["capacity"]["max_concurrent"],
+            })
+        }).collect::<Vec<_>>();
+        value["colony_limits"] = json!({
+            "effective_agents_per_root": concurrency.effective_max_agents_per_root(),
+            "max_execution_slots": crate::core_host::limits::MAX_CONCURRENT_RUNS,
+            "max_waiting_pool": crate::core_host::limits::SELF_SELECT_POOL_MAX,
+            "max_instances": crate::limits::INSTANCES,
+            "max_open_roots": crate::core_host::limits::BOARD_ACTIVE_ROOTS,
+            "max_split_children": crate::core_host::limits::BOARD_SPLIT_CHILDREN,
+            "max_split_depth": crate::core_host::limits::BOARD_SPLIT_DEPTH,
+            "parallel_routing_decisions": crate::scheduling::routing::PARALLEL_ROUTING_DECISIONS,
+            "background_learning": ant3_worker::LEARNING_CONCURRENCY,
+            "model_services": services,
+        });
+        Ok(value)
     }
     pub fn update_settings(&self, patch: Value) -> PResult<Value> {
         let _guard = self.settings_update.lock().unwrap();

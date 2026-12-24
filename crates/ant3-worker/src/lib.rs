@@ -33,7 +33,7 @@ pub use ant3_acp::{AcpExecutors, AcpSource};
 pub use ant3_mcp::mcp::stdio_bridge as colony_environment_mcp;
 pub use host::{Host, WorkerHost};
 pub use recovery::recover_sessions;
-pub use scheduler::worker_loop_with_work_gate;
+pub use scheduler::{LEARNING_CONCURRENCY, worker_loop_with_work_gate};
 pub use self_check::check_harness;
 pub use titles::generate_board_titles;
 pub use tool_assembly::STDIO_FLAG as COLONY_ENVIRONMENT_MCP_FLAG;

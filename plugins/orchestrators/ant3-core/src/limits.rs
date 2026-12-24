@@ -2,8 +2,6 @@
 pub const BOARD_ACTIVE_ROOTS: usize = 256;
 pub const DEFAULT_MAX_CONCURRENT_RUNS: usize = ant3_plugin_api::model::DEFAULT_EXECUTION_SLOTS;
 pub const MAX_CONCURRENT_RUNS: usize = ant3_plugin_api::model::MAX_EXECUTION_SLOTS;
-pub const DEFAULT_MAX_AGENTS_PER_ROOT: usize = 4;
-pub const MAX_AGENTS_PER_ROOT: usize = 16;
 pub const BOARD_SPLIT_DEPTH: usize = 6;
 pub const BOARD_SPLIT_CHILDREN: usize = 128;
 pub const REWORK_CHAIN_LIMIT: usize = 8;

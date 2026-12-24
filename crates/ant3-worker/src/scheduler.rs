@@ -5,6 +5,7 @@ use ant3_plugin_api::runtime::WorkGate;
 
 const RUN_LEASE_DURATION: Duration = Duration::from_secs(30);
 const RUN_LEASE_HEARTBEAT: Duration = Duration::from_secs(5);
+pub const LEARNING_CONCURRENCY: usize = 1;
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
@@ -78,7 +79,7 @@ async fn run_workers(
     WorkerServices { acp, work_gate }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
-    let learning_slot = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let learning_slot = std::sync::Arc::new(tokio::sync::Semaphore::new(LEARNING_CONCURRENCY));
     let worker_id = new_id();
     loop {
         if shutdown.is_cancelled() {
