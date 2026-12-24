@@ -847,14 +847,15 @@ impl crate::Database {
                 mark_followup_delivered(tx, seq)?;
                 closed = false;
             }
-            let previous = cursor_value(tx, command.run)?;
+            let previous = cursor_value(tx, command.run)?.unwrap_or(0);
             upsert_cursor(tx, command.run, command.cursor, closed)?;
-            if command.cursor > previous.unwrap_or(0) {
+            if command.cursor > previous {
                 crate::repositories::events::append_tx(
                     tx,
                     "run.input_applied",
                     command.run,
-                    &serde_json::json!({"through_input":command.cursor}),
+                    // The lower bound excludes inputs inherited from a previous turn.
+                    &serde_json::json!({"after_input":previous,"through_input":command.cursor}),
                     command.at,
                 )?;
             }
