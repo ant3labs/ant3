@@ -10,7 +10,8 @@ pub fn claim_candidate_tx(
     Ok(tx.query_row(
         "SELECT r.id,r.instance_id,m.task_id,r.input,i.snapshot,coalesce(w.resume_count,0),
                 r.state,json_extract(r.report,'$.question.id'),
-                coalesce(json_extract(r.report,'$.operator_paused'),0),
+                coalesce(json_extract(r.report,'$.operator_paused'),0)
+                    OR coalesce(json_extract(r.report,'$.wait.operator_requested'),0),
                 json_extract(r.report,'$.wait.reason'),
                 json_extract(r.report,'$.wait.queued_at_ms')
          FROM runs r JOIN instances i ON i.id=r.instance_id

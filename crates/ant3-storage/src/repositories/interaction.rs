@@ -90,16 +90,30 @@ pub fn pause_run_for_task(tx: &Transaction<'_>, task: &str, run: &str) -> PResul
 }
 
 pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64) -> PResult<usize> {
-    Ok(tx.execute(
-        "UPDATE run_waits SET wake_at=? WHERE run_id=? AND wake_at IS NULL
-         AND EXISTS(SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
-           JOIN run_pauses p ON p.run_id=r.id WHERE t.id=? AND r.id=run_waits.run_id
-           AND r.state='waiting' AND r.cancel_requested=0)",
-        params![at, run, task],
-    )?)
+    let changed = tx.execute(
+        "UPDATE run_waits SET wake_at=?3 WHERE run_id=?2 AND EXISTS(
+           SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
+           WHERE t.id=?1 AND r.id=run_waits.run_id AND r.state='waiting' AND r.cancel_requested=0
+             AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id))
+               OR (wake_at>?3 AND json_extract(r.report,'$.wait.reason')='model_recovery')))",
+        params![task, run, at],
+    )?;
+    if changed == 1 {
+        mark_manual_model_recovery(tx, run, at)?;
+    }
+    Ok(changed)
 }
 
-fn resume_paused_input_recipients(
+fn mark_manual_model_recovery(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {
+    tx.execute(
+        "UPDATE runs SET report=json_set(report,'$.wait.operator_requested',json('true'),'$.wait.wake_at_ms',?2)
+         WHERE id=?1 AND json_extract(report,'$.wait.reason')='model_recovery'",
+        params![run, at],
+    )?;
+    Ok(())
+}
+
+fn wake_operator_input_recipients(
     tx: &Transaction<'_>,
     root: &str,
     run: Option<&str>,
@@ -107,20 +121,24 @@ fn resume_paused_input_recipients(
     at: i64,
 ) -> PResult<()> {
     // A message can arrive while the pause is still stopping the worker.
-    // Record the wake-up in the same transaction as the input in both states.
+    // Record both pause and model-recovery wake-ups in the input transaction.
     let mut statement = tx.prepare(
         "INSERT INTO run_waits(run_id,wake_at)
          SELECT r.id,?3 FROM runs r JOIN board_members m ON m.run_id=r.id
-         JOIN run_pauses p ON p.run_id=r.id JOIN run_input_cursors c ON c.run_id=r.id
+         JOIN run_input_cursors c ON c.run_id=r.id
          WHERE m.root_id=?1 AND (?2 IS NULL OR r.id=?2) AND r.state IN ('running','waiting')
            AND r.cancel_requested=0 AND c.closed=0
-         ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at WHERE run_waits.wake_at IS NULL
+           AND (EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
+             OR (r.state='waiting' AND json_extract(r.report,'$.wait.reason')='model_recovery'))
+         ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at
+           WHERE run_waits.wake_at IS NULL OR run_waits.wake_at>excluded.wake_at
          RETURNING run_id",
     )?;
     let recipients = statement
         .query_map(params![root, run, at], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     for recipient in recipients {
+        mark_manual_model_recovery(tx, &recipient, at)?;
         crate::repositories::events::append_tx(
             tx,
             "run.resume_requested",
@@ -716,7 +734,7 @@ impl crate::Database {
                 command.at,
             )?;
             if command.question_id.is_none() {
-                resume_paused_input_recipients(tx, &root, run.as_deref(), seq, command.at)?;
+                wake_operator_input_recipients(tx, &root, run.as_deref(), seq, command.at)?;
             }
             Ok(TaskInputResult {
                 response: serde_json::json!({"seq":seq,"task_id":root,"status":"received"}),

@@ -207,6 +207,9 @@ fn milestone(kind: &str) -> bool {
             | "execution.tool_started"
             | "execution.tool_completed"
             | "execution.model_started"
+            | "run.waiting"
+            | "run.resumed"
+            | "run.settled"
     )
 }
 pub(super) fn activity(
@@ -239,6 +242,14 @@ pub(super) fn activity(
                     "outcome":d["receipt"]["outcome"]})
             }
             "execution.model_started" => json!({"round":d["round"]}),
+            "run.waiting" | "run.resumed" => json!({
+                "reason":body["reason"],"attempt":body["attempt"],"max_retries":body["max_retries"],
+                "error":{"code":body["error"]["code"]},
+            }),
+            "run.settled" => json!({
+                "state":body["state"],"model_recovery_exhausted":body["model_recovery_exhausted"],
+                "error":{"code":body["error"]["code"]},
+            }),
             _ => {
                 json!({"run_id":a.run_id,"state":body["state"],"message":body["message"],"title":body["title"]})
             }

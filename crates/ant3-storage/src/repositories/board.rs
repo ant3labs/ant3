@@ -60,6 +60,8 @@ pub fn run_control(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
                WHEN p.run_id IS NOT NULL AND r.state='running' THEN 'pausing'
                WHEN p.run_id IS NOT NULL AND r.state='waiting' AND w.wake_at IS NULL THEN 'paused'
                WHEN p.run_id IS NOT NULL AND r.state='waiting' THEN 'resuming'
+               WHEN r.state='waiting' AND json_extract(r.report,'$.wait.reason')='model_recovery'
+                 THEN CASE WHEN json_extract(r.report,'$.wait.operator_requested') THEN 'resuming' ELSE 'retry_waiting' END
                WHEN r.state='running' AND c.closed=0 THEN 'running'
              END FROM runs r
              LEFT JOIN run_pauses p ON p.run_id=r.id

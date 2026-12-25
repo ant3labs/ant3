@@ -123,8 +123,8 @@ pub(super) fn partial_report(
     report: &Value,
     opportunities: &[Value],
 ) -> PResult<Option<Value>> {
-    let root = task["root_id"].as_str().unwrap_or_default();
-    let handoff = brief_storage(store, root)?;
+    let task_id = task["id"].as_str().unwrap_or_default();
+    let handoff = brief_storage(store, task_id)?;
     let mut children = handoff["latest_children"]
         .as_array()
         .cloned()
@@ -151,7 +151,7 @@ pub(super) fn partial_report(
             );
         }
     }
-    let mut output = String::from("Partial results · model response could not be completed");
+    let mut output = String::from("Partial results · some work could not be completed");
     let mut has_evidence = false;
     for child in &children {
         let title = child["title"].as_str().unwrap_or_default();

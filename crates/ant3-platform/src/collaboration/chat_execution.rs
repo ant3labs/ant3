@@ -456,26 +456,43 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         "execution.finished" if !data["error"].is_null() => Action::new("error", "执行未完成")
             .status("failed")
             .section("错误", error(&data["error"]), false),
+        "execution.model_progress" if data["retry"].is_u64() => {
+            let retry = data["retry"].as_u64()?;
+            let max = data["max_retries"].as_u64()?;
+            Action::new("model_retry", "已安排模型重试（{}）")
+                .argument(format!("{retry}/{max}"))
+                .section("错误", data["error_code"].as_str(), false)
+        }
         "execution.started" | "execution.model_started" | "execution.model_progress" => {
             Action::new("hidden", "")
         }
         "run.waiting" if body["reason"] == "model_capacity" => {
             Action::new("activity", "等待模型容量")
         }
-        "run.waiting" if body["reason"] == "model_recovery" => Action::new(
-            "activity",
-            "模型响应中断，等待恢复",
-        )
-        .section("错误", error(&body["error"]), false),
-        "board.swarm_wait" | "board.children_activated" => Action::new("activity", "等待专题结果"),
-        "board.task_settled" if body["error"] == "board_child_failed" => {
-            Action::new("error", "必要专题未完成").status("failed")
+        "run.waiting" if body["reason"] == "model_recovery" => {
+            let action = match (body["attempt"].as_u64(), body["max_retries"].as_u64()) {
+                (Some(attempt), Some(max)) => Action::new("model_retry", "已安排模型重试（{}）")
+                    .argument(format!("{attempt}/{max}")),
+                _ => Action::new("model_retry", "模型响应中断，等待恢复"),
+            };
+            action.section("错误", error(&body["error"]), false)
         }
+        "board.swarm_wait" | "board.children_activated" => Action::new("activity", "等待专题结果"),
         "board.task_settled" if body["partial_delivery"] == true => Action::new(
             "activity",
             "已保留部分结果，可继续补查",
         )
         .section("结果", body["partial_output"].as_str(), false),
+        "board.task_settled" if body["error"] == "board_child_failed" => {
+            Action::new("error", "必要专题未完成").status("failed")
+        }
+        "run.settled" if body["model_recovery_exhausted"].is_object() => {
+            let attempts = body["model_recovery_exhausted"]["attempts"].as_u64()?;
+            Action::new("error", "模型重试已用尽（{}）")
+                .argument(attempts)
+                .status("failed")
+                .section("错误", error(&body["error"]), false)
+        }
         "run.settled" if body["usage"].is_object() => {
             let usage = &body["usage"];
             let total = usage["input"]
@@ -492,6 +509,7 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
                     false,
                 )
         }
+        "run.resumed" if body["reason"] == "model_recovery" => return None,
         "run.resumed" => Action::new("activity", "等待结束，继续执行"),
         "run.paused" => Action::new("activity", "执行已暂停，可以补充要求后继续"),
         "run.input_applied" => Action::new("activity", "已应用新的任务输入"),

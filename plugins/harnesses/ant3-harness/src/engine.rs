@@ -36,6 +36,21 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
     mut request: impl FnMut() -> F,
     notify: impl Fn(Value) -> N,
 ) -> Result<T> {
+    // Board Runs use the durable wait queue as their single retry owner.
+    if durable_recovery {
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled"));
+        }
+        return request().await.map_err(|mut error| {
+            if FailureKind::from_error(&error).is_none() && transient_model_error(&error.code) {
+                if !error.details.is_object() {
+                    *error.details = json!({});
+                }
+                error.details["model_failure"] = json!(FailureKind::Transport);
+            }
+            error
+        });
+    }
     let mut delays = MODEL_RETRY_SECONDS.into_iter().enumerate();
     loop {
         if cancel.is_cancelled() {
@@ -45,8 +60,7 @@ async fn retry_model<T, F: Future<Output = Result<T>>, N: Future<Output = Result
             Err(error)
                 if FailureKind::from_error(&error).map_or_else(
                     || transient_model_error(&error.code),
-                    |kind| !durable_recovery
-                        && matches!(kind, FailureKind::Transport | FailureKind::Capacity | FailureKind::RateLimit)
+                    |kind| matches!(kind, FailureKind::Transport | FailureKind::Capacity | FailureKind::RateLimit)
                         && transient_model_error(&error.code),
                 ) =>
             {

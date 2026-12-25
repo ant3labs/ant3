@@ -4,8 +4,11 @@ use serde_json::Value;
 pub fn settle_run(state: &str, report: Option<&Value>) -> RunDisposition {
     let failure = report.filter(|_| state == "failed");
     let code = failure.and_then(|report| report["error"]["code"].as_str());
+    let recovery_exhausted =
+        failure.is_some_and(|report| report["model_recovery_exhausted"].is_object());
     let model_failure = code.filter(|code| {
-        code.starts_with("provider_")
+        recovery_exhausted
+            || code.starts_with("provider_")
             || matches!(
                 *code,
                 "empty_response"

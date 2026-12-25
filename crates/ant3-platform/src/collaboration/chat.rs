@@ -145,9 +145,16 @@ impl Store {
             );
             let body: Value = serde_json::from_str(&body)?;
             if kind=="workshop.activity" {
-                return Ok(json!({"seq":seq,"kind":body["kind"],"subject":body["task_id"],"at":at,"root_id":root,
+                let kind = body["kind"].as_str().unwrap_or_default();
+                let mut data = body["data"].clone();
+                if matches!(kind, "run.waiting" | "run.settled")
+                    && let Some(presentation) = execution::project(kind, &data, language)
+                {
+                    data["presentation"] = serde_json::to_value(presentation)?;
+                }
+                return Ok(json!({"seq":seq,"kind":kind,"subject":body["task_id"],"at":at,"root_id":root,
                     "task_id":body["task_id"],"instance_id":body["instance_id"],"run_id":body["run_id"],
-                    "preset_name":body["preset_name"],"source_device":body["source_device"],"data":body["data"]}));
+                    "preset_name":body["preset_name"],"source_device":body["source_device"],"data":data}));
             }
             let presentation = execution::project(&kind, &body, language);
             let mut data = match kind.as_str() {

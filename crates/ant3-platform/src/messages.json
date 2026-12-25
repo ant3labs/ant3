@@ -384,6 +384,28 @@
     "ru": "Ответ модели прерван, ожидается возобновление",
     "sv": "Modellsvaret avbröts, väntar på att återuppta"
   },
+  "已安排模型重试（{}）": {
+    "en": "Model retry scheduled ({})",
+    "es": "Reintento del modelo programado ({})",
+    "pt-BR": "Nova tentativa do modelo agendada ({})",
+    "fr": "Nouvelle tentative du modèle planifiée ({})",
+    "de": "Modell-Wiederholung eingeplant ({})",
+    "ja": "モデルの再試行を予定（{}）",
+    "ko": "모델 재시도 예약 ({})",
+    "ru": "Повтор модели запланирован ({})",
+    "sv": "Nytt modellförsök planerat ({})"
+  },
+  "模型重试已用尽（{}）": {
+    "en": "Model retry limit reached ({})",
+    "es": "Límite de reintentos del modelo alcanzado ({})",
+    "pt-BR": "Limite de tentativas do modelo atingido ({})",
+    "fr": "Limite de tentatives du modèle atteint ({})",
+    "de": "Wiederholungslimit des Modells erreicht ({})",
+    "ja": "モデルの再試行上限に到達（{}）",
+    "ko": "모델 재시도 한도 도달 ({})",
+    "ru": "Достигнут лимит повторов модели ({})",
+    "sv": "Gränsen för modellförsök nåddes ({})"
+  },
   "等待结束，继续执行": {
     "en": "Resuming after waiting",
     "es": "Reanudando tras la espera",

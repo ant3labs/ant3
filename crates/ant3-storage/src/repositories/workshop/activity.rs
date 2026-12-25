@@ -105,8 +105,10 @@ impl Database {
              JOIN events e ON e.subject IN (p.task,m.run_id)
              WHERE p.workshop=? AND p.root!=p.task AND e.seq>?
                AND EXISTS (SELECT 1 FROM json_each(p.members) WHERE value=?)
-               AND e.kind IN ('board.task_claimed','board.task_settled','board.progress_updated',
-                              'execution.tool_started','execution.tool_completed','execution.model_started')
+               AND (e.kind IN ('board.task_claimed','board.task_settled','board.progress_updated',
+                               'execution.tool_started','execution.tool_completed','execution.model_started')
+                    OR (e.kind IN ('run.waiting','run.resumed') AND json_extract(e.body,'$.reason')='model_recovery')
+                    OR (e.kind='run.settled' AND json_type(e.body,'$.model_recovery_exhausted')='object'))
                AND (e.subject=m.run_id OR json_extract(e.body,'$.run_id')=m.run_id
                     OR (e.kind='board.task_settled' AND t.run_id=m.run_id))
              ORDER BY e.seq LIMIT 64",

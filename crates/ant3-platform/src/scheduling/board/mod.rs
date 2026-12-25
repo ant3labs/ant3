@@ -1825,16 +1825,20 @@ impl Store {
                                 run: member.run.clone(),
                                 reason: error.into(),
                             });
-                        } else if root == claimed
-                            && failed_state == "failed"
+                        } else if failed_state == "failed"
                             && let Some(report) = report_value.as_ref()
+                            && (root == claimed || report["model_recovery_exhausted"].is_object())
                             && ant3_plugin_api::model::FailureKind::from_details(
                                 &report["error"]["details"],
                             )
                             .is_some_and(ant3_plugin_api::model::FailureKind::can_resume)
                         {
-                            let cycle = self.database().workshop_cycle(root)?;
-                            let items = self.database().board_gap_views(root, cycle)?;
+                            let items = if root == claimed {
+                                let cycle = self.database().workshop_cycle(root)?;
+                                self.database().board_gap_views(root, cycle)?
+                            } else {
+                                Vec::new()
+                            };
                             let settled = crate::core_host::workshop::swarm::settled_count(&items);
                             let open = items.len() - settled;
                             if open > 0 {
@@ -1846,6 +1850,14 @@ impl Store {
                                     wait_for_all: true,
                                 });
                             } else {
+                                if claimed != root && task["workshop"]["mode"] == "swarm" {
+                                    mutations.push(BoardMutation::WorkshopSignal {
+                                        root: root.into(),
+                                        run: member.run.clone(),
+                                        kind: "unresolved".into(),
+                                        data: json!({"task_id":claimed,"error":error,"retries_exhausted":true}),
+                                    });
+                                }
                                 if let Some(partial) =
                                     delivery::partial_report(self, &task, report, &items)?
                                 {
@@ -1980,12 +1992,24 @@ impl Store {
                 children.required_failed,
             ) {
                 crate::core_host::scheduling::settlement::ParentAction::Block => {
-                    self.database()
-                        .board_reconcile_mutations(vec![BoardMutation::Settle {
+                    let task = self.board_task(&parent)?;
+                    let mut report = task["result"].clone();
+                    if !report.is_object() {
+                        report = json!({});
+                    }
+                    let mut mutations = Vec::new();
+                    if let Some(partial) = delivery::partial_report(self, &task, &report, &[])? {
+                        mutations.push(BoardMutation::SetResult {
                             task: parent.clone(),
-                            state: "blocked".into(),
-                            error: Some("board_child_failed".into()),
-                        }])?;
+                            report: Some(partial.to_string()),
+                        });
+                    }
+                    mutations.push(BoardMutation::Settle {
+                        task: parent,
+                        state: "blocked".into(),
+                        error: Some("board_child_failed".into()),
+                    });
+                    self.database().board_reconcile_mutations(mutations)?;
                 }
                 crate::core_host::scheduling::settlement::ParentAction::Resume => {
                     self.database().board_reconcile_mutations(vec![

@@ -6,8 +6,8 @@ use ant3_plugin_api::model::{CapacityWait, FailureKind};
 use serde_json::{Value, json};
 
 const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
-const MODEL_RECOVERY_DELAYS_SECONDS: [u64; 2] = [5, 20];
-const MAX_AUTOMATIC_RETRY_AFTER_SECONDS: u64 = 120;
+const MODEL_RECOVERY_DELAYS_SECONDS: [u64; 5] = [5, 10, 20, 40, 80];
+
 
 /// Apply the execution report and settle or park the run in one transaction.
 ///
@@ -29,8 +29,14 @@ pub fn finish_run_tx(
         report
     };
     let pause_requested = paused_tx(tx, run)?;
-    let capacity_checkpoint = report["error"]["code"] == CapacityWait::ERROR_CODE
-        && report["metadata"]["model_retry_checkpoint"] == true;
+    let checkpoint = report["metadata"]["model_retry_checkpoint"] == true;
+    let capacity_checkpoint = checkpoint && report["error"]["code"] == CapacityWait::ERROR_CODE;
+    let recovery_kind = checkpoint
+        .then(|| FailureKind::from_details(&report["error"]["details"]))
+        .flatten()
+        .filter(|kind| kind.can_resume());
+    let unconfirmed_effects = (capacity_checkpoint || recovery_kind.is_some())
+        && has_unconfirmed_effects(&report);
 
     // Preserve outcome_unknown in the session-facing report while turning a
     // controlled stop into an explicit partial-effects marker.
@@ -57,7 +63,9 @@ pub fn finish_run_tx(
     if pause_requested
         && !cancelled
         && !outcome_unknown(&report)
-        && (state == "completed" || report["error"]["code"] == "cancelled" || capacity_checkpoint)
+        && !unconfirmed_effects
+        && (state == "completed" || report["error"]["code"] == "cancelled"
+            || capacity_checkpoint || recovery_kind.is_some())
     {
         if let Some(fields) = report.as_object_mut() {
             fields.remove("error");
@@ -104,54 +112,49 @@ pub fn finish_run_tx(
         report["error"] = json!({"code":"cancelled"});
     }
 
-    if outcome_unknown(&report) {
+    if outcome_unknown(&report) || unconfirmed_effects {
         state = "interrupted";
         if let Some(fields) = report.as_object_mut() {
             fields.remove("wait");
             fields.remove("question");
         }
-    } else if state == "failed" && report["metadata"]["model_retry_checkpoint"] == true {
+    } else if state == "failed" && checkpoint {
         if cancelled {
             state = "cancelled";
             report["error"] = json!({"code":"cancelled"});
         } else if capacity_checkpoint && !pause_requested {
-            if has_unconfirmed_effects(&report) {
-                state = "interrupted";
-            } else {
-                let wait: CapacityWait =
-                    serde_json::from_value(report["error"]["details"].clone())?;
-                report["wait"] = json!({
-                    "wake_at_ms":wait.wake_at_ms,"reason":"model_capacity",
-                    "group":wait.group,"capacity_reason":wait.reason,"queued_at_ms":wait.queued_at_ms,
+            let wait: CapacityWait =
+                serde_json::from_value(report["error"]["details"].clone())?;
+            report["wait"] = json!({
+                "wake_at_ms":wait.wake_at_ms,"reason":"model_capacity",
+                "group":wait.group,"capacity_reason":wait.reason,"queued_at_ms":wait.queued_at_ms,
+            });
+            set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
+            let mut event = report["wait"].clone();
+            event["instance_id"] = json!(agent);
+            crate::repositories::events::append_tx(tx, "run.waiting", run, &event, at)?;
+            return Ok(());
+        } else if let Some(kind) = recovery_kind {
+            let attempts = report["model_recovery_attempts"].as_u64().unwrap_or_default();
+            let max_retries = MODEL_RECOVERY_DELAYS_SECONDS.len();
+            if let Some(wake_at) = model_recovery_deadline(&report["error"]["details"], attempts, at) {
+                let attempt = attempts + 1;
+                report["model_recovery_attempts"] = json!(attempt);
+                let mut wait = json!({
+                    "wake_at_ms":wake_at,"reason":"model_recovery","model_failure":kind,
+                    "attempt":attempt,"max_retries":max_retries,
                 });
-                set_waiting_tx(tx, run, &report, Some(wait.wake_at_ms))?;
-                let mut event = report["wait"].clone();
-                event["instance_id"] = json!(agent);
-                crate::repositories::events::append_tx(tx, "run.waiting", run, &event, at)?;
+                if let Some(group) = report["error"]["details"]["capacity_group"].as_str() {
+                    wait["group"] = json!(group);
+                }
+                report["wait"] = wait.clone();
+                set_waiting_tx(tx, run, &report, Some(wake_at))?;
+                wait["instance_id"] = json!(agent);
+                wait["error"] = report["error"].clone();
+                crate::repositories::events::append_tx(tx, "run.waiting", run, &wait, at)?;
                 return Ok(());
             }
-        } else if !pause_requested && let Some(wake_at) = model_recovery_deadline(&report, at) {
-            let attempts = report["model_recovery_attempts"]
-                .as_u64()
-                .unwrap_or_default()
-                + 1;
-            let kind = report["error"]["details"]["model_failure"].clone();
-            report["model_recovery_attempts"] = json!(attempts);
-            report["wait"] =
-                json!({"wake_at_ms":wake_at,"reason":"model_recovery","model_failure":kind});
-            if let Some(group) = report["error"]["details"]["capacity_group"].as_str() {
-                report["wait"]["group"] = json!(group);
-            }
-            set_waiting_tx(tx, run, &report, Some(wake_at))?;
-            crate::repositories::events::append_tx(
-                tx,
-                "run.waiting",
-                run,
-                &json!({"instance_id":agent,"wake_at_ms":wake_at,"reason":"model_recovery",
-                    "model_failure":kind,"attempt":attempts,"error":report["error"]}),
-                at,
-            )?;
-            return Ok(());
+            report["model_recovery_exhausted"] = json!({"attempts":attempts,"max_retries":max_retries});
         }
     } else if state == "completed" && !report["wait"].is_null() {
         let wake_at_ms = report["wait"]["wake_at_ms"]
@@ -184,27 +187,13 @@ pub fn finish_run_tx(
     crate::repositories::runs::settle_run_tx(tx, run, agent, state, &report, at)
 }
 
-fn model_recovery_deadline(report: &Value, at: i64) -> Option<i64> {
-    let details = &report["error"]["details"];
-    if !FailureKind::from_details(details)?.can_resume() {
-        return None;
-    }
-    if has_unconfirmed_effects(report) {
-        return None;
-    }
-    let attempts = report["model_recovery_attempts"]
-        .as_u64()
-        .unwrap_or_default();
+fn model_recovery_deadline(details: &Value, attempts: u64, at: i64) -> Option<i64> {
     let delay = *MODEL_RECOVERY_DELAYS_SECONDS.get(usize::try_from(attempts).ok()?)?;
     let retry_after = details["retry_after_seconds"].as_u64().unwrap_or_default();
-    (retry_after <= MAX_AUTOMATIC_RETRY_AFTER_SECONDS).then(|| {
-        at.saturating_add((delay.max(retry_after) * 1000) as i64)
-            .max(
-                details["capacity_cooldown_until_ms"]
-                    .as_i64()
-                    .unwrap_or_default(),
-            )
-    })
+    let delay_ms = i64::try_from(delay.max(retry_after).saturating_mul(1_000)).unwrap_or(i64::MAX);
+    Some(at.saturating_add(delay_ms).max(
+        details["capacity_cooldown_until_ms"].as_i64().unwrap_or_default(),
+    ))
 }
 
 fn has_unconfirmed_effects(report: &Value) -> bool {
