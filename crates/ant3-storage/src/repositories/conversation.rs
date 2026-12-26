@@ -294,16 +294,19 @@ impl crate::Database {
                 .map(|body| -> PResult<String> {
                     let mut view: Value = serde_json::from_str(&body)?;
                     if let Some(turn) = view["referenced_task"].as_object_mut() {
-                        turn["reply_to"] = shorten(
-                            serde_json::json!({
-                                "instance_id":instance,
-                                "preset_name":name,
-                                "preset_version":version,
-                                "user":assignment,
-                                "reply":output,
-                            }),
-                            1500,
-                            3200,
+                        turn.insert(
+                            "reply_to".to_owned(),
+                            shorten(
+                                serde_json::json!({
+                                    "instance_id":instance,
+                                    "preset_name":name,
+                                    "preset_version":version,
+                                    "user":assignment,
+                                    "reply":output,
+                                }),
+                                1500,
+                                3200,
+                            ),
                         );
                     }
                     Ok(view.to_string())
