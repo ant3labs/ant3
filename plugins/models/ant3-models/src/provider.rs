@@ -15,12 +15,47 @@ pub struct Provider {
     pub model: String,
     pub base: String,
     capacity_group: String,
+    pub(crate) opencode_root: Option<String>,
     pub(crate) key: String,
     pub(crate) codex_config: bool,
     pub(crate) reasoning_effort: String,
     pub(crate) options: ModelOptions,
     pub(crate) client: reqwest::Client,
     pub(crate) cache_key_rejected: std::sync::atomic::AtomicBool,
+}
+
+// OpenCode's inference gateway exposes the same models through
+// protocol-specific base paths and requires a stable session header per
+// conversation. Accept the documented gateway root and map it to the path for
+// the selected protocol so a single saved service works across protocols.
+fn opencode_gateway(protocol: &Protocol, url: &reqwest::Url) -> Option<(String, String)> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("opencode.ai")
+        || url.port_or_known_default() != Some(443)
+    {
+        return None;
+    }
+    let path = url.path().trim_end_matches('/');
+    let root_path = if path == "/inference/go" || path.starts_with("/inference/go/") {
+        "/inference/go"
+    } else if path == "/inference" || path.starts_with("/inference/") {
+        "/inference"
+    } else {
+        return None;
+    };
+    if !matches!(
+        &path[root_path.len()..],
+        "" | "/v1" | "/openai" | "/openai/v1" | "/anthropic" | "/anthropic/v1"
+    ) {
+        return None;
+    }
+    let suffix = match protocol {
+        Protocol::OpenaiCompatible | Protocol::OpenaiResponses => "/openai/v1",
+        Protocol::Anthropic => "/anthropic/v1",
+        Protocol::CodexCli | Protocol::Demo => return None,
+    };
+    let root = format!("https://opencode.ai{root_path}");
+    Some((format!("{root}{suffix}"), root))
 }
 impl Provider {
     pub fn new(protocol: Protocol, model: String, base: String, key: String) -> PResult<Self> {
@@ -57,7 +92,13 @@ impl Provider {
         {
             return Err(fault(400, "invalid_model_configuration"));
         }
+        let (base, opencode_root) = match opencode_gateway(&protocol, &url) {
+            Some((base, root)) => (base, Some(root)),
+            None => (base.trim_end_matches('/').to_owned(), None),
+        };
+        let capacity_group = format!("endpoint:{}", base.trim_end_matches('/'));
         let client = reqwest::Client::builder()
+            .user_agent(concat!("ant3/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(MODEL_CONNECT_SECONDS))
             .read_timeout(Duration::from_secs(120))
@@ -72,8 +113,9 @@ impl Provider {
         Ok(Self {
             protocol,
             model,
-            base: base.trim_end_matches('/').into(),
-            capacity_group: format!("endpoint:{}", url.as_str().trim_end_matches('/')),
+            base,
+            capacity_group,
+            opencode_root,
             key,
             codex_config: false,
             reasoning_effort,
@@ -103,6 +145,13 @@ impl Provider {
 
     pub fn key_for_storage(&self) -> &str {
         &self.key
+    }
+
+    pub(crate) fn models_url(&self) -> String {
+        match &self.opencode_root {
+            Some(root) => format!("{root}/v1/models"),
+            None => format!("{}/models", self.base),
+        }
     }
 }
 #[async_trait::async_trait]

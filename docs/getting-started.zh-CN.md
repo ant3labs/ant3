@@ -63,6 +63,8 @@ ant3 up --data-dir "$HOME/.ant3"
 
 前缀后使用 `MODEL`、`BASE_URL`、`API_KEY`。服务根路径一般以 `/v1` 结尾。无需认证的本地模型可以省略 API Key。环境变量在进程启动时读取。启动后也可用 `ant3 models save --file service.json` 保存模型服务，后续调度将读取更新。用 `models list` 获取服务 ID，`models default ID` 选默认服务，`models test --file service.json` 验证服务。已有会话可能绑定原供应商的 continuation，切换供应商后可创建新实例。
 
+OpenCode Go 订阅使用控制台个人 API Key（`oc_sk_...`）。模型服务的协议可选 OpenAI Chat、OpenAI Responses 或 Anthropic Messages，基础地址填写网关根路径 `https://opencode.ai/inference/go`（按量付费控制台为 `https://opencode.ai/inference`），内核会按所选协议补全 `/openai/v1` 或 `/anthropic/v1` 路径，并从网关的 `/v1/models` 拉取可用对话模型。OpenCode Go 要求每个推理请求携带稳定的会话标识，内核会按会话生成并发送 `x-opencode-session`，同时以 `ant3/<版本>` 标识客户端；缺少该请求头时网关会返回 400。
+
 在客户端的协作设置里调整「蚁群并发槽」，或通过内核设置 `concurrency.max_concurrent_runs` 配置，范围为 1 至 256，默认 16。所有模型服务共用这个总额度。在 `models save` 的服务 JSON 中可配置 `"capacity":{"group":"studio","max_concurrent":8}`，让配置为 `studio` 的不同地址共用最多 8 个名额。同组配置了不同上限时取最小值，且仍受总额度约束。编辑服务时省略 `capacity` 会保留当前配置，提交 `"capacity":{}` 会恢复按地址分组并继承总额度。
 
 也可以通过 `ant3 up --codex-config-dir /path/to/codex-config --model gpt-6-luna` 读取已有的 Responses 配置。该方式使用 `config.toml` 中的服务地址与 `env_key`，未指定 `env_key` 时读取同目录 `auth.json` 的 `OPENAI_API_KEY`。如需安排智能体直接执行任务，在 Preset 中选择已注册的 ACP 执行器。[ACP 执行器](acp-executors.zh-CN.md)

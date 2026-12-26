@@ -4,7 +4,7 @@ use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
 impl Provider {
     pub(crate) async fn discover_model_names(&self) -> PResult<Vec<String>> {
-        let request = self.client.get(format!("{}/models", self.base));
+        let request = self.client.get(self.models_url());
         let response = self.settings_request(request).await?;
         let models: Value = response
             .json()
@@ -13,8 +13,14 @@ impl Provider {
         let data = models["data"]
             .as_array()
             .ok_or_else(|| fault(502, "invalid_model_list"))?;
+        let opencode_gateway = self.opencode_root.is_some();
         let mut result: Vec<_> = data
             .iter()
+            // OpenCode's catalog also contains embeddings and decision models.
+            // Model services here only serve chat protocols.
+            .filter(|model| {
+                !opencode_gateway || model["type"].as_str().is_none_or(|kind| kind == "chat")
+            })
             .filter_map(|model| model["id"].as_str())
             .filter(|id| !id.is_empty() && id.len() <= crate::limits::MODEL_SERVICE_MODEL_BYTES)
             .take(crate::limits::MODEL_SERVICE_MODELS)

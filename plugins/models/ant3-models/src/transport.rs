@@ -12,8 +12,51 @@ use ant3_plugin_api::{
     tool::{Error, Result},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 const MAX_MODEL_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+fn session_token(seed: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(seed);
+    let mut token = String::with_capacity(36);
+    token.push_str("ses_");
+    for byte in digest.iter().take(16) {
+        let _ = write!(token, "{byte:02x}");
+    }
+    token
+}
+
 impl Provider {
+    fn opencode_session(
+        &self,
+        live: Option<&LiveOutput>,
+        input: Option<&ModelInput>,
+    ) -> Option<String> {
+        self.opencode_root.as_ref()?;
+        if let Some(live) = live {
+            let metadata = live.metadata();
+            if let Some(id) = metadata["session_id"].as_str().filter(|id| !id.is_empty()) {
+                return Some(session_token(format!("session:{id}").as_bytes()));
+            }
+            if let Some(key) = metadata["prompt_cache_key"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+            {
+                return Some(session_token(format!("cache:{key}").as_bytes()));
+            }
+        }
+        if let Some(input) = input {
+            let mut seed = Vec::with_capacity(input.system.len() + input.text.len() + 1);
+            seed.extend_from_slice(input.system.as_bytes());
+            seed.push(0);
+            seed.extend_from_slice(input.text.as_bytes());
+            return Some(session_token(&seed));
+        }
+        Some(session_token(
+            format!("{}:{}", self.base, self.model).as_bytes(),
+        ))
+    }
+
     pub(crate) async fn settings_request(
         &self,
         mut request: reqwest::RequestBuilder,
@@ -25,6 +68,9 @@ impl Provider {
             }
         } else if !self.key.is_empty() {
             request = request.bearer_auth(&self.key);
+        }
+        if let Some(session) = self.opencode_session(None, None) {
+            request = request.header("x-opencode-session", session);
         }
         let response = request
             .timeout(std::time::Duration::from_secs(15))
@@ -71,6 +117,7 @@ impl Provider {
         if unique.len() != names.len() {
             return Err(Error::new("provider_tool_alias_collision"));
         }
+        let opencode_session = self.opencode_session(Some(live), Some(&input));
         let mut body = crate::wire::request_body(self, &input, live.max_output_tokens());
         if matches!(self.protocol, Protocol::OpenaiCompatible | Protocol::OpenaiResponses) {
             let tier = match self.options.speed {
@@ -98,7 +145,9 @@ impl Provider {
         {
             body["prompt_cache_key"] = json!(key);
         }
-        let mut response = self.send_model_request(path, &body, live, &cancel).await?;
+        let mut response = self
+            .send_model_request(path, &body, live, &cancel, opencode_session.as_deref())
+            .await?;
         if body.get("prompt_cache_key").is_some() && matches!(response.status().as_u16(), 400 | 422)
         {
             let status = response.status().as_u16();
@@ -112,7 +161,9 @@ impl Provider {
             self.cache_key_rejected
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             body.as_object_mut().unwrap().remove("prompt_cache_key");
-            response = self.send_model_request(path, &body, live, &cancel).await?;
+            response = self
+                .send_model_request(path, &body, live, &cancel, opencode_session.as_deref())
+                .await?;
         }
         self.decode_response(response, streaming, &names, live, cancel)
             .await
@@ -124,6 +175,7 @@ impl Provider {
         body: &Value,
         live: &LiveOutput,
         cancel: &CancellationToken,
+        opencode_session: Option<&str>,
     ) -> Result<reqwest::Response> {
         let mut request = self.client.post(format!("{}/{path}", self.base)).json(body);
         if self.protocol == Protocol::Anthropic {
@@ -133,6 +185,9 @@ impl Provider {
             }
         } else if !self.key.is_empty() {
             request = request.bearer_auth(&self.key);
+        }
+        if let Some(session) = opencode_session {
+            request = request.header("x-opencode-session", session);
         }
         tokio::select! {
             biased;

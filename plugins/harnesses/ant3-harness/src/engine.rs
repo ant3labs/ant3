@@ -626,7 +626,12 @@ impl Ant {
                             self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
                             let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64)
                                 .with_purpose(ModelPurpose::Compaction);
-                            internal.set_metadata(self.call_metadata(&session, &[], "compaction")?);
+                            internal.set_metadata(self.call_metadata(
+                                &session,
+                                session_id,
+                                &[],
+                                "compaction",
+                            )?);
                             let began = Instant::now();
                             let outcome = tokio::select! { biased;
                                 _=cancel.cancelled()=>Err(Error::new("cancelled")),
@@ -712,7 +717,7 @@ impl Ant {
                     session.requests.last_mut().unwrap().override_input = Some(input.clone());
                 }
                 session.checkpoint(store,session_id).await?;
-                let metadata=self.call_metadata(&session, &input.tools, "agent")?;
+                let metadata=self.call_metadata(&session, session_id, &input.tools, "agent")?;
                 // Compare projections before provider encoding. No prompts or hashes leave the run.
                 let prefix=projection_fingerprints(&input)?;
                 let shared=prior_prefix.iter().zip(&prefix).take_while(|(a,b)|a==b).count();
@@ -1468,6 +1473,7 @@ impl Ant {
     fn call_metadata(
         &self,
         session: &session::Session,
+        session_id: &str,
         tools: &[ToolSpec],
         purpose: &str,
     ) -> Result<Value> {
@@ -1536,7 +1542,7 @@ impl Ant {
                 .collect::<String>()
         });
         Ok(
-            json!({"purpose":purpose,"request_index":session.requests.len().saturating_sub(1),"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
+            json!({"purpose":purpose,"session_id":session_id,"request_index":session.requests.len().saturating_sub(1),"prompt_cache_key":cache_key,"cache_phase":phase,"tools_added":added,"tools_changed":changed,
             "tool_count":tools.len(),"tool_schema_bytes":encoded.len(),"tool_fingerprint":Sha256::digest(&encoded).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
             "compaction_generation":compaction_generation,"compaction_through":through}),
         )
