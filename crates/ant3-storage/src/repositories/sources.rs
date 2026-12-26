@@ -1,74 +1,87 @@
 //! Persistence for the public information-source directory.
 
+use crate::source_terms::{index_text, query_terms};
 use crate::{Database, PResult, fault};
 use ant3_plugin_api::source::{Change, Metadata};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 const COOLING: &str = "(failures>0 AND last_attempt_at>unixepoch()-min(3600,300*failures))";
 const SOURCE_COLUMNS: &str = "s.domain,url,name,kind,search_template,topics,languages,origin,
     last_outcome,last_attempt_at,last_success_at,last_useful_at,reads,useful,failures,
     coalesce(c.revision,0),c.deleted_at";
-const SOURCE_RANK_SQL: &str = "SELECT domain,bm25(information_source_fts,6.0,4.0,3.0,0.5) AS score
-     FROM information_source_fts";
+const SOURCE_RANK_SQL: &str =
+    "SELECT source_key,bm25(information_source_search,0.0,6.0,4.0,3.0,0.5) AS score
+     FROM information_source_search";
 
-fn is_cjk(ch: char) -> bool {
-    matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{20000}'..='\u{323af}')
+fn match_expression(text: &str, min_chars: usize) -> Option<String> {
+    let terms = query_terms(text, min_chars);
+    (!terms.is_empty()).then(|| {
+        terms
+            .into_iter()
+            .map(|term| format!("\"{term}\""))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    })
 }
 
-fn search_terms(text: &str) -> (Option<String>, String) {
-    // Keep whole terms for ranking. CJK runs also need trigram alternatives
-    // to match a stored topic within a sentence that has no word separators.
-    let text = text.to_lowercase();
-    let mut spans = Vec::new();
-    let mut start = 0;
-    let mut cjk = false;
-    for (i, ch) in text.char_indices().chain([(text.len(), ' ')]) {
-        let next_cjk = is_cjk(ch);
-        if !ch.is_alphanumeric() || next_cjk != cjk {
-            if i > start {
-                spans.push((&text[start..i], cjk));
-            }
-            start = if ch.is_alphanumeric() {
-                i
-            } else {
-                i + ch.len_utf8()
-            };
-        }
-        cjk = next_cjk;
+fn insert_index(
+    tx: &Transaction<'_>,
+    domain: &str,
+    name: &str,
+    topics: &str,
+    languages: &str,
+) -> PResult<()> {
+    let index_tags = |tags: &str| -> PResult<String> {
+        let tags: Vec<String> = serde_json::from_str(tags)?;
+        Ok(index_text(&tags.join(" ")))
+    };
+    tx.execute(
+        "INSERT INTO information_source_search(source_key,domain,name,topics,languages)
+         VALUES(?1,?2,?3,?4,?5)",
+        params![
+            domain,
+            index_text(domain),
+            index_text(name),
+            index_tags(topics)?,
+            index_tags(languages)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn refresh_index(tx: &Transaction<'_>, domain: &str) -> PResult<()> {
+    let (name, topics, languages): (String, String, String) = tx.query_row(
+        "SELECT name,topics,languages FROM information_source WHERE domain=?1",
+        [domain],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    tx.execute(
+        "DELETE FROM information_source_search WHERE source_key=?1",
+        [domain],
+    )?;
+    insert_index(tx, domain, &name, &topics, &languages)
+}
+
+pub(crate) fn backfill_index(tx: &Transaction<'_>) -> PResult<()> {
+    let mut statement = tx.prepare(
+        "SELECT domain,name,topics,languages FROM information_source
+         WHERE domain NOT IN (SELECT source_key FROM information_source_search)",
+    )?;
+    let missing = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (domain, name, topics, languages) in missing {
+        insert_index(tx, &domain, &name, &topics, &languages)?;
     }
-    let mut seen = HashSet::new();
-    let mut indexed = Vec::new();
-    let mut short = Vec::new();
-    for &(span, _) in spans.iter().take(48) {
-        let term: String = span.chars().take(48).collect();
-        if seen.insert(term.clone()) {
-            match term.chars().count() {
-                0 | 1 => {}
-                2 if short.len() < 16 => short.push(term),
-                2 => {}
-                _ if indexed.len() < 32 => indexed.push(format!("\"{term}\"")),
-                _ => {}
-            }
-        }
-    }
-    for &(span, _) in spans.iter().filter(|(_, cjk)| *cjk).take(16) {
-        let chars: Vec<char> = span.chars().take(64).collect();
-        for window in chars.windows(3).take(12) {
-            if indexed.len() >= 48 {
-                break;
-            }
-            let term = window.iter().collect::<String>();
-            if seen.insert(term.clone()) {
-                indexed.push(format!("\"{term}\""));
-            }
-        }
-    }
-    (
-        (!indexed.is_empty()).then(|| indexed.join(" OR ")),
-        json!(short).to_string(),
-    )
+    Ok(())
 }
 
 fn entry(row: &Row<'_>) -> rusqlite::Result<Value> {
@@ -112,7 +125,7 @@ fn write_metadata(
             json!(source.languages).to_string()
         ],
     )?;
-    Ok(())
+    refresh_index(tx, domain)
 }
 
 impl Database {
@@ -133,37 +146,24 @@ impl Database {
                  useful DESC,last_success_at DESC,reads DESC,s.rowid"
             )
         };
-        let (indexed, short) = search_terms(query);
+        let indexed = match_expression(query, 1);
         let connection = self.lock()?;
         let mut statement = connection.prepare(&format!(
             "WITH matched AS MATERIALIZED (
-                {SOURCE_RANK_SQL} WHERE ?6 IS NOT NULL AND information_source_fts MATCH ?6
+                {SOURCE_RANK_SQL} WHERE ?6 IS NOT NULL AND information_source_search MATCH ?6
              )
              SELECT {SOURCE_COLUMNS} FROM information_source s
              LEFT JOIN information_source_catalog_state c ON c.domain=s.domain
-             LEFT JOIN matched m ON m.domain=s.domain
+             LEFT JOIN matched m ON m.source_key=s.domain
              WHERE (?1='' OR kind=?1) AND (?5 OR c.deleted_at IS NULL)
                AND (m.score IS NOT NULL
-                    OR instr(lower(name||' '||s.domain||' '||topics||' '||languages),lower(?2))>0
-                    OR EXISTS (SELECT 1 FROM json_each(?7)
-                        WHERE instr(lower(name||' '||s.domain||' '||topics||' '||languages),value)>0))
+                    OR instr(lower(name||' '||s.domain||' '||topics||' '||languages),lower(?2))>0)
              ORDER BY (lower(s.domain)=lower(?2) OR lower(name)=lower(?2)) DESC,
-                      (m.score IS NULL),m.score,
-                      (SELECT count(*) FROM json_each(?7)
-                       WHERE instr(lower(name||' '||s.domain||' '||topics||' '||languages),value)>0) DESC,
-                      {order} LIMIT ?3 OFFSET ?4"
+                      (m.score IS NULL),m.score,{order} LIMIT ?3 OFFSET ?4"
         ))?;
         let mut entries = statement
             .query_map(
-                params![
-                    kind,
-                    query,
-                    limit + 1,
-                    offset,
-                    include_deleted,
-                    indexed,
-                    short
-                ],
+                params![kind, query, limit + 1, offset, include_deleted, indexed],
                 entry,
             )?
             .collect::<Result<Vec<_>, _>>()?;
@@ -238,13 +238,13 @@ impl Database {
     }
 
     pub fn source_candidates(&self, task: &str, words: &str) -> PResult<Vec<Value>> {
-        let (indexed, _) = search_terms(task);
+        let indexed = match_expression(task, 2);
         let rank_order =
             "cooling,relevance DESC,(score IS NULL),score,useful DESC,last_success_at DESC,domain";
         let connection = self.lock()?;
         let mut statement = connection.prepare(&format!(
             "WITH matched AS MATERIALIZED (
-                {SOURCE_RANK_SQL} WHERE ?3 IS NOT NULL AND information_source_fts MATCH ?3
+                {SOURCE_RANK_SQL} WHERE ?3 IS NOT NULL AND information_source_search MATCH ?3
              ),
              candidates AS (
                 SELECT s.domain,kind,topics,reads,useful,last_outcome,origin,last_success_at,
@@ -256,7 +256,7 @@ impl Database {
                                  THEN instr(?2,' '||lower(value)||' ')>0
                                  ELSE instr(?1,lower(value))>0 END) THEN 1 ELSE 0 END AS relevance
                 FROM information_source s LEFT JOIN information_source_catalog_state c ON c.domain=s.domain
-                LEFT JOIN matched m ON m.domain=s.domain
+                LEFT JOIN matched m ON m.source_key=s.domain
                 WHERE c.deleted_at IS NULL AND kind!='search'
                   AND (origin='builtin' OR useful>0 OR c.revision IS NOT NULL)
             ), ranked AS (
@@ -300,13 +300,12 @@ impl Database {
             return Err(fault(400, "invalid_public_origin"));
         }
         self.immediate_transaction(|tx| {
-            if outcome == "readable" {
-                tx.execute(
+            let discovered = outcome == "readable"
+                && tx.execute(
                     "INSERT OR IGNORE INTO information_source(domain,url,name,kind,origin)
                      VALUES(?1,'https://'||?1||'/',?1,'other','discovered')",
                     [host],
-                )?;
-            }
+                )? != 0;
             let changed = tx.execute(
                 "UPDATE information_source SET
                     kind=CASE WHEN origin='discovered' AND NOT EXISTS (
@@ -333,6 +332,9 @@ impl Database {
                                    WHERE c.domain=?1 AND c.deleted_at IS NOT NULL)",
                 params![host, outcome, kind, json!(topics).to_string()],
             )?;
+            if discovered || (changed > 0 && !topics.is_empty()) {
+                refresh_index(tx, host)?;
+            }
             Ok(changed > 0)
         })
     }

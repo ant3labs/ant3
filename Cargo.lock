@@ -618,6 +618,7 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "anyhow",
+ "jieba-rs",
  "rusqlite",
  "serde_json",
  "sha2 0.10.9",

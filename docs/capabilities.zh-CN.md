@@ -323,6 +323,7 @@ crates/
 │   │       ├── upgrade-47.sql
 │   │       ├── upgrade-48.sql
 │   │       ├── upgrade-49.sql
+│   │       ├── upgrade-51.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── registry/
@@ -406,7 +407,8 @@ crates/
 │   │   │   └── workspace_history.rs
 │   │   ├── database.rs
 │   │   ├── error.rs
-│   │   └── lib.rs
+│   │   ├── lib.rs
+│   │   └── source_terms.rs
 │   └── Cargo.toml
 └── ant3-worker/
     ├── src/

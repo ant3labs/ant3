@@ -10,8 +10,9 @@ pub mod database;
 pub mod error;
 pub mod registry;
 pub mod repositories;
+mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 50;
+pub const SCHEMA_VERSION: i64 = 51;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -29,6 +30,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (47, include_str!("../migrations/sqlite/upgrade-47.sql")),
     (48, include_str!("../migrations/sqlite/upgrade-48.sql")),
     (49, include_str!("../migrations/sqlite/upgrade-49.sql")),
+    (51, include_str!("../migrations/sqlite/upgrade-51.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
@@ -88,6 +90,7 @@ impl Database {
             }
             tx.execute_batch(include_str!("../migrations/sqlite/post_schema.sql"))?;
             tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
+            repositories::sources::backfill_index(tx)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
         })
