@@ -215,6 +215,15 @@ pub fn build(store: &Store) -> PResult<ContributionRuntime> {
             store: store.clone(),
         }),
     )?;
+    let snippets = store.plugin_domain_access(ant3_snippets::PLUGIN_ID);
+    for (action, handler) in ant3_snippets::action_handlers(snippets) {
+        register(
+            &runtime,
+            ant3_snippets::PLUGIN_ID,
+            action,
+            handler,
+        )?;
+    }
     Ok(runtime)
 }
 

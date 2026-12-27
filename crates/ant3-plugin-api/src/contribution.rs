@@ -3,8 +3,10 @@
 //! The host validates and registers these descriptors without knowing what
 //! business capability a plugin implements. Execution runtimes can be added
 //! incrementally without changing the manifest vocabulary.
+use crate::identity::valid_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const UI_SLOTS: &[&str] = &[
     "sidebar.item",
@@ -223,16 +225,158 @@ pub enum StorageScope {
     Workspace,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageFieldType {
+    Text,
+    Integer,
+    Real,
+    Boolean,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageDomainField {
+    #[serde(rename = "type")]
+    pub kind: StorageFieldType,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageDomainSchema {
+    pub fields: BTreeMap<String, StorageDomainField>,
+    #[serde(default)]
+    pub unique: Vec<Vec<String>>,
+}
+
+pub const STORAGE_DOMAIN_MAX_FIELDS: usize = 48;
+pub const STORAGE_DOMAIN_MAX_INDEXES: usize = 16;
+pub const STORAGE_DOMAIN_MAX_UNIQUE: usize = 8;
+pub const STORAGE_DOMAIN_MAX_UNIQUE_FIELDS: usize = 4;
+const STORAGE_DOMAIN_FIELD_NAME_BYTES: usize = 48;
+const STORAGE_DOMAIN_TEXT_MAX_BYTES: u32 = 65_536;
+const STORAGE_DOMAIN_RESERVED_FIELDS: &[&str] = &[
+    "id",
+    "workshop_id",
+    "revision",
+    "created_at",
+    "updated_at",
+    "rowid",
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StorageDomainContribution {
     pub name: String,
     pub schema_version: i64,
-    pub schema: Value,
+    pub schema: StorageDomainSchema,
     #[serde(default)]
     pub scope: StorageScope,
     #[serde(default)]
     pub indexes: Vec<String>,
     #[serde(default)]
     pub sync: bool,
+}
+
+pub fn validate_storage_domain(domain: &StorageDomainContribution) -> Result<(), String> {
+    if !valid_name(&domain.name) || domain.name.len() > 48 {
+        return Err("invalid_storage_domain_name".into());
+    }
+    if domain.schema_version < 1 {
+        return Err("invalid_storage_domain_version".into());
+    }
+    if domain.scope == StorageScope::Workspace {
+        return Err("storage_domain_scope_unsupported".into());
+    }
+    if domain.sync {
+        return Err("storage_domain_sync_unsupported".into());
+    }
+    let fields = &domain.schema.fields;
+    if fields.is_empty() || fields.len() > STORAGE_DOMAIN_MAX_FIELDS {
+        return Err("storage_domain_field_limit".into());
+    }
+    for (name, field) in fields {
+        if !valid_domain_field_name(name) || STORAGE_DOMAIN_RESERVED_FIELDS.contains(&name.as_str())
+        {
+            return Err("invalid_storage_domain_field".into());
+        }
+        match field.kind {
+            StorageFieldType::Text => {
+                if field
+                    .max_length
+                    .is_some_and(|limit| limit == 0 || limit > STORAGE_DOMAIN_TEXT_MAX_BYTES)
+                {
+                    return Err("invalid_storage_domain_field".into());
+                }
+                if let Some(default) = &field.default {
+                    let Some(text) = default.as_str() else {
+                        return Err("invalid_storage_domain_default".into());
+                    };
+                    if text.contains('\0')
+                        || field
+                            .max_length
+                            .is_some_and(|limit| text.len() > limit as usize)
+                    {
+                        return Err("invalid_storage_domain_default".into());
+                    }
+                }
+            }
+            StorageFieldType::Integer | StorageFieldType::Real | StorageFieldType::Boolean => {
+                if field.max_length.is_some() {
+                    return Err("invalid_storage_domain_field".into());
+                }
+                if let Some(default) = &field.default {
+                    let valid = match field.kind {
+                        StorageFieldType::Integer => default.as_i64().is_some(),
+                        StorageFieldType::Real => default.as_f64().is_some_and(f64::is_finite),
+                        StorageFieldType::Boolean => default.is_boolean(),
+                        StorageFieldType::Text => unreachable!(),
+                    };
+                    if !valid {
+                        return Err("invalid_storage_domain_default".into());
+                    }
+                }
+            }
+        }
+    }
+    if domain.indexes.len() > STORAGE_DOMAIN_MAX_INDEXES {
+        return Err("storage_domain_index_limit".into());
+    }
+    let mut indexes = BTreeSet::new();
+    for name in &domain.indexes {
+        if !fields.contains_key(name) || !indexes.insert(name.as_str()) {
+            return Err("invalid_storage_domain_index".into());
+        }
+    }
+    if domain.schema.unique.len() > STORAGE_DOMAIN_MAX_UNIQUE {
+        return Err("storage_domain_unique_limit".into());
+    }
+    let mut unique = BTreeSet::new();
+    for columns in &domain.schema.unique {
+        if columns.is_empty()
+            || columns.len() > STORAGE_DOMAIN_MAX_UNIQUE_FIELDS
+            || columns.iter().collect::<BTreeSet<_>>().len() != columns.len()
+            || columns.iter().any(|name| !fields.contains_key(name))
+            || !unique.insert(columns.clone())
+        {
+            return Err("invalid_storage_domain_unique".into());
+        }
+    }
+    Ok(())
+}
+
+fn valid_domain_field_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= STORAGE_DOMAIN_FIELD_NAME_BYTES
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
 }

@@ -338,6 +338,7 @@ pub async fn start_with_desktop_preferences(
         Protocol::OpenaiResponses
     };
     store.seed_builtin_presets(&protocol)?;
+    store.sync_builtin_plugin_domains()?;
     // Freeze the configured Store behind the Worker contract only after the
     // daemon has applied workspace and shell settings.
     let worker_host = ant3_platform::worker_runtime::Host::new(Arc::new(store.clone()));

@@ -473,6 +473,7 @@ dependencies = [
  "ant3-models",
  "ant3-plugin-api",
  "ant3-plugin-host",
+ "ant3-snippets",
  "ant3-storage",
  "ant3-worker",
  "ant3-workspace",
@@ -623,6 +624,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-snippets"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+]
+
+[[package]]
 name = "ant3-storage"
 version = "0.1.0"
 dependencies = [
@@ -630,6 +640,7 @@ dependencies = [
  "anyhow",
  "jieba-rs",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "url",

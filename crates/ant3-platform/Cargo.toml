@@ -15,6 +15,7 @@ ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-automation = { path = "../../plugins/tools/ant3-automation" }
 ant3-knowledge = { path = "../../plugins/knowledge/ant3-knowledge" }
 ant3-memory = { path = "../../plugins/memory/ant3-memory" }
+ant3-snippets = { path = "../../plugins/tools/ant3-snippets" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }

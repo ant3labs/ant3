@@ -145,6 +145,7 @@ mod chat;
 mod colony_environment;
 mod handlers;
 mod plugins;
+mod plugin_domains;
 mod routes;
 mod status;
 pub(crate) mod worker;

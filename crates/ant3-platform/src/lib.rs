@@ -14,6 +14,7 @@ pub mod learning;
 pub mod limits;
 mod memory_learning;
 pub mod plugin_settings;
+pub mod plugin_domains;
 pub use ant3_models as models;
 pub mod scheduling;
 pub mod settings;

@@ -1,0 +1,37 @@
+{
+  "id": "ant3-snippets",
+  "version": "0.1.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "工作坊片段",
+  "category": "tools",
+  "description": "在工作坊中保存和检索文本片段；使用插件自有 Storage Domain。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "actions": [
+      { "id": "snippet.create", "description": "Create a workshop snippet." },
+      { "id": "snippet.update", "description": "Update a workshop snippet." },
+      { "id": "snippet.delete", "description": "Delete a workshop snippet." },
+      { "id": "snippet.query", "description": "Query workshop snippets." },
+      { "id": "snippet.import", "description": "Create several snippets in one transaction." }
+    ],
+    "storage.domains": [
+      {
+        "name": "snippets",
+        "schema_version": 1,
+        "scope": "workshop",
+        "indexes": ["pinned", "language"],
+        "schema": {
+          "fields": {
+            "title": { "type": "text", "required": true, "max_length": 200 },
+            "body": { "type": "text", "required": true, "max_length": 16384 },
+            "language": { "type": "text", "max_length": 32 },
+            "pinned": { "type": "boolean", "default": false }
+          },
+          "unique": [["title"]]
+        }
+      }
+    ]
+  }
+}

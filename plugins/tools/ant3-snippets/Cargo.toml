@@ -1,0 +1,12 @@
+[package]
+name = "ant3-snippets"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Workshop text snippets pilot plugin for manifest-declared storage domains"
+
+[dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
+async-trait = "0.1"
+serde_json = "1"

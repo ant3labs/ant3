@@ -185,6 +185,40 @@ pub fn router(app: App) -> Router {
             axum::routing::put(super::plugins::save_plugin_settings),
         )
         .route(
+            "/api/v1/plugins/{id}/domains",
+            get(super::plugin_domains::list_plugin_domains),
+        )
+        .route(
+            "/api/v1/plugins/{id}/domains/{domain}/uninstall",
+            post(super::plugin_domains::uninstall_plugin_domain),
+        )
+        .route(
+            "/api/v1/plugins/{id}/actions/{action}",
+            post(super::plugin_domains::invoke_plugin_action),
+        )
+        .route(
+            "/api/v1/plugin-domains/{plugin}/{domain}/records",
+            post(super::plugin_domains::create_plugin_domain_record),
+        )
+        .route(
+            "/api/v1/plugin-domains/{plugin}/{domain}/records/query",
+            post(super::plugin_domains::query_plugin_domain_records),
+        )
+        .route(
+            "/api/v1/plugin-domains/{plugin}/{domain}/records/{id}",
+            get(super::plugin_domains::get_plugin_domain_record)
+                .put(super::plugin_domains::update_plugin_domain_record)
+                .delete(super::plugin_domains::delete_plugin_domain_record),
+        )
+        .route(
+            "/api/v1/plugin-domains/{plugin}/{domain}/views",
+            post(super::plugin_domains::approve_plugin_domain_view),
+        )
+        .route(
+            "/api/v1/plugin-domains/{plugin}/{domain}/views/{reader}/{view}",
+            delete(super::plugin_domains::revoke_plugin_domain_view),
+        )
+        .route(
             "/api/v1/mcp/connections",
             get(super::plugins::mcp_connections).post(super::plugins::create_mcp_connection),
         )

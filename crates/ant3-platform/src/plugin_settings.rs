@@ -266,6 +266,13 @@ impl Store {
         if manifest.readiness.as_deref() == Some("acp_executor") && enabled && !acp_configured {
             return Err(fault(409, "acp_not_configured"));
         }
+        if enabled && !manifest.contributions.storage_domains.is_empty() {
+            self.database().sync_plugin_domains(
+                id,
+                &manifest.contributions.storage_domains,
+                now(),
+            )?;
+        }
         self.database()
             .set_builtin_plugin_enabled(id, enabled, now())?;
         if id == "ant3-mcp" {

@@ -27,7 +27,7 @@ Host 不再为定时任务、记忆、知识、遥测等上层能力定义专用
 - `ui.slots`：向 Host 固定槽位贡献入口或页面描述
 - `routes`：插件 API/action 声明
 - `lifecycle`：安装、启用、停用、升级、卸载钩子
-- `storage.domains`：未来由 Storage 统一建表与迁移的插件数据域（先完成结构声明）
+- `storage.domains`：由 Storage 统一建表、迁移和访问的插件自有数据域
 
 当前阶段已接入 `tools`、`settings`、`actions`、`jobs` 和 `events` 的通用运行时。`ant3-plugin-host::ContributionRegistry` 负责通用校验、唯一性和注册；action ID 全局唯一，Contribution 声明的权限必须在插件顶层 `permissions` 中声明。内置插件清单位于各插件包的 `plugin.json`，由编译期清单统一加载，`/api/v1/plugins` 直接由该注册表生成，不再在 Platform 中手写插件表或按插件 ID 生成能力入口。
 
@@ -53,5 +53,41 @@ Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`catego
 - `ant3-knowledge`：知识列表/召回、审核后的知识收割、知识库变更、环境搜索、工作坊共享知识镜像和环境索引任务在停用后停止；已保存知识与索引数据保留，排队的目录扫描在重新启用后由 `knowledge.indexer` 继续处理。
 - `ant3-automation`：`schedule.list/change` 与 `skill.list/save` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析。定时任务的规则解析、日历时间计算、下一次触发时间、列表视图和消息快捷解析位于 `plugins/tools/ant3-automation/src/schedule.rs` 与 `runtime.rs`；周期作业 `automation.scheduler` 通过 ContributionRuntime 每 250 ms 调用 `schedule.tick`，Platform 以注入的 `ScheduleRuntime` 类型化端口访问 `ant3-storage` 现有的日程表与事务，Server 只按 action ID 调用 `schedule.parse_message`。插件关闭后调度、工具与快捷解析全部停止，已创建的定时任务及历史保留，重新启用后继续。
 - `ant3-telemetry`：通过 Manifest 声明 daemon job `telemetry.exporter` 和 action `telemetry.export`，由 ContributionRuntime 管理启停和取消；Server 不再单独 spawn 导出循环，导出循环也不再自行读取插件开关。
+
+## 插件存储域（Storage Domain Host API）
+
+`ant3-storage` 负责 `storage.domains` 的校验、DDL、迁移、访问和配额；插件只通过 Host 注入的 `ant3_plugin_api::storage::StorageAccess` 操作自己的域，不接触 SQLite 连接或原始 SQL。首版只支持简单记录 schema：
+
+```json
+{
+  "storage.domains": [
+    {
+      "name": "snippets",
+      "schema_version": 1,
+      "scope": "workshop",
+      "indexes": ["pinned", "language"],
+      "schema": {
+        "fields": {
+          "title": { "type": "text", "required": true, "max_length": 200 },
+          "body": { "type": "text", "required": true, "max_length": 16384 },
+          "language": { "type": "text", "max_length": 32 },
+          "pinned": { "type": "boolean", "default": false }
+        },
+        "unique": [["title"]]
+      }
+    }
+  ]
+}
+```
+
+- 字段类型为 `text`、`integer`、`real`、`boolean`，`text` 的 `max_length` 按 UTF-8 字节计；字段名使用小写蛇形命名，`id`、`workshop_id`、`revision`、`created_at`、`updated_at` 为系统保留列。`indexes` 是单字段 B-tree 索引；`schema.unique` 是字段名数组列表，生成唯一索引。`scope` 支持 `device` 和 `workshop`（所有记录和查询都显式带 workshop_id，唯一约束按工作坊隔离）；`workspace`、`sync: true`、触发器、任意 SQL、跨域 JOIN 和 FTS 在首版明确拒绝。
+- 每张物理表位于插件命名空间 `plugin_<escaped-plugin>_<escaped-domain>_records`，索引同前缀；注册信息保存在 `plugin_domain_registry`（migration 55），只读视图授权保存在 `plugin_domain_views`。`schema` 规范化后的 SHA-256 作为校验和，重复同步要求版本与校验和一致。
+- 同一版本修改 schema 返回 `domain_schema_conflict`；新版本只允许追加字段、索引和唯一约束。追加必填字段必须有默认值；新增唯一约束若违反既有数据，整个事务回滚并保留旧版本、旧列和旧索引。更新/删除记录可使用 `expected_revision` 做乐观并发控制。
+- 配额：每插件最多 8 个域、全局最多 256 个域；每域最多 48 字段、16 个单字段索引、8 个唯一约束（每个最多 4 字段）；每域最多 10,000 条记录、单条记录 32 KiB、单域 8 MiB。
+- 停用插件保留全部域数据，重新启用时按 manifest 同步域结构后恢复访问。域卸载必须显式传 `cleanup`：`false` 保留数据和授权视图，`true` 清理命名空间表、注册元数据和相关只读视图；清理后再次启用会创建空域。
+- 跨插件读取只允许宿主批准的只读视图：宿主调用 `approve_domain_read_view` 授予读者插件、视图名和允许列；读者通过 `StorageAccess::query_view` 只能查询这些列，不能通过视图写入或访问未授权列。插件作用域的 `StorageAccess` 只能访问本插件注册的域，其他域和核心表都返回域不存在。
+- 宿主 HTTP 接口：`GET /api/v1/plugins/{id}/domains` 查看已注册域及用量；`POST /api/v1/plugins/{id}/domains/{domain}/uninstall` 显式保留或清理；`POST /api/v1/plugins/{id}/actions/{action}` 调用已启用插件的声明动作；`/api/v1/plugin-domains/{plugin}/{domain}/records` 与 `.../records/query` 提供宿主级 CRUD、过滤、排序和分页，`.../views` 管理只读视图授权。
+
+首个试点插件是 `plugins/tools/ant3-snippets`（`ant3-snippets`）：声明工作坊作用域的 `snippets` 域和 `snippet.create/update/delete/query/import` 动作。动作处理器只持有 `StorageAccess`，其中 `snippet.import` 通过事务上下文批量写入，任一失败整体回滚。定时任务、记忆和知识库在本阶段仍使用既有核心表，不迁移动态 DDL。
 
 [Plugin API](../crates/ant3-plugin-api/src/lib.rs) · [Plugin Host](../crates/ant3-plugin-host/src/lib.rs) · [MCP Client](../plugins/integrations/ant3-mcp/src/external.rs) · [MCP Bridge](../plugins/integrations/ant3-mcp/src/mcp.rs) · [Worker 工具装配](../crates/ant3-worker/src/tool_assembly/mod.rs) · [ACP 执行器](acp-executors.zh-CN.md) · [Preset 参数](presets.zh-CN.md#参数-schema默认值与模板)

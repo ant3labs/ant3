@@ -5,7 +5,7 @@
 use crate::trigger::CronSchedule;
 use ant3_plugin_api::contribution::{
     ActionContribution, Contributions, JobTrigger, SettingsContribution, SettingsField,
-    SettingsFieldKind, SettingsScope, StorageDomainContribution, UI_SLOTS,
+    SettingsFieldKind, SettingsScope, UI_SLOTS,
 };
 use ant3_plugin_api::{API_VERSION, PluginManifest, identity::valid_name};
 use serde_json::Value;
@@ -241,7 +241,6 @@ fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
     let total = contributions.actions.len()
         + contributions.tools.len()
@@ -401,7 +400,10 @@ fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
     }
     let mut domains = BTreeSet::new();
     for domain in &contributions.storage_domains {
-        validate_storage_domain(domain, &mut domains)?;
+        if !domains.insert(domain.name.clone()) {
+            return Err("duplicate_storage_domain_contribution".into());
+        }
+        ant3_plugin_api::contribution::validate_storage_domain(domain)?;
     }
     Ok(())
 }
@@ -503,22 +505,6 @@ pub fn validate_setting_value(field: &SettingsField, value: &Value) -> Result<()
                 return Err("invalid_settings_value".into());
             }
         }
-    }
-    Ok(())
-}
-
-fn validate_storage_domain(
-    domain: &StorageDomainContribution,
-    seen: &mut BTreeSet<String>,
-) -> Result<(), String> {
-    if !valid_name(&domain.name)
-        || domain.schema_version < 1
-        || !domain.schema.is_object()
-        || !seen.insert(domain.name.clone())
-        || domain.indexes.len() > 64
-        || domain.indexes.iter().any(|index| !valid_name(index))
-    {
-        return Err("invalid_storage_domain_contribution".into());
     }
     Ok(())
 }

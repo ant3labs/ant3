@@ -28,6 +28,7 @@ pub mod orchestrator;
 pub mod runtime;
 pub mod security;
 pub mod source;
+pub mod storage;
 pub mod tool;
 pub mod transport;
 

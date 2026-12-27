@@ -8,11 +8,12 @@ use std::{
 
 pub mod database;
 pub mod error;
+pub mod plugin_domains;
 pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 54;
+pub const SCHEMA_VERSION: i64 = 55;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -34,6 +35,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (52, include_str!("../migrations/sqlite/upgrade-52.sql")),
     (53, include_str!("../migrations/sqlite/upgrade-53.sql")),
     (54, include_str!("../migrations/sqlite/upgrade-54.sql")),
+    (55, include_str!("../migrations/sqlite/upgrade-55.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
