@@ -105,6 +105,9 @@ impl ant3_worker::host::ExecutionHost for Store {
     ) -> PResult<Vec<ant3_storage::repositories::mcp_connections::McpConnectionRecord>> {
         self.mcp_connections_for_execution()
     }
+    fn mcp_catalog(&self) -> Arc<ant3_worker::mcp_connections::McpCatalog> {
+        self.mcp_catalog()
+    }
 }
 
 impl ant3_worker::host::WorkspaceHost for Store {

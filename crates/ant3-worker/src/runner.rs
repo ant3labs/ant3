@@ -818,7 +818,24 @@ pub(super) async fn execute(
         return Err(fault(409, "model_profile_changed_create_new_instance"));
     }
     let mut registry = Registry::default();
-    let mcp_plugins = crate::mcp_connections::connect_managed_mcp_plugins(store, run).await?;
+    let required_mcp_tools = target
+        .as_ref()
+        .and_then(|task| task["required_tools"].as_array())
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mcp_plugins = crate::mcp_connections::assemble_managed_mcp_plugins(
+        store,
+        run,
+        &cancel,
+        &required_mcp_tools,
+    )
+    .await?;
     registry.source(Arc::new(InputSource)).map_err(core_error)?;
     registry
         .prompt(Arc::new(ant3::prompt::InteractionPrinciples))

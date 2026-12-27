@@ -268,6 +268,9 @@ impl Store {
         }
         self.database()
             .set_builtin_plugin_enabled(id, enabled, now())?;
+        if id == "ant3-mcp" {
+            crate::worker_runtime::warm_mcp_connections(self)?;
+        }
         Ok(())
     }
 
@@ -471,6 +474,7 @@ impl Store {
             },
             now(),
         )?;
+        crate::worker_runtime::warm_mcp_connections(self)?;
         Ok(mcp_connection_view(&record))
     }
 
@@ -494,6 +498,7 @@ impl Store {
             },
             now(),
         )?;
+        crate::worker_runtime::warm_mcp_connections(self)?;
         Ok(mcp_connection_view(&record))
     }
 
@@ -501,6 +506,7 @@ impl Store {
         if !self.database().delete_mcp_connection(id)? {
             return Err(fault(404, "mcp_connection_not_found"));
         }
+        crate::worker_runtime::warm_mcp_connections(self)?;
         Ok(json!({"deleted":true,"id":id}))
     }
 

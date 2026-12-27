@@ -13,7 +13,7 @@ Worker 按 Run 授权构造目录搜索和导入历史查询能力。内置 Harn
 - `GET /api/v1/plugins` 返回按目录分类的内置插件目录、当前启停状态和可用 ACP 执行器。
 - `PUT /api/v1/plugins/{id}` 接受 `{"enabled": bool}`。`ant3-harness` 始终启用且不可由用户关闭；`ant3-acp` 默认关闭，只有至少存在一个已启用且配置有效的 ACP 提供方时才能启用。启用 ACP 会关闭内置 Harness，关闭 ACP 后内置 Harness 恢复；两者始终互斥。ACP 已启用但当前执行配置没有可用外部智能体时，Worker 会拒绝执行并返回 `acp_agent_required`。
 - `ant3-telemetry` 的插件开关控制 OpenTelemetry 导出循环；`ant3-knowledge`、`ant3-memory`、技能包与各工具插件的开关在每次 Run 装配时读取，关闭后不会出现在工具目录或执行上下文中。
-- `GET/POST /api/v1/mcp/connections`、`PUT/DELETE /api/v1/mcp/connections/{id}`、`POST /api/v1/mcp/connections/test` 与 `POST /api/v1/mcp/connections/{id}/test` 管理外部 MCP Server 连接。连接支持 Streamable HTTP（可带 Bearer Token）和 stdio 启动命令。启用的连接在原生 Harness 装配时通过 `ant3-mcp` 的 MCP Client 发现远端工具，以 `mcp.<连接 ID>.<工具名>` 暴露；ACP 会话会把这些连接作为受管 `mcpServers` 传入。`ant3-mcp` 插件关闭时不注入任何受管连接。
+- `GET/POST /api/v1/mcp/connections`、`PUT/DELETE /api/v1/mcp/connections/{id}`、`POST /api/v1/mcp/connections/test` 与 `POST /api/v1/mcp/connections/{id}/test` 管理外部 MCP Server 连接。连接支持 Streamable HTTP（可带 Bearer Token）和 stdio 启动命令。启用的连接在后台通过 `ant3-mcp` 的 MCP Client 发现远端工具，按连接配置指纹缓存工具目录，以 `mcp.<连接 ID>.<工具名>` 暴露。原生 Harness 的普通 Run 直接读取已就绪目录而不等待慢连接，工具调用时按需建立连接；显式 MCP 依赖的等待有界且可取消，并保留真实发现错误。更新、停用或删除连接会使旧目录失效，新 Run 使用当前配置和凭据。ACP 会话会把这些连接作为受管 `mcpServers` 传入。`ant3-mcp` 插件关闭时不注入任何受管连接。
 
 ## Manifest、通用 Contribution 与停用语义
 

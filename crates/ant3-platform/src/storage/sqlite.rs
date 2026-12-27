@@ -23,6 +23,7 @@ pub struct Store {
     pub(crate) memory_learning: Arc<crate::memory_learning::MemoryLearningQueue>,
     shell_cwd: Option<Arc<Path>>,
     imported_history_path: Arc<Path>,
+    mcp_catalog: Arc<ant3_worker::mcp_connections::McpCatalog>,
 }
 
 pub use super::model_services::ModelServiceInput;
@@ -46,6 +47,7 @@ impl Store {
             memory_learning: Arc::default(),
             shell_cwd: None,
             imported_history_path: path.into(),
+            mcp_catalog: Arc::default(),
         };
         ant3_plugin_host::configure_model_slots(store.max_concurrent_runs()?);
         store.core_status()?;
@@ -546,6 +548,9 @@ impl Store {
 
     pub(crate) fn database(&self) -> &ant3_storage::Database {
         &self.database
+    }
+    pub(crate) fn mcp_catalog(&self) -> Arc<ant3_worker::mcp_connections::McpCatalog> {
+        self.mcp_catalog.clone()
     }
     /// Bind the execution's Store and tool clones to its dispatch lease.
     pub fn for_execution(&self, lease: RunLease) -> Self {

@@ -102,6 +102,7 @@ pub trait ExecutionHost: Send + Sync {
     fn enabled_mcp_connections(
         &self,
     ) -> PResult<Vec<ant3_storage::repositories::mcp_connections::McpConnectionRecord>>;
+    fn mcp_catalog(&self) -> Arc<crate::mcp_connections::McpCatalog>;
 }
 
 pub trait WorkspaceHost: Send + Sync {

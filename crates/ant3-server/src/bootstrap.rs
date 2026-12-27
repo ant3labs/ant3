@@ -341,6 +341,7 @@ pub async fn start_with_desktop_preferences(
     // Freeze the configured Store behind the Worker contract only after the
     // daemon has applied workspace and shell settings.
     let worker_host = ant3_platform::worker_runtime::Host::new(Arc::new(store.clone()));
+    ant3_platform::worker_runtime::warm_mcp_connections(&store)?;
     // Reject incomplete classifier configuration before accepting work.
     if store.core_enabled()? {
         ant3_platform::routing::Router::from_env(&configured_models)?;

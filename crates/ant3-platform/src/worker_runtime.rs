@@ -257,3 +257,8 @@ pub fn spawn_title_generator(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(ant3_worker::generate_board_titles(host, models, shutdown))
 }
+
+pub fn warm_mcp_connections(store: &crate::store::Store) -> PResult<()> {
+    let host = Host::new(Arc::new(store.clone()));
+    ant3_worker::mcp_connections::warm_managed_mcp_connections(&host)
+}
