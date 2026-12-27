@@ -5,11 +5,6 @@ use std::sync::Arc;
 
 pub const TOOL_NAME: &str = "history.lookup";
 
-struct MemoryService;
-
-impl ant3_plugin_api::provider::Provider for MemoryService {}
-impl ant3_plugin_api::memory::MemoryProvider for MemoryService {}
-
 pub fn available(host: &dyn LookupHost) -> bool {
     host.has_history().unwrap_or(false)
 }
@@ -70,6 +65,4 @@ pub fn plugin(host: Arc<dyn LookupHost>, run: impl Into<String>) -> StaticPlugin
         PluginManifest::new("ant3-memory", "1.0.0", PluginKind::Tool),
         vec![capability_for_run(host, run)],
     )
-    .with_description("设备记忆、记忆学习与导入对话历史查询")
-    .with_memory_provider(Arc::new(MemoryService))
 }

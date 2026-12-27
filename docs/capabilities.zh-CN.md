@@ -200,6 +200,7 @@ crates/
 │   │   ├── workspaces/
 │   │   │   ├── history.rs
 │   │   │   └── mod.rs
+│   │   ├── builtin_manifests.rs
 │   │   ├── colony_environment.rs
 │   │   ├── control_tick.rs
 │   │   ├── core_host.rs
@@ -218,24 +219,19 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
-│   │   ├── automation.rs
+│   │   ├── contribution.rs
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs
 │   │   ├── harness.rs
 │   │   ├── history.rs
 │   │   ├── identity.rs
-│   │   ├── integration.rs
-│   │   ├── knowledge.rs
 │   │   ├── learning.rs
 │   │   ├── lease.rs
 │   │   ├── lib.rs
-│   │   ├── memory.rs
 │   │   ├── model.rs
-│   │   ├── observer.rs
 │   │   ├── orchestrator.rs
 │   │   ├── permissions.rs
-│   │   ├── provider.rs
 │   │   ├── runtime.rs
 │   │   ├── security.rs
 │   │   ├── source.rs
@@ -246,6 +242,7 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-host/
 │   ├── src/
+│   │   ├── contributions.rs
 │   │   ├── lib.rs
 │   │   ├── model_capacity.rs
 │   │   ├── transport.rs
@@ -333,6 +330,7 @@ crates/
 │   │       ├── upgrade-49.sql
 │   │       ├── upgrade-51.sql
 │   │       ├── upgrade-52.sql
+│   │       ├── upgrade-53.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── registry/
@@ -394,6 +392,7 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   ├── models.rs
 │   │   │   ├── notes.rs
+│   │   │   ├── plugin_config.rs
 │   │   │   ├── plugin_settings.rs
 │   │   │   ├── plugin_state.rs
 │   │   │   ├── presets.rs
@@ -460,7 +459,8 @@ plugins/
 │   │   │   ├── process.rs
 │   │   │   ├── timeline.rs
 │   │   │   └── transport.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-harness/
 │   │   ├── examples/
 │   │   │   └── quickstart.rs
@@ -480,7 +480,8 @@ plugins/
 │   │   │   ├── trace.rs
 │   │   │   ├── transport.rs
 │   │   │   └── work.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── integrations/
 │   ├── ant3-mcp/
@@ -488,19 +489,22 @@ plugins/
 │   │   │   ├── external.rs
 │   │   │   ├── lib.rs
 │   │   │   └── mcp.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── knowledge/
 │   ├── ant3-knowledge/
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── memory/
 │   ├── ant3-memory/
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── models/
 │   ├── ant3-models/
@@ -539,7 +543,8 @@ plugins/
 │   ├── ant3-telemetry/
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── orchestrators/
 │   ├── ant3-core/
@@ -604,7 +609,8 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-collaboration/
 │   │   ├── assets/
 │   │   │   ├── guides/
@@ -616,7 +622,8 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-development/
 │   │   ├── assets/
 │   │   │   ├── guides/
@@ -632,7 +639,8 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-documents/
 │   │   ├── assets/
 │   │   │   ├── guides/
@@ -647,7 +655,8 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-research/
 │   │   ├── assets/
 │   │   │   ├── guides/
@@ -659,7 +668,8 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-visual/
 │   │   ├── assets/
 │   │   │   ├── guides/
@@ -675,18 +685,21 @@ plugins/
 │   │   │   └── manifest.json
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── tools/
 │   ├── ant3-analysis/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   └── operations.py
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-automation/
 │   │   ├── src/
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-browser/
 │   │   ├── src/
 │   │   │   ├── action.js
@@ -892,7 +905,8 @@ plugins/
 │   │   │       │       └── README.md
 │   │   │       ├── Cargo.toml
 │   │   │       └── LICENSE
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-computer-use/
 │   │   ├── src/
 │   │   │   ├── native/
@@ -902,7 +916,8 @@ plugins/
 │   │   │   ├── native.rs
 │   │   │   └── tool.rs
 │   │   ├── Cargo.toml
-│   │   └── build.rs
+│   │   ├── build.rs
+│   │   └── plugin.json
 │   ├── ant3-documents/
 │   │   ├── src/
 │   │   │   ├── extract.rs
@@ -912,23 +927,27 @@ plugins/
 │   │   │   ├── runtime.rs
 │   │   │   ├── runtime_common.py
 │   │   │   └── runtime_main.py
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-filesystem/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   ├── search.rs
 │   │   │   └── text.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-image/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   └── operations.py
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-media/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   └── operations.py
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-search/
 │   │   ├── src/
 │   │   │   ├── web/
@@ -937,12 +956,14 @@ plugins/
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── search.rs
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-session/
 │   │   ├── src/
 │   │   │   ├── control.rs
 │   │   │   └── lib.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-shell/
 │   │   ├── src/
 │   │   │   ├── bash.rs
@@ -950,12 +971,14 @@ plugins/
 │   │   │   ├── limits.rs
 │   │   │   ├── process.rs
 │   │   │   └── sessions.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   ├── ant3-workspace/
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   └── package.rs
-│   │   └── Cargo.toml
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
 │   └── README.zh-CN.md
 └── README.zh-CN.md
 ```

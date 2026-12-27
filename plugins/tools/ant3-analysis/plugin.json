@@ -1,0 +1,14 @@
+{
+  "id": "ant3-analysis",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "数据分析",
+  "category": "tools",
+  "description": "数据分析与图表工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [{ "name": "data.analyze" }]
+  }
+}

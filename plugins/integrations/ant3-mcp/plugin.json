@@ -1,0 +1,13 @@
+{
+  "id": "ant3-mcp",
+  "version": "0.1.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "外部 MCP 集成",
+  "category": "integrations",
+  "description": "管理外部 MCP Server 连接，把远端工具导入执行环境。",
+  "default_enabled": true,
+  "locked": false,
+  "configuration": "mcp",
+  "contributions": {}
+}

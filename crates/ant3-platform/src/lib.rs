@@ -1,5 +1,6 @@
 //! Local control-plane preview around the independent Ant³ runtime.
 pub mod collaboration;
+pub mod builtin_manifests;
 pub mod colony_environment;
 pub mod colony_knowledge;
 pub mod control;

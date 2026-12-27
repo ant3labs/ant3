@@ -268,6 +268,10 @@ impl Store {
         let at = now();
         let (due, interval, calendar) = schedule.timing(at)?;
         let settings = self.settings_config()?;
+        let max_schedules = self
+            .plugin_setting_i64("ant3-automation", "automation.schedule", "max_schedules")?
+            .unwrap_or(MAX_SCHEDULES as i64)
+            .clamp(1, 1000) as usize;
         let review_level = crate::core_host::scheduling::board::root_review_level(
             settings.collaboration,
             settings.review_level,
@@ -322,7 +326,7 @@ impl Store {
                 command_key: key,
                 fingerprint: &fingerprint,
                 at,
-                max_schedules: MAX_SCHEDULES,
+                max_schedules,
                 reminder,
             },
         )?;

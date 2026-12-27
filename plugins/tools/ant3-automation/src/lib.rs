@@ -7,11 +7,6 @@ pub trait AutomationHost: Send + Sync {
     fn execute(&self, name: &str, args: Value) -> Result<Value>;
 }
 
-struct AutomationService;
-
-impl ant3_plugin_api::provider::Provider for AutomationService {}
-impl ant3_plugin_api::automation::AutomationProvider for AutomationService {}
-
 pub fn plugin(host: Arc<dyn AutomationHost>) -> StaticPlugin {
     let text = json!({"type":"string","minLength":1});
     let ms = json!({"type":"integer","minimum":1000,"maximum":31622400000i64});
@@ -64,8 +59,6 @@ pub fn plugin(host: Arc<dyn AutomationHost>) -> StaticPlugin {
     }) as Arc<dyn Tool>).collect::<Vec<_>>()
     ;
     StaticPlugin::from_tools("ant3-automation", tools)
-        .with_description("定时任务与用户技能管理工具")
-        .with_automation_provider(Arc::new(AutomationService))
 }
 
 struct AutomationTool {

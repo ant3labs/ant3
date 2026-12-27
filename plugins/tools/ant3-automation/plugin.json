@@ -1,0 +1,37 @@
+{
+  "id": "ant3-automation",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "自动化",
+  "category": "tools",
+  "description": "日程与技能管理工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "schedule.list" },
+      { "name": "schedule.change", "mutates": true },
+      { "name": "skill.list" },
+      { "name": "skill.save", "mutates": true }
+    ],
+    "settings": [
+      {
+        "id": "automation.schedule",
+        "title": "定时任务",
+        "description": "本机定时任务调度上限。",
+        "scope": "device",
+        "fields": [
+          {
+            "key": "max_schedules",
+            "type": "number",
+            "title": "最多定时任务数",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 1000
+          }
+        ]
+      }
+    ]
+  }
+}

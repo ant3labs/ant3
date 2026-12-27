@@ -1,0 +1,13 @@
+{
+  "id": "ant3-telemetry",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "observer",
+  "title": "OpenTelemetry 遥测",
+  "category": "observers",
+  "description": "按 OpenObserve 配置上报新任务的执行 Trace。",
+  "default_enabled": true,
+  "locked": false,
+  "configuration": "telemetry",
+  "contributions": {}
+}

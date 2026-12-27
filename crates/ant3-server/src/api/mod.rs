@@ -18,13 +18,12 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 #[derive(Clone)]
 pub struct App {
     pub store: Store,
     pub worker_host: ant3_platform::worker_runtime::Host,
-    pub daemon_plugins: Arc<tokio::sync::Mutex<ant3_plugin_host::PluginHost>>,
     pub token: String,
     pub cancellations: Cancellations,
     pub models: Models,
@@ -82,8 +81,16 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "board_result_already_reviewed" => "此结果已读。",
             "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
             "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
+            "board_schedule_limit" => "定时任务数量已达到上限。",
             "plugin_not_found" => "找不到该插件。",
             "plugin_disabled" => "该插件已停用，请先在「AI → 插件」中启用。",
+            "plugin_locked" => "该插件已锁定，不能由用户关闭。",
+            "plugin_setting_section_not_found" => "找不到该插件的配置分区。",
+            "plugin_setting_scope_unsupported" => "当前仅支持设备级插件配置。",
+            "plugin_setting_invalid" => "插件配置必须是 JSON 对象。",
+            "plugin_setting_unknown_field" => "包含未声明的配置项。",
+            "plugin_setting_value_invalid" => "配置值不符合 schema。",
+            "plugin_setting_required" => "缺少必填配置项。",
             "harness_plugin_locked" => "内置 Harness 始终启用，不能由用户关闭。",
             "acp_not_configured" => "请先添加并启用至少一个可用的 ACP 提供方，再启用 ACP。",
             "acp_agent_required" => {

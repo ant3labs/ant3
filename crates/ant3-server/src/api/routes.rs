@@ -177,6 +177,14 @@ pub fn router(app: App) -> Router {
             axum::routing::put(super::plugins::set_plugin),
         )
         .route(
+            "/api/v1/plugins/{id}/settings",
+            get(super::plugins::get_plugin_settings),
+        )
+        .route(
+            "/api/v1/plugins/{id}/settings/{section}",
+            axum::routing::put(super::plugins::save_plugin_settings),
+        )
+        .route(
             "/api/v1/mcp/connections",
             get(super::plugins::mcp_connections).post(super::plugins::create_mcp_connection),
         )

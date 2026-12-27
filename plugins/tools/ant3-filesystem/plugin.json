@@ -1,0 +1,21 @@
+{
+  "id": "ant3-filesystem",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "文件系统",
+  "category": "tools",
+  "description": "工作区文件读写、编辑与检索工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "file.read" },
+      { "name": "file.write", "mutates": true },
+      { "name": "file.edit", "mutates": true },
+      { "name": "file.patch", "mutates": true },
+      { "name": "file.find" },
+      { "name": "file.grep" }
+    ]
+  }
+}

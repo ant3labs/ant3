@@ -1,0 +1,13 @@
+{
+  "id": "ant3-harness",
+  "version": "0.2.7",
+  "api": "ant3.plugin/1",
+  "kind": "harness",
+  "title": "内置 Harness",
+  "category": "harnesses",
+  "description": "Ant³ 原生单 Agent 执行循环，默认启用且不可由用户关闭；启用 ACP 时自动停用。",
+  "default_enabled": true,
+  "locked": true,
+  "exclusive_group": "execution-harness",
+  "contributions": {}
+}

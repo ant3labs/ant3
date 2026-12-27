@@ -1,0 +1,14 @@
+{
+  "id": "ant3-computer-use",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "电脑操作",
+  "category": "tools",
+  "description": "macOS 桌面观察与交互工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [{ "name": "computer_use", "mutates": true }]
+  }
+}

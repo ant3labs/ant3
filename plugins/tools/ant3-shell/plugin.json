@@ -1,0 +1,18 @@
+{
+  "id": "ant3-shell",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "终端",
+  "category": "tools",
+  "description": "命令执行、后台进程与输入输出工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "shell.run", "mutates": true },
+      { "name": "shell.start", "mutates": true },
+      { "name": "shell.session", "mutates": true }
+    ]
+  }
+}

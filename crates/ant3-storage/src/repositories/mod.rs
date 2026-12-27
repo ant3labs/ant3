@@ -55,6 +55,7 @@ pub use collections::{SNAPSHOT_COLLECTION, SNAPSHOT_RUNS};
 pub mod events;
 mod link;
 pub mod plugin_state;
+pub mod plugin_config;
 pub mod plugin_settings;
 mod remote_worker;
 pub mod settings;

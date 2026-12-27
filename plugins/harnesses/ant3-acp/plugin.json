@@ -1,0 +1,15 @@
+{
+  "id": "ant3-acp",
+  "version": "0.1.0",
+  "api": "ant3.plugin/1",
+  "kind": "harness",
+  "title": "外部智能体 · ACP",
+  "category": "harnesses",
+  "description": "通过 ACP 接入外部智能体。只有配置好可用提供方后才能启用；启用后关闭内置 Harness。",
+  "default_enabled": false,
+  "locked": false,
+  "configuration": "acp",
+  "readiness": "acp_executor",
+  "exclusive_group": "execution-harness",
+  "contributions": {}
+}

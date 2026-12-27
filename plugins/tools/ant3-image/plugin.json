@@ -1,0 +1,17 @@
+{
+  "id": "ant3-image",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "图像",
+  "category": "tools",
+  "description": "图像检查、OCR、生成与编辑工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "image.inspect" },
+      { "name": "image.create", "mutates": true }
+    ]
+  }
+}

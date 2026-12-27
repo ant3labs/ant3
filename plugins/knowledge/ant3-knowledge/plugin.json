@@ -1,0 +1,19 @@
+{
+  "id": "ant3-knowledge",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "知识检索",
+  "category": "knowledge",
+  "description": "搜索已授权的工作区索引与工作坊知识。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      {
+        "name": "knowledge.search",
+        "description": "Search the shared path index and workshop knowledge."
+      }
+    ]
+  }
+}

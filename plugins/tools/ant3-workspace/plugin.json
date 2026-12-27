@@ -1,0 +1,23 @@
+{
+  "id": "ant3-workspace",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "工作区",
+  "category": "tools",
+  "description": "工作区文件、产物与临时交付工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "workspace.file.list" },
+      { "name": "workspace.file.read" },
+      { "name": "workspace.file.write", "mutates": true },
+      { "name": "workspace.artifact.import", "mutates": true },
+      { "name": "workspace.artifact.publish", "mutates": true },
+      { "name": "workspace.artifact.list" },
+      { "name": "workspace.artifact.read" },
+      { "name": "workspace.temporary.publish", "mutates": true }
+    ]
+  }
+}

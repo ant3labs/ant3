@@ -1,0 +1,18 @@
+{
+  "id": "ant3-documents",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "文档",
+  "category": "tools",
+  "description": "文档提取、预览与导出工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "document.read" },
+      { "name": "document.preview" },
+      { "name": "document.export", "mutates": true }
+    ]
+  }
+}

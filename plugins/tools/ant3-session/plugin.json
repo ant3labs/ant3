@@ -1,0 +1,18 @@
+{
+  "id": "ant3-session",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "会话交互",
+  "category": "tools",
+  "description": "执行计划、用户询问与等待工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "session.plan.update" },
+      { "name": "session.ask_user" },
+      { "name": "session.wait" }
+    ]
+  }
+}

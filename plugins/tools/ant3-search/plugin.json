@@ -1,0 +1,18 @@
+{
+  "id": "ant3-search",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "网页检索",
+  "category": "tools",
+  "description": "联网搜索、来源目录与网页读取工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "web.search" },
+      { "name": "source.catalog" },
+      { "name": "source.manage", "mutates": true }
+    ]
+  }
+}

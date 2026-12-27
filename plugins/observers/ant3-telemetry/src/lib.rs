@@ -1,8 +1,3 @@
-use ant3_plugin_api::{
-    CancellationToken, Plugin, PluginKind, PluginManifest,
-    observer::ObserverProvider,
-    provider::{PluginConfigSchema, Provider, ProviderKind},
-};
 use anyhow::{Context, Result, ensure};
 use opentelemetry::{
     InstrumentationScope, KeyValue,
@@ -19,7 +14,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -30,105 +24,6 @@ struct Exporter {
 }
 
 const DEBUG: bool = cfg!(debug_assertions);
-
-struct ObserverTask {
-    cancel: CancellationToken,
-}
-
-pub struct TelemetryObserver {
-    database: PathBuf,
-    task: Mutex<Option<ObserverTask>>,
-}
-
-impl TelemetryObserver {
-    fn new(database: PathBuf) -> Self {
-        Self {
-            database,
-            task: Mutex::new(None),
-        }
-    }
-}
-
-impl Provider for TelemetryObserver {
-    fn start(&self) -> std::result::Result<(), String> {
-        let mut guard = self
-            .task
-            .lock()
-            .map_err(|_| "telemetry_observer_locked".to_owned())?;
-        if guard.is_some() {
-            return Ok(());
-        }
-        let runtime = tokio::runtime::Handle::try_current()
-            .map_err(|_| "telemetry_observer_runtime_unavailable".to_owned())?;
-        let cancel = CancellationToken::new();
-        let task_cancel = cancel.clone();
-        let database = self.database.clone();
-        runtime.spawn(async move {
-            if run(database, task_cancel).await.is_err() {
-                eprintln!("OpenTelemetry: cannot load local configuration");
-            }
-        });
-        *guard = Some(ObserverTask { cancel });
-        Ok(())
-    }
-
-    fn stop(&self) -> std::result::Result<(), String> {
-        let task = self
-            .task
-            .lock()
-            .map_err(|_| "telemetry_observer_locked".to_owned())?
-            .take();
-        if let Some(task) = task {
-            task.cancel.cancel();
-        }
-        Ok(())
-    }
-}
-
-impl ObserverProvider for TelemetryObserver {}
-
-impl Drop for TelemetryObserver {
-    fn drop(&mut self) {
-        if let Ok(mut task) = self.task.lock()
-            && let Some(task) = task.take()
-        {
-            task.cancel.cancel();
-        }
-    }
-}
-
-pub struct TelemetryPlugin {
-    manifest: PluginManifest,
-    observer: Arc<TelemetryObserver>,
-}
-
-pub fn plugin(database: PathBuf) -> TelemetryPlugin {
-    let mut manifest = PluginManifest::new("ant3-telemetry", "1.0.0", PluginKind::Observer);
-    manifest.description = "OpenTelemetry Trace 导出与重试".into();
-    manifest.providers = vec![ProviderKind::Observer];
-    manifest.config = Some(PluginConfigSchema {
-        page: Some("telemetry".into()),
-        schema: json!({"type":"object"}),
-    });
-    TelemetryPlugin {
-        manifest,
-        observer: Arc::new(TelemetryObserver::new(database)),
-    }
-}
-
-impl Plugin for TelemetryPlugin {
-    fn manifest(&self) -> &PluginManifest {
-        &self.manifest
-    }
-
-    fn capabilities(&self) -> Vec<ant3_plugin_api::Capability> {
-        Vec::new()
-    }
-
-    fn observer_provider(&self) -> Option<Arc<dyn ObserverProvider>> {
-        Some(self.observer.clone())
-    }
-}
 
 #[derive(Default)]
 pub struct Settings {
@@ -319,39 +214,24 @@ impl Exporter {
 }
 
 pub async fn export(database: PathBuf) {
-    let cancel = CancellationToken::new();
-    if run(database, cancel).await.is_err() {
+    if run(database).await.is_err() {
         eprintln!("OpenTelemetry: cannot load local configuration");
     }
 }
 
-async fn wait(cancel: &CancellationToken, duration: Duration) -> bool {
-    tokio::select! {
-        _ = cancel.cancelled() => true,
-        _ = tokio::time::sleep(duration) => false,
-    }
-}
-
-async fn run(database: PathBuf, cancel: CancellationToken) -> Result<()> {
+async fn run(database: PathBuf) -> Result<()> {
     let storage = ant3_storage::Database::open(&database)?;
     // Storage initializes the shared schema before telemetry reads it. The
     // telemetry crate keeps only exporter behavior and never creates tables.
     initialize(&storage)?;
     loop {
-        if cancel.is_cancelled() {
-            return Ok(());
-        }
         if !storage.builtin_plugin_enabled("ant3-telemetry", true)? {
-            if wait(&cancel, Duration::from_secs(2)).await {
-                return Ok(());
-            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         }
         let version = storage.telemetry_enabled_at(DEBUG as i64, DEBUG)?;
         let Some(version) = version else {
-            if wait(&cancel, Duration::from_secs(2)).await {
-                return Ok(());
-            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         };
         let exporter = Exporter::load(database.clone(), Settings::read(&storage)?, version)?;
@@ -361,7 +241,6 @@ async fn run(database: PathBuf, cancel: CancellationToken) -> Result<()> {
         loop {
             tokio::select! {
                 result=&mut drain => return result,
-                _=cancel.cancelled()=> return Ok(()),
                 _=tokio::time::sleep(Duration::from_secs(2))=>{}
             }
             let active = storage.telemetry_active(DEBUG as i64, version)?;

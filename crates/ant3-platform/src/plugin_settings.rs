@@ -1,7 +1,8 @@
-//! Built-in plugin catalog, activation rules, and managed MCP connections.
+//! Built-in plugin catalog, activation rules, declarative settings and MCP connections.
+use crate::builtin_manifests::builtin_registry;
 use crate::store::Store;
+use ant3_plugin_api::contribution::{SettingsFieldKind, SettingsScope};
 use ant3_plugin_api::identity::valid_name;
-use ant3_plugin_api::provider::ProviderKind;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use ant3_storage::repositories::mcp_connections::{
@@ -15,17 +16,6 @@ struct PluginCategory {
     id: &'static str,
     title: &'static str,
     description: &'static str,
-}
-
-struct PluginDefinition {
-    id: &'static str,
-    category: &'static str,
-    name: &'static str,
-    version: &'static str,
-    description: &'static str,
-    default_enabled: bool,
-    locked: bool,
-    configuration: Option<&'static str>,
 }
 
 const CATEGORIES: &[PluginCategory] = &[
@@ -66,322 +56,6 @@ const CATEGORIES: &[PluginCategory] = &[
     },
 ];
 
-const PLUGINS: &[PluginDefinition] = &[
-    PluginDefinition {
-        id: "ant3-harness",
-        category: "harnesses",
-        name: "内置 Harness",
-        version: "0.2.7",
-        description: "Ant³ 原生单 Agent 执行循环，默认启用且不可由用户关闭；启用 ACP 时自动停用。",
-        default_enabled: true,
-        locked: true,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-acp",
-        category: "harnesses",
-        name: "外部智能体 · ACP",
-        version: "0.1.0",
-        description: "通过 ACP 接入外部智能体。只有配置好可用提供方后才能启用；启用后关闭内置 Harness。",
-        default_enabled: false,
-        locked: false,
-        configuration: Some("acp"),
-    },
-    PluginDefinition {
-        id: "ant3-mcp",
-        category: "integrations",
-        name: "外部 MCP 集成",
-        version: "0.1.0",
-        description: "管理外部 MCP Server 连接，把远端工具导入执行环境。",
-        default_enabled: true,
-        locked: false,
-        configuration: Some("mcp"),
-    },
-    PluginDefinition {
-        id: "ant3-knowledge",
-        category: "knowledge",
-        name: "知识检索",
-        version: "1.0.0",
-        description: "搜索已授权的工作区索引与工作坊知识。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-memory",
-        category: "memory",
-        name: "记忆召回",
-        version: "1.0.0",
-        description: "查询导入的 Agent 历史与工作坊记忆。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-telemetry",
-        category: "observers",
-        name: "OpenTelemetry 遥测",
-        version: "1.0.0",
-        description: "按 OpenObserve 配置上报新任务的执行 Trace。",
-        default_enabled: true,
-        locked: false,
-        configuration: Some("telemetry"),
-    },
-    PluginDefinition {
-        id: "ant3-skill-research",
-        category: "skills",
-        name: "研究技能包",
-        version: "1.3.1",
-        description: "内置深度研究与浏览器操作技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-skill-development",
-        category: "skills",
-        name: "开发技能包",
-        version: "1.3.1",
-        description: "内置编程开发、文件管理与质量验证技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-skill-documents",
-        category: "skills",
-        name: "文档技能包",
-        version: "1.3.1",
-        description: "内置文档制作与数据分析技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-skill-visual",
-        category: "skills",
-        name: "视觉技能包",
-        version: "1.3.1",
-        description: "内置电脑操作、视觉设计与动画制作技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-skill-collaboration",
-        category: "skills",
-        name: "协作技能包",
-        version: "1.3.1",
-        description: "内置任务协作与独立审查技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-skill-automation",
-        category: "skills",
-        name: "自动化技能包",
-        version: "1.3.1",
-        description: "内置定时任务与技能创建技能。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-analysis",
-        category: "tools",
-        name: "数据分析",
-        version: "1.0.0",
-        description: "数据分析与图表工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-automation",
-        category: "tools",
-        name: "自动化",
-        version: "1.0.0",
-        description: "日程与技能管理工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-browser",
-        category: "tools",
-        name: "浏览器",
-        version: "1.0.0",
-        description: "页面打开、阅读、交互与渲染工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-computer-use",
-        category: "tools",
-        name: "电脑操作",
-        version: "1.0.0",
-        description: "macOS 桌面观察与交互工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-documents",
-        category: "tools",
-        name: "文档",
-        version: "1.0.0",
-        description: "文档提取、预览与导出工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-filesystem",
-        category: "tools",
-        name: "文件系统",
-        version: "1.0.0",
-        description: "工作区文件读写、编辑与检索工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-image",
-        category: "tools",
-        name: "图像",
-        version: "1.0.0",
-        description: "图像检查、OCR、生成与编辑工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-media",
-        category: "tools",
-        name: "媒体",
-        version: "1.0.0",
-        description: "媒体检查与转码工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-search",
-        category: "tools",
-        name: "网页检索",
-        version: "1.0.0",
-        description: "联网搜索、来源目录与网页读取工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-session",
-        category: "tools",
-        name: "会话交互",
-        version: "1.0.0",
-        description: "执行计划、用户询问与等待工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-shell",
-        category: "tools",
-        name: "终端",
-        version: "1.0.0",
-        description: "命令执行、后台进程与输入输出工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-    PluginDefinition {
-        id: "ant3-workspace",
-        category: "tools",
-        name: "工作区",
-        version: "1.0.0",
-        description: "工作区文件、产物与临时交付工具。",
-        default_enabled: true,
-        locked: false,
-        configuration: None,
-    },
-];
-
-pub fn builtin_plugin_ids() -> impl Iterator<Item = &'static str> {
-    PLUGINS.iter().map(|plugin| plugin.id)
-}
-
-fn definition(id: &str) -> Option<&'static PluginDefinition> {
-    PLUGINS.iter().find(|plugin| plugin.id == id)
-}
-
-fn providers_for(id: &str) -> Vec<ProviderKind> {
-    match id {
-        "ant3-automation" => vec![ProviderKind::Automation],
-        "ant3-memory" => vec![ProviderKind::Memory],
-        "ant3-knowledge" => vec![ProviderKind::Knowledge],
-        "ant3-telemetry" => vec![ProviderKind::Observer],
-        "ant3-mcp" => vec![ProviderKind::Integration],
-        _ => Vec::new(),
-    }
-}
-
-fn entry_points_for(id: &str) -> &'static [&'static str] {
-    match id {
-        "ant3-harness" => &["harness.backend", "prompt", "skills"],
-        "ant3-acp" => &["harness.backend", "acp.client", "acp.config"],
-        "ant3-mcp" => &["tools.external", "tools.acp.mcp", "http.config", "cli.mcp"],
-        "ant3-knowledge" => &[
-            "tools",
-            "prompt.recall",
-            "background.harvest",
-            "http.search",
-            "http.knowledge",
-        ],
-        "ant3-memory" => &[
-            "tools",
-            "prompt.recall",
-            "prompt.owner",
-            "background.learning",
-            "http.memory",
-        ],
-        "ant3-telemetry" => &["background.observer", "http.config"],
-        "ant3-automation" => &["tools", "background.scheduler", "http.message_shortcut"],
-        _ if id.starts_with("ant3-skill-") => &["skills.bundle"],
-        _ => &["tools"],
-    }
-}
-
-fn configuration_schema_for(id: &str) -> Value {
-    match id {
-        "ant3-acp" => json!({
-            "page": "acp",
-            "type": "object",
-            "description": "ACP 提供方列表与默认模型由设备本地 ACP 配置管理。",
-        }),
-        "ant3-mcp" => json!({
-            "page": "mcp",
-            "type": "object",
-            "properties": {
-                "connections": {"type": "array", "description": "受管外部 MCP 连接列表。"}
-            },
-        }),
-        "ant3-telemetry" => json!({
-            "page": "telemetry",
-            "type": "object",
-            "properties": {
-                "enabled": {"type": "boolean"},
-                "endpoints": {"type": "array", "items": {"type": "string"}},
-                "ca_pem": {"type": "string"},
-                "ingest_key": {"type": "string"}
-            },
-        }),
-        _ => Value::Null,
-    }
-}
-
 pub fn acp_executor_ids_from_preferences(store: &Store) -> PResult<Vec<String>> {
     let Some(saved) = store.database().desktop_preference("acp_providers")? else {
         return Ok(Vec::new());
@@ -421,21 +95,49 @@ pub fn acp_executor_ids_from_preferences(store: &Store) -> PResult<Vec<String>> 
         .collect())
 }
 
+fn readiness_configured(readiness: Option<&str>, acp_configured: bool) -> bool {
+    match readiness {
+        None => true,
+        Some("acp_executor") => acp_configured,
+        Some(_) => false,
+    }
+}
+
 impl Store {
     pub fn builtin_plugin_states(&self) -> PResult<BTreeMap<String, bool>> {
+        let registry = builtin_registry()?;
         let stored = self.database().builtin_plugin_states()?;
-        let acp_enabled = stored.get("ant3-acp").copied().unwrap_or(false);
         let mut states = BTreeMap::new();
-        for plugin in PLUGINS {
-            let enabled = match plugin.id {
-                "ant3-harness" => !acp_enabled,
-                "ant3-acp" => acp_enabled,
-                _ => stored
-                    .get(plugin.id)
+        for manifest in registry.manifests() {
+            let enabled = stored
+                .get(&manifest.id)
+                .copied()
+                .unwrap_or(manifest.default_enabled);
+            states.insert(manifest.id.clone(), enabled);
+        }
+        let mut groups: BTreeMap<&str, Vec<&ant3_plugin_api::PluginManifest>> = BTreeMap::new();
+        for manifest in registry.manifests() {
+            if let Some(group) = manifest.exclusive_group.as_deref() {
+                groups.entry(group).or_default().push(manifest);
+            }
+        }
+        for members in groups.into_values() {
+            let explicitly_enabled = members
+                .iter()
+                .copied()
+                .find(|manifest| stored.get(&manifest.id).copied() == Some(true));
+            let active = explicitly_enabled.or_else(|| {
+                members
+                    .iter()
                     .copied()
-                    .unwrap_or(plugin.default_enabled),
-            };
-            states.insert(plugin.id.to_owned(), enabled);
+                    .find(|manifest| manifest.default_enabled)
+            });
+            for manifest in members {
+                states.insert(
+                    manifest.id.clone(),
+                    active.is_some_and(|active| active.id == manifest.id),
+                );
+            }
         }
         Ok(states)
     }
@@ -456,48 +158,46 @@ impl Store {
     }
 
     pub fn plugin_catalog(&self, acp_executors: &[String]) -> PResult<Value> {
+        let registry = builtin_registry()?;
         let states = self.builtin_plugin_states()?;
         let acp_configured = !acp_executors.is_empty();
-        let plugins = PLUGINS
+        let plugins = registry
+            .manifests()
             .iter()
-            .map(|plugin| {
+            .map(|manifest| {
                 let enabled = states
-                    .get(plugin.id)
+                    .get(&manifest.id)
                     .copied()
-                    .unwrap_or(plugin.default_enabled);
-                let configured = if plugin.id == "ant3-acp" {
-                    acp_configured
-                } else {
-                    true
-                };
+                    .unwrap_or(manifest.default_enabled);
+                let requires_configuration = manifest.readiness.is_some();
+                let configured =
+                    readiness_configured(manifest.readiness.as_deref(), acp_configured);
                 let status = if enabled {
                     "active"
-                } else if plugin.id == "ant3-acp" && !acp_configured {
+                } else if requires_configuration && !configured {
                     "needs_configuration"
                 } else {
                     "disabled"
                 };
                 json!({
-                    "id": plugin.id,
-                    "category": plugin.category,
-                    "name": plugin.name,
-                    "version": plugin.version,
-                    "description": plugin.description,
+                    "id": manifest.id,
+                    "category": manifest.category,
+                    "name": if manifest.title.trim().is_empty() { manifest.id.as_str() } else { manifest.title.as_str() },
+                    "version": manifest.version,
+                    "description": manifest.description,
                     "enabled": enabled,
-                    "default_enabled": plugin.default_enabled,
-                    "toggleable": !plugin.locked,
-                    "locked": plugin.locked,
-                    "requires_configuration": plugin.id == "ant3-acp",
+                    "default_enabled": manifest.default_enabled,
+                    "toggleable": !manifest.locked,
+                    "locked": manifest.locked,
+                    "requires_configuration": requires_configuration,
                     "configured": configured,
-                    "configuration": plugin.configuration,
-                    "configuration_schema": configuration_schema_for(plugin.id),
-                    "providers": providers_for(plugin.id),
-                    "entry_points": entry_points_for(plugin.id),
+                    "configuration": manifest.configuration,
+                    "contributions": manifest.contributions.kinds(),
                     "status": status,
                 })
             })
             .collect::<Vec<_>>();
-        let categories = CATEGORIES
+        let mut categories = CATEGORIES
             .iter()
             .map(|category| {
                 json!({
@@ -507,6 +207,19 @@ impl Store {
                 })
             })
             .collect::<Vec<_>>();
+        let known: std::collections::BTreeSet<_> = CATEGORIES.iter().map(|item| item.id).collect();
+        let mut extra = std::collections::BTreeSet::new();
+        for manifest in registry.manifests() {
+            if !known.contains(manifest.category.as_str())
+                && extra.insert(manifest.category.clone())
+            {
+                categories.push(json!({
+                    "id": manifest.category,
+                    "title": manifest.category,
+                    "description": "",
+                }));
+            }
+        }
         Ok(json!({
             "categories": categories,
             "plugins": plugins,
@@ -518,16 +231,185 @@ impl Store {
     }
 
     pub fn set_plugin_enabled(&self, id: &str, enabled: bool, acp_configured: bool) -> PResult<()> {
-        let plugin = definition(id).ok_or_else(|| fault(404, "plugin_not_found"))?;
-        if plugin.locked {
-            return Err(fault(409, "harness_plugin_locked"));
+        let registry = builtin_registry()?;
+        let manifest = registry
+            .manifest(id)
+            .ok_or_else(|| fault(404, "plugin_not_found"))?;
+        if manifest.locked {
+            return Err(fault(409, "plugin_locked"));
         }
-        if id == "ant3-acp" && enabled && !acp_configured {
+        if manifest.readiness.as_deref() == Some("acp_executor") && enabled && !acp_configured {
             return Err(fault(409, "acp_not_configured"));
         }
         self.database()
             .set_builtin_plugin_enabled(id, enabled, now())?;
         Ok(())
+    }
+
+    pub fn plugin_settings_view(&self, plugin_id: &str) -> PResult<Value> {
+        let registry = builtin_registry()?;
+        let manifest = registry
+            .manifest(plugin_id)
+            .ok_or_else(|| fault(404, "plugin_not_found"))?;
+        let mut sections = Vec::new();
+        for section in &manifest.contributions.settings {
+            let stored =
+                self.database()
+                    .plugin_config_values(plugin_id, &section.id, "device", "")?;
+            let stored = stored
+                .as_ref()
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let fields = section
+                .fields
+                .iter()
+                .map(|field| {
+                    let secret = field.kind == SettingsFieldKind::Secret;
+                    let saved = stored.get(&field.key);
+                    let value = if secret {
+                        Value::Null
+                    } else {
+                        saved
+                            .cloned()
+                            .or_else(|| field.default.clone())
+                            .unwrap_or(Value::Null)
+                    };
+                    let has_value = if secret {
+                        saved
+                            .and_then(Value::as_str)
+                            .is_some_and(|value| !value.is_empty())
+                    } else {
+                        saved.is_some()
+                    };
+                    json!({
+                        "key": field.key,
+                        "type": field.kind,
+                        "title": if field.title.trim().is_empty() { field.key.as_str() } else { field.title.as_str() },
+                        "description": field.description,
+                        "required": field.required,
+                        "secret": secret,
+                        "default": field.default,
+                        "options": field.options,
+                        "minimum": field.minimum,
+                        "maximum": field.maximum,
+                        "value": value,
+                        "has_value": has_value,
+                    })
+                })
+                .collect::<Vec<_>>();
+            sections.push(json!({
+                "id": section.id,
+                "title": section.title,
+                "description": section.description,
+                "scope": section.scope,
+                "fields": fields,
+            }));
+        }
+        Ok(json!({
+            "plugin_id": plugin_id,
+            "sections": sections,
+        }))
+    }
+
+    pub fn save_plugin_settings(
+        &self,
+        plugin_id: &str,
+        section_id: &str,
+        input: Value,
+    ) -> PResult<Value> {
+        let registry = builtin_registry()?;
+        let manifest = registry
+            .manifest(plugin_id)
+            .ok_or_else(|| fault(404, "plugin_not_found"))?;
+        let section = manifest
+            .contributions
+            .settings
+            .iter()
+            .find(|section| section.id == section_id)
+            .ok_or_else(|| fault(404, "plugin_setting_section_not_found"))?;
+        if section.scope != SettingsScope::Device {
+            return Err(fault(409, "plugin_setting_scope_unsupported"));
+        }
+        let input = input
+            .as_object()
+            .ok_or_else(|| fault(400, "plugin_setting_invalid"))?;
+        let existing = self
+            .database()
+            .plugin_config_values(plugin_id, section_id, "device", "")?
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        let mut merged = existing;
+        for (key, value) in input {
+            let field = section
+                .fields
+                .iter()
+                .find(|field| field.key == *key)
+                .ok_or_else(|| fault(400, "plugin_setting_unknown_field"))?;
+            if field.kind == SettingsFieldKind::Secret && value.as_str().is_none_or(str::is_empty) {
+                continue;
+            }
+            ant3_plugin_host::validate_setting_value(field, value)
+                .map_err(|_| fault(400, "plugin_setting_value_invalid"))?;
+            merged.insert(key.clone(), value.clone());
+        }
+        for field in &section.fields {
+            if field.required && field.default.is_none() {
+                let present = merged
+                    .get(&field.key)
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+                if !present {
+                    return Err(fault(400, "plugin_setting_required"));
+                }
+            }
+        }
+        self.database().save_plugin_config_values(
+            plugin_id,
+            section_id,
+            "device",
+            "",
+            &Value::Object(merged),
+            now(),
+        )?;
+        self.plugin_settings_view(plugin_id)
+    }
+
+    pub fn plugin_setting_value(
+        &self,
+        plugin_id: &str,
+        section_id: &str,
+        key: &str,
+    ) -> PResult<Option<Value>> {
+        let stored = self
+            .database()
+            .plugin_config_values(plugin_id, section_id, "device", "")?;
+        if let Some(value) = stored
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|object| object.get(key))
+        {
+            return Ok(Some(value.clone()));
+        }
+        let registry = builtin_registry()?;
+        Ok(registry
+            .settings_section(plugin_id, section_id)
+            .and_then(|section| section.fields.iter().find(|field| field.key == key))
+            .and_then(|field| field.default.clone()))
+    }
+
+    pub fn plugin_setting_i64(
+        &self,
+        plugin_id: &str,
+        section_id: &str,
+        key: &str,
+    ) -> PResult<Option<i64>> {
+        Ok(self
+            .plugin_setting_value(plugin_id, section_id, key)?
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_f64().map(|number| number as i64))
+            }))
     }
 
     pub fn mcp_connections_for_execution(&self) -> PResult<Vec<McpConnectionRecord>> {
@@ -707,11 +589,12 @@ fn mcp_connection_name(name: &str) -> PResult<String> {
 }
 
 fn validate_mcp_connection_id(id: &str) -> PResult<()> {
+    let registry = builtin_registry()?;
     if !valid_name(id)
         || id.len() > 48
         || id.starts_with("ant3-")
         || id == ant3_plugin_api::environment::CONTEXT_MCP_SERVER
-        || builtin_plugin_ids().any(|builtin| builtin == id)
+        || registry.manifest(id).is_some()
     {
         return Err(fault(400, "invalid_mcp_connection_id"));
     }

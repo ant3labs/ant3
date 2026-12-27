@@ -15,17 +15,30 @@ Worker 按 Run 授权构造目录搜索和导入历史查询能力。内置 Harn
 - `ant3-telemetry` 的插件开关控制 OpenTelemetry 导出循环；`ant3-knowledge`、`ant3-memory`、技能包与各工具插件的开关在每次 Run 装配时读取，关闭后不会出现在工具目录或执行上下文中。
 - `GET/POST /api/v1/mcp/connections`、`PUT/DELETE /api/v1/mcp/connections/{id}`、`POST /api/v1/mcp/connections/test` 与 `POST /api/v1/mcp/connections/{id}/test` 管理外部 MCP Server 连接。连接支持 Streamable HTTP（可带 Bearer Token）和 stdio 启动命令。启用的连接在原生 Harness 装配时通过 `ant3-mcp` 的 MCP Client 发现远端工具，以 `mcp.<连接 ID>.<工具名>` 暴露；ACP 会话会把这些连接作为受管 `mcpServers` 传入。`ant3-mcp` 插件关闭时不注入任何受管连接。
 
-## Provider 契约与停用语义
+## Manifest、通用 Contribution 与停用语义
 
-面向后台能力和领域能力的插件统一使用 `ant3-plugin-api` 中的 Provider 契约：`AutomationProvider`、`MemoryProvider`、`KnowledgeProvider`、`ObserverProvider` 和 `IntegrationProvider`，共同继承 `Provider` 的 `start`/`stop` 生命周期。`Plugin` trait 暴露对应 provider 钩子，`PluginHost` 校验 manifest 中声明的 provider 与实际钩子一致，并在插件启动、停用时一并管理 provider 生命周期。`ant3-telemetry` 已通过 `ObserverProvider` 注册到 daemon 级 `PluginHost`，由插件开关启停后台导出循环。
+Host 不再为定时任务、记忆、知识、遥测等上层能力定义专用 Provider 枚举。插件通过 `ant3-plugin-api` 的统一 Manifest 自描述贡献，Host 只识别通用 Contribution 类型并做校验、注册和分发：
 
-`PluginManifest` 增加 `description`、`providers`、`dependencies` 与 `config` 元数据；`/api/v1/plugins` 同时返回每个内置插件的 `providers`、`entry_points` 和 `configuration_schema`，作为“能力入口矩阵”。后续阶段会将定时任务、记忆和知识的领域逻辑逐步迁入各自 Provider，SQL 仍只由 Storage 拥有。
+- `tools`：工具名、输入 schema、权限与是否产生变更
+- `settings`：配置分区、字段 schema、默认值与设备/工作坊/工作区作用域
+- `jobs` / `triggers`：后台作业及 interval/calendar/file/event 触发声明
+- `events`：领域事件订阅声明
+- `ui.slots`：向 Host 固定槽位贡献入口或页面描述
+- `routes`：插件 API/action 声明
+- `lifecycle`：安装、启用、停用、升级、卸载钩子
+- `storage.domains`：未来由 Storage 统一建表与迁移的插件数据域（先完成结构声明）
+
+当前阶段真正提供执行运行时的是 `tools` 和 `settings`；其余 Contribution 类型先支持声明、校验和注册，执行运行时在后续阶段接入。`ant3-plugin-host::ContributionRegistry` 负责通用校验、唯一性和注册；内置插件清单位于各插件包的 `plugin.json`，由编译期清单统一加载，`/api/v1/plugins` 直接由该注册表生成，不再在 Platform 中手写插件表或按插件 ID 生成能力入口。
+
+Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`category`、`default_enabled`、`locked`、`configuration`、`readiness` 与 `exclusive_group`。`exclusive_group` 支持 Harness/ACP 这类互斥组，不再通过插件 ID 写特判；`readiness = "acp_executor"` 表示需要至少一个可用 ACP 执行器才能启用。插件状态继续保存在 `builtin_plugin_states` 表。
+
+通用插件配置存储位于 `ant3-storage` 的 `plugin_config` 表（只存 Storage 拥有的类型化仓储访问）。`GET /api/v1/plugins/{id}/settings` 返回 manifest 声明的配置分区、字段 schema、默认值和当前值（secret 字段只返回是否已配置）；`PUT /api/v1/plugins/{id}/settings/{section}` 按字段 schema 校验并保存。当前阶段只支持 `device` 作用域，其余作用域保留在 Manifest 词汇中。定时任务的 `automation.schedule.max_schedules` 已作为第一个真实配置项接入。
 
 停用插件统一遵守以下语义：停止新的模型工具能力、后台循环、提示词注入、知识/记忆写入与相关 HTTP 入口，已保存数据保留，重新启用后恢复读取和后续运行。当前阶段已经覆盖：
 
 - `ant3-memory`：私有记忆召回、学习任务、owner 记忆注入、手动记忆文档写入、记忆相关的遗忘/纠正入口；已保存记忆仍保留。
 - `ant3-knowledge`：知识检索、知识召回、审核后的知识收割、知识库变更/检索入口、环境搜索以及共享知识镜像写入；已有知识与索引数据保留。
 - `ant3-automation`：`schedule.list/change` 与 `skill.list/save` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析；已创建的定时任务不删除，插件关闭期间不触发。
-- `ant3-telemetry`：Observer 后台导出循环通过 daemon `PluginHost` 启停。
+- `ant3-telemetry`：导出循环继续读取有效插件状态；其后台任务生命周期将在通用 jobs/events 运行时阶段接入。
 
 [Plugin API](../crates/ant3-plugin-api/src/lib.rs) · [Plugin Host](../crates/ant3-plugin-host/src/lib.rs) · [MCP Client](../plugins/integrations/ant3-mcp/src/external.rs) · [MCP Bridge](../plugins/integrations/ant3-mcp/src/mcp.rs) · [Worker 工具装配](../crates/ant3-worker/src/tool_assembly/mod.rs) · [ACP 执行器](acp-executors.zh-CN.md) · [Preset 参数](presets.zh-CN.md#参数-schema默认值与模板)

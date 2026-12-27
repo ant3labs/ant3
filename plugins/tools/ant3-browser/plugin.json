@@ -1,0 +1,17 @@
+{
+  "id": "ant3-browser",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "浏览器",
+  "category": "tools",
+  "description": "页面打开、阅读、交互与渲染工具。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "browser", "mutates": true },
+      { "name": "web.read" }
+    ]
+  }
+}

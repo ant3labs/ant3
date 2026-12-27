@@ -85,11 +85,11 @@ flowchart TB
 | `orchestrators/` | `Orchestrator` | `ant3-core` 提交执行申请、处理回执、维护协作状态 |
 | `harnesses/` | `HarnessBackend` | `ant3-harness` 管理原生循环，`ant3-acp` 适配外部 Agent 和原生执行器的 ACP 入口 |
 | `models/` | `ModelBackend` | `ant3-models` 管理服务发现、协议编解码、流式输出与计量 |
-| `tools/` | `ToolProvider` | 12 个工具包，见[工具清单](#catalog) |
-| `memory/` | `MemoryProvider` | `ant3-memory`、`ant3-semantica` 管理本地和外部记忆 |
-| `knowledge/` | `KnowledgeProvider` | `ant3-knowledge`、`ant3-indexer` 管理证据及目录索引，Semantica 也可提供此接口 |
-| `integrations/` | `IntegrationProvider` | `ant3-mcp` 管理外部工具连接、会话桥接、名称和参数映射 |
-| `observers/` | `EventSink` | `ant3-telemetry`（位于 `plugins/observers/ant3-telemetry`）从已提交事件生成 OpenTelemetry 数据，按游标导出 |
+| `tools/` | `tools` 等 Contribution | 12 个工具包，见[工具清单](#catalog) |
+| `memory/` | `tools`、`settings`、`jobs`、`events` 等 Contribution | `ant3-memory`、`ant3-semantica` 管理本地和外部记忆 |
+| `knowledge/` | `tools`、`settings`、`jobs`、`events` 等 Contribution | `ant3-knowledge`、`ant3-indexer` 管理证据及目录索引，Semantica 也可提供对应贡献 |
+| `integrations/` | `routes`、`events`、`settings` 等 Contribution | `ant3-mcp` 管理外部工具连接、会话桥接、名称和参数映射 |
+| `observers/` | `events`、`jobs` 等 Contribution | `ant3-telemetry`（位于 `plugins/observers/ant3-telemetry`）从已提交事件生成 OpenTelemetry 数据，按游标导出 |
 
 一个包可以同时实现多类接口。官方插件随发行版本静态注册，运行时可停用。外部进程只获得协商过的调用接口。插件清单声明 ID、版本、API 范围、支持平台、依赖、所需权限、配置结构和运行方式。**已安装、已启用、已授权、本次可用**是四个独立状态。
 

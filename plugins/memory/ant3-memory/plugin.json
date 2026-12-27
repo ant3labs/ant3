@@ -1,0 +1,19 @@
+{
+  "id": "ant3-memory",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "记忆召回",
+  "category": "memory",
+  "description": "查询导入的 Agent 历史、设备记忆与工作坊记忆。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      {
+        "name": "history.lookup",
+        "description": "Read-only lookup of imported agent conversations."
+      }
+    ]
+  }
+}
