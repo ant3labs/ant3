@@ -252,6 +252,10 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "async-trait",
+ "chrono",
+ "chrono-tz",
+ "iana-time-zone",
+ "serde",
  "serde_json",
  "tokio",
 ]
@@ -455,6 +459,7 @@ dependencies = [
 name = "ant3-platform"
 version = "0.1.0"
 dependencies = [
+ "ant3-automation",
  "ant3-core",
  "ant3-harness",
  "ant3-models",
@@ -464,9 +469,6 @@ dependencies = [
  "ant3-worker",
  "ant3-workspace",
  "async-trait",
- "chrono",
- "chrono-tz",
- "iana-time-zone",
  "jieba-rs",
  "reqwest 0.13.5",
  "serde",
@@ -496,6 +498,7 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "async-trait",
+ "chrono",
  "serde",
  "serde_json",
  "tokio",
@@ -633,6 +636,7 @@ dependencies = [
  "ant3-plugin-api",
  "ant3-storage",
  "anyhow",
+ "async-trait",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

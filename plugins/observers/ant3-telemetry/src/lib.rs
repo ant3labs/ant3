@@ -1,4 +1,6 @@
 use anyhow::{Context, Result, ensure};
+use ant3_plugin_api::CancellationToken;
+use ant3_plugin_api::action::{ActionContext, ActionHandler};
 use opentelemetry::{
     InstrumentationScope, KeyValue,
     trace::{Event, SpanContext, SpanId, SpanKind, Status, TraceFlags, TraceId, TraceState},
@@ -14,6 +16,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -213,40 +216,83 @@ impl Exporter {
     }
 }
 
-pub async fn export(database: PathBuf) {
-    if run(database).await.is_err() {
-        eprintln!("OpenTelemetry: cannot load local configuration");
+struct ExportAction {
+    database: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl ActionHandler for ExportAction {
+    async fn call(&self, context: ActionContext) -> ant3_plugin_api::Result<Value> {
+        run(self.database.clone(), context.cancel)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(json!({"stopped": true}))
     }
 }
 
-async fn run(database: PathBuf) -> Result<()> {
+pub fn export_handler(database: PathBuf) -> Arc<dyn ActionHandler> {
+    Arc::new(ExportAction { database })
+}
+
+async fn wait_or_cancel(cancel: &CancellationToken, duration: Duration) -> bool {
+    tokio::select! {
+        _ = cancel.cancelled() => false,
+        _ = tokio::time::sleep(duration) => true,
+    }
+}
+
+async fn run(database: PathBuf, cancel: CancellationToken) -> Result<()> {
     let storage = ant3_storage::Database::open(&database)?;
     // Storage initializes the shared schema before telemetry reads it. The
     // telemetry crate keeps only exporter behavior and never creates tables.
     initialize(&storage)?;
     loop {
-        if !storage.builtin_plugin_enabled("ant3-telemetry", true)? {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            continue;
+        if cancel.is_cancelled() {
+            return Ok(());
         }
         let version = storage.telemetry_enabled_at(DEBUG as i64, DEBUG)?;
         let Some(version) = version else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            if !wait_or_cancel(&cancel, Duration::from_secs(2)).await {
+                return Ok(());
+            }
             continue;
         };
-        let exporter = Exporter::load(database.clone(), Settings::read(&storage)?, version)?;
+        let settings = match Settings::read(&storage) {
+            Ok(settings) => settings,
+            Err(error) => {
+                eprintln!("OpenTelemetry: cannot load local configuration: {error}");
+                if !wait_or_cancel(&cancel, Duration::from_secs(2)).await {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
+        let exporter = match Exporter::load(database.clone(), settings, version) {
+            Ok(exporter) => exporter,
+            Err(error) => {
+                eprintln!("OpenTelemetry: cannot load local configuration: {error}");
+                if !wait_or_cancel(&cancel, Duration::from_secs(2)).await {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
         eprintln!("OpenTelemetry: exporter enabled for new runs");
         let drain = exporter.drain();
         tokio::pin!(drain);
         loop {
             tokio::select! {
-                result=&mut drain => return result,
-                _=tokio::time::sleep(Duration::from_secs(2))=>{}
+                _ = cancel.cancelled() => return Ok(()),
+                result = &mut drain => return result,
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
             }
             let active = storage.telemetry_active(DEBUG as i64, version)?;
-            if !active || !storage.builtin_plugin_enabled("ant3-telemetry", true)? {
+            if !active {
                 break;
             }
+        }
+        if !wait_or_cancel(&cancel, Duration::from_millis(100)).await {
+            return Ok(());
         }
     }
 }

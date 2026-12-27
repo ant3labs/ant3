@@ -9,5 +9,22 @@
   "default_enabled": true,
   "locked": false,
   "configuration": "telemetry",
-  "contributions": {}
+  "contributions": {
+    "actions": [
+      {
+        "id": "telemetry.export",
+        "description": "Continuously drain completed runs to configured OpenTelemetry collectors."
+      }
+    ],
+    "jobs": [
+      {
+        "id": "telemetry.exporter",
+        "description": "Keep the OpenTelemetry exporter loop running while the plugin is enabled.",
+        "action": "telemetry.export",
+        "trigger": {
+          "type": "daemon"
+        }
+      }
+    ]
+  }
 }

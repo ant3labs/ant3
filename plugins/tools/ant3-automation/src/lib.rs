@@ -3,6 +3,9 @@ use ant3_plugin_api::{CancellationToken, StaticPlugin};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub mod runtime;
+pub mod schedule;
+
 pub trait AutomationHost: Send + Sync {
     fn execute(&self, name: &str, args: Value) -> Result<Value>;
 }

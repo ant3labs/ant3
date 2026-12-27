@@ -9,6 +9,16 @@
   "default_enabled": true,
   "locked": false,
   "contributions": {
+    "actions": [
+      {
+        "id": "schedule.tick",
+        "description": "Release due schedules and reminders."
+      },
+      {
+        "id": "schedule.parse_message",
+        "description": "Parse the legacy timed-message shortcut."
+      }
+    ],
     "tools": [
       { "name": "schedule.list" },
       { "name": "schedule.change", "mutates": true },
@@ -31,6 +41,17 @@
             "maximum": 1000
           }
         ]
+      }
+    ],
+    "jobs": [
+      {
+        "id": "automation.scheduler",
+        "description": "Advance due schedules and file watches.",
+        "action": "schedule.tick",
+        "trigger": {
+          "type": "interval",
+          "every_ms": 250
+        }
       }
     ]
   }

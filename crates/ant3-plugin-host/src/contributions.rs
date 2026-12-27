@@ -2,9 +2,10 @@
 //!
 //! Registration understands only generic contribution shapes. It never maps a
 //! plugin id to a business capability.
+use crate::trigger::CronSchedule;
 use ant3_plugin_api::contribution::{
-    Contributions, JobTrigger, SettingsContribution, SettingsField, SettingsFieldKind,
-    SettingsScope, StorageDomainContribution, UI_SLOTS,
+    ActionContribution, Contributions, JobTrigger, SettingsContribution, SettingsField,
+    SettingsFieldKind, SettingsScope, StorageDomainContribution, UI_SLOTS,
 };
 use ant3_plugin_api::{API_VERSION, PluginManifest, identity::valid_name};
 use serde_json::Value;
@@ -15,13 +16,14 @@ const MAX_FIELDS: usize = 128;
 const MAX_CONTRIBUTIONS: usize = 256;
 
 pub fn runtime_supported(kind: &str) -> bool {
-    matches!(kind, "tools" | "settings")
+    matches!(kind, "tools" | "settings" | "actions" | "jobs" | "events")
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ContributionRegistry {
     manifests: Vec<PluginManifest>,
     by_id: BTreeMap<String, usize>,
+    action_owners: BTreeMap<String, String>,
     tool_owners: BTreeMap<String, String>,
     ui_slots: BTreeSet<(String, String)>,
     routes: BTreeSet<(String, String)>,
@@ -44,8 +46,15 @@ impl ContributionRegistry {
             }
         }
         let mut new_tools = BTreeSet::new();
+        let mut new_actions = BTreeSet::new();
         let mut new_slots = BTreeSet::new();
         let mut new_routes = BTreeSet::new();
+        for action in &manifest.contributions.actions {
+            if !new_actions.insert(action.id.clone()) || self.action_owners.contains_key(&action.id)
+            {
+                return Err("duplicate_action_contribution".into());
+            }
+        }
         for tool in &manifest.contributions.tools {
             if !valid_name(&tool.name) {
                 return Err("invalid_contribution_tool_name".into());
@@ -68,6 +77,10 @@ impl ContributionRegistry {
         }
         let index = self.manifests.len();
         self.by_id.insert(manifest.id.clone(), index);
+        for action in &manifest.contributions.actions {
+            self.action_owners
+                .insert(action.id.clone(), manifest.id.clone());
+        }
         for tool in &manifest.contributions.tools {
             self.tool_owners
                 .insert(tool.name.clone(), manifest.id.clone());
@@ -104,12 +117,29 @@ impl ContributionRegistry {
         self.tool_owners.get(name).map(String::as_str)
     }
 
+    pub fn action_owner(&self, action_id: &str) -> Option<&str> {
+        self.action_owners.get(action_id).map(String::as_str)
+    }
+
+    pub fn action_contribution(
+        &self,
+        plugin_id: &str,
+        action_id: &str,
+    ) -> Option<&ActionContribution> {
+        self.manifest(plugin_id)?
+            .contributions
+            .actions
+            .iter()
+            .find(|action| action.id == action_id)
+    }
+
     pub fn contribution_count(&self) -> usize {
         self.manifests
             .iter()
             .map(|manifest| {
                 let contributions = &manifest.contributions;
-                contributions.tools.len()
+                contributions.actions.len()
+                    + contributions.tools.len()
                     + contributions.settings.len()
                     + contributions.jobs.len()
                     + contributions.events.len()
@@ -162,11 +192,59 @@ fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
     {
         return Err("invalid_plugin_permission".into());
     }
-    validate_contributions(&manifest.contributions)
+    validate_contributions(&manifest.contributions)?;
+    let declared = manifest
+        .permissions
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let contributions = &manifest.contributions;
+    let referenced = contributions
+        .actions
+        .iter()
+        .flat_map(|item| item.permissions.iter())
+        .chain(
+            contributions
+                .tools
+                .iter()
+                .flat_map(|item| item.permissions.iter()),
+        )
+        .chain(
+            contributions
+                .jobs
+                .iter()
+                .flat_map(|item| item.permissions.iter()),
+        )
+        .chain(
+            contributions
+                .events
+                .iter()
+                .flat_map(|item| item.permissions.iter()),
+        )
+        .chain(
+            contributions
+                .ui_slots
+                .iter()
+                .flat_map(|item| item.permissions.iter()),
+        )
+        .chain(
+            contributions
+                .routes
+                .iter()
+                .flat_map(|item| item.permissions.iter()),
+        );
+    if referenced
+        .into_iter()
+        .any(|permission| !declared.contains(permission.as_str()))
+    {
+        return Err("undeclared_contribution_permission".into());
+    }
+    Ok(())
 }
 
 fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
-    let total = contributions.tools.len()
+    let total = contributions.actions.len()
+        + contributions.tools.len()
         + contributions.settings.len()
         + contributions.jobs.len()
         + contributions.events.len()
@@ -176,6 +254,19 @@ fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
         + contributions.storage_domains.len();
     if total > MAX_CONTRIBUTIONS {
         return Err("too_many_contributions".into());
+    }
+    let mut action_ids = BTreeSet::new();
+    for action in &contributions.actions {
+        if !valid_name(&action.id) || !action_ids.insert(action.id.clone()) {
+            return Err("invalid_action_contribution".into());
+        }
+        if action
+            .permissions
+            .iter()
+            .any(|permission| !valid_name(permission))
+        {
+            return Err("invalid_contribution_permission".into());
+        }
     }
     for tool in &contributions.tools {
         if !valid_name(&tool.name) {
@@ -198,20 +289,28 @@ fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
     }
     let mut job_ids = BTreeSet::new();
     for job in &contributions.jobs {
-        if !valid_name(&job.id) || !job_ids.insert(job.id.clone()) {
+        if !valid_name(&job.id)
+            || !job_ids.insert(job.id.clone())
+            || !action_ids.contains(&job.action)
+        {
             return Err("invalid_job_contribution".into());
         }
         match &job.trigger {
-            JobTrigger::Interval { every_ms } if !(1_000..=31_622_400_000).contains(every_ms) => {
+            JobTrigger::Interval { every_ms } if !(250..=31_622_400_000).contains(every_ms) => {
                 return Err("invalid_job_trigger".into());
             }
-            JobTrigger::Calendar { expression } if expression.trim().is_empty() => {
-                return Err("invalid_job_trigger".into());
+            JobTrigger::Calendar { expression } => {
+                CronSchedule::parse(expression).map_err(|_| "invalid_job_trigger".to_owned())?;
             }
-            JobTrigger::File { path: Some(path) } if path.trim().is_empty() => {
-                return Err("invalid_job_trigger".into());
+            JobTrigger::File { path } => {
+                if path.as_deref().is_none_or(|path| path.trim().is_empty()) {
+                    return Err("invalid_job_trigger".into());
+                }
             }
             JobTrigger::Event { on } if on.is_empty() => {
+                return Err("invalid_job_trigger".into());
+            }
+            JobTrigger::Event { on } if on.iter().any(|name| name != "*" && !valid_name(name)) => {
                 return Err("invalid_job_trigger".into());
             }
             _ => {}
@@ -224,9 +323,22 @@ fn validate_contributions(contributions: &Contributions) -> Result<(), String> {
             return Err("invalid_contribution_permission".into());
         }
     }
+    let mut event_ids = BTreeSet::new();
     for event in &contributions.events {
-        if event.on.is_empty() || event.on.iter().any(|name| name != "*" && !valid_name(name)) {
+        if !valid_name(&event.id)
+            || !event_ids.insert(event.id.clone())
+            || !action_ids.contains(&event.action)
+            || event.on.is_empty()
+            || event.on.iter().any(|name| name != "*" && !valid_name(name))
+        {
             return Err("invalid_event_contribution".into());
+        }
+        if event
+            .filter
+            .as_ref()
+            .is_some_and(|filter| !filter.is_object())
+        {
+            return Err("invalid_event_filter".into());
         }
         if event
             .permissions

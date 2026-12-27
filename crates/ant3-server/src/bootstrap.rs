@@ -360,6 +360,19 @@ pub async fn start_with_desktop_preferences(
         serde_json::json!({"version":env!("CARGO_PKG_VERSION")}),
     )?;
     let work_gate = WorkGate::default();
+    let contributions = ant3_platform::contribution_runtime::build(&store)?;
+    contributions
+        .register_action(
+            "ant3-telemetry",
+            "telemetry.export",
+            ant3_telemetry::export_handler(trace_database),
+        )
+        .map_err(|error| format!("telemetry contribution registration failed: {error}"))?;
+    let contributions_stop = shutdown.child_token();
+    let contributions_runner = contributions.clone();
+    let contributions_task = tokio::spawn(async move {
+        contributions_runner.run(contributions_stop).await;
+    });
     let control_stop = shutdown.child_token();
     let control_acp = acp.clone();
     let control = tokio::spawn(ant3_platform::control_tick::run(
@@ -391,6 +404,7 @@ pub async fn start_with_desktop_preferences(
         token,
         cancellations,
         models,
+        contributions,
     };
     let mut app = router(state.clone());
     if let Some(group) = crate::api::workshop::start(state, shutdown.clone(), work_gate.clone())? {
@@ -404,7 +418,6 @@ pub async fn start_with_desktop_preferences(
     let cancel_on_exit = shutdown.clone().drop_guard();
     let task = tokio::spawn(async move {
         let _cancel_on_exit = cancel_on_exit;
-        let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
         eprintln!("Daemon shutdown: waiting for control plane");
@@ -413,7 +426,8 @@ pub async fn start_with_desktop_preferences(
             .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                 format!("Control-plane task failed: {error}").into()
             })?;
-        traces.abort();
+        eprintln!("Daemon shutdown: waiting for contribution runtime");
+        let _ = contributions_task.await;
         eprintln!("Daemon shutdown: waiting for directory index and title jobs");
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;

@@ -15,6 +15,7 @@ use std::{
 };
 pub use tokio_util::sync::CancellationToken;
 
+pub mod action;
 pub mod environment;
 pub mod contribution;
 pub mod execution;

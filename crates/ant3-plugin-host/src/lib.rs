@@ -30,6 +30,9 @@ mod workspace_lock;
 pub use workspace_lock::{WriteGuard, WriteKey};
 mod contributions;
 pub use contributions::{ContributionRegistry, runtime_supported, validate_setting_value};
+pub mod runtime;
+pub use runtime::{ContributionRuntime, RuntimeHost};
+mod trigger;
 
 /// Host-owned directory of factories for plugins whose instances need a
 /// run-scoped context. The directory owns factory registration and ordering,

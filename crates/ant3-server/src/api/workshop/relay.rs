@@ -190,7 +190,7 @@ pub(super) async fn receive(
         },
         Call::Publish { key, task } => {
             let input = serde_json::from_value(task).map_err(|_| StatusCode::BAD_REQUEST)?;
-            match handlers::publish_board(&app.store, &key, input) {
+            match handlers::publish_board(&app.store, &app.contributions, &key, input).await {
                 Ok(value) => Json(value).into_response(),
                 Err(error) => error.into_response(),
             }

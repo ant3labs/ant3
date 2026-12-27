@@ -42,7 +42,6 @@ impl ControlPlaneTick {
             return Ok(());
         }
 
-        store.release_due_board_tasks(ant3_storage::now())?;
         let (revision, active_models) = store.configured_models(models);
         if self
             .router

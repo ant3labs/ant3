@@ -207,7 +207,9 @@ fn resume_schedule_storage(
     let at = now();
     let next_due = if paused && due <= at {
         Some(match (calendar, interval, file) {
-            (Some(rule), _, _) => serde_json::from_str::<schedules::Calendar>(&rule)?.next(at)?,
+            (Some(rule), _, _) => serde_json::from_str::<schedules::Calendar>(&rule)?
+                .next(at)
+                .map_err(|_| fault(400, "invalid_task_calendar"))?,
             (_, Some(interval), _) => at - (at - due) % interval + interval,
             (_, _, Some(_)) => at,
             _ => return Err(fault(409, "expired_schedule_update_time_first")),
@@ -428,7 +430,7 @@ fn update_schedule_rule_storage(
     };
     input.validate()?;
     let at = now();
-    let (due, interval, calendar) = rule.timing(at)?;
+    let (due, interval, calendar) = rule.timing(at).map_err(|code| fault(400, &code))?;
     let (file_folder, file_path, file_version) = match &rule {
         schedules::Schedule::File(path) => {
             let folder = store
@@ -676,7 +678,11 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
 
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
-        self.require_plugin_enabled("ant3-automation")?;
+        let owner = crate::builtin_manifests::builtin_registry()?
+            .tool_owner(name)
+            .ok_or_else(|| fault(400, "unknown_tool"))?
+            .to_owned();
+        self.require_plugin_enabled(&owner)?;
         if matches!(name, "skill.list" | "skill.save") {
             let Some((root, turn)) = self.database().skill_context(run)? else {
                 return Err(fault(403, "board_claim_required"));

@@ -3,6 +3,7 @@ pub mod collaboration;
 pub mod builtin_manifests;
 pub mod colony_environment;
 pub mod colony_knowledge;
+pub mod contribution_runtime;
 pub mod control;
 pub mod control_tick;
 pub mod core_host;

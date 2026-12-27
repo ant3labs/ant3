@@ -27,6 +27,7 @@ pub struct App {
     pub token: String,
     pub cancellations: Cancellations,
     pub models: Models,
+    pub contributions: ant3_plugin_host::ContributionRuntime,
 }
 type PResult<T> = Result<T, ApiError>;
 #[derive(Clone, Debug)]

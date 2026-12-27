@@ -123,7 +123,8 @@ async fn deliver(app: &App, g: &Group, p: &Proposal) -> PResult<Response> {
         }
         let input =
             serde_json::from_value(p.task.clone()).map_err(|_| fault(400, "invalid_task_input"))?;
-        Json(handlers::publish_board(&app.store, &p.key, input)?).into_response()
+        Json(handlers::publish_board(&app.store, &app.contributions, &p.key, input).await?)
+            .into_response()
     } else {
         let peer = g
             .peers

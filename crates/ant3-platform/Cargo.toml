@@ -12,6 +12,7 @@ desktop = ["ant3-worker/desktop"]
 
 [dependencies]
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
+ant3-automation = { path = "../../plugins/tools/ant3-automation" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
@@ -27,6 +28,3 @@ sha2 = "0.11"
 jieba-rs = "0.7.4"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
-iana-time-zone = "0.1"

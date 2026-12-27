@@ -19,6 +19,7 @@ pub const UI_SLOTS: &[&str] = &[
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Contributions {
+    pub actions: Vec<ActionContribution>,
     pub tools: Vec<ToolContribution>,
     pub settings: Vec<SettingsContribution>,
     pub jobs: Vec<JobContribution>,
@@ -33,7 +34,8 @@ pub struct Contributions {
 
 impl Contributions {
     pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
+        self.actions.is_empty()
+            && self.tools.is_empty()
             && self.settings.is_empty()
             && self.jobs.is_empty()
             && self.events.is_empty()
@@ -45,6 +47,9 @@ impl Contributions {
 
     pub fn kinds(&self) -> Vec<&'static str> {
         let mut kinds = Vec::new();
+        if !self.actions.is_empty() {
+            kinds.push("actions");
+        }
         if !self.tools.is_empty() {
             kinds.push("tools");
         }
@@ -71,6 +76,14 @@ impl Contributions {
         }
         kinds
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ActionContribution {
+    pub id: String,
+    pub description: String,
+    pub permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -136,6 +149,7 @@ pub enum JobTrigger {
     Calendar { expression: String },
     File { path: Option<String> },
     Event { on: Vec<String> },
+    Daemon,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,6 +158,7 @@ pub struct JobContribution {
     pub id: String,
     #[serde(default)]
     pub description: String,
+    pub action: String,
     pub trigger: JobTrigger,
     #[serde(default)]
     pub permissions: Vec<String>,
@@ -152,8 +167,11 @@ pub struct JobContribution {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EventContribution {
+    pub id: String,
     pub on: Vec<String>,
+    pub action: String,
     pub permissions: Vec<String>,
+    pub filter: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

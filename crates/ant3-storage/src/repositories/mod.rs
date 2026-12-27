@@ -17,6 +17,7 @@ mod cli;
 mod collections;
 pub mod colony_environment;
 pub mod commands;
+pub mod contribution_runtime;
 pub mod conversation;
 pub mod coverage;
 pub mod delivery;

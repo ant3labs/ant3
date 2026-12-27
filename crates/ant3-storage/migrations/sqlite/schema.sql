@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS plugin_config(
   updated_at INTEGER NOT NULL,
   PRIMARY KEY(plugin_id, section_id, scope, scope_id)
 );
+CREATE TABLE IF NOT EXISTS contribution_event_cursors(
+  plugin_id TEXT NOT NULL,
+  subscription_id TEXT NOT NULL,
+  cursor INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(plugin_id, subscription_id)
+);
 CREATE TABLE IF NOT EXISTS mcp_connections(
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

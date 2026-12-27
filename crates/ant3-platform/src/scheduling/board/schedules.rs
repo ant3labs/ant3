@@ -1,144 +1,6 @@
 use super::*;
-use chrono::{DateTime, Datelike, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Calendar {
-    time: String,
-    timezone: String,
-    weekdays: Vec<u32>,
-}
-
-impl Calendar {
-    pub(super) fn next(&self, after: i64) -> PResult<i64> {
-        let invalid = || fault(400, "invalid_task_calendar");
-        let zone = self.timezone.parse::<Tz>().map_err(|_| invalid())?;
-        let time = NaiveTime::parse_from_str(&self.time, "%H:%M").map_err(|_| invalid())?;
-        if self.weekdays.is_empty()
-            || self.weekdays.len() > 7
-            || self.weekdays.iter().any(|d| !(1..=7).contains(d))
-        {
-            return Err(invalid());
-        }
-        let mut day = DateTime::from_timestamp_millis(after)
-            .ok_or_else(invalid)?
-            .with_timezone(&zone)
-            .date_naive();
-        // Skip nonexistent local times. During a fall-back run only at the first occurrence.
-        for _ in 0..15 {
-            if self.weekdays.contains(&day.weekday().number_from_monday())
-                && let Some(at) = zone.from_local_datetime(&day.and_time(time)).earliest()
-                && at.timestamp_millis() > after
-            {
-                return Ok(at.timestamp_millis());
-            }
-            day = day.succ_opt().ok_or_else(invalid)?;
-        }
-        Err(invalid())
-    }
-}
-
-const MAX_SCHEDULES: usize = 100;
-const MAX_INTERVAL_MS: i64 = 366 * 24 * 60 * 60 * 1000;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Schedule {
-    #[serde(alias = "after_ms")]
-    After(i64),
-    #[serde(alias = "every_ms")]
-    Every(i64),
-    #[serde(alias = "at")]
-    At(String),
-    #[serde(alias = "file")]
-    File(String),
-    #[serde(alias = "calendar")]
-    Calendar(Calendar),
-}
-
-impl Schedule {
-    pub fn from_message(text: &str) -> PResult<Option<(Self, &str)>> {
-        let Some(message) = text.trim().strip_prefix("定时 ") else {
-            return Ok(None);
-        };
-        // Only intercept the legacy command grammar. Calendar phrases are
-        // intent for the scheduling skill and must reach the conversation.
-        if [
-            "每天",
-            "每周",
-            "每个",
-            "每月",
-            "工作日",
-            "明天",
-            "今天",
-            "提醒",
-        ]
-        .iter()
-        .any(|prefix| message.trim_start().starts_with(prefix))
-        {
-            return Ok(None);
-        }
-        let invalid = || fault(400, "invalid_task_schedule");
-        if let Some(rest) = message.strip_prefix("文件变化 ") {
-            let (path, instructions) = if let Some(quoted) = rest.trim().strip_prefix('"') {
-                quoted.split_once('"').ok_or_else(invalid)?
-            } else {
-                rest.trim()
-                    .split_once(char::is_whitespace)
-                    .ok_or_else(invalid)?
-            };
-            if path.is_empty() || instructions.trim().is_empty() {
-                return Err(invalid());
-            }
-            return Ok(Some((Self::File(path.into()), instructions.trim())));
-        }
-        let (time, instructions) = message
-            .trim()
-            .split_once(char::is_whitespace)
-            .ok_or_else(invalid)?;
-        let instructions = instructions.trim();
-        if instructions.is_empty() {
-            return Err(invalid());
-        }
-        if time.contains('T')
-            && (time.ends_with('Z')
-                || time
-                    .get(10..)
-                    .is_some_and(|suffix| suffix.contains(['+', '-'])))
-        {
-            return Ok(Some((Self::At(time.into()), instructions)));
-        }
-        let (repeat, duration) = if let Some(duration) = time.strip_prefix('每') {
-            (true, duration)
-        } else {
-            (false, time.strip_suffix('后').ok_or_else(invalid)?)
-        };
-        let (value, factor) = [
-            ("秒", 1000),
-            ("分钟", 60_000),
-            ("小时", 3_600_000),
-            ("天", 86_400_000),
-        ]
-        .into_iter()
-        .find_map(|(unit, factor)| duration.strip_suffix(unit).map(|value| (value, factor)))
-        .ok_or_else(invalid)?;
-        let milliseconds = value
-            .parse::<i64>()
-            .ok()
-            .and_then(|value| value.checked_mul(factor))
-            .filter(|value| (1..=MAX_INTERVAL_MS).contains(value))
-            .ok_or_else(invalid)?;
-        Ok(Some((
-            if repeat {
-                Self::Every(milliseconds)
-            } else {
-                Self::After(milliseconds)
-            },
-            instructions,
-        )))
-    }
-}
+pub use ant3_automation::schedule::Schedule;
+pub(super) use ant3_automation::schedule::{Calendar, MAX_SCHEDULES, next_due, version};
 
 pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
     let schedule = task["_schedule"]["projection"].clone();
@@ -174,7 +36,10 @@ pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
                 for _ in 1..8 {
                     let last = *dates.last().unwrap();
                     if let Some(rule) = &calendar {
-                        dates.push(rule.next(last)?);
+                        dates.push(
+                            rule.next(last)
+                                .map_err(|_| fault(400, "invalid_task_calendar"))?,
+                        );
                     } else if let Some(ms) = interval {
                         dates.push(last + ms);
                     } else {
@@ -199,51 +64,6 @@ pub(super) fn project_storage(task: &mut Value) -> PResult<()> {
     Ok(())
 }
 
-// Only watch existing regular files in explicitly registered folders. Never
-// follow a replacement symlink or interpret an unavailable volume as a change.
-pub(crate) fn version(path: &str) -> Option<String> {
-    let path = std::path::Path::new(path);
-    if !path.is_absolute() || path.canonicalize().ok()? != path {
-        return None;
-    }
-    let meta = path.symlink_metadata().ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let modified = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    Some(format!("{}:{}", meta.len(), modified.as_nanos()))
-}
-
-impl Schedule {
-    pub(crate) fn timing(&self, at: i64) -> PResult<(i64, Option<i64>, Option<String>)> {
-        let invalid = || fault(400, "invalid_task_schedule");
-        let (due, interval, calendar) = match self {
-            Self::After(ms) | Self::Every(ms) => (
-                at.checked_add(*ms).ok_or_else(invalid)?,
-                matches!(self, Self::Every(_)).then_some(*ms),
-                None,
-            ),
-            Self::At(value) => (
-                DateTime::parse_from_rfc3339(value)
-                    .map_err(|_| invalid())?
-                    .timestamp_millis(),
-                None,
-                None,
-            ),
-            Self::Calendar(rule) => (rule.next(at)?, None, Some(serde_json::to_string(rule)?)),
-            Self::File(_) => (at + 1000, Some(1000), None),
-        };
-        if due <= at || due - at > MAX_INTERVAL_MS {
-            return Err(invalid());
-        }
-        Ok((due, interval, calendar))
-    }
-}
-
 impl Store {
     pub fn schedule_board_task(
         &self,
@@ -261,15 +81,17 @@ impl Store {
         key: &str,
         reminder: bool,
     ) -> PResult<Value> {
-        self.require_plugin_enabled("ant3-automation")?;
         key_valid(key)?;
         let fingerprint = serde_json::to_string(&(publication, schedule))?;
         publication.validate()?;
         let at = now();
-        let (due, interval, calendar) = schedule.timing(at)?;
+        let (due, interval, calendar) = schedule.timing(at).map_err(|code| fault(400, &code))?;
         let settings = self.settings_config()?;
+        let plugin_id = crate::builtin_manifests::builtin_registry()?
+            .tool_owner("schedule.change")
+            .ok_or_else(|| fault(500, "plugin_manifest_missing"))?;
         let max_schedules = self
-            .plugin_setting_i64("ant3-automation", "automation.schedule", "max_schedules")?
+            .plugin_setting_i64(plugin_id, "automation.schedule", "max_schedules")?
             .unwrap_or(MAX_SCHEDULES as i64)
             .clamp(1, 1000) as usize;
         let review_level = crate::core_host::scheduling::board::root_review_level(
@@ -334,7 +156,7 @@ impl Store {
     }
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
-        if !self.core_enabled()? || !self.plugin_enabled("ant3-automation")? {
+        if !self.core_enabled()? {
             return Ok(0);
         }
         let samples = self.database().watched_schedule_samples(at)?;
@@ -353,11 +175,8 @@ impl Store {
             .into_iter()
             .map(
                 |(schedule_id, due_at, interval, publication, calendar, reminder)| {
-                    let next_due = match (calendar.as_ref(), interval) {
-                        (Some(rule), _) => Some(serde_json::from_str::<Calendar>(rule)?.next(at)?),
-                        (_, Some(interval)) => Some(at - (at - due_at) % interval + interval),
-                        _ => None,
-                    };
+                    let next_due = next_due(calendar.as_deref(), interval, due_at, at)
+                        .map_err(|code| fault(400, &code))?;
                     let (task_id, fields) = if next_due.is_some() {
                         let publication: PublishInput = serde_json::from_str(&publication)?;
                         let review_level = crate::core_host::scheduling::board::root_review_level(
@@ -440,23 +259,20 @@ fn describe_storage_record(
     details: Option<(String, String)>,
 ) -> Value {
     let (due, interval, calendar, paused, file, title, last_task_id, reminder) = record;
-    let at = DateTime::<Utc>::from_timestamp_millis(due).map(|value| value.to_rfc3339());
-    let rule = if let Some(ref path) = file {
-        json!({"file":path})
-    } else if let Some(rule) = calendar {
-        json!({"calendar":serde_json::from_str::<Value>(&rule).unwrap_or_default()})
-    } else if let Some(ms) = interval {
-        json!({"every_ms":ms})
-    } else {
-        json!({"at":at})
-    };
-    let mut value = json!({"id":id,"title":title,"paused":paused,"reminder":reminder,"rule":rule,
-        "next_at":if paused || file.is_some(){None}else{at},"last_task_id":last_task_id});
-    if let Some((instructions, acceptance)) = details {
-        value["instructions"] = json!(instructions);
-        value["acceptance"] = json!(acceptance);
-    }
-    value
+    ant3_automation::schedule::describe(&ant3_automation::schedule::ScheduleSummary {
+        id,
+        due_at: due,
+        interval_ms: interval,
+        calendar: calendar.as_deref(),
+        paused,
+        file: file.as_deref(),
+        title: &title,
+        last_task_id: last_task_id.as_deref(),
+        reminder,
+        instructions: details
+            .as_ref()
+            .map(|(instructions, acceptance)| (instructions.as_str(), acceptance.as_str())),
+    })
 }
 
 pub(super) fn list_storage(store: &Store, id: Option<&str>) -> PResult<Value> {
@@ -474,11 +290,11 @@ pub(super) fn list_storage(store: &Store, id: Option<&str>) -> PResult<Value> {
         .into_iter()
         .map(|(id, record)| describe_storage_record(&id, record, None))
         .collect::<Vec<_>>();
-    Ok(json!({
-        "now":DateTime::<Utc>::from_timestamp_millis(now()).unwrap().to_rfc3339(),
-        "timezone":iana_time_zone::get_timezone().ok(),
-        "items":items
-    }))
+    Ok(ant3_automation::schedule::list_response(
+        items,
+        now(),
+        ant3_automation::schedule::local_timezone().as_deref(),
+    ))
 }
 
 impl Store {

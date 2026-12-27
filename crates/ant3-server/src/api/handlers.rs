@@ -376,8 +376,16 @@ pub(super) struct BoardPublication {
     pub(super) request: crate::contracts::board::TaskRequest,
 }
 
-pub(super) fn publish_board(
+fn contribution_error(error: String) -> ApiError {
+    match error.as_str() {
+        "invalid_task_schedule" | "invalid_task_calendar" => fault(400, &error),
+        _ => fault(500, &error),
+    }
+}
+
+pub(super) async fn publish_board(
     store: &ant3_platform::store::Store,
+    contributions: &ant3_plugin_host::ContributionRuntime,
     key: &str,
     publication: BoardPublication,
 ) -> PResult<Value> {
@@ -395,15 +403,30 @@ pub(super) fn publish_board(
             publication.reply_to_instance_id.as_deref(),
         )?);
     }
-    if store.plugin_enabled("ant3-automation")?
-        && let Some((schedule, instructions)) =
-            ant3_platform::board::Schedule::from_message(&input.instructions)?
+    let parsed = contributions
+        .invoke_action(
+            "schedule.parse_message",
+            json!({"text": input.instructions}),
+            &format!("board.publish:{key}:schedule-parse"),
+            ant3_plugin_api::CancellationToken::new(),
+        )
+        .await
+        .map_err(contribution_error)?;
+    if let Some(parsed) = parsed
+        && !parsed["schedule"].is_null()
     {
         if publication.reply_to_instance_id.is_some() {
             return Err(fault(400, "invalid_reply_target"));
         }
+        let schedule: ant3_platform::board::Schedule =
+            serde_json::from_value(parsed["schedule"].clone())
+                .map_err(|_| fault(400, "invalid_task_schedule"))?;
+        let instructions = parsed["instructions"]
+            .as_str()
+            .ok_or_else(|| fault(400, "invalid_task_schedule"))?
+            .to_owned();
         let mut publication = input.clone();
-        publication.instructions = instructions.to_owned();
+        publication.instructions = instructions;
         publication.title = publication.automatic_title(None);
         return Ok(store.schedule_board_task(&publication, &schedule, key)?);
     }
@@ -425,7 +448,7 @@ pub(super) async fn board_create(
     let key = key(&headers)?;
     Ok((
         StatusCode::CREATED,
-        Json(publish_board(&app.store, key, publication)?),
+        Json(publish_board(&app.store, &app.contributions, key, publication).await?),
     ))
 }
 
@@ -550,9 +573,18 @@ pub(super) async fn board_create_with_attachments(
         return Err(fault(400, "invalid_task_input"));
     }
     let publication = input.request.publication();
-    if app.store.plugin_enabled("ant3-automation")?
-        && input.continue_task_id.is_none()
-        && ant3_platform::board::Schedule::from_message(&publication.instructions)?.is_some()
+    let parsed = app
+        .contributions
+        .invoke_action(
+            "schedule.parse_message",
+            json!({"text": publication.instructions}),
+            &format!("board.attachments:{key}:schedule-parse"),
+            ant3_plugin_api::CancellationToken::new(),
+        )
+        .await
+        .map_err(contribution_error)?;
+    if input.continue_task_id.is_none()
+        && parsed.is_some_and(|parsed| !parsed["schedule"].is_null())
     {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));
     }

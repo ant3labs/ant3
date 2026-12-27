@@ -21,6 +21,7 @@ Host 不再为定时任务、记忆、知识、遥测等上层能力定义专用
 
 - `tools`：工具名、输入 schema、权限与是否产生变更
 - `settings`：配置分区、字段 schema、默认值与设备/工作坊/工作区作用域
+- `actions`：可被作业、事件或宿主按 action ID 调用的处理器
 - `jobs` / `triggers`：后台作业及 interval/calendar/file/event 触发声明
 - `events`：领域事件订阅声明
 - `ui.slots`：向 Host 固定槽位贡献入口或页面描述
@@ -28,7 +29,14 @@ Host 不再为定时任务、记忆、知识、遥测等上层能力定义专用
 - `lifecycle`：安装、启用、停用、升级、卸载钩子
 - `storage.domains`：未来由 Storage 统一建表与迁移的插件数据域（先完成结构声明）
 
-当前阶段真正提供执行运行时的是 `tools` 和 `settings`；其余 Contribution 类型先支持声明、校验和注册，执行运行时在后续阶段接入。`ant3-plugin-host::ContributionRegistry` 负责通用校验、唯一性和注册；内置插件清单位于各插件包的 `plugin.json`，由编译期清单统一加载，`/api/v1/plugins` 直接由该注册表生成，不再在 Platform 中手写插件表或按插件 ID 生成能力入口。
+当前阶段已接入 `tools`、`settings`、`actions`、`jobs` 和 `events` 的通用运行时。`ant3-plugin-host::ContributionRegistry` 负责通用校验、唯一性和注册；action ID 全局唯一，Contribution 声明的权限必须在插件顶层 `permissions` 中声明。内置插件清单位于各插件包的 `plugin.json`，由编译期清单统一加载，`/api/v1/plugins` 直接由该注册表生成，不再在 Platform 中手写插件表或按插件 ID 生成能力入口。
+
+`ant3-plugin-host::ContributionRuntime` 按 Manifest 调度后台贡献，本身不枚举插件能力：
+
+- `actions`：注册和调用 (plugin, action) 处理器，校验插件启用状态、Manifest 权限和取消信号。`invoke_action` 可以只按 action ID 调用，不要求调用方知道插件 ID；插件停用时返回未提供。
+- `jobs`：支持 `interval`、`calendar`（5 字段 UTC cron）、`file`、`event` 和 `daemon` 触发并绑定到 action ID。同一 job 同一时刻只运行一个实例；插件停用时取消并清理任务，重新启用后恢复。
+- `events`：按事件类型和 JSON 路径过滤条件订阅领域事件。游标保存在 Storage 的 `contribution_event_cursors` 表（migration 54），失败按退避重试并携带幂等键；首次启用从当前最新事件开始，插件停用期间不补发历史事件。
+- `tools` 与 `settings`：Worker 按插件状态装配工具，Platform 按 Manifest 字段 schema 校验、保存和读取设备级配置。
 
 Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`category`、`default_enabled`、`locked`、`configuration`、`readiness` 与 `exclusive_group`。`exclusive_group` 支持 Harness/ACP 这类互斥组，不再通过插件 ID 写特判；`readiness = "acp_executor"` 表示需要至少一个可用 ACP 执行器才能启用。插件状态继续保存在 `builtin_plugin_states` 表。
 
@@ -38,7 +46,7 @@ Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`catego
 
 - `ant3-memory`：私有记忆召回、学习任务、owner 记忆注入、手动记忆文档写入、记忆相关的遗忘/纠正入口；已保存记忆仍保留。
 - `ant3-knowledge`：知识检索、知识召回、审核后的知识收割、知识库变更/检索入口、环境搜索以及共享知识镜像写入；已有知识与索引数据保留。
-- `ant3-automation`：`schedule.list/change` 与 `skill.list/save` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析；已创建的定时任务不删除，插件关闭期间不触发。
-- `ant3-telemetry`：导出循环继续读取有效插件状态；其后台任务生命周期将在通用 jobs/events 运行时阶段接入。
+- `ant3-automation`：`schedule.list/change` 与 `skill.list/save` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析。定时任务的规则解析、日历时间计算、下一次触发时间、列表视图和消息快捷解析位于 `plugins/tools/ant3-automation/src/schedule.rs` 与 `runtime.rs`；周期作业 `automation.scheduler` 通过 ContributionRuntime 每 250 ms 调用 `schedule.tick`，Platform 以注入的 `ScheduleRuntime` 类型化端口访问 `ant3-storage` 现有的日程表与事务，Server 只按 action ID 调用 `schedule.parse_message`。插件关闭后调度、工具与快捷解析全部停止，已创建的定时任务及历史保留，重新启用后继续。
+- `ant3-telemetry`：通过 Manifest 声明 daemon job `telemetry.exporter` 和 action `telemetry.export`，由 ContributionRuntime 管理启停和取消；Server 不再单独 spawn 导出循环，导出循环也不再自行读取插件开关。
 
 [Plugin API](../crates/ant3-plugin-api/src/lib.rs) · [Plugin Host](../crates/ant3-plugin-host/src/lib.rs) · [MCP Client](../plugins/integrations/ant3-mcp/src/external.rs) · [MCP Bridge](../plugins/integrations/ant3-mcp/src/mcp.rs) · [Worker 工具装配](../crates/ant3-worker/src/tool_assembly/mod.rs) · [ACP 执行器](acp-executors.zh-CN.md) · [Preset 参数](presets.zh-CN.md#参数-schema默认值与模板)
