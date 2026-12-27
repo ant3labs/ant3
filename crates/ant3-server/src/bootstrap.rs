@@ -353,7 +353,6 @@ pub async fn start_with_desktop_preferences(
     )?;
     let cancellations = Arc::new(Mutex::new(HashMap::new()));
     let shutdown = CancellationToken::new();
-    store.recover_colony_scans()?;
     store.record(
         "platform.started",
         "daemon",
@@ -382,8 +381,6 @@ pub async fn start_with_desktop_preferences(
         work_gate.clone(),
         move || control_acp.snapshot().ids().map(str::to_owned).collect(),
     ));
-    let indexer =
-        ant3_platform::worker_runtime::spawn_colony_indexer(worker_host.clone(), shutdown.clone());
     let titles = ant3_platform::worker_runtime::spawn_title_generator(
         worker_host.clone(),
         models.clone(),
@@ -428,11 +425,9 @@ pub async fn start_with_desktop_preferences(
             })?;
         eprintln!("Daemon shutdown: waiting for contribution runtime");
         let _ = contributions_task.await;
-        eprintln!("Daemon shutdown: waiting for directory index and title jobs");
-        let (indexer_result, titles_result) = tokio::join!(indexer, titles);
+        eprintln!("Daemon shutdown: waiting for title jobs");
         server_result?;
-        titles_result?;
-        indexer_result?;
+        titles.await?;
         drop(lock);
         Ok(())
     });

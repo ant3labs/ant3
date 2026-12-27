@@ -1,7 +1,9 @@
-use super::*;
-use sha2::{Digest, Sha256};
+use crate::knowledge::{Item, KnowledgeHost, State, decode, storage_write};
+use crate::subject;
+use ant3_plugin_api::Result;
+use serde_json::{Value, json};
 
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Candidate {
     topic: String,
@@ -19,7 +21,12 @@ struct Candidate {
     #[serde(default, rename = "coverage_key")]
     _coverage_key: Option<String>,
 }
-pub(crate) fn valid(v: &Value) -> bool {
+
+fn stored_invalid<T>(result: serde_json::Result<T>) -> Result<T> {
+    result.map_err(|_| "stored_data_invalid".to_owned())
+}
+
+pub fn valid(v: &Value) -> bool {
     v.as_array().is_some_and(|a| {
         a.len() <= 8
             && a.iter().all(|i| {
@@ -29,7 +36,7 @@ pub(crate) fn valid(v: &Value) -> bool {
     })
 }
 
-pub(crate) fn schema() -> Value {
+pub fn schema() -> Value {
     json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires the source_ref and a short exact supporting quote from a readable web.read or public browser receipt, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
     "items":{"type":"object","additionalProperties":false,"required":["topic","aspect","text","state"],"properties":{
         "coverage_key":{"type":"string","maxLength":128,"description":"Matching coverage area key, if present."},"topic":{"type":"string","maxLength":64},"aliases":{"type":"array","items":{"type":"string","maxLength":64},"maxItems":4},
@@ -53,14 +60,18 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
             if receipt["outcome"] != "returned" {
                 return None;
             }
-            (&r["output"]["content"], &receipt["references"]["source_ref"])
+            (
+                &r["output"]["content"],
+                &receipt["references"]["source_ref"],
+            )
         } else if matches!(r["tool"].as_str(), Some("web.read" | "browser")) {
             // The audit projection emits this field only for a returned receipt.
             (r, &r["source_ref"])
         } else {
             return None;
         };
-        if source_ref.as_str() != Some(reference) || c["source_status"] != "readable"
+        if source_ref.as_str() != Some(reference)
+            || c["source_status"] != "readable"
             || c["needs_render"] == true
             || (!browser && !c["digest"].is_string())
             || (browser && !matches!(c["status"].as_u64(), Some(200..=299)))
@@ -72,8 +83,7 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
         {
             return None;
         }
-        let mut url =
-            reqwest::Url::parse(c[if browser { "url" } else { "source" }].as_str()?).ok()?;
+        let mut url = url::Url::parse(c[if browser { "url" } else { "source" }].as_str()?).ok()?;
         if url.scheme() != "https"
             || !url.username().is_empty()
             || url.password().is_some()
@@ -88,15 +98,13 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
     })
 }
 
-pub(super) fn identity(topic: &str, aspect: &str) -> String {
-    Sha256::digest(format!(
+pub fn identity(topic: &str, aspect: &str) -> String {
+    let digest = ant3_plugin_api::workspace::digest(format!(
         "{}\0{}",
         topic.to_lowercase(),
         aspect.to_lowercase()
-    ))
-    .iter()
-    .map(|b| format!("{b:02x}"))
-    .collect()
+    ));
+    digest.strip_prefix("sha256:").unwrap_or(&digest).to_owned()
 }
 
 // Accept typographic variants only when the entire label occurs contiguously.
@@ -124,15 +132,16 @@ fn observed_label(label: &str, text: &str) -> bool {
         && haystack.contains(&format!("{b}{a}")))
 }
 
-fn ingest_storage(
-    database: &ant3_storage::Database,
+fn ingest(
+    host: &dyn KnowledgeHost,
     root: &str,
     snapshot: &Value,
-    mut c: Candidate,
-) -> PResult<()> {
+    mut candidate: Candidate,
+    at: i64,
+) -> Result<()> {
     let run = snapshot["source_run_id"].as_str().unwrap_or_default();
-    let topic = c.topic.trim();
-    let aspect = c.aspect.trim();
+    let topic = candidate.topic.trim();
+    let aspect = candidate.aspect.trim();
     let bounded = |s: &str, n| {
         !s.trim().is_empty() && s.chars().count() <= n && !s.contains(char::is_control)
     };
@@ -140,7 +149,7 @@ fn ingest_storage(
         || !bounded(topic, 96)
         || topic.chars().count() < 2
         || !bounded(aspect, 160)
-        || !bounded(&c.text, 340)
+        || !bounded(&candidate.text, 340)
     {
         return Ok(());
     }
@@ -167,72 +176,76 @@ fn ingest_storage(
             || answer.contains(&format!("{b} ({a})").to_lowercase()))
     {
         for name in [a, b] {
-            if !c.aliases.iter().any(|s| s == *name) {
-                c.aliases.push(name.to_string());
+            if !candidate.aliases.iter().any(|s| s == *name) {
+                candidate.aliases.push(name.to_string());
             }
         }
     }
-    c.aliases
+    candidate
+        .aliases
         .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
-    c.aliases.truncate(4);
+    candidate.aliases.truncate(4);
     let id = identity(topic, aspect);
-    let old = database.knowledge_body_by_id(&id)?;
+    let old = host.knowledge_body(&id)?;
     let mut revision = 1;
-    let quote = c.quote.trim();
-    let source = c.source_ref.as_deref().and_then(|reference| passage(&snapshot["report"], reference, quote)
-        .or_else(|| {
-            snapshot["contributions"]
-                .as_array()?
-                .iter()
-                .filter(|child| child["state"] == "completed")
-                .find_map(|child| passage(child, reference, quote))
-        }))
+    let quote = candidate.quote.trim();
+    let source = candidate
+        .source_ref
+        .as_deref()
+        .and_then(|reference| {
+            passage(&snapshot["report"], reference, quote).or_else(|| {
+                snapshot["contributions"]
+                    .as_array()?
+                    .iter()
+                    .filter(|child| child["state"] == "completed")
+                    .find_map(|child| passage(child, reference, quote))
+            })
+        })
         .unwrap_or_default();
     if source.is_empty() {
-        c.quote.clear();
-        if c.state == State::Known {
-            c.state = State::Review;
+        candidate.quote.clear();
+        if candidate.state == State::Known {
+            candidate.state = State::Review;
         }
     }
     let mut prev_title = None;
     if let Some(raw) = old {
         let Some(raw) = raw else { return Ok(()) };
-        let prev = decode(&raw)?;
+        let prev: Item = decode(&raw, at)?;
         if prev.corrected || prev.source_run == run {
             return Ok(());
         }
         prev_title = prev.title;
         for label in prev.aliases {
-            if c.aliases.len() < 4 && !c.aliases.contains(&label) {
-                c.aliases.push(label);
+            if candidate.aliases.len() < 4 && !candidate.aliases.contains(&label) {
+                candidate.aliases.push(label);
             }
         }
         if prev.state == State::Known {
-            if c.state == State::Open {
+            if candidate.state == State::Open {
                 return Ok(());
             }
-            if prev.text != c.text {
-                c.state = State::Review;
+            if prev.text != candidate.text {
+                candidate.state = State::Review;
             }
         }
         revision = prev.revision + 1;
     }
-    let at = now();
-    let expires_at =
-        (c.state == State::Known).then(|| at + c.days.unwrap_or(30).clamp(1, 365) * 86_400_000);
-    database.save_knowledge(super::storage_write(
-        &super::Item {
+    let expires_at = (candidate.state == State::Known)
+        .then(|| at + candidate.days.unwrap_or(30).clamp(1, 365) * 86_400_000);
+    host.save_knowledge(storage_write(
+        &Item {
             id,
             topic: topic.to_owned(),
             title: prev_title,
-            aliases: c.aliases,
+            aliases: candidate.aliases,
             aspect: aspect.to_owned(),
-            text: c.text,
-            state: c.state,
+            text: candidate.text,
+            state: candidate.state,
             source_task: root.into(),
             source_run: run.into(),
             source,
-            quote: c.quote,
+            quote: candidate.quote,
             updated_at: at,
             expires_at,
             revision,
@@ -242,10 +255,10 @@ fn ingest_storage(
     )?)
 }
 
-pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) -> PResult<()> {
+pub fn settled(host: &dyn KnowledgeHost, job: &Value, at: i64) -> Result<()> {
     let root = job["task_id"].as_str().unwrap_or_default();
-    let raw = database.audit_evidence(job["id"].as_str().unwrap_or_default())?;
-    let frozen: Value = serde_json::from_str(&raw)?;
+    let raw = host.audit_evidence(job["id"].as_str().unwrap_or_default())?;
+    let frozen: Value = stored_invalid(serde_json::from_str(&raw))?;
     if frozen["incomplete"] == true {
         return Ok(());
     }
@@ -254,25 +267,22 @@ pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) ->
         .map(Vec::as_slice)
         .unwrap_or_default();
     for candidate in candidates {
-        ingest_storage(
-            database,
-            root,
-            &frozen,
-            serde_json::from_value(candidate.clone())?,
-        )?;
+        let candidate = stored_invalid(serde_json::from_value(candidate.clone()))?;
+        ingest(host, root, &frozen, candidate, at)?;
     }
     if let Some(areas) = frozen["coverage"]["areas"].as_array() {
-        let title = database.knowledge_task_title(root)?;
+        let title = host.task_title(root)?;
         let (topic, aliases) = if let Some(candidate) = candidates
             .iter()
             .find(|v| v["topic"].as_str().is_some_and(|t| title.contains(t)))
         {
             (
                 candidate["topic"].as_str().unwrap().to_owned(),
-                serde_json::from_value(candidate["aliases"].clone()).unwrap_or_default(),
+                stored_invalid(serde_json::from_value(candidate["aliases"].clone()))
+                    .unwrap_or_default(),
             )
         } else {
-            super::subject::infer(&title, &frozen)
+            subject::infer(&title, &frozen)
         };
         for area in areas.iter().take(8) {
             if !candidates.is_empty()
@@ -294,8 +304,8 @@ pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) ->
             } else {
                 State::Open
             };
-            ingest_storage(
-                database,
+            ingest(
+                host,
                 root,
                 &frozen,
                 Candidate {
@@ -309,15 +319,12 @@ pub(crate) fn settled_storage(database: &ant3_storage::Database, job: &Value) ->
                     days: None,
                     _coverage_key: None,
                 },
+                at,
             )?;
         }
     }
-    if let (Some(audit), Some(run)) = (job["run_id"].as_str(), frozen["source_run_id"].as_str()) {
-        database.append_event(
-            "knowledge.write",
-            audit,
-            database.knowledge_source_counts(run)?,
-        )?;
+    if let (Some(audit), Some(run)) = (job["id"].as_str(), frozen["source_run_id"].as_str()) {
+        host.record_knowledge_write(audit, host.source_counts(run)?)?;
     }
     Ok(())
 }

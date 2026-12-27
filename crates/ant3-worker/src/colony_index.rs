@@ -243,45 +243,13 @@ pub async fn add_colony_folders(
     store.register_colony_folders(paths)
 }
 
-pub async fn index_colony_folders(store: Host, shutdown: CancellationToken) {
-    while !shutdown.is_cancelled() {
-        let reader = store.clone();
-        match tokio::task::spawn_blocking(move || reader.take_colony_scan()).await {
-            Ok(Ok(Some(job))) => {
-                let result = isolated::<Scan>(
-                    DirectoryRequest::Scan {
-                        root: PathBuf::from(&job.root),
-                    },
-                    &shutdown,
-                    SCAN_TIMEOUT,
-                )
-                .await;
-                if shutdown.is_cancelled() {
-                    // Startup recovery will requeue this generation.
-                    break;
-                }
-                let result = result.map_err(|error| match error.1.as_str() {
-                    "colony_folder_timeout" => "colony_scan_timeout",
-                    "colony_folder_permission_denied" => "colony_folder_permission_denied",
-                    _ => "colony_folder_unavailable",
-                });
-                let writer = store.clone();
-                match tokio::task::spawn_blocking(move || writer.finish_colony_scan(job, result))
-                    .await
-                {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => eprintln!("colony index: {error}"),
-                    Err(error) => eprintln!("colony index writer: {error}"),
-                }
-                continue;
-            }
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => eprintln!("colony index: {error}"),
-            Err(error) => eprintln!("colony index reader: {error}"),
-        }
-        tokio::select! {
-            _ = shutdown.cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_millis(400)) => {}
-        }
-    }
+pub async fn scan_colony_folder(root: &str, shutdown: &CancellationToken) -> PResult<Scan> {
+    isolated(
+        DirectoryRequest::Scan {
+            root: PathBuf::from(root),
+        },
+        shutdown,
+        SCAN_TIMEOUT,
+    )
+    .await
 }

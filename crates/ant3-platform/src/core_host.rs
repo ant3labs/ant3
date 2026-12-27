@@ -193,7 +193,7 @@ impl Store {
 
     pub fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>> {
         self.core_orchestrator(run)?;
-        let memory_schema = if self.plugin_enabled("ant3-knowledge")? {
+        let memory_schema = if self.contribution_active("action", "knowledge.harvest")? {
             crate::colony_knowledge::schema()
         } else {
             serde_json::json!({"type":"array","maxItems":0})

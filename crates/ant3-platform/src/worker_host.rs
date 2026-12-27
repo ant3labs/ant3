@@ -66,6 +66,15 @@ impl ant3_worker::host::ExecutionHost for Store {
     fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
         self.execute_automation(run, name, args)
     }
+    fn contribution_active(&self, kind: &str, id: &str) -> PResult<bool> {
+        self.contribution_active(kind, id)
+    }
+    fn queue_memory_learning(
+        &self,
+        job: ant3_worker::host::LearningJob,
+    ) -> PResult<bool> {
+        self.queue_memory_learning(job)
+    }
     fn default_acp_model(&self, executor: &str) -> Option<String> {
         self.settings_config()
             .ok()?

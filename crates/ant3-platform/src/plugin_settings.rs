@@ -157,6 +157,31 @@ impl Store {
         }
     }
 
+    pub fn contribution_owner(&self, kind: &str, id: &str) -> PResult<Option<String>> {
+        let registry = builtin_registry()?;
+        let owner = match kind {
+            "action" => registry.action_owner(id),
+            "tool" => registry.tool_owner(id),
+            _ => None,
+        };
+        Ok(owner.map(str::to_owned))
+    }
+
+    pub fn contribution_active(&self, kind: &str, id: &str) -> PResult<bool> {
+        match self.contribution_owner(kind, id)? {
+            Some(owner) => self.plugin_enabled(&owner),
+            None => Ok(false),
+        }
+    }
+
+    pub fn require_contribution_active(&self, kind: &str, id: &str) -> PResult<()> {
+        if self.contribution_active(kind, id)? {
+            Ok(())
+        } else {
+            Err(fault(409, "plugin_disabled"))
+        }
+    }
+
     pub fn plugin_catalog(&self, acp_executors: &[String]) -> PResult<Value> {
         let registry = builtin_registry()?;
         let states = self.builtin_plugin_states()?;

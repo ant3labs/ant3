@@ -460,7 +460,15 @@ impl TaskState {
 
     fn abort(self) {
         self.cancel.cancel();
-        self.handle.abort();
+        let mut handle = self.handle;
+        tokio::spawn(async move {
+            if tokio::time::timeout(Duration::from_secs(2), &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
+            }
+        });
     }
 }
 

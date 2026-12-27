@@ -9,10 +9,66 @@
   "default_enabled": true,
   "locked": false,
   "contributions": {
+    "actions": [
+      {
+        "id": "memory.recall",
+        "description": "Recall device memory and owner-maintained memory documents."
+      },
+      {
+        "id": "memory.learn",
+        "description": "Extract durable private memories after completed native runs."
+      },
+      {
+        "id": "memory.documents.write",
+        "description": "Create, correct or remove device memory documents."
+      }
+    ],
     "tools": [
       {
         "name": "history.lookup",
         "description": "Read-only lookup of imported agent conversations."
+      }
+    ],
+    "settings": [
+      {
+        "id": "memory.recall",
+        "title": "记忆召回",
+        "description": "设备私有记忆的召回上限与自动学习策略。",
+        "scope": "device",
+        "fields": [
+          {
+            "key": "recall_max_items",
+            "type": "number",
+            "title": "最多召回条数",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 50
+          },
+          {
+            "key": "recall_max_bytes",
+            "type": "number",
+            "title": "召回字节上限",
+            "default": 4096,
+            "minimum": 512,
+            "maximum": 65536
+          },
+          {
+            "key": "learning_enabled",
+            "type": "boolean",
+            "title": "自动提取记忆",
+            "default": true
+          }
+        ]
+      }
+    ],
+    "jobs": [
+      {
+        "id": "memory.learning",
+        "description": "Drain queued private memory extraction tasks while the memory plugin is enabled.",
+        "action": "memory.learn",
+        "trigger": {
+          "type": "daemon"
+        }
       }
     ]
   }

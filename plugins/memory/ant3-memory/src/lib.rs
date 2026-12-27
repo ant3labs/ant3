@@ -3,6 +3,9 @@ use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Spec, Stat
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub mod policy;
+pub use policy::*;
+
 pub const TOOL_NAME: &str = "history.lookup";
 
 pub fn available(host: &dyn LookupHost) -> bool {

@@ -250,15 +250,6 @@ pub fn spawn_worker(
     ))
 }
 
-pub fn spawn_colony_indexer(
-    host: Host,
-    shutdown: CancellationToken,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(ant3_worker::colony_index::index_colony_folders(
-        host, shutdown,
-    ))
-}
-
 pub fn spawn_title_generator(
     host: Host,
     models: Models,

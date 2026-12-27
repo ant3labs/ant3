@@ -1,71 +1,26 @@
+use crate::learning::MemoryStorage;
+use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
-use ant3_storage::error::{PResult, fault};
+use ant3_plugin_api::environment::Search;
+use ant3_storage::error::PResult;
 use ant3_storage::now;
-use serde::{Deserialize, Serialize};
-use std::{
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
-use uuid::Uuid;
+use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::limits::COLONY_INDEX_PAGE as PAGE_SIZE;
+pub use ant3_memory::{MemoryDocument, MemoryUpdate};
 use ant3_plugin_api::environment::DIRECTORY_ROOTS as MAX_ROOTS;
-
-const MEMORY_BYTES: usize = 8 * 1024;
-const TOTAL_MEMORY_BYTES: usize = 32 * 1024;
-const MEMORY_DOCUMENT_LIMIT: usize = 32;
-const LEGACY_MEMORY_ID: &str = "legacy";
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MemoryDocument {
-    pub id: String,
-    pub name: String,
-    pub text: String,
-    pub revision: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryUpdate {
-    pub name: String,
-    pub text: String,
-    pub revision: Option<i64>,
-}
-
-fn validate_memory(input: MemoryUpdate) -> PResult<(String, String)> {
-    let name = input.name.trim();
-    if name.is_empty() || name.len() > 160 || name.chars().any(char::is_control) {
-        return Err(fault(400, "invalid_colony_memory_name"));
-    }
-    if input.text.len() > MEMORY_BYTES {
-        return Err(fault(400, "colony_memory_too_large"));
-    }
-    Ok((name.to_owned(), input.text))
-}
-
-fn documents(
-    rows: Vec<ant3_storage::repositories::colony_environment::MemoryDocumentRecord>,
-) -> Vec<MemoryDocument> {
-    rows.into_iter()
-        .map(|row| MemoryDocument {
-            id: row.id,
-            name: row.name,
-            text: row.text,
-            revision: row.revision,
-        })
-        .collect()
-}
+pub use ant3_plugin_api::environment::{Entry, Folder, Scan, ScanJob};
 
 impl Store {
     pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
-        if !self.plugin_enabled("ant3-memory")? {
+        if !self.contribution_active("action", "memory.recall")? {
             return Ok(Vec::new());
         }
-        Ok(documents(self.database().manual_memory_documents()?))
+        ant3_memory::owner_instructions(&MemoryStorage { store: self }).map_err(plugin_fault)
     }
 
     pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
-        Ok(documents(self.database().memory_documents(now())?))
+        self.memory_documents(now())
     }
 
     pub fn update_colony_memory(
@@ -73,77 +28,27 @@ impl Store {
         id: &str,
         input: MemoryUpdate,
     ) -> PResult<Vec<MemoryDocument>> {
-        self.require_plugin_enabled("ant3-memory")?;
-        if id != LEGACY_MEMORY_ID && !id.starts_with("learned-") && Uuid::parse_str(id).is_err() {
-            return Err(fault(400, "invalid_colony_memory_id"));
-        }
-        if id.starts_with("learned-") && input.text.trim().is_empty() {
-            return Err(fault(409, "colony_memory_changed"));
-        }
-        let revision = input.revision;
-        let (name, text) = validate_memory(input)?;
-        Ok(documents(self.database().write_memory_document(
-            id,
-            &name,
-            &text,
-            revision,
-            false,
-            MEMORY_DOCUMENT_LIMIT,
-            TOTAL_MEMORY_BYTES,
-            now(),
-        )?))
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::update_colony_memory(&MemoryStorage { store: self }, id, input, now())
+            .map_err(plugin_fault)
     }
 
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
-        self.require_plugin_enabled("ant3-memory")?;
-        Ok(documents(self.database().remove_memory_document(
-            id,
-            revision,
-            now(),
-        )?))
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::remove_colony_memory(&MemoryStorage { store: self }, id, revision, now())
+            .map_err(plugin_fault)
     }
 
     pub fn colony_memory(&self) -> PResult<String> {
-        Ok(self
-            .database()
-            .legacy_memory(LEGACY_MEMORY_ID)?
-            .unwrap_or_default())
+        ant3_memory::colony_memory(&MemoryStorage { store: self }).map_err(plugin_fault)
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
-        self.require_plugin_enabled("ant3-memory")?;
-        let docs = self.colony_memory_documents()?;
-        let name = docs
-            .iter()
-            .find(|document| document.id == LEGACY_MEMORY_ID)
-            .map(|document| document.name.clone())
-            .unwrap_or_else(|| {
-                std::iter::once("记忆".to_owned())
-                    .chain((2..).map(|index| format!("记忆 {index}")))
-                    .find(|name| !docs.iter().any(|document| document.name == *name))
-                    .unwrap()
-            });
-        let (name, text) = validate_memory(MemoryUpdate {
-            name,
-            text: text.into(),
-            revision: None,
-        })?;
-        self.database().write_memory_document(
-            LEGACY_MEMORY_ID,
-            &name,
-            &text,
-            None,
-            true,
-            MEMORY_DOCUMENT_LIMIT,
-            TOTAL_MEMORY_BYTES,
-            now(),
-        )?;
-        Ok(())
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::save_colony_memory(&MemoryStorage { store: self }, text, now())
+            .map_err(plugin_fault)
     }
 }
-
-use ant3_plugin_api::environment::Search;
-pub use ant3_plugin_api::environment::{Entry, Folder, Scan, ScanJob};
 
 pub fn timestamp(time: SystemTime) -> Option<i64> {
     let seconds = match time.duration_since(UNIX_EPOCH) {
@@ -172,11 +77,14 @@ impl Store {
 
     pub fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<Folder>> {
         if paths.is_empty() || paths.len() > MAX_ROOTS {
-            return Err(fault(400, "invalid_colony_folder_count"));
+            return Err(ant3_storage::error::fault(
+                400,
+                "invalid_colony_folder_count",
+            ));
         }
         let count = self.database().register_colony_folders(&paths)?;
         if count > MAX_ROOTS {
-            return Err(fault(400, "colony_folder_limit"));
+            return Err(ant3_storage::error::fault(400, "colony_folder_limit"));
         }
         self.colony_folders()
     }
@@ -184,7 +92,7 @@ impl Store {
     pub fn queue_colony_scan(&self, id: &str) -> PResult<Vec<Folder>> {
         let updated = self.database().queue_colony_folder(id)?;
         if updated == 0 {
-            return Err(fault(404, "colony_folder_not_found"));
+            return Err(ant3_storage::error::fault(404, "colony_folder_not_found"));
         }
         self.colony_folders()
     }
@@ -194,49 +102,16 @@ impl Store {
         self.colony_folders()
     }
 
-    pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
-        self.require_plugin_enabled("ant3-knowledge")?;
-        if search.extensions.len() > 64
-            || search
-                .extensions
-                .iter()
-                .any(|ext| ext.is_empty() || ext.len() > 32 || ext.contains('/'))
-            || search
-                .kind
-                .as_deref()
-                .is_some_and(|kind| !matches!(kind, "directory" | "file"))
-            || search.query.len() > crate::limits::COLONY_SEARCH_QUERY_BYTES
-            || search.offset > i64::MAX as usize - PAGE_SIZE
-        {
-            return Err(fault(400, "invalid_colony_search"));
-        }
-        let extensions: Vec<_> = search
-            .extensions
-            .iter()
-            .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
-            .collect();
-        if extensions.iter().any(String::is_empty) {
-            return Err(fault(400, "invalid_colony_search"));
-        }
-        let extensions = serde_json::to_string(&extensions)?;
-        self.database().colony_search(
-            search.folder_id.as_deref(),
-            search.query.trim(),
-            search.kind.as_deref(),
-            search.modified_since,
-            search.modified_before,
-            &extensions,
-            search.count_only,
-            PAGE_SIZE,
-            search.offset,
+    pub fn colony_environment_search(&self, search: &Search) -> PResult<Value> {
+        self.require_contribution_active("action", "knowledge.environment_search")?;
+        ant3_knowledge::colony_environment_search(
+            &crate::colony_knowledge::KnowledgeStorage { store: self },
+            search,
         )
+        .map_err(plugin_fault)
     }
 
-    pub fn search_colony_environment_for_run(
-        &self,
-        run: &str,
-        search: &Search,
-    ) -> PResult<serde_json::Value> {
+    pub fn search_colony_environment_for_run(&self, run: &str, search: &Search) -> PResult<Value> {
         self.database().active_board_scope(run)?;
         self.colony_environment_search(search)
     }
@@ -288,7 +163,7 @@ impl Store {
     }
 }
 
-pub fn skip_directory(path: &Path) -> bool {
+pub fn skip_directory(path: &std::path::Path) -> bool {
     matches!(
         path.file_name().and_then(|name| name.to_str()),
         Some(

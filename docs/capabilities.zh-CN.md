@@ -37,7 +37,7 @@
 
 | 能力 | 状态 | 验证范围 | 当前行为与限制 |
 | --- | --- | --- | --- |
-| 内部工具扩展 | 已实现 | 本机运行验收 | Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。Worker 通过 tool_assembly 集中按 Run 装配工具与技能，统一插件工厂、权限过滤、Host adapter 和 ACP MCP 导出。目录搜索与导入历史分别由 ant3-knowledge 和 ant3-memory 插件提供。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。Core 的宿主级注册、设备本地启停状态、在途排空与暂停恢复已落实。Core 停用后 Native 和官方 Codex ACP 的直接 Run 及通用技能管理真实验收通过。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。通用 Contribution 阶段已实现 actions/jobs/events 运行时：支持 interval、calendar、file、event、daemon 触发与事件游标、过滤、重试和幂等键；定时任务的规则、日历、消息解析与列表视图归入 ant3-automation 并由 interval job 驱动，遥测由 daemon job 管理并移除 Server 特判。 |
+| 内部工具扩展 | 已实现 | 本机运行验收 | Plugin API 定义清单、能力和调用输出，Plugin Host 负责注册、按 Run 授权、生命周期和调用。Worker 通过 tool_assembly 集中按 Run 装配工具与技能，统一插件工厂、权限过滤、Host adapter 和 ACP MCP 导出。目录搜索与导入历史分别由 ant3-knowledge 和 ant3-memory 插件提供。12 个通用工具族均已迁入 plugins/tools 并通过按 Run 授权接入；实际交互验收与宿主级插件目录改进见阶段 6 报告。Core 插件提供 14 项协作工具及类型化 Orchestrator，Workshop 设备选择、Preset 选型与执行申请、Run 回执决策通过 Plugin Host 激活。Core 的宿主级注册、设备本地启停状态、在途排空与暂停恢复已落实。Core 停用后 Native 和官方 Codex ACP 的直接 Run 及通用技能管理真实验收通过。MCP integrations 插件连接外部 MCP Server 导入 Tools，也能通过 Bridge 导出本次 Run 的只读能力。通用 Contribution 阶段已实现 actions/jobs/events 运行时：支持 interval、calendar、file、event、daemon 触发与事件游标、过滤、重试和幂等键；定时任务的规则、日历、消息解析与列表视图归入 ant3-automation 并由 interval job 驱动，遥测由 daemon job 管理并移除 Server 特判。记忆与知识策略已迁入插件：私有记忆召回/TTL/学习策略和手动文档规则位于 ant3-memory，知识收割、冲突投影、FTS 排名与环境搜索策略位于 ant3-knowledge；Storage 通过类型化端口提供给插件，索引扫描由 knowledge.indexer daemon job 管理，Platform/Worker 通过 Contribution 激活控制入口。 |
 | 命令行运行诊断 | 已实现 | 本机运行验收 | ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。 |
 | API / CLI / MCP 入口 | 部分实现 | 本机运行验收 | 原生客户端、CLI 与 MCP stdio 共用 HTTP 接口和持久状态。ant3-mcp 使用官方 rmcp SDK 支持 MCP 2026-07-28 的 Streamable HTTP、stdio、server/discover、按请求 _meta 和工具 resultType，当前只提供按 Run 授权的只读 Tools。MCP resources、Prompts、Tasks、OAuth 业务能力和 CLI --wait 仍待扩展。 |
 | 实时事件与查询 | 部分实现 | 本机运行验收 | 通用 CLI 查询使用持久事件游标。工作坊 SSE 支持按根任务过滤、历史分页与游标补读，并投影 ACP 和内置 Harness 的任务动作。跨资源统一订阅仍待扩展。 |
@@ -72,7 +72,7 @@
 | 三类模型协议 | `crates/ant3-plugin-api/src/model.rs`<br>`plugins/models/ant3-models/src/provider.rs`<br>`plugins/models/ant3-models/src/plugin.rs`<br>`plugins/models/ant3-models/src/transport.rs` | `plugins/models/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
-| 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-api/src/action.rs`<br>`crates/ant3-plugin-api/src/contribution.rs`<br>`crates/ant3-plugin-api/src/orchestrator.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`crates/ant3-plugin-host/src/contributions.rs`<br>`crates/ant3-plugin-host/src/runtime.rs`<br>`crates/ant3-plugin-host/src/trigger.rs`<br>`plugins/orchestrators/ant3-core/src/lib.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/routing.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/settlement.rs`<br>`crates/ant3-platform/src/core_host.rs`<br>`crates/ant3-platform/src/contribution_runtime.rs`<br>`crates/ant3-platform/src/scheduling/board/schedules.rs`<br>`crates/ant3-storage/src/repositories/plugin_state.rs`<br>`crates/ant3-storage/src/repositories/contribution_runtime.rs`<br>`crates/ant3-storage/src/repositories/user_skills.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/tool_assembly/mod.rs`<br>`crates/ant3-worker/src/tool_assembly/factories.rs`<br>`crates/ant3-worker/src/tool_assembly/grants.rs`<br>`crates/ant3-worker/src/tool_assembly/context.rs`<br>`plugins/knowledge/ant3-knowledge/src/lib.rs`<br>`plugins/memory/ant3-memory/src/lib.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs`<br>`crates/ant3-plugin-api/src/tool.rs`<br>`crates/ant3-worker/src/tool_assembly/hosts.rs`<br>`crates/ant3-worker/src/tool_assembly/interaction.rs`<br>`crates/ant3-worker/src/tool_assembly/local.rs`<br>`plugins/tools/ant3-filesystem/src/lib.rs`<br>`plugins/tools/ant3-shell/src/lib.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs`<br>`plugins/tools/ant3-search/src/lib.rs`<br>`plugins/tools/ant3-documents/src/lib.rs`<br>`plugins/tools/ant3-media/src/lib.rs`<br>`plugins/tools/ant3-image/src/lib.rs`<br>`plugins/tools/ant3-analysis/src/lib.rs`<br>`plugins/tools/ant3-session/src/lib.rs`<br>`plugins/tools/ant3-automation/src/lib.rs`<br>`plugins/tools/ant3-automation/src/schedule.rs`<br>`plugins/tools/ant3-automation/src/runtime.rs`<br>`plugins/observers/ant3-telemetry/src/lib.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/`<br>`plugins/tools/` |
+| 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-api/src/action.rs`<br>`crates/ant3-plugin-api/src/contribution.rs`<br>`crates/ant3-plugin-api/src/orchestrator.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`crates/ant3-plugin-host/src/contributions.rs`<br>`crates/ant3-plugin-host/src/runtime.rs`<br>`crates/ant3-plugin-host/src/trigger.rs`<br>`plugins/orchestrators/ant3-core/src/lib.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/routing.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/settlement.rs`<br>`crates/ant3-platform/src/core_host.rs`<br>`crates/ant3-platform/src/contribution_runtime.rs`<br>`crates/ant3-platform/src/learning.rs`<br>`crates/ant3-platform/src/memory_learning.rs`<br>`crates/ant3-platform/src/colony_environment.rs`<br>`crates/ant3-platform/src/colony_knowledge/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/schedules.rs`<br>`crates/ant3-storage/src/repositories/plugin_state.rs`<br>`crates/ant3-storage/src/repositories/contribution_runtime.rs`<br>`crates/ant3-storage/src/repositories/user_skills.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/tool_assembly/mod.rs`<br>`crates/ant3-worker/src/tool_assembly/factories.rs`<br>`crates/ant3-worker/src/tool_assembly/grants.rs`<br>`crates/ant3-worker/src/tool_assembly/context.rs`<br>`plugins/knowledge/ant3-knowledge/src/lib.rs`<br>`plugins/knowledge/ant3-knowledge/src/knowledge.rs`<br>`plugins/knowledge/ant3-knowledge/src/search.rs`<br>`plugins/knowledge/ant3-knowledge/src/harvest.rs`<br>`plugins/knowledge/ant3-knowledge/src/subject.rs`<br>`plugins/memory/ant3-memory/src/lib.rs`<br>`plugins/memory/ant3-memory/src/policy.rs`<br>`crates/ant3-worker/src/learning.rs`<br>`crates/ant3-worker/src/colony_index.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs`<br>`crates/ant3-plugin-api/src/tool.rs`<br>`crates/ant3-worker/src/tool_assembly/hosts.rs`<br>`crates/ant3-worker/src/tool_assembly/interaction.rs`<br>`crates/ant3-worker/src/tool_assembly/local.rs`<br>`plugins/tools/ant3-filesystem/src/lib.rs`<br>`plugins/tools/ant3-shell/src/lib.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs`<br>`plugins/tools/ant3-search/src/lib.rs`<br>`plugins/tools/ant3-documents/src/lib.rs`<br>`plugins/tools/ant3-media/src/lib.rs`<br>`plugins/tools/ant3-image/src/lib.rs`<br>`plugins/tools/ant3-analysis/src/lib.rs`<br>`plugins/tools/ant3-session/src/lib.rs`<br>`plugins/tools/ant3-automation/src/lib.rs`<br>`plugins/tools/ant3-automation/src/schedule.rs`<br>`plugins/tools/ant3-automation/src/runtime.rs`<br>`plugins/observers/ant3-telemetry/src/lib.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/`<br>`plugins/tools/` |
 | 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
 | 信息素痕迹场 | `plugins/orchestrators/ant3-core/src/traces.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/` |
 | 根任务黑板与冲突裁决 | `plugins/orchestrators/ant3-core/src/notes.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -148,10 +148,7 @@ crates/
 │   │   │   ├── mod.rs
 │   │   │   └── workshop.rs
 │   │   ├── colony_knowledge/
-│   │   │   ├── harvest.rs
-│   │   │   ├── mod.rs
-│   │   │   ├── search.rs
-│   │   │   └── subject.rs
+│   │   │   └── mod.rs
 │   │   ├── control/
 │   │   │   ├── presets/
 │   │   │   │   ├── config.rs
@@ -211,7 +208,9 @@ crates/
 │   │   ├── learning.rs
 │   │   ├── lib.rs
 │   │   ├── limits.rs
+│   │   ├── memory_learning.rs
 │   │   ├── messages.json
+│   │   ├── plugin_fault.rs
 │   │   ├── plugin_settings.rs
 │   │   ├── settings.rs
 │   │   ├── sources.rs
@@ -501,14 +500,19 @@ plugins/
 ├── knowledge/
 │   ├── ant3-knowledge/
 │   │   ├── src/
-│   │   │   └── lib.rs
+│   │   │   ├── harvest.rs
+│   │   │   ├── knowledge.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── search.rs
+│   │   │   └── subject.rs
 │   │   ├── Cargo.toml
 │   │   └── plugin.json
 │   └── README.zh-CN.md
 ├── memory/
 │   ├── ant3-memory/
 │   │   ├── src/
-│   │   │   └── lib.rs
+│   │   │   ├── lib.rs
+│   │   │   └── policy.rs
 │   │   ├── Cargo.toml
 │   │   └── plugin.json
 │   └── README.zh-CN.md

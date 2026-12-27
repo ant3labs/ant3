@@ -23,8 +23,15 @@ impl ContextTools {
     fn available(store: &Host, knowledge_allowed: bool, history_allowed: bool) -> Self {
         Self {
             knowledge: knowledge_allowed
+                && store
+                    .contribution_active("tool", ant3_knowledge::TOOL_NAME)
+                    .unwrap_or(false)
                 && ant3_knowledge::available(knowledge_host(store).as_ref()),
-            history: history_allowed && ant3_memory::available(history_host(store).as_ref()),
+            history: history_allowed
+                && store
+                    .contribution_active("tool", ant3_memory::TOOL_NAME)
+                    .unwrap_or(false)
+                && ant3_memory::available(history_host(store).as_ref()),
         }
     }
 
@@ -36,15 +43,10 @@ impl ContextTools {
         external: bool,
         allows: impl Fn(&str) -> bool,
     ) -> Self {
-        let plugins = store.plugin_states().unwrap_or_default();
         Self::available(
             store,
-            plugins.get("ant3-knowledge").copied().unwrap_or(true)
-                && board
-                && !audit
-                && allows(ant3_knowledge::TOOL_NAME),
-            plugins.get("ant3-memory").copied().unwrap_or(true)
-                && (target || (external && board))
+            board && !audit && allows(ant3_knowledge::TOOL_NAME),
+            (target || (external && board))
                 && !audit
                 && allows(ant3_memory::TOOL_NAME),
         )

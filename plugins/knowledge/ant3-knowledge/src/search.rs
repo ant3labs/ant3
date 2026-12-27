@@ -1,6 +1,7 @@
 //! Pre-tokenize CJK (unicode61 treats an entire sentence as one word).
 //! Retain complete identifiers alongside their constituent words.
-use super::*;
+use crate::knowledge::{Item, KnowledgeHost, decode};
+use ant3_plugin_api::Result;
 use std::collections::BTreeSet;
 
 fn cjk(c: char) -> bool {
@@ -9,7 +10,8 @@ fn cjk(c: char) -> bool {
 
 static SEGMENTER: std::sync::LazyLock<jieba_rs::Jieba> =
     std::sync::LazyLock::new(jieba_rs::Jieba::new);
-pub(crate) fn tokens(s: &str) -> Vec<String> {
+
+pub fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     if s.chars().any(cjk) {
         out.extend(
@@ -56,7 +58,12 @@ pub(crate) fn tokens(s: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PResult<Vec<Item>> {
+pub(super) fn ranked(
+    host: &dyn KnowledgeHost,
+    q: &str,
+    strict: bool,
+    at: i64,
+) -> Result<Vec<Item>> {
     // Bound both parsing cost and MATCH expression size. Preserve a trailing
     // question even when the request starts with a long quoted passage.
     let mut query = q.chars().take(1024).collect::<String>();
@@ -69,7 +76,7 @@ pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PRes
             .collect::<Vec<_>>();
         query.extend(tail.into_iter().rev());
     }
-    if !db.knowledge_exists()? {
+    if !host.has_knowledge()? {
         return Ok(vec![]);
     }
     let mut terms = BTreeSet::new();
@@ -93,8 +100,8 @@ pub(super) fn ranked(db: &ant3_storage::Database, q: &str, strict: bool) -> PRes
     let mut hits = Vec::new();
     let q = query.to_lowercase();
     let joined = q.split_whitespace().collect::<String>();
-    for raw in db.knowledge_ranked_bodies(&expr)? {
-        let item = decode(&raw)?;
+    for raw in host.ranked_bodies(&expr)? {
+        let item = decode(&raw, at)?;
         let labels = std::iter::once(&item.topic)
             .chain(item.title.iter())
             .chain(item.aliases.iter());

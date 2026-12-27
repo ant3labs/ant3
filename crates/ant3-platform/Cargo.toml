@@ -13,6 +13,8 @@ desktop = ["ant3-worker/desktop"]
 [dependencies]
 ant3-core = { path = "../../plugins/orchestrators/ant3-core" }
 ant3-automation = { path = "../../plugins/tools/ant3-automation" }
+ant3-knowledge = { path = "../../plugins/knowledge/ant3-knowledge" }
+ant3-memory = { path = "../../plugins/memory/ant3-memory" }
 ant3-plugin-host = { path = "../ant3-plugin-host" }
 ant3-workspace = { path = "../../plugins/tools/ant3-workspace" }
 ant3-plugin-api = { path = "../ant3-plugin-api" }
@@ -25,6 +27,5 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-jieba-rs = "0.7.4"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }

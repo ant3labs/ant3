@@ -1,7 +1,17 @@
 use ant3_plugin_api::environment::{Search, SearchHost};
-use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Result, Spec, StaticPlugin};
+use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Spec, StaticPlugin};
+pub use ant3_plugin_api::Result;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+pub mod harvest;
+pub mod knowledge;
+pub mod search;
+mod subject;
+
+pub use harvest::{schema, valid};
+pub use knowledge::*;
+pub use search::tokens;
 
 pub const TOOL_NAME: &str = "knowledge.search";
 
@@ -33,7 +43,7 @@ pub fn folder_page(host: &dyn SearchHost, offset: usize) -> Result<Value> {
     let folders = host.folders()?;
     let mut page = Vec::new();
     let mut bytes = 0;
-    for folder in folders.iter().skip(offset).take(32) {
+    for folder in folders.iter().skip(offset).take(ENVIRONMENT_PAGE_SIZE) {
         let row = json!({"folder_id":folder.id,"path":folder.path,"index_status":folder.state});
         bytes += row.to_string().len();
         if bytes > 8192 && !page.is_empty() {

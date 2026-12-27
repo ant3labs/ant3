@@ -400,8 +400,12 @@ name = "ant3-knowledge"
 version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
+ "jieba-rs",
+ "serde",
  "serde_json",
  "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -436,8 +440,10 @@ name = "ant3-memory"
 version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
+ "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -462,6 +468,8 @@ dependencies = [
  "ant3-automation",
  "ant3-core",
  "ant3-harness",
+ "ant3-knowledge",
+ "ant3-memory",
  "ant3-models",
  "ant3-plugin-api",
  "ant3-plugin-host",
@@ -469,7 +477,6 @@ dependencies = [
  "ant3-worker",
  "ant3-workspace",
  "async-trait",
- "jieba-rs",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

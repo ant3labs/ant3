@@ -1,105 +1,39 @@
 //! One bounded, tool-free internal call on the executing provider. No delegated sessions.
 use super::*;
-use ant3_plugin_api::learning::Evidence;
+use crate::host::LearningJob;
 
-pub(super) struct Job {
-    pub provider: std::sync::Arc<ant3_models::Provider>,
-    pub request: String,
-    pub report: Report,
-}
-
-impl Job {
-    pub(super) async fn run(self, store: Host, run: String, cancel: CancellationToken) {
-        let memory_enabled = store
-            .plugin_states()
-            .map(|states| states.get("ant3-memory").copied().unwrap_or(true))
-            .unwrap_or(true);
-        if !memory_enabled {
-            let _ = store.record(
-                "memory.extracted",
-                &run,
-                json!({"skipped":"plugin_disabled"}),
-            );
-            return;
-        }
-        let result =
-            match ant3_plugin_host::HostedModel::new(ant3_models::plugin(self.provider), &run) {
-                Ok(model) => {
-                    extract(&store, &model, &run, &self.request, &self.report, cancel).await
-                }
-                Err(error) => Err(fault(500, &error)),
-            };
-        let summary = match result {
-            Ok(saved) => json!({"saved":saved}),
-            Err(error) => json!({"error":error.1}),
-        };
-        let _ = store.record("memory.extracted", &run, summary);
+pub async fn run(store: Host, job: LearningJob, cancel: CancellationToken) {
+    if !store
+        .contribution_active("action", "memory.learn")
+        .unwrap_or(false)
+    {
+        let _ = store.record(
+            "memory.extracted",
+            &job.run,
+            json!({"skipped":"plugin_disabled"}),
+        );
+        return;
     }
-}
-
-fn safe(value: &str, limit: usize) -> bool {
-    ant3_plugin_api::security::safe_memory_text(value, limit)
-}
-
-fn collect_evidence(requests: Vec<String>, report: &Report) -> Evidence {
-    let mut receipts = Vec::new();
-    for (index, observation) in report.observations.iter().enumerate().rev() {
-        let tool = observation.call.name.as_str();
-        let output = &observation.output.content;
-        if !matches!(
-            tool,
-            "file.read"
-                | "file.find"
-                | "file.grep"
-                | "shell.run"
-                | "shell.start"
-                | "shell.session"
-                | "web.read"
-                | "web.search"
-                | "browser"
-        ) || output["running"] == true
-        {
-            continue;
-        }
-        let error = output["error"].as_str();
-        if matches!(
-            error,
-            Some("cancelled" | "superseded_by_user_input" | "approval_denied")
-        ) {
-            continue;
-        }
-        let exit = output["exit_code"].as_i64();
-        let failed =
-            error.is_some() || exit.is_some_and(|value| value != 0) || output["success"] == false;
-        if !failed && matches!(tool, "web.read" | "web.search" | "browser") {
-            continue;
-        }
-        if !failed
-            && matches!(tool, "shell.run" | "shell.start" | "shell.session")
-            && exit != Some(0)
-        {
-            continue;
-        }
-        let mut entry = json!({"index": index, "tool": tool, "failed": failed, "exit": exit, "error": error.filter(|value| safe(value, 80))});
-        for field in ["workdir", "command"] {
-            if let Some(value) = observation.call.arguments[field]
-                .as_str()
-                .filter(|value| safe(value, 180))
-            {
-                entry[field] = json!(value);
+    let result =
+        match ant3_plugin_host::HostedModel::new(ant3_models::plugin(job.provider), &job.run) {
+            Ok(model) => {
+                extract(
+                    &store,
+                    &model,
+                    &job.run,
+                    &job.request,
+                    &job.report,
+                    cancel,
+                )
+                .await
             }
-        }
-        receipts.push(entry);
-        if receipts.len() == 12 {
-            break;
-        }
-    }
-    receipts.reverse();
-    Evidence {
-        requests,
-        receipts,
-        successful: report.error.is_none(),
-    }
+            Err(error) => Err(fault(500, &error)),
+        };
+    let summary = match result {
+        Ok(saved) => json!({"saved":saved}),
+        Err(error) => json!({"error":error.1}),
+    };
+    let _ = store.record("memory.extracted", &job.run, summary);
 }
 
 async fn extract(
@@ -107,16 +41,19 @@ async fn extract(
     model: &dyn Model,
     run: &str,
     request: &str,
-    report: &Report,
+    report: &Value,
     cancel: CancellationToken,
 ) -> PResult<usize> {
     let requests = store.learning_requests(run, request)?;
+    if requests.is_empty() {
+        return Ok(0);
+    }
     let keys = store
         .recall_private(&requests.join("\n"))?
         .into_iter()
         .map(|m| m["name"].clone())
         .collect::<Vec<_>>();
-    let evidence = collect_evidence(requests, report);
+    let evidence = ant3_memory::collect_evidence(requests, report);
     let input = ModelInput {
         system: super::prompts::MEMORY_EXTRACT.text.into(),
         text: json!({"requests":evidence.requests,"receipts":evidence.receipts,"prior_labels":keys,

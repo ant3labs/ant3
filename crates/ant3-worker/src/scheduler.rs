@@ -79,7 +79,6 @@ async fn run_workers(
     WorkerServices { acp, work_gate }: WorkerServices,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
-    let learning_slot = std::sync::Arc::new(tokio::sync::Semaphore::new(LEARNING_CONCURRENCY));
     let worker_id = new_id();
     loop {
         if shutdown.is_cancelled() {
@@ -121,8 +120,6 @@ async fn run_workers(
                     let store = store.clone();
                     let cancellations = cancellations.clone();
                     let models = models.clone();
-                    let learning_slot = learning_slot.clone();
-                    let learning_cancel = shutdown.child_token();
                     tasks.spawn(async move {
                         let mut learning = None;
                         let outcome = match store.begin_run_dispatch(&lease) {
@@ -174,17 +171,22 @@ async fn run_workers(
                         cancellations.lock().await.remove(&run);
                         match store.finish_run_lease(&lease, state, report) {
                             Ok(true) if let Some(job) = learning => {
-                                if let Ok(permit) = learning_slot.try_acquire_owned() {
-                                    tokio::spawn(async move {
-                                        let _permit = permit;
-                                        job.run(store, run, learning_cancel).await;
-                                    });
-                                } else {
-                                    let _ = store.record(
-                                        "memory.extracted",
-                                        &run,
-                                        json!({"skipped":"busy"}),
-                                    );
+                                match store.queue_memory_learning(job) {
+                                    Ok(true) => {}
+                                    Ok(false) => {
+                                        let _ = store.record(
+                                            "memory.extracted",
+                                            &run,
+                                            json!({"skipped":"busy"}),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        let _ = store.record(
+                                            "memory.extracted",
+                                            &run,
+                                            json!({"error":error.1}),
+                                        );
+                                    }
                                 }
                             }
                             Ok(_) => {}

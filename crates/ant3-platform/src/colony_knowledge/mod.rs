@@ -1,347 +1,176 @@
-//! Shared, evidence-linked workshop memory. Owner documents remain separate.
-mod harvest;
-mod search;
-mod subject;
+//! Storage adapter for the ant3-knowledge plugin policy and search index.
+use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
-use ant3_storage::error::{PResult, fault};
+use ant3_plugin_api::Result as PluginResult;
+use ant3_storage::error::PResult;
 use ant3_storage::now;
-pub(crate) use harvest::{schema, settled_storage, valid};
-pub(crate) use search::tokens;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Known,
-    Open,
-    Review,
+pub use ant3_knowledge::{Change, Item, MemoryEntry, State, schema, tokens, valid};
+
+pub(crate) struct KnowledgeStorage<'a> {
+    pub(crate) store: &'a Store,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Item {
-    pub id: String,
-    pub topic: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub aliases: Vec<String>,
-    pub aspect: String,
-    pub text: String,
-    pub state: State,
-    pub source_task: String,
-    pub source_run: String,
-    pub source: String,
-    pub quote: String,
-    pub updated_at: i64,
-    pub expires_at: Option<i64>,
-    pub revision: i64,
-    pub corrected: bool,
+fn to_plugin<T>(result: PResult<T>) -> PluginResult<T> {
+    result.map_err(|error| error.1)
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Change {
-    Create {
-        title: String,
-        text: String,
-    },
-    Correct {
-        revision: i64,
-        title: Option<String>,
-        text: String,
-    },
-    Review {
-        revision: i64,
-    },
-    Forget {
-        revision: i64,
-    },
-}
-
-fn decode(raw: &str) -> PResult<Item> {
-    let mut item: Item = serde_json::from_str(raw)?;
-    if item.state == State::Known && item.expires_at.is_some_and(|t| t <= now()) {
-        item.state = State::Review;
+impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
+    fn settings(&self) -> PluginResult<ant3_knowledge::Settings> {
+        let defaults = ant3_knowledge::Settings::default();
+        let owner = self
+            .store
+            .contribution_owner("action", "knowledge.recall")
+            .map_err(|error| error.1)?
+            .ok_or_else(|| "plugin_manifest_missing".to_owned())?;
+        let number = |key: &str, default: usize| -> PluginResult<usize> {
+            let value = self
+                .store
+                .plugin_setting_i64(&owner, "knowledge.search", key)
+                .map_err(|error| error.1)?;
+            Ok(value.map(|value| value.max(0) as usize).unwrap_or(default))
+        };
+        Ok(ant3_knowledge::Settings {
+            recall_max_items: number("recall_max_items", defaults.recall_max_items)?,
+            recall_max_bytes: number("recall_max_bytes", defaults.recall_max_bytes)?,
+            search_page_size: number("search_page_size", defaults.search_page_size)?,
+        })
     }
-    Ok(item)
-}
 
-fn storage_write(
-    item: &Item,
-    expected_revision: Option<i64>,
-) -> PResult<ant3_storage::repositories::knowledge::KnowledgeWrite> {
-    let body = serde_json::to_string(item)?;
-    let labels = format!(
-        "{} {} {}",
-        item.topic,
-        item.title.as_deref().unwrap_or_default(),
-        item.aliases.join(" ")
-    );
-    Ok(ant3_storage::repositories::knowledge::KnowledgeWrite {
-        id: item.id.clone(),
-        expected_revision,
-        revision: item.revision,
-        updated_at: item.updated_at,
-        body,
-        topic: search::tokens(&labels).join(" "),
-        aspect: search::tokens(&item.aspect).join(" "),
-        content: search::tokens(&item.text).join(" "),
-    })
-}
+    fn has_knowledge(&self) -> PluginResult<bool> {
+        to_plugin(self.store.database().knowledge_exists())
+    }
 
-#[derive(Serialize)]
-pub struct MemoryEntry {
-    #[serde(flatten)]
-    pub item: Item,
-    pub read_only: bool,
+    fn knowledge_body(&self, id: &str) -> PluginResult<Option<Option<String>>> {
+        to_plugin(self.store.database().knowledge_body_by_id(id))
+    }
+
+    fn save_knowledge(&self, write: ant3_knowledge::KnowledgeWrite) -> PluginResult<()> {
+        to_plugin(self.store.database().save_knowledge(
+            ant3_storage::repositories::knowledge::KnowledgeWrite {
+                id: write.id,
+                expected_revision: write.expected_revision,
+                revision: write.revision,
+                updated_at: write.updated_at,
+                body: write.body,
+                topic: write.topic,
+                aspect: write.aspect,
+                content: write.content,
+            },
+        ))
+    }
+
+    fn forget_knowledge(&self, id: &str, expected_revision: i64, at: i64) -> PluginResult<()> {
+        to_plugin(
+            self.store
+                .database()
+                .forget_knowledge(id, expected_revision, at),
+        )
+    }
+
+    fn knowledge_bodies(&self, limit: usize, offset: usize) -> PluginResult<Vec<String>> {
+        to_plugin(self.store.database().knowledge_list_bodies(limit, offset))
+    }
+
+    fn ranked_bodies(&self, expression: &str) -> PluginResult<Vec<String>> {
+        to_plugin(self.store.database().knowledge_ranked_bodies(expression))
+    }
+
+    fn live_workshop_facts(&self, since: i64) -> PluginResult<Vec<(String, String)>> {
+        to_plugin(self.store.database().live_workshop_facts(since))
+    }
+
+    fn task_title(&self, task: &str) -> PluginResult<String> {
+        to_plugin(self.store.database().knowledge_task_title(task))
+    }
+
+    fn audit_evidence(&self, audit: &str) -> PluginResult<String> {
+        to_plugin(self.store.database().audit_evidence(audit))
+    }
+
+    fn source_counts(&self, run: &str) -> PluginResult<Value> {
+        to_plugin(self.store.database().knowledge_source_counts(run))
+    }
+
+    fn record_knowledge_write(&self, audit: &str, counts: Value) -> PluginResult<()> {
+        to_plugin(
+            self.store
+                .database()
+                .append_event("knowledge.write", audit, counts),
+        )
+    }
+
+    fn environment_search(&self, search: ant3_knowledge::EnvironmentSearch) -> PluginResult<Value> {
+        let extensions = serde_json::to_string(&search.extensions)
+            .map_err(|_| "stored_data_invalid".to_owned())?;
+        to_plugin(self.store.database().colony_search(
+            search.folder_id.as_deref(),
+            &search.query,
+            search.kind.as_deref(),
+            search.modified_since,
+            search.modified_before,
+            &extensions,
+            search.count_only,
+            search.page_size,
+            search.offset,
+        ))
+    }
 }
 
 impl Store {
-    /// Published workshop facts are read-only projections, never local audit records.
-    /// Recheck permissions and reconcile conflicts before filtering or paging.
     pub fn colony_memory_entries(&self, q: &str, offset: usize) -> PResult<Vec<MemoryEntry>> {
-        self.require_plugin_enabled("ant3-knowledge")?;
-        use std::collections::{BTreeMap, HashMap, HashSet};
-        let mut shared = BTreeMap::new();
-        let mut seen = HashMap::new();
-        let mut conflicts = HashSet::new();
-        let query = q.trim().to_lowercase();
-        for (topic, raw) in self.database().live_workshop_facts(now() - 15_000)? {
-            let fact: Value = serde_json::from_str(&raw)?;
-            let (Some(aspect), Some(text)) = (fact["aspect"].as_str(), fact["text"].as_str())
-            else {
-                continue;
-            };
-            let key = harvest::identity(&topic, aspect);
-            let local = self.database().knowledge_body_by_id(&key)?;
-            match local {
-                Some(None) => continue, // Forgotten locally.
-                Some(Some(body)) => {
-                    let local = decode(&body)?;
-                    if local.text == text {
-                        continue;
-                    }
-                    conflicts.insert(key.clone());
-                }
-                None => {}
-            }
-            if let Some(old) = seen.insert(key.clone(), text.to_owned())
-                && old != text
-            {
-                conflicts.insert(key.clone());
-            }
-            if !query.is_empty()
-                && ![topic.as_str(), aspect, text]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&query))
-            {
-                continue;
-            }
-            use sha2::{Digest, Sha256};
-            let digest: String = Sha256::digest(format!("{key}:{text}"))
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            let id = format!("shared-{digest}");
-            shared.entry(id.clone()).or_insert((
-                key,
-                Item {
-                    id,
-                    topic,
-                    title: None,
-                    aspect: aspect.to_owned(),
-                    text: text.to_owned(),
-                    aliases: vec![],
-                    state: State::Known,
-                    source_task: String::new(),
-                    source_run: String::new(),
-                    source: String::new(),
-                    quote: String::new(),
-                    updated_at: fact["as_of_ms"].as_i64().unwrap_or_default(),
-                    expires_at: None,
-                    revision: 0,
-                    corrected: false,
-                },
-            ));
-        }
-        // Only read the local window that can contribute to this page.
-        let start = if query.is_empty() {
-            offset.saturating_sub(shared.len())
-        } else {
-            0
-        };
-        let mut items = if query.is_empty() {
-            self.database()
-                .knowledge_list_bodies(30 + shared.len(), start)?
-                .into_iter()
-                .map(|raw| decode(&raw))
-                .collect::<PResult<Vec<_>>>()?
-        } else {
-            search::ranked(self.database(), q, false)?
-        };
-        for item in &mut items {
-            if conflicts.contains(&item.id) {
-                item.state = State::Review;
-            }
-        }
-        let mut entries: Vec<_> = items
-            .into_iter()
-            .map(|item| MemoryEntry {
-                item,
-                read_only: false,
-            })
-            .collect();
-        for (key, mut item) in shared.into_values() {
-            if conflicts.contains(&key) {
-                item.state = State::Review;
-            }
-            entries.push(MemoryEntry {
-                item,
-                read_only: true,
-            });
-        }
-        if query.is_empty() {
-            entries.sort_by(|a, b| {
-                b.item
-                    .updated_at
-                    .cmp(&a.item.updated_at)
-                    .then(a.item.id.cmp(&b.item.id))
-            });
-        }
-        Ok(entries.into_iter().skip(offset - start).take(30).collect())
+        self.require_contribution_active("action", "knowledge.read")?;
+        ant3_knowledge::colony_memory_entries(&KnowledgeStorage { store: self }, q, offset, now())
+            .map_err(plugin_fault)
     }
 
     pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
-        self.require_plugin_enabled("ant3-knowledge")?;
-        if !q.trim().is_empty() {
-            return Ok(search::ranked(self.database(), q, false)?
-                .into_iter()
-                .skip(offset)
-                .take(30)
-                .collect());
-        }
-        self.database()
-            .knowledge_list_bodies(30, offset)?
-            .into_iter()
-            .map(|raw| decode(&raw))
-            .collect()
+        self.require_contribution_active("action", "knowledge.read")?;
+        ant3_knowledge::knowledge(&KnowledgeStorage { store: self }, q, offset, now())
+            .map_err(plugin_fault)
     }
 
     pub fn recall_knowledge(&self, q: &str) -> PResult<Vec<Value>> {
-        if !self.plugin_enabled("ant3-knowledge")? {
+        if !self.contribution_active("action", "knowledge.recall")? {
             return Ok(Vec::new());
         }
-        let mut result = Vec::new();
-        let mut remaining = 4096;
-        for item in search::ranked(self.database(), q, true)? {
-            let v = json!({"topic":item.topic,"aspect":item.aspect,"text":item.text,"state":item.state,
-                    "as_of_ms":item.updated_at,"source":item.source,"task":item.source_task,"owner_correction":item.corrected});
-            let bytes = v.to_string().len() + 1;
-            if bytes > remaining {
-                continue;
-            }
-            remaining -= bytes;
-            result.push(v);
-            if result.len() == 6 {
-                break;
-            }
+        ant3_knowledge::recall_knowledge(&KnowledgeStorage { store: self }, q, now())
+            .map_err(plugin_fault)
+    }
+
+    /// Authorization may change while a previously received snapshot is live.
+    /// Never treat omission by the prompt budget as evidence of agreement.
+    pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
+        if !self.contribution_active("action", "knowledge.recall")? {
+            return Ok(());
         }
-        Ok(result)
+        ant3_knowledge::merge_workshop_recall(
+            &KnowledgeStorage { store: self },
+            query,
+            items,
+            now(),
+        )
+        .map_err(plugin_fault)
+    }
+
+    pub fn recall_workshop(&self, query: &str) -> PResult<Vec<Value>> {
+        let mut items = Vec::new();
+        self.merge_workshop_recall(query, &mut items)?;
+        Ok(items)
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {
-        self.require_plugin_enabled("ant3-knowledge")?;
-        let validate_title = |title: &str| {
-            if title.trim().is_empty() || title.len() > 512 || title.trim().contains(['\n', '\r']) {
-                return Err(fault(400, "invalid_knowledge_title"));
-            }
-            Ok(title.trim().to_owned())
-        };
-        if let Change::Correct { text, .. } | Change::Create { text, .. } = &change
-            && (text.trim().is_empty() || text.len() > 1024)
-        {
-            return Err(fault(400, "invalid_knowledge_text"));
+        self.require_contribution_active("action", "knowledge.write")?;
+        ant3_knowledge::change_knowledge(&KnowledgeStorage { store: self }, id, change, now())
+            .map_err(plugin_fault)
+    }
+
+    pub(crate) fn harvest_knowledge(&self, job: &Value) -> PResult<()> {
+        if !self.contribution_active("action", "knowledge.harvest")? {
+            return Ok(());
         }
-        if let Change::Create { title, text } = change {
-            let title = validate_title(&title)?;
-            // Handwritten entries use a separate ID space from harvested facts.
-            if uuid::Uuid::parse_str(id).is_err() {
-                return Err(fault(400, "invalid_knowledge_id"));
-            }
-            if self.database().knowledge_body_by_id(id)?.is_some() {
-                return Err(fault(409, "knowledge_changed"));
-            }
-            let item = Item {
-                id: id.into(),
-                title: Some(title.clone()),
-                topic: title,
-                aliases: vec![],
-                aspect: String::new(),
-                text: text.trim().into(),
-                state: State::Known,
-                source_task: String::new(),
-                source_run: String::new(),
-                source: String::new(),
-                quote: String::new(),
-                updated_at: now(),
-                expires_at: None,
-                revision: 1,
-                corrected: true,
-            };
-            return self.database().save_knowledge(storage_write(&item, None)?);
-        }
-        let raw = self
-            .database()
-            .knowledge_body_by_id(id)?
-            .flatten()
-            .ok_or_else(|| fault(404, "knowledge_not_found"))?;
-        let mut i = decode(&raw)?;
-        let expected_revision = i.revision;
-        match change {
-            Change::Create { .. } => unreachable!(),
-            Change::Correct { revision, .. }
-            | Change::Review { revision }
-            | Change::Forget { revision }
-                if revision != expected_revision =>
-            {
-                return Err(fault(409, "knowledge_changed"));
-            }
-            Change::Forget { .. } => {
-                // A hash-only tombstone prevents late or repeated audits from resurrecting this key.
-                return self
-                    .database()
-                    .forget_knowledge(id, expected_revision, now());
-            }
-            Change::Correct { title, text, .. } => {
-                if let Some(title) = title {
-                    let title = validate_title(&title)?;
-                    if i.source_task.is_empty() {
-                        i.topic = title.clone();
-                    }
-                    i.title = Some(title);
-                    if text.trim() == i.text {
-                        // A rename alone does not confirm or invalidate task evidence.
-                        i.updated_at = now();
-                        i.revision += 1;
-                        return self
-                            .database()
-                            .save_knowledge(storage_write(&i, Some(expected_revision))?);
-                    }
-                }
-                i.text = text.trim().to_string();
-                i.state = State::Known;
-                i.corrected = true;
-                i.source.clear();
-                i.quote.clear();
-                i.expires_at = None;
-            }
-            Change::Review { .. } => {
-                i.state = State::Review;
-            }
-        }
-        i.updated_at = now();
-        i.revision += 1;
-        self.database()
-            .save_knowledge(storage_write(&i, Some(expected_revision))?)
+        ant3_knowledge::harvest::settled(&KnowledgeStorage { store: self }, job, now())
+            .map_err(plugin_fault)
     }
 }

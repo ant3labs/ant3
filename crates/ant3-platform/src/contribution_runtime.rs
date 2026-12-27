@@ -2,7 +2,7 @@
 use crate::builtin_manifests::builtin_registry;
 use crate::store::Store;
 use ant3_plugin_api::Result as PluginResult;
-use ant3_plugin_api::action::ActionHandler;
+use ant3_plugin_api::action::{ActionContext, ActionHandler};
 use ant3_plugin_host::{ContributionRuntime, RuntimeHost};
 use ant3_storage::error::{PResult, fault};
 use serde_json::Value;
@@ -75,6 +75,73 @@ impl ant3_automation::runtime::ScheduleRuntime for StoreScheduleRuntime {
     }
 }
 
+struct MemoryLearningAction {
+    store: Store,
+}
+
+#[async_trait::async_trait]
+impl ActionHandler for MemoryLearningAction {
+    async fn call(&self, context: ActionContext) -> PluginResult<Value> {
+        loop {
+            if context.cancel.is_cancelled() {
+                self.store.memory_learning.clear();
+                return Ok(serde_json::json!({"stopped": true}));
+            }
+            let notified = self.store.memory_learning.notified();
+            if let Some(job) = self.store.memory_learning.pop() {
+                let host = crate::worker_runtime::Host::new(Arc::new(self.store.clone()));
+                ant3_worker::learning::run(host, job, context.cancel.clone()).await;
+                continue;
+            }
+            tokio::select! {
+                _ = context.cancel.cancelled() => {
+                    self.store.memory_learning.clear();
+                    return Ok(serde_json::json!({"stopped": true}));
+                }
+                _ = notified => {}
+            }
+        }
+    }
+}
+
+struct KnowledgeIndexAction {
+    store: Store,
+}
+
+#[async_trait::async_trait]
+impl ActionHandler for KnowledgeIndexAction {
+    async fn call(&self, context: ActionContext) -> PluginResult<Value> {
+        self.store.recover_colony_scans().map_err(|error| error.1)?;
+        loop {
+            if context.cancel.is_cancelled() {
+                break;
+            }
+            if let Some(job) = self.store.take_colony_scan().map_err(|error| error.1)? {
+                let root = job.root.clone();
+                let result = ant3_worker::colony_index::scan_colony_folder(&root, &context.cancel)
+                    .await
+                    .map_err(|error| match error.1.as_str() {
+                        "colony_folder_timeout" => "colony_scan_timeout",
+                        "colony_folder_permission_denied" => "colony_folder_permission_denied",
+                        _ => "colony_folder_unavailable",
+                    });
+                if context.cancel.is_cancelled() {
+                    break;
+                }
+                if let Err(error) = self.store.finish_colony_scan(job, result) {
+                    eprintln!("colony index writer: {error}");
+                }
+                continue;
+            }
+            tokio::select! {
+                _ = context.cancel.cancelled() => break,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(400)) => {}
+            }
+        }
+        Ok(serde_json::json!({"stopped": true}))
+    }
+}
+
 /// Build the generic contribution runtime and register the built-in actions
 /// owned by Platform-backed plugins.
 pub fn build(store: &Store) -> PResult<ContributionRuntime> {
@@ -98,6 +165,22 @@ pub fn build(store: &Store) -> PResult<ContributionRuntime> {
         "ant3-automation",
         "schedule.parse_message",
         ant3_automation::runtime::schedule_parse_message_handler(),
+    )?;
+    register(
+        &runtime,
+        "ant3-memory",
+        "memory.learn",
+        Arc::new(MemoryLearningAction {
+            store: store.clone(),
+        }),
+    )?;
+    register(
+        &runtime,
+        "ant3-knowledge",
+        "knowledge.index_scan",
+        Arc::new(KnowledgeIndexAction {
+            store: store.clone(),
+        }),
     )?;
     Ok(runtime)
 }

@@ -1,6 +1,6 @@
 //! Fallback only when the reviewer omitted a subject. Join adjacent parts of
 //! the title that recur across searches, without treating a parent as an alias.
-use super::*;
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) fn infer(title: &str, frozen: &Value) -> (String, Vec<String>) {

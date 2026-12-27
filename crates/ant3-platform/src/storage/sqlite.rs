@@ -20,6 +20,7 @@ pub struct Store {
     pub(crate) startup_models: Arc<std::collections::BTreeMap<String, Arc<ant3_models::Provider>>>,
     pub(super) model_services: Arc<Mutex<(u64, ant3_models::Models)>>,
     pub(crate) settings_update: Arc<Mutex<()>>,
+    pub(crate) memory_learning: Arc<crate::memory_learning::MemoryLearningQueue>,
     shell_cwd: Option<Arc<Path>>,
     imported_history_path: Arc<Path>,
 }
@@ -42,6 +43,7 @@ impl Store {
             startup_models: Arc::default(),
             model_services: Arc::new(Mutex::new((0, models))),
             settings_update: Arc::default(),
+            memory_learning: Arc::default(),
             shell_cwd: None,
             imported_history_path: path.into(),
         };
@@ -357,7 +359,7 @@ impl Store {
         peer: &str,
         rows: &[ant3_storage::repositories::workshop::WorkshopKnowledgeRow<'_>],
     ) -> PResult<()> {
-        if !self.plugin_enabled("ant3-knowledge")? {
+        if !self.contribution_active("action", "knowledge.harvest")? {
             return Ok(());
         }
         self.database

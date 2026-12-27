@@ -9,10 +9,80 @@
   "default_enabled": true,
   "locked": false,
   "contributions": {
+    "actions": [
+      {
+        "id": "knowledge.read",
+        "description": "List local workshop knowledge and published shared memory."
+      },
+      {
+        "id": "knowledge.recall",
+        "description": "Recall workshop knowledge and merge shared facts into a run context."
+      },
+      {
+        "id": "knowledge.write",
+        "description": "Create, correct, review or forget local workshop knowledge."
+      },
+      {
+        "id": "knowledge.harvest",
+        "description": "Validate and settle knowledge extracted from passed audits."
+      },
+      {
+        "id": "knowledge.environment_search",
+        "description": "Validate and query the authorized workspace directory index."
+      },
+      {
+        "id": "knowledge.index_scan",
+        "description": "Process queued workspace directory scans."
+      }
+    ],
     "tools": [
       {
         "name": "knowledge.search",
         "description": "Search the shared path index and workshop knowledge."
+      }
+    ],
+    "settings": [
+      {
+        "id": "knowledge.search",
+        "title": "知识检索",
+        "description": "知识召回上限、工作坊共享合并预算与环境搜索分页大小。",
+        "scope": "device",
+        "fields": [
+          {
+            "key": "recall_max_items",
+            "type": "number",
+            "title": "最多召回条数",
+            "default": 6,
+            "minimum": 1,
+            "maximum": 50
+          },
+          {
+            "key": "recall_max_bytes",
+            "type": "number",
+            "title": "召回字节上限",
+            "default": 4096,
+            "minimum": 512,
+            "maximum": 65536
+          },
+          {
+            "key": "search_page_size",
+            "type": "number",
+            "title": "环境搜索分页大小",
+            "default": 32,
+            "minimum": 1,
+            "maximum": 200
+          }
+        ]
+      }
+    ],
+    "jobs": [
+      {
+        "id": "knowledge.indexer",
+        "description": "Watch registered workspace roots and process queued directory scans while the knowledge plugin is enabled.",
+        "action": "knowledge.index_scan",
+        "trigger": {
+          "type": "daemon"
+        }
       }
     ]
   }

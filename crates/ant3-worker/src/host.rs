@@ -23,6 +23,14 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Clone)]
+pub struct LearningJob {
+    pub provider: Arc<ant3_models::Provider>,
+    pub run: String,
+    pub request: String,
+    pub report: Value,
+}
+
+#[derive(Clone)]
 pub struct Host(Arc<dyn WorkerHost>);
 
 impl Host {
@@ -82,6 +90,8 @@ pub trait ExecutionHost: Send + Sync {
     fn user_skills(&self, configuration: &Configuration) -> PResult<Vec<Arc<dyn Skill>>>;
     fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>>;
     fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value>;
+    fn contribution_active(&self, kind: &str, id: &str) -> PResult<bool>;
+    fn queue_memory_learning(&self, job: LearningJob) -> PResult<bool>;
     fn default_acp_model(&self, executor: &str) -> Option<String>;
     fn prompt_cache_namespace(&self) -> PResult<String>;
     fn active_sessions(&self) -> PResult<Vec<String>>;
