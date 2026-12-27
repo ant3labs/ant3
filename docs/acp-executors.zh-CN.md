@@ -12,6 +12,7 @@ macOS App 保存的 ACP 智能体由本机 daemon 从桌面设置读取。保存
 [
   {
     "id": "codex",
+    "enabled": true,
     "command": "codex-acp",
     "args": [],
     "inherit_env": ["CODEX_HOME"]
@@ -19,7 +20,7 @@ macOS App 保存的 ACP 智能体由本机 daemon 从桌面设置读取。保存
 ]
 ```
 
-给 daemon 启动命令增加 `--acp-executors /path/to/executors.json`。显式清单在启动时加载，其优先级高于桌面设置。修改清单后重启对应 daemon。每条记录使用唯一的 `id`，`command` 可以是绝对路径或 daemon 的 `PATH` 上的程序，`args` 是传给程序的参数数组。
+给 daemon 启动命令增加 `--acp-executors /path/to/executors.json`。显式清单在启动时加载，其优先级高于桌面设置。修改清单后重启对应 daemon。每条记录使用唯一的 `id`，`command` 可以是绝对路径或 daemon 的 `PATH` 上的程序，`args` 是传给程序的参数数组。`enabled` 默认是 `false`（禁用），需要显式设为 `true` 才会注册为可用执行器。
 
 执行器按 daemon 的系统用户运行。它会获得常用的运行环境变量和 `inherit_env` 明确列出的变量，可以使用对应的本机配置和认证。需要 ACP 协议认证时，`auth_method` 填适配器声明的方法 ID。认证值通过执行器自己的配置或环境读取。有权限请求时 Ant³ 选择拒绝，执行器可以在其自身权限策略内运行。
 

@@ -44,7 +44,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | 协作 | default_work_ant 默认 worker-ant，选项包括 queen-ant、soldier-ant。默认分派路径使用。collaboration_preferences 默认空，由模型按任务选择。 |
 | 角色与授权 | ant_permissions.{queen,worker,soldier} 各自有 mode、workspace_write、shell、external。默认三个能力为 true，未设 mode 时根据能力解析，全部允许时为 auto。审批模式有 ask、accept_edits、auto、full_access。浏览器和电脑操作还要求三个能力均启用。 |
 | 模型与预设 | 服务 protocol、is_default、default_model、models。每个预设可覆盖 instructions、model、agent、agent_only、tools、skills、plugins。默认无覆盖，agent_only 为 false。工具还受角色、权限和执行阶段过滤。 |
-| 外部智能体 | acp_providers 每个执行器有 enabled、disabled_models、command、args、inherit_env、auth_method 等，acp_default_models 按执行器保存默认模型。禁用的执行器不进入可用列表。 |
+| 外部智能体 | acp_providers 每个执行器有 enabled、disabled_models、command、args、inherit_env、auth_method 等，acp_default_models 按执行器保存默认模型。enabled 默认 false（禁用），禁用的执行器不进入可用列表。 |
 | 个人记忆 | 个人偏好和约定由本人管理，沿用受信工作坊的同步机制。接口为 `/api/v1/memory/personal`，无需指定设备。 |
 | 蚁群记忆 | 每个工作坊共用一份视图，接口为 `/api/v1/memory/colony`。可更正、复核或遗忘有写权限的记录。仅获读取授权的项目结论随共享状态展示，相同结论合并，冲突标为待复核。 |
 | 环境 | 工作区目录由各执行内核管理。 |

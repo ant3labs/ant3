@@ -16,6 +16,7 @@ pub struct Provider {
     pub args: Vec<String>,
     pub inherit_env: Vec<String>,
     pub auth_method: Option<String>,
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub source: String,

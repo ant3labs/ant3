@@ -295,7 +295,7 @@ struct Executor {
     source: Option<String>,
     #[serde(default)]
     accent: Option<u32>,
-    #[serde(default = "enabled_by_default")]
+    #[serde(default)]
     enabled: bool,
     #[serde(default)]
     command: String,
@@ -306,10 +306,6 @@ struct Executor {
     auth_method: Option<String>,
     #[serde(default)]
     disabled_models: Vec<String>,
-}
-
-fn enabled_by_default() -> bool {
-    true
 }
 
 impl AcpExecutors {
