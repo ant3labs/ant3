@@ -9,6 +9,7 @@ pub mod imported_history;
 pub mod language;
 pub mod learning;
 pub mod limits;
+pub mod plugin_settings;
 pub use ant3_models as models;
 pub mod scheduling;
 pub mod settings;

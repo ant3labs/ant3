@@ -18,10 +18,11 @@ pub(crate) use local::local_tools;
 
 use crate::{Host, recovery::core_error};
 use ant3::{Registry, Tool};
+use ant3_plugin_api::Plugin;
 use ant3_plugin_host::PluginHost;
 use ant3_storage::error::PResult;
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 const INITIAL_WORK_TOOLS: &[&str] = &[
     "file.read",
@@ -35,21 +36,27 @@ const INITIAL_WORK_TOOLS: &[&str] = &[
 /// Inspect the same plugin factories as native Run assembly. No capability is
 /// started or authorized here; routing and settings consume their descriptions.
 pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
-    use ant3_plugin_api::Plugin;
+    let states = store.plugin_states()?;
     let run = "tool-catalog";
-    let mut plugins: Vec<Arc<dyn Plugin>> =
-        vec![factories::run_plugin("ant3-workspace", store, run)?];
+    let mut plugins: Vec<Arc<dyn Plugin>> = Vec::new();
+    if states.get("ant3-workspace").copied().unwrap_or(true) {
+        plugins.push(factories::run_plugin("ant3-workspace", store, run)?);
+    }
     if let Ok(root) = store.workspace_root() {
-        plugins.push(factories::run_plugin("ant3-session", store, run)?);
+        if states.get("ant3-session").copied().unwrap_or(true) {
+            plugins.push(factories::run_plugin("ant3-session", store, run)?);
+        }
         let research = ant3_search::RunResearch::default();
-        plugins.push(Arc::new(factories::search_plugin(store, run, &research)));
+        if states.get("ant3-search").copied().unwrap_or(true) {
+            plugins.push(Arc::new(factories::search_plugin(store, run, &research)));
+        }
         plugins.extend(
-            factories::local_plugins(store, run, root.clone(), None)?
+            factories::local_plugins(store, run, root.clone(), None, &states)?
                 .into_iter()
                 .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
         );
         plugins.extend(
-            factories::interaction_plugins(Frames::default(), store, run, root, research)?
+            factories::interaction_plugins(Frames::default(), store, run, root, research, &states)?
                 .into_iter()
                 .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
         );
@@ -60,7 +67,9 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
             .into_iter()
             .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
     );
-    plugins.push(factories::run_plugin("ant3-automation", store, run)?);
+    if states.get("ant3-automation").copied().unwrap_or(true) {
+        plugins.push(factories::run_plugin("ant3-automation", store, run)?);
+    }
     let mut specs = plugins
         .into_iter()
         .flat_map(|plugin| plugin.capabilities())
@@ -84,6 +93,7 @@ pub(crate) struct RunToolAssembly<'a> {
     pub context: ContextTools,
     pub workspace: Option<PathBuf>,
     pub frames: Frames,
+    pub mcp_plugins: Vec<Arc<dyn Plugin>>,
 }
 
 /// The final catalog for the Harness profile and its execution event.
@@ -110,7 +120,10 @@ impl RunToolAssembly<'_> {
             context,
             workspace,
             frames,
+            mcp_plugins,
         } = self;
+        let states: BTreeMap<String, bool> = store.plugin_states()?;
+        let enabled = |id: &str| states.get(id).copied().unwrap_or(true);
         let allows = |name: &str| policy.allows(name);
         let core_tools = if policy.direct() {
             Vec::new()
@@ -119,7 +132,7 @@ impl RunToolAssembly<'_> {
                 policy.core_allows(name)
             })?
         };
-        let interactive = policy.interactive();
+        let interactive = policy.interactive() && enabled("ant3-session");
         let mut names = Vec::new();
         if policy.audit {
             for tool in core_tools {
@@ -135,25 +148,38 @@ impl RunToolAssembly<'_> {
                 register_tool(registry, &mut names, work(tool))?;
             }
             // Keep runtime transitions in the Registry, outside the ordinary catalog.
-            for tool in
-                grants::register_run_tools(host, run, store, "ant3-session", |name| match name {
-                    ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive,
-                    _ => workspace.is_some() && allows(name),
-                })?
-            {
-                let name = tool.spec().name;
-                if matches!(
-                    name.as_str(),
-                    ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
-                ) {
-                    registry.tool(tool).map_err(core_error)?;
-                } else {
-                    register_tool(registry, &mut names, work(tool))?;
+            if enabled("ant3-session") {
+                for tool in
+                    grants::register_run_tools(
+                        host,
+                        run,
+                        store,
+                        "ant3-session",
+                        |name| match name {
+                            ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive,
+                            _ => workspace.is_some() && allows(name),
+                        },
+                    )?
+                {
+                    let name = tool.spec().name;
+                    if matches!(
+                        name.as_str(),
+                        ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
+                    ) {
+                        registry.tool(tool).map_err(core_error)?;
+                    } else {
+                        register_tool(registry, &mut names, work(tool))?;
+                    }
                 }
             }
             if let Some(root) = workspace {
                 for tool in interaction::tools(host, store, run, root.clone(), frames, allows)? {
                     register_tool(registry, &mut names, work(tool))?;
+                }
+                for plugin in mcp_plugins {
+                    for tool in grants::register_plugin_tools(host, run, plugin, allows)? {
+                        register_tool(registry, &mut names, work(tool))?;
+                    }
                 }
                 for tool in local::local_tools(
                     host,
@@ -180,7 +206,7 @@ impl RunToolAssembly<'_> {
                 };
                 register_tool(registry, &mut names, tool)?;
             }
-            if policy.root {
+            if policy.root && enabled("ant3-automation") {
                 for tool in
                     grants::register_run_tools(host, run, store, "ant3-automation", |name| {
                         policy.automation_allows(name)
@@ -192,8 +218,11 @@ impl RunToolAssembly<'_> {
             for skill in store.user_skills(policy.configuration)? {
                 registry.skill(skill).map_err(core_error)?;
             }
-            for tool in grants::register_run_tools(host, run, store, "ant3-workspace", allows)? {
-                register_tool(registry, &mut names, guard(tool, false, false))?;
+            if enabled("ant3-workspace") {
+                for tool in grants::register_run_tools(host, run, store, "ant3-workspace", allows)?
+                {
+                    register_tool(registry, &mut names, guard(tool, false, false))?;
+                }
             }
         }
         if !policy.audit {
@@ -213,6 +242,7 @@ impl RunToolAssembly<'_> {
                 policy.kind,
                 policy.board && !policy.solo && !policy.queen(),
                 policy.audit,
+                &states,
             )
             .map_err(core_error)?,
         );

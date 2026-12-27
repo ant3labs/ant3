@@ -11,7 +11,8 @@ pub(crate) fn local_tools(
     allows: impl Fn(&str) -> bool,
 ) -> PResult<Vec<Arc<dyn Tool>>> {
     let mut tools = Vec::new();
-    for plugin in super::factories::local_plugins(store, run, root, shell_cwd)? {
+    let plugins = store.plugin_states()?;
+    for plugin in super::factories::local_plugins(store, run, root, shell_cwd, &plugins)? {
         tools.extend(super::grants::register_tools(
             plugin_host,
             run,
@@ -41,7 +42,11 @@ impl TemporaryWorkspace {
         })
     }
     pub fn new(store: &Host, run: &str, required: &[String], publish: bool) -> Result<Self> {
-        if !Self::enabled(store)
+        let workspace_enabled = store
+            .plugin_states()
+            .is_ok_and(|states| states.get("ant3-workspace").copied().unwrap_or(true));
+        if !workspace_enabled
+            || !Self::enabled(store)
             || !crate::orchestration::protocol::board::portable_tools(required)
             || required.is_empty()
         {

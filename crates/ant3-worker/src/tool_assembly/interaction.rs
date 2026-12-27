@@ -17,9 +17,20 @@ pub(super) fn tools(
     allows: impl Fn(&str) -> bool,
 ) -> PResult<Vec<Arc<dyn Tool>>> {
     let research = ant3_search::RunResearch::default();
-    let search = super::factories::search_plugin(store, run, &research);
-    let mut tools = super::grants::register_tools(plugin_host, run, search, &allows)?;
-    for plugin in super::factories::interaction_plugins(frames, store, run, root, research)? {
+    let plugins = store.plugin_states()?;
+    let mut tools = Vec::new();
+    if plugins.get("ant3-search").copied().unwrap_or(true) {
+        let search = super::factories::search_plugin(store, run, &research);
+        tools.extend(super::grants::register_tools(
+            plugin_host,
+            run,
+            search,
+            &allows,
+        )?);
+    }
+    for plugin in
+        super::factories::interaction_plugins(frames, store, run, root, research, &plugins)?
+    {
         tools.extend(super::grants::register_tools(
             plugin_host,
             run,

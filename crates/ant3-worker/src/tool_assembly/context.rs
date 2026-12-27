@@ -36,10 +36,17 @@ impl ContextTools {
         external: bool,
         allows: impl Fn(&str) -> bool,
     ) -> Self {
+        let plugins = store.plugin_states().unwrap_or_default();
         Self::available(
             store,
-            board && !audit && allows(ant3_knowledge::TOOL_NAME),
-            (target || (external && board)) && !audit && allows(ant3_memory::TOOL_NAME),
+            plugins.get("ant3-knowledge").copied().unwrap_or(true)
+                && board
+                && !audit
+                && allows(ant3_knowledge::TOOL_NAME),
+            plugins.get("ant3-memory").copied().unwrap_or(true)
+                && (target || (external && board))
+                && !audit
+                && allows(ant3_memory::TOOL_NAME),
         )
     }
 

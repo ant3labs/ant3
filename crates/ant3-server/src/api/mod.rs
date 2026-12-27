@@ -81,6 +81,24 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "board_result_already_reviewed" => "此结果已读。",
             "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
             "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
+            "plugin_not_found" => "找不到该插件。",
+            "harness_plugin_locked" => "内置 Harness 始终启用，不能由用户关闭。",
+            "acp_not_configured" => "请先添加并启用至少一个可用的 ACP 提供方，再启用 ACP。",
+            "acp_agent_required" => {
+                "ACP 已启用，但当前执行配置没有可用的外部智能体。请更新蚁种配置或关闭 ACP。"
+            }
+            "invalid_mcp_connection_name" => "请输入有效的 MCP 连接名称。",
+            "invalid_mcp_connection_id" => {
+                "连接 ID 只能使用字母、数字、点、下划线和连字符，且不能使用保留 ID。"
+            }
+            "mcp_connection_exists" => "该 MCP 连接 ID 已存在。",
+            "mcp_connection_not_found" => "找不到该 MCP 连接。",
+            "invalid_mcp_transport" => "不支持的 MCP 传输方式。",
+            "invalid_mcp_url" => "请填写有效的 HTTP(S) MCP 地址。",
+            "invalid_mcp_bearer_token" => "Bearer Token 格式无效。",
+            "invalid_mcp_command" => "请填写 MCP 启动命令。",
+            "invalid_mcp_args" => "启动参数无效。",
+            "invalid_mcp_env" => "环境变量格式无效。",
             "colony_folder_timeout" => "读取文件夹超时，请检查目标设备及文件访问授权。",
             "colony_folder_permission_denied" => "当前设备没有读取该文件夹的权限。",
             "colony_folder_interrupted" => "文件夹操作已取消。",
@@ -116,6 +134,7 @@ mod auth;
 mod chat;
 mod colony_environment;
 mod handlers;
+mod plugins;
 mod routes;
 mod status;
 pub(crate) mod worker;

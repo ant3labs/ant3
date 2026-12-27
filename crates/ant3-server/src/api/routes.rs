@@ -171,6 +171,28 @@ pub fn router(app: App) -> Router {
             "/api/v1/plugins/ant3-core",
             get(core_plugin).put(set_core_plugin),
         )
+        .route("/api/v1/plugins", get(super::plugins::list_plugins))
+        .route(
+            "/api/v1/plugins/{id}",
+            axum::routing::put(super::plugins::set_plugin),
+        )
+        .route(
+            "/api/v1/mcp/connections",
+            get(super::plugins::mcp_connections).post(super::plugins::create_mcp_connection),
+        )
+        .route(
+            "/api/v1/mcp/connections/test",
+            post(super::plugins::test_mcp_connection),
+        )
+        .route(
+            "/api/v1/mcp/connections/{id}",
+            axum::routing::put(super::plugins::update_mcp_connection)
+                .delete(super::plugins::delete_mcp_connection),
+        )
+        .route(
+            "/api/v1/mcp/connections/{id}/test",
+            post(super::plugins::test_saved_mcp_connection),
+        )
         .layer(DefaultBodyLimit::max(crate::limits::HTTP_JSON_BYTES))
         .route(
             "/api/v1/board/tasks/with-attachments",

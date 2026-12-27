@@ -210,6 +210,7 @@ crates/
 │   │   ├── lib.rs
 │   │   ├── limits.rs
 │   │   ├── messages.json
+│   │   ├── plugin_settings.rs
 │   │   ├── settings.rs
 │   │   ├── sources.rs
 │   │   ├── worker_host.rs
@@ -262,6 +263,7 @@ crates/
 │   │   │   ├── colony_environment.rs
 │   │   │   ├── handlers.rs
 │   │   │   ├── mod.rs
+│   │   │   ├── plugins.rs
 │   │   │   ├── routes.rs
 │   │   │   ├── status.rs
 │   │   │   ├── worker.rs
@@ -324,6 +326,7 @@ crates/
 │   │       ├── upgrade-48.sql
 │   │       ├── upgrade-49.sql
 │   │       ├── upgrade-51.sql
+│   │       ├── upgrade-52.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── registry/
@@ -380,10 +383,12 @@ crates/
 │   │   │   ├── leases.rs
 │   │   │   ├── lifecycle.rs
 │   │   │   ├── link.rs
+│   │   │   ├── mcp_connections.rs
 │   │   │   ├── messages.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── models.rs
 │   │   │   ├── notes.rs
+│   │   │   ├── plugin_settings.rs
 │   │   │   ├── plugin_state.rs
 │   │   │   ├── presets.rs
 │   │   │   ├── remote_worker.rs
@@ -430,6 +435,7 @@ crates/
     │   ├── host.rs
     │   ├── learning.rs
     │   ├── lib.rs
+    │   ├── mcp_connections.rs
     │   ├── observations.rs
     │   ├── orchestration.rs
     │   ├── prompts.rs

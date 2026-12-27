@@ -9,6 +9,7 @@ use ant3_plugin_api::{Plugin, StaticPlugin};
 use ant3_plugin_host::PluginDirectory;
 use ant3_storage::error::{PResult, fault};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -122,15 +123,26 @@ pub(super) fn local_plugins(
     run: &str,
     root: PathBuf,
     shell_cwd: Option<PathBuf>,
+    plugins: &BTreeMap<String, bool>,
 ) -> PResult<Vec<StaticPlugin>> {
-    local_plugin_directory()
-        .build_all(&LocalPluginContext {
-            store: store.clone(),
-            run: run.into(),
-            root,
-            shell_cwd,
-        })
-        .map_err(|error| fault(500, &error))
+    let context = LocalPluginContext {
+        store: store.clone(),
+        run: run.into(),
+        root,
+        shell_cwd,
+    };
+    let mut result = Vec::new();
+    for id in ["ant3-filesystem", "ant3-shell"] {
+        if !plugins.get(id).copied().unwrap_or(true) {
+            continue;
+        }
+        result.push(
+            local_plugin_directory()
+                .build(id, &context)
+                .map_err(|error| fault(500, &error))?,
+        );
+    }
+    Ok(result)
 }
 
 #[derive(Clone)]
@@ -223,16 +235,36 @@ pub(super) fn interaction_plugins(
     run: &str,
     root: std::path::PathBuf,
     research: ant3_search::RunResearch,
+    plugins: &BTreeMap<String, bool>,
 ) -> PResult<Vec<StaticPlugin>> {
-    interaction_directory()
-        .build_all(&InteractionContext {
-            frames,
-            store: store.clone(),
-            run: run.into(),
-            root,
-            research,
-        })
-        .map_err(|error| fault(500, &error))
+    let context = InteractionContext {
+        frames,
+        store: store.clone(),
+        run: run.into(),
+        root,
+        research,
+    };
+    let mut result = Vec::new();
+    for id in [
+        "ant3-browser",
+        "ant3-documents",
+        "ant3-media",
+        "ant3-image",
+        "ant3-analysis",
+        "ant3-computer-use",
+    ] {
+        if !plugins.get(id).copied().unwrap_or(true)
+            || !interaction_directory().ids().any(|known| known == id)
+        {
+            continue;
+        }
+        result.push(
+            interaction_directory()
+                .build(id, &context)
+                .map_err(|error| fault(500, &error))?,
+        );
+    }
+    Ok(result)
 }
 
 pub(super) fn context_plugins(

@@ -18,6 +18,7 @@ mod harness;
 mod harness_directory;
 pub mod host;
 mod learning;
+pub mod mcp_connections;
 mod observations;
 mod prompts;
 mod recovery;
@@ -31,6 +32,7 @@ pub use tool_assembly::{TemporaryWorkspace, file_runtime_available, native_work_
 pub mod workspaces;
 pub use ant3_acp::{AcpExecutors, AcpSource};
 pub use ant3_mcp::mcp::stdio_bridge as colony_environment_mcp;
+pub use mcp_connections::probe_mcp_connection;
 pub use host::{Host, WorkerHost};
 pub use recovery::recover_sessions;
 pub use scheduler::{LEARNING_CONCURRENCY, worker_loop_with_work_gate};

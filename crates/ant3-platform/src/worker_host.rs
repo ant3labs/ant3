@@ -17,7 +17,7 @@ use ant3_plugin_api::{
 };
 use ant3_storage::{error::PResult, registry::board::AttachmentSource};
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 impl ant3_worker::host::ExecutionHost for Store {
     fn session_store(&self) -> Arc<dyn SessionStore> {
@@ -87,6 +87,14 @@ impl ant3_worker::host::ExecutionHost for Store {
     }
     fn core_enabled(&self) -> PResult<bool> {
         self.core_enabled()
+    }
+    fn plugin_states(&self) -> PResult<BTreeMap<String, bool>> {
+        self.builtin_plugin_states()
+    }
+    fn enabled_mcp_connections(
+        &self,
+    ) -> PResult<Vec<ant3_storage::repositories::mcp_connections::McpConnectionRecord>> {
+        self.mcp_connections_for_execution()
     }
 }
 

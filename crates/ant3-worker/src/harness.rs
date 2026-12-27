@@ -89,18 +89,21 @@ fn role_name(kind: Option<AntKind>) -> Option<&'static str> {
     }
 }
 
-fn skill_bundles() -> Result<Vec<FileBundle>> {
-    [
-        ant3_skill_research::bundle,
-        ant3_skill_development::bundle,
-        ant3_skill_documents::bundle,
-        ant3_skill_visual::bundle,
-        ant3_skill_collaboration::bundle,
-        ant3_skill_automation::bundle,
-    ]
-    .into_iter()
-    .map(|load| load())
-    .collect()
+type BundleLoader = fn() -> Result<FileBundle>;
+
+fn skill_bundles() -> Result<Vec<(&'static str, FileBundle)>> {
+    let bundles: [(&'static str, BundleLoader); 6] = [
+        ("ant3-skill-research", ant3_skill_research::bundle),
+        ("ant3-skill-development", ant3_skill_development::bundle),
+        ("ant3-skill-documents", ant3_skill_documents::bundle),
+        ("ant3-skill-visual", ant3_skill_visual::bundle),
+        ("ant3-skill-collaboration", ant3_skill_collaboration::bundle),
+        ("ant3-skill-automation", ant3_skill_automation::bundle),
+    ];
+    bundles
+        .into_iter()
+        .map(|(id, load)| load().map(|bundle| (id, bundle)))
+        .collect()
 }
 
 pub(super) fn register(
@@ -109,10 +112,14 @@ pub(super) fn register(
     kind: Option<AntKind>,
     collaboration: bool,
     audit: bool,
+    plugins: &std::collections::BTreeMap<String, bool>,
 ) -> Result<Vec<String>> {
     let available_tools = registry.tool_names();
     let mut resource_tools = Vec::new();
-    for mut bundle in skill_bundles()? {
+    for (plugin_id, mut bundle) in skill_bundles()? {
+        if plugins.get(plugin_id).is_some_and(|enabled| !enabled) {
+            continue;
+        }
         for skill in bundle.skills()? {
             let name = skill.info().name;
             let policy = bundle

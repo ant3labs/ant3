@@ -95,7 +95,16 @@ pub async fn run<F>(
         if shutdown.is_cancelled() {
             break;
         }
-        let acp_executors = executor_ids();
+        let acp_enabled = store
+            .builtin_plugin_states()
+            .ok()
+            .and_then(|states| states.get("ant3-acp").copied())
+            .unwrap_or(false);
+        let acp_executors = if acp_enabled {
+            executor_ids()
+        } else {
+            Vec::new()
+        };
         let (_, active_models) = store.configured_models(&models);
         let reviewers = ControlPlaneTick::reviewers(&store, &active_models, &acp_executors);
         match store.begin_core_operation() {
@@ -136,15 +145,22 @@ fn reviewer_available(
     let Ok(configuration) = store.preset_configuration(name, version) else {
         return false;
     };
-    let harness = configuration.model.as_ref().map_or_else(
-        || models.default_provider().is_some(),
-        |choice| store.preset_model(choice).is_ok(),
-    );
+    let acp_enabled = store
+        .builtin_plugin_states()
+        .ok()
+        .and_then(|states| states.get("ant3-acp").copied())
+        .unwrap_or(false);
+    let harness = !acp_enabled
+        && configuration.model.as_ref().map_or_else(
+            || models.default_provider().is_some(),
+            |choice| store.preset_model(choice).is_ok(),
+        );
     (harness && !configuration.agent_only)
-        || (configuration
-            .agent
-            .as_ref()
-            .is_some_and(|agent| acp_executors.iter().any(|id| id == &agent.executor))
+        || (acp_enabled
+            && configuration
+                .agent
+                .as_ref()
+                .is_some_and(|agent| acp_executors.iter().any(|id| id == &agent.executor))
             && store
                 .workshop_permissions(kind)
                 .is_ok_and(|rights| rights.allows_external()))

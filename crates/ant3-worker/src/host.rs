@@ -20,7 +20,7 @@ use ant3_plugin_api::{
 };
 use ant3_storage::{error::PResult, registry::board::AttachmentSource};
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Clone)]
 pub struct Host(Arc<dyn WorkerHost>);
@@ -88,6 +88,10 @@ pub trait ExecutionHost: Send + Sync {
     fn resuming_user_answer(&self, agent: &str) -> PResult<bool>;
     fn run_should_stop(&self, run: &str) -> PResult<bool>;
     fn core_enabled(&self) -> PResult<bool>;
+    fn plugin_states(&self) -> PResult<BTreeMap<String, bool>>;
+    fn enabled_mcp_connections(
+        &self,
+    ) -> PResult<Vec<ant3_storage::repositories::mcp_connections::McpConnectionRecord>>;
 }
 
 pub trait WorkspaceHost: Send + Sync {

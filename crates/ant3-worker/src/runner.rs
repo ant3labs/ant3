@@ -355,6 +355,8 @@ pub(super) async fn execute(
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
     let kind = AntKind::from_preset(&preset.name, &preset.version);
     let settings = store.execution_settings()?;
+    let plugin_states = store.plugin_states()?;
+    let acp_enabled = plugin_states.get("ant3-acp").copied().unwrap_or(false);
     let permissions = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
     let provider = store.configured_preset_provider(
         &configuration,
@@ -363,7 +365,8 @@ pub(super) async fn execute(
         &preset.version,
         &preset.protocol,
     );
-    let agent_available = permissions.allows_external()
+    let agent_available = acp_enabled
+        && permissions.allows_external()
         && configuration
             .agent
             .as_ref()
@@ -371,8 +374,15 @@ pub(super) async fn execute(
     if configuration.agent_only && !agent_available && resume_count == 0 {
         return Err(fault(409, "preset_agent_unavailable"));
     }
+    if acp_enabled && !agent_available && resume_count == 0 {
+        return Err(fault(409, "acp_agent_required"));
+    }
+    let harness_available = !acp_enabled && provider.is_ok();
     // Resuming a Harness run must keep its existing session and tool receipts.
-    let use_external_agent = configuration.use_external_agent(provider.is_ok(), agent_available);
+    let use_external_agent = configuration.use_external_agent(harness_available, agent_available);
+    if acp_enabled && !use_external_agent {
+        return Err(fault(409, "acp_agent_required"));
+    }
     let queen = kind == Some(AntKind::Queen);
     let allows =
         |name: &str| configuration.allows_tool(kind == Some(AntKind::Queen), permissions, name);
@@ -638,9 +648,18 @@ pub(super) async fn execute(
                 "harness_prompt_catalog":ant3::prompt_catalog()
             }),
         )?;
-        let choice = configuration
+        let mut choice = configuration
             .agent
             .ok_or_else(|| fault(400, "invalid_preset_agent"))?;
+        let managed_mcp = store.enabled_mcp_connections()?;
+        if !managed_mcp.is_empty() {
+            choice
+                .mcp_servers
+                .extend(crate::mcp_connections::managed_acp_servers(
+                    &managed_mcp,
+                    &choice.mcp_servers,
+                ));
+        }
         let resume_input = if operator_resume && audit.is_none() {
             store.operator_input_for_run(run)?
         } else {
@@ -802,6 +821,7 @@ pub(super) async fn execute(
         return Err(fault(409, "model_profile_changed_create_new_instance"));
     }
     let mut registry = Registry::default();
+    let mcp_plugins = crate::mcp_connections::connect_managed_mcp_plugins(store, run).await?;
     registry.source(Arc::new(InputSource)).map_err(core_error)?;
     registry
         .prompt(Arc::new(ant3::prompt::InteractionPrinciples))
@@ -837,6 +857,7 @@ pub(super) async fn execute(
         context: context_tools,
         workspace,
         frames,
+        mcp_plugins,
     }
     .register(&mut plugin_host, &mut registry)?;
     if let Some(required) = target

@@ -225,6 +225,10 @@ async fn run(database: PathBuf) -> Result<()> {
     // telemetry crate keeps only exporter behavior and never creates tables.
     initialize(&storage)?;
     loop {
+        if !storage.builtin_plugin_enabled("ant3-telemetry", true)? {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        }
         let version = storage.telemetry_enabled_at(DEBUG as i64, DEBUG)?;
         let Some(version) = version else {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -240,7 +244,7 @@ async fn run(database: PathBuf) -> Result<()> {
                 _=tokio::time::sleep(Duration::from_secs(2))=>{}
             }
             let active = storage.telemetry_active(DEBUG as i64, version)?;
-            if !active {
+            if !active || !storage.builtin_plugin_enabled("ant3-telemetry", true)? {
                 break;
             }
         }

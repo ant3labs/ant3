@@ -102,6 +102,8 @@ impl Router {
         let mut result = Vec::new();
         let core_tools = store.core_plugin_for_run("catalog")?.capabilities();
         let workspace_tools = store.native_work_tool_specs()?;
+        let plugin_states = store.builtin_plugin_states()?;
+        let acp_enabled = plugin_states.get("ant3-acp").copied().unwrap_or(false);
         for row in store.list("presets")? {
             let Ok(snapshot) = crate::presets::instantiate_configured_storage(
                 store,
@@ -116,20 +118,22 @@ impl Router {
             let configuration =
                 ant3_plugin_api::execution::Configuration::from_snapshot(&snapshot)?;
             let execution = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
-            let agent = execution.allows_external()
+            let agent = acp_enabled
+                && execution.allows_external()
                 && configuration
                     .agent
                     .as_ref()
                     .is_some_and(|agent| self.acp_executors.contains(&agent.executor));
-            let harness = store
-                .configured_preset_provider(
-                    &configuration,
-                    models,
-                    &preset.name,
-                    &preset.version,
-                    &preset.protocol,
-                )
-                .is_ok();
+            let harness = !acp_enabled
+                && store
+                    .configured_preset_provider(
+                        &configuration,
+                        models,
+                        &preset.name,
+                        &preset.version,
+                        &preset.protocol,
+                    )
+                    .is_ok();
             let use_external_agent = configuration.use_external_agent(harness, agent);
             if (configuration.agent_only || !harness) && !use_external_agent {
                 continue;
