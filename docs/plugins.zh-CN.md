@@ -45,7 +45,7 @@ Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`catego
 阶段 3 将记忆与知识的策略层迁入插件，同时保留现有 Storage 静态表与迁移不变。插件通过 Host 注入的类型化 Storage 端口访问数据，不直接持有 SQLite、SQL 或事务；Platform/Worker 通过 Manifest 中声明的 action ID（`memory.recall`、`memory.learn`、`memory.documents.write`、`knowledge.read`、`knowledge.recall`、`knowledge.write`、`knowledge.harvest`、`knowledge.environment_search`、`knowledge.index_scan`）和 tool ID 查询 Contribution 激活状态，不再在业务入口散落插件 ID 分支：
 
 - `ant3-memory`：私有记忆策略、scope 匹配、TTL、学习请求裁剪、候选校验、证据收集、召回注入文案、手动文档校验与名称/预算策略位于 `plugins/memory/ant3-memory/src/policy.rs`。Manifest 声明 `history.lookup` 工具、`memory.recall` settings 分区、`memory.learning` daemon job 与 `memory.learn` action；Worker 只把本次原生根任务的成功证据提交到 Platform 队列，学习调用的模型执行仍绑定原执行提供方，生命周期由 ContributionRuntime 控制。
-- `ant3-knowledge`：知识收割校验、冲突与复核投影、FTS 分词与排名召回、工作坊共享合并、手动知识变更、环境搜索校验与分页策略位于 `plugins/knowledge/ant3-knowledge/src/`。Manifest 声明 `knowledge.search` 工具、`knowledge.search` settings 分区与 `knowledge.indexer` daemon job；目录扫描由该 job 调用的 Worker 子进程服务完成，Server 不再直接 spawn 索引循环。`ant3-storage` 继续独占知识表、FTS、目录表与迁移。
+- `ant3-knowledge`：知识收割校验、冲突与复核投影、FTS 分词与排名召回、工作坊共享合并、手动知识变更、环境搜索校验与分页策略位于 `plugins/knowledge/ant3-knowledge/src/`。Manifest 声明 `knowledge.search` 工具、`knowledge.search` settings 分区、`knowledge.indexer` daemon job，以及 `audit_passed` 事件订阅（`board.audit_settled` 且 `data.state=passed` 时幂等补收知识）；目录扫描由 job 调用的 Worker 子进程服务完成，Server 不再直接 spawn 索引循环。`ant3-storage` 继续独占知识表、FTS、目录表与迁移。
 
 停用插件统一遵守以下语义：停止新的模型工具能力、后台循环、提示词注入、知识/记忆写入与相关 HTTP 入口，已保存数据保留，重新启用后恢复读取和后续运行。当前阶段已经覆盖：
 

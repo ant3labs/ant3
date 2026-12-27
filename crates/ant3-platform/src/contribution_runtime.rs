@@ -142,6 +142,31 @@ impl ActionHandler for KnowledgeIndexAction {
     }
 }
 
+struct KnowledgeHarvestAction {
+    store: Store,
+}
+
+#[async_trait::async_trait]
+impl ActionHandler for KnowledgeHarvestAction {
+    async fn call(&self, context: ActionContext) -> PluginResult<Value> {
+        if context.input["data"]["state"].as_str() != Some("passed") {
+            return Ok(serde_json::json!({"skipped": true}));
+        }
+        let audit = context.input["data"]["id"]
+            .as_str()
+            .ok_or_else(|| "invalid_audit_event".to_owned())?;
+        let job = self
+            .store
+            .database()
+            .audit_detail(audit)
+            .map_err(|error| error.1)?;
+        self.store
+            .harvest_knowledge(&job)
+            .map_err(|error| error.1)?;
+        Ok(serde_json::json!({"harvested": true}))
+    }
+}
+
 /// Build the generic contribution runtime and register the built-in actions
 /// owned by Platform-backed plugins.
 pub fn build(store: &Store) -> PResult<ContributionRuntime> {
@@ -179,6 +204,14 @@ pub fn build(store: &Store) -> PResult<ContributionRuntime> {
         "ant3-knowledge",
         "knowledge.index_scan",
         Arc::new(KnowledgeIndexAction {
+            store: store.clone(),
+        }),
+    )?;
+    register(
+        &runtime,
+        "ant3-knowledge",
+        "knowledge.harvest_event",
+        Arc::new(KnowledgeHarvestAction {
             store: store.clone(),
         }),
     )?;
