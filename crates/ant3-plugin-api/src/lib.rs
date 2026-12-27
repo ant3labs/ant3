@@ -15,14 +15,20 @@ use std::{
 };
 pub use tokio_util::sync::CancellationToken;
 
+pub mod automation;
 pub mod environment;
 pub mod execution;
 pub mod harness;
 pub mod history;
+pub mod integration;
+pub mod knowledge;
 pub mod learning;
 pub mod lease;
+pub mod memory;
 pub mod model;
+pub mod observer;
 pub mod orchestrator;
+pub mod provider;
 pub mod runtime;
 pub mod security;
 pub mod source;
@@ -62,6 +68,14 @@ pub struct PluginManifest {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub metadata: Value,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub providers: Vec<provider::ProviderKind>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub config: Option<provider::PluginConfigSchema>,
 }
 
 fn default_api_version() -> String {
@@ -78,6 +92,10 @@ impl PluginManifest {
             capabilities: Vec::new(),
             permissions: Vec::new(),
             metadata: Value::Null,
+            description: String::new(),
+            providers: Vec::new(),
+            dependencies: Vec::new(),
+            config: None,
         }
     }
 }
@@ -279,6 +297,26 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    fn automation_provider(&self) -> Option<Arc<dyn automation::AutomationProvider>> {
+        None
+    }
+
+    fn memory_provider(&self) -> Option<Arc<dyn memory::MemoryProvider>> {
+        None
+    }
+
+    fn knowledge_provider(&self) -> Option<Arc<dyn knowledge::KnowledgeProvider>> {
+        None
+    }
+
+    fn observer_provider(&self) -> Option<Arc<dyn observer::ObserverProvider>> {
+        None
+    }
+
+    fn integration_provider(&self) -> Option<Arc<dyn integration::IntegrationProvider>> {
+        None
+    }
+
     fn start(&self) -> Result<()> {
         Ok(())
     }
@@ -291,6 +329,11 @@ pub trait Plugin: Send + Sync {
 pub struct StaticPlugin {
     manifest: PluginManifest,
     capabilities: Vec<Capability>,
+    automation_provider: Option<Arc<dyn automation::AutomationProvider>>,
+    memory_provider: Option<Arc<dyn memory::MemoryProvider>>,
+    knowledge_provider: Option<Arc<dyn knowledge::KnowledgeProvider>>,
+    observer_provider: Option<Arc<dyn observer::ObserverProvider>>,
+    integration_provider: Option<Arc<dyn integration::IntegrationProvider>>,
 }
 
 impl StaticPlugin {
@@ -309,7 +352,75 @@ impl StaticPlugin {
         Self {
             manifest,
             capabilities,
+            automation_provider: None,
+            memory_provider: None,
+            knowledge_provider: None,
+            observer_provider: None,
+            integration_provider: None,
         }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.manifest.description = description.into();
+        self
+    }
+
+    pub fn with_dependencies(mut self, dependencies: &[&str]) -> Self {
+        self.manifest.dependencies = dependencies
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect();
+        self
+    }
+
+    pub fn with_config(mut self, config: provider::PluginConfigSchema) -> Self {
+        self.manifest.config = Some(config);
+        self
+    }
+
+    fn push_provider_kind(&mut self, kind: provider::ProviderKind) {
+        if !self.manifest.providers.contains(&kind) {
+            self.manifest.providers.push(kind);
+        }
+    }
+
+    pub fn with_automation_provider(
+        mut self,
+        provider: Arc<dyn automation::AutomationProvider>,
+    ) -> Self {
+        self.push_provider_kind(provider::ProviderKind::Automation);
+        self.automation_provider = Some(provider);
+        self
+    }
+
+    pub fn with_memory_provider(mut self, provider: Arc<dyn memory::MemoryProvider>) -> Self {
+        self.push_provider_kind(provider::ProviderKind::Memory);
+        self.memory_provider = Some(provider);
+        self
+    }
+
+    pub fn with_knowledge_provider(
+        mut self,
+        provider: Arc<dyn knowledge::KnowledgeProvider>,
+    ) -> Self {
+        self.push_provider_kind(provider::ProviderKind::Knowledge);
+        self.knowledge_provider = Some(provider);
+        self
+    }
+
+    pub fn with_observer_provider(mut self, provider: Arc<dyn observer::ObserverProvider>) -> Self {
+        self.push_provider_kind(provider::ProviderKind::Observer);
+        self.observer_provider = Some(provider);
+        self
+    }
+
+    pub fn with_integration_provider(
+        mut self,
+        provider: Arc<dyn integration::IntegrationProvider>,
+    ) -> Self {
+        self.push_provider_kind(provider::ProviderKind::Integration);
+        self.integration_provider = Some(provider);
+        self
     }
 }
 
@@ -320,6 +431,26 @@ impl Plugin for StaticPlugin {
 
     fn capabilities(&self) -> Vec<Capability> {
         self.capabilities.clone()
+    }
+
+    fn automation_provider(&self) -> Option<Arc<dyn automation::AutomationProvider>> {
+        self.automation_provider.clone()
+    }
+
+    fn memory_provider(&self) -> Option<Arc<dyn memory::MemoryProvider>> {
+        self.memory_provider.clone()
+    }
+
+    fn knowledge_provider(&self) -> Option<Arc<dyn knowledge::KnowledgeProvider>> {
+        self.knowledge_provider.clone()
+    }
+
+    fn observer_provider(&self) -> Option<Arc<dyn observer::ObserverProvider>> {
+        self.observer_provider.clone()
+    }
+
+    fn integration_provider(&self) -> Option<Arc<dyn integration::IntegrationProvider>> {
+        self.integration_provider.clone()
     }
 }
 

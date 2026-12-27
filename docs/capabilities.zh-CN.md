@@ -218,18 +218,24 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
+│   │   ├── automation.rs
 │   │   ├── environment.rs
 │   │   ├── error.rs
 │   │   ├── execution.rs
 │   │   ├── harness.rs
 │   │   ├── history.rs
 │   │   ├── identity.rs
+│   │   ├── integration.rs
+│   │   ├── knowledge.rs
 │   │   ├── learning.rs
 │   │   ├── lease.rs
 │   │   ├── lib.rs
+│   │   ├── memory.rs
 │   │   ├── model.rs
+│   │   ├── observer.rs
 │   │   ├── orchestrator.rs
 │   │   ├── permissions.rs
+│   │   ├── provider.rs
 │   │   ├── runtime.rs
 │   │   ├── security.rs
 │   │   ├── source.rs

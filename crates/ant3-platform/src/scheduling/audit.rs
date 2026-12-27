@@ -257,6 +257,7 @@ pub(crate) fn reconcile_pending_storage(store: &Store) -> PResult<()> {
 }
 
 pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
+    let knowledge_enabled = store.plugin_enabled("ant3-knowledge")?;
     for job in store.database().audit_active_details()? {
         if job["state"] != "running" {
             continue;
@@ -321,7 +322,7 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                     trace,
                 },
             )?;
-            if status == "passed" {
+            if status == "passed" && knowledge_enabled {
                 crate::colony_knowledge::settled_storage(store.database(), &job)?;
             }
             continue;
@@ -353,7 +354,9 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                         trace,
                     },
                 )?;
-                crate::colony_knowledge::settled_storage(store.database(), &job)?;
+                if knowledge_enabled {
+                    crate::colony_knowledge::settled_storage(store.database(), &job)?;
+                }
             }
             "failed" => {
                 let used = store.database().audit_turn_count(task_id)?.1;

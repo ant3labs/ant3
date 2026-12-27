@@ -100,6 +100,7 @@ impl Store {
     /// Published workshop facts are read-only projections, never local audit records.
     /// Recheck permissions and reconcile conflicts before filtering or paging.
     pub fn colony_memory_entries(&self, q: &str, offset: usize) -> PResult<Vec<MemoryEntry>> {
+        self.require_plugin_enabled("ant3-knowledge")?;
         use std::collections::{BTreeMap, HashMap, HashSet};
         let mut shared = BTreeMap::new();
         let mut seen = HashMap::new();
@@ -211,6 +212,7 @@ impl Store {
     }
 
     pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
+        self.require_plugin_enabled("ant3-knowledge")?;
         if !q.trim().is_empty() {
             return Ok(search::ranked(self.database(), q, false)?
                 .into_iter()
@@ -226,6 +228,9 @@ impl Store {
     }
 
     pub fn recall_knowledge(&self, q: &str) -> PResult<Vec<Value>> {
+        if !self.plugin_enabled("ant3-knowledge")? {
+            return Ok(Vec::new());
+        }
         let mut result = Vec::new();
         let mut remaining = 4096;
         for item in search::ranked(self.database(), q, true)? {
@@ -245,6 +250,7 @@ impl Store {
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {
+        self.require_plugin_enabled("ant3-knowledge")?;
         let validate_title = |title: &str| {
             if title.trim().is_empty() || title.len() > 512 || title.trim().contains(['\n', '\r']) {
                 return Err(fault(400, "invalid_knowledge_title"));

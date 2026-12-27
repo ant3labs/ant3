@@ -261,6 +261,7 @@ impl Store {
         key: &str,
         reminder: bool,
     ) -> PResult<Value> {
+        self.require_plugin_enabled("ant3-automation")?;
         key_valid(key)?;
         let fingerprint = serde_json::to_string(&(publication, schedule))?;
         publication.validate()?;
@@ -329,7 +330,7 @@ impl Store {
     }
 
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
-        if !self.core_enabled()? {
+        if !self.core_enabled()? || !self.plugin_enabled("ant3-automation")? {
             return Ok(0);
         }
         let samples = self.database().watched_schedule_samples(at)?;

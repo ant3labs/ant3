@@ -48,6 +48,15 @@ pub(super) async fn set_plugin(
     let acp = acp_executor_ids(&app.store, executors.as_ref())?;
     app.store
         .set_plugin_enabled(&id, input.enabled, !acp.is_empty())?;
+    if id == "ant3-telemetry" {
+        let mut plugins = app.daemon_plugins.lock().await;
+        let result = if input.enabled {
+            plugins.start("ant3-telemetry")
+        } else {
+            plugins.stop("ant3-telemetry")
+        };
+        result.map_err(|error| fault(500, &error))?;
+    }
     Ok(Json(app.store.plugin_catalog(&acp)?))
 }
 

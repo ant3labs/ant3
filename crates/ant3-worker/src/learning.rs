@@ -10,6 +10,18 @@ pub(super) struct Job {
 
 impl Job {
     pub(super) async fn run(self, store: Host, run: String, cancel: CancellationToken) {
+        let memory_enabled = store
+            .plugin_states()
+            .map(|states| states.get("ant3-memory").copied().unwrap_or(true))
+            .unwrap_or(true);
+        if !memory_enabled {
+            let _ = store.record(
+                "memory.extracted",
+                &run,
+                json!({"skipped":"plugin_disabled"}),
+            );
+            return;
+        }
         let result =
             match ant3_plugin_host::HostedModel::new(ant3_models::plugin(self.provider), &run) {
                 Ok(model) => {

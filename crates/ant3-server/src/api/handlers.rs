@@ -395,8 +395,9 @@ pub(super) fn publish_board(
             publication.reply_to_instance_id.as_deref(),
         )?);
     }
-    if let Some((schedule, instructions)) =
-        ant3_platform::board::Schedule::from_message(&input.instructions)?
+    if store.plugin_enabled("ant3-automation")?
+        && let Some((schedule, instructions)) =
+            ant3_platform::board::Schedule::from_message(&input.instructions)?
     {
         if publication.reply_to_instance_id.is_some() {
             return Err(fault(400, "invalid_reply_target"));
@@ -549,7 +550,8 @@ pub(super) async fn board_create_with_attachments(
         return Err(fault(400, "invalid_task_input"));
     }
     let publication = input.request.publication();
-    if input.continue_task_id.is_none()
+    if app.store.plugin_enabled("ant3-automation")?
+        && input.continue_task_id.is_none()
         && ant3_platform::board::Schedule::from_message(&publication.instructions)?.is_some()
     {
         return Err(fault(400, "scheduled_task_attachments_not_supported"));

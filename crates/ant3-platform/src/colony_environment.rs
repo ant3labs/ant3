@@ -58,6 +58,9 @@ fn documents(
 
 impl Store {
     pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
+        if !self.plugin_enabled("ant3-memory")? {
+            return Ok(Vec::new());
+        }
         Ok(documents(self.database().manual_memory_documents()?))
     }
 
@@ -70,6 +73,7 @@ impl Store {
         id: &str,
         input: MemoryUpdate,
     ) -> PResult<Vec<MemoryDocument>> {
+        self.require_plugin_enabled("ant3-memory")?;
         if id != LEGACY_MEMORY_ID && !id.starts_with("learned-") && Uuid::parse_str(id).is_err() {
             return Err(fault(400, "invalid_colony_memory_id"));
         }
@@ -91,6 +95,7 @@ impl Store {
     }
 
     pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
+        self.require_plugin_enabled("ant3-memory")?;
         Ok(documents(self.database().remove_memory_document(
             id,
             revision,
@@ -106,6 +111,7 @@ impl Store {
     }
 
     pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
+        self.require_plugin_enabled("ant3-memory")?;
         let docs = self.colony_memory_documents()?;
         let name = docs
             .iter()
@@ -189,6 +195,7 @@ impl Store {
     }
 
     pub fn colony_environment_search(&self, search: &Search) -> PResult<serde_json::Value> {
+        self.require_plugin_enabled("ant3-knowledge")?;
         if search.extensions.len() > 64
             || search
                 .extensions

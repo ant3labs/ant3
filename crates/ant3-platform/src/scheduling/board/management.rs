@@ -676,6 +676,7 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
 
 impl Store {
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        self.require_plugin_enabled("ant3-automation")?;
         if matches!(name, "skill.list" | "skill.save") {
             let Some((root, turn)) = self.database().skill_context(run)? else {
                 return Err(fault(403, "board_claim_required"));

@@ -6,9 +6,12 @@
 
 pub use ant3_plugin_api::CancellationToken;
 use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
+use ant3_plugin_api::provider::{PluginConfigSchema, ProviderKind};
 use ant3_plugin_api::{
-    API_VERSION, Capability, Plugin, PluginKind, PluginManifest, PluginState, Result,
+    API_VERSION, Capability, Plugin, PluginKind, PluginManifest, PluginState, Result, automation,
+    integration, knowledge, memory,
     model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError},
+    observer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -120,13 +123,58 @@ pub struct PluginDescriptor {
     pub api_version: String,
     pub kind: ant3_plugin_api::PluginKind,
     pub state: PluginState,
+    pub description: String,
+    pub providers: Vec<ProviderKind>,
+    pub dependencies: Vec<String>,
+    pub config: Option<PluginConfigSchema>,
     pub capabilities: Vec<String>,
     pub permissions: Vec<String>,
+}
+
+enum ProviderHandle {
+    Automation(Arc<dyn automation::AutomationProvider>),
+    Memory(Arc<dyn memory::MemoryProvider>),
+    Knowledge(Arc<dyn knowledge::KnowledgeProvider>),
+    Observer(Arc<dyn observer::ObserverProvider>),
+    Integration(Arc<dyn integration::IntegrationProvider>),
+}
+
+impl ProviderHandle {
+    fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Automation(_) => ProviderKind::Automation,
+            Self::Memory(_) => ProviderKind::Memory,
+            Self::Knowledge(_) => ProviderKind::Knowledge,
+            Self::Observer(_) => ProviderKind::Observer,
+            Self::Integration(_) => ProviderKind::Integration,
+        }
+    }
+
+    fn start(&self) -> Result<()> {
+        match self {
+            Self::Automation(provider) => provider.start(),
+            Self::Memory(provider) => provider.start(),
+            Self::Knowledge(provider) => provider.start(),
+            Self::Observer(provider) => provider.start(),
+            Self::Integration(provider) => provider.start(),
+        }
+    }
+
+    fn stop(&self) -> Result<()> {
+        match self {
+            Self::Automation(provider) => provider.stop(),
+            Self::Memory(provider) => provider.stop(),
+            Self::Knowledge(provider) => provider.stop(),
+            Self::Observer(provider) => provider.stop(),
+            Self::Integration(provider) => provider.stop(),
+        }
+    }
 }
 
 struct LoadedPlugin {
     plugin: Arc<dyn Plugin>,
     registry: CapabilityRegistry,
+    providers: Vec<ProviderHandle>,
     revocation: Arc<AtomicBool>,
     state: PluginState,
     last_error: Option<String>,
@@ -174,11 +222,32 @@ impl PluginHost {
         if actual != declared {
             return Err("plugin_capability_manifest_mismatch".into());
         }
+        let providers = [
+            plugin.automation_provider().map(ProviderHandle::Automation),
+            plugin.memory_provider().map(ProviderHandle::Memory),
+            plugin.knowledge_provider().map(ProviderHandle::Knowledge),
+            plugin.observer_provider().map(ProviderHandle::Observer),
+            plugin
+                .integration_provider()
+                .map(ProviderHandle::Integration),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let actual_kinds = providers
+            .iter()
+            .map(ProviderHandle::kind)
+            .collect::<BTreeSet<_>>();
+        let declared_kinds = manifest.providers.iter().copied().collect::<BTreeSet<_>>();
+        if actual_kinds != declared_kinds || declared_kinds.len() != manifest.providers.len() {
+            return Err("plugin_provider_manifest_mismatch".into());
+        }
         self.plugins.insert(
             manifest.id.clone(),
             LoadedPlugin {
                 plugin,
                 registry,
+                providers,
                 revocation,
                 state: PluginState::Registered,
                 last_error: None,
@@ -214,6 +283,20 @@ impl PluginHost {
             plugin.last_error = Some(error.clone());
             return Err(error);
         }
+        let mut started: Vec<usize> = Vec::new();
+        for (index, provider) in plugin.providers.iter().enumerate() {
+            if let Err(error) = provider.start() {
+                for started_index in started.into_iter().rev() {
+                    let _ = plugin.providers[started_index].stop();
+                }
+                let _ = plugin.plugin.stop();
+                plugin.state = PluginState::Failed;
+                plugin.revocation.store(false, Ordering::Release);
+                plugin.last_error = Some(error.clone());
+                return Err(error);
+            }
+            started.push(index);
+        }
         plugin.state = PluginState::Ready;
         plugin.last_error = None;
         Ok(())
@@ -243,7 +326,16 @@ impl PluginHost {
         }
         plugin.state = PluginState::Stopping;
         plugin.revocation.store(false, Ordering::Release);
+        let mut failure = None;
+        for provider in plugin.providers.iter().rev() {
+            if let Err(error) = provider.stop() {
+                failure.get_or_insert(error);
+            }
+        }
         if let Err(error) = plugin.plugin.stop() {
+            failure.get_or_insert(error);
+        }
+        if let Some(error) = failure {
             plugin.state = PluginState::Failed;
             plugin.last_error = Some(error.clone());
             return Err(error);
@@ -264,6 +356,10 @@ impl PluginHost {
                     api_version: manifest.api_version.clone(),
                     kind: manifest.kind.clone(),
                     state: plugin.state.clone(),
+                    description: manifest.description.clone(),
+                    providers: manifest.providers.clone(),
+                    dependencies: manifest.dependencies.clone(),
+                    config: manifest.config.clone(),
                     capabilities: manifest.capabilities.clone(),
                     permissions: manifest.permissions.clone(),
                 }

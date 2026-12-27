@@ -357,6 +357,9 @@ impl Store {
         peer: &str,
         rows: &[ant3_storage::repositories::workshop::WorkshopKnowledgeRow<'_>],
     ) -> PResult<()> {
+        if !self.plugin_enabled("ant3-knowledge")? {
+            return Ok(());
+        }
         self.database
             .replace_workshop_knowledge(workshop, peer, rows)
     }

@@ -1,6 +1,7 @@
 //! Built-in plugin catalog, activation rules, and managed MCP connections.
 use crate::store::Store;
 use ant3_plugin_api::identity::valid_name;
+use ant3_plugin_api::provider::ProviderKind;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
 use ant3_storage::repositories::mcp_connections::{
@@ -316,6 +317,71 @@ fn definition(id: &str) -> Option<&'static PluginDefinition> {
     PLUGINS.iter().find(|plugin| plugin.id == id)
 }
 
+fn providers_for(id: &str) -> Vec<ProviderKind> {
+    match id {
+        "ant3-automation" => vec![ProviderKind::Automation],
+        "ant3-memory" => vec![ProviderKind::Memory],
+        "ant3-knowledge" => vec![ProviderKind::Knowledge],
+        "ant3-telemetry" => vec![ProviderKind::Observer],
+        "ant3-mcp" => vec![ProviderKind::Integration],
+        _ => Vec::new(),
+    }
+}
+
+fn entry_points_for(id: &str) -> &'static [&'static str] {
+    match id {
+        "ant3-harness" => &["harness.backend", "prompt", "skills"],
+        "ant3-acp" => &["harness.backend", "acp.client", "acp.config"],
+        "ant3-mcp" => &["tools.external", "tools.acp.mcp", "http.config", "cli.mcp"],
+        "ant3-knowledge" => &[
+            "tools",
+            "prompt.recall",
+            "background.harvest",
+            "http.search",
+            "http.knowledge",
+        ],
+        "ant3-memory" => &[
+            "tools",
+            "prompt.recall",
+            "prompt.owner",
+            "background.learning",
+            "http.memory",
+        ],
+        "ant3-telemetry" => &["background.observer", "http.config"],
+        "ant3-automation" => &["tools", "background.scheduler", "http.message_shortcut"],
+        _ if id.starts_with("ant3-skill-") => &["skills.bundle"],
+        _ => &["tools"],
+    }
+}
+
+fn configuration_schema_for(id: &str) -> Value {
+    match id {
+        "ant3-acp" => json!({
+            "page": "acp",
+            "type": "object",
+            "description": "ACP 提供方列表与默认模型由设备本地 ACP 配置管理。",
+        }),
+        "ant3-mcp" => json!({
+            "page": "mcp",
+            "type": "object",
+            "properties": {
+                "connections": {"type": "array", "description": "受管外部 MCP 连接列表。"}
+            },
+        }),
+        "ant3-telemetry" => json!({
+            "page": "telemetry",
+            "type": "object",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "endpoints": {"type": "array", "items": {"type": "string"}},
+                "ca_pem": {"type": "string"},
+                "ingest_key": {"type": "string"}
+            },
+        }),
+        _ => Value::Null,
+    }
+}
+
 pub fn acp_executor_ids_from_preferences(store: &Store) -> PResult<Vec<String>> {
     let Some(saved) = store.database().desktop_preference("acp_providers")? else {
         return Ok(Vec::new());
@@ -381,6 +447,14 @@ impl Store {
             .ok_or_else(|| fault(404, "plugin_not_found"))
     }
 
+    pub fn require_plugin_enabled(&self, id: &str) -> PResult<()> {
+        if self.plugin_enabled(id)? {
+            Ok(())
+        } else {
+            Err(fault(409, "plugin_disabled"))
+        }
+    }
+
     pub fn plugin_catalog(&self, acp_executors: &[String]) -> PResult<Value> {
         let states = self.builtin_plugin_states()?;
         let acp_configured = !acp_executors.is_empty();
@@ -416,6 +490,9 @@ impl Store {
                     "requires_configuration": plugin.id == "ant3-acp",
                     "configured": configured,
                     "configuration": plugin.configuration,
+                    "configuration_schema": configuration_schema_for(plugin.id),
+                    "providers": providers_for(plugin.id),
+                    "entry_points": entry_points_for(plugin.id),
                     "status": status,
                 })
             })

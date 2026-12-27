@@ -193,12 +193,17 @@ impl Store {
 
     pub fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>> {
         self.core_orchestrator(run)?;
+        let memory_schema = if self.plugin_enabled("ant3-knowledge")? {
+            crate::colony_knowledge::schema()
+        } else {
+            serde_json::json!({"type":"array","maxItems":0})
+        };
         Ok(ant3_core::plugin(
             Arc::new(BoardHost {
                 store: self.clone(),
                 run: run.into(),
             }),
-            crate::colony_knowledge::schema(),
+            memory_schema,
         ))
     }
 }

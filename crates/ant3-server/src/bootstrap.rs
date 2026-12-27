@@ -5,6 +5,7 @@ use ant3_models::Protocol;
 use ant3_platform::store::Store;
 use ant3_plugin_api::CancellationToken;
 use ant3_plugin_api::runtime::WorkGate;
+use ant3_plugin_host::PluginHost;
 use fs2::FileExt;
 use std::{
     collections::HashMap,
@@ -385,9 +386,21 @@ pub async fn start_with_desktop_preferences(
         acp.clone(),
         work_gate.clone(),
     );
+    let daemon_plugins = Arc::new(Mutex::new(PluginHost::default()));
+    {
+        let mut plugins = daemon_plugins.lock().await;
+        plugins
+            .register(Arc::new(ant3_telemetry::plugin(trace_database)))
+            .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
+        plugins
+            .start("ant3-telemetry")
+            .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
+    }
+    let daemon_plugins_shutdown = daemon_plugins.clone();
     let state = App {
         store: store.clone(),
         worker_host,
+        daemon_plugins,
         token,
         cancellations,
         models,
@@ -404,7 +417,6 @@ pub async fn start_with_desktop_preferences(
     let cancel_on_exit = shutdown.clone().drop_guard();
     let task = tokio::spawn(async move {
         let _cancel_on_exit = cancel_on_exit;
-        let traces = tokio::spawn(ant3_telemetry::export(trace_database));
         let server_result =
             serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
         eprintln!("Daemon shutdown: waiting for control plane");
@@ -413,7 +425,9 @@ pub async fn start_with_desktop_preferences(
             .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                 format!("Control-plane task failed: {error}").into()
             })?;
-        traces.abort();
+        if let Err(error) = daemon_plugins_shutdown.lock().await.stop_all() {
+            eprintln!("Daemon plugin shutdown failed: {error}");
+        }
         eprintln!("Daemon shutdown: waiting for directory index and title jobs");
         let (indexer_result, titles_result) = tokio::join!(indexer, titles);
         server_result?;

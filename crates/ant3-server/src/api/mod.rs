@@ -18,12 +18,13 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone)]
 pub struct App {
     pub store: Store,
     pub worker_host: ant3_platform::worker_runtime::Host,
+    pub daemon_plugins: Arc<tokio::sync::Mutex<ant3_plugin_host::PluginHost>>,
     pub token: String,
     pub cancellations: Cancellations,
     pub models: Models,
@@ -82,6 +83,7 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
             "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
             "plugin_not_found" => "找不到该插件。",
+            "plugin_disabled" => "该插件已停用，请先在「AI → 插件」中启用。",
             "harness_plugin_locked" => "内置 Harness 始终启用，不能由用户关闭。",
             "acp_not_configured" => "请先添加并启用至少一个可用的 ACP 提供方，再启用 ACP。",
             "acp_agent_required" => {

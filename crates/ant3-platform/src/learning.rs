@@ -47,6 +47,9 @@ use ant3_plugin_api::learning::Evidence;
 
 impl Store {
     pub fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {
+        if !self.plugin_enabled("ant3-memory")? {
+            return Ok(Vec::new());
+        }
         let mut updates = self.database().learning_requests(run)?;
         updates.reverse();
         updates.insert(0, request.into());
@@ -71,6 +74,9 @@ impl Store {
         evidence: &Evidence,
         candidates: &[Value],
     ) -> PResult<usize> {
+        if !self.plugin_enabled("ant3-memory")? {
+            return Ok(0);
+        }
         let mut rows = Vec::new();
         for raw in candidates.iter().take(5) {
             let Ok(c) = serde_json::from_value::<Candidate>(raw.clone()) else {
@@ -145,6 +151,9 @@ impl Store {
     /// Authorization may change while a previously received snapshot is live.
     /// Never treat omission by the prompt budget as evidence of agreement.
     pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
+        if !self.plugin_enabled("ant3-knowledge")? {
+            return Ok(());
+        }
         let facts = self.database().live_workshop_facts(now() - 15_000)?;
         let mut remaining = 4096usize;
         let identity = |v: &Value| {
@@ -183,6 +192,9 @@ impl Store {
     }
 
     pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
+        if !self.plugin_enabled("ant3-memory")? {
+            return Ok(Vec::new());
+        }
         let rows = self.database().private_memory(now())?;
         let mut items = Vec::new();
         let mut bytes = 4096usize;
