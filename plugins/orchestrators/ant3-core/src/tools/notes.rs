@@ -2,7 +2,7 @@ use super::{Command, CoreHost};
 use crate::notes::NoteInput;
 use ant3_plugin_api::{
     CancellationToken,
-    tool::{Context, Error, Result, Tool, ToolOutput, ToolSpec},
+    tool::{Context, Error, Result, Tool, ToolOutput, ToolRetry, ToolSpec},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -50,7 +50,7 @@ impl Tool for NoteTool {
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         if cancel.is_cancelled() {
-            return Err(Error::new("cancelled"));
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
         }
         let command = if self.write {
             #[derive(serde::Deserialize)]
@@ -64,8 +64,9 @@ impl Tool for NoteTool {
                 #[serde(default)]
                 source_refs: Vec<String>,
             }
-            let input: Write =
-                serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+            let input: Write = serde_json::from_value(args).map_err(|_| {
+                Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments)
+            })?;
             let note = NoteInput {
                 key: input.key,
                 body: input.body,
@@ -73,14 +74,15 @@ impl Tool for NoteTool {
                 support: input.support,
                 source_refs: input.source_refs,
             };
-            note.validate()?;
+            note.validate()
+                .map_err(|error| error.before_execution(ToolRetry::CorrectArguments))?;
             Command::Note {
                 input: note,
                 key: context.operation_key("core.note.save"),
             }
         } else {
             if !args.as_object().is_some_and(|m| m.is_empty()) {
-                return Err(Error::new("invalid_arguments"));
+                return Err(Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments));
             }
             Command::Notes
         };

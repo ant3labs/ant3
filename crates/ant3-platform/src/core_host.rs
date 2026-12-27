@@ -4,7 +4,7 @@ use ant3_core::tools::{Command, CoreHost};
 use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
 use ant3_plugin_api::{
     Plugin,
-    tool::{Error, Result},
+    tool::{Error, Result, ToolRetry},
 };
 use ant3_plugin_host::{PluginGrant, PluginHost};
 use ant3_storage::error::{PResult, fault};
@@ -57,9 +57,41 @@ impl CoreHost for BoardHost {
                 limit,
                 full_report,
             } => store.result_page(run, &task_id, offset, limit, full_report),
-            Command::Note { input, key } => store.write_board_note(run, &input, &key),
+            Command::Note { input, key } => {
+                return store
+                    .write_board_note(run, &input, &key)
+                    .map_err(|fault| {
+                        let error = Error::new(fault.1);
+                        match error.code.as_str() {
+                            // Includes validation after appending resolved source links.
+                            "invalid_board_note" | "invalid_trace_reference" => {
+                                error.before_execution(ToolRetry::CorrectArguments)
+                            }
+                            _ => error,
+                        }
+                    });
+            }
             Command::Notes => store.read_board_notes(run),
-            Command::AuditReport { verdict } => store.submit_board_audit(run, &verdict),
+            Command::AuditReport { verdict } => {
+                return store.submit_board_audit(run, &verdict).map_err(|fault| {
+                    let error = Error::new(fault.1);
+                    match error.code.as_str() {
+                        "audit_run_not_authorized" | "audit_verdict_immutable" => {
+                            error.before_execution(ToolRetry::DoNotRetry)
+                        }
+                        "invalid_audit_verdict"
+                        | "audit_objectives_required"
+                        | "audit_revision_review_required"
+                        | "audit_source_review_required" => {
+                            error.before_execution(ToolRetry::CorrectArguments)
+                        }
+                        "audit_coverage_unresolved" | "audit_evidence_incomplete" => {
+                            error.before_execution(ToolRetry::SafeAfterRefresh)
+                        }
+                        _ => error,
+                    }
+                });
+            }
             Command::AuditEvidence { offset, limit } => {
                 store.board_audit_evidence(run, offset, limit)
             }

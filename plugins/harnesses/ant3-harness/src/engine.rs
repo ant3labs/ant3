@@ -1209,6 +1209,10 @@ impl Ant {
         // report and no tool call is invented. Settling first keeps every tool
         // result adjacent to the call it answers.
         if live_unreported && let Some(partial) = live.unfinished() {
+            if !partial.text.trim().is_empty() {
+                let draft: String = partial.text.chars().take(4_096).collect();
+                report.metadata["interrupted_model_draft"] = json!(draft);
+            }
             session.turns.push(Turn::Assistant(partial));
         }
         report.execution_ms = Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));

@@ -1675,6 +1675,7 @@ impl Store {
             let mut relay = None;
             let mut audit_task = None;
             let mut outcome = None;
+            let mut interrupted_root = None;
 
             if let Some(claimed) = &member.claimed {
                 let task = self.board_task(claimed)?;
@@ -1873,17 +1874,36 @@ impl Store {
                                 });
                             }
                         } else {
-                            if root == claimed
-                                && self.database().board_opportunities_active(
-                                    root,
-                                    self.database().workshop_cycle(root)?,
-                                )?
-                            {
-                                mutations.push(BoardMutation::CancelDescendants {
-                                    root: root.into(),
-                                    reason: "goal_owner_stopped".into(),
-                                    unknown_cost: settings.energy.unknown_cost,
-                                });
+                            if root == claimed {
+                                let cycle = self.database().workshop_cycle(root)?;
+                                if failed_state == "interrupted" {
+                                    let Some(checkpoint) =
+                                        self.database()
+                                            .board_interruption_checkpoint(root, &member.run)?
+                                    else {
+                                        continue;
+                                    };
+                                    interrupted_root = Some((root.to_owned(), checkpoint));
+                                    let items = self.database().board_gap_views(root, cycle)?;
+                                    if let Some(partial) = delivery::partial_report(
+                                        self,
+                                        &task,
+                                        report_value.as_ref().unwrap_or(&Value::Null),
+                                        &items,
+                                    )? {
+                                        mutations.push(BoardMutation::SetResult {
+                                            task: claimed.clone(),
+                                            report: Some(partial.to_string()),
+                                        });
+                                    }
+                                }
+                                if self.database().board_opportunities_active(root, cycle)? {
+                                    mutations.push(BoardMutation::CancelDescendants {
+                                        root: root.into(),
+                                        reason: "goal_owner_stopped".into(),
+                                        unknown_cost: settings.energy.unknown_cost,
+                                    });
+                                }
                             }
                             if claimed != root && task["workshop"]["mode"] == "swarm" {
                                 mutations.push(BoardMutation::WorkshopSignal {
@@ -1942,7 +1962,12 @@ impl Store {
                 agent: member.instance.clone(),
                 run: member.run.clone(),
             });
-            self.database().board_reconcile_mutations(mutations)?;
+            if let Some((root, checkpoint)) = interrupted_root {
+                self.database()
+                    .board_reconcile_interrupted_root(&root, &member.run, checkpoint, mutations)?;
+            } else {
+                self.database().board_reconcile_mutations(mutations)?;
+            }
             if let Some((parent, child, message)) = relay {
                 self.database().relay_board_progress(
                     &parent,

@@ -365,13 +365,67 @@ fn partial_output(report: &Value) -> Option<String> {
     })
 }
 
+fn interruption_checkpoint(tx: &Transaction<'_>, root: &str, run: &str) -> PResult<Option<i64>> {
+    let ready: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_tasks WHERE id=?1 AND run_id=?2 AND state='running')
+         AND NOT EXISTS(
+            SELECT 1 FROM board_tasks t
+            JOIN board_members m ON m.claimed_task_id=t.id AND m.run_id=t.run_id
+            JOIN runs r ON r.id=m.run_id
+            WHERE t.root_id=?1 AND t.id<>?1 AND t.state='running'
+              AND m.processed=0 AND r.state='completed'
+        )",
+        [root, run],
+        |row| row.get(0),
+    )?;
+    if !ready {
+        return Ok(None);
+    }
+    Ok(Some(tx.query_row(
+        "SELECT coalesce(max(e.seq),0) FROM board_tasks t
+         JOIN events e ON e.subject=t.id AND e.kind='board.task_settled'
+         WHERE t.root_id=?1",
+        [root],
+        |row| row.get(0),
+    )?))
+}
+
 impl crate::Database {
     pub fn board_unprocessed_members(&self) -> PResult<Vec<UnprocessedMember>> {
         self.transaction(super::board::unprocessed_members)
     }
 
     pub fn board_reconcile_mutations(&self, mutations: Vec<BoardMutation>) -> PResult<()> {
+        self.reconcile_board_mutations(mutations, None)
+    }
+
+    pub fn board_interruption_checkpoint(&self, root: &str, run: &str) -> PResult<Option<i64>> {
+        self.transaction(|tx| interruption_checkpoint(tx, root, run))
+    }
+
+    pub fn board_reconcile_interrupted_root(
+        &self,
+        root: &str,
+        run: &str,
+        checkpoint: i64,
+        mutations: Vec<BoardMutation>,
+    ) -> PResult<()> {
+        self.reconcile_board_mutations(mutations, Some((root, run, checkpoint)))
+    }
+
+    fn reconcile_board_mutations(
+        &self,
+        mutations: Vec<BoardMutation>,
+        interrupted_root: Option<(&str, &str, i64)>,
+    ) -> PResult<()> {
         self.immediate_transaction(|tx| {
+            // Leave the root member unprocessed if a child finished or was
+            // reconciled while Platform was assembling the partial report.
+            if let Some((root, run, checkpoint)) = interrupted_root
+                && interruption_checkpoint(tx, root, run)? != Some(checkpoint)
+            {
+                return Ok(());
+            }
             for mutation in mutations {
                 apply(tx, mutation)?;
             }

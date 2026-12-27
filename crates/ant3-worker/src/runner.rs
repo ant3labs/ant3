@@ -1172,7 +1172,7 @@ pub(super) async fn execute(
         json!("Continue from the saved model step.")
     } else if work["wait_reason"] == "model_recovery" {
         json!(
-            "The previous model response was interrupted. Continue this task from its recorded results and any useful draft text. Complete only outstanding work, and do not repeat effects that already have receipts."
+            "The previous model response was interrupted. Continue this task from its recorded results and any useful draft text. Complete only outstanding work, and do not repeat effects that already have receipts. For a long deliverable, save one section at a time using an authorized writing tool, then give a short summary."
         )
     } else {
         json!(

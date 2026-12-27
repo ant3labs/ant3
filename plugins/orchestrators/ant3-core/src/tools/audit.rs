@@ -2,7 +2,7 @@ use super::{Command, CoreHost};
 use crate::limits::AUDIT_EVIDENCE_PAGE_CHARS as EVIDENCE_LIMIT;
 use ant3_plugin_api::{
     CancellationToken,
-    tool::{Context, Error, Observation, Result, Tool, ToolOutput, ToolSpec},
+    tool::{Context, Error, Observation, Result, Tool, ToolOutput, ToolRetry, ToolSpec},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -64,25 +64,25 @@ impl Tool for AuditTool {
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         if cancel.is_cancelled() {
-            return Err(Error::new("cancelled"));
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
         }
         let command = if self.write {
             Command::AuditReport { verdict: args }
         } else {
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let Some(limit) = args["limit"].as_u64() else {
-                return Err(Error::new("invalid_arguments"));
+                return Err(Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments));
             };
             Command::AuditEvidence {
                 offset,
                 limit: limit as usize,
             }
         };
-        let content = self.host.execute(command).map_err(|e| match e.code.as_str() {
-            "audit_objectives_required" => Error::new(e.code).explain("L4 requires objectives and evidence for each goal, including applicable authorization and risk checks.",Value::Null),
-            "audit_revision_review_required" => Error::new(e.code).explain("Compare the published revision against the prior artifact. Include objectives with concrete evidence for the requested change and regression checks. Use unknown for missing evidence.",Value::Null),
-            "audit_source_review_required" => Error::new(e.code).explain("Include source_review describing actual source support and material gaps before passing.",Value::Null),
-            _ => Error::new(e.code),
+        let content = self.host.execute(command).map_err(|error| match error.code.as_str() {
+            "audit_objectives_required" => error.explain("L4 requires objectives and evidence for each goal, including applicable authorization and risk checks.",Value::Null),
+            "audit_revision_review_required" => error.explain("Compare the published revision against the prior artifact. Include objectives with concrete evidence for the requested change and regression checks. Use unknown for missing evidence.",Value::Null),
+            "audit_source_review_required" => error.explain("Include source_review describing actual source support and material gaps before passing.",Value::Null),
+            _ => error,
         })?;
         Ok(ToolOutput {
             content,

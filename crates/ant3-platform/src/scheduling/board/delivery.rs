@@ -153,6 +153,15 @@ pub(super) fn partial_report(
     }
     let mut output = String::from("Partial results · some work could not be completed");
     let mut has_evidence = false;
+    if let Some(draft) = report["output"]
+        .as_str()
+        .filter(|draft| !draft.trim().is_empty() && report["partial_delivery"].is_null())
+        .or_else(|| report["metadata"]["interrupted_model_draft"].as_str())
+    {
+        has_evidence = true;
+        let excerpt: String = draft.chars().take(4_096).collect();
+        output.push_str(&format!("\n\nDraft at interruption\n{excerpt}"));
+    }
     for child in &children {
         let title = child["title"].as_str().unwrap_or_default();
         if child["state"] == "completed" {

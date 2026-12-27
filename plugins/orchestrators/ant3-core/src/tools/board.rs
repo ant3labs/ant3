@@ -4,7 +4,7 @@ use crate::protocol::board::{PORTABLE_TOOLS, REQUIRED_TOOLS};
 use crate::traces::TraceInput;
 use ant3_plugin_api::{
     CancellationToken,
-    tool::{Context, Error, Result, Tool, ToolOutput, ToolSpec},
+    tool::{Context, Error, Result, Tool, ToolOutput, ToolRetry, ToolSpec},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -177,16 +177,18 @@ impl Tool for BoardTool {
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         if cancel.is_cancelled() {
-            return Err(Error::new("cancelled"));
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
         }
+        let invalid_arguments =
+            || Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments);
         let command = match self.kind {
             0 => {
                 let input: Page =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 let neighborhood = match input.scope.as_deref() {
                     None | Some("neighborhood") => true,
                     Some("all") => false,
-                    _ => return Err(Error::new("invalid_arguments")),
+                    _ => return Err(invalid_arguments()),
                 };
                 Command::BoardView {
                     offset: input.offset,
@@ -196,14 +198,14 @@ impl Tool for BoardTool {
             }
             1 => {
                 let input: Claim =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 Command::Claim {
                     task_id: input.task_id,
                 }
             }
             2 => {
                 let input: Split =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 let portable = input
                     .tasks
                     .iter()
@@ -248,7 +250,7 @@ impl Tool for BoardTool {
             }
             4 => {
                 let input: Progress =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 Command::Progress {
                     message: input.message,
                     key: context.operation_key(&self.spec().name),
@@ -257,19 +259,19 @@ impl Tool for BoardTool {
             5 => {
                 let min = match args.get("min_strength") {
                     None => None,
-                    Some(v) => Some(v.as_f64().ok_or_else(|| Error::new("invalid_arguments"))?),
+                    Some(v) => Some(v.as_f64().ok_or_else(invalid_arguments)?),
                 };
                 if args
                     .as_object()
                     .is_some_and(|m| m.keys().any(|k| k != "min_strength"))
                 {
-                    return Err(Error::new("invalid_arguments"));
+                    return Err(invalid_arguments());
                 }
                 Command::Traces { minimum: min }
             }
             6 => {
                 let input: TraceDeposit =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 Command::Trace {
                     input: TraceInput {
                         key: input.key,
@@ -282,25 +284,27 @@ impl Tool for BoardTool {
             7 => {
                 // The successful tool receipt is part of this Run's report.
                 if !matches!(args["kind"].as_str(), Some("delivery" | "review")) {
-                    return Err(Error::new("invalid_arguments"));
+                    return Err(invalid_arguments());
                 }
                 let mut receipt = json!({"kind":args["kind"]});
                 if !args["summary"].is_null() {
                     let summary = args["summary"].as_str().unwrap_or_default().trim();
                     if summary.is_empty() || summary.chars().count() > 240 {
-                        return Err(Error::new("invalid_arguments"));
+                        return Err(invalid_arguments());
                     }
                     receipt["summary"] = json!(summary);
                 }
                 if let Some(refs) = args.get("source_refs") {
-                    let refs: Vec<String> = serde_json::from_value(refs.clone()).map_err(|_| Error::new("invalid_source_reference"))?;
+                    let refs: Vec<String> = serde_json::from_value(refs.clone()).map_err(|_| {
+                        Error::new("invalid_source_reference").before_execution(ToolRetry::CorrectArguments)
+                    })?;
                     receipt["source_refs"] = json!(refs);
                 }
                 Command::Delivery { receipt }
             }
             8 => {
                 let action =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 Command::Swarm {
                     action,
                     key: context.operation_key("core.swarm.manage"),
@@ -308,7 +312,7 @@ impl Tool for BoardTool {
             }
             _ => {
                 let input: ResultPage =
-                    serde_json::from_value(args).map_err(|_| Error::new("invalid_arguments"))?;
+                    serde_json::from_value(args).map_err(|_| invalid_arguments())?;
                 Command::ResultPage {
                     task_id: input.task_id,
                     offset: input.offset,

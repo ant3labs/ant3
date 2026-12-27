@@ -199,9 +199,30 @@ fn model_recovery_deadline(details: &Value, attempts: u64, at: i64) -> Option<i6
 fn has_unconfirmed_effects(report: &Value) -> bool {
     report["observations"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
-            item["receipt"]["effect"] == "unknown" || item["receipt"]["execution"] == "unknown"
+            item["receipt"]["execution"] == "unknown"
+                || (item["receipt"]["effect"] == "unknown" && !legacy_core_rejection(item))
         })
     })
+}
+
+// Older Core tools emitted dispatched/unknown for these preflight failures.
+// Require matching output and receipt evidence for the exact tool and error.
+// Other unknown effects remain unresolved even across delivery checkpoints.
+fn legacy_core_rejection(item: &Value) -> bool {
+    let receipt = &item["receipt"];
+    let output = &item["output"];
+    let code = receipt["error"]["code"].as_str();
+    receipt["execution"] == "dispatched"
+        && receipt["outcome"] == "error"
+        && receipt["command_started"].is_null()
+        && output["changed"] == false
+        && output["content"]["error"].as_str() == code
+        && matches!(
+            (item["call"]["name"].as_str(), code),
+            (Some("core.swarm.manage"), Some("invalid_arguments"))
+                | (Some("core.note.save"), Some("invalid_board_note"))
+                | (Some("core.audit.submit"), Some("audit_run_not_authorized"))
+        )
 }
 
 fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<Value> {
@@ -211,6 +232,11 @@ fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<V
         .unwrap_or(Value::Null);
     if let Some(attempts) = previous["model_recovery_attempts"].as_u64() {
         current["model_recovery_attempts"] = json!(attempts);
+    }
+    if current["metadata"]["interrupted_model_draft"].is_null()
+        && let Some(draft) = previous["metadata"]["interrupted_model_draft"].as_str()
+    {
+        current["metadata"]["interrupted_model_draft"] = json!(draft);
     }
     if let Some(mut observations) = previous["observations"].as_array().cloned() {
         if let Some(current_observations) = current["observations"].as_array() {
