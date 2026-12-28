@@ -14,7 +14,7 @@
 | `HarnessRequest` | 携带授权后的 `Registry`、SessionStore、会话 ID、输入事件、模型 ID、取消令牌和执行选项 |
 | `HarnessCapabilities` | 声明会话恢复、取消、计时器、用户输入、模型选择和工具执行能力 |
 | `HarnessRequirements` | 描述当前 Run 必须满足的能力，执行前由后端校验 |
-| `NativeHarnessBackend` | 用 `ant3::Ant` 执行现有单 Agent 循环，保留上下文、计时器、用户输入、工具历史压缩和 Provider 管理上下文配置 |
+| `NativeHarnessBackend` | 用 `ant3::Ant` 执行现有单 Agent 循环，保留上下文配置透传、计时器、用户输入和工具历史压缩 |
 
 ```mermaid
 flowchart LR

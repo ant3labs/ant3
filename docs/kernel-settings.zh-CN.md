@@ -32,6 +32,12 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | energy.unknown_cost | 1500 | 0–1000000。没有用量时的结算值，也供新协作检查估算成本。 |
 | energy.complete_refund | 500 | 0–1000000。完成贡献的返还。 |
 | energy.accept_refund | 4000 | 0–1000000。独立验收通过的返还。 |
+| context.default_window_tokens | 128000 | 模型未配置 `context_window_tokens` 时的默认上下文窗口，按 Token 计。 |
+| context.trigger_percent | 80 | 1–99。占用达到窗口的该百分比时触发摘要压缩，必须高于目标线。 |
+| context.target_percent | 60 | 压缩后的目标百分比，必须低于触发线。 |
+| context.summary_tokens | 8192 | 单次摘要输出上限，不超过输出预留。 |
+| context.output_reserve_tokens | 8192 | 模型未配置 `max_output_tokens` 时的输出预留，受触发线约束。 |
+| context.keep_recent_exchanges | 2 | 最近保留不摘要的完整交换单元数量。 |
 
 **协作、认领、探索分别控制三个环节。** 可以只开协作。模型仍能在共享工作坊发布、认领和释放缺口。自选开启时，未分派的协作任务由待命实例按经验、成本、信息素和拥挤程度竞争。自选没有合适实例时任务可能等待，检查 `GET /api/v1/swarm/pool`、模型和工具权限。待命上限不等于实际启动的模型请求数。无需为自选同时开启探索。
 
@@ -92,13 +98,15 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | 模型环境 | ANT3_{OPENAI_COMPATIBLE,OPENAI_RESPONSES,ANTHROPIC}_{MODEL,BASE_URL,API_KEY}，按协议展开为九项。Codex 可从配置指定的环境变量读取凭据。 |
 | 选型 | ANT3_ROUTER_PROTOCOL、ANT3_ROUTER_MODEL、ANT3_ROUTER_BASE_URL、ANT3_ROUTER_API_KEY、ANT3_ROUTER_MIN_CONFIDENCE。未指定独立服务时使用默认模型。bailian-decision 可回退到 DASHSCOPE_API_KEY，最低置信度默认 0。 |
 | 检索与命令 | ANT3_SEARCH_URL、ANT3_SEARCH_API_URL、ANT3_SEARCH_API_KEY、ANT3_WEB_PROXY、ANT3_SHELL_CWD。未设置 `ANT3_SEARCH_API_URL` 时，已保存的 DeepSeek 官方模型服务密钥供显式 `engine="deepseek"`（旧 `engine="api"` 仍兼容）调用 `/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先。ANT3_WORKSPACE 是命令运行时提供的工作目录。外部执行器环境按继承名单传递。 |
-| 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。主执行使用提供方上下文管理、compact_tool_history_v1 和 lean_web_history。compact_web_history_v1/v2/v3、stable_web_history 保留历史会话解释能力。 |
+| 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。上下文预算、确定性历史裁剪和摘要压缩统一由 Harness 内核执行；全局参数来自 `Settings.context`，可用 `--kernel context.default_window_tokens=...` 等键或设置 API 修改，模型服务 `options.context_window_tokens` / `options.max_output_tokens` 提供每模型原始限制。 |
 | 编译特性 | ant3-computer-use/native、ant3-mcp/mcp 提供平台能力。debug_assertions 区分开发者页面和遥测配置。 |
 | 固定边界 | 实例配额、分解深度、单次工作坊容量和重试上限见[内核常量](../plugins/orchestrators/ant3-core/src/limits.rs)。执行并发、单根协作宽度和待命池使用 settings，可通过 `--kernel` 或设置 API 修改。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
 
 ## 升级与检查
 
 数据库版本 44 移除 self_select.idle_burn_per_min、self_select.colony_budget、energy.reserve、energy.tokens_per_energy。待命不计费，派发检查可用余额，模型按输入加输出 Token 计费。历史结算保留。写入已删除的字段会报错。旧程序无法打开升级后的数据库，回滚需要对应备份。
+
+数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

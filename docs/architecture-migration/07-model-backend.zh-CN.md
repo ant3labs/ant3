@@ -35,7 +35,7 @@ plugins/models/ant3-models/
     └── bailian_decision.rs     System One 请求传输
 ```
 
-每种对话协议分别维护请求编码、完整响应解码、流式事件处理，复用 HTTP 与 SSE 传输。Bailian System One 的 HTTP 请求及响应读取归模型插件，Preset 候选构造、概率校验及选型证据归 Platform 的路由适配器，随 Core 编排迁移继续收口。原生 Harness 中的 ModelInput、ModelReply、Turn、TokenUsage、ContextBudget、LiveOutput 和 Model trait 提炼至 [Plugin API model 模块](../../crates/ant3-plugin-api/src/model.rs)，Harness 重导出 Model 作为 ModelBackend 的同一类型。会话历史压缩、模型请求记录、执行回执仍由 Harness 管理。
+每种对话协议分别维护请求编码、完整响应解码、流式事件处理，复用 HTTP 与 SSE 传输。Bailian System One 的 HTTP 请求及响应读取归模型插件，Preset 候选构造、概率校验及选型证据归 Platform 的路由适配器，随 Core 编排迁移继续收口。原生 Harness 中的 ModelInput、ModelReply、Turn、TokenUsage、ModelContextLimits、LiveOutput 和 Model trait 提炼至 [Plugin API model 模块](../../crates/ant3-plugin-api/src/model.rs)，Harness 重导出 Model 作为 ModelBackend 的同一类型。ContextSettings 作为配置输入从宿主透传，ContextBudget 的推导、会话历史压缩、模型请求记录和执行回执由 Harness 管理。
 
 ## 运行关系
 
@@ -51,7 +51,7 @@ flowchart TB
     end
     subgraph api["Plugin API"]
         M["ModelBackend"]
-        L["ModelInput / ModelReply<br/>LiveOutput / ContextBudget"]
+        L["ModelInput / ModelReply<br/>LiveOutput / ModelContextLimits"]
         M --- L
     end
     subgraph plugins["plugins/models/ant3-models"]

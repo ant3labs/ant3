@@ -54,6 +54,7 @@ pub struct ExecutionSettings {
     pub collaboration_guidance: String,
     pub core_enabled: bool,
     pub unknown_energy_cost: i64,
+    pub context: ant3_plugin_api::model::ContextSettings,
 }
 
 #[derive(Clone, Debug)]

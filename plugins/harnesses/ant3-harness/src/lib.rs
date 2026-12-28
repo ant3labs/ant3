@@ -46,7 +46,8 @@ pub struct Request {
     pub text: String,
 }
 pub use ant3_plugin_api::model::{
-    LiveOutput, ModelBackend as Model, ModelInput, ModelReply, TokenUsage, Turn,
+    ContextSettings, LiveOutput, ModelBackend as Model, ModelContextLimits, ModelInput, ModelReply,
+    TokenUsage, Turn,
 };
 pub trait Source: Send + Sync {
     fn name(&self) -> &str;
@@ -217,14 +218,9 @@ impl HarnessBackend for NativeHarnessBackend {
                 timeout: request.limits.timeout,
             },
         )
+        .with_context_settings(request.context)
         .with_task_context(request.task_context)
         .with_cache_scope(request.cache_scope.as_deref());
-        if request.provider_managed_context {
-            harness = harness.with_provider_managed_context();
-        }
-        if request.compact_tool_history {
-            harness = harness.with_compact_tool_history();
-        }
         if request.timer_wait {
             harness = harness.with_timer_wait();
         }

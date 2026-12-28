@@ -8,7 +8,9 @@ pub use ant3_plugin_api::CancellationToken;
 use ant3_plugin_api::orchestrator::{Orchestrator, PresetRouter};
 use ant3_plugin_api::{
     API_VERSION, Capability, Plugin, PluginKind, PluginManifest, PluginState, Result,
-    model::{ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply, ModelServiceError},
+    model::{
+        LiveOutput, ModelBackend, ModelContextLimits, ModelInput, ModelReply, ModelServiceError,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -571,8 +573,8 @@ impl HostedModel {
 
 #[async_trait::async_trait]
 impl ModelBackend for HostedModel {
-    fn context_budget(&self) -> ContextBudget {
-        self.backend.context_budget()
+    fn context_limits(&self) -> ModelContextLimits {
+        self.backend.context_limits()
     }
     fn metadata(&self) -> Value {
         self.backend.metadata()

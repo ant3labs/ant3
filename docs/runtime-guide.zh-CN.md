@@ -375,11 +375,13 @@ sequenceDiagram
 
 对应代码：[context.rs](../plugins/harnesses/ant3-harness/src/context.rs) 与 [session.rs](../plugins/harnesses/ant3-harness/src/session.rs) 的 `project`。
 
-单独嵌入 `ant3` 时，内核默认负责上下文预算与压缩。平台 Worker 通过 `Ant::with_provider_managed_context()` 将上下文管理交给供应商。生成上限优先采用单次调用指定的值，其次采用模型服务配置的 `max_output_tokens`。两处都未设置时，OpenAI-compatible 和 Responses 请求省略该字段，由服务端决定上限。Anthropic 协议必填的 `max_tokens` 使用上下文输出预留作为兜底。
+上下文预算和压缩始终由 Harness 内核负责，宿主只提供配置值。全局配置来自 `Settings.context`（`default_window_tokens`、`trigger_percent`、`target_percent`、`summary_tokens`、`output_reserve_tokens`、`keep_recent_exchanges`），每个模型服务可通过 `context_window_tokens` 和 `max_output_tokens` 覆盖原始限制。模型适配器只通过 `Model::context_limits()` 上报 `ModelContextLimits`，有效 `ContextBudget` 由内核合并、校验和推导。
 
-Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 file.read、file.grep、file.find、shell.run、web.search 和 web.read 的回执，超过 192 KiB 后将较早的大段输出改为预览。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。该阈值只用于选择历史预览，不限制整个请求大小。网页预览保留来源、指纹和原文位置。请求记录保存预览规则版本，旧记录按各自版本回放。
+生成上限优先采用单次调用指定的值，其次采用模型服务配置的 `max_output_tokens`。两处都未设置时，OpenAI-compatible 和 Responses 请求省略该字段，由服务端决定上限。Anthropic 协议必填的 `max_tokens` 使用适配器自己的 8,192 兜底值。
 
-内核负责预算时，默认配置是 128,000 Token 窗口，80% 触发，尝试压到 60%，为输出预留 8,192 Token，摘要最多 8,192 Token，保留最近两个完整交换单元。模型适配器或宿主可以覆盖这些值。
+每次请求都使用同一条当前投影：从最近一轮向前累计 `file.read`、`file.grep`、`file.find`、`shell.run` 的回执，超过 192 KiB 后将较早的大段输出改为预览；网页回执使用稳定预览；相同载荷改为引用；发给模型的网页内容移除 digest。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。请求记录不再保存投影策略开关，也不保留旧投影实现的回放兼容；存储升级会清空旧会话检查点。
+
+预算触发线、目标线、摘要上限、输出预留和保留交换数均由外部配置提供；内核校验 `0 < target_percent < trigger_percent < 100`、输出预留小于窗口且覆盖摘要上限等约束。模型适配器或宿主覆盖的只是原始窗口和输出限制，策略推导与执行仍在 [context.rs](../plugins/harnesses/ant3-harness/src/context.rs)。
 
 这里的“交换单元”不是固定的一问一答：一条助手工具调用和对应的所有结果也构成一个完整边界，所以长工具循环中也可以压缩。不能把一个调用与它的结果拆开，只保留其中一半。
 
@@ -413,7 +415,7 @@ Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 
 
 [打开源码](../plugins/harnesses/ant3-harness/src/engine.rs)。这是整套代码最重要的阅读入口。
 
-`Ant` 持有注册表、运行限制、诊断缓冲和可选上下文预算。`run_session` 依次处理准入、提示词、模型循环、工具执行、收尾。`parallel_allowed` 判断并行资格；`execute_call` 统一执行工具并处理期限与取消；`run` 是一次性会话的便捷包装；`remaining` 计算剩余时间；`loaded_tool_names` 从回执恢复已加载工具。
+`Ant` 持有注册表、运行限制、诊断缓冲和外部传入的 `ContextSettings`，并按当前模型限制解析出有效预算。`run_session` 依次处理准入、提示词、模型循环、工具执行、收尾。`parallel_allowed` 判断并行资格；`execute_call` 统一执行工具并处理期限与取消；`run` 是一次性会话的便捷包装；`remaining` 计算剩余时间；`loaded_tool_names` 从回执恢复已加载工具。
 
 默认限制是 256 个普通模型轮次、1,024 次工具调用、3,600 秒运行时间。它们是限制，不是建议每次都用完；已开始的工具仍遵守前述协作取消边界。
 
@@ -439,13 +441,13 @@ Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 
 
 [打开源码](../plugins/harnesses/ant3-harness/src/session.rs)。实现会话结构、内存存储、历史重建、分支、压缩投影和故障收尾。
 
-`checkpoint` 将新事实封成增量事件，再按期望版本保存。`seal` / `validate_append` 阻止改写已有历史；`request_input` 重建当时模型请求；`recover_interrupted` 处理已经失去执行者的运行。
+`checkpoint` 将新事实封成增量事件，再按期望版本保存。`seal` / `validate_append` 阻止改写已有历史；`request_input` 重建当时模型请求；`recover_interrupted` 处理已经失去执行者的运行。会话格式只接受当前版本；存储升级会清理旧会话和运行态数据。
 
 本文件定义存储规则但不绑定数据库。`MemorySessionStore` 只在内存里保存；真正持久化需要宿主提供 `SessionStore`。数据格式版本与业务 App 版本是不同概念，遇到不支持的新会话格式会拒绝读取。
 
 ### `context.rs`：上下文预算与摘要方案
 
-[打开源码](../plugins/harnesses/ant3-harness/src/context.rs)。`ContextBudget` 存预算；`used_tokens` 算占用；`plan` 找可以摘要的完整历史前缀；`proposed` 验证摘要。它负责计算和规划，真正模型调用仍在 `engine.rs`。
+[打开源码](../plugins/harnesses/ant3-harness/src/context.rs)。`ContextBudget::resolve` 从 `ContextSettings` 和 `ModelContextLimits` 推导并校验有效预算；`project` 执行唯一的当前确定性裁剪；`used_tokens` 算占用；`plan` 找可以摘要的完整历史前缀；`proposed` 验证摘要。它负责计算和规划，真正模型调用仍在 `engine.rs`。
 
 ### `skills.rs`：说明书与参考资源
 

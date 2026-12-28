@@ -3,7 +3,9 @@ use crate::config::{ModelOptions, mapped_reasoning_effort};
 use ant3_plugin_api::error::{PResult, fault};
 use ant3_plugin_api::{
     CancellationToken,
-    model::{CapacitySettings, ContextBudget, LiveOutput, ModelBackend, ModelInput, ModelReply},
+    model::{
+        CapacitySettings, LiveOutput, ModelBackend, ModelContextLimits, ModelInput, ModelReply,
+    },
     tool::Result,
 };
 use serde_json::{Value, json};
@@ -158,20 +160,17 @@ impl ModelBackend for Provider {
     fn capacity_group(&self) -> Option<&str> {
         Some(self.capacity_group())
     }
-    fn context_budget(&self) -> ContextBudget {
-        let mut budget = ContextBudget::default();
-        if let Some(window) = self.options.context_window_tokens {
-            budget.window_tokens = window;
+    fn context_limits(&self) -> ModelContextLimits {
+        ModelContextLimits {
+            window_tokens: self.options.context_window_tokens,
+            max_output_tokens: self.options.max_output_tokens,
         }
-        budget
     }
 
     fn metadata(&self) -> Value {
         json!({"protocol":self.protocol,"model":self.model,"base_url":self.base,
             "stream":false,"reasoning_effort":self.reasoning_effort,
-            "input_types":&self.options.input_types,
-            "max_output_tokens":self.options.max_output_tokens,
-            "output_reserve_tokens":self.context_budget().output_reserve_tokens})
+            "input_types":&self.options.input_types})
     }
     async fn complete(
         &self,

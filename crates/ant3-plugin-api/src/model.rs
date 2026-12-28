@@ -168,62 +168,58 @@ pub struct TransportAttempt {
     started: Instant,
 }
 
-pub const CONTEXT_WINDOW_TOKENS: usize = 128_000;
-pub const CONTEXT_TRIGGER_PERCENT: usize = 80;
-pub const CONTEXT_TARGET_PERCENT: usize = 60;
-pub const CONTEXT_SUMMARY_TOKENS: usize = 8_192;
-pub const CONTEXT_OUTPUT_RESERVE_TOKENS: usize = 8_192;
-pub const CONTEXT_KEEP_RECENT_EXCHANGES: usize = 2;
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContextBudget {
-    pub window_tokens: usize,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ContextSettings {
+    pub default_window_tokens: usize,
     pub trigger_percent: usize,
     pub target_percent: usize,
-    pub max_summary_tokens: usize,
+    pub summary_tokens: usize,
     pub output_reserve_tokens: usize,
     pub keep_recent_exchanges: usize,
 }
-impl Default for ContextBudget {
+impl Default for ContextSettings {
     fn default() -> Self {
         Self {
-            window_tokens: CONTEXT_WINDOW_TOKENS,
-            trigger_percent: CONTEXT_TRIGGER_PERCENT,
-            target_percent: CONTEXT_TARGET_PERCENT,
-            max_summary_tokens: CONTEXT_SUMMARY_TOKENS,
-            output_reserve_tokens: CONTEXT_OUTPUT_RESERVE_TOKENS,
-            keep_recent_exchanges: CONTEXT_KEEP_RECENT_EXCHANGES,
+            default_window_tokens: 128_000,
+            trigger_percent: 80,
+            target_percent: 60,
+            summary_tokens: 8_192,
+            output_reserve_tokens: 8_192,
+            keep_recent_exchanges: 2,
         }
     }
 }
-impl ContextBudget {
+impl ContextSettings {
     pub fn validate(&self) -> Result<()> {
-        if self.window_tokens == 0
-            || self.window_tokens > 100_000_000
-            || self.max_summary_tokens == 0
+        if self.default_window_tokens == 0
+            || self.default_window_tokens > 100_000_000
+            || self.summary_tokens == 0
             || self.keep_recent_exchanges == 0
             || self.target_percent == 0
             || self.target_percent >= self.trigger_percent
             || self.trigger_percent >= 100
-            || self.output_reserve_tokens >= self.window_tokens
-            || self.max_summary_tokens > self.output_reserve_tokens
-            || self.max_summary_tokens >= self.target_tokens()
-            || self.trigger_tokens() > self.input_limit()
+            || self.output_reserve_tokens >= self.default_window_tokens
+            || self.summary_tokens > self.output_reserve_tokens
+            || self.summary_tokens >= self.default_window_tokens * self.target_percent / 100
+            || self.default_window_tokens * self.trigger_percent / 100
+                > self
+                    .default_window_tokens
+                    .saturating_sub(self.output_reserve_tokens)
         {
-            return Err(Error::new("invalid_context_budget"));
+            return Err(Error::new("invalid_context_settings"));
         }
         Ok(())
     }
-    pub fn trigger_tokens(&self) -> usize {
-        self.window_tokens * self.trigger_percent / 100
-    }
-    pub fn target_tokens(&self) -> usize {
-        self.window_tokens * self.target_percent / 100
-    }
-    pub fn input_limit(&self) -> usize {
-        self.window_tokens
-            .saturating_sub(self.output_reserve_tokens)
-    }
+}
+
+/// Raw per-model limits reported by model adapters. The harness derives the
+/// effective context budget from these values and host settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelContextLimits {
+    pub window_tokens: Option<usize>,
+    pub max_output_tokens: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -263,8 +259,8 @@ pub struct ModelInput {
 }
 #[async_trait]
 pub trait ModelBackend: Send + Sync {
-    fn context_budget(&self) -> ContextBudget {
-        ContextBudget::default()
+    fn context_limits(&self) -> ModelContextLimits {
+        ModelContextLimits::default()
     }
     /// Non-secret adapter identity/settings for request reconstruction and Trace.
     fn metadata(&self) -> Value {

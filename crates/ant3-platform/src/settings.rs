@@ -43,6 +43,7 @@ pub struct Settings {
     pub energy: EnergySettings,
     pub acp_default_models: BTreeMap<String, String>,
     pub ant_permissions: AntPermissions,
+    pub context: ant3_plugin_api::model::ContextSettings,
 }
 
 impl Default for Settings {
@@ -67,6 +68,7 @@ impl Default for Settings {
                 worker: rights,
                 soldier: rights,
             },
+            context: ant3_plugin_api::model::ContextSettings::default(),
         }
     }
 }
@@ -217,6 +219,7 @@ impl Settings {
                 "energy" => settings.energy = serde_json::from_str(body)?,
                 "acp_default_models" => settings.acp_default_models = serde_json::from_str(body)?,
                 "ant_permissions" => settings.ant_permissions = serde_json::from_str(body)?,
+                "context" => settings.context = serde_json::from_str(body)?,
                 _ => {}
             }
         }
@@ -246,6 +249,7 @@ impl Settings {
                 "acp_default_models",
                 serde_json::to_value(&self.acp_default_models)?,
             ),
+            ("context", serde_json::to_value(&self.context)?),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_string()))
@@ -261,6 +265,9 @@ impl Settings {
     }
     pub fn validate(&self) -> PResult<()> {
         self.default_work_kind()?;
+        self.context
+            .validate()
+            .map_err(|_| fault(400, "invalid_context_settings"))?;
         self.collaboration_preferences.validate()?;
         if self.acp_default_models.iter().any(|(executor, model)| {
             !valid_name(executor)
@@ -317,6 +324,7 @@ impl Settings {
             "energy": self.energy,
             "acp_default_models": self.acp_default_models,
             "ant_permissions": self.ant_permissions,
+            "context": self.context,
         })
     }
 }

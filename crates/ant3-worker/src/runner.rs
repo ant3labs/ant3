@@ -157,8 +157,8 @@ impl Model for StreamingModel {
         metadata["stream"] = json!(true);
         metadata
     }
-    fn context_budget(&self) -> ant3::context::ContextBudget {
-        self.provider.context_budget()
+    fn context_limits(&self) -> ant3::ModelContextLimits {
+        self.provider.context_limits()
     }
     async fn complete(
         &self,
@@ -725,8 +725,7 @@ pub(super) async fn execute(
                 cache_scope: None,
                 timer_wait: false,
                 user_input: false,
-                provider_managed_context: false,
-                compact_tool_history: false,
+                context: settings.context.clone(),
                 requirements: HarnessRequirements {
                     session_resume: true,
                     cancellation: true,
@@ -1197,8 +1196,7 @@ pub(super) async fn execute(
             cache_scope,
             timer_wait: interactive,
             user_input: interactive,
-            provider_managed_context: true,
-            compact_tool_history: true,
+            context: settings.context.clone(),
             requirements: HarnessRequirements {
                 session_resume: true,
                 cancellation: true,

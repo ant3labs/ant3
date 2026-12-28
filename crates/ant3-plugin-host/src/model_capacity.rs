@@ -3,9 +3,9 @@
 use ant3_plugin_api::{
     CancellationToken,
     model::{
-        CapacityAdmission, CapacityWait, CapacityWaitReason, ContextBudget,
-        DEFAULT_EXECUTION_SLOTS, FailureKind, LiveOutput, ModelBackend, ModelInput, ModelPurpose,
-        ModelReply, ModelServiceError,
+        CapacityAdmission, CapacityWait, CapacityWaitReason, DEFAULT_EXECUTION_SLOTS, FailureKind,
+        LiveOutput, ModelBackend, ModelContextLimits, ModelInput, ModelPurpose, ModelReply,
+        ModelServiceError,
     },
     tool::{Error, Result},
 };
@@ -383,8 +383,8 @@ impl ModelBackend for ScheduledModel {
     fn metadata(&self) -> Value {
         self.inner.metadata()
     }
-    fn context_budget(&self) -> ContextBudget {
-        self.inner.context_budget()
+    fn context_limits(&self) -> ModelContextLimits {
+        self.inner.context_limits()
     }
     fn capacity_group(&self) -> Option<&str> {
         Some(&self.group)

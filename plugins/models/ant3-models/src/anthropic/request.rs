@@ -1,4 +1,4 @@
-use ant3_plugin_api::model::{ModelBackend, ModelInput};
+use ant3_plugin_api::model::ModelInput;
 
 use crate::{
     Provider,
@@ -76,7 +76,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
             history.push(message);
         }
     }
-    let max_tokens = limit.unwrap_or(provider.context_budget().output_reserve_tokens as u64);
+    let max_tokens = limit.unwrap_or(8_192);
     let mut body = json!({"model":provider.model,"system":input.system,"messages":history,
                     "max_tokens":max_tokens,"stream":false});
     let reasoning_budget = max_tokens

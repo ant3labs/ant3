@@ -100,8 +100,7 @@ pub struct HarnessRequest {
     pub cache_scope: Option<String>,
     pub timer_wait: bool,
     pub user_input: bool,
-    pub provider_managed_context: bool,
-    pub compact_tool_history: bool,
+    pub context: crate::model::ContextSettings,
     pub requirements: HarnessRequirements,
 }
 

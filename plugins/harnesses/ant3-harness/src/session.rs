@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 /// Shape of a durable checkpoint. A store that meets a newer value must refuse
 /// it rather than guess at fields it does not know.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 /// Immutable checkpoint delta. Its index is the stable event cursor. Replay
 /// never invokes a model, tool, observer or transport.
@@ -46,24 +46,6 @@ pub struct Compaction {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RequestRecord {
-    /// Replay the same bounded tool history used when admitting this request.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact_tool_history_v1: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact_tool_history_v2: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact_web_history_v1: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact_web_history_v2: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact_web_history_v3: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stable_web_history: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub lean_web_history: bool,
-    /// Web evidence identifiers are model-facing; raw content digests stay in tool receipts.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub source_reference_projection: bool,
     /// None for a normal reply; internal requests are also durable and replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
@@ -328,7 +310,7 @@ impl Session {
     /// Refuse a checkpoint written by a newer harness. Reading an unknown shape
     /// as if it were current would corrupt history, so the caller fails instead.
     pub fn ensure_supported(&self) -> Result<()> {
-        if self.format_version > FORMAT_VERSION {
+        if self.format_version != 0 && self.format_version != FORMAT_VERSION {
             return Err(Error::new("session_format_unsupported"));
         }
         Ok(())
@@ -349,39 +331,7 @@ impl Session {
             .ok_or_else(|| Error::new("invalid_session_history"))?;
         let portable_before = r.portable_history_before.unwrap_or(0).saturating_sub(r.history_start);
         let mut input = Self::project(history, r.compaction.as_ref(), &r.system, &r.tools, portable_before)?;
-        if r.compact_tool_history_v2 {
-            crate::context::compact_tool_history_v2(&mut input)?;
-        } else if r.compact_tool_history_v1 {
-            crate::context::compact_tool_history_v1(&mut input, r.compact_web_history_v1);
-        }
-        if r.lean_web_history {
-            crate::context::lean_web_history(&mut input);
-        } else if r.stable_web_history {
-            crate::context::stable_web_history(&mut input);
-        } else if r.compact_web_history_v3 {
-            crate::context::compact_web_history_v3(&mut input);
-        } else if r.compact_web_history_v2 {
-            crate::context::compact_web_history_v2(&mut input);
-        }
-        if r.compact_tool_history_v2 {
-            crate::context::reuse_web_payloads(&mut input)?;
-        }
-        if r.source_reference_projection {
-            for turn in &mut input.turns {
-                if let Turn::Tools(items) = turn {
-                    for item in items.iter_mut().filter(|item| {
-                        matches!(
-                            item.call.name.as_str(),
-                            "web.read" | "web.search" | "browser"
-                        )
-                    }) {
-                        if let Some(fields) = item.output.content.as_object_mut() {
-                            fields.remove("digest");
-                        }
-                    }
-                }
-            }
-        }
+        crate::context::project(&mut input)?;
         Ok(input)
     }
 

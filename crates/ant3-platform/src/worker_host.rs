@@ -31,6 +31,7 @@ impl ant3_worker::host::ExecutionHost for Store {
             collaboration_guidance: settings.collaboration_preferences.guidance(),
             core_enabled: settings.core_enabled,
             unknown_energy_cost: settings.energy.unknown_cost,
+            context: settings.context,
         })
     }
     fn configured_models(&self, defaults: &Models) -> (u64, Models) {

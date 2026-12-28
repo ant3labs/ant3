@@ -1,7 +1,7 @@
 //! Bounded model/tool execution and durable session settlement.
 use crate::context::SessionBudget;
 use crate::*;
-use ant3_plugin_api::model::{CapacityWait, FailureKind, ModelPurpose};
+use ant3_plugin_api::model::{CapacityWait, ContextSettings, FailureKind, ModelPurpose};
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -161,9 +161,7 @@ pub struct Ant {
     registry: Registry,
     limits: Limits,
     trace: trace::Trace,
-    context_budget: Option<context::ContextBudget>,
-    compact_context: bool,
-    compact_tool_history: bool,
+    context_settings: ContextSettings,
     task_context: String,
     cache_scope: Option<String>,
 }
@@ -193,9 +191,7 @@ impl Ant {
             registry,
             limits,
             trace: trace::Trace::default(),
-            context_budget: None,
-            compact_context: true,
-            compact_tool_history: false,
+            context_settings: ContextSettings::default(),
             task_context: String::new(),
             cache_scope: None,
         }
@@ -209,19 +205,10 @@ impl Ant {
         self.user_input = true;
         self
     }
-    pub fn with_context_budget(mut self, budget: context::ContextBudget) -> Self {
-        self.context_budget = Some(budget);
-        self.compact_context = true;
-        self
-    }
-    /// Leave context window enforcement to the model service.
-    pub fn with_provider_managed_context(mut self) -> Self {
-        self.compact_context = false;
-        self
-    }
-    /// Limit older file, search and shell receipts in provider-managed requests.
-    pub fn with_compact_tool_history(mut self) -> Self {
-        self.compact_tool_history = true;
+    /// Context policy values come from host settings; the kernel resolves them
+    /// with the selected model's raw limits.
+    pub fn with_context_settings(mut self, settings: ContextSettings) -> Self {
+        self.context_settings = settings;
         self
     }
     /// Append per-run data after reusable instructions, sections and skill descriptions.
@@ -313,14 +300,7 @@ impl Ant {
             .models
             .get(model)
             .ok_or_else(|| Error::new("unknown_model"))?;
-        let mut budget = self.compact_context.then(|| {
-            self.context_budget
-                .clone()
-                .unwrap_or_else(|| model.context_budget())
-        });
-        if let Some(budget) = &budget {
-            budget.validate()?;
-        }
+        let budget = context::ContextBudget::resolve(&self.context_settings, &model.context_limits())?;
         let model_metadata = model.metadata();
         let mut tools = task
             .tools
@@ -587,7 +567,7 @@ impl Ant {
                     return Err(Error::new("tool_limit").explain(
                         crate::prompts::REPEATED_TOOL_CYCLE.text, json!({"reason":"repeated_tool_cycle","cycles":cycles})));
                 }
-                if let Some(budget) = &budget {
+                {
                     let projected = session::Session::project(&session.turns, session.compaction.as_ref(),
                         &instructions, &tools, portable_history_before.unwrap_or(0))?;
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
@@ -615,9 +595,6 @@ impl Ant {
                             if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
                             if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
                             session.requests.push(session::RequestRecord {
-                                compact_tool_history_v1:false,compact_tool_history_v2:false,
-                                compact_web_history_v1:false,
-                                compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:false,source_reference_projection:false,
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
                                 portable_history_before, model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
@@ -682,9 +659,6 @@ impl Ant {
                     self.trace(&ctx,"tool_cycle_warning",json!({"cycles":cycles})).await;
                 }
                 session.requests.push(session::RequestRecord {
-                    compact_tool_history_v1:false,compact_tool_history_v2:self.compact_tool_history && !self.compact_context,
-                    compact_web_history_v1:false,
-                    compact_web_history_v2:false,compact_web_history_v3:false,stable_web_history:false,lean_web_history:self.compact_tool_history && !self.compact_context,source_reference_projection:true,
                     purpose:None,
                     run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(), system:instructions.clone(),tools:tools.clone(),
                     history_start:0, history_end:session.turns.len(), model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:None,
@@ -706,9 +680,7 @@ impl Ant {
                     session.requests.pop();
                     return Err(Error::new("policy_tool_not_allowed"));
                 }
-                if let Some(budget) = &budget
-                    && budget.used_tokens(&session, &input, &model_id, &model_metadata)? > budget.input_limit()
-                {
+                if budget.used_tokens(&session, &input, &model_id, &model_metadata)? > budget.input_limit() {
                     session.requests.pop();
                     return Err(Error::new("context_limit"));
                 }
@@ -800,8 +772,7 @@ impl Ant {
                     Err(error) if FailureKind::from_error(&error) == Some(FailureKind::InputLimit)
                         && !input_limit_repair_attempted && round + 1 < round_limit =>
                     {
-                        let window = budget.get_or_insert_with(|| model.context_budget());
-                        window.validate()?;
+                        budget.validate()?;
                         self.trace(&ctx, "model_response_rejected", json!({"error":error,"recovery":"compact_context"})).await;
                         input_limit_error = Some(error);
                         input_limit_repair_attempted = true;

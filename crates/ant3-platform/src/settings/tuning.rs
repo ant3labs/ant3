@@ -26,6 +26,12 @@ fields! {
     "energy.unknown_cost","缺失用量时的扣费","0–1000000。单次执行没有返回用量时使用。";
     "energy.complete_refund","完成返还","0–1000000。贡献完成时返还给任务。";
     "energy.accept_refund","验收返还","0–1000000。验收通过时返还给任务。";
+    "context.default_window_tokens","默认上下文窗口","模型未配置 context_window_tokens 时使用的窗口大小，按 Token 计。";
+    "context.trigger_percent","上下文压缩触发线","占用达到窗口的百分比时开始摘要压缩。范围 1–99，需高于目标线。";
+    "context.target_percent","上下文压缩目标","压缩后尝试降到窗口的百分比，需低于触发线。";
+    "context.summary_tokens","摘要上限","单次摘要最多输出的 Token，不超过输出预留。";
+    "context.output_reserve_tokens","输出预留","模型未配置 max_output_tokens 时为回复预留的 Token，受触发线约束。";
+    "context.keep_recent_exchanges","保留最近交换数","最近保留不摘要的完整交换单元数量。";
 }
 
 fn field<'a>(settings: &'a Value, key: &str) -> &'a Value {
