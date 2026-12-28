@@ -9,7 +9,7 @@ use ant3::{
     skills::Skill,
 };
 use ant3_models::{Models, Protocol, Provider};
-use ant3_plugin_api::tool::PublicPage;
+use ant3_plugin_api::tool::{PublicPage, ToolEffectPolicy};
 use ant3_plugin_api::{
     Plugin,
     execution::Configuration,
@@ -71,6 +71,22 @@ pub struct OwnerInstruction {
     pub text: String,
 }
 
+pub struct ToolEffectStart<'a> {
+    pub attempt_id: &'a str,
+    pub call_id: &'a str,
+    pub tool: &'a str,
+    pub effect_policy: ToolEffectPolicy,
+    pub effect_key: Option<&'a str>,
+    pub args_digest: &'a str,
+}
+
+pub struct ToolEffectFinish<'a> {
+    pub attempt_id: &'a str,
+    pub call_id: &'a str,
+    pub status: &'a str,
+    pub result_digest: Option<&'a str>,
+}
+
 pub trait ExecutionHost: Send + Sync {
     fn session_store(&self) -> Arc<dyn SessionStore>;
     fn execution_settings(&self) -> PResult<ExecutionSettings>;
@@ -97,6 +113,12 @@ pub trait ExecutionHost: Send + Sync {
     fn active_sessions(&self) -> PResult<Vec<String>>;
     fn resuming_user_answer(&self, agent: &str) -> PResult<bool>;
     fn run_should_stop(&self, run: &str) -> PResult<bool>;
+    fn begin_tool_effect(&self, effect: ToolEffectStart<'_>) -> PResult<()>;
+    fn finish_tool_effect(&self, effect: ToolEffectFinish<'_>) -> PResult<()>;
+    fn tool_effect_statuses(
+        &self,
+        attempt_id: &str,
+    ) -> PResult<BTreeMap<String, String>>;
     fn core_enabled(&self) -> PResult<bool>;
     fn plugin_states(&self) -> PResult<BTreeMap<String, bool>>;
     fn enabled_mcp_connections(

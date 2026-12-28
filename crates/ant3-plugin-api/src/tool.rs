@@ -70,6 +70,25 @@ impl Context {
         crate::workspace::digest(identity.to_string())
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolEffectPolicy {
+    ReadOnly,
+    Idempotent,
+    #[default]
+    Effectful,
+}
+
+impl ToolEffectPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Idempotent => "idempotent",
+            Self::Effectful => "effectful",
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ToolSpec {
     pub name: String,
@@ -178,6 +197,16 @@ pub trait Tool: Send + Sync {
     /// synchronize themselves. Mutating tools remain execution barriers.
     fn parallel_safe(&self) -> bool {
         false
+    }
+    /// Declares how recovery may safely retry an admitted call whose receipt
+    /// was not persisted. The conservative default treats every mutating tool
+    /// as effectful and every read-only tool as safe to repeat.
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        if self.spec().mutates {
+            ToolEffectPolicy::Effectful
+        } else {
+            ToolEffectPolicy::ReadOnly
+        }
     }
     /// Validate untrusted arguments before any effect. Mutating tools must be
     /// idempotent by context.source/event_id and return a committed receipt.

@@ -24,6 +24,7 @@ pub mod delivery;
 pub mod demand;
 pub mod desktop;
 pub mod direct;
+pub mod effects;
 pub mod energy;
 pub mod experience;
 pub mod fleets;

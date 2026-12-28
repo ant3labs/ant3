@@ -14,6 +14,28 @@ use std::{
 const ASK_TOOL: &str = "session.ask_user";
 const WAIT_TOOL: &str = "session.wait";
 
+fn dispatch_effect_policy(
+    registry: &Registry,
+    name: &str,
+    admitted: &[ToolSpec],
+) -> ant3_plugin_api::tool::ToolEffectPolicy {
+    registry
+        .tools
+        .get(name)
+        .map(|tool| tool.effect_policy())
+        .unwrap_or_else(|| {
+            if admitted
+                .iter()
+                .find(|spec| spec.name == name)
+                .is_some_and(|spec| spec.mutates)
+            {
+                ant3_plugin_api::tool::ToolEffectPolicy::Effectful
+            } else {
+                ant3_plugin_api::tool::ToolEffectPolicy::ReadOnly
+            }
+        })
+}
+
 const MODEL_RETRY_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 
 fn transient_model_error(code: &str) -> bool {
@@ -893,7 +915,14 @@ impl Ant {
                             self.remaining(start)?;
                             let previous_dispatches = session.dispatches.len();
                             for call in &batch {
-                                session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:call.clone(), effective:call.clone(), denied:None });
+                                let effect_policy = dispatch_effect_policy(&self.registry, &call.name, &admitted_tools);
+                                session.dispatches.push(session::ToolDispatch {
+                                    run_id: ctx.run_id.clone(),
+                                    original: call.clone(),
+                                    effective: call.clone(),
+                                    denied: None,
+                                    effect_policy,
+                                });
                             }
                             if self.user_input {
                                 if !session.checkpoint_input(store, session_id, input_cursor, false).await? {
@@ -981,7 +1010,14 @@ impl Ant {
                                 Self::tool_not_allowed(task, &call.name)
                             });
                         }
-                        session.dispatches.push(session::ToolDispatch { run_id:ctx.run_id.clone(), original:original_call.clone(), effective:call.clone(), denied:denied.clone() });
+                        let effect_policy = dispatch_effect_policy(&self.registry, &call.name, &admitted_tools);
+                        session.dispatches.push(session::ToolDispatch {
+                            run_id: ctx.run_id.clone(),
+                            original: original_call.clone(),
+                            effective: call.clone(),
+                            denied: denied.clone(),
+                            effect_policy,
+                        });
                         if self.user_input {
                             if !session.checkpoint_input(store, session_id, input_cursor, false).await? {
                                 session.dispatches.pop();

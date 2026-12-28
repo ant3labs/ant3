@@ -258,6 +258,19 @@ impl Capability {
         }
     }
 
+    pub fn effect_policy(&self) -> tool::ToolEffectPolicy {
+        match &self.handler {
+            CapabilityHandler::Tool(tool) => tool.effect_policy(),
+            CapabilityHandler::Json(_) => {
+                if self.spec.mutates {
+                    tool::ToolEffectPolicy::Effectful
+                } else {
+                    tool::ToolEffectPolicy::ReadOnly
+                }
+            }
+        }
+    }
+
     pub fn spec(&self) -> &Spec {
         &self.spec
     }

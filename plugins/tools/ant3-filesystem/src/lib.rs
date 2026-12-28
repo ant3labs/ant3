@@ -71,6 +71,15 @@ impl Tool for FileTool {
     fn parallel_safe(&self) -> bool {
         matches!(self.name, "file.read" | "file.find" | "file.grep")
     }
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        if self.name == "file.read" {
+            ToolEffectPolicy::ReadOnly
+        } else {
+            // File mutations are guarded by expected_digest/create_only, so a
+            // replay either applies the same change or fails as a conflict.
+            ToolEffectPolicy::Idempotent
+        }
+    }
     async fn execute(
         &self,
         context: &Context,

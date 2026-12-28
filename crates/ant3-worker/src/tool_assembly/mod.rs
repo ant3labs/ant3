@@ -17,8 +17,10 @@ pub use local::TemporaryWorkspace;
 pub(crate) use local::local_tools;
 
 use crate::{Host, recovery::core_error};
-use ant3::{Registry, Tool};
-use ant3_plugin_api::Plugin;
+use ant3::{
+    CancellationToken, Context, Error, Observation, Registry, Result, Tool, ToolOutput, ToolProgress, ToolSpec,
+};
+use ant3_plugin_api::{Plugin, tool::{ToolEffect, ToolEffectPolicy}};
 use ant3_plugin_host::PluginHost;
 use ant3_storage::error::PResult;
 use serde_json::Value;
@@ -136,7 +138,7 @@ impl RunToolAssembly<'_> {
         let mut names = Vec::new();
         if policy.audit {
             for tool in core_tools {
-                register_tool(registry, &mut names, tool)?;
+                register_tool(registry, &mut names, store, tool)?;
             }
         } else {
             let guard = |tool, allow_handoff, require_claim| {
@@ -145,7 +147,7 @@ impl RunToolAssembly<'_> {
             let scope = |tool, allow_handoff| guard(tool, allow_handoff, policy.board);
             let work = |tool| scope(tool, false);
             for tool in context.native_tools(host, store, run)? {
-                register_tool(registry, &mut names, work(tool))?;
+                register_tool(registry, &mut names, store, work(tool))?;
             }
             // Keep runtime transitions in the Registry, outside the ordinary catalog.
             if enabled("ant3-session") {
@@ -168,17 +170,17 @@ impl RunToolAssembly<'_> {
                     ) {
                         registry.tool(tool).map_err(core_error)?;
                     } else {
-                        register_tool(registry, &mut names, work(tool))?;
+                        register_tool(registry, &mut names, store, work(tool))?;
                     }
                 }
             }
             if let Some(root) = workspace {
                 for tool in interaction::tools(host, store, run, root.clone(), frames, allows)? {
-                    register_tool(registry, &mut names, work(tool))?;
+                    register_tool(registry, &mut names, store, work(tool))?;
                 }
                 for plugin in mcp_plugins {
                     for tool in grants::register_plugin_tools(host, run, plugin, allows)? {
-                        register_tool(registry, &mut names, work(tool))?;
+                        register_tool(registry, &mut names, store, work(tool))?;
                     }
                 }
                 for tool in local::local_tools(
@@ -195,7 +197,7 @@ impl RunToolAssembly<'_> {
                     let name = tool.spec().name;
                     let allow_handoff = policy.queen()
                         && matches!(name.as_str(), "file.read" | "file.write" | "file.edit");
-                    register_tool(registry, &mut names, scope(tool, allow_handoff))?;
+                    register_tool(registry, &mut names, store, scope(tool, allow_handoff))?;
                 }
             }
             for tool in core_tools {
@@ -204,7 +206,7 @@ impl RunToolAssembly<'_> {
                 } else {
                     tool
                 };
-                register_tool(registry, &mut names, tool)?;
+                register_tool(registry, &mut names, store, tool)?;
             }
             if policy.root && enabled("ant3-automation") {
                 for tool in
@@ -212,7 +214,7 @@ impl RunToolAssembly<'_> {
                         policy.automation_allows(name)
                     })?
                 {
-                    register_tool(registry, &mut names, work(tool))?;
+                    register_tool(registry, &mut names, store, work(tool))?;
                 }
             }
             for skill in store.user_skills(policy.configuration)? {
@@ -221,7 +223,7 @@ impl RunToolAssembly<'_> {
             if enabled("ant3-workspace") {
                 for tool in grants::register_run_tools(host, run, store, "ant3-workspace", allows)?
                 {
-                    register_tool(registry, &mut names, guard(tool, false, false))?;
+                    register_tool(registry, &mut names, store, guard(tool, false, false))?;
                 }
             }
         }
@@ -294,8 +296,109 @@ impl RunToolAssembly<'_> {
 fn register_tool(
     registry: &mut Registry,
     names: &mut Vec<String>,
+    store: &Host,
     tool: Arc<dyn Tool>,
 ) -> PResult<()> {
+    let tool: Arc<dyn Tool> = Arc::new(EffectTrackedTool {
+        inner: tool,
+        store: store.clone(),
+    });
     names.push(tool.spec().name);
     registry.tool(tool).map_err(core_error)
+}
+
+fn output_committed(output: &ToolOutput) -> bool {
+    let content = &output.content;
+    content.get("error").is_none_or(Value::is_null)
+        && content.get("success").and_then(Value::as_bool) != Some(false)
+        && content.get("running").and_then(Value::as_bool) != Some(true)
+        && content.get("cancelled").and_then(Value::as_bool) != Some(true)
+        && content.get("outcome_unknown").and_then(Value::as_bool) != Some(true)
+        && content
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .is_none_or(|code| code == 0)
+}
+
+struct EffectTrackedTool {
+    inner: Arc<dyn Tool>,
+    store: Host,
+}
+
+#[async_trait::async_trait]
+impl Tool for EffectTrackedTool {
+    fn spec(&self) -> ToolSpec {
+        self.inner.spec()
+    }
+    fn completion(&self, receipt: &Observation) -> Option<String> {
+        self.inner.completion(receipt)
+    }
+    fn parallel_safe(&self) -> bool {
+        self.inner.parallel_safe()
+    }
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        self.inner.effect_policy()
+    }
+    async fn execute(
+        &self,
+        context: &Context,
+        arguments: Value,
+        cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        self.execute_with_progress(context, arguments, cancel, &ToolProgress::default())
+            .await
+    }
+    async fn execute_with_progress(
+        &self,
+        context: &Context,
+        arguments: Value,
+        cancel: CancellationToken,
+        progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
+        let policy = self.inner.effect_policy();
+        if policy == ToolEffectPolicy::ReadOnly {
+            return self.inner.execute_with_progress(context, arguments, cancel, progress).await;
+        }
+        let name = self.inner.spec().name;
+        let args_digest = ant3_plugin_api::workspace::digest(arguments.to_string());
+        let effect_key = (policy == ToolEffectPolicy::Idempotent)
+            .then(|| context.operation_key(&name));
+        if let Err(error) = self.store.begin_tool_effect(crate::host::ToolEffectStart {
+            attempt_id: &context.run_id,
+            call_id: &context.call_id,
+            tool: &name,
+            effect_policy: policy,
+            effect_key: effect_key.as_deref(),
+            args_digest: &args_digest,
+        }) {
+            return Err(Error::new(error.1));
+        }
+        let result = self
+            .inner
+            .execute_with_progress(context, arguments, cancel, progress)
+            .await;
+        let (status, result_digest) = match &result {
+            Ok(output) if output_committed(output) || output.changed => (
+                "committed",
+                Some(ant3_plugin_api::workspace::digest(output.content.to_string())),
+            ),
+            Ok(_) => ("unknown", None),
+            Err(error) if error.rejected.is_some() => ("not_started", None),
+            Err(error) if error.effect == Some(ToolEffect::Committed) => ("committed", None),
+            Err(_) => ("unknown", None),
+        };
+        if let Err(error) = self.store.finish_tool_effect(crate::host::ToolEffectFinish {
+            attempt_id: &context.run_id,
+            call_id: &context.call_id,
+            status,
+            result_digest: result_digest.as_deref(),
+        }) {
+            let _ = self.store.record(
+                "tool.effect_ledger_failed",
+                &context.run_id,
+                serde_json::json!({"call_id": context.call_id, "error": error.1}),
+            );
+        }
+        result
+    }
 }

@@ -95,6 +95,20 @@ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,kind TEX
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_message_request ON events(subject) WHERE kind='chat.message';
 CREATE INDEX IF NOT EXISTS workspace_message_history ON events(seq) WHERE kind='chat.message';
 CREATE INDEX IF NOT EXISTS events_kind_at ON events(kind, at);
+CREATE TABLE IF NOT EXISTS tool_effects(
+  attempt_id TEXT NOT NULL,
+  call_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  effect_policy TEXT NOT NULL,
+  effect_key TEXT,
+  args_digest TEXT NOT NULL,
+  status TEXT NOT NULL,
+  result_digest TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(attempt_id, call_id)
+);
+CREATE INDEX IF NOT EXISTS tool_effects_status ON tool_effects(status, updated_at);
 CREATE TABLE IF NOT EXISTS fleets(id TEXT PRIMARY KEY,preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,snapshot TEXT NOT NULL,mode TEXT NOT NULL,desired_count INTEGER NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,ttl_seconds INTEGER,created_at INTEGER NOT NULL,wandering INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_slots(fleet_id TEXT NOT NULL REFERENCES fleets(id),slot INTEGER NOT NULL,generation INTEGER NOT NULL,enabled INTEGER NOT NULL,fulfilled INTEGER NOT NULL,instance_id TEXT REFERENCES instances(id),PRIMARY KEY(fleet_id,slot));
 CREATE INDEX IF NOT EXISTS instances_fleet_state ON instances(fleet_id,state);

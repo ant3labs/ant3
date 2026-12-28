@@ -79,6 +79,9 @@ impl Tool for HarnessTool {
     fn parallel_safe(&self) -> bool {
         self.0.spec().parallel_safe
     }
+    fn effect_policy(&self) -> ant3_plugin_api::tool::ToolEffectPolicy {
+        self.0.effect_policy()
+    }
 
     async fn execute(
         &self,
@@ -136,6 +139,9 @@ impl Tool for ClaimedTool {
     }
     fn parallel_safe(&self) -> bool {
         self.inner.parallel_safe()
+    }
+    fn effect_policy(&self) -> ant3_plugin_api::tool::ToolEffectPolicy {
+        self.inner.effect_policy()
     }
     async fn execute(
         &self,

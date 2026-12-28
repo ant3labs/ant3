@@ -347,6 +347,7 @@ crates/
 │   │       ├── upgrade-57.sql
 │   │       ├── upgrade-58.sql
 │   │       ├── upgrade-59.sql
+│   │       ├── upgrade-60.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── plugin_domains/
@@ -402,6 +403,7 @@ crates/
 │   │   │   ├── demand.rs
 │   │   │   ├── desktop.rs
 │   │   │   ├── direct.rs
+│   │   │   ├── effects.rs
 │   │   │   ├── energy.rs
 │   │   │   ├── events.rs
 │   │   │   ├── experience.rs

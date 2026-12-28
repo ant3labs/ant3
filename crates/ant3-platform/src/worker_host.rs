@@ -100,6 +100,38 @@ impl ant3_worker::host::ExecutionHost for Store {
     fn run_should_stop(&self, run: &str) -> PResult<bool> {
         self.run_should_stop(run)
     }
+    fn begin_tool_effect(
+        &self,
+        effect: ant3_worker::host::ToolEffectStart<'_>,
+    ) -> PResult<()> {
+        self.database().begin_tool_effect(
+            effect.attempt_id,
+            effect.call_id,
+            effect.tool,
+            effect.effect_policy.as_str(),
+            effect.effect_key,
+            effect.args_digest,
+            ant3_storage::now(),
+        )
+    }
+    fn finish_tool_effect(
+        &self,
+        effect: ant3_worker::host::ToolEffectFinish<'_>,
+    ) -> PResult<()> {
+        self.database().finish_tool_effect(
+            effect.attempt_id,
+            effect.call_id,
+            effect.status,
+            effect.result_digest,
+            ant3_storage::now(),
+        )
+    }
+    fn tool_effect_statuses(
+        &self,
+        attempt_id: &str,
+    ) -> PResult<BTreeMap<String, String>> {
+        self.database().tool_effect_statuses(attempt_id)
+    }
     fn core_enabled(&self) -> PResult<bool> {
         self.core_enabled()
     }

@@ -212,6 +212,7 @@ pub(crate) struct CommandChange {
     store: Host,
     run: String,
     root: PathBuf,
+    _lock: WriteGuard,
     capture: CaptureGuard,
     before: Option<Snapshot>,
 }
@@ -225,6 +226,10 @@ impl CommandChange {
         let temporary =
             resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
         fs::create_dir_all(&temporary).map_err(io).map_err(error)?;
+        let lock_root = root.to_owned();
+        let lock = tokio::task::spawn_blocking(move || WriteGuard::wait_workspace(lock_root))
+            .await
+            .map_err(|_| error(fault(500, "workspace_lock_unavailable")))?;
         let capture = CaptureGuard::start(root);
         let root = root.to_owned();
         let scan_root = root.clone();
@@ -241,6 +246,7 @@ impl CommandChange {
             store: store.clone(),
             run: run.into(),
             root,
+            _lock: lock,
             capture,
             before,
         }))

@@ -54,6 +54,11 @@ impl ant3_filesystem::FilesystemHost for ToolHost {
                             "Read the existing file with file.read, reconcile any changes, and retry with its exact digest as expected_digest. For a new file, omit expected_digest.",
                             json!({"path":path,"field":"expected_digest"}),
                         )
+                    } else if fault.1 == "workspace_busy" {
+                        Error::new("workspace_busy").before_execution(ToolRetry::SafeAfterRefresh).explain(
+                            "A shell command is currently writing this workspace. Wait for it to finish, then retry.",
+                            json!({"path":path}),
+                        )
                     } else {
                         error(fault)
                     }

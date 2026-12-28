@@ -111,7 +111,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 
 数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
 
-数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。
+数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。版本 60 增加 `tool_effects` 工具副作用账本，记录每次非只读调用的声明策略、参数摘要、状态与结果摘要，用于崩溃恢复时核对已提交副作用和区分只读/幂等工具的安全重试。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

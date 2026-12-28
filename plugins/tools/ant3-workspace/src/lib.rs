@@ -105,6 +105,15 @@ impl Tool for WorkspaceTool {
     fn parallel_safe(&self) -> bool {
         !self.spec.mutates
     }
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        if self.spec.mutates {
+            // Workspace mutations use the host command ledger keyed by the
+            // deterministic operation_key, so replay returns the saved receipt.
+            ToolEffectPolicy::Idempotent
+        } else {
+            ToolEffectPolicy::ReadOnly
+        }
+    }
     async fn execute(
         &self,
         context: &Context,

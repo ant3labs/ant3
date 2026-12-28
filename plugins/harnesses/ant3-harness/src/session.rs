@@ -5,6 +5,7 @@ use crate::{
     ToolReceipt, ToolSpec, Turn,
 };
 pub use ant3_plugin_api::harness::SessionCheckpoint;
+use ant3_plugin_api::tool::ToolEffectPolicy;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,12 +34,25 @@ pub struct SessionEvent {
     pub compaction: Option<Compaction>,
 }
 
+fn effectful_by_default() -> ToolEffectPolicy {
+    ToolEffectPolicy::Effectful
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ToolDispatch {
     pub run_id: String,
     pub original: Call,
     pub effective: Call,
     pub denied: Option<Error>,
+    #[serde(default = "effectful_by_default")]
+    pub effect_policy: ToolEffectPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolEffectResolution {
+    Committed,
+    NotStarted,
+    Unknown,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -589,20 +603,97 @@ impl Session {
         }
     }
 
-    fn unresolved_dispatch(&self, run: &str) -> bool {
-        let mut receipts = BTreeSet::new();
-        for turn in self.turns.iter().skip(self.active_start) {
-            if let Turn::Tools(items) = turn {
-                for item in items {
-                    receipts.insert(item.call.id.as_str());
+    fn settle_recovery_pending(
+        &mut self,
+        run: &str,
+        effects: &BTreeMap<String, ToolEffectResolution>,
+    ) -> bool {
+        let mut pending: BTreeMap<String, Call> = BTreeMap::new();
+        for turn in &self.turns {
+            match turn {
+                Turn::Assistant(reply) => {
+                    for call in &reply.calls {
+                        pending.insert(call.id.clone(), call.clone());
+                    }
                 }
+                Turn::Tools(results) => {
+                    for result in results {
+                        pending.remove(&result.call.id);
+                    }
+                }
+                Turn::User(_) | Turn::Context(_) => {}
             }
         }
-        self.dispatches.iter().any(|dispatch| {
-            dispatch.run_id == run
-                && dispatch.denied.is_none()
-                && !receipts.contains(dispatch.effective.id.as_str())
-        })
+        let mut unresolved_effectful = false;
+        let mut observations = Vec::new();
+        for (id, call) in pending {
+            let dispatch = self
+                .dispatches
+                .iter()
+                .rev()
+                .find(|dispatch| dispatch.run_id == run && dispatch.effective.id == id);
+            let resolution = match effects.get(&id) {
+                Some(ToolEffectResolution::Committed) => ToolEffectResolution::Committed,
+                Some(ToolEffectResolution::NotStarted) => ToolEffectResolution::NotStarted,
+                _ => match dispatch {
+                    Some(dispatch) if dispatch.effect_policy == ToolEffectPolicy::Effectful => {
+                        unresolved_effectful = true;
+                        ToolEffectResolution::Unknown
+                    }
+                    _ => ToolEffectResolution::NotStarted,
+                },
+            };
+            let (output, execution, effect_committed) = match resolution {
+                ToolEffectResolution::Committed => (
+                    ToolOutput {
+                        changed: true,
+                        content: json!({
+                            "reconciled": "committed",
+                            "message": "This tool call was confirmed committed before interruption. Do not repeat it; inspect its saved effect if details are needed."
+                        }),
+                    },
+                    ToolExecution::Dispatched,
+                    true,
+                ),
+                ToolEffectResolution::NotStarted => (
+                    ToolOutput {
+                        changed: false,
+                        content: json!({
+                            "error": "interrupted_before_dispatch",
+                            "message": "This tool call did not start. Retry it only if it is still needed."
+                        }),
+                    },
+                    ToolExecution::NotStarted,
+                    false,
+                ),
+                ToolEffectResolution::Unknown => (
+                    ToolOutput {
+                        changed: false,
+                        content: json!({
+                            "error": "interrupted_outcome_unknown",
+                            "message": "No durable result is available. Inspect the destination before attempting this operation again; it may already have taken effect."
+                        }),
+                    },
+                    ToolExecution::Unknown,
+                    false,
+                ),
+            };
+            let progress = ToolProgress::default();
+            if effect_committed {
+                progress.observe_effects();
+                progress.effect_committed();
+            }
+            let receipt = ToolReceipt::from_output(&output, execution, true, &progress, None);
+            observations.push(Observation {
+                call,
+                output,
+                receipt: Some(receipt),
+            });
+        }
+        if !observations.is_empty() {
+            self.turns.push(Turn::Tools(observations));
+        }
+        unresolved_effectful
     }
 }
 
@@ -615,13 +706,24 @@ fn json_prefix<T: Serialize>(values: &[T], prefix: &[T]) -> bool {
 /// live. Revision fencing prevents concurrent recovery from overwriting a run.
 /// This does NOT execute tools, discard receipts, or claim exactly-once effects.
 pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) -> Result<()> {
-    recover_interrupted_with(store, id, run, false).await
+    recover_interrupted_with(store, id, run, false, &BTreeMap::new()).await
 }
 
-/// Settle a lost turn as safe to continue only when every tool dispatch from
-/// this run has a durable receipt (or was rejected before execution).
+/// Settle a lost turn as safe to continue only when every effectful tool
+/// dispatch from this run was confirmed committed by its effect ledger or
+/// denied before execution. Returns the step result and appends recovery
+/// observations for pending calls.
 pub async fn recover_before_dispatch(store: &dyn SessionStore, id: &str, run: &str) -> Result<()> {
-    recover_interrupted_with(store, id, run, true).await
+    recover_before_dispatch_with(store, id, run, &BTreeMap::new()).await
+}
+
+pub async fn recover_before_dispatch_with(
+    store: &dyn SessionStore,
+    id: &str,
+    run: &str,
+    effects: &BTreeMap<String, ToolEffectResolution>,
+) -> Result<()> {
+    recover_interrupted_with(store, id, run, true, effects).await
 }
 
 async fn recover_interrupted_with(
@@ -629,17 +731,13 @@ async fn recover_interrupted_with(
     id: &str,
     run: &str,
     retry_safe: bool,
+    effects: &BTreeMap<String, ToolEffectResolution>,
 ) -> Result<()> {
     let mut session = store.load(id).await?;
     session.ensure_supported()?;
     if session.active_run.as_deref() != Some(run) {
         return Err(Error::new("session_conflict"));
     }
-    let error = if retry_safe && !session.unresolved_dispatch(run) {
-        "interrupted_before_dispatch"
-    } else {
-        "interrupted_outcome_unknown"
-    };
     let observations = session
         .turns
         .get(session.active_start..)
@@ -651,6 +749,17 @@ async fn recover_interrupted_with(
         })
         .flatten()
         .collect();
+    let unresolved_effectful = if retry_safe {
+        session.settle_recovery_pending(run, effects)
+    } else {
+        session.settle_pending("interrupted_outcome_unknown");
+        true
+    };
+    let error = if retry_safe && !unresolved_effectful {
+        "interrupted_before_dispatch"
+    } else {
+        "interrupted_outcome_unknown"
+    };
     if let Some(delivery) = session.active_delivery.take() {
         session.completed.insert(
             delivery,
@@ -668,7 +777,6 @@ async fn recover_interrupted_with(
             },
         );
     }
-    session.settle_pending(error);
     session.active_run = None;
     session.checkpoint(store, id).await
 }
