@@ -160,9 +160,11 @@ impl Provider {
     }
 
     pub(crate) fn opencode_catalog_url(&self) -> Option<String> {
+        // The supplementary free catalog is always the OpenAI-shaped general
+        // listing, regardless of the protocol used to route completion requests.
         self.opencode_free_base
-            .as_deref()
-            .map(|base| format!("{base}/models"))
+            .as_ref()
+            .map(|_| "https://opencode.ai/inference/v1/models".to_owned())
     }
 
     fn uses_opencode_free_route(&self) -> bool {

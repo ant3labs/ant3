@@ -1358,8 +1358,7 @@ impl Ant {
         // result adjacent to the call it answers.
         if live_unreported && let Some(partial) = live.unfinished() {
             if !partial.text.trim().is_empty() {
-                let draft: String = partial.text.chars().take(4_096).collect();
-                report.metadata["interrupted_model_draft"] = json!(draft);
+                report.metadata["interrupted_model_draft"] = json!(partial.text);
             }
             session.turns.push(Turn::Assistant(partial));
         }

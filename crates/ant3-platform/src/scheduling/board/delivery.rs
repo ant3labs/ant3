@@ -159,8 +159,7 @@ pub(super) fn partial_report(
         .or_else(|| report["metadata"]["interrupted_model_draft"].as_str())
     {
         has_evidence = true;
-        let excerpt: String = draft.chars().take(4_096).collect();
-        output.push_str(&format!("\n\nDraft at interruption\n{excerpt}"));
+        output.push_str(&format!("\n\nDraft at interruption\n{draft}"));
     }
     for child in &children {
         let title = child["title"].as_str().unwrap_or_default();

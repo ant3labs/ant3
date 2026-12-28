@@ -172,7 +172,7 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；若执行器在 prompt 结果中返回 `inputTokens`/`outputTokens`/`cachedInputTokens` 等常见用量字段，适配器会转换为 `TokenUsage` 并计入 Run 预算与设备级模型账本（每个外部轮次记作一次 execution 尝试），否则记录 `execution.usage_unknown` 并不虚构费用，同时在设备账本记一次未知用量尝试。建立会话与单轮默认上限分别为 30 秒和 3600 秒，可用 `ANT3_ACP_SETUP_TIMEOUT_SECONDS`（1–600）与 `ANT3_ACP_TURN_TIMEOUT_SECONDS`（1–86400）收紧：轮次超时会发送 `session/cancel`，确认取消得到明确的 cancelled 结果，无法确认则保留 `acp_outcome_unknown`（interrupted）等待核对。模型认证/权限错误归为非重试类，记录 `model.credential_rejected` 并计入诊断中的 `credential_errors`；模型服务密钥轮换会刷新运行时 Provider 缓存供新 Run/恢复 Run 使用，事件只记录服务 ID、动作和 `api_key_changed`，不记录密钥值。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议的 `Outcome` 携带可选累计 Token 用量，服务端将其计入 `run_usage`、设备模型账本和 Run 报告；未回传时记录 `execution.usage_unknown`。远程取消、排空和租约过期沿用同一套租约、回执和恢复契约。
 
-根 Run 必须中断时，任务板在结算和取消在途子任务的同一事务中保存部分交付，收录已有的草稿摘录、已完成子任务结果、黑板笔记和已发布文件。模型失败前已流出的正文仍保留在会话中。
+根 Run 必须中断时，任务板在结算和取消在途子任务的同一事务中保存部分交付，收录完整的中断草稿、已完成子任务结果、黑板笔记和已发布文件。模型失败前已流出的正文仍保留在会话中。
 
 ### 提问、回答与运行中补充
 

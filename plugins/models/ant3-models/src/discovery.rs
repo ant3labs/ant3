@@ -33,7 +33,8 @@ fn zero_price(value: &Value) -> bool {
 }
 
 fn is_free(model: &Value, id: &str) -> bool {
-    id.ends_with("-free")
+    id == "big-pickle"
+        || id.ends_with("-free")
         || (zero_price(&model["cost"]["text"]["input"]["price"])
             && zero_price(&model["cost"]["text"]["output"]["price"]))
 }
