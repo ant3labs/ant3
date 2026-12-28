@@ -20,6 +20,10 @@ pub struct ModelOptions {
     pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<ModelSpeed>,
+    /// Route this model through the OpenCode catalog endpoint instead of the
+    /// Go endpoint when the saved service points at OpenCode Go.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opencode_free: bool,
 }
 
 pub fn valid_reasoning_effort(level: &str) -> bool {

@@ -180,7 +180,10 @@ impl Provider {
         cancel: &CancellationToken,
         opencode_session: Option<&str>,
     ) -> Result<reqwest::Response> {
-        let mut request = self.client.post(format!("{}/{path}", self.base)).json(body);
+        let mut request = self
+            .client
+            .post(format!("{}/{path}", self.request_base()))
+            .json(body);
         if self.protocol == Protocol::Anthropic {
             request = request.header("anthropic-version", "2023-06-01");
             if !self.key.is_empty() {

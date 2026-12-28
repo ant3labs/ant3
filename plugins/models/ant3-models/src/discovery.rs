@@ -9,6 +9,13 @@ use serde_json::{Value, json};
 pub struct DiscoveredModel {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
+    /// Route through the general OpenCode catalog instead of the Go endpoint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opencode_free: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<usize>,
@@ -21,6 +28,16 @@ fn positive(value: &Value) -> Option<usize> {
         .filter(|number| *number > 0)
 }
 
+fn zero_price(value: &Value) -> bool {
+    value.as_f64().is_some_and(|price| price == 0.0)
+}
+
+fn is_free(model: &Value, id: &str) -> bool {
+    id.ends_with("-free")
+        || (zero_price(&model["cost"]["text"]["input"]["price"])
+            && zero_price(&model["cost"]["text"]["output"]["price"]))
+}
+
 impl Provider {
     pub(crate) async fn discover_model_names(&self) -> PResult<Vec<String>> {
         Ok(self
@@ -31,41 +48,72 @@ impl Provider {
             .collect())
     }
 
-    pub async fn discover_model_catalog(&self) -> PResult<Vec<DiscoveredModel>> {
-        let request = self.client.get(self.models_url());
-        let response = self.settings_request(request).await?;
+    async fn fetch_model_list(&self, url: &str) -> PResult<Vec<Value>> {
+        let response = self.settings_request(self.client.get(url)).await?;
         let models: Value = response
             .json()
             .await
             .map_err(|_| fault(502, "invalid_model_list"))?;
-        let data = models["data"]
+        models["data"]
             .as_array()
-            .ok_or_else(|| fault(502, "invalid_model_list"))?;
+            .cloned()
+            .ok_or_else(|| fault(502, "invalid_model_list"))
+    }
+
+    fn catalog_entries(&self, models: Vec<Value>) -> Vec<DiscoveredModel> {
         let opencode_gateway = self.opencode_root.is_some();
-        let mut result: Vec<DiscoveredModel> = data
-            .iter()
+        let mut seen = std::collections::HashSet::new();
+        let mut result = Vec::new();
+        for model in models {
             // OpenCode's catalog also contains embeddings and decision models.
             // Model services here only serve chat protocols.
-            .filter(|model| {
-                !opencode_gateway || model["type"].as_str().is_none_or(|kind| kind == "chat")
-            })
-            .filter_map(|model| {
-                let id = model["id"].as_str()?;
-                if id.is_empty() || id.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES {
-                    return None;
-                }
-                Some(DiscoveredModel {
-                    id: id.to_owned(),
-                    context_window_tokens: positive(&model["limit"]["context"])
-                        .or_else(|| positive(&model["context_length"])),
-                    max_output_tokens: positive(&model["limit"]["output"])
-                        .or_else(|| positive(&model["max_output_tokens"]))
-                        .or_else(|| positive(&model["top_provider"]["max_completion_tokens"])),
-                })
-            })
-            .collect();
+            if opencode_gateway && model["type"].as_str().is_some_and(|kind| kind != "chat") {
+                continue;
+            }
+            let Some(id) = model["id"].as_str() else {
+                continue;
+            };
+            if id.is_empty()
+                || id.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES
+                || !seen.insert(id.to_owned())
+            {
+                continue;
+            }
+            let free = is_free(&model, id);
+            result.push(DiscoveredModel {
+                id: id.to_owned(),
+                name: model["name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+                free,
+                opencode_free: false,
+                context_window_tokens: positive(&model["limit"]["context"])
+                    .or_else(|| positive(&model["context_length"])),
+                max_output_tokens: positive(&model["limit"]["output"])
+                    .or_else(|| positive(&model["max_output_tokens"]))
+                    .or_else(|| positive(&model["top_provider"]["max_completion_tokens"])),
+            });
+        }
+        result
+    }
+
+    pub async fn discover_model_catalog(&self) -> PResult<Vec<DiscoveredModel>> {
+        let mut result = self.catalog_entries(self.fetch_model_list(&self.models_url()).await?);
+        if let Some(url) = self.opencode_catalog_url() {
+            let listed = self.fetch_model_list(&url).await?;
+            let known: std::collections::HashSet<_> = result.iter().map(|model| model.id.clone()).collect();
+            result.extend(
+                self.catalog_entries(listed)
+                    .into_iter()
+                    .filter(|model| model.free && !known.contains(&model.id))
+                    .map(|mut model| {
+                        model.opencode_free = true;
+                        model
+                    }),
+            );
+        }
         result.sort_by(|left, right| left.id.cmp(&right.id));
-        result.dedup_by(|left, right| left.id == right.id);
         result.truncate(crate::limits::MODEL_SERVICE_MODELS);
         Ok(result)
     }
