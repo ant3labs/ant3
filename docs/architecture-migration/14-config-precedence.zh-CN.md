@@ -31,7 +31,7 @@
 - ACP executor 清单只保存命令、参数、继承环境变量和执行器元数据。执行器自己的认证由显式继承环境变量或执行器配置处理。
 - `ant3.db` 中的 model service API key 由 Storage 持久化，API 响应只返回受限描述，不返回明文凭证。
 - `run_configs` 快照不包含模型 API key；`plugin.settings_changed`、`model_service.changed` 与 `settings.changed` 事件只记录字段/动作和摘要，不记录密钥值。
-- `ant3 backup create` 生成的完整备份包含数据库中的凭据配置、数据库 `0700` 目录、项目工作区文件（权限 0600/0700）以及旧版 `sharing.sqlite`（若存在），恢复和分享备份按敏感数据管理。`retention.backup_keep` 清理 `Backups/ant3-*.db` 及其 `-files` 工作区快照，不删除 `pre-restore-*` 回滚现场。
+- `ant3 backup create` 生成的完整备份包含数据库中的凭据配置、数据库 `0700` 目录和项目工作区文件（权限 0600/0700），恢复和分享备份按敏感数据管理。`retention.backup_keep` 清理 `Backups/ant3-*.db` 及其 `-files` 工作区快照，不删除 `pre-restore-*` 回滚现场。
 
 ## 阶段 15 接口约束
 

@@ -108,7 +108,6 @@ impl Store {
         result["workspace_backup"] = bundle;
         result["workspace_files"] = result["workspace_backup"]["workspace_files"].clone();
         result["workspace_bytes"] = result["workspace_backup"]["workspace_bytes"].clone();
-        result["sharing_included"] = result["workspace_backup"]["sharing_included"].clone();
         let keep = self.settings_config()?.retention.backup_keep;
         let pruned = if keep > 0 {
             prune_online_backups(&backups, keep as usize, &file_name)
@@ -126,7 +125,6 @@ impl Store {
                 "integrity": result["integrity"],
                 "workspace_files": result["workspace_files"],
                 "workspace_bytes": result["workspace_bytes"],
-                "sharing_included": result["sharing_included"],
                 "pruned": result["pruned"],
             }),
         )?;

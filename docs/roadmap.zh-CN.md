@@ -41,4 +41,4 @@
 
 ## 已完成并从路线图移除的工作
 
-运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复（`ant3 backup`，含工作区/旧版共享文件快照、保留数量与回滚现场）、每小时 WAL/统计维护、按 Run 配置快照与漂移记录、设备级全局模型 Token/请求预算、预算软暂停、根任务停滞收敛、压缩估算安全系数和凭据拒绝审计已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。
+运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复（`ant3 backup`，含工作区快照、保留数量与回滚现场）、每小时 WAL/统计维护、按 Run 配置快照与漂移记录、设备级全局模型 Token/请求预算、预算软暂停、根任务停滞收敛、压缩估算安全系数和凭据拒绝审计已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。

@@ -192,9 +192,8 @@ pub fn validate_backup(file: &Path) -> PResult<Value> {
     }))
 }
 
-/// Snapshot workspace files and legacy sharing data beside a database backup.
-/// The caller should hold the workspace write barrier so files stay aligned
-/// with the database snapshot.
+/// Snapshot workspace files beside a database backup. The caller should hold
+/// the workspace write barrier so files stay aligned with the database snapshot.
 pub fn write_workspace_snapshot(
     database_backup: &Path,
     data_dir: &Path,
@@ -232,13 +231,6 @@ pub fn write_workspace_snapshot(
             }
             None => String::new(),
         };
-        let sharing_source = data_dir.join("sharing.sqlite");
-        let sharing_included = sharing_source.is_file();
-        if sharing_included {
-            fs::copy(&sharing_source, files_dir.join("sharing.sqlite"))
-                .map_err(|_| fault(500, "backup_write_failed"))?;
-            set_private(&files_dir.join("sharing.sqlite"), 0o600);
-        }
         let manifest = json!({
             "format": BUNDLE_FORMAT,
             "database": database_backup.file_name().and_then(|name| name.to_str()),
@@ -249,7 +241,6 @@ pub fn write_workspace_snapshot(
             "workspace_files": workspace_files,
             "workspace_bytes": workspace_bytes,
             "workspace_skipped_symlinks": skipped_symlinks,
-            "sharing_included": sharing_included,
         });
         fs::write(
             files_dir.join("manifest.json"),
@@ -264,7 +255,6 @@ pub fn write_workspace_snapshot(
             "workspace_files": workspace_files,
             "workspace_bytes": workspace_bytes,
             "workspace_skipped_symlinks": skipped_symlinks,
-            "sharing_included": sharing_included,
         }))
     })();
     if result.is_err() {
@@ -390,9 +380,9 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
     }
 
     let mut workspace_restored = Value::Null;
-    let mut sharing_restored = false;
-    if let Some(manifest) = &manifest {
-        if manifest["workspace_included"] == true {
+    if let Some(manifest) = &manifest
+        && manifest["workspace_included"] == true
+    {
             let target = match manifest_target(
                 data_dir,
                 manifest["workspace_root"].as_str().unwrap_or_default(),
@@ -425,30 +415,6 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
                 "files": manifest["workspace_files"],
                 "bytes": manifest["workspace_bytes"],
             });
-        }
-        if manifest["sharing_included"] == true {
-            let source_sharing = files_dir.join("sharing.sqlite");
-            let target_sharing = data_dir.join("sharing.sqlite");
-            let saved_sharing = safety_dir.join("sharing.sqlite");
-            if source_sharing.is_file() {
-                if target_sharing.exists()
-                    && move_to_safety(&target_sharing, &saved_sharing).is_err()
-                {
-                    rollback_database(&moved);
-                    return Err(fault(500, "restore_write_failed"));
-                }
-                if fs::copy(&source_sharing, &target_sharing).is_err() {
-                    let _ = fs::remove_file(&target_sharing);
-                    if saved_sharing.exists() {
-                        let _ = fs::rename(&saved_sharing, &target_sharing);
-                    }
-                    rollback_database(&moved);
-                    return Err(fault(500, "restore_write_failed"));
-                }
-                set_private(&target_sharing, 0o600);
-                sharing_restored = true;
-            }
-        }
     }
     Ok(json!({
         "restored_from": source,
@@ -458,6 +424,5 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
         "schema_version": validated["schema_version"],
         "bytes": validated["bytes"],
         "workspace": workspace_restored,
-        "sharing_restored": sharing_restored,
     }))
 }
