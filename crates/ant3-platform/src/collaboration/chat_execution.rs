@@ -472,7 +472,7 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
             Action::new("activity", "等待全局模型预算")
         }
         "run.waiting" if body["reason"] == "model_capacity" => {
-            Action::new("activity", "等待模型容量")
+            Action::new("activity", "模型限流")
         }
         "run.waiting" if body["reason"] == "model_recovery" => {
             let action = match (body["attempt"].as_u64(), body["max_retries"].as_u64()) {

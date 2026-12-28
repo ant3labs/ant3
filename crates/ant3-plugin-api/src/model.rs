@@ -144,7 +144,7 @@ impl CapacityWait {
     pub const ERROR_CODE: &str = "model_capacity_wait";
 
     pub fn into_error(self) -> Error {
-        Error::new(Self::ERROR_CODE).explain("Waiting for model capacity", json!(self))
+        Error::new(Self::ERROR_CODE).explain("Model rate limited", json!(self))
     }
 }
 

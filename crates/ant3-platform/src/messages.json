@@ -363,15 +363,27 @@
     "sv": "Körningen slutfördes inte"
   },
   "等待模型容量": {
-    "en": "Waiting for model capacity",
-    "es": "Esperando capacidad del modelo",
-    "pt-BR": "Aguardando capacidade do modelo",
-    "fr": "En attente de capacité du modèle",
-    "de": "Warte auf Modellkapazität",
-    "ja": "モデルの空き容量を待っています",
-    "ko": "모델 처리 용량을 기다리는 중",
-    "ru": "Ожидание свободной мощности модели",
-    "sv": "Väntar på modellkapacitet"
+    "zh-Hans": "模型限流",
+    "en": "Model rate limited",
+    "es": "Modelo limitado",
+    "pt-BR": "Modelo com limite de taxa",
+    "fr": "Modèle limité en débit",
+    "de": "Modell ratenbegrenzt",
+    "ja": "モデルのレート制限中",
+    "ko": "모델 요청 제한",
+    "ru": "Лимит запросов к модели",
+    "sv": "Modellen är hastighetsbegränsad"
+  },
+  "模型限流": {
+    "en": "Model rate limited",
+    "es": "Modelo limitado",
+    "pt-BR": "Modelo com limite de taxa",
+    "fr": "Modèle limité en débit",
+    "de": "Modell ratenbegrenzt",
+    "ja": "モデルのレート制限中",
+    "ko": "모델 요청 제한",
+    "ru": "Лимит запросов к модели",
+    "sv": "Modellen är hastighetsbegränsad"
   },
   "模型响应中断，等待恢复": {
     "en": "Model response interrupted, waiting to resume",
