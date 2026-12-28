@@ -18,17 +18,6 @@ pub const OUTPUT_BYTES: usize = 256 * 1024;
 /// Covers assignment catalogs and the structured receipt exchange.
 pub const WORKER_PROTOCOL_VERSION: u16 = 1;
 
-pub fn supports_temporary_workspace(tools: &[String]) -> bool {
-    let supported = crate::orchestration::protocol::board::PORTABLE_TOOLS;
-    tools.len() == supported.len() + 1
-        && supported
-            .iter()
-            .all(|name| tools.iter().any(|tool| tool == name))
-        && tools
-            .iter()
-            .any(|name| name == "workspace.temporary.publish")
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
@@ -149,6 +138,8 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     transport: &T,
     model: Arc<ant3_models::Provider>,
     assignment: Assignment,
+    portable_tools: impl Fn(&[String]) -> bool,
+    remote_tool_allowed: impl Fn(&str) -> bool,
 ) -> RemoteResult<()> {
     let Assignment {
         protocol_version,
@@ -164,11 +155,11 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     if protocol_version != WORKER_PROTOCOL_VERSION {
         return Err("worker_protocol_unsupported".into());
     }
-    if !crate::orchestration::protocol::board::portable_tools(&required_tools)
+    if !portable_tools(&required_tools)
         || (temporary_workspace_publish && required_tools.is_empty())
         || tools
             .iter()
-            .any(|tool| !crate::orchestration::tools::remote_allowed(&tool.name))
+            .any(|tool| !remote_tool_allowed(&tool.name))
     {
         return Err("invalid_worker_assignment_catalog".into());
     }

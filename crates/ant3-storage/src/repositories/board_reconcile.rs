@@ -3,10 +3,55 @@
 //! Platform computes orchestration decisions. This repository owns the
 //! transaction that applies the resulting state mutations and events.
 use crate::{PResult, now};
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 pub use super::board::UnprocessedMember;
+
+/// A read fence for an entire settlement batch, including its side effects.
+pub struct TaskSettlementVersion<'a>(&'a Value);
+
+impl<'a> TaskSettlementVersion<'a> {
+    pub fn observed(task: &'a Value) -> Self {
+        Self(task)
+    }
+
+    fn matches(&self, tx: &Transaction<'_>) -> PResult<bool> {
+        let id = self.0["id"].as_str().unwrap_or_default();
+        let Some(current) = super::board::task_base(tx, id)? else {
+            return Ok(false);
+        };
+        Ok([
+            "created_at",
+            "state",
+            "run_id",
+            "route_state",
+            "finished_at",
+            "error",
+            "result",
+        ]
+        .into_iter()
+        .all(|key| current[key] == self.0[key]))
+    }
+}
+
+pub struct MemberSettlement<'a> {
+    pub member: &'a UnprocessedMember,
+    pub claimed: Option<TaskSettlementVersion<'a>>,
+    pub target: TaskSettlementVersion<'a>,
+    pub latest_invitation: bool,
+    pub interrupted_root: Option<(&'a str, i64)>,
+}
+
+pub struct SettlementFollowup {
+    pub run: String,
+    pub task: String,
+    pub preset_name: String,
+    pub preset_version: String,
+    pub energy: i64,
+    pub worker_reviewer: bool,
+    pub soldier_reviewer: bool,
+}
 
 pub struct FailedSwarm {
     pub error: String,
@@ -46,10 +91,13 @@ pub enum BoardMutation {
         task: String,
         run: String,
     },
-    FinishMember {
-        agent: String,
-        run: String,
+    RelayProgress {
+        parent: String,
+        child: String,
+        message: String,
+        max_bytes: usize,
     },
+    QueueAudit(SettlementFollowup),
     RefundEnergy {
         root: String,
         run: String,
@@ -176,8 +224,20 @@ fn apply(tx: &Transaction<'_>, mutation: BoardMutation) -> PResult<()> {
                 now(),
             )?;
         }
-        BoardMutation::FinishMember { agent, run } => {
-            super::board_transitions::finish_member(tx, &agent, &run)?;
+        BoardMutation::RelayProgress {
+            parent,
+            child,
+            message,
+            max_bytes,
+        } => {
+            relay_progress_tx(tx, &parent, &child, &message, max_bytes, now())?;
+        }
+        BoardMutation::QueueAudit(followup) => {
+            tx.execute(
+                "INSERT INTO board_settlement_followups(run_id,task_id,preset_name,preset_version,energy,worker_reviewer,soldier_reviewer) VALUES(?,?,?,?,?,?,?)",
+                params![followup.run, followup.task, followup.preset_name, followup.preset_version,
+                    followup.energy, followup.worker_reviewer, followup.soldier_reviewer],
+            )?;
         }
         BoardMutation::RefundEnergy {
             root,
@@ -395,40 +455,148 @@ impl crate::Database {
         self.transaction(super::board::unprocessed_members)
     }
 
-    pub fn board_reconcile_mutations(&self, mutations: Vec<BoardMutation>) -> PResult<()> {
-        self.reconcile_board_mutations(mutations, None)
+    pub fn board_settle_waiting_swarm(
+        &self,
+        expected: TaskSettlementVersion<'_>,
+        mutations: Vec<BoardMutation>,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            if expected.0["state"] != "waiting" || !expected.matches(tx)? {
+                return Ok(());
+            }
+            for mutation in mutations {
+                apply(tx, mutation)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn board_interruption_checkpoint(&self, root: &str, run: &str) -> PResult<Option<i64>> {
         self.transaction(|tx| interruption_checkpoint(tx, root, run))
     }
 
-    pub fn board_reconcile_interrupted_root(
+    pub fn board_settle_member(
         &self,
-        root: &str,
-        run: &str,
-        checkpoint: i64,
+        expected: MemberSettlement<'_>,
         mutations: Vec<BoardMutation>,
-    ) -> PResult<()> {
-        self.reconcile_board_mutations(mutations, Some((root, run, checkpoint)))
-    }
-
-    fn reconcile_board_mutations(
-        &self,
-        mutations: Vec<BoardMutation>,
-        interrupted_root: Option<(&str, &str, i64)>,
     ) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            // Leave the root member unprocessed if a child finished or was
-            // reconciled while Platform was assembling the partial report.
-            if let Some((root, run, checkpoint)) = interrupted_root
-                && interruption_checkpoint(tx, root, run)? != Some(checkpoint)
+            let member = expected.member;
+            let current: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM board_members m JOIN runs r ON r.id=m.run_id
+                 WHERE m.run_id=?1 AND m.instance_id=?2 AND m.task_id=?3 AND m.claimed_task_id IS ?4
+                   AND m.processed=0 AND r.state=?5 AND r.report IS ?6)",
+                params![
+                    member.run,
+                    member.instance,
+                    member.task,
+                    member.claimed,
+                    member.state,
+                    member.report
+                ],
+                |row| row.get(0),
+            )?;
+            if !current || !expected.target.matches(tx)? {
+                return Ok(());
+            }
+            if let Some(claimed) = expected.claimed
+                && !claimed.matches(tx)?
+            {
+                return Ok(());
+            }
+            if super::board_transitions::latest_invitation(tx, &member.task, &member.run)?
+                != expected.latest_invitation
+            {
+                return Ok(());
+            }
+            if let Some((root, checkpoint)) = expected.interrupted_root
+                && interruption_checkpoint(tx, root, &member.run)? != Some(checkpoint)
             {
                 return Ok(());
             }
             for mutation in mutations {
                 apply(tx, mutation)?;
             }
+            super::board_transitions::finish_member(tx, &member.instance, &member.run)
+        })
+    }
+
+    pub fn board_settle_waiting_parent(
+        &self,
+        expected: TaskSettlementVersion<'_>,
+        children: super::board_transitions::ChildSettlementCounts,
+        mutations: Vec<BoardMutation>,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let task = expected.0;
+            let parent = task["id"].as_str().unwrap_or_default();
+            if task["state"] != "waiting"
+                || !expected.matches(tx)?
+                || super::board_transitions::child_counts(tx, parent)? != children
+            {
+                return Ok(());
+            }
+            for mutation in mutations {
+                apply(tx, mutation)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn board_settlement_followups(&self) -> PResult<Vec<SettlementFollowup>> {
+        self.transaction(|tx| {
+            let mut query = tx.prepare(
+                "SELECT run_id,task_id,preset_name,preset_version,energy,worker_reviewer,soldier_reviewer
+                 FROM board_settlement_followups ORDER BY rowid",
+            )?;
+            Ok(query.query_map([], |row| Ok(SettlementFollowup {
+                run: row.get(0)?,
+                task: row.get(1)?,
+                preset_name: row.get(2)?,
+                preset_version: row.get(3)?,
+                energy: row.get(4)?,
+                worker_reviewer: row.get(5)?,
+                soldier_reviewer: row.get(6)?,
+            }))?.collect::<Result<_, _>>()?)
+        })
+    }
+
+    pub fn board_finish_settlement(
+        &self,
+        followup: SettlementFollowup,
+        observed: TaskSettlementVersion<'_>,
+        audit: Option<super::audit::AuditStartCommand>,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| {
+            let pending = tx
+                .query_row(
+                    "SELECT 1 FROM board_settlement_followups WHERE run_id=?",
+                    [&followup.run],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !pending || !observed.matches(tx)? {
+                return Ok(());
+            }
+            let mut awaiting_review = false;
+            if let Some(audit) = audit {
+                super::audit::start_audit(tx, audit)?;
+                awaiting_review = true;
+            }
+            apply(
+                tx,
+                BoardMutation::RecordOutcome {
+                    preset_name: followup.preset_name,
+                    preset_version: followup.preset_version,
+                    energy: followup.energy,
+                    success: (!awaiting_review).then_some(true),
+                },
+            )?;
+            tx.execute(
+                "DELETE FROM board_settlement_followups WHERE run_id=?",
+                [&followup.run],
+            )?;
             Ok(())
         })
     }

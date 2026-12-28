@@ -50,6 +50,47 @@ pub struct VerificationInsert<'a> {
     pub expires_at: i64,
 }
 
+pub(super) fn start_audit(tx: &Transaction<'_>, command: AuditStartCommand) -> PResult<()> {
+    insert_verification(
+        tx,
+        VerificationInsert {
+            id: &command.id,
+            task: &command.task,
+            attempt: command.attempt,
+            preset_name: &command.preset_name,
+            preset_version: &command.preset_version,
+            max_auto_reworks: command.max_auto_reworks,
+            evidence: &command.evidence,
+            digest: &command.digest,
+            acceptance: &command.acceptance,
+            created_at: command.created_at,
+            expires_at: command.expires_at,
+        },
+    )?;
+    crate::repositories::events::append_tx(
+        tx,
+        "board.audit_requested",
+        &command.task,
+        &serde_json::json!({"id":command.id,"attempt":command.attempt,"source_run_id":serde_json::from_str::<Value>(&command.evidence).ok().and_then(|value| value["source_run_id"].clone().as_str().map(str::to_owned))}),
+        command.created_at,
+    )?;
+    if let Some((code, reason)) = command.unavailable {
+        set_verdict(
+            tx,
+            &command.id,
+            &serde_json::json!({"status":"unknown","reason":reason}),
+        )?;
+        settle_verification(
+            tx,
+            &command.id,
+            "inconclusive",
+            Some(&code),
+            command.created_at,
+        )?;
+    }
+    Ok(())
+}
+
 pub struct AuditStartCommand {
     pub id: String,
     pub task: String,
@@ -708,43 +749,6 @@ impl crate::Database {
         self.transaction(|tx| {
             let (start, _, _) = super::conversation::user_turn(tx, task)?;
             turn_counts(tx, task, start)
-        })
-    }
-
-    pub fn start_audit(&self, command: AuditStartCommand) -> PResult<bool> {
-        self.immediate_transaction(|tx| {
-            insert_verification(
-                tx,
-                VerificationInsert {
-                    id: &command.id,
-                    task: &command.task,
-                    attempt: command.attempt,
-                    preset_name: &command.preset_name,
-                    preset_version: &command.preset_version,
-                    max_auto_reworks: command.max_auto_reworks,
-                    evidence: &command.evidence,
-                    digest: &command.digest,
-                    acceptance: &command.acceptance,
-                    created_at: command.created_at,
-                    expires_at: command.expires_at,
-                },
-            )?;
-            crate::repositories::events::append_tx(
-                tx,
-                "board.audit_requested",
-                &command.task,
-                &serde_json::json!({"id":command.id,"attempt":command.attempt,"source_run_id":serde_json::from_str::<Value>(&command.evidence).ok().and_then(|value| value["source_run_id"].clone().as_str().map(str::to_owned))}),
-                command.created_at,
-            )?;
-            if let Some((code, reason)) = command.unavailable {
-                set_verdict(
-                    tx,
-                    &command.id,
-                    &serde_json::json!({"status":"unknown","reason":reason}),
-                )?;
-                settle_verification(tx, &command.id, "inconclusive", Some(&code), command.created_at)?;
-            }
-            Ok(true)
         })
     }
 

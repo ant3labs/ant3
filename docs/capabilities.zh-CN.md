@@ -120,7 +120,8 @@ crates/
 │   │   ├── mcp.rs
 │   │   ├── output.rs
 │   │   ├── sharing.rs
-│   │   └── task_output.rs
+│   │   ├── task_output.rs
+│   │   └── tool_usage.rs
 │   ├── Cargo.toml
 │   └── build.rs
 ├── ant3-distributed/
@@ -143,6 +144,8 @@ crates/
 │   │   ├── collaboration/
 │   │   │   ├── messaging/
 │   │   │   │   └── mod.rs
+│   │   │   ├── workshop/
+│   │   │   │   └── records.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── chat_execution.rs
 │   │   │   ├── mod.rs
@@ -311,6 +314,7 @@ crates/
 │   │       ├── board.sql
 │   │       ├── cli.sql
 │   │       ├── desktop.sql
+│   │       ├── desktop_client.sql
 │   │       ├── link.sql
 │   │       ├── post_schema.sql
 │   │       ├── remote_worker.sql
@@ -352,6 +356,8 @@ crates/
 │   │   │   ├── plugins.rs
 │   │   │   └── resources.rs
 │   │   ├── repositories/
+│   │   │   ├── desktop/
+│   │   │   │   └── migration.rs
 │   │   │   ├── runs/
 │   │   │   │   ├── claims.rs
 │   │   │   │   ├── mod.rs
@@ -390,6 +396,7 @@ crates/
 │   │   │   ├── coverage.rs
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
+│   │   │   ├── desktop.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── energy.rs
 │   │   │   ├── events.rs
@@ -422,6 +429,7 @@ crates/
 │   │   │   ├── splits.rs
 │   │   │   ├── telemetry.rs
 │   │   │   ├── telemetry_export.rs
+│   │   │   ├── tool_usage.rs
 │   │   │   ├── traces.rs
 │   │   │   ├── transactions.rs
 │   │   │   ├── types.rs
@@ -456,7 +464,6 @@ crates/
     │   ├── lib.rs
     │   ├── mcp_connections.rs
     │   ├── observations.rs
-    │   ├── orchestration.rs
     │   ├── prompts.rs
     │   ├── recovery.rs
     │   ├── remote.rs

@@ -35,7 +35,7 @@ pub struct TemporaryWorkspace {
 impl TemporaryWorkspace {
     pub const FILE_LIMIT: usize = ant3_workspace::TEMPORARY_WORKSPACE_FILE_LIMIT;
     pub fn enabled(store: &Host) -> bool {
-        store.workshop_permissions(AntKind::Worker).is_ok_and(|p| {
+        store.workshop_permissions(ExecutionRole::Worker).is_ok_and(|p| {
             p.mode == Some(permissions::ApprovalMode::FullAccess)
                 && p.allows("shell.run")
                 && p.allows("file.write")
@@ -47,7 +47,7 @@ impl TemporaryWorkspace {
             .is_ok_and(|states| states.get("ant3-workspace").copied().unwrap_or(true));
         if !workspace_enabled
             || !Self::enabled(store)
-            || !crate::orchestration::protocol::board::portable_tools(required)
+            || !store.portable_tools(required)
             || required.is_empty()
         {
             return Err(Error::new("workspace_denied").before_execution(ToolRetry::DoNotRetry));

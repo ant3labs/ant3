@@ -43,6 +43,16 @@ flowchart TB
     TELEMETRY -.禁止自建 otel 表.-> DB
 ```
 
+## 客户端和运维
+
+macOS 的 Rust 客户端与 SwiftUI 共用 Storage 的 desktop repository。桌面设置、配对环境、导入会话、任务待发队列和旧数据迁移继续使用本机 `ant3.db`。SwiftUI 通过打包内的 `ant3-desktop --desktop-storage` 经父进程管道执行领域命令。该进程随管道结束退出，独立于本机 daemon 的启停。
+
+`scripts/tool-usage.py` 调用 `ant3 tool-usage`。Storage 以只读方式扫描事件，CLI 只返回聚合的工具计数和耗时。可通过 `ANT3_BIN` 指定包含该命令的本机可执行文件。内核边界检查覆盖工具脚本，客户端检查覆盖 macOS 两套源码。iOS 的设备端离线缓存位于客户端沙盒，与本机内核数据库分开。
+
+Workshop 的 Platform 同步服务根据一次 Storage 快照计算合并。Storage 检查记录及其本地来源是否仍与快照一致，然后在同一事务写入业务状态和版本记录，冲突时 Platform 重新读取并决策。
+
+Board 结算在写入前检查任务、Run、待结算成员和邀请状态。子任务进度和经验写入结算事务，待审计结果以 Run 为键保存在数据库。审计创建、该 Run 的经验记账和清除待办在同一事务完成。
+
 ## 本阶段的 SQL 分类
 
 | SQL 类型 | 所有者 | 适配层允许的形式 |

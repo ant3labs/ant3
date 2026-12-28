@@ -1,5 +1,6 @@
 //! Typed persistence repositories. Each domain owns its SQL in a separate module.
 
+pub mod desktop;
 pub mod audit;
 pub mod board;
 pub mod board_continuation;
@@ -61,6 +62,7 @@ pub mod plugin_settings;
 mod remote_worker;
 pub mod settings;
 mod telemetry;
+pub mod tool_usage;
 
 pub use types::{CliServerStatus, PairingAccess, PairingRedemption, TelemetrySettings};
 

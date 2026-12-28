@@ -19,27 +19,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 impl Store {
-    pub fn workshop_sections(&self) -> PResult<Vec<(&'static str, Value)>> {
-        Settings::workshop_sections_from_rows(&self.database().settings_rows()?)
-    }
-
-    pub fn apply_workshop_section(&self, key: &str, value: &Value) -> PResult<bool> {
-        if !Settings::SHARED.contains(&key) {
-            return Ok(false);
-        }
-        let mut settings = self.settings_config()?.to_json();
-        settings[key] = value.clone();
-        let Ok(candidate) = serde_json::from_value::<Settings>(settings) else {
-            return Ok(false);
-        };
-        if candidate.validate().is_err() {
-            return Ok(false);
-        }
-        self.database()
-            .upsert_setting_value(key, &value.to_string(), now())?;
-        Ok(true)
-    }
-
     /// Stable per workshop database. Never derive routing hints from user text or paths.
     pub fn prompt_cache_namespace(&self) -> PResult<String> {
         self.ensure_prompt_cache_namespace()
@@ -211,17 +190,7 @@ impl Settings {
             .ok_or_else(|| fault(400, "invalid_default_work_ant"))
     }
 
-    fn workshop_sections_from_rows(
-        rows: &[(String, String)],
-    ) -> PResult<Vec<(&'static str, Value)>> {
-        let mut settings = Self::from_rows(rows)?.to_json();
-        Ok(Self::SHARED
-            .iter()
-            .map(|&key| (key, settings[key].take()))
-            .collect())
-    }
-
-    const SHARED: &'static [&'static str] = &[
+    pub(crate) const SHARED: &'static [&'static str] = &[
         "review_level",
         "collaboration",
         "collaboration_preferences",
@@ -231,7 +200,7 @@ impl Settings {
         "energy",
     ];
 
-    fn from_rows(rows: &[(String, String)]) -> PResult<Self> {
+    pub(crate) fn from_rows(rows: &[(String, String)]) -> PResult<Self> {
         let mut settings = Self::default();
         for (key, body) in rows {
             match key.as_str() {
@@ -386,23 +355,31 @@ impl Store {
         Ok(self.settings_config()?.concurrency.max_concurrent_runs as usize)
     }
     pub fn max_agents_per_root(&self) -> PResult<usize> {
-        Ok(self.settings_config()?.concurrency.effective_max_agents_per_root() as usize)
+        Ok(self
+            .settings_config()?
+            .concurrency
+            .effective_max_agents_per_root() as usize)
     }
     pub fn settings(&self) -> PResult<Value> {
         Ok(self.settings_config()?.to_json())
     }
 
     pub fn colony_settings_view(&self, mut value: Value) -> PResult<Value> {
-        let concurrency: ConcurrencySettings = serde_json::from_value(value["concurrency"].clone())?;
+        let concurrency: ConcurrencySettings =
+            serde_json::from_value(value["concurrency"].clone())?;
         let models = self.model_services()?;
-        let services = self.effective_model_services(&models).into_iter().map(|service| {
-            json!({
-                "id": service["id"],
-                "name": service["name"],
-                "group": service["capacity"]["group"],
-                "max_concurrent": service["capacity"]["max_concurrent"],
+        let services = self
+            .effective_model_services(&models)
+            .into_iter()
+            .map(|service| {
+                json!({
+                    "id": service["id"],
+                    "name": service["name"],
+                    "group": service["capacity"]["group"],
+                    "max_concurrent": service["capacity"]["max_concurrent"],
+                })
             })
-        }).collect::<Vec<_>>();
+            .collect::<Vec<_>>();
         value["colony_limits"] = json!({
             "effective_agents_per_root": concurrency.effective_max_agents_per_root(),
             "max_execution_slots": crate::core_host::limits::MAX_CONCURRENT_RUNS,

@@ -1,88 +1,6 @@
 use super::*;
 
-use ant3_platform::collaboration::workshop::records::{Mutation, Record, Records};
-fn records(
-    store: &Store,
-    group: &Group,
-    incoming: Records,
-) -> ant3_storage::error::PResult<Records> {
-    let mut stored = Records::new();
-    for (key, body) in store.workshop_records(&group.workshop)? {
-        stored.insert(key, serde_json::from_str(&body)?);
-    }
-    let mut local = HashMap::new();
-    for (key, value) in store.workshop_sections()? {
-        local.insert(format!("policy/{key}"), value);
-    }
-    for (key, body) in store.workshop_current_records()? {
-        let value = serde_json::from_str::<Value>(&body)?;
-        local.insert(key, value);
-    }
-    let save = |key: &str, record: &Record| -> ant3_storage::error::PResult<()> {
-        store.save_workshop_record(&group.workshop, key, &serde_json::to_string(record)?)
-    };
-    let defaults = ant3_platform::settings::Settings::default().to_json();
-    for (key, rec) in ant3_platform::collaboration::workshop::records::local_changes(
-        &stored,
-        local,
-        &defaults,
-        &group.device,
-    ) {
-        save(&key, &rec)?;
-        stored.insert(key, rec);
-    }
-    for (key, rec) in incoming {
-        let Some(mutation) =
-            ant3_platform::collaboration::workshop::records::incoming(&key, &rec, stored.get(&key))
-        else {
-            continue;
-        };
-        match mutation {
-            Mutation::Policy(section) => {
-                if !store.apply_workshop_section(section, &rec.value)? {
-                    continue;
-                }
-            }
-            Mutation::DeleteDocument(id) => {
-                store.delete_colony_memory_document(id)?;
-            }
-            Mutation::SaveDocument { id, name, text } => {
-                if !store.colony_memory_document_fits(id, name, text.len() + name.len())? {
-                    continue;
-                }
-                store.upsert_colony_memory_document(id, name, text)?;
-            }
-            Mutation::DeleteMemory { id, user, scope } => {
-                store.clear_learned_memory(id, user, scope)?;
-            }
-            Mutation::SaveMemory {
-                id,
-                kind,
-                scope,
-                name,
-                text,
-                observed,
-                expires,
-                corrected,
-            } => {
-                if !store.upsert_learned_memory(
-                    id, kind, scope, name, text, observed, expires, corrected,
-                )? {
-                    continue;
-                }
-            }
-            Mutation::Preset { preset, body } => {
-                if !store.save_preset_configuration(&key, body, preset, now())? {
-                    continue;
-                }
-            }
-            Mutation::Tombstone => {}
-        }
-        save(&key, &rec)?;
-        stored.insert(key, rec);
-    }
-    Ok(stored)
-}
+use ant3_platform::collaboration::workshop::records::Records;
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Cursor {
@@ -121,7 +39,9 @@ pub(crate) async fn snapshot(
     Extension(member): Extension<Arc<Member>>,
     Json(cursor): Json<Cursor>,
 ) -> PResult<Json<Snapshot>> {
-    let records = records(&app.store, &group, Records::new())?;
+    let records =
+        app.store
+            .sync_workshop_records(&group.workshop, &group.device, &Records::new())?;
     let version = app.store.workshop_snapshot_version()?;
     let messages = app
         .store
@@ -261,7 +181,7 @@ impl Peer {
         snapshot.records.retain(|key, r| {
             shares(key, &self.member) && (!key.starts_with("project/") || r.author == *id)
         });
-        records(store, group, snapshot.records)?;
+        store.sync_workshop_records(&group.workshop, &group.device, &snapshot.records)?;
         if let Some(value) = snapshot.capabilities.get("permissions") {
             let rights: ant3_platform::collaboration::workshop::roles::AntPermissions =
                 serde_json::from_value(value.clone())?;

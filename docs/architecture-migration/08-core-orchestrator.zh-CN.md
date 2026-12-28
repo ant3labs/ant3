@@ -53,7 +53,7 @@ Platform 的路由入口现在通过可选的 `ant3-plugin-api::orchestrator::Pr
 
 新增编排插件的最小边界是实现 `Plugin` 和空的 `Orchestrator` 标记契约，声明自己的 `Capability`。只有需要 Ant³ 默认 Preset 路由时才实现 `PresetRouter`。因此没有 Board 概念的编排模式不需要引入 Board 类型、Workshop 状态或 Core 的蚁群规则。
 
-当前默认 Ant³ 产品仍然需要 Board 和蚁群扩展。Platform 的 Core 依赖集中在 `core_host.rs`，Worker 的 Core 依赖集中在 `worker/src/orchestration.rs`，业务文件不再直接导入 `ant3-core`。这两个适配边界是内置 Core 的装配点，不属于通用 Orchestrator 契约。
+默认 Ant³ 产品由 Platform 装配 Core 的 Board 和蚁群扩展。Worker 通过 `WorkerHost` 获取执行阶段、协作提示、拆分计划、工具授权和能耗计算。Platform 的宿主实现将这些请求委托给内置 Core。依赖检查禁止 Worker 的生产依赖闭包包含 Core 或 Platform。
 
 ## 第一批运行路径
 
@@ -95,7 +95,7 @@ flowchart TB
 ```
 
 - `ant3-plugin-api/src/orchestrator.rs` 增加类型化 Orchestrator 契约，当前实际入口为设备选择。Server 收集在线设备能力快照，使用 Plugin Host 激活 Core，再由 Core 进行匹配与排序。
-- Core 工具统一以 `ant3-core` 插件身份注册。Worker 用 RunTools 和宿主权限共同筛选工具。Server 的远程 Workshop 操作使用已有执行租约，授权限定为原有七项能力。
+- Core 工具统一以 `ant3-core` 插件身份注册。Platform 结合 RunTools 和宿主权限筛选 Worker 的协作工具。Server 的远程 Workshop 操作使用已有执行租约，授权限定为原有七项能力。
 - `ant3-platform/src/core_host.rs` 提供绑定 Run 的 CoreHost 实现，将 Command 映射至既有 Store 操作。审查完成信号经 Plugin API Capability 的 completion 传递给 Harness。
 - Workshop 投票收集、网络通信及持久归属由 Server 负责，提案验证、候选排序、投票多数规则和公共投影由 Core 处理。
 - 任务板分工、痕迹、黑板、能量、覆盖度与招募的纯规则由 Core 提供。Platform 在原有业务事务中调用这些规则。Core 中无 SQLite 连接、SQL 或 DDL。

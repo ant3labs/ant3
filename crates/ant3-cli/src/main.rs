@@ -12,6 +12,7 @@ mod lifecycle;
 mod output;
 mod sharing;
 mod task_output;
+mod tool_usage;
 use commands as cli;
 use output::Mode;
 use serde_json::json;
@@ -67,6 +68,14 @@ enum Command {
         /// Read the latest 200 events.
         #[arg(long, conflicts_with = "after")]
         tail: bool,
+    },
+    /// Summarize native tool receipts from a local database.
+    ToolUsage {
+        /// Path to the existing database.
+        db: PathBuf,
+        /// Earliest event timestamp in Unix milliseconds.
+        #[arg(long, default_value = "0", allow_hyphen_values = true)]
+        since_ms: i64,
     },
     /// Show or change CLI preferences stored in ant3.db.
     Set {
@@ -281,6 +290,9 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             )
             .exit();
     }
+    if let Command::ToolUsage { db, since_ms } = &args.command {
+        return tool_usage::export(db, *since_ms);
+    }
     let explicit_dir = args.data_dir.as_deref();
     let data_dir = cli::data_dir(explicit_dir, true)?;
 
@@ -327,6 +339,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
     };
 
     match args.command {
+        Command::ToolUsage { .. } => unreachable!(),
         Command::Debug(args) => debug::run(args, &data_dir, mode).await?,
         Command::Board(args) => cli::board(args, &data_dir, mode).await?,
         Command::Messages(args) => cli::messages(args, &data_dir, mode).await?,

@@ -92,7 +92,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-telemetry': {'ant3-plugin-api', 'ant3-storage'},
     'ant3-worker': {
         'ant3-acp', 'ant3-analysis', 'ant3-automation', 'ant3-browser',
-        'ant3-computer-use', 'ant3-core', 'ant3-documents', 'ant3-filesystem',
+        'ant3-computer-use', 'ant3-documents', 'ant3-filesystem',
         'ant3-harness', 'ant3-image', 'ant3-knowledge', 'ant3-memory', 'ant3-mcp', 'ant3-media', 'ant3-models',
         'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
         'ant3-session', 'ant3-shell', 'ant3-skill-automation',
@@ -171,6 +171,17 @@ for source_root in (root / 'crates', root / 'plugins'):
             f'SQLite API outside ant3-storage: {source}'
         )
 
+script_sqlite_pattern = re.compile(
+    r'\b(?:sqlite3|apsw|better-sqlite3)\b|\bnode:sqlite\b', re.IGNORECASE,
+)
+for script_dir in (root / 'scripts', root / '.github/scripts'):
+    for source in script_dir.rglob('*'):
+        if source.suffix not in {'.py', '.sh', '.js', '.mjs', '.ts', '.rb'} or source == Path(__file__).resolve():
+            continue
+        script = source.read_text()
+        assert not script_sqlite_pattern.search(script), f'SQLite API in runtime script: {source}'
+        assert not sql_pattern.search(script), f'persistent SQL in runtime script: {source}'
+
 storage_migrations = root / 'crates/ant3-storage/migrations/sqlite'
 assert storage_migrations.is_dir(), storage_migrations
 for sql_file in root.rglob('*.sql'):
@@ -198,6 +209,7 @@ assert not (closure('ant3-distributed') & {
 for name in ['ant3-models', 'ant3-core', 'ant3-knowledge', 'ant3-memory']:
     assert not (closure(name) - {'ant3-plugin-api'}) & (packages.keys() | {'rusqlite', 'axum'}), name
 assert not closure('ant3-storage') & {'ant3-core'}
+assert not closure('ant3-worker') & {'ant3-core', 'ant3-platform'}
 # Core policies use host operations; no persistent SQL belongs in the plugin.
 core_sources = Path(packages['ant3-core']['manifest_path']).parent / 'src'
 for source in core_sources.rglob('*.rs'):

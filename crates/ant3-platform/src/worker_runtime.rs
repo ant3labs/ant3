@@ -16,7 +16,7 @@ use ant3_plugin_api::lease::RunLease;
 use ant3_plugin_host::{AuthorizedRegistry, PluginGrant, PluginHost};
 use ant3_storage::error::PResult;
 use ant3_storage::error::fault;
-pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport, WORKER_PROTOCOL_VERSION, supports_temporary_workspace};
+pub use ant3_worker::remote::{Assignment, Operation, Outcome, RemoteResult, RemoteTransport, WORKER_PROTOCOL_VERSION};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -224,12 +224,27 @@ pub fn workspace_read(host: &Host, instance: &str, path: &str) -> PResult<Value>
     ant3_worker::workspaces::LocalWorkspace::new(host).workspace_read(instance, path)
 }
 
+pub fn supports_temporary_workspace(tools: &[String]) -> bool {
+    let supported = crate::core_host::protocol::board::PORTABLE_TOOLS;
+    tools.len() == supported.len() + 1
+        && supported
+            .iter()
+            .all(|name| tools.iter().any(|tool| tool == name))
+        && tools
+            .iter()
+            .any(|name| name == "workspace.temporary.publish")
+}
+
 pub async fn execute_remote<T: RemoteTransport + ?Sized>(
     transport: &T,
     model: Arc<ant3_models::Provider>,
     assignment: Assignment,
 ) -> RemoteResult<()> {
-    ant3_worker::remote::execute(transport, model, assignment).await
+    ant3_worker::remote::execute(
+        transport, model, assignment,
+        crate::core_host::protocol::board::portable_tools,
+        crate::core_host::tools::remote_allowed,
+    ).await
 }
 
 pub fn spawn_worker(

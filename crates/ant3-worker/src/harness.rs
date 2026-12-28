@@ -80,11 +80,11 @@ pub(super) fn native_report(
     .map_err(|_| ant3::Error::new("harness_report_serialization"))
 }
 
-fn role_name(kind: Option<AntKind>) -> Option<&'static str> {
+fn role_name(kind: Option<ExecutionRole>) -> Option<&'static str> {
     match kind {
-        Some(AntKind::Queen) => Some("queen"),
-        Some(AntKind::Worker) => Some("worker"),
-        Some(AntKind::Soldier) => Some("soldier"),
+        Some(ExecutionRole::Queen) => Some("queen"),
+        Some(ExecutionRole::Worker) => Some("worker"),
+        Some(ExecutionRole::Soldier) => Some("soldier"),
         None => None,
     }
 }
@@ -109,7 +109,7 @@ fn skill_bundles() -> Result<Vec<(&'static str, FileBundle)>> {
 pub(super) fn register(
     registry: &mut Registry,
     configuration: &Configuration,
-    kind: Option<AntKind>,
+    kind: Option<ExecutionRole>,
     collaboration: bool,
     audit: bool,
     plugins: &std::collections::BTreeMap<String, bool>,
@@ -169,8 +169,8 @@ pub(super) fn register(
     Ok(resource_tools)
 }
 
-pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
-    let stage = crate::orchestration::protocol::execution::stage_guidance(phase);
+pub(super) fn guidance(store: &Host, phase: &str, solo: bool, publish: bool) -> String {
+    let (stage, work_phase) = store.stage_guidance(phase);
     let mut prompt = format!(
         "\n\nAnt³ execution phase: {phase}. {stage} {}",
         super::prompts::WORKER_BASE.text,
@@ -179,7 +179,7 @@ pub(super) fn guidance(phase: &str, solo: bool, publish: bool) -> String {
         prompt.push(' ');
         prompt.push_str(super::prompts::WORK_INDEPENDENT.text);
     }
-    if crate::orchestration::protocol::execution::is_work_phase(phase) {
+    if work_phase {
         prompt.push(' ');
         prompt.push_str(super::prompts::WORK_PHASE.text);
         prompt.push(' ');

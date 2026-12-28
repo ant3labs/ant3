@@ -10,7 +10,7 @@ pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("ant3.db")
 }
 
-pub fn open(data_dir: &Path) -> Result<Connection> {
+pub(crate) fn open(data_dir: &Path) -> Result<Connection> {
     connect(&prepare(data_dir, false)?)
 }
 
@@ -64,7 +64,7 @@ pub fn private_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-pub fn connect(file: &Path) -> Result<Connection> {
+pub(crate) fn connect(file: &Path) -> Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)
@@ -72,7 +72,7 @@ pub fn connect(file: &Path) -> Result<Connection> {
 
 // Explicit migration helpers used by the desktop updater.
 /// The desktop updater holds the daemon lock while normalizing the old runtime.
-pub fn prepare_legacy_runtime(data_dir: &Path) -> Result<PathBuf> {
+pub(crate) fn prepare_legacy_runtime(data_dir: &Path) -> Result<PathBuf> {
     let legacy = data_dir.join("platform.sqlite");
     let file = path(data_dir);
     if legacy.try_exists()? {
@@ -91,7 +91,7 @@ pub fn prepare_legacy_runtime(data_dir: &Path) -> Result<PathBuf> {
     prepare_for_daemon(data_dir)
 }
 
-pub fn migrate_legacy_sharing(data_dir: &Path, legacy: &Path) -> Result<()> {
+pub(crate) fn migrate_legacy_sharing(data_dir: &Path, legacy: &Path) -> Result<()> {
     if !legacy.try_exists()? {
         return Ok(());
     }
@@ -185,7 +185,7 @@ pub fn import_legacy_desktop_pairing(data_dir: &Path, legacy: &Path) -> Result<(
     Ok(())
 }
 
-pub fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
+pub(crate) fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
     let mut uri = url::Url::from_file_path(file.canonicalize()?)
         .map_err(|_| anyhow::anyhow!("invalid legacy database path"))?;
     uri.set_query(Some("mode=ro"));
@@ -193,7 +193,7 @@ pub fn attach_legacy(db: &Connection, file: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
+pub(crate) fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
     if !file.try_exists()? {
         return Ok(());
     }
@@ -221,7 +221,7 @@ pub fn archive_legacy_database(file: &Path, data_dir: &Path) -> Result<()> {
 
 /// Copy the named tables from an older component before initializing its schema.
 /// Append new records only for tables whose entries are never removed individually.
-pub fn import_legacy_tables(
+pub(crate) fn import_legacy_tables(
     db: &Connection,
     file: &Path,
     tables: &[&str],

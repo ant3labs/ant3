@@ -308,7 +308,7 @@ pub(super) fn effective_permissions(tools: &[String], mode: permissions::Approva
 pub(crate) struct RunToolPolicy<'a> {
     pub configuration: &'a Configuration,
     pub permissions: permissions::ExecutionPermissions,
-    pub kind: Option<AntKind>,
+    pub kind: Option<ExecutionRole>,
     pub board: bool,
     pub audit: bool,
     pub solo: bool,
@@ -321,7 +321,7 @@ pub(crate) struct RunToolPolicy<'a> {
 
 impl RunToolPolicy<'_> {
     pub(super) fn queen(&self) -> bool {
-        self.kind == Some(AntKind::Queen)
+        self.kind == Some(ExecutionRole::Queen)
     }
 
     pub(super) fn direct(&self) -> bool {
@@ -334,8 +334,8 @@ impl RunToolPolicy<'_> {
             .allows_tool(self.queen(), self.permissions, name)
     }
 
-    pub(super) fn core_allows(&self, name: &str) -> bool {
-        let access = crate::orchestration::tools::RunTools {
+    pub(super) fn core_allows(&self, store: &Host, name: &str) -> bool {
+        let access = crate::host::CollaborationTools {
             audit: self.audit,
             board: self.board,
             solo: self.solo,
@@ -344,7 +344,7 @@ impl RunToolPolicy<'_> {
             phase: self.phase,
             can_recruit: self.can_recruit,
         };
-        access.allows(name, |name| self.allows(name))
+        store.collaboration_tool_allowed(access, name, &|name| self.allows(name))
     }
 
     pub(super) fn interactive(&self) -> bool {

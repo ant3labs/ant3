@@ -31,11 +31,11 @@ pub use crate::core_host::scheduling::audit::Reviewers;
 
 /// The explicit policy owns acceptance and its own budget. Automatic reviews
 /// are advisory and never transfer final approval away from the operator.
-pub(crate) fn maybe_start_storage(
+pub(crate) fn prepare_start(
     store: &Store,
     task: &Value,
     reviewers: Option<Reviewers>,
-) -> PResult<bool> {
+) -> PResult<Option<ant3_storage::repositories::audit::AuditStartCommand>> {
     let reviewers = if !task["verification"].is_null() {
         None
     } else if let Some(reviewers) = reviewers {
@@ -59,30 +59,27 @@ pub(crate) fn maybe_start_storage(
         unavailable,
     }) = crate::core_host::scheduling::audit::plan(task, reviewers)?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let task_id = task["id"].as_str().unwrap_or_default();
     if store.database().audit_turn_count(task_id)?.0 >= MAX_ATTEMPTS {
-        return Ok(false);
+        return Ok(None);
     }
     let evidence = frozen_evidence(store.database(), task)?;
-    let id = new_id();
-    store
-        .database()
-        .start_audit(ant3_storage::repositories::audit::AuditStartCommand {
-            id,
-            task: task_id.to_owned(),
-            attempt: store.database().audit_next_attempt(task_id)?,
-            preset_name: policy.preset_name,
-            preset_version: policy.preset_version,
-            max_auto_reworks: policy.max_auto_reworks,
-            evidence: evidence.clone(),
-            digest: digest(&evidence),
-            acceptance: task["acceptance"].as_str().unwrap_or_default().to_owned(),
-            created_at: now(),
-            expires_at: now() + REVIEW_DEADLINE_MS,
-            unavailable: unavailable.map(|(code, reason)| (code.into(), reason.into())),
-        })
+    Ok(Some(ant3_storage::repositories::audit::AuditStartCommand {
+        id: new_id(),
+        task: task_id.to_owned(),
+        attempt: store.database().audit_next_attempt(task_id)?,
+        preset_name: policy.preset_name,
+        preset_version: policy.preset_version,
+        max_auto_reworks: policy.max_auto_reworks,
+        evidence: evidence.clone(),
+        digest: digest(&evidence),
+        acceptance: task["acceptance"].as_str().unwrap_or_default().to_owned(),
+        created_at: now(),
+        expires_at: now() + REVIEW_DEADLINE_MS,
+        unavailable: unavailable.map(|(code, reason)| (code.into(), reason.into())),
+    }))
 }
 
 /// Settle audit jobs whose terminal state can be determined from typed Storage

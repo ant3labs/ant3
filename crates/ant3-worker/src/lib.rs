@@ -1,7 +1,6 @@
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_storage::now;
-pub(crate) mod orchestration;
-use crate::orchestration::roles::AntKind;
+use crate::host::ExecutionRole;
 use ant3::{session::SessionStore, *};
 use ant3_models::Models;
 use ant3_models::Protocol;

@@ -29,9 +29,7 @@ pub mod mirrors {
     pub use crate::core_host::workshop::mirrors::*;
 }
 
-pub mod records {
-    pub use crate::core_host::workshop::records::*;
-}
+pub mod records;
 
 pub mod dispatch {
     pub use crate::core_host::workshop::dispatch::*;

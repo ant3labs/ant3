@@ -673,7 +673,6 @@ dependencies = [
  "ant3-automation",
  "ant3-browser",
  "ant3-computer-use",
- "ant3-core",
  "ant3-documents",
  "ant3-filesystem",
  "ant3-harness",

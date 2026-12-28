@@ -424,6 +424,7 @@ pub fn waiting_parents(tx: &Transaction<'_>) -> PResult<Vec<String>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+#[derive(PartialEq, Eq)]
 pub struct ChildSettlementCounts {
     pub total: usize,
     pub completed: usize,

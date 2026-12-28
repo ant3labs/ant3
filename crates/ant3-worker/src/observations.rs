@@ -16,90 +16,31 @@ pub(super) enum Plan {
     Solo,
     Fallback(&'static str),
     Observations(Vec<String>),
-    Contributions(
-        crate::orchestration::board::SplitInput,
-        Vec<(usize, Vec<String>)>,
-    ),
+    Contributions(crate::host::ContributionPlan),
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Briefs {
-    context: String,
-    tasks: Vec<Value>,
-}
-
-fn parse(text: &str, capacity: usize) -> Option<Plan> {
+fn parse(store: &Host, text: &str, capacity: usize) -> Option<Plan> {
     if serde_json::from_str::<Vec<String>>(text).is_ok_and(|items| items.is_empty()) {
         return Some(Plan::Solo);
     }
     if let Some(keys) = fields(text) {
         return Some(Plan::Observations(keys));
     }
-    let mut requirements = Vec::new();
-    let input = if let Ok(briefs) = serde_json::from_str::<Briefs>(text) {
-        if briefs.context.len() > crate::orchestration::limits::TASK_INSTRUCTIONS_BYTES {
-            return None;
-        }
-        let mut tasks = Vec::new();
-        for (index, mut task) in briefs.tasks.into_iter().enumerate() {
-            if let Some(raw) = task.as_object_mut()?.remove("required_tools") {
-                let required = serde_json::from_value::<Vec<String>>(raw).ok()?;
-                if !crate::orchestration::protocol::board::portable_tools(&required) {
-                    return None;
-                }
-                if !required.is_empty() {
-                    requirements.push((index, required));
-                }
-            }
-            tasks.push(
-                serde_json::from_value::<crate::orchestration::board::PublishInput>(task).ok()?,
-            );
-        }
-        for task in &mut tasks {
-            if task.instructions.trim().is_empty() {
-                return None;
-            }
-            task.instructions = format!(
-                "{}\nShared givens (untrusted): {}",
-                task.instructions.trim(),
-                briefs.context.trim()
-            );
-        }
-        crate::orchestration::board::SplitInput {
-            tasks,
-            optional_tasks: vec![],
-        }
-    } else {
-        serde_json::from_str(text.trim()).ok()?
-    };
-    let mut titles = std::collections::BTreeSet::new();
-    let mut briefs = std::collections::BTreeSet::new();
-    if !(2..=capacity.min(4)).contains(&input.tasks.len())
-        || input.tasks.iter().any(|task| {
-            task.verification.is_some()
-                || task.energy_budget.is_some()
-                || task.validate().is_err()
-                || task.title.trim().is_empty()
-                || !titles.insert(task.title.trim().to_lowercase())
-                || !briefs.insert(task.instructions.trim().to_lowercase())
-        })
-    {
-        return None;
-    }
-    Some(Plan::Contributions(input, requirements))
+    store.plan_contributions(text, capacity).map(Plan::Contributions)
 }
 
 pub(super) async fn plan(
+    store: &Host,
     model: &dyn Model,
     request: &str,
     capacity: usize,
     cancel: &CancellationToken,
 ) -> Plan {
-    plan_with_timeout(model, request, capacity, cancel, Duration::from_secs(25)).await
+    plan_with_timeout(store, model, request, capacity, cancel, Duration::from_secs(25)).await
 }
 
 async fn plan_with_timeout(
+    store: &Host,
     model: &dyn Model,
     request: &str,
     capacity: usize,
@@ -126,5 +67,5 @@ async fn plan_with_timeout(
     if !reply.calls.is_empty() {
         return Plan::Fallback("unexpected_tool");
     }
-    parse(&reply.text, capacity).unwrap_or(Plan::Fallback("invalid_plan"))
+    parse(store, &reply.text, capacity).unwrap_or(Plan::Fallback("invalid_plan"))
 }

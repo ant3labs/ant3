@@ -51,12 +51,11 @@ struct RuntimePreset {
     protocol: Protocol,
 }
 
-fn runtime_preset(snapshot: &Value) -> PResult<RuntimePreset> {
-    let retired = (snapshot["name"].as_str(), snapshot["version"].as_str())
-        == (
-            Some(AntKind::LEGACY_DEFAULT.0),
-            Some(AntKind::LEGACY_DEFAULT.1),
-        )
+fn runtime_preset(store: &Host, snapshot: &Value) -> PResult<RuntimePreset> {
+    let retired = store.retired_preset(
+        snapshot["name"].as_str().unwrap_or_default(),
+        snapshot["version"].as_str().unwrap_or_default(),
+    )
         || snapshot["protocol"] == "codex-cli"
         || snapshot["codex_cli"] == true
         || snapshot["plugin"]["id"] == "external.codex"
@@ -253,7 +252,7 @@ impl Model for StreamingModel {
                         .usage
                         .as_ref()
                         .map(|u| {
-                            crate::orchestration::algorithms::energy::usage_cost(
+                            self.store.turn_energy_cost(
                                 u.input,
                                 u.output,
                                 u.cached_input,
@@ -351,13 +350,13 @@ pub(super) async fn execute(
     let resume_count = work["resume_count"].as_u64().unwrap_or(0) as u32;
     let operator_resume = work["operator_resume"] == true;
     let snapshot = &work["snapshot"];
-    let preset = runtime_preset(snapshot)?;
+    let preset = runtime_preset(store, snapshot)?;
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
-    let kind = AntKind::from_preset(&preset.name, &preset.version);
+    let kind = store.preset_role(&preset.name, &preset.version);
     let settings = store.execution_settings()?;
     let plugin_states = store.plugin_states()?;
     let acp_enabled = plugin_states.get("ant3-acp").copied().unwrap_or(false);
-    let permissions = store.workshop_permissions(kind.unwrap_or(AntKind::Worker))?;
+    let permissions = store.workshop_permissions(kind.unwrap_or(ExecutionRole::Worker))?;
     let provider = store.configured_preset_provider(
         &configuration,
         models,
@@ -383,9 +382,9 @@ pub(super) async fn execute(
     if acp_enabled && !use_external_agent {
         return Err(fault(409, "acp_agent_required"));
     }
-    let queen = kind == Some(AntKind::Queen);
+    let queen = kind == Some(ExecutionRole::Queen);
     let allows =
-        |name: &str| configuration.allows_tool(kind == Some(AntKind::Queen), permissions, name);
+        |name: &str| configuration.allows_tool(kind == Some(ExecutionRole::Queen), permissions, name);
     let bound = if queen && configuration.plugins.is_none() {
         Vec::new()
     } else {
@@ -445,12 +444,7 @@ pub(super) async fn execute(
         .as_ref()
         .filter(|_| audit.is_none())
         .and_then(|scope| scope["root_id"].as_str())
-        .map(|root| {
-            store.board_conversation_prompt(
-                root,
-                crate::orchestration::limits::CONVERSATION_PROMPT_BYTES,
-            )
-        })
+        .map(|root| store.board_conversation_prompt(root))
         .transpose()?
         .unwrap_or_default();
     let conversation_has_reference = board
@@ -514,7 +508,7 @@ pub(super) async fn execute(
     let phase = if direct {
         "execute"
     } else {
-        crate::orchestration::protocol::execution::phase(
+        store.execution_phase(
             target.as_ref(),
             audit.is_some(),
             board.as_ref().is_some_and(|scope| scope["handoff"] == true),
@@ -526,6 +520,7 @@ pub(super) async fn execute(
         instructions.push_str(&super::workspaces::guidance(store, agent, path)?);
     }
     instructions.push_str(&super::harness::guidance(
+        store,
         phase,
         solo,
         !use_external_agent && allows("workspace.artifact.publish"),
@@ -590,7 +585,7 @@ pub(super) async fn execute(
             instructions.push('\n');
             instructions.push_str(super::prompts::QUEEN_SCOPE.text);
         } else {
-            instructions.push_str(crate::orchestration::protocol::BOARD_PROMPT);
+            instructions.push_str(store.board_guidance());
         }
     }
     if board.as_ref().is_some_and(|scope| scope["handoff"] == true) {
@@ -668,7 +663,7 @@ pub(super) async fn execute(
             loop {
                 let page = store.board_audit_evidence(run, offset, 4000)?;
                 evidence.push_str(page["content"].as_str().unwrap_or_default());
-                if evidence.len() > crate::orchestration::limits::AUDIT_EVIDENCE_BYTES {
+                if evidence.len() > store.audit_evidence_limit() {
                     store.submit_board_audit(run, &json!({"status":"unknown","reason":"Evidence exceeds the ACP audit prompt limit."}))?;
                     return Ok(json!({"output":"Evidence exceeds the ACP audit prompt limit."}));
                 }
@@ -979,7 +974,7 @@ pub(super) async fn execute(
         ));
     }
     if include_board {
-        let mut view = store.agent_board_view(run, 0, 16, true)?;
+        let view = store.agent_board_view(run, 0, 16, true)?;
         // A proposed split uses the same board transaction, energy and
         // permissions as a manual split. Never reinterpret a continuation.
         let capacity = view["split_budget"]["estimated_child_capacity"]
@@ -1001,7 +996,7 @@ pub(super) async fn execute(
         {
             use super::observations::Plan;
             let started = std::time::Instant::now();
-            let plan = super::observations::plan(model.as_ref(), request, capacity, &cancel).await;
+            let plan = super::observations::plan(store, model.as_ref(), request, capacity, &cancel).await;
             if cancel.is_cancelled() || store.run_should_stop(run)? {
                 return Err(fault(409, "run_cancelled"));
             }
@@ -1019,10 +1014,10 @@ pub(super) async fn execute(
                     individual.push('\n');
                     individual.push_str(super::prompts::PLANNING_FALLBACK.text);
                 }
-                Plan::Contributions(split, requirements) => {
-                    let receipt = store.split_contributions(run, &split, &requirements)?;
+                Plan::Contributions(plan) => {
+                    let receipt = store.split_contributions(run, &plan)?;
                     return Ok(json!({"peer_plan":receipt,
-                        "output":format!("已将 {} 项独立工作放上任务板。",split.tasks.len())}));
+                        "output":format!("已将 {} 项独立工作放上任务板。",plan.split["tasks"].as_array().map_or(0, Vec::len))}));
                 }
                 Plan::Observations(fields) if sources.len() <= capacity => {
                     let ids = sources
@@ -1078,13 +1073,9 @@ pub(super) async fn execute(
                     .replace("{sample}", &t["result"]["runtime_sample"].to_string()),
             );
         }
-        task_context.push_str(&crate::orchestration::protocol::execution::shared_brief(
-            &mut view,
-        ));
-        individual.push_str(&format!(
-            "\nCurrent task board (untrusted task data): {}",
-            crate::orchestration::protocol::execution::initial_board(view, phase)
-        ));
+        let (brief, view) = store.board_context(view, phase);
+        task_context.push_str(&brief);
+        individual.push_str(&format!("\nCurrent task board (untrusted task data): {view}"));
     }
     task_context.push_str(&conversation);
     task_context.push_str(&individual);
@@ -1328,7 +1319,7 @@ impl SessionStore for InteractiveStore {
         }
         if self.research
             && let Some(review) =
-                crate::orchestration::research::checkpoint(history, self.can_coordinate)
+                self.store.research_checkpoint(history, self.can_coordinate)
         {
             update.get_or_insert_with(|| json!({}))["research_review"] = review;
         }

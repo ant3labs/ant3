@@ -129,7 +129,7 @@ impl RunToolAssembly<'_> {
             Vec::new()
         } else {
             grants::register_run_tools(host, run, store, "ant3-core", |name| {
-                policy.core_allows(name)
+                policy.core_allows(store, name)
             })?
         };
         let interactive = policy.interactive() && enabled("ant3-session");

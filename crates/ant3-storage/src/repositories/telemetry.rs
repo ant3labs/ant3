@@ -2,9 +2,9 @@ use crate::repositories::types::TelemetrySettings;
 use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 
-impl Database {
-    pub fn telemetry_settings(&self, id: i64) -> PResult<Option<TelemetrySettings>> {
-        let connection = self.lock()?;
+pub(super) fn read_settings(
+    connection: &rusqlite::Connection, id: i64,
+) -> PResult<Option<TelemetrySettings>> {
         Ok(connection
             .query_row(
                 "SELECT enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq
@@ -22,18 +22,11 @@ impl Database {
                 },
             )
             .optional()?)
-    }
-
-    pub fn save_telemetry_settings(
-        &self,
-        id: i64,
-        enabled: bool,
-        endpoints: &str,
-        ca_pem: &str,
-        ingest_key: &str,
-        enabled_at: i64,
-    ) -> PResult<()> {
-        self.immediate_transaction(|tx| {
+}
+pub(super) fn write_settings(
+    tx: &rusqlite::Transaction<'_>, id: i64, enabled: bool, endpoints: &str, ca_pem: &str,
+    ingest_key: &str, enabled_at: i64,
+) -> PResult<()> {
             tx.execute(
                 "INSERT INTO otel_export(id,enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq)
                  VALUES(?,?,?,?,?, ?,COALESCE((SELECT max(seq) FROM events),0))
@@ -42,8 +35,19 @@ impl Database {
                  enabled_at=max(enabled_at+1,excluded.enabled_at),last_seq=excluded.last_seq",
                 params![id, enabled, endpoints, ca_pem, ingest_key, enabled_at],
             )?;
-            Ok(())
-        })
+    Ok(())
+}
+
+impl Database {
+    pub fn telemetry_settings(&self, id: i64) -> PResult<Option<TelemetrySettings>> {
+        let db = self.lock()?;
+        read_settings(&db, id)
+    }
+
+    pub fn save_telemetry_settings(
+        &self, id: i64, enabled: bool, endpoints: &str, ca_pem: &str, ingest_key: &str, enabled_at: i64,
+    ) -> PResult<()> {
+        self.immediate_transaction(|tx| write_settings(tx, id, enabled, endpoints, ca_pem, ingest_key, enabled_at))
     }
 
     pub fn telemetry_enabled_at(&self, id: i64, debug: bool) -> PResult<Option<i64>> {

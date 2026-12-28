@@ -4,7 +4,6 @@
 //! Keeping the boundary here lets Platform assemble and invoke Worker without
 //! making the execution crate depend on the control-plane crate.
 
-use crate::orchestration::{board::SplitInput, roles::AntKind};
 use ant3::{
     session::{OperatorInput, Session, SessionStore},
     skills::Skill,
@@ -83,7 +82,7 @@ pub trait ExecutionHost: Send + Sync {
         version: &str,
         protocol: &Protocol,
     ) -> PResult<Arc<Provider>>;
-    fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions>;
+    fn workshop_permissions(&self, kind: ExecutionRole) -> PResult<ExecutionPermissions>;
     fn max_concurrent_runs(&self) -> PResult<usize>;
     fn shell_cwd(&self) -> Option<PathBuf>;
     fn execution_prompt(&self, task: &Value) -> PResult<String>;
@@ -103,6 +102,47 @@ pub trait ExecutionHost: Send + Sync {
         &self,
     ) -> PResult<Vec<ant3_storage::repositories::mcp_connections::McpConnectionRecord>>;
     fn mcp_catalog(&self) -> Arc<crate::mcp_connections::McpCatalog>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionRole {
+    Queen,
+    Worker,
+    Soldier,
+}
+
+pub struct ContributionPlan {
+    pub split: Value,
+    pub requirements: Vec<(usize, Vec<String>)>,
+}
+
+pub struct CollaborationTools<'a> {
+    pub audit: bool,
+    pub board: bool,
+    pub solo: bool,
+    pub queen: bool,
+    pub root: bool,
+    pub phase: &'a str,
+    pub can_recruit: bool,
+}
+
+/// The host owns orchestration policy. Worker uses the decisions to run models
+/// and tools, without depending on a particular orchestrator.
+pub trait OrchestrationHost: Send + Sync {
+    fn preset_role(&self, name: &str, version: &str) -> Option<ExecutionRole>;
+    fn retired_preset(&self, name: &str, version: &str) -> bool;
+    fn turn_energy_cost(&self, input: u64, output: u64, cached_input: Option<u64>) -> i64;
+    fn execution_phase(&self, task: Option<&Value>, audit: bool, handoff: bool) -> &'static str;
+    fn stage_guidance(&self, phase: &str) -> (&'static str, bool);
+    fn board_guidance(&self) -> &'static str;
+    fn audit_evidence_limit(&self) -> usize;
+    fn board_context(&self, view: Value, phase: &str) -> (String, Value);
+    fn research_checkpoint(&self, history: &[ant3::Turn], can_coordinate: bool) -> Option<Value>;
+    fn plan_contributions(&self, text: &str, capacity: usize) -> Option<ContributionPlan>;
+    fn portable_tools(&self, required: &[String]) -> bool;
+    fn collaboration_tool_allowed(
+        &self, context: CollaborationTools<'_>, name: &str, permitted: &dyn Fn(&str) -> bool,
+    ) -> bool;
 }
 
 pub trait WorkspaceHost: Send + Sync {
@@ -154,7 +194,7 @@ pub trait BoardHost: Send + Sync {
     fn board_audit_job(&self, run: &str) -> PResult<Option<Value>>;
     fn board_task(&self, id: &str) -> PResult<Value>;
     fn board_task_execution_prompt(&self, task: &Value) -> PResult<String>;
-    fn board_conversation_prompt(&self, root: &str, max_bytes: usize) -> PResult<String>;
+    fn board_conversation_prompt(&self, root: &str) -> PResult<String>;
     fn board_conversation_has_reference(&self, root: &str) -> PResult<bool>;
     fn read_board_view(
         &self,
@@ -191,8 +231,7 @@ pub trait BoardHost: Send + Sync {
     fn split_contributions(
         &self,
         run: &str,
-        split: &SplitInput,
-        requirements: &[(usize, Vec<String>)],
+        plan: &ContributionPlan,
     ) -> PResult<Value>;
     fn split_runtime_observations(
         &self,
@@ -292,6 +331,7 @@ pub trait ColonyHost: Send + Sync {
 
 pub trait WorkerHost:
     ExecutionHost
+    + OrchestrationHost
     + WorkspaceHost
     + BoardHost
     + MemoryHost
@@ -305,6 +345,7 @@ pub trait WorkerHost:
 
 impl<T> WorkerHost for T where
     T: ExecutionHost
+        + OrchestrationHost
         + WorkspaceHost
         + BoardHost
         + MemoryHost

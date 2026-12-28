@@ -91,47 +91,6 @@ impl Database {
         })
     }
 
-    pub fn workshop_records(&self, workshop: &str) -> PResult<Vec<(String, String)>> {
-        let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT key,body FROM workshop_records
-             WHERE workshop=? AND key NOT LIKE 'options/%'",
-        )?;
-        Ok(statement
-            .query_map([workshop], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-
-    pub fn workshop_current_records(&self) -> PResult<Vec<(String, String)>> {
-        let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT 'doc/'||id,json_object('name',name,'text',text) FROM colony_memory_documents
-             UNION ALL SELECT 'pref/'||id,json_object('name',name,'text',text,'scope',scope,
-                'observed',observed_at,'expires',expires_at,'corrected',corrected)
-                FROM learned_memory WHERE kind='user' AND text IS NOT NULL
-             UNION ALL SELECT 'project/'||lower(scope)||'/'||id,json_object('name',name,'kind',kind,
-                'scope',scope,'text',text,'observed',observed_at,'expires',expires_at,'corrected',corrected)
-                FROM learned_memory WHERE kind IN ('procedure','failure') AND text IS NOT NULL
-                  AND scope!='*' AND instr(scope,'/')=0 AND instr(text,'/')=0
-             UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions'))
-                FROM settings WHERE key LIKE 'preset-configuration:%'",
-        )?;
-        Ok(statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-
-    pub fn save_workshop_record(&self, workshop: &str, key: &str, body: &str) -> PResult<()> {
-        self.immediate_transaction(|tx| {
-            tx.execute(
-                "INSERT INTO workshop_records VALUES(?,?,?)
-                 ON CONFLICT(workshop,key) DO UPDATE SET body=excluded.body",
-                params![workshop, key, body],
-            )?;
-            Ok(())
-        })
-    }
-
     pub fn workshop_snapshot_version(&self) -> PResult<i64> {
         let connection = self.lock()?;
         Ok(

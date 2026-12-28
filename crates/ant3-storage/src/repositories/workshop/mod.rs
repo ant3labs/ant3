@@ -121,4 +121,5 @@ mod commands;
 mod coordination;
 mod knowledge;
 mod memory;
+pub use memory::{WorkshopRecordSnapshot, WorkshopRecordUpdate, WorkshopRecordWrite};
 pub mod participation;

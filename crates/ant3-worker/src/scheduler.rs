@@ -95,7 +95,7 @@ async fn run_workers(
         let executors = acp.snapshot();
         let capacity = store
             .max_concurrent_runs()
-            .unwrap_or(crate::orchestration::limits::DEFAULT_MAX_CONCURRENT_RUNS);
+            .unwrap_or(ant3_plugin_api::model::DEFAULT_EXECUTION_SLOTS);
         if tasks.len() < capacity {
             let claim = {
                 let admission = tokio::select! {

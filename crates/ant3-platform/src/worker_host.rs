@@ -1,6 +1,7 @@
 //! Platform implementation of the Worker execution host contract.
 
-use crate::core_host::{board::SplitInput, roles::AntKind};
+use crate::core_host::{limits, protocol, roles::AntKind};
+use ant3_worker::host::{CollaborationTools, ContributionPlan, ExecutionRole};
 use crate::store::Store;
 use ant3::{
     session::{OperatorInput, Session, SessionStore},
@@ -45,8 +46,12 @@ impl ant3_worker::host::ExecutionHost for Store {
     ) -> PResult<Arc<Provider>> {
         self.configured_preset_provider(c, m, n, v, p)
     }
-    fn workshop_permissions(&self, kind: AntKind) -> PResult<ExecutionPermissions> {
-        self.workshop_permissions(kind)
+    fn workshop_permissions(&self, kind: ExecutionRole) -> PResult<ExecutionPermissions> {
+        self.workshop_permissions(match kind {
+            ExecutionRole::Queen => AntKind::Queen,
+            ExecutionRole::Worker => AntKind::Worker,
+            ExecutionRole::Soldier => AntKind::Soldier,
+        })
     }
     fn max_concurrent_runs(&self) -> PResult<usize> {
         self.max_concurrent_runs()
@@ -107,6 +112,61 @@ impl ant3_worker::host::ExecutionHost for Store {
     }
     fn mcp_catalog(&self) -> Arc<ant3_worker::mcp_connections::McpCatalog> {
         self.mcp_catalog()
+    }
+}
+
+impl ant3_worker::host::OrchestrationHost for Store {
+    fn preset_role(&self, name: &str, version: &str) -> Option<ExecutionRole> {
+        AntKind::from_preset(name, version).map(|role| match role {
+            AntKind::Queen => ExecutionRole::Queen,
+            AntKind::Worker => ExecutionRole::Worker,
+            AntKind::Soldier => ExecutionRole::Soldier,
+        })
+    }
+    fn retired_preset(&self, name: &str, version: &str) -> bool {
+        (name, version) == AntKind::LEGACY_DEFAULT
+    }
+    fn turn_energy_cost(&self, input: u64, output: u64, cached_input: Option<u64>) -> i64 {
+        crate::core_host::algorithms::energy::usage_cost(input, output, cached_input)
+    }
+    fn execution_phase(&self, task: Option<&Value>, audit: bool, handoff: bool) -> &'static str {
+        protocol::execution::phase(task, audit, handoff)
+    }
+    fn stage_guidance(&self, phase: &str) -> (&'static str, bool) {
+        (protocol::execution::stage_guidance(phase), protocol::execution::is_work_phase(phase))
+    }
+    fn board_guidance(&self) -> &'static str {
+        protocol::BOARD_PROMPT
+    }
+    fn audit_evidence_limit(&self) -> usize {
+        limits::AUDIT_EVIDENCE_BYTES
+    }
+    fn board_context(&self, mut view: Value, phase: &str) -> (String, Value) {
+        let brief = protocol::execution::shared_brief(&mut view);
+        (brief, protocol::execution::initial_board(view, phase))
+    }
+    fn research_checkpoint(&self, history: &[ant3::Turn], can_coordinate: bool) -> Option<Value> {
+        crate::core_host::research::checkpoint(history, can_coordinate)
+    }
+    fn plan_contributions(&self, text: &str, capacity: usize) -> Option<ContributionPlan> {
+        let plan = protocol::execution::plan_contributions(text, capacity)?;
+        Some(ContributionPlan { split: serde_json::to_value(plan.split).ok()?, requirements: plan.requirements })
+    }
+    fn portable_tools(&self, required: &[String]) -> bool {
+        protocol::board::portable_tools(required)
+    }
+    fn collaboration_tool_allowed(
+        &self, context: CollaborationTools<'_>, name: &str, permitted: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        crate::core_host::tools::RunTools {
+            audit: context.audit,
+            board: context.board,
+            solo: context.solo,
+            queen: context.queen,
+            root: context.root,
+            phase: context.phase,
+            can_recruit: context.can_recruit,
+        }.allows(name, permitted)
     }
 }
 
@@ -193,8 +253,8 @@ impl ant3_worker::host::BoardHost for Store {
     fn board_task_execution_prompt(&self, task: &Value) -> PResult<String> {
         self.execution_prompt(task)
     }
-    fn board_conversation_prompt(&self, root: &str, max_bytes: usize) -> PResult<String> {
-        Ok(self.board_conversation_context(root)?.prompt(max_bytes))
+    fn board_conversation_prompt(&self, root: &str) -> PResult<String> {
+        Ok(self.board_conversation_context(root)?.prompt(limits::CONVERSATION_PROMPT_BYTES))
     }
     fn board_conversation_has_reference(&self, root: &str) -> PResult<bool> {
         Ok(self.board_conversation_context(root)?.has_reference())
@@ -261,10 +321,10 @@ impl ant3_worker::host::BoardHost for Store {
     fn split_contributions(
         &self,
         run: &str,
-        split: &SplitInput,
-        requirements: &[(usize, Vec<String>)],
+        plan: &ContributionPlan,
     ) -> PResult<Value> {
-        self.split_contributions(run, split, requirements)
+        let split = serde_json::from_value(plan.split.clone())?;
+        self.split_contributions(run, &split, &plan.requirements)
     }
     fn split_runtime_observations(
         &self,
@@ -416,7 +476,8 @@ impl ant3_worker::host::TitleHost for Store {
     fn next_board_title(&self) -> PResult<Option<ant3_worker::host::WorkerTitle>> {
         Ok(self.next_board_title()?.map(|job| {
             let initial_title = job.publication.title.clone();
-            let request = job.publication.request_text().to_owned();
+            let request = job.publication.request_text();
+            let request = request[..request.floor_char_boundary(limits::TITLE_GENERATION_INPUT_BYTES)].to_owned();
             ant3_worker::host::WorkerTitle {
                 task: job.task,
                 initial_title,

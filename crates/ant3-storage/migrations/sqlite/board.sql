@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS board_members(
 CREATE UNIQUE INDEX IF NOT EXISTS board_members_invitation ON board_members(instance_id) WHERE run_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS board_members_root ON board_members(root_id);
 
+CREATE TABLE IF NOT EXISTS board_settlement_followups(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,energy INTEGER NOT NULL,
+ worker_reviewer INTEGER NOT NULL,soldier_reviewer INTEGER NOT NULL
+);
+
 -- Live contributions share the root's goal. Ownership and execution state
 -- stay on board_tasks, so the usual leases, retries and cancellation apply.
 CREATE TABLE IF NOT EXISTS board_opportunities(

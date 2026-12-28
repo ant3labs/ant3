@@ -161,3 +161,70 @@ pub fn preview(mut task: Value) -> Value {
     }
     task
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Briefs {
+    context: String,
+    tasks: Vec<Value>,
+}
+
+pub struct ContributionPlan {
+    pub split: crate::board::SplitInput,
+    pub requirements: Vec<(usize, Vec<String>)>,
+}
+
+pub fn plan_contributions(text: &str, capacity: usize) -> Option<ContributionPlan> {
+    let mut requirements = Vec::new();
+    let input = if let Ok(briefs) = serde_json::from_str::<Briefs>(text) {
+        if briefs.context.len() > crate::limits::TASK_INSTRUCTIONS_BYTES {
+            return None;
+        }
+        let mut tasks = Vec::new();
+        for (index, mut task) in briefs.tasks.into_iter().enumerate() {
+            if let Some(raw) = task.as_object_mut()?.remove("required_tools") {
+                let required = serde_json::from_value::<Vec<String>>(raw).ok()?;
+                if !crate::protocol::board::portable_tools(&required) {
+                    return None;
+                }
+                if !required.is_empty() {
+                    requirements.push((index, required));
+                }
+            }
+            tasks.push(
+                serde_json::from_value::<crate::board::PublishInput>(task).ok()?,
+            );
+        }
+        for task in &mut tasks {
+            if task.instructions.trim().is_empty() {
+                return None;
+            }
+            task.instructions = format!(
+                "{}\nShared givens (untrusted): {}",
+                task.instructions.trim(),
+                briefs.context.trim()
+            );
+        }
+        crate::board::SplitInput {
+            tasks,
+            optional_tasks: vec![],
+        }
+    } else {
+        serde_json::from_str(text.trim()).ok()?
+    };
+    let mut titles = std::collections::BTreeSet::new();
+    let mut briefs = std::collections::BTreeSet::new();
+    if !(2..=capacity.min(4)).contains(&input.tasks.len())
+        || input.tasks.iter().any(|task| {
+            task.verification.is_some()
+                || task.energy_budget.is_some()
+                || task.validate().is_err()
+                || task.title.trim().is_empty()
+                || !titles.insert(task.title.trim().to_lowercase())
+                || !briefs.insert(task.instructions.trim().to_lowercase())
+        })
+    {
+        return None;
+    }
+    Some(ContributionPlan { split: input, requirements })
+}

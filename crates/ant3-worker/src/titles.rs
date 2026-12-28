@@ -32,9 +32,6 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
         return Ok(false);
     };
     let model = store.configured_models(models).1.default_provider();
-    let request = job.request.clone();
-    let request = &request
-        [..request.floor_char_boundary(crate::orchestration::limits::TITLE_GENERATION_INPUT_BYTES)];
     let generated = match model {
         Some(model) => {
             let hosted = ant3_plugin_host::HostedModel::new_for(
@@ -46,7 +43,7 @@ async fn update_next_title(store: &Host, models: &Models) -> PResult<bool> {
                 },
             )
             .map_err(|error| ant3_storage::error::fault(500, &error))?;
-            generate(store, &job.task, &hosted, request, &job.attachments).await
+            generate(store, &job.task, &hosted, &job.request, &job.attachments).await
         }
         None => None,
     };

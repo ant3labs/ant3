@@ -121,15 +121,15 @@ impl Database {
             .clone()
             .ok_or_else(|| fault(409, "workspace_not_configured"))
     }
-    pub fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
+    pub(crate) fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
         self.0
             .lock()
             .map_err(|_| fault(500, "storage_lock_poisoned"))
     }
-    pub fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
+    pub(crate) fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
         self.transaction_with_behavior(TransactionBehavior::Deferred, f)
     }
-    pub fn immediate_transaction<T>(
+    pub(crate) fn immediate_transaction<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
     ) -> PResult<T> {
@@ -193,7 +193,7 @@ impl Database {
     }
 
     /// Write a session into a host transaction that can also fence task inputs.
-    pub fn save_session(
+    pub(crate) fn save_session(
         tx: &Transaction<'_>,
         id: &str,
         expected_revision: u64,
