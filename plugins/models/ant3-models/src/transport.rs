@@ -118,7 +118,10 @@ impl Provider {
             return Err(Error::new("provider_tool_alias_collision"));
         }
         let opencode_session = self.opencode_session(Some(live), Some(&input));
-        let mut body = crate::wire::request_body(self, &input, live.max_output_tokens());
+        let output_limit = live
+            .max_output_tokens()
+            .or_else(|| self.options.max_output_tokens.map(|tokens| tokens as u64));
+        let mut body = crate::wire::request_body(self, &input, output_limit);
         if matches!(self.protocol, Protocol::OpenaiCompatible | Protocol::OpenaiResponses) {
             let tier = match self.options.speed {
                 Some(ModelSpeed::Fast) => Some("fast"),

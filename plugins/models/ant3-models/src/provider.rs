@@ -9,7 +9,6 @@ use ant3_plugin_api::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 const MODEL_CONNECT_SECONDS: u64 = 15;
-const MODEL_OUTPUT_RESERVE_TOKENS: usize = 32_768;
 pub struct Provider {
     pub protocol: Protocol,
     pub model: String,
@@ -164,11 +163,6 @@ impl ModelBackend for Provider {
         if let Some(window) = self.options.context_window_tokens {
             budget.window_tokens = window;
         }
-        if let Some(max_output) = self.options.max_output_tokens {
-            budget.output_reserve_tokens = max_output;
-        } else if self.protocol == Protocol::OpenaiResponses {
-            budget.output_reserve_tokens = MODEL_OUTPUT_RESERVE_TOKENS;
-        }
         budget
     }
 
@@ -176,6 +170,7 @@ impl ModelBackend for Provider {
         json!({"protocol":self.protocol,"model":self.model,"base_url":self.base,
             "stream":false,"reasoning_effort":self.reasoning_effort,
             "input_types":&self.options.input_types,
+            "max_output_tokens":self.options.max_output_tokens,
             "output_reserve_tokens":self.context_budget().output_reserve_tokens})
     }
     async fn complete(

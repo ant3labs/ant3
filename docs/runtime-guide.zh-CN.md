@@ -375,7 +375,7 @@ sequenceDiagram
 
 对应代码：[context.rs](../plugins/harnesses/ant3-harness/src/context.rs) 与 [session.rs](../plugins/harnesses/ant3-harness/src/session.rs) 的 `project`。
 
-单独嵌入 `ant3` 时，内核默认负责上下文预算与压缩。平台 Worker 通过 `Ant::with_provider_managed_context()` 将上下文管理交给供应商。普通 OpenAI-compatible 和 Responses 请求交由服务端确定生成上限，Anthropic 仍会填协议必需的 `max_tokens`。
+单独嵌入 `ant3` 时，内核默认负责上下文预算与压缩。平台 Worker 通过 `Ant::with_provider_managed_context()` 将上下文管理交给供应商。生成上限优先采用单次调用指定的值，其次采用模型服务配置的 `max_output_tokens`。两处都未设置时，OpenAI-compatible 和 Responses 请求省略该字段，由服务端决定上限。Anthropic 协议必填的 `max_tokens` 使用上下文输出预留作为兜底。
 
 Worker 同时启用 `with_compact_tool_history()`。从最近一轮向前累计 file.read、file.grep、file.find、shell.run、web.search 和 web.read 的回执，超过 192 KiB 后将较早的大段输出改为预览。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。该阈值只用于选择历史预览，不限制整个请求大小。网页预览保留来源、指纹和原文位置。请求记录保存预览规则版本，旧记录按各自版本回放。
 

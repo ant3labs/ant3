@@ -1,4 +1,4 @@
-use ant3_plugin_api::model::{ModelBackend, ModelInput};
+use ant3_plugin_api::model::ModelInput;
 
 use crate::{
     Provider,
@@ -42,8 +42,10 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
         }
     }
     let mut body = json!({"model":provider.model,"messages":history,"stream":false,
-                    "max_completion_tokens":limit.unwrap_or(provider.context_budget().output_reserve_tokens as u64),
                     "reasoning_effort":provider.reasoning_effort});
+    if let Some(limit) = limit {
+        body["max_completion_tokens"] = json!(limit);
+    }
     if !input.tools.is_empty() {
         body["tools"]=json!(input.tools.iter().map(|tool|json!({"type":"function","function":{"name":wire_tool_name(&tool.name),"description":wire_tool_description(tool),"parameters":tool.parameters}})).collect::<Vec<_>>());
     }
