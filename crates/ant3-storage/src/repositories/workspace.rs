@@ -41,12 +41,13 @@ pub fn catalog(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
 pub fn artifacts(
     tx: &Transaction<'_>,
     instance: Option<&str>,
-    limit: usize,
+    limit: Option<usize>,
 ) -> PResult<Vec<String>> {
+    let limit = limit.map_or_else(String::new, |limit| format!(" LIMIT {limit}"));
     let mut statement = if let Some(_instance) = instance {
-        tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC LIMIT {limit}"))?
+        tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC{limit}"))?
     } else {
-        tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id LIMIT {limit}"))?
+        tx.prepare(&format!("SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id{limit}"))?
     };
     if let Some(instance) = instance {
         statement
@@ -438,16 +439,17 @@ impl crate::Database {
     pub fn workspace_artifacts(
         &self,
         instance: Option<&str>,
-        limit: usize,
+        limit: Option<usize>,
     ) -> PResult<Vec<String>> {
         let connection = self.lock()?;
+        let limit = limit.map_or_else(String::new, |limit| format!(" LIMIT {limit}"));
         let mut statement = if instance.is_some() {
             connection.prepare(&format!(
-                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC LIMIT {limit}"
+                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id WHERE a.instance_id=? ORDER BY a.created_at DESC{limit}"
             ))?
         } else {
             connection.prepare(&format!(
-                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id LIMIT {limit}"
+                "SELECT {META} FROM workspace_artifacts a JOIN runs r ON r.id=a.run_id ORDER BY a.created_at DESC,a.id{limit}"
             ))?
         };
         if let Some(instance) = instance {
@@ -546,11 +548,11 @@ impl crate::Database {
         })
     }
 
-    pub fn workspace_run_artifacts(&self, run: &str, limit: usize) -> PResult<Vec<String>> {
+    pub fn workspace_run_artifacts(&self, run: &str) -> PResult<Vec<String>> {
         self.transaction(|tx| {
             let instance = instance_for_run(tx, run)
                 .map_err(|_| crate::fault(403, "workspace_run_not_authorized"))?;
-            artifacts(tx, Some(&instance), limit)
+            artifacts(tx, Some(&instance), None)
         })
     }
 

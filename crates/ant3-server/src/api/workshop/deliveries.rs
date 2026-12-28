@@ -34,8 +34,7 @@ impl Group {
         }))
     }
     pub(in crate::api) fn artifacts(&self, store: &Store) -> PResult<Value> {
-        let mut artifacts = self.catalogue(store, Library::Files)?;
-        artifacts.truncate(200);
+        let artifacts = self.catalogue(store, Library::Files)?;
         Ok(json!({"artifacts":artifacts}))
     }
     pub(in crate::api) fn deliveries(

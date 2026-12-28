@@ -118,7 +118,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
     if value["state"] == "completed" && value["parent_id"].is_null() {
         let artifacts = value["_manifest"].clone();
         let report = &value["result"];
-        let checks = report["observations"]
+        let checks: Vec<_> = report["observations"]
             .as_array()
             .into_iter()
             .flatten()
@@ -132,14 +132,15 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
                 }
                 Some(json!({"tool":name,"exit_code":output["exit_code"],"error":output["error"],"path":output["path"],"running":output["running"]}))
             })
-            .rev()
-            .take(32)
-            .collect::<Vec<_>>();
+            .collect();
+        let checks_truncated = checks.len() > 32;
+        let checks = checks.into_iter().rev().take(32).collect::<Vec<_>>();
         value["delivery"] = json!({
             "run_id":value["run_id"],
             "artifacts":artifacts,
             "artifacts_truncated":artifacts.as_array().is_some_and(|items| items.len()>64),
             "checks":checks,
+            "checks_truncated":checks_truncated,
             "acceptance":value["acceptance"]
         });
     }
@@ -246,7 +247,7 @@ impl Store {
             input.push_str(
                 "\nPrior user clarification (newest first, use the answer and do not ask again): ",
             );
-            input.push_str(&answer[..answer.floor_char_boundary(4096)]);
+            input.push_str(&answer);
         }
         Ok(input)
     }

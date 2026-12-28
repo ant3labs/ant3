@@ -285,7 +285,7 @@ impl Store {
     pub fn workspace_artifacts(&self) -> PResult<Value> {
         let items = self
             .database()
-            .workspace_artifacts(None, 200)?
+            .workspace_artifacts(None, None)?
             .into_iter()
             .map(|r| Ok(serde_json::from_str::<Value>(&r)?))
             .collect::<PResult<Vec<_>>>()?;
@@ -323,7 +323,7 @@ impl Store {
     pub fn run_workspace_artifacts(&self, run: &str) -> PResult<Value> {
         let items = self
             .database()
-            .workspace_run_artifacts(run, 100)?
+            .workspace_run_artifacts(run)?
             .into_iter()
             .map(|r| Ok(serde_json::from_str::<Value>(&r)?))
             .collect::<PResult<Vec<_>>>()?;

@@ -76,8 +76,7 @@ pub fn read(
         return Ok(None);
     };
     let mut statement = db.prepare(
-        "SELECT s.title,s.project,m.key,m.value->>'role',substr(m.value->>'text',1,1600),
-                length(m.value->>'text')>1600
+        "SELECT s.title,s.project,m.key,m.value->>'role',m.value->>'text',0
          FROM agent_imported_sessions s,
               json_each(CASE WHEN json_valid(s.messages) THEN s.messages ELSE '[]' END) m
          WHERE s.provider_id=?1 AND s.source=?2 AND s.session_id=?3

@@ -268,7 +268,7 @@ fn execution_summary(task: &Value, runs: &[Value], language: Language) -> String
         _ => "任务正在推进",
     };
     let mut lines = vec![language.text(task_state).to_owned()];
-    for run in runs.iter().take(12) {
+    for run in runs {
         let title = run["task_title"]
             .as_str()
             .unwrap_or_else(|| language.text("执行步骤"));

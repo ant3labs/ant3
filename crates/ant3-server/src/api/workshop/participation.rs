@@ -97,7 +97,6 @@ pub(super) fn settle(store: &Store, g: &Group) -> ServerResult<()> {
             .output
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| format!("任务状态 · {}", row.state));
-        let text = text.chars().take(12000).collect::<String>();
         let model = row
             .run
             .as_deref()

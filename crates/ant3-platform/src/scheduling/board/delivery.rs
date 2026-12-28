@@ -172,7 +172,9 @@ pub(super) fn partial_report(
         }
     }
     let mut retained_notes = Vec::new();
-    for note in task["notes"].as_array().into_iter().flatten().take(8) {
+    let notes = task["notes"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let omitted_notes = notes.len().saturating_sub(8);
+    for note in notes.iter().take(8) {
         if let Some(body) = note["body"].as_str() {
             has_evidence = true;
             let excerpt: String = body.chars().take(400).collect();
@@ -180,6 +182,9 @@ pub(super) fn partial_report(
             retained_notes
                 .push(json!({"key":note["key"],"revision":note["revision"],"excerpt":excerpt}));
         }
+    }
+    if omitted_notes > 0 {
+        output.push_str(&format!("\n\n[{omitted_notes} more shared notes omitted]"));
     }
     let mut files = Vec::new();
     for file in handoff["publications"]["files"]
@@ -201,7 +206,7 @@ pub(super) fn partial_report(
     partial["output"] = json!(output);
     partial["partial_delivery"] = json!({
         "children":children,"opportunities":opportunities,
-        "notes":retained_notes,"files":files,
+        "notes":retained_notes,"omitted_notes":omitted_notes,"files":files,
     });
     Ok(Some(partial))
 }

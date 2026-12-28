@@ -163,7 +163,7 @@ pub type GapRow = (
     Option<String>,
 );
 pub fn gaps(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<GapRow>> {
-    let mut statement=tx.prepare("SELECT o.task_id,o.gap_key,substr(b.title,1,80),b.state,b.error,b.run_id FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? ORDER BY b.created_at,b.rowid")?;
+    let mut statement=tx.prepare("SELECT o.task_id,o.gap_key,b.title,b.state,b.error,b.run_id FROM board_opportunities o JOIN board_tasks b ON b.id=o.task_id WHERE o.root_id=? AND o.cycle=? ORDER BY b.created_at,b.rowid")?;
     statement
         .query_map(params![root, cycle], |row| {
             Ok((
@@ -180,7 +180,7 @@ pub fn gaps(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<GapRow>
 }
 
 fn root_details(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<(String, String, bool)> {
-    Ok(tx.query_row("SELECT substr(instructions,1,1200),substr(acceptance,1,600),EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)
+    Ok(tx.query_row("SELECT instructions,acceptance,EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)
 }
 
 // A split Run activates staged work when it finishes. Do not open a second
@@ -1035,7 +1035,7 @@ impl crate::Database {
             }
             let result = serde_json::json!({
                 "converged": true,
-                "reason": command.reason.chars().take(400).collect::<String>(),
+                "reason": command.reason,
                 "retired": retired,
                 "finish_active_work": true,
             });
