@@ -57,11 +57,27 @@ pub(super) async fn stream(
         .unwrap_or(0)
         .max(0);
     let stop = shutdown.map(|s| s.0).unwrap_or_default();
-    let state = (app.store, root_id, cursor, VecDeque::<Value>::new(), stop);
+    let state = (
+        app.store,
+        root_id,
+        cursor,
+        VecDeque::<Value>::new(),
+        stop,
+        false,
+    );
     let milestones = q.milestones.unwrap_or_default();
     let feed = unfold(
         state,
-        move |(store, root, mut cursor, mut queue, stop)| async move {
+        move |(store, root, mut cursor, mut queue, stop, greeted)| async move {
+            if !greeted {
+                // Write a first frame immediately so clients waiting for the body see the
+                // stream open instead of treating the connection as lost until the next event.
+                let hello = Event::default().comment("connected");
+                return Some((
+                    Ok::<_, Infallible>(hello),
+                    (store, root, cursor, queue, stop, true),
+                ));
+            }
             loop {
                 if stop.is_cancelled() {
                     return None;
@@ -80,7 +96,7 @@ pub(super) async fn stream(
                         .data(event.to_string());
                     return Some((
                         Ok::<_, Infallible>(output),
-                        (store, root, cursor, queue, stop),
+                        (store, root, cursor, queue, stop, true),
                     ));
                 }
                 match store.chat_activity_in(
@@ -102,7 +118,7 @@ pub(super) async fn stream(
                             .event("read-error")
                             .data(language.text("无法读取执行动态，正在重试"));
                         tokio::select! {_=stop.cancelled()=>return None,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
-                        return Some((Ok(error), (store, root, cursor, queue, stop)));
+                        return Some((Ok(error), (store, root, cursor, queue, stop, true)));
                     }
                 }
                 tokio::select! {_=stop.cancelled()=>return None,_=tokio::time::sleep(Duration::from_millis(250))=>{}}
