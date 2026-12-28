@@ -63,7 +63,12 @@ ant3 up --data-dir "$HOME/.ant3"
 
 前缀后使用 `MODEL`、`BASE_URL`、`API_KEY`。服务根路径一般以 `/v1` 结尾。无需认证的本地模型可以省略 API Key。环境变量在进程启动时读取。启动后也可用 `ant3 models save --file service.json` 保存模型服务，后续调度将读取更新。用 `models list` 获取服务 ID，`models default ID` 选默认服务，`models test --file service.json` 验证服务。已有会话可能绑定原供应商的 continuation，切换供应商后可创建新实例。
 
-OpenCode Go 订阅使用控制台个人 API Key（`oc_sk_...`）。模型服务的协议可选 OpenAI Chat、OpenAI Responses 或 Anthropic Messages，基础地址填写网关根路径 `https://opencode.ai/inference/go`（按量付费控制台为 `https://opencode.ai/inference`），内核会按所选协议补全 `/openai/v1` 或 `/anthropic/v1` 路径，并从网关的 `/v1/models` 拉取可用对话模型。OpenCode Go 要求每个推理请求携带稳定的会话标识，内核会按会话生成并发送 `x-opencode-session`，同时以 `ant3/<版本>` 标识客户端；缺少该请求头时网关会返回 400。
+OpenCode Go 订阅使用控制台个人 API Key（`oc_sk_...`）。模型服务的协议可选 OpenAI Chat、OpenAI Responses 或 Anthropic Messages，基础地址填写网关根路径 `https://opencode.ai/inference/go`（按量付费控制台为 `https://opencode.ai/inference`），内核会按所选协议补全 `/openai/v1` 或 `/anthropic/v1` 路径，并从网关的 `/v1/models` 拉取可用对话模型。OpenCode Go 要求每个推理请求携带稳定的会话标识，内核会按会话生成并发送 `x-opencode-session`，同时以 `ant3/<版本>` 标识客户端；缺少该请求头时网关会返回 400。发现 OpenCode Go 模型时，内核还会自动合并 OpenCode 目录中的 Free 模型；Free 模型显示 Free 标记并通过 `https://opencode.ai/inference` 请求，Go 模型继续走 Go 网关。
+
+模型服务的上下文限制按模型保存在 `options.<model>.context_window_tokens` 与 `options.<model>.max_output_tokens`。在客户端的「设置 → 模型」编辑服务时，每个模型的「模型参数」都可以填写这两个字段；点击「拉取模型」会加载服务端返回的全部模型，并从 OpenCode 等服务的模型目录自动填入窗口、最大输出和 Free 属性。macOS「设置 → 模型」右上角和 iOS 已连接设备的「模型」区块底部的「上下文压缩设置」以及设置项 `Settings.context` 可调整全局默认窗口、触发/目标占用、摘要上限、输出预留和保留交换数。对应接口：
+
+- `POST /api/v1/settings/model-services/discover`：返回模型 ID 字符串数组，兼容既有客户端。
+- `POST /api/v1/settings/model-services/catalog`：返回 `{id, name, free, opencode_free, context_window_tokens, max_output_tokens}` 数组，供设置界面展示 Free 模型并自动填充模型参数。
 
 在客户端的协作设置里调整「蚁群并发槽」，或通过内核设置 `concurrency.max_concurrent_runs` 配置，范围为 1 至 256，默认 16。所有模型服务共用这个总额度。在 `models save` 的服务 JSON 中可配置 `"capacity":{"group":"studio","max_concurrent":8}`，让配置为 `studio` 的不同地址共用最多 8 个名额。同组配置了不同上限时取最小值，且仍受总额度约束。编辑服务时省略 `capacity` 会保留当前配置，提交 `"capacity":{}` 会恢复按地址分组并继承总额度。
 

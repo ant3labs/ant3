@@ -1,4 +1,4 @@
 pub mod ids;
-mod model_services;
+pub(crate) mod model_services;
 mod plugins;
 pub mod sqlite;

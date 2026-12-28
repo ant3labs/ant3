@@ -1077,7 +1077,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 
 | 验收项 | 实际结果 |
 | --- | --- |
-| 模型工具 Schema | 实际 Session 请求中 `shell.run`、`shell.start` 无 `track_paths`；`core.note.save` 只要求 `key`、`body`、`expected_revision`；`workspace.file.write` 只要求 `path`、`content`；新 `workspace.artifact.import` 只要求 `artifact_id`、`path`。`schedule.change`、`skill.save`、`core.board.progress` 和 `core.message.send` 无内部操作键。网页请求启用 `source_reference_projection`。 |
+| 模型工具 Schema | 实际 Session 请求中 `shell.run`、`shell.start` 无 `track_paths`；`core.note.save` 只要求 `key`、`body`、`expected_revision`；`workspace.file.write` 只要求 `path`、`content`；新 `workspace.artifact.import` 只要求 `artifact_id`、`path`。`schedule.change`、`skill.save`、`core.board.progress` 和 `core.message.send` 无内部操作键。网页请求在模型可见内容中移除 digest 字段。 |
 | Shell 自动变更 | Run `c9b2b9bbafdb42c59dadfadaed838a9f` 先创建 `phase5-shell.txt` 再覆盖，两个 Shell 调用 exit_code=0；Workspace 历史有两条记录，第二条保存旧摘要与新摘要。外部临时目录操作实际成功，未进入默认工作区版本记录。 |
 | 后台 Shell | Run `0e2a89a429a049048a7b908bfecc3075` 通过 `shell.start` 与 `shell.session` 确认退出码 0，`file.read` 回读实际内容，Workspace 历史有 `phase5-background.txt` 新增记录。 |
 | Workspace 文本和制品 | Run `c9b2b9bbafdb42c59dadfadaed838a9f` 写入并发布 `ARTIFACT-5`，制品 `b176cf6b9319421383a02b837fff94bd`。独立根 Run `fd074239468b4f46a7bab86449326955` 越权导入返回 `workspace_artifact_out_of_scope`、目标未创建；同一任务续作 Run `b5f5036b1fe241f3ab441c8d9e3259f9` 使用新工具成功导入，读回内容与摘要一致。 |

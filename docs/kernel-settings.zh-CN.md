@@ -2,7 +2,7 @@
 
 ## 如何确认实际生效值
 
-「设置 → 蚁群 → 协作」显示并发槽、单任务上限、待命池和内核容量边界。Mac Debug 的「设置 → 开发者 → 内核参数」提供其他本机参数。修改后点「保存」，失败时整批不写入。点「重新读取」放弃编辑，点「恢复默认」先填入出厂值，保存后生效。OpenObserve 另有独立页面和 Debug、Release 两份配置。
+「设置 → 模型」右上角的「上下文压缩设置」可修改全局 `context.*` 参数；「设置 → 蚁群 → 协作」显示并发槽、单任务上限、待命池和内核容量边界。Mac Debug 的「设置 → 开发者 → 内核参数」提供其他本机参数。修改后点「保存」，失败时整批不写入。点「重新读取」放弃编辑，点「恢复默认」先填入出厂值，保存后生效。OpenObserve 另有独立页面和 Debug、Release 两份配置。
 
 在 Mac 上退出图形应用后，可从终端带参数打开 Debug 应用。保持应用管理本机 daemon 的方式。
 
@@ -101,7 +101,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | 模型环境 | ANT3_{OPENAI_COMPATIBLE,OPENAI_RESPONSES,ANTHROPIC}_{MODEL,BASE_URL,API_KEY}，按协议展开为九项。Codex 可从配置指定的环境变量读取凭据。 |
 | 选型 | ANT3_ROUTER_PROTOCOL、ANT3_ROUTER_MODEL、ANT3_ROUTER_BASE_URL、ANT3_ROUTER_API_KEY、ANT3_ROUTER_MIN_CONFIDENCE。未指定独立服务时使用默认模型。bailian-decision 可回退到 DASHSCOPE_API_KEY，最低置信度默认 0。 |
 | 检索与命令 | ANT3_SEARCH_URL、ANT3_SEARCH_API_URL、ANT3_SEARCH_API_KEY、ANT3_WEB_PROXY、ANT3_SHELL_CWD。未设置 `ANT3_SEARCH_API_URL` 时，已保存的 DeepSeek 官方模型服务密钥供显式 `engine="deepseek"`（旧 `engine="api"` 仍兼容）调用 `/v1/tools/search`；`ANT3_SEARCH_API_KEY` 优先。ANT3_WORKSPACE 是命令运行时提供的工作目录。外部执行器环境按继承名单传递。 |
-| 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。上下文预算、确定性历史裁剪和摘要压缩统一由 Harness 内核执行；全局参数来自 `Settings.context`，可用 `--kernel context.default_window_tokens=...` 等键或设置 API 修改，模型服务 `options.context_window_tokens` / `options.max_output_tokens` 提供每模型原始限制。 |
+| 运行阶段 | Query、Web、Full 影响初始工具集，允许按需加载。交互执行启用计时等待与用户输入。上下文预算、确定性历史裁剪和摘要压缩统一由 Harness 内核执行；全局参数来自 `Settings.context`，可在客户端「设置 → 模型 → 上下文压缩设置」或通过 `--kernel context.default_window_tokens=...` 等键和设置 API 修改，模型服务 `options.context_window_tokens` / `options.max_output_tokens` 提供每模型原始限制。 |
 | 编译特性 | ant3-computer-use/native、ant3-mcp/mcp 提供平台能力。debug_assertions 区分开发者页面和遥测配置。 |
 | 固定边界 | 实例配额、分解深度、单次工作坊容量和重试上限见[内核常量](../plugins/orchestrators/ant3-core/src/limits.rs)。执行并发、单根协作宽度和待命池使用 settings，可通过 `--kernel` 或设置 API 修改。审批、凭据、授权、编译特性和工具参数均不接受 --kernel 覆盖。 |
 

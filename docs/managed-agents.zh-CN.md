@@ -294,6 +294,8 @@ Preset 参数校验位于领域层。接入外部智能体时，ACP 管理会话
 | 按游标读取事件 | `GET /api/v1/events?after=CURSOR` | `ant3 events --after CURSOR` |
 | 读取工作坊时间线 | `GET /api/chat/history`、`GET /api/chat/stream` | `ant3 debug events` 查看持久事件 |
 | 浏览实例文件 | `GET /api/v1/agent-instances/{id}/workspace` | `ant3 debug workspace ID` |
+| 发现模型 ID | `POST /api/v1/settings/model-services/discover` | `ant3 models discover --file service.json` |
+| 发现模型目录与限制 | `POST /api/v1/settings/model-services/catalog` | — |
 
 创建或扩缩容 Agent 池的接纳回执包含 Operation ID。用 `ant3 operations show ID` 或 `GET /api/v1/operations/{id}` 查询进度。Run、任务和 Operation 各自保存执行或接纳状态。工作坊时间线通过 SSE 续读，跨资源的统一订阅仍待设计。[群聊与时间线](chat.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 

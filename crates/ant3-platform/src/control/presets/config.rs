@@ -159,22 +159,26 @@ fn model_provider_from_fields(
     if !serde_json::from_str::<Vec<String>>(&saved.models)?.contains(&choice.model) {
         return Err(fault(400, "preset_model_not_available"));
     }
-    let options = serde_json::from_str::<
-        std::collections::BTreeMap<String, ant3_models::ModelOptions>,
-    >(&saved.options)
-    .unwrap_or_default()
-    .remove(&choice.model)
-    .unwrap_or_default();
-    Ok(Arc::new(
-        ant3_models::Provider::new_with_options(
-            serde_json::from_value(json!(saved.protocol))?,
-            choice.model.clone(),
-            saved.base_url,
-            saved.api_key,
-            options,
-        )?
-        .with_capacity(&serde_json::from_str(&saved.capacity)?),
-    ))
+    let options: std::collections::BTreeMap<String, ant3_models::ModelOptions> =
+        serde_json::from_str(&saved.options).unwrap_or_default();
+    let reasoning: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, String>,
+    > = serde_json::from_str(&saved.reasoning).unwrap_or_default();
+    let options = crate::storage::model_services::options_for_model(
+        &options,
+        &reasoning,
+        &choice.model,
+    );
+    let capacity = serde_json::from_str(&saved.capacity)?;
+    Ok(Arc::new(crate::storage::model_services::provider_for_model(
+        serde_json::from_value(json!(saved.protocol))?,
+        &choice.model,
+        &saved.base_url,
+        &saved.api_key,
+        options,
+        &capacity,
+    )?))
 }
 
 pub(super) fn refresh_organization_locks(definition: &mut Value) {

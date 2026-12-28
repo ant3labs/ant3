@@ -42,6 +42,7 @@ pub struct ProviderFields {
     pub models: String,
     pub options: String,
     pub capacity: String,
+    pub reasoning: String,
 }
 
 pub fn provider_fields_tx(
@@ -50,12 +51,13 @@ pub fn provider_fields_tx(
 ) -> PResult<Option<ProviderFields>> {
     Ok(tx
         .query_row(
-            "SELECT protocol,base_url,api_key,models,options,capacity FROM model_services WHERE id=?",
+            "SELECT protocol,base_url,api_key,models,options,capacity,reasoning FROM model_services WHERE id=?",
             [id],
             |row| {
                 Ok(ProviderFields {
                     protocol: row.get(0)?, base_url: row.get(1)?, api_key: row.get(2)?,
                     models: row.get(3)?, options: row.get(4)?, capacity: row.get(5)?,
+                    reasoning: row.get(6)?,
                 })
             },
         )
@@ -84,12 +86,13 @@ impl Database {
         let connection = self.lock()?;
         Ok(connection
             .query_row(
-                "SELECT protocol,base_url,api_key,models,options,capacity FROM model_services WHERE id=?",
+                "SELECT protocol,base_url,api_key,models,options,capacity,reasoning FROM model_services WHERE id=?",
                 [id],
                 |row| {
                     Ok(ProviderFields {
                         protocol: row.get(0)?, base_url: row.get(1)?, api_key: row.get(2)?,
                         models: row.get(3)?, options: row.get(4)?, capacity: row.get(5)?,
+                        reasoning: row.get(6)?,
                     })
                 },
             )

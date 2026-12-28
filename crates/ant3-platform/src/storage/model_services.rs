@@ -36,6 +36,42 @@ impl ModelServiceInput {
     }
 }
 
+/// One model's options from the saved per-model map, with the legacy
+/// service-level reasoning map as a fallback.
+pub(crate) fn options_for_model(
+    options: &BTreeMap<String, ant3_models::ModelOptions>,
+    reasoning: &BTreeMap<String, BTreeMap<String, String>>,
+    model: &str,
+) -> ant3_models::ModelOptions {
+    let mut options = options.get(model).cloned().unwrap_or_default();
+    if options.reasoning.is_empty() {
+        options.reasoning = reasoning.get(model).cloned().unwrap_or_default();
+    }
+    options
+}
+
+/// Single construction path for every stored or probed model provider.
+pub(crate) fn provider_for_model(
+    protocol: Protocol,
+    model: &str,
+    base_url: &str,
+    key: &str,
+    options: ant3_models::ModelOptions,
+    capacity: &CapacitySettings,
+) -> PResult<ant3_models::Provider> {
+    if !capacity.is_valid() {
+        return Err(fault(400, "invalid_model_capacity"));
+    }
+    Ok(ant3_models::Provider::new_with_options(
+        protocol,
+        model.into(),
+        base_url.into(),
+        key.into(),
+        options,
+    )?
+    .with_capacity(capacity))
+}
+
 pub(super) fn load(
     records: Vec<ant3_storage::repositories::models::ModelServiceRecord>,
 ) -> PResult<ant3_models::Models> {
@@ -48,22 +84,16 @@ pub(super) fn load(
             serde_json::from_str(&row.reasoning).unwrap_or_default();
         let options_map: BTreeMap<String, ant3_models::ModelOptions> =
             serde_json::from_str(&row.options).unwrap_or_default();
-        let mut options = options_map.get(&model).cloned().unwrap_or_default();
-        if options.reasoning.is_empty() {
-            options.reasoning = reasoning.get(&model).cloned().unwrap_or_default();
-        }
+        let options = options_for_model(&options_map, &reasoning, &model);
         let capacity: CapacitySettings = serde_json::from_str(&row.capacity)?;
-        if !capacity.is_valid() {
-            return Err(fault(400, "invalid_model_capacity"));
-        }
-        let provider = ant3_models::Provider::new_with_options(
+        let provider = provider_for_model(
             protocol,
-            model.clone(),
-            row.base_url,
-            row.api_key,
+            &model,
+            &row.base_url,
+            &row.api_key,
             options,
-        )?
-        .with_capacity(&capacity);
+            &capacity,
+        )?;
         if let Some(limit) = capacity.max_concurrent {
             limits
                 .entry(provider.capacity_group().to_owned())
@@ -284,24 +314,14 @@ impl Store {
                 base,
             )?,
         };
-        let mut options = input
-            .options
-            .get(default_model)
-            .cloned()
-            .unwrap_or_default();
-        if options.reasoning.is_empty() {
-            options.reasoning = input
-                .reasoning
-                .get(default_model)
-                .cloned()
-                .unwrap_or_default();
-        }
-        ant3_models::Provider::new_with_options(
+        let options = options_for_model(&input.options, &input.reasoning, default_model);
+        provider_for_model(
             input.protocol,
-            default_model.into(),
-            base.into(),
-            key.clone(),
+            default_model,
+            base,
+            &key,
             options,
+            &CapacitySettings::default(),
         )?;
         let id = input.id.clone().unwrap_or_else(|| {
             startup_id
@@ -391,16 +411,7 @@ impl Store {
             .or_else(|| input.models.first().map(String::as_str))
             .unwrap_or("discovery")
             .to_owned();
-        let reasoning = input.reasoning.get(&model).cloned();
-        let options =
-            input
-                .options
-                .get(&model)
-                .cloned()
-                .unwrap_or_else(|| ant3_models::ModelOptions {
-                    reasoning: reasoning.clone().unwrap_or_default(),
-                    ..Default::default()
-                });
+        let options = options_for_model(&input.options, &input.reasoning, &model);
         let key = match input.api_key {
             Some(key) => key,
             None => inherited_key(
@@ -410,14 +421,14 @@ impl Store {
                 base,
             )?,
         };
-        Ok(ant3_models::Provider::new_with_options(
+        provider_for_model(
             input.protocol,
-            model,
-            base.into(),
-            key,
+            &model,
+            base,
+            &key,
             options,
-        )?
-        .with_capacity(&capacity))
+            &capacity,
+        )
     }
 
     pub fn model_services(&self) -> PResult<Vec<Value>> {
