@@ -55,6 +55,15 @@ pub struct ExecutionSettings {
     pub core_enabled: bool,
     pub unknown_energy_cost: i64,
     pub context: ant3_plugin_api::model::ContextSettings,
+    pub budgets: ant3_plugin_api::model::RunBudgetSettings,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunUsage {
+    pub rounds: u64,
+    pub tool_calls: u64,
+    pub tokens: u64,
+    pub started_at: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +122,11 @@ pub trait ExecutionHost: Send + Sync {
     fn active_sessions(&self) -> PResult<Vec<String>>;
     fn resuming_user_answer(&self, agent: &str) -> PResult<bool>;
     fn run_should_stop(&self, run: &str) -> PResult<bool>;
+    fn run_usage(&self, run: &str) -> PResult<RunUsage>;
+    fn record_run_round(&self, run: &str) -> PResult<RunUsage>;
+    fn record_run_tool_call(&self, run: &str) -> PResult<RunUsage>;
+    fn record_run_tokens(&self, run: &str, tokens: u64) -> PResult<RunUsage>;
+    fn check_stalled_runs(&self, timeout_ms: i64) -> PResult<usize>;
     fn begin_tool_effect(&self, effect: ToolEffectStart<'_>) -> PResult<()>;
     fn finish_tool_effect(&self, effect: ToolEffectFinish<'_>) -> PResult<()>;
     fn tool_effect_statuses(

@@ -44,6 +44,7 @@ pub struct Settings {
     pub acp_default_models: BTreeMap<String, String>,
     pub ant_permissions: AntPermissions,
     pub context: ant3_plugin_api::model::ContextSettings,
+    pub budgets: ant3_plugin_api::model::RunBudgetSettings,
     pub retention: RetentionSettings,
 }
 
@@ -70,6 +71,7 @@ impl Default for Settings {
                 soldier: rights,
             },
             context: ant3_plugin_api::model::ContextSettings::default(),
+            budgets: ant3_plugin_api::model::RunBudgetSettings::default(),
             retention: RetentionSettings::default(),
         }
     }
@@ -243,6 +245,7 @@ impl Settings {
                 "acp_default_models" => settings.acp_default_models = serde_json::from_str(body)?,
                 "ant_permissions" => settings.ant_permissions = serde_json::from_str(body)?,
                 "context" => settings.context = serde_json::from_str(body)?,
+                "budgets" => settings.budgets = serde_json::from_str(body)?,
                 "retention" => settings.retention = serde_json::from_str(body)?,
                 _ => {}
             }
@@ -274,6 +277,7 @@ impl Settings {
                 serde_json::to_value(&self.acp_default_models)?,
             ),
             ("context", serde_json::to_value(&self.context)?),
+            ("budgets", serde_json::to_value(&self.budgets)?),
             ("retention", serde_json::to_value(&self.retention)?),
         ]
         .into_iter()
@@ -293,6 +297,9 @@ impl Settings {
         self.context
             .validate()
             .map_err(|_| fault(400, "invalid_context_settings"))?;
+        if !self.budgets.validate() {
+            return Err(fault(400, "invalid_budget_settings"));
+        }
         self.collaboration_preferences.validate()?;
         if self.acp_default_models.iter().any(|(executor, model)| {
             !valid_name(executor)
@@ -357,6 +364,7 @@ impl Settings {
             "acp_default_models": self.acp_default_models,
             "ant_permissions": self.ant_permissions,
             "context": self.context,
+            "budgets": self.budgets,
             "retention": self.retention,
         })
     }

@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod board;
+pub mod budgets;
 pub mod board_continuation;
 pub mod board_provision;
 pub mod board_publish;

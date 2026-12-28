@@ -84,6 +84,10 @@ pub fn finish_run_tx(
             report["daemon_drain"] = json!(true);
             report["wait"] = json!({"reason":"daemon_drain"});
             wake_at = None;
+        } else if pause_reason.as_deref() == Some("stalled") {
+            report["operator_paused"] = json!(true);
+            report["stalled"] = json!(true);
+            report["wait"] = json!({"reason":"stalled"});
         } else {
             report["operator_paused"] = json!(true);
         }

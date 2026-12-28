@@ -355,6 +355,26 @@ impl Tool for EffectTrackedTool {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
+        let run = context
+            .event_id
+            .split(":resume:")
+            .next()
+            .unwrap_or(&context.event_id);
+        let usage = self
+            .store
+            .record_run_tool_call(run)
+            .map_err(|error| Error::new(error.1))?;
+        let budgets = self
+            .store
+            .execution_settings()
+            .map_err(|error| Error::new(error.1))?
+            .budgets;
+        if budgets.max_tool_calls > 0 && usage.tool_calls > budgets.max_tool_calls as u64 {
+            return Err(Error::new("budget_exceeded").explain(
+                "This Run reached its tool call budget. Extend the limit or start a new task.",
+                serde_json::json!({"tool_calls":usage.tool_calls,"max_tool_calls":budgets.max_tool_calls}),
+            ));
+        }
         let policy = self.inner.effect_policy();
         if policy == ToolEffectPolicy::ReadOnly {
             return self.inner.execute_with_progress(context, arguments, cancel, progress).await;

@@ -348,6 +348,7 @@ crates/
 │   │       ├── upgrade-58.sql
 │   │       ├── upgrade-59.sql
 │   │       ├── upgrade-60.sql
+│   │       ├── upgrade-61.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── plugin_domains/
@@ -390,6 +391,7 @@ crates/
 │   │   │   ├── board_transitions.rs
 │   │   │   ├── board_view.rs
 │   │   │   ├── board_workshop.rs
+│   │   │   ├── budgets.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── claims.rs
 │   │   │   ├── cli.rs

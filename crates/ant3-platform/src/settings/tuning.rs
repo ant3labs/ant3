@@ -32,6 +32,12 @@ fields! {
     "context.summary_tokens","摘要上限","单次摘要最多输出的 Token，不超过输出预留。";
     "context.output_reserve_tokens","输出预留","模型未配置 max_output_tokens 时为回复预留的 Token，受触发线约束。";
     "context.keep_recent_exchanges","保留最近交换数","最近保留不摘要的完整交换单元数量。";
+    "budgets.wall_clock_seconds","单 Run 墙钟上限","从首次执行开始的秒数；0 表示不限制。默认 86400。";
+    "budgets.max_rounds","单 Run 模型轮数上限","跨恢复累计的模型请求轮数；0 表示不限制。默认 2048。";
+    "budgets.max_tool_calls","单 Run 工具调用上限","跨恢复累计的工具调用次数；0 表示不限制。默认 8192。";
+    "budgets.max_tokens","单 Run Token 上限","跨恢复累计的模型输入加输出 Token；0 表示不限制。";
+    "budgets.no_progress_seconds","停滞看门狗秒数","运行中的 Run 超过该秒数没有任何执行事件时暂停等待人工恢复；0 关闭。默认 900。";
+    "budgets.soft_percent","预算预警百分比","累计用量达到各限制的该百分比时记录一次 run.budget_soft 事件。范围 1–99。";
     "retention.stream_event_days","流式片段保留天数","0 表示永久保留；大于 0 时清理已终态 Run 超过该天数的流式文本增量事件。";
     "retention.terminal_session_days","终态会话保留天数","0 表示永久保留；大于 0 时清理已终止实例超过该天数的会话日志。";
     "retention.database_warn_bytes","数据库大小告警阈值","0 表示不告警；数据库文件超过该字节数时诊断统计标记超限。";

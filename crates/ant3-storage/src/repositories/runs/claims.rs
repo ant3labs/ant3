@@ -37,7 +37,9 @@ pub fn claim_candidate_tx(
            AND CASE WHEN ?2 THEN portable.task_id IS NOT NULL ELSE portable.task_id IS NULL
              OR NOT EXISTS(SELECT 1 FROM remote_worker_polls
                 WHERE available_until>?1 AND (req.task_id IS NULL OR worker_id LIKE 'workspace:%')) END
-         ORDER BY CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
+         ORDER BY COALESCE((SELECT count(*) FROM board_members bm JOIN runs rr ON rr.id=bm.run_id
+                              WHERE bm.root_id=m.root_id AND rr.state='running'),0),
+                  CASE r.state WHEN 'waiting' THEN w.wake_at ELSE r.created_at END,r.rowid LIMIT 1",
         params![at, remote, replacement, workspace],
         |row| Ok((
             row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,

@@ -95,6 +95,15 @@ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,kind TEX
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_message_request ON events(subject) WHERE kind='chat.message';
 CREATE INDEX IF NOT EXISTS workspace_message_history ON events(seq) WHERE kind='chat.message';
 CREATE INDEX IF NOT EXISTS events_kind_at ON events(kind, at);
+CREATE INDEX IF NOT EXISTS events_subject_at ON events(subject, at);
+CREATE TABLE IF NOT EXISTS run_usage(
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  rounds INTEGER NOT NULL DEFAULT 0,
+  tool_calls INTEGER NOT NULL DEFAULT 0,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  soft_notified INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tool_effects(
   attempt_id TEXT NOT NULL,
   call_id TEXT NOT NULL,

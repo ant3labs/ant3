@@ -32,6 +32,7 @@ impl ant3_worker::host::ExecutionHost for Store {
             core_enabled: settings.core_enabled,
             unknown_energy_cost: settings.energy.unknown_cost,
             context: settings.context,
+            budgets: settings.budgets,
         })
     }
     fn configured_models(&self, defaults: &Models) -> (u64, Models) {
@@ -99,6 +100,28 @@ impl ant3_worker::host::ExecutionHost for Store {
     }
     fn run_should_stop(&self, run: &str) -> PResult<bool> {
         self.run_should_stop(run)
+    }
+    fn run_usage(&self, run: &str) -> PResult<ant3_worker::host::RunUsage> {
+        let usage = self.database().run_usage(run)?;
+        Ok(to_worker_usage(usage))
+    }
+    fn record_run_round(&self, run: &str) -> PResult<ant3_worker::host::RunUsage> {
+        let usage = self.database().bump_run_round(run, ant3_storage::now())?;
+        self.note_budget_soft(run, usage)?;
+        Ok(to_worker_usage(usage))
+    }
+    fn record_run_tool_call(&self, run: &str) -> PResult<ant3_worker::host::RunUsage> {
+        let usage = self.database().bump_run_tool_call(run, ant3_storage::now())?;
+        self.note_budget_soft(run, usage)?;
+        Ok(to_worker_usage(usage))
+    }
+    fn record_run_tokens(&self, run: &str, tokens: u64) -> PResult<ant3_worker::host::RunUsage> {
+        let usage = self.database().bump_run_tokens(run, tokens, ant3_storage::now())?;
+        self.note_budget_soft(run, usage)?;
+        Ok(to_worker_usage(usage))
+    }
+    fn check_stalled_runs(&self, timeout_ms: i64) -> PResult<usize> {
+        self.database().mark_stalled_runs(ant3_storage::now(), timeout_ms)
     }
     fn begin_tool_effect(
         &self,
@@ -558,5 +581,53 @@ impl ant3_worker::host::ColonyHost for Store {
         search: &ant3_plugin_api::environment::Search,
     ) -> PResult<Value> {
         self.search_colony_environment_for_run(run, search)
+    }
+}
+
+
+fn to_worker_usage(usage: ant3_storage::repositories::budgets::RunUsage) -> ant3_worker::host::RunUsage {
+    ant3_worker::host::RunUsage {
+        rounds: usage.rounds,
+        tool_calls: usage.tool_calls,
+        tokens: usage.tokens,
+        started_at: usage.started_at,
+    }
+}
+
+impl Store {
+    fn note_budget_soft(
+        &self,
+        run: &str,
+        usage: ant3_storage::repositories::budgets::RunUsage,
+    ) -> PResult<()> {
+        if usage.soft_notified {
+            return Ok(());
+        }
+        let budgets = self.settings_config()?.budgets;
+        let percent = budgets.soft_percent as u64;
+        let now = ant3_storage::now();
+        let elapsed_ms = usage
+            .started_at
+            .map_or(0, |started| now.saturating_sub(started).max(0) as u64);
+        let reached = |value: u64, limit: i64| limit > 0 && value * 100 >= limit as u64 * percent;
+        let wall_ms = budgets.wall_clock_seconds.saturating_mul(1000).max(0) as u64;
+        if reached(usage.rounds, budgets.max_rounds)
+            || reached(usage.tool_calls, budgets.max_tool_calls)
+            || reached(usage.tokens, budgets.max_tokens)
+            || (budgets.wall_clock_seconds > 0 && elapsed_ms * 100 >= wall_ms * percent)
+        {
+            self.database().mark_run_soft_notified(run, now)?;
+            self.record(
+                "run.budget_soft",
+                run,
+                serde_json::json!({
+                    "rounds": usage.rounds,
+                    "tool_calls": usage.tool_calls,
+                    "tokens": usage.tokens,
+                    "elapsed_ms": elapsed_ms,
+                }),
+            )?;
+        }
+        Ok(())
     }
 }

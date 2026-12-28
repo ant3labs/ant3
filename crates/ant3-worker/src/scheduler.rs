@@ -80,9 +80,19 @@ async fn run_workers(
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     let worker_id = new_id();
+    let mut last_watchdog = std::time::Instant::now();
     loop {
         if shutdown.is_cancelled() {
             break;
+        }
+        if last_watchdog.elapsed() >= Duration::from_secs(2) {
+            if let Ok(settings) = store.execution_settings() {
+                let seconds = settings.budgets.no_progress_seconds;
+                if seconds > 0 {
+                    let _ = store.check_stalled_runs(seconds.saturating_mul(1000));
+                }
+            }
+            last_watchdog = std::time::Instant::now();
         }
         {
             let tokens = cancellations.lock().await;

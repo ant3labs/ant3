@@ -213,6 +213,47 @@ impl ContextSettings {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunBudgetSettings {
+    /// Wall-clock budget from first dispatch. Zero disables the limit.
+    pub wall_clock_seconds: i64,
+    /// Maximum model rounds across all deliveries of one Run. Zero disables.
+    pub max_rounds: i64,
+    /// Maximum tool calls across all deliveries of one Run. Zero disables.
+    pub max_tool_calls: i64,
+    /// Maximum reported input+output tokens for one Run. Zero disables.
+    pub max_tokens: i64,
+    /// Stall watchdog threshold in seconds. Zero disables.
+    pub no_progress_seconds: i64,
+    /// Emit one advisory event when usage reaches this percent of a limit.
+    pub soft_percent: i64,
+}
+
+impl Default for RunBudgetSettings {
+    fn default() -> Self {
+        Self {
+            wall_clock_seconds: 86_400,
+            max_rounds: 2_048,
+            max_tool_calls: 8_192,
+            max_tokens: 0,
+            no_progress_seconds: 900,
+            soft_percent: 80,
+        }
+    }
+}
+
+impl RunBudgetSettings {
+    pub fn validate(&self) -> bool {
+        (0..=31_536_000).contains(&self.wall_clock_seconds)
+            && (0..=1_000_000).contains(&self.max_rounds)
+            && (0..=10_000_000).contains(&self.max_tool_calls)
+            && (0..=1_000_000_000_000).contains(&self.max_tokens)
+            && (0..=86_400).contains(&self.no_progress_seconds)
+            && (1..=99).contains(&self.soft_percent)
+    }
+}
+
 /// Raw per-model limits reported by model adapters. The harness derives the
 /// effective context budget from these values and host settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

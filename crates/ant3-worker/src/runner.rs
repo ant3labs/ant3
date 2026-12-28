@@ -181,6 +181,30 @@ impl Model for StreamingModel {
             }
         }
 
+        let budgets = self
+            .store
+            .execution_settings()
+            .map_err(|error| Error::new(error.1))?
+            .budgets;
+        let usage = self
+            .store
+            .run_usage(&self.run)
+            .map_err(|error| Error::new(error.1))?;
+        if budgets.max_tokens > 0 && usage.tokens >= budgets.max_tokens as u64 {
+            return Err(Error::new("budget_exceeded").explain(
+                "This Run reached its token budget. Extend the limit or start a new task.",
+                json!({"used_tokens":usage.tokens,"max_tokens":budgets.max_tokens}),
+            ));
+        }
+        if budgets.max_rounds > 0 && usage.rounds >= budgets.max_rounds as u64 {
+            return Err(Error::new("budget_exceeded").explain(
+                "This Run reached its model round budget. Extend the limit or start a new task.",
+                json!({"rounds":usage.rounds,"max_rounds":budgets.max_rounds}),
+            ));
+        }
+        self.store
+            .record_run_round(&self.run)
+            .map_err(|error| Error::new(error.1))?;
         if !live.is_internal() {
             self.frames.attach(&mut input);
             if let Some(root) = &self.workspace {
@@ -246,6 +270,13 @@ impl Model for StreamingModel {
                         .is_some_and(|error| error.code == CapacityWait::ERROR_CODE)
                 {
                     observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
+                }
+                if let Ok(reply) = &result
+                    && let Some(tokens) = &reply.usage
+                {
+                    let _ = self
+                        .store
+                        .record_run_tokens(&self.run, tokens.input + tokens.output);
                 }
                 if let (Some(root), Ok(reply)) = (&root, &result) {
                     let cost = reply
@@ -331,6 +362,52 @@ fn web_research_guidance(tools: &[String], deepseek: bool) -> String {
             .text
             .replace("{paths}", &paths.join("; "))
     )
+}
+
+fn harness_limits(
+    store: &Host,
+    run: &str,
+    budgets: &ant3_plugin_api::model::RunBudgetSettings,
+) -> std::result::Result<HarnessLimits, Fault> {
+    let usage = store.run_usage(run)?;
+    let now = ant3_storage::now();
+    let timeout = if budgets.wall_clock_seconds > 0 {
+        let limit_ms = budgets.wall_clock_seconds.saturating_mul(1000);
+        let elapsed = usage
+            .started_at
+            .map_or(0, |started| now.saturating_sub(started).max(0));
+        if elapsed >= limit_ms {
+            let _ = store.record(
+                "run.budget_exhausted",
+                run,
+                json!({"limit":"wall_clock_seconds","elapsed_ms":elapsed,"limit_seconds":budgets.wall_clock_seconds}),
+            );
+            return Err(fault(409, "budget_exceeded"));
+        }
+        Duration::from_millis((limit_ms - elapsed) as u64)
+    } else {
+        Duration::MAX
+    };
+    let remaining = |used: u64, limit: i64, field: &str| -> std::result::Result<u32, Fault> {
+        if limit <= 0 {
+            return Ok(u32::MAX);
+        }
+        let left = limit.saturating_sub(used.min(i64::MAX as u64) as i64);
+        if left <= 0 {
+            let _ = store.record(
+                "run.budget_exhausted",
+                run,
+                json!({"limit":field,"used":used,"limit_value":limit}),
+            );
+            return Err(fault(409, "budget_exceeded"));
+        }
+        Ok(left.min(u32::MAX as i64) as u32)
+    };
+    Ok(HarnessLimits {
+        rounds: remaining(usage.rounds, budgets.max_rounds, "max_rounds")?,
+        tool_calls: remaining(usage.tool_calls, budgets.max_tool_calls, "max_tool_calls")?,
+        timeout,
+    })
 }
 
 pub(super) async fn execute(
@@ -716,11 +793,7 @@ pub(super) async fn execute(
                 },
                 model: "external".into(),
                 cancel: cancel.clone(),
-                limits: HarnessLimits {
-                    rounds: u32::MAX,
-                    tool_calls: u32::MAX,
-                    timeout: Duration::MAX,
-                },
+                limits: harness_limits(store, run, &settings.budgets)?,
                 task_context: String::new(),
                 cache_scope: None,
                 timer_wait: false,
@@ -1200,11 +1273,7 @@ pub(super) async fn execute(
             },
             model: "selected".into(),
             cancel: cancel.clone(),
-            limits: HarnessLimits {
-                rounds: u32::MAX,
-                tool_calls: u32::MAX,
-                timeout: Duration::MAX,
-            },
+            limits: harness_limits(store, run, &settings.budgets)?,
             task_context,
             cache_scope,
             timer_wait: interactive,
