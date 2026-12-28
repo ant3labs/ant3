@@ -932,6 +932,15 @@ pub(super) async fn discover_service_models(
     ))
 }
 
+pub(super) async fn discover_service_model_catalog(
+    State(app): State<App>,
+    Json(input): Json<ModelServiceInput>,
+) -> PResult<Json<Vec<ant3_models::DiscoveredModel>>> {
+    Ok(Json(
+        ant3_platform::worker_runtime::discover_model_service_catalog(&app.store, input).await?,
+    ))
+}
+
 pub(super) async fn test_model_service(
     State(app): State<App>,
     Json(input): Json<ModelServiceInput>,

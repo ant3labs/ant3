@@ -152,6 +152,10 @@ pub fn router(app: App) -> Router {
             post(discover_service_models),
         )
         .route(
+            "/api/v1/settings/model-services/catalog",
+            post(discover_service_model_catalog),
+        )
+        .route(
             "/api/v1/settings/model-services/test",
             post(test_model_service),
         )

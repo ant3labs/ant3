@@ -15,6 +15,7 @@ mod wire;
 pub use bailian_decision::DecisionTransport;
 
 pub use catalog::Models;
+pub use discovery::DiscoveredModel;
 pub use config::{ModelOptions, valid_reasoning_effort};
 pub use plugin::plugin;
 pub use provider::Provider;

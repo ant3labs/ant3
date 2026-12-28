@@ -34,6 +34,14 @@ pub async fn discover_model_service(
         .map_err(|error| fault(error.status, &error.code))
 }
 
+pub async fn discover_model_service_catalog(
+    store: &crate::store::Store,
+    input: crate::store::ModelServiceInput,
+) -> PResult<Vec<ant3_models::DiscoveredModel>> {
+    let provider = store.model_service_for_probe(input)?;
+    provider.discover_model_catalog().await.map_err(Into::into)
+}
+
 pub async fn test_model_service(
     store: &crate::store::Store,
     input: crate::store::ModelServiceInput,

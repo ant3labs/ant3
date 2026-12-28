@@ -2,8 +2,36 @@ use crate::Protocol;
 use crate::Provider;
 use ant3_plugin_api::error::{PResult, fault};
 use serde_json::{Value, json};
+
+/// A model returned by a service's model list endpoint, including optional
+/// limits the service already reports for it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiscoveredModel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<usize>,
+}
+
+fn positive(value: &Value) -> Option<usize> {
+    value
+        .as_u64()
+        .and_then(|number| usize::try_from(number).ok())
+        .filter(|number| *number > 0)
+}
+
 impl Provider {
     pub(crate) async fn discover_model_names(&self) -> PResult<Vec<String>> {
+        Ok(self
+            .discover_model_catalog()
+            .await?
+            .into_iter()
+            .map(|model| model.id)
+            .collect())
+    }
+
+    pub async fn discover_model_catalog(&self) -> PResult<Vec<DiscoveredModel>> {
         let request = self.client.get(self.models_url());
         let response = self.settings_request(request).await?;
         let models: Value = response
@@ -14,20 +42,31 @@ impl Provider {
             .as_array()
             .ok_or_else(|| fault(502, "invalid_model_list"))?;
         let opencode_gateway = self.opencode_root.is_some();
-        let mut result: Vec<_> = data
+        let mut result: Vec<DiscoveredModel> = data
             .iter()
             // OpenCode's catalog also contains embeddings and decision models.
             // Model services here only serve chat protocols.
             .filter(|model| {
                 !opencode_gateway || model["type"].as_str().is_none_or(|kind| kind == "chat")
             })
-            .filter_map(|model| model["id"].as_str())
-            .filter(|id| !id.is_empty() && id.len() <= crate::limits::MODEL_SERVICE_MODEL_BYTES)
-            .take(crate::limits::MODEL_SERVICE_MODELS)
-            .map(str::to_owned)
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                if id.is_empty() || id.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES {
+                    return None;
+                }
+                Some(DiscoveredModel {
+                    id: id.to_owned(),
+                    context_window_tokens: positive(&model["limit"]["context"])
+                        .or_else(|| positive(&model["context_length"])),
+                    max_output_tokens: positive(&model["limit"]["output"])
+                        .or_else(|| positive(&model["max_output_tokens"]))
+                        .or_else(|| positive(&model["top_provider"]["max_completion_tokens"])),
+                })
+            })
             .collect();
-        result.sort_unstable();
-        result.dedup();
+        result.sort_by(|left, right| left.id.cmp(&right.id));
+        result.dedup_by(|left, right| left.id == right.id);
+        result.truncate(crate::limits::MODEL_SERVICE_MODELS);
         Ok(result)
     }
 
