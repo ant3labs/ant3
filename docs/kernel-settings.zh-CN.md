@@ -38,6 +38,9 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | context.summary_tokens | 8192 | 单次摘要输出上限，不超过输出预留。 |
 | context.output_reserve_tokens | 8192 | 模型未配置 `max_output_tokens` 时的输出预留，受触发线约束。 |
 | context.keep_recent_exchanges | 2 | 最近保留不摘要的完整交换单元数量。 |
+| retention.stream_event_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终态 Run 超过该天数的 `execution.text_delta` 流式片段。 |
+| retention.terminal_session_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终止实例超过该天数的会话日志。 |
+| retention.database_warn_bytes | 1073741824 | 0–1000000000000 字节；数据库与 WAL 超过该值时 `/health` 的存储统计标记 `over_warn_bytes`，0 关闭告警。 |
 
 **协作、认领、探索分别控制三个环节。** 可以只开协作。模型仍能在共享工作坊发布、认领和释放缺口。自选开启时，未分派的协作任务由待命实例按经验、成本、信息素和拥挤程度竞争。自选没有合适实例时任务可能等待，检查 `GET /api/v1/swarm/pool`、模型和工具权限。待命上限不等于实际启动的模型请求数。无需为自选同时开启探索。
 
@@ -107,6 +110,8 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 数据库版本 44 移除 self_select.idle_burn_per_min、self_select.colony_budget、energy.reserve、energy.tokens_per_energy。待命不计费，派发检查可用余额，模型按输入加输出 Token 计费。历史结算保留。写入已删除的字段会报错。旧程序无法打开升级后的数据库，回滚需要对应备份。
 
 数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
+
+数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。既有 `sessions` 行仍可读取，并在首次保存时转换为事件日志，不删除当前会话数据。`/health` 返回数据库、WAL、会话与事件计数和大小告警状态；保留清理默认关闭。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

@@ -7,7 +7,10 @@ use crate::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 
 /// Shape of a durable checkpoint. A store that meets a newer value must refuse
 /// it rather than guess at fields it does not know.
@@ -76,8 +79,24 @@ pub struct ExternalTurn {
     pub output: String,
 }
 
+#[derive(Clone, Default)]
+struct SealCursor {
+    ready: bool,
+    turns: usize,
+    requests: usize,
+    dispatches: usize,
+    inputs: BTreeSet<String>,
+    completed: BTreeSet<String>,
+    active_run: Option<String>,
+    active_delivery: Option<String>,
+    active_start: usize,
+    compaction: Option<Compaction>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Session {
+    #[serde(skip)]
+    seal_cursor: SealCursor,
     #[serde(default)]
     pub dispatches: Vec<ToolDispatch>,
     #[serde(default)]
@@ -245,24 +264,44 @@ impl Session {
         Ok(())
     }
 
-    /// Seal new projection facts into one immutable event. Legacy checkpoints
-    /// are imported as the first event without deleting their history.
+    /// Seal new projection facts into one immutable event. The first seal after
+    /// loading validates the whole log once; later checkpoints only inspect the
+    /// suffix added since the previous seal.
     pub fn seal(&mut self) -> Result<()> {
-        // ponytail: full-log projection/validation is O(history) per checkpoint;
-        // an incremental event store is the upgrade path for long-lived sessions.
         self.ensure_supported()?;
-        let old = self.replay(self.events.len())?;
-        if !json_prefix(&self.turns, &old.turns)
-            || !json_prefix(&self.requests, &old.requests)
-            || !json_prefix(&self.dispatches, &old.dispatches)
-            || old
-                .inputs
-                .iter()
-                .any(|(k, v)| self.inputs.get(k) != Some(v))
-            || old.completed.iter().any(|(k, v)| {
-                serde_json::to_value(self.completed.get(k)).ok()
-                    != serde_json::to_value(Some(v)).ok()
-            })
+        if !self.seal_cursor.ready {
+            let old = self.replay(self.events.len())?;
+            if !json_prefix(&self.turns, &old.turns)
+                || !json_prefix(&self.requests, &old.requests)
+                || !json_prefix(&self.dispatches, &old.dispatches)
+                || old
+                    .inputs
+                    .iter()
+                    .any(|(k, v)| self.inputs.get(k) != Some(v))
+                || old.completed.iter().any(|(k, v)| {
+                    serde_json::to_value(self.completed.get(k)).ok()
+                        != serde_json::to_value(Some(v)).ok()
+                })
+            {
+                return Err(Error::new("session_history_rewritten"));
+            }
+            self.seal_cursor = SealCursor {
+                ready: true,
+                turns: old.turns.len(),
+                requests: old.requests.len(),
+                dispatches: old.dispatches.len(),
+                inputs: old.inputs.keys().cloned().collect(),
+                completed: old.completed.keys().cloned().collect(),
+                active_run: old.active_run,
+                active_delivery: old.active_delivery,
+                active_start: old.active_start,
+                compaction: old.compaction,
+            };
+        }
+        let cursor = self.seal_cursor.clone();
+        if self.turns.len() < cursor.turns
+            || self.requests.len() < cursor.requests
+            || self.dispatches.len() < cursor.dispatches
         {
             return Err(Error::new("session_history_rewritten"));
         }
@@ -271,19 +310,19 @@ impl Session {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64,
-            turns: self.turns[old.turns.len()..].to_vec(),
-            requests: self.requests[old.requests.len()..].to_vec(),
-            dispatches: self.dispatches[old.dispatches.len()..].to_vec(),
+            turns: self.turns[cursor.turns..].to_vec(),
+            requests: self.requests[cursor.requests..].to_vec(),
+            dispatches: self.dispatches[cursor.dispatches..].to_vec(),
             inputs: self
                 .inputs
                 .iter()
-                .filter(|(k, _)| !old.inputs.contains_key(*k))
+                .filter(|(k, _)| !cursor.inputs.contains(*k))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             completed: self
                 .completed
                 .iter()
-                .filter(|(k, _)| !old.completed.contains_key(*k))
+                .filter(|(k, _)| !cursor.completed.contains(*k))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             active_run: self.active_run.clone(),
@@ -296,14 +335,26 @@ impl Session {
             || !event.dispatches.is_empty()
             || !event.inputs.is_empty()
             || !event.completed.is_empty()
-            || self.active_run != old.active_run
-            || self.active_delivery != old.active_delivery
-            || self.active_start != old.active_start
+            || self.active_run != cursor.active_run
+            || self.active_delivery != cursor.active_delivery
+            || self.active_start != cursor.active_start
             || serde_json::to_value(&self.compaction).ok()
-                != serde_json::to_value(&old.compaction).ok()
+                != serde_json::to_value(&cursor.compaction).ok()
         {
             self.events.push(event);
         }
+        self.seal_cursor = SealCursor {
+            ready: true,
+            turns: self.turns.len(),
+            requests: self.requests.len(),
+            dispatches: self.dispatches.len(),
+            inputs: self.inputs.keys().cloned().collect(),
+            completed: self.completed.keys().cloned().collect(),
+            active_run: self.active_run.clone(),
+            active_delivery: self.active_delivery.clone(),
+            active_start: self.active_start,
+            compaction: self.compaction.clone(),
+        };
         self.format_version = FORMAT_VERSION;
         Ok(())
     }
@@ -410,12 +461,14 @@ impl Session {
         closed: bool,
     ) -> Result<bool> {
         let events_before = self.events.len();
+        let cursor_before = self.seal_cursor.clone();
         self.seal()?;
         if !store
             .save_with_input(id, self.revision, self, cursor, closed)
             .await?
         {
             self.events.truncate(events_before);
+            self.seal_cursor = cursor_before;
             return Ok(false);
         }
         self.revision += 1;

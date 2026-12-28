@@ -141,14 +141,6 @@ pub fn running_runs_tx(tx: &Transaction<'_>) -> PResult<Vec<(String, String, u32
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-pub fn session_body_tx(tx: &Transaction<'_>, agent: &str) -> PResult<Option<String>> {
-    Ok(tx
-        .query_row("SELECT body FROM sessions WHERE id=?", [agent], |row| {
-            row.get(0)
-        })
-        .optional()?)
-}
-
 pub fn cancel_allowed_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
     Ok(tx.query_row(
         "SELECT cancel_requested=0 FROM runs WHERE id=?",

@@ -344,6 +344,7 @@ crates/
 │   │       ├── upgrade-54.sql
 │   │       ├── upgrade-55.sql
 │   │       ├── upgrade-56.sql
+│   │       ├── upgrade-57.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── plugin_domains/

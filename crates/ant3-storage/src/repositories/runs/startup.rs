@@ -1,8 +1,8 @@
 //! Atomic daemon-start recovery for running and leased Runs.
 
-use super::{clear_expired_leases_tx, expire_questions_tx, running_runs_tx, session_body_tx};
+use super::{clear_expired_leases_tx, expire_questions_tx, running_runs_tx};
 use crate::PResult;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub fn recover_startup(db: &crate::Database, at: i64, question_timeout_ms: i64) -> PResult<()> {
     db.immediate_transaction(|tx| {
@@ -25,10 +25,7 @@ fn recover_running_run(
     resume_count: u32,
     at: i64,
 ) -> PResult<()> {
-    let existing = session_body_tx(tx, agent)?;
-    let session = existing
-        .map(|body| serde_json::from_str::<Value>(&body))
-        .transpose()?;
+    let session = crate::Database::load_session_json_tx(tx, agent)?;
     let delivery = serde_json::to_string(&("platform", delivery_id(run, resume_count)))?;
     let known = session.as_ref().and_then(|s| s["completed"].get(&delivery));
     if resume_count > 0

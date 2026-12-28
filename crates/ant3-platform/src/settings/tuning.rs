@@ -32,6 +32,9 @@ fields! {
     "context.summary_tokens","摘要上限","单次摘要最多输出的 Token，不超过输出预留。";
     "context.output_reserve_tokens","输出预留","模型未配置 max_output_tokens 时为回复预留的 Token，受触发线约束。";
     "context.keep_recent_exchanges","保留最近交换数","最近保留不摘要的完整交换单元数量。";
+    "retention.stream_event_days","流式片段保留天数","0 表示永久保留；大于 0 时清理已终态 Run 超过该天数的流式文本增量事件。";
+    "retention.terminal_session_days","终态会话保留天数","0 表示永久保留；大于 0 时清理已终止实例超过该天数的会话日志。";
+    "retention.database_warn_bytes","数据库大小告警阈值","0 表示不告警；数据库文件超过该字节数时诊断统计标记超限。";
 }
 
 fn field<'a>(settings: &'a Value, key: &str) -> &'a Value {

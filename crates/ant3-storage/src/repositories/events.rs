@@ -121,3 +121,74 @@ impl Database {
         })
     }
 }
+
+impl Database {
+    pub fn prune_stream_events(&self, cutoff_at: i64) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            Ok(tx.execute(
+                "DELETE FROM events
+                 WHERE kind='execution.text_delta' AND at < ?1
+                   AND EXISTS (
+                     SELECT 1 FROM runs r
+                     WHERE r.id=events.subject
+                       AND r.state IN ('completed','failed','cancelled','interrupted')
+                   )",
+                params![cutoff_at],
+            )?)
+        })
+    }
+
+    pub fn prune_terminal_sessions(&self, cutoff_at: i64) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            let stale = "SELECT h.id FROM session_headers h
+                 JOIN instances i ON i.id=h.id
+                 WHERE i.state='terminated' AND h.updated_at < ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM runs r
+                     WHERE r.instance_id=h.id
+                       AND r.state IN ('queued','running','waiting')
+                   )";
+            tx.execute(
+                &format!("DELETE FROM session_events WHERE session_id IN ({stale})"),
+                params![cutoff_at],
+            )?;
+            Ok(tx.execute(
+                &format!("DELETE FROM session_headers WHERE id IN ({stale})"),
+                params![cutoff_at],
+            )?)
+        })
+    }
+
+    pub fn storage_stats(&self) -> PResult<Value> {
+        let connection = self.lock()?;
+        let page_count: i64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
+        let page_size: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        let freelist_count: i64 =
+            connection.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+        let path: Option<String> = connection
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name='main'",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+            .filter(|file| !file.is_empty());
+        let wal_bytes = path.map_or(0, |file| {
+            let wal = std::path::PathBuf::from(format!("{file}-wal"));
+            std::fs::metadata(wal).map_or(0, |metadata| metadata.len() as i64)
+        });
+        let count = |table: &str| -> PResult<i64> {
+            Ok(connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))?)
+        };
+        Ok(json!({
+            "database_bytes": page_count * page_size,
+            "free_bytes": freelist_count * page_size,
+            "wal_bytes": wal_bytes,
+            "sessions_legacy": count("sessions")?,
+            "sessions": count("session_headers")?,
+            "session_events": count("session_events")?,
+            "events": count("events")?,
+        }))
+    }
+}

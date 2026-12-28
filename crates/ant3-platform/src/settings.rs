@@ -44,6 +44,7 @@ pub struct Settings {
     pub acp_default_models: BTreeMap<String, String>,
     pub ant_permissions: AntPermissions,
     pub context: ant3_plugin_api::model::ContextSettings,
+    pub retention: RetentionSettings,
 }
 
 impl Default for Settings {
@@ -69,6 +70,28 @@ impl Default for Settings {
                 soldier: rights,
             },
             context: ant3_plugin_api::model::ContextSettings::default(),
+            retention: RetentionSettings::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RetentionSettings {
+    /// Days to retain terminal-run `execution.text_delta` fragments. Zero keeps all.
+    pub stream_event_days: i64,
+    /// Days to retain sessions of terminated instances. Zero keeps all.
+    pub terminal_session_days: i64,
+    /// Database size warning threshold in bytes. Zero disables the flag.
+    pub database_warn_bytes: i64,
+}
+
+impl Default for RetentionSettings {
+    fn default() -> Self {
+        Self {
+            stream_event_days: 0,
+            terminal_session_days: 0,
+            database_warn_bytes: 1024 * 1024 * 1024,
         }
     }
 }
@@ -220,6 +243,7 @@ impl Settings {
                 "acp_default_models" => settings.acp_default_models = serde_json::from_str(body)?,
                 "ant_permissions" => settings.ant_permissions = serde_json::from_str(body)?,
                 "context" => settings.context = serde_json::from_str(body)?,
+                "retention" => settings.retention = serde_json::from_str(body)?,
                 _ => {}
             }
         }
@@ -250,6 +274,7 @@ impl Settings {
                 serde_json::to_value(&self.acp_default_models)?,
             ),
             ("context", serde_json::to_value(&self.context)?),
+            ("retention", serde_json::to_value(&self.retention)?),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_string()))
@@ -309,6 +334,13 @@ impl Settings {
         {
             return Err(fault(400, "invalid_settings"));
         }
+        let r = &self.retention;
+        if !(0..=3650).contains(&r.stream_event_days)
+            || !(0..=3650).contains(&r.terminal_session_days)
+            || !(0..=1_000_000_000_000).contains(&r.database_warn_bytes)
+        {
+            return Err(fault(400, "invalid_settings"));
+        }
         Ok(())
     }
     pub fn to_json(&self) -> Value {
@@ -325,6 +357,7 @@ impl Settings {
             "acp_default_models": self.acp_default_models,
             "ant_permissions": self.ant_permissions,
             "context": self.context,
+            "retention": self.retention,
         })
     }
 }
@@ -411,5 +444,45 @@ impl Store {
         let value = next.to_json();
         self.core_status()?;
         Ok(value)
+    }
+
+    pub fn prune_storage(&self) -> PResult<Value> {
+        let retention = self.settings_config()?.retention;
+        let at = now();
+        let mut pruned_stream_events = 0;
+        let mut pruned_sessions = 0;
+        if retention.stream_event_days > 0 {
+            let cutoff = at.saturating_sub(
+                retention
+                    .stream_event_days
+                    .saturating_mul(24 * 60 * 60 * 1000),
+            );
+            pruned_stream_events = self.database().prune_stream_events(cutoff)?;
+        }
+        if retention.terminal_session_days > 0 {
+            let cutoff = at.saturating_sub(
+                retention
+                    .terminal_session_days
+                    .saturating_mul(24 * 60 * 60 * 1000),
+            );
+            pruned_sessions = self.database().prune_terminal_sessions(cutoff)?;
+        }
+        Ok(json!({
+            "pruned_stream_events": pruned_stream_events,
+            "pruned_sessions": pruned_sessions,
+            "at": at,
+        }))
+    }
+
+    pub fn storage_stats(&self) -> PResult<Value> {
+        let retention = self.settings_config()?.retention;
+        let mut stats = self.database().storage_stats()?;
+        let total_bytes = stats["database_bytes"].as_i64().unwrap_or_default()
+            + stats["wal_bytes"].as_i64().unwrap_or_default();
+        stats["warn_bytes"] = json!(retention.database_warn_bytes);
+        stats["over_warn_bytes"] = json!(
+            retention.database_warn_bytes > 0 && total_bytes >= retention.database_warn_bytes
+        );
+        Ok(stats)
     }
 }

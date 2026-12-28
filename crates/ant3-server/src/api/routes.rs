@@ -256,11 +256,15 @@ pub fn router(app: App) -> Router {
         .with_state(app)
 }
 
-async fn health(shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>) -> Response {
+async fn health(
+    State(app): State<App>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
+) -> Response {
     if shutdown.is_some_and(|token| token.is_cancelled()) {
         return fault(503, "worker_unavailable").into_response();
     }
-    Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview"})).into_response()
+    let storage = app.store.storage_stats().ok();
+    Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview","storage":storage})).into_response()
 }
 
 pub(super) fn task_routes() -> Router<App> {

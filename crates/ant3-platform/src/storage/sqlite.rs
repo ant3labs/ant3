@@ -526,18 +526,18 @@ impl Store {
     fn load_session(&self, id: &str) -> HResult<Session> {
         match self.database.load_session_json(id).map_err(session_error)? {
             Some(value) => {
-                serde_json::from_value(value).map_err(|_| ant3::Error::new("session_storage"))
+                let session: Session = serde_json::from_value(value)
+                    .map_err(|_| ant3::Error::new("session_storage"))?;
+                session.ensure_supported()?;
+                Ok(session)
             }
             None => Ok(Session::default()),
         }
     }
 
-    pub(crate) fn session_value(&self, id: &str, session: &Session) -> HResult<Value> {
-        let previous = self.load_session(id)?;
-        previous.ensure_supported()?;
+    pub(crate) fn session_value(&self, _id: &str, session: &Session) -> HResult<Value> {
         let mut saved = session.clone();
         saved.seal()?;
-        saved.validate_append(&previous)?;
         serde_json::to_value(saved).map_err(|_| ant3::Error::new("session_storage"))
     }
 }

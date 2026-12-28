@@ -19,11 +19,23 @@ use ant3_storage::error::PResult;
 use ant3_plugin_api::runtime::WorkGate;
 use tokio::task::{JoinError, JoinSet};
 
-#[derive(Default)]
 pub struct ControlPlaneTick {
     router: Option<(u64, Router)>,
     decisions: JoinSet<Option<RoutingDecision>>,
+    maintenance: Option<std::time::Instant>,
 }
+
+impl Default for ControlPlaneTick {
+    fn default() -> Self {
+        Self {
+            router: None,
+            decisions: JoinSet::new(),
+            maintenance: None,
+        }
+    }
+}
+
+const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 impl ControlPlaneTick {
     pub fn reviewers(store: &Store, models: &Models, acp_executors: &[String]) -> Reviewers {
@@ -42,6 +54,15 @@ impl ControlPlaneTick {
         cancel: &CancellationToken,
     ) -> PResult<()> {
         self.reconcile(store, reviewers)?;
+        if self
+            .maintenance
+            .is_none_or(|at| at.elapsed() >= MAINTENANCE_INTERVAL)
+        {
+            if let Err(error) = store.prune_storage() {
+                eprintln!("Storage retention maintenance failed: {error}");
+            }
+            self.maintenance = Some(std::time::Instant::now());
+        }
 
         if !store.core_enabled()? {
             self.router = None;
@@ -156,6 +177,9 @@ pub async fn run<F>(
 /// Recover persisted control-plane state before accepting new work.
 pub fn recover(store: &Store, models: &Models, acp_executors: &[String]) -> PResult<()> {
     store.recover_startup()?;
+    if let Err(error) = store.prune_storage() {
+        eprintln!("Storage retention maintenance failed: {error}");
+    }
     let reviewers = ControlPlaneTick::reviewers(store, models, acp_executors);
     ControlPlaneTick::default().reconcile(store, reviewers)
 }
