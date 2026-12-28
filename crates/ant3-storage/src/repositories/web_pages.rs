@@ -28,7 +28,12 @@ impl crate::Database {
         ).optional()?)
     }
 
-    pub fn web_snapshot_reference(&self, run: &str, reference: &str, searching: bool) -> PResult<Option<(String, String)>> {
+    pub fn web_snapshot_reference(
+        &self,
+        run: &str,
+        reference: &str,
+        searching: bool,
+    ) -> PResult<Option<(String, String)>> {
         let (tool, field) = if searching {
             ("web.search", "$.data.receipt.references.search_ref")
         } else {

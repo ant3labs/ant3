@@ -179,11 +179,7 @@ pub fn gaps(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<Vec<GapRow>
         .map_err(Into::into)
 }
 
-fn root_details(
-    tx: &Transaction<'_>,
-    root: &str,
-    cycle: i64,
-) -> PResult<(String, String, bool)> {
+fn root_details(tx: &Transaction<'_>, root: &str, cycle: i64) -> PResult<(String, String, bool)> {
     Ok(tx.query_row("SELECT substr(instructions,1,1200),substr(acceptance,1,600),EXISTS(SELECT 1 FROM events WHERE subject=?1 AND kind='board.task_split' AND seq>?2) FROM board_tasks WHERE id=?1", params![root,cycle], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)
 }
 

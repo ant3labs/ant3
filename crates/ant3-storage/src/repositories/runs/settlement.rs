@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 const MODEL_RECOVERY_DELAYS_SECONDS: [u64; 5] = [5, 10, 20, 40, 80];
 
-
 /// Apply the execution report and settle or park the run in one transaction.
 ///
 /// Report interpretation belongs to the run state transition. The caller only
@@ -35,8 +34,8 @@ pub fn finish_run_tx(
         .then(|| FailureKind::from_details(&report["error"]["details"]))
         .flatten()
         .filter(|kind| kind.can_resume());
-    let unconfirmed_effects = (capacity_checkpoint || recovery_kind.is_some())
-        && has_unconfirmed_effects(&report);
+    let unconfirmed_effects =
+        (capacity_checkpoint || recovery_kind.is_some()) && has_unconfirmed_effects(&report);
 
     // Preserve outcome_unknown in the session-facing report while turning a
     // controlled stop into an explicit partial-effects marker.
@@ -64,8 +63,10 @@ pub fn finish_run_tx(
         && !cancelled
         && !outcome_unknown(&report)
         && !unconfirmed_effects
-        && (state == "completed" || report["error"]["code"] == "cancelled"
-            || capacity_checkpoint || recovery_kind.is_some())
+        && (state == "completed"
+            || report["error"]["code"] == "cancelled"
+            || capacity_checkpoint
+            || recovery_kind.is_some())
     {
         if let Some(fields) = report.as_object_mut() {
             fields.remove("error");
@@ -123,8 +124,7 @@ pub fn finish_run_tx(
             state = "cancelled";
             report["error"] = json!({"code":"cancelled"});
         } else if capacity_checkpoint && !pause_requested {
-            let wait: CapacityWait =
-                serde_json::from_value(report["error"]["details"].clone())?;
+            let wait: CapacityWait = serde_json::from_value(report["error"]["details"].clone())?;
             report["wait"] = json!({
                 "wake_at_ms":wait.wake_at_ms,"reason":"model_capacity",
                 "group":wait.group,"capacity_reason":wait.reason,"queued_at_ms":wait.queued_at_ms,
@@ -135,9 +135,13 @@ pub fn finish_run_tx(
             crate::repositories::events::append_tx(tx, "run.waiting", run, &event, at)?;
             return Ok(());
         } else if let Some(kind) = recovery_kind {
-            let attempts = report["model_recovery_attempts"].as_u64().unwrap_or_default();
+            let attempts = report["model_recovery_attempts"]
+                .as_u64()
+                .unwrap_or_default();
             let max_retries = MODEL_RECOVERY_DELAYS_SECONDS.len();
-            if let Some(wake_at) = model_recovery_deadline(&report["error"]["details"], attempts, at) {
+            if let Some(wake_at) =
+                model_recovery_deadline(&report["error"]["details"], attempts, at)
+            {
                 let attempt = attempts + 1;
                 report["model_recovery_attempts"] = json!(attempt);
                 let mut wait = json!({
@@ -154,7 +158,8 @@ pub fn finish_run_tx(
                 crate::repositories::events::append_tx(tx, "run.waiting", run, &wait, at)?;
                 return Ok(());
             }
-            report["model_recovery_exhausted"] = json!({"attempts":attempts,"max_retries":max_retries});
+            report["model_recovery_exhausted"] =
+                json!({"attempts":attempts,"max_retries":max_retries});
         }
     } else if state == "completed" && !report["wait"].is_null() {
         let wake_at_ms = report["wait"]["wake_at_ms"]
@@ -191,9 +196,13 @@ fn model_recovery_deadline(details: &Value, attempts: u64, at: i64) -> Option<i6
     let delay = *MODEL_RECOVERY_DELAYS_SECONDS.get(usize::try_from(attempts).ok()?)?;
     let retry_after = details["retry_after_seconds"].as_u64().unwrap_or_default();
     let delay_ms = i64::try_from(delay.max(retry_after).saturating_mul(1_000)).unwrap_or(i64::MAX);
-    Some(at.saturating_add(delay_ms).max(
-        details["capacity_cooldown_until_ms"].as_i64().unwrap_or_default(),
-    ))
+    Some(
+        at.saturating_add(delay_ms).max(
+            details["capacity_cooldown_until_ms"]
+                .as_i64()
+                .unwrap_or_default(),
+        ),
+    )
 }
 
 fn has_unconfirmed_effects(report: &Value) -> bool {

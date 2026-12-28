@@ -3,31 +3,37 @@ use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 
 pub(super) fn read_settings(
-    connection: &rusqlite::Connection, id: i64,
+    connection: &rusqlite::Connection,
+    id: i64,
 ) -> PResult<Option<TelemetrySettings>> {
-        Ok(connection
-            .query_row(
-                "SELECT enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq
+    Ok(connection
+        .query_row(
+            "SELECT enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq
                  FROM otel_export WHERE id=?",
-                [id],
-                |row| {
-                    Ok(TelemetrySettings {
-                        enabled: row.get(0)?,
-                        endpoints: row.get(1)?,
-                        ca_pem: row.get(2)?,
-                        ingest_key: row.get(3)?,
-                        enabled_at: row.get(4)?,
-                        last_seq: row.get(5)?,
-                    })
-                },
-            )
-            .optional()?)
+            [id],
+            |row| {
+                Ok(TelemetrySettings {
+                    enabled: row.get(0)?,
+                    endpoints: row.get(1)?,
+                    ca_pem: row.get(2)?,
+                    ingest_key: row.get(3)?,
+                    enabled_at: row.get(4)?,
+                    last_seq: row.get(5)?,
+                })
+            },
+        )
+        .optional()?)
 }
 pub(super) fn write_settings(
-    tx: &rusqlite::Transaction<'_>, id: i64, enabled: bool, endpoints: &str, ca_pem: &str,
-    ingest_key: &str, enabled_at: i64,
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    enabled: bool,
+    endpoints: &str,
+    ca_pem: &str,
+    ingest_key: &str,
+    enabled_at: i64,
 ) -> PResult<()> {
-            tx.execute(
+    tx.execute(
                 "INSERT INTO otel_export(id,enabled,endpoints,ca_pem,ingest_key,enabled_at,last_seq)
                  VALUES(?,?,?,?,?, ?,COALESCE((SELECT max(seq) FROM events),0))
                  ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,endpoints=excluded.endpoints,
@@ -45,9 +51,17 @@ impl Database {
     }
 
     pub fn save_telemetry_settings(
-        &self, id: i64, enabled: bool, endpoints: &str, ca_pem: &str, ingest_key: &str, enabled_at: i64,
+        &self,
+        id: i64,
+        enabled: bool,
+        endpoints: &str,
+        ca_pem: &str,
+        ingest_key: &str,
+        enabled_at: i64,
     ) -> PResult<()> {
-        self.immediate_transaction(|tx| write_settings(tx, id, enabled, endpoints, ca_pem, ingest_key, enabled_at))
+        self.immediate_transaction(|tx| {
+            write_settings(tx, id, enabled, endpoints, ca_pem, ingest_key, enabled_at)
+        })
     }
 
     pub fn telemetry_enabled_at(&self, id: i64, debug: bool) -> PResult<Option<i64>> {

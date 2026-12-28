@@ -1,6 +1,5 @@
 //! Typed persistence repositories. Each domain owns its SQL in a separate module.
 
-pub mod desktop;
 pub mod audit;
 pub mod board;
 pub mod board_continuation;
@@ -23,6 +22,7 @@ pub mod conversation;
 pub mod coverage;
 pub mod delivery;
 pub mod demand;
+pub mod desktop;
 pub mod direct;
 pub mod energy;
 pub mod experience;
@@ -32,8 +32,8 @@ pub mod interaction;
 pub mod knowledge;
 pub mod leases;
 pub mod lifecycle;
-pub mod messages;
 pub mod mcp_connections;
+pub mod messages;
 pub mod models;
 pub mod notes;
 pub mod presets;
@@ -56,9 +56,9 @@ pub mod workspace_history;
 pub use collections::{SNAPSHOT_COLLECTION, SNAPSHOT_RUNS};
 pub mod events;
 mod link;
-pub mod plugin_state;
 pub mod plugin_config;
 pub mod plugin_settings;
+pub mod plugin_state;
 mod remote_worker;
 pub mod settings;
 mod telemetry;
