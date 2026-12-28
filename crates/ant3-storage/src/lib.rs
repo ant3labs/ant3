@@ -13,7 +13,7 @@ pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 61;
+pub const SCHEMA_VERSION: i64 = 62;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -42,6 +42,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (59, include_str!("../migrations/sqlite/upgrade-59.sql")),
     (60, include_str!("../migrations/sqlite/upgrade-60.sql")),
     (61, include_str!("../migrations/sqlite/upgrade-61.sql")),
+    (62, include_str!("../migrations/sqlite/upgrade-62.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
@@ -269,6 +270,8 @@ impl Database {
         events: &[Value],
         lease: Option<&ant3_plugin_api::lease::RunLease>,
     ) -> PResult<()> {
+        let started = std::time::Instant::now();
+        let sampled_at = now();
         self.immediate_transaction(|tx| {
             let check_lease = || -> PResult<()> {
                 let Some(lease) = lease else { return Ok(()) };
@@ -289,8 +292,31 @@ impl Database {
                 Ok(())
             };
             check_lease()?;
-            Self::save_session_delta(tx, id, expected_revision, header, events_from, events)?;
-            check_lease()
+            let bytes = Self::save_session_delta(
+                tx,
+                id,
+                expected_revision,
+                header,
+                events_from,
+                events,
+            )?;
+            check_lease()?;
+            let duration_ms = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
+            tx.execute(
+                "INSERT INTO checkpoint_samples(at,duration_ms,bytes) VALUES(?,?,?)",
+                params![
+                    sampled_at,
+                    duration_ms,
+                    bytes.min(i64::MAX as usize) as i64
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM checkpoint_samples WHERE seq <= (
+                   SELECT seq FROM checkpoint_samples ORDER BY seq DESC LIMIT 1 OFFSET 2000
+                 )",
+                [],
+            )?;
+            Ok(())
         })
     }
 
@@ -302,7 +328,7 @@ impl Database {
         header: &Value,
         events_from: usize,
         events: &[Value],
-    ) -> PResult<()> {
+    ) -> PResult<usize> {
         let revision = expected_revision
             .checked_add(1)
             .ok_or_else(|| fault(500, "session_revision_overflow"))?;
@@ -310,6 +336,7 @@ impl Database {
             return Err(fault(400, "session_storage"));
         }
         let header = serde_json::to_string(header)?;
+        let mut bytes = header.len();
         let existing_revision = tx
             .query_row(
                 "SELECT revision FROM session_headers WHERE id=?",
@@ -350,14 +377,16 @@ impl Database {
             let mut statement =
                 tx.prepare("INSERT INTO session_events(session_id,idx,body) VALUES(?,?,?)")?;
             for (offset, event) in events.iter().enumerate() {
+                let body = serde_json::to_string(event)?;
+                bytes = bytes.saturating_add(body.len());
                 statement.execute(params![
                     id,
                     (events_from + offset) as i64,
-                    serde_json::to_string(event)?
+                    body
                 ])?;
             }
         }
-        Ok(())
+        Ok(bytes)
     }
 }
 

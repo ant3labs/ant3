@@ -398,6 +398,7 @@ impl Store {
                 }
             }
         }
+        let changed: Vec<String> = input.keys().cloned().collect();
         self.database().save_plugin_config_values(
             plugin_id,
             section_id,
@@ -405,6 +406,11 @@ impl Store {
             "",
             &Value::Object(merged),
             now(),
+        )?;
+        self.record(
+            "plugin.settings_changed",
+            plugin_id,
+            json!({"section":section_id,"keys":changed}),
         )?;
         self.plugin_settings_view(plugin_id)
     }

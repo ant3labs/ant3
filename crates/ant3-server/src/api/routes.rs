@@ -45,6 +45,14 @@ pub fn router(app: App) -> Router {
             "/api/v1/diagnostics/capabilities",
             get(super::status::capabilities),
         )
+        .route(
+            "/api/v1/diagnostics/overview",
+            get(super::diagnostics::overview),
+        )
+        .route(
+            "/api/v1/diagnostics/backup",
+            post(super::diagnostics::backup),
+        )
         .route("/api/v1/agent-instances/{id}/messages", post(send_message))
         .route("/api/v1/messages", get(messages))
         .route("/api/v1/messages/{id}", get(message))

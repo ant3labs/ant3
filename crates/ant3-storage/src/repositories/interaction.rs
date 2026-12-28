@@ -858,7 +858,7 @@ impl crate::Database {
             if latest_input(tx, command.run)? != command.cursor {
                 return Ok(false);
             }
-            crate::Database::save_session_delta(
+            let _ = crate::Database::save_session_delta(
                 tx,
                 command.agent,
                 command.revision,

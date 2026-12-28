@@ -48,6 +48,10 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | retention.terminal_session_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终止实例超过该天数的会话日志。 |
 | retention.database_warn_bytes | 1073741824 | 0–1000000000000 字节；数据库与 WAL 超过该值时 `/health` 的存储统计标记 `over_warn_bytes`，0 关闭告警。 |
 
+**配置变更只影响新 Run。** 已开始的 Run 使用首次执行捕获的 `Settings`、上下文/预算限制和工具策略快照；恢复时若当前配置变化，会记录 `run.config_drift` 并继续使用捕获设置。插件停用与权限撤销例外地立即参与交集生效，并在下一次工具调用返回明确的 `plugin_disabled` 或 `tool_permission_denied`。`settings.changed`、`plugin.activation_changed`、`plugin.settings_changed`、`model_service.changed` 记录配置变化，不记录密钥值。
+
+**备份与诊断。** `ant3 debug overview` 查看运行、租约、检查点、容量、压缩、错误与模型服务健康摘要；`GET /health` 保留简洁存活与存储计数。`ant3 backup create` 在运行中通过 `VACUUM INTO` 创建并校验 `Backups/ant3-*.db`；`ant3 backup restore FILE` 必须停机执行，会先保留 `Backups/pre-restore-*` 现场。`retention` 清理和每小时维护都会运行 `PRAGMA optimize` 与被动 WAL checkpoint，即使保留策略关闭。
+
 **协作、认领、探索分别控制三个环节。** 可以只开协作。模型仍能在共享工作坊发布、认领和释放缺口。自选开启时，未分派的协作任务由待命实例按经验、成本、信息素和拥挤程度竞争。自选没有合适实例时任务可能等待，检查 `GET /api/v1/swarm/pool`、模型和工具权限。待命上限不等于实际启动的模型请求数。无需为自选同时开启探索。
 
 [调研缺口](../crates/ant3-platform/src/scheduling/board/demand.rs)按当前任务周期关联已登记的开放目标。弱匹配、重复结果等受阻回执增强相关线索，匹配的正文读取降低强度。单纯增加调用次数不会创建任务。在线同伴可 take 或 release，需要独立复核时可 recruit。待命实例只在自选模式下响应，按实例与信号版本抽样。目标关闭、已有认领、收敛、取消和预算不足会限制招募。没有登记目标或没有匹配到目标时，仍可单兵完成。模型未启用工作坊工具的轻量阶段不产生这种自动提示。
@@ -117,7 +121,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 
 数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
 
-数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。版本 60 增加 `tool_effects` 工具副作用账本，记录每次非只读调用的声明策略、参数摘要、状态与结果摘要，用于崩溃恢复时核对已提交副作用和区分只读/幂等工具的安全重试。版本 61 增加 `run_usage` 累计预算用量表和 `events(subject, at)` 索引；调度器按预算限制模型轮数、工具调用、Token 与墙钟，并在无执行进展时暂停 Run。
+数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。版本 60 增加 `tool_effects` 工具副作用账本，记录每次非只读调用的声明策略、参数摘要、状态与结果摘要，用于崩溃恢复时核对已提交副作用和区分只读/幂等工具的安全重试。版本 61 增加 `run_usage` 累计预算用量表和 `events(subject, at)` 索引；调度器按预算限制模型轮数、工具调用、Token 与墙钟，并在无执行进展时暂停 Run。版本 62 增加 `run_configs` 每个 Run 的宿主配置快照和 `checkpoint_samples` 有界检查点写入采样；首次执行记录配置摘要，恢复时比较漂移，安全权限/插件状态按捕获值与当前值取交集，并支持 `/api/v1/diagnostics/overview`、`ant3 debug overview` 以及 `ant3 backup create/list/restore` 在线备份与离线恢复。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

@@ -351,7 +351,13 @@ impl Store {
             capacity: capacity_json.as_deref(),
             is_default: startup_id.is_none() || self.startup_default_id() == startup_id,
         })?;
-        self.refresh_model_services()
+        self.refresh_model_services()?;
+        self.record(
+            "model_service.changed",
+            &id,
+            json!({"action":if input.id.is_some() {"updated"} else {"created"},"protocol":protocol}),
+        )?;
+        Ok(())
     }
 
     pub fn update_model_service(&self, id: &str, delete: bool) -> PResult<()> {
@@ -363,7 +369,13 @@ impl Store {
         } else {
             self.set_default_model_service(id)?;
         }
-        self.refresh_model_services()
+        self.refresh_model_services()?;
+        self.record(
+            "model_service.changed",
+            id,
+            json!({"action":if delete {"deleted"} else {"default_set"}}),
+        )?;
+        Ok(())
     }
 
     pub fn select_model_service(&self, id: &str, selection: &ModelSelection) -> PResult<()> {
@@ -375,7 +387,13 @@ impl Store {
             return Err(fault(400, "invalid_model_reasoning"));
         }
         self.database().select_model_service(id, selection)?;
-        self.refresh_model_services()
+        self.refresh_model_services()?;
+        self.record(
+            "model_service.changed",
+            id,
+            json!({"action":"selected","model":selection.model}),
+        )?;
+        Ok(())
     }
 
     fn refresh_model_services(&self) -> PResult<()> {

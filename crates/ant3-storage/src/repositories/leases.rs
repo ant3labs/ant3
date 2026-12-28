@@ -796,6 +796,18 @@ pub fn recover_expired_run_leases_tx(
     for (run, agent, cancelled, dispatched, remote, paused) in
         expired_lease_rows_tx(tx, at, unstarted_only)?
     {
+        crate::repositories::events::append_tx(
+            tx,
+            "run.lease_expired",
+            &run,
+            &serde_json::json!({
+                "dispatched":dispatched,
+                "remote":remote,
+                "paused":paused,
+                "cancelled":cancelled
+            }),
+            at,
+        )?;
         if dispatched && !remote {
             settle_recovered_run_tx(
                 tx,

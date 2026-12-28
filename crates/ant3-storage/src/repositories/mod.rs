@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod board;
+pub mod backup;
 pub mod budgets;
 pub mod board_continuation;
 pub mod board_provision;
@@ -24,6 +25,7 @@ pub mod coverage;
 pub mod delivery;
 pub mod demand;
 pub mod desktop;
+pub mod diagnostics;
 pub mod direct;
 pub mod effects;
 pub mod energy;
@@ -43,6 +45,7 @@ pub mod resource_ids;
 pub mod reviews;
 pub mod routing;
 pub mod runs;
+pub mod runtime_config;
 pub mod schedules;
 pub mod selfselect;
 pub mod snapshot;

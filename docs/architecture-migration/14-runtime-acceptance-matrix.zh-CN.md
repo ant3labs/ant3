@@ -38,9 +38,16 @@
 | SSH 候选路由 failover（2026-12-23） | Worker invitation with unavailable route followed by working SSH route | 通过 | 邀请中的第一条 SSH 路由不可用，第二条路由由反向 relay 提供。Worker join 成功，`worker status` 返回 `session=accepted` 和完整候选路由列表。该证据覆盖连接建立时的路由切换，活动连接中的网络切换仍待验收 |
 | 多设备分布式协作 | `ant3-distributed` | 开发中 | 契约 crate 已隔离，未进入 Core、Platform、Worker、Server 或 Link 默认依赖，生产 Workshop 尚未接入 |
 
+| 配置快照与漂移（批次 6） | 暂停/恢复 Run 前后修改 budgets 与插件状态 | 通过 | Run `aa1c3daf29114aafbc9832b61fb8d5a0` 在首次执行时捕获 `run_configs`（`settings.budgets.max_rounds=5`，`run.config_captured`）；暂停后将当前 `max_rounds` 改为 1 再恢复，记录 `run.config_drift`（changed 含 `settings`、`settings_digest`、`model_limits`，`active_uses_captured=true`），恢复后的第二轮模型请求仍按捕获配置完成并输出 `done-after-denied`。另一 Run `428686064dcd49bea704f8c313c0bebe` 在模型调用中停用 `ant3-shell`，下一次 `shell.run` 返回明确的 `plugin_disabled` 观察，Run 仍完成且已捕获配置不变 |
+| 在线备份与离线恢复（批次 6） | `ant3 backup create/list/restore` + 运行中拒绝恢复 | 通过 | 隔离 daemon（schema 62）执行 `ant3 backup create` 生成 `Backups/ant3-*.db`（权限 0600，大小约 1.3 MB，`PRAGMA integrity_check=ok`，`ops.backup_created` 事件）；daemon 运行时 `backup restore` 返回 `daemon_running`；停机后写入测试标记再恢复，标记消失、Run 与 `run_configs` 恢复、`Backups/pre-restore-*` 保留旧文件，重启后完整性与运行正常 |
+| 诊断总览（批次 6） | `ant3 debug overview --json` + `/api/v1/diagnostics/overview` | 通过 | 返回 `runs.by_state`、`waits`、`leases`、`checkpoints`（5 个样本 p50=0ms/p95=1ms）、最近 24 小时事件与模型尝试/Token/凭据错误分布、`executors_window`、`storage`、`concurrency`、`budgets`、`retention`、`model_capacity` 与脱敏 `model_services`；`GET /api/v1/runs/{id}` 附带 `config` 快照 |
+| 压缩诊断事件（批次 6） | 小上下文强制摘要失败后再确定性回退 | 通过 | Run `e3cc26aee0914d439ae04fb4c8b3f1ec` 完成输出 `compact-done`；`execution.compaction_started/failed/fallback` 各 1 条且不含完整压缩输入，`overview.events_window` 正确计数；`execution.compaction_started` 仅含 trigger/through/before/target/generations |
+| 外置执行器与凭据审计（批次 6） | ACP capability/profile、远程 Worker 契约与凭据错误分类 | 部分覆盖 | 既有 ACP 取消、超时、session/load 回退、暂停恢复和权限拒绝矩阵继续有效；`execution.profile` 记录执行器能力子集，`execution.model_attempt` 的 `authentication`/`permission` 错误计入诊断 `credential_errors` 且不自动重试，模型服务变更事件只记录 ID/动作不含密钥；远程 Worker 多执行器完整能力矩阵仍需真实验收 |
+
 ## 当前缺口
 
 - MCP 的只读 stdio 入口、外部 MCP Server 导入、`--allow-write` 的实例状态变更、Board ACP 执行和官方 Codex ACP 审查已经在当前 `main` 复核。
 - 设备连接的 HTTP Gateway、配对、撤销、Worker Connector、SSH 正反向隧道和候选路由 failover 已有真实证据。活动连接中的设备网络切换、多设备运行和跨设备 Workshop 仍未完成。
 - ACP 跨 Run、daemon 重启、Board 暂停恢复、Board 权限拒绝，以及执行器拒绝 `session/load` 后的 Board 失败结算均已有真实记录。失败任务回到 `pending` 是当前控制面的重试语义。
+- 批次 6 已补充配置快照/漂移、诊断总览、在线备份与离线恢复验证；外部 ACP 执行器与远程 Worker 的全量能力/凭据刷新矩阵仍需按具体执行器继续验收，当前只覆盖已登记的取消、超时、暂停恢复、session 回退和错误分类路径。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。

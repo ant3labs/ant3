@@ -99,6 +99,8 @@ pub struct ToolEffectFinish<'a> {
 pub trait ExecutionHost: Send + Sync {
     fn session_store(&self) -> Arc<dyn SessionStore>;
     fn execution_settings(&self) -> PResult<ExecutionSettings>;
+    fn ensure_run_config(&self, run: &str, snapshot: &Value) -> PResult<()>;
+    fn check_execution_tool(&self, name: &str) -> PResult<()>;
     fn configured_models(&self, defaults: &Models) -> (u64, Models);
     fn configured_preset_provider(
         &self,

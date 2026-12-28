@@ -17,6 +17,8 @@ pub struct Args {
 
 #[derive(Subcommand)]
 enum View {
+    /// Show runtime queues, leases, checkpoints and model health.
+    Overview,
     /// Show pending reviews, inconclusive audits, budget exhaustion and interrupted runs.
     Inbox,
     /// Show members, Preset experience, pool budget and recent colony events.
@@ -57,6 +59,7 @@ pub async fn run(args: Args, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     let client = args.connection.client(data_dir)?;
     let (table, title) = match &args.view {
         None => (None, "Runtime diagnostics"),
+        Some(View::Overview) => (None, "Runtime overview"),
         Some(View::Inbox) => (None, "Items requiring attention"),
         Some(View::Colony) => (None, "Colony diagnostics"),
         Some(View::Board { id: None }) => (Some(Table::Tasks), ""),
@@ -78,13 +81,18 @@ pub async fn run(args: Args, data_dir: &Path, mode: Mode) -> ClientResult<()> {
     };
     let result = match args.view {
         None => {
-            let snapshot = client.execute(Command::Snapshot).await?;
+            let (snapshot, diagnostics) = tokio::try_join!(
+                client.execute(Command::Snapshot),
+                client.execute(Command::DiagnosticsOverview),
+            )?;
             json!({
                 "version": snapshot["version"], "capacity": snapshot["capacity"],
                 "router": snapshot["board"]["router"],
                 "attention": attention(&snapshot),
+                "diagnostics": diagnostics,
             })
         }
+        Some(View::Overview) => client.execute(Command::DiagnosticsOverview).await?,
         Some(View::Inbox) => attention(&client.execute(Command::Snapshot).await?),
         Some(View::Colony) => colony(&client).await?,
         Some(View::Board { id: Some(id) }) => {

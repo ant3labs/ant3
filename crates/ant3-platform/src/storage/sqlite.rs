@@ -510,6 +510,17 @@ impl Store {
         store
     }
 
+    pub(crate) fn execution_run_id(&self) -> Option<String> {
+        self.execution_lease
+            .as_ref()
+            .map(|lease| lease.run_id.clone())
+    }
+
+    pub(crate) fn execution_run_config(&self) -> Option<Value> {
+        let run = self.execution_run_id()?;
+        self.database().run_config_snapshot(&run).ok().flatten()
+    }
+
     pub fn list(&self, table: &str) -> PResult<Vec<Value>> {
         self.database.list_collection(table)
     }

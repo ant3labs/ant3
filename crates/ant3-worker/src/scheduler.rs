@@ -34,7 +34,16 @@ fn heartbeat(
                     {
                         return;
                     }
-                    eprintln!("Cannot renew lease for {}: {error}", lease.run_id);
+                    let _ = store.record(
+                        "run.lease_renewal_failed",
+                        &lease.run_id,
+                        json!({
+                            "error": error.1,
+                            "generation": lease.generation,
+                            "worker_id": lease.worker_id,
+                        }),
+                    );
+                    eprintln!("run {}: cannot renew lease: {error}", lease.run_id);
                     if error.1 == "run_lease_lost" {
                         cancel.cancel();
                         return;

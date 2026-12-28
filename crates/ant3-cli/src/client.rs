@@ -192,6 +192,10 @@ pub enum Command {
         #[serde(default)]
         after: u64,
     },
+    #[serde(rename = "diagnostics.overview")]
+    DiagnosticsOverview,
+    #[serde(rename = "diagnostics.backup")]
+    DiagnosticsBackup,
 }
 impl Command {
     pub fn read_only(&self) -> bool {
@@ -226,6 +230,7 @@ impl Command {
                 | Self::RunsShow { .. }
                 | Self::EventsTail
                 | Self::EventsList { .. }
+                | Self::DiagnosticsOverview
         )
     }
 }
@@ -697,6 +702,8 @@ impl PlatformClient {
             ),
             EventsTail => (Method::GET, "/events?tail=1".into(), None, None),
             EventsList { after } => (Method::GET, format!("/events?after={after}"), None, None),
+            DiagnosticsOverview => (Method::GET, "/diagnostics/overview".into(), None, None),
+            DiagnosticsBackup => (Method::POST, "/diagnostics/backup".into(), None, None),
         };
         self.request(method, &path, body, key.as_deref()).await
     }

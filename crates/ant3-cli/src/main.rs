@@ -5,6 +5,7 @@ use std::{
     path::PathBuf,
     process::ExitCode,
 };
+mod backup;
 mod commands;
 mod debug;
 mod install;
@@ -58,6 +59,8 @@ enum Command {
     Snapshot(cli::Connection),
     /// Inspect colony activity and diagnose task or runtime issues.
     Debug(debug::Args),
+    /// Create, list or restore consistent SQLite database backups.
+    Backup(backup::Args),
     /// Read up to 200 persisted events after a sequence cursor.
     Events {
         #[command(flatten)]
@@ -341,6 +344,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
     match args.command {
         Command::ToolUsage { .. } => unreachable!(),
         Command::Debug(args) => debug::run(args, &data_dir, mode).await?,
+        Command::Backup(args) => backup::run(args, &data_dir, mode).await?,
         Command::Board(args) => cli::board(args, &data_dir, mode).await?,
         Command::Messages(args) => cli::messages(args, &data_dir, mode).await?,
         Command::Fleets(args) => cli::fleets(args, &data_dir, mode).await?,

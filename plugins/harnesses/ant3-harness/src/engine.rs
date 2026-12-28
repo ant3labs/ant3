@@ -269,6 +269,31 @@ impl Ant {
         Ok(())
     }
     async fn trace(&self, ctx: &Context, kind: &str, data: Value) {
+        if matches!(
+            kind,
+            "compaction_started"
+                | "compaction_completed"
+                | "compaction_failed"
+                | "compaction_fallback"
+                | "context_calibration"
+        ) {
+            let mut observed = data.clone();
+            if kind == "compaction_started"
+                && let Some(object) = observed.as_object_mut()
+            {
+                // Trace retains the full request for local inspection; durable
+                // diagnostics only need boundaries, counts and targets.
+                object.remove("input");
+            }
+            let event = Event {
+                sequence: 0,
+                kind: kind.to_owned(),
+                data: observed,
+            };
+            for observer in &self.registry.observers {
+                let _ = observer.on_event(ctx, &event).await;
+            }
+        }
         let event = trace::TraceEvent::new(ctx, kind, data);
         self.trace.push(event.clone());
         if let Some(sink) = &self.registry.trace {

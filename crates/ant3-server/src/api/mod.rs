@@ -147,6 +147,7 @@ async fn localize(mut request: Request, next: Next) -> Response {
 
 mod auth;
 mod chat;
+mod diagnostics;
 mod colony_environment;
 mod handlers;
 mod plugins;

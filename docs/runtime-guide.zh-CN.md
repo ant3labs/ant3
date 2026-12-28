@@ -156,6 +156,18 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 共享工作区的变更型 shell/ACP 命令持有工作区写屏障。文件写入按文件加锁并与该屏障互斥（冲突返回 `workspace_busy`），shell 命令会等待活动的文件写锁，避免多个 Agent 的 shell 写入与带版本校验的文件编辑静默交错。
 
+### 配置快照、诊断与备份
+
+数据库版本 62 新增 `run_configs` 和 `checkpoint_samples`。Run 首次执行时把影响执行的配置记录为快照：角色、预设与协议、预设配置、宿主 `Settings` 及其摘要、插件启停、三角色有效权限、上下文/预算限制、工具与技能目录输入和提示目录；快照不包含模型密钥。`GET /api/v1/runs/{id}` / `ant3 runs show` 会附带 `config`。设置变化记录 `settings.changed`，插件启停记录 `plugin.activation_changed`，插件配置记录 `plugin.settings_changed`，模型服务变化记录 `model_service.changed`（只含服务 ID 与动作，不含密钥）。
+
+新 Run 使用新配置；进行中的 Run 继续使用捕获时的执行设置。恢复时若当前配置与捕获摘要不同，记录 `run.config_drift` 并继续使用捕获设置。安全状态按交集生效：插件状态与权限均为“捕获值 AND 当前值”，因此新授予或新启用不会静默扩大旧 Run 的权限，而停用插件或撤销权限会在下一次工具装配或工具调用时生效。原生工具每次执行前都会复核，并返回明确的 `plugin_disabled` 或 `tool_permission_denied`；已经持久化的回执保持合法。
+
+`GET /api/v1/diagnostics/overview` 与 `ant3 debug overview`（`ant3 debug` 默认也包含）通过独立只读连接返回：按状态统计的 Run、最老排队/运行/等待时长、停滞 Run 与暂停原因、待唤醒、租约活跃/过期/续租失败计数、最近 500 次检查点写入的 p50/p95/最大耗时与字节数、最近 24 小时的压缩/回退/校准与插件/设置事件计数、模型尝试/Token/无用量次数、凭据认证错误计数、错误与失败类别分布、执行器/后端 profile 数量、存储与 WAL 大小、并发/预算/保留设置、脱敏的模型服务信息，以及进程内模型准入队列（各容量组在途、等待、上限、冷却）。续租失败与租约过期分别记录 `run.lease_renewal_failed`、`run.lease_expired` 并带 Run 关联信息。Harness 的压缩与 `context_calibration` trace 会通过 Observer 写成 `execution.*` 事件，供诊断统计；`/health` 仍只返回简洁的存活与存储摘要。
+
+在线备份使用 `ant3 backup create`（或 `POST /api/v1/diagnostics/backup`）：在单个一致快照中用 `VACUUM INTO` 写入 `<data_dir>/Backups/ant3-*.db`（权限 0600），随后校验 `PRAGMA integrity_check` 与 schema 版本，并记录不含密钥的 `ops.backup_created`。`ant3 backup list` 列出备份。`ant3 backup restore <file>` 要求 daemon 已停止（会独占 `daemon.lock`），校验完整性与 schema 版本（拒绝比当前程序更新的版本），把现有 `ant3.db`、`-wal`、`-shm` 一起移入 `Backups/pre-restore-*` 保留回滚现场，再原子安装备份；重启 daemon 时旧版支持范围内的备份会按正常迁移升级。每小时维护和保留清理都会执行 `PRAGMA optimize` 与被动 WAL checkpoint。
+
+ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；ACP 不回报用量时按未知用量记录，不虚构费用。模型认证/权限错误归为非重试类，并计入诊断中的 `credential_errors`；模型服务密钥轮换事件只记录服务 ID 与动作。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议沿用同一套租约、回执和恢复契约。
+
 根 Run 必须中断时，任务板在结算和取消在途子任务的同一事务中保存部分交付，收录已有的草稿摘录、已完成子任务结果、黑板笔记和已发布文件。模型失败前已流出的正文仍保留在会话中。
 
 ### 提问、回答与运行中补充

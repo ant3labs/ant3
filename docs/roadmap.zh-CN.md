@@ -10,7 +10,7 @@
 
 ## 内核收口
 
-- [ ] **Plugin Host 宿主级生命周期**。Worker 仍负责大部分官方插件目录装配。需要把 daemon 级注册、启停、状态共享和跨 Run 撤销收进 Host。
+- [ ] **Plugin Host 宿主级生命周期**。Worker 仍负责大部分官方插件目录装配；目前已按 Run 捕获插件/权限快照并在工具调用前复核停用与撤销。需要继续把 daemon 级注册、启停和状态共享收进 Host。
 - [x] **Storage 与 Harness 解耦**。Storage 现在只保存和恢复 JSON session，Platform 在边界处适配内置 Harness 的 typed Session，Storage 不再直接依赖 `ant3-harness`。
 - [ ] **Platform 控制面收窄**。路由工具目录、catalog 过滤和默认路由判断已通过可选的 `ant3-plugin-api::orchestrator::PresetRouter` 收口。基础 `Orchestrator` 不包含 Board 或 Workshop 概念。Platform 的 Core 引用集中在 `core_host.rs`，Worker 的 Core 引用集中在 `worker/src/orchestration.rs`，Core 专属策略继续保留在可选扩展中。
 - [ ] **Entry Host 收口**。Server 和 CLI 仍直接接触多个底层实现。App 接入前固定 HTTP、CLI、MCP、Link 和配置服务的稳定入口，避免客户端读取数据库或插件文件。
@@ -40,4 +40,4 @@
 
 ## 已完成并从路线图移除的工作
 
-Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。
+运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复（`ant3 backup`）、每小时 WAL/统计维护以及按 Run 配置快照与漂移记录已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。

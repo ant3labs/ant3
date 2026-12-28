@@ -94,6 +94,35 @@ pub fn configure_model_slots(slots: usize) {
     CHANGED.notify_waiters();
 }
 
+/// Safe process-local admission snapshot for runtime diagnostics.
+pub fn admission_status() -> Value {
+    let state = ADMISSION.lock().unwrap();
+    let now = now_ms();
+    let groups = state
+        .groups
+        .iter()
+        .map(|(group, queue)| {
+            let oldest_order = queue.waiting.values().min().copied();
+            serde_json::json!({
+                "group": group,
+                "limit": queue.limit,
+                "ceiling": queue.ceiling(state.slots),
+                "in_flight": queue.in_flight,
+                "waiting": queue.waiting.len(),
+                "oldest_wait_ms": oldest_order
+                    .map(|order| now.saturating_sub(order).max(0))
+                    .unwrap_or(0),
+                "cooldown_remaining_ms": queue.cooldown_until_ms.saturating_sub(now).max(0),
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "slots": state.slots,
+        "in_flight": state.in_flight,
+        "groups": groups,
+    })
+}
+
 /// Apply optional per-service limits under the shared concurrency setting.
 pub fn configure_model_capacity(limits: BTreeMap<String, usize>) {
     let mut state = ADMISSION.lock().unwrap();

@@ -16,7 +16,7 @@ use ant3_plugin_api::{
     permissions::{ApprovalMode, ExecutionPermissions},
     workspace::{PublishInput, WriteInput},
 };
-use ant3_storage::{error::PResult, registry::board::AttachmentSource};
+use ant3_storage::{error::{PResult, fault}, registry::board::AttachmentSource};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -25,15 +25,57 @@ impl ant3_worker::host::ExecutionHost for Store {
         Arc::new(self.clone())
     }
     fn execution_settings(&self) -> PResult<ant3_worker::host::ExecutionSettings> {
-        let settings = self.settings_config()?;
-        Ok(ant3_worker::host::ExecutionSettings {
-            collaboration: settings.collaboration,
-            collaboration_guidance: settings.collaboration_preferences.guidance(),
-            core_enabled: settings.core_enabled,
-            unknown_energy_cost: settings.energy.unknown_cost,
-            context: settings.context,
-            budgets: settings.budgets,
-        })
+        if let Some(snapshot) = self.execution_run_config()
+            && let Some(settings) = snapshot.get("settings")
+        {
+            let settings: crate::settings::Settings = serde_json::from_value(settings.clone())
+                .map_err(|_| fault(500, "run_config_invalid"))?;
+            return Ok(settings.execution_settings());
+        }
+        Ok(self.settings_config()?.execution_settings())
+    }
+    fn ensure_run_config(&self, run: &str, snapshot: &Value) -> PResult<()> {
+        self.capture_run_config(run, snapshot)
+    }
+    fn check_execution_tool(&self, name: &str) -> PResult<()> {
+        let Some(run) = self.execution_run_id() else {
+            return Ok(());
+        };
+        let Some(snapshot) = self.database().run_config_snapshot(&run)? else {
+            return Ok(());
+        };
+        let configuration: Configuration = serde_json::from_value(snapshot["configuration"].clone())
+            .map_err(|_| fault(500, "run_config_invalid"))?;
+        let role = snapshot["role"].as_str().unwrap_or("worker");
+        let kind = match role {
+            "queen" => AntKind::Queen,
+            "soldier" => AntKind::Soldier,
+            _ => AntKind::Worker,
+        };
+        let live = <Self as ant3_worker::host::ExecutionHost>::workshop_permissions(
+            self,
+            match kind {
+                AntKind::Queen => ExecutionRole::Queen,
+                AntKind::Worker => ExecutionRole::Worker,
+                AntKind::Soldier => ExecutionRole::Soldier,
+            },
+        )?;
+        let permissions = snapshot["permissions"]
+            .get(role)
+            .cloned()
+            .map(serde_json::from_value::<ExecutionPermissions>)
+            .transpose()
+            .map_err(|_| fault(500, "run_config_invalid"))?
+            .map_or(live, |stored| stored.intersect(live));
+        if !configuration.allows_tool(role == "queen", permissions, name) {
+            return Err(fault(403, "tool_permission_denied"));
+        }
+        if self.contribution_owner("tool", name)?.is_some()
+            && !self.contribution_active("tool", name)?
+        {
+            return Err(fault(409, "plugin_disabled"));
+        }
+        Ok(())
     }
     fn configured_models(&self, defaults: &Models) -> (u64, Models) {
         self.configured_models(defaults)
@@ -49,11 +91,24 @@ impl ant3_worker::host::ExecutionHost for Store {
         self.configured_preset_provider(c, m, n, v, p)
     }
     fn workshop_permissions(&self, kind: ExecutionRole) -> PResult<ExecutionPermissions> {
-        self.workshop_permissions(match kind {
+        let kind = match kind {
             ExecutionRole::Queen => AntKind::Queen,
             ExecutionRole::Worker => AntKind::Worker,
             ExecutionRole::Soldier => AntKind::Soldier,
-        })
+        };
+        let live = self.workshop_permissions(kind)?;
+        let role = match kind {
+            AntKind::Queen => "queen",
+            AntKind::Worker => "worker",
+            AntKind::Soldier => "soldier",
+        };
+        if let Some(snapshot) = self.execution_run_config()
+            && let Some(stored) = snapshot.get("permissions").and_then(|value| value.get(role))
+            && let Ok(stored) = serde_json::from_value::<ExecutionPermissions>(stored.clone())
+        {
+            return Ok(stored.intersect(live));
+        }
+        Ok(live)
     }
     fn max_concurrent_runs(&self) -> PResult<usize> {
         self.max_concurrent_runs()
@@ -159,7 +214,23 @@ impl ant3_worker::host::ExecutionHost for Store {
         self.core_enabled()
     }
     fn plugin_states(&self) -> PResult<BTreeMap<String, bool>> {
-        self.builtin_plugin_states()
+        let live = self.builtin_plugin_states()?;
+        let Some(snapshot) = self.execution_run_config() else {
+            return Ok(live);
+        };
+        let Some(stored) = snapshot.get("plugin_states").and_then(Value::as_object) else {
+            return Ok(live);
+        };
+        Ok(live
+            .into_iter()
+            .map(|(id, enabled)| {
+                let captured = stored
+                    .get(&id)
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                (id, enabled && captured)
+            })
+            .collect())
     }
     fn enabled_mcp_connections(
         &self,

@@ -428,6 +428,7 @@ pub(super) async fn execute(
     let operator_resume = work["operator_resume"] == true;
     let snapshot = &work["snapshot"];
     let preset = runtime_preset(store, snapshot)?;
+    store.ensure_run_config(run, snapshot)?;
     let configuration = ant3_plugin_api::execution::Configuration::from_snapshot(snapshot)?;
     let kind = store.preset_role(&preset.name, &preset.version);
     let settings = store.execution_settings()?;
@@ -713,6 +714,11 @@ pub(super) async fn execute(
                 "interactive":false,
                 "tools":context_tools.names(),
                 "skills":[],
+                "model_limits":{
+                    "context":settings.context,
+                    "budgets":settings.budgets,
+                    "agent":configuration.agent
+                },
                 "prompt_catalog":super::prompts::catalog_value(),
                 "harness_prompt_catalog":ant3::prompt_catalog()
             }),
@@ -1036,6 +1042,8 @@ pub(super) async fn execute(
         "preset":preset.name,"version":preset.version,"permission_ceiling":permissions,
         "permissions":effective,
         "tool_groups":configuration.tool_groups,"skill_version":super::harness::SKILL_VERSION,"solo":solo,
+        "model":model_profile(&model.metadata()),
+        "model_limits":{"context":settings.context,"budgets":settings.budgets,"reported":model.context_limits()},
         "prompt_catalog":super::prompts::catalog_value(),
         "harness_prompt_catalog":ant3::prompt_catalog()
     }))?;

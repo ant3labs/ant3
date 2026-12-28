@@ -31,7 +31,11 @@ impl Store {
             .database()
             .run_json(id)?
             .ok_or_else(|| fault(404, "run_not_found"))?;
-        Ok(serde_json::from_str(&body)?)
+        let mut value: Value = serde_json::from_str(&body)?;
+        if let Some(config) = self.run_config_snapshot_for(id)? {
+            value["config"] = config;
+        }
+        Ok(value)
     }
 }
 pub(super) const QUESTION_TIMEOUT_MS: i64 = 15 * 60 * 1000;

@@ -115,7 +115,20 @@ impl Store {
             .database()
             .active_definition(name, version)?
             .ok_or_else(|| fault(404, "preset_not_found"))?;
-        save_configuration_storage(self, name, version, &template, configuration)
+        let previous = self.preset_configuration(name, version)?;
+        let next = save_configuration_storage(self, name, version, &template, configuration)?;
+        let previous_value = serde_json::to_value(&previous)?;
+        let next_value = serde_json::to_value(&next)?;
+        if previous_value != next_value {
+            self.record(
+                "preset.configuration_changed",
+                &format!("{name}@{version}"),
+                json!({
+                    "changed": crate::runtime_config::changed_keys(&previous_value, &next_value),
+                }),
+            )?;
+        }
+        Ok(next)
     }
 
     pub fn preset_configuration(&self, name: &str, version: &str) -> PResult<Configuration> {

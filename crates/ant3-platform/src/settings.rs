@@ -445,11 +445,27 @@ impl Store {
     }
     pub fn update_settings(&self, patch: Value) -> PResult<Value> {
         let _guard = self.settings_update.lock().unwrap();
-        let next = Settings::merged(&self.settings_config()?, &patch)?;
+        let previous = self.settings_config()?;
+        let next = Settings::merged(&previous, &patch)?;
         self.database()
             .save_platform_settings(next.core_enabled, &next.storage_rows()?, now())?;
         ant3_plugin_host::configure_model_slots(next.concurrency.max_concurrent_runs as usize);
         let value = next.to_json();
+        let previous_value = previous.to_json();
+        if previous_value != value {
+            let changed = crate::runtime_config::changed_keys(&previous_value, &value);
+            let previous_digest = crate::runtime_config::config_digest(&previous_value)?;
+            let digest = crate::runtime_config::config_digest(&value)?;
+            self.record(
+                "settings.changed",
+                "daemon",
+                json!({
+                    "changed": changed,
+                    "previous_digest": previous_digest,
+                    "digest": digest,
+                }),
+            )?;
+        }
         self.core_status()?;
         Ok(value)
     }
@@ -495,11 +511,9 @@ impl Store {
                 std::thread::yield_now();
             }
         }
-        let maintenance = if pruned_stream_events > 0 || pruned_sessions > 0 {
-            Some(self.database().maintain_storage()?)
-        } else {
-            None
-        };
+        // The control tick calls this hourly: keep WAL/statistics bounded even
+        // when retention is disabled or nothing was removed this pass.
+        let maintenance = Some(self.database().maintain_storage()?);
         Ok(json!({
             "pruned_stream_events": pruned_stream_events,
             "pruned_sessions": pruned_sessions,

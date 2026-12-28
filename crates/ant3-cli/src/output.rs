@@ -144,6 +144,8 @@ impl Mode {
             ModelsTest { .. } => (None, "Model connection verified"),
             ArtifactShow { .. } => (None, "Delivered file"),
             Snapshot => (None, "Daemon snapshot"),
+            DiagnosticsOverview => (None, "Runtime overview"),
+            DiagnosticsBackup => (None, "Database backup"),
             BoardEnergy { .. } => (None, "Task energy"),
             BoardTraces { .. } => (None, "Task traces"),
             SwarmPool => (None, "Colony pool"),

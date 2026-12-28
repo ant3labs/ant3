@@ -20,7 +20,7 @@ use crate::{Host, recovery::core_error};
 use ant3::{
     CancellationToken, Context, Error, Observation, Registry, Result, Tool, ToolOutput, ToolProgress, ToolSpec,
 };
-use ant3_plugin_api::{Plugin, tool::{ToolEffect, ToolEffectPolicy}};
+use ant3_plugin_api::{Plugin, tool::{ToolEffect, ToolEffectPolicy, ToolRetry}};
 use ant3_plugin_host::PluginHost;
 use ant3_storage::error::PResult;
 use serde_json::Value;
@@ -360,6 +360,10 @@ impl Tool for EffectTrackedTool {
             .split(":resume:")
             .next()
             .unwrap_or(&context.event_id);
+        let name = self.inner.spec().name;
+        self.store
+            .check_execution_tool(&name)
+            .map_err(|error| Error::new(error.1).before_execution(ToolRetry::DoNotRetry))?;
         let usage = self
             .store
             .record_run_tool_call(run)
@@ -379,7 +383,6 @@ impl Tool for EffectTrackedTool {
         if policy == ToolEffectPolicy::ReadOnly {
             return self.inner.execute_with_progress(context, arguments, cancel, progress).await;
         }
-        let name = self.inner.spec().name;
         let args_digest = ant3_plugin_api::workspace::digest(arguments.to_string());
         let effect_key = (policy == ToolEffectPolicy::Idempotent)
             .then(|| context.operation_key(&name));

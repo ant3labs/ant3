@@ -110,6 +110,7 @@ crates/
 │   │   ├── mcp.json
 │   │   └── parameterized-fleet.json
 │   ├── src/
+│   │   ├── backup.rs
 │   │   ├── client.rs
 │   │   ├── commands.rs
 │   │   ├── debug.rs
@@ -205,6 +206,7 @@ crates/
 │   │   ├── contribution_runtime.rs
 │   │   ├── control_tick.rs
 │   │   ├── core_host.rs
+│   │   ├── diagnostics.rs
 │   │   ├── identity.rs
 │   │   ├── imported_history.rs
 │   │   ├── language.rs
@@ -216,6 +218,7 @@ crates/
 │   │   ├── plugin_domains.rs
 │   │   ├── plugin_fault.rs
 │   │   ├── plugin_settings.rs
+│   │   ├── runtime_config.rs
 │   │   ├── settings.rs
 │   │   ├── sources.rs
 │   │   ├── worker_host.rs
@@ -272,6 +275,7 @@ crates/
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── colony_environment.rs
+│   │   │   ├── diagnostics.rs
 │   │   │   ├── handlers.rs
 │   │   │   ├── mod.rs
 │   │   │   ├── plugin_domains.rs
@@ -349,6 +353,7 @@ crates/
 │   │       ├── upgrade-59.sql
 │   │       ├── upgrade-60.sql
 │   │       ├── upgrade-61.sql
+│   │       ├── upgrade-62.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── plugin_domains/
@@ -381,6 +386,7 @@ crates/
 │   │   │   │   ├── mod.rs
 │   │   │   │   └── participation.rs
 │   │   │   ├── audit.rs
+│   │   │   ├── backup.rs
 │   │   │   ├── board.rs
 │   │   │   ├── board_continuation.rs
 │   │   │   ├── board_provision.rs
@@ -404,6 +410,7 @@ crates/
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
 │   │   │   ├── desktop.rs
+│   │   │   ├── diagnostics.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── effects.rs
 │   │   │   ├── energy.rs
@@ -429,6 +436,7 @@ crates/
 │   │   │   ├── resource_ids.rs
 │   │   │   ├── reviews.rs
 │   │   │   ├── routing.rs
+│   │   │   ├── runtime_config.rs
 │   │   │   ├── schedules.rs
 │   │   │   ├── selfselect.rs
 │   │   │   ├── settings.rs
