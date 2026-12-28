@@ -224,6 +224,7 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 max_agents_per_root: route.max_agents_per_root,
                 max_instances: route.max_instances,
                 at: command.at,
+                routing: None,
             },
         )?;
     }

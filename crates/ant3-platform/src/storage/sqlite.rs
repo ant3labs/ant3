@@ -520,6 +520,9 @@ impl Store {
     pub fn has_active_runs(&self) -> PResult<bool> {
         self.database.has_active_runs()
     }
+    pub fn has_active_board_routes(&self) -> PResult<bool> {
+        self.database.has_active_board_routes(ant3_storage::now())
+    }
     pub fn pending_root_tasks(
         &self,
         self_select: bool,

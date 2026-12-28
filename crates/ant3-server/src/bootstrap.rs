@@ -50,7 +50,7 @@ impl Daemon {
         else {
             return Ok(None);
         };
-        let active = self.store.has_active_runs()?;
+        let active = self.store.has_active_runs()? || self.store.has_active_board_routes()?;
         Ok((!active).then_some(guard))
     }
 

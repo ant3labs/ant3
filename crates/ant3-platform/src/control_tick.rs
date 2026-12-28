@@ -1,10 +1,14 @@
 //! Control-plane reconciliation driven by the daemon runtime.
 //!
-//! Worker starts this service, but the control-plane decisions belong to
-//! Platform. Worker remains responsible for claiming and executing Runs.
+//! The daemon starts this service. Platform makes routing decisions and
+//! Worker claims and executes Runs.
 
 use crate::core_host::roles::AntKind;
-use crate::{audit::Reviewers, routing::Router, store::Store};
+use crate::{
+    audit::Reviewers,
+    routing::{Router, RoutingDecision},
+    store::Store,
+};
 use ant3::CancellationToken;
 use ant3_models::Models;
 use ant3_storage::error::PResult;
@@ -13,10 +17,12 @@ use ant3_storage::error::PResult;
 /// an idle-only change. The gate belongs to the local control plane because it
 /// coordinates admission, while Worker only consumes it during execution.
 use ant3_plugin_api::runtime::WorkGate;
+use tokio::task::{JoinError, JoinSet};
 
 #[derive(Default)]
 pub struct ControlPlaneTick {
     router: Option<(u64, Router)>,
+    decisions: JoinSet<Option<RoutingDecision>>,
 }
 
 impl ControlPlaneTick {
@@ -27,13 +33,13 @@ impl ControlPlaneTick {
         }
     }
 
-    pub async fn run_once(
+    fn run_once(
         &mut self,
         store: &Store,
         models: &Models,
         acp_executors: &[String],
         reviewers: Reviewers,
-        cancel: CancellationToken,
+        cancel: &CancellationToken,
     ) -> PResult<()> {
         self.reconcile(store, reviewers)?;
 
@@ -56,7 +62,7 @@ impl ControlPlaneTick {
         }
         if let Some((_, router)) = &self.router {
             router.dispatch_roots(store, &active_models)?;
-            router.route_pending(store, &active_models, cancel).await?;
+            router.start_pending(store, &active_models, cancel, &mut self.decisions)?;
         }
         Ok(())
     }
@@ -68,6 +74,22 @@ impl ControlPlaneTick {
         store.reconcile_board_with_reviewers(reviewers)?;
         store.core_status()?;
         Ok(())
+    }
+}
+
+fn finish_route(
+    store: &Store,
+    shutdown: &CancellationToken,
+    result: Result<Option<RoutingDecision>, JoinError>,
+) {
+    match result {
+        Ok(Some(decision)) => {
+            if let Err(error) = decision.finish(store, shutdown) {
+                eprintln!("Could not persist routing result: {error}");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("Routing task failed: {error}"),
     }
 }
 
@@ -94,6 +116,9 @@ pub async fn run<F>(
         if shutdown.is_cancelled() {
             break;
         }
+        while let Some(result) = tick.decisions.try_join_next() {
+            finish_route(&store, &shutdown, result);
+        }
         let acp_enabled = store
             .builtin_plugin_states()
             .ok()
@@ -107,14 +132,12 @@ pub async fn run<F>(
         let (_, active_models) = store.configured_models(&models);
         let reviewers = ControlPlaneTick::reviewers(&store, &active_models, &acp_executors);
         match store.begin_core_operation() {
-            Ok(Some(core)) => {
-                if let Err(error) = tick
-                    .run_once(&store, &models, &acp_executors, reviewers, shutdown.clone())
-                    .await
+            Ok(Some(_core)) => {
+                if let Err(error) =
+                    tick.run_once(&store, &models, &acp_executors, reviewers, &shutdown)
                 {
                     eprintln!("Control-plane tick failed: {error}");
                 }
-                drop(core);
             }
             Ok(None) => {}
             Err(error) => eprintln!("Core control admission failed: {error}"),
@@ -124,6 +147,9 @@ pub async fn run<F>(
             _ = shutdown.cancelled() => break,
             _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {}
         }
+    }
+    while let Some(result) = tick.decisions.join_next().await {
+        finish_route(&store, &shutdown, result);
     }
 }
 

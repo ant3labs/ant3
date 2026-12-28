@@ -16,8 +16,10 @@ use crate::core_host::roles::AntKind;
 use crate::identity::new_id;
 use crate::{settings::Settings, store::Store};
 use ant3_plugin_api::identity::valid_name;
+use ant3_plugin_api::orchestrator::ExecutionRequest;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
+use ant3_storage::repositories::{board_provision::RoutingSelection, routing::RouteAttempt};
 use attachments::PublicationFiles;
 pub use attachments::{
     AttachmentInput, AttachmentSource, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PreservedAttachment,
@@ -701,11 +703,17 @@ impl Store {
         )
     }
     pub fn board_pending(&self) -> PResult<Vec<Value>> {
-        self.routing_pending(true)
+        self.routing_pending(true, None)
     }
-    pub(crate) fn routing_pending(&self, include_collaborative: bool) -> PResult<Vec<Value>> {
+    pub(crate) fn routing_pending(
+        &self,
+        include_collaborative: bool,
+        eligible_at: Option<i64>,
+    ) -> PResult<Vec<Value>> {
         let settings = self.settings_config()?;
-        let candidates = self.database().routing_candidates(include_collaborative)?;
+        let candidates = self
+            .database()
+            .routing_candidates(include_collaborative, eligible_at)?;
         let entries = candidates
             .into_iter()
             .filter(|candidate| {
@@ -1200,13 +1208,19 @@ impl Store {
         Ok(true)
     }
 
-    pub fn provision_board_task(
+    pub(crate) fn submit_core_execution(
         &self,
         task_id: &str,
-        name: &str,
-        version: &str,
-        reason: &str,
+        request: ExecutionRequest,
+        attempt: RouteAttempt,
     ) -> PResult<Value> {
+        if request.task_id != task_id {
+            return Err(fault(409, "board_route_task_mismatch"));
+        }
+        let selection = &request.selection;
+        let name = &selection.preset_name;
+        let version = &selection.preset_version;
+        let reason = &selection.reason;
         if !valid_name(name)
             || !valid_name(version)
             || reason.len() > crate::core_host::limits::ROUTING_REASON_BYTES
@@ -1248,7 +1262,7 @@ impl Store {
         self.database().provision_board_task(
             ant3_storage::repositories::board_provision::ProvisionBoardTaskCommand {
                 task: task_id,
-                expected_created_at: task["created_at"].as_i64().unwrap_or_default(),
+                expected_created_at: attempt.task_created_at,
                 preset_name: name,
                 preset_version: version,
                 reason,
@@ -1258,6 +1272,10 @@ impl Store {
                 max_agents_per_root: self.max_agents_per_root()?,
                 max_instances: crate::limits::INSTANCES,
                 at: now(),
+                routing: Some(RoutingSelection {
+                    attempt,
+                    evidence: &selection.evidence,
+                }),
             },
         )
     }

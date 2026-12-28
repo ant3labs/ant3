@@ -50,11 +50,7 @@ impl crate::Database {
             [],
             |row| row.get(0),
         )?;
-        let routing = connection.query_row(
-            "SELECT count(*) FROM board_tasks WHERE routing_state='routing' AND routing_retry_at>?",
-            [at],
-            |row| row.get(0),
-        )?;
+        let routing = super::routing::routing_inflight(&connection, at)?;
         let pending_tasks = connection.query_row(
             "SELECT count(*) FROM board_tasks WHERE state IN ('scheduled','staged','pending','waiting')",
             [],
@@ -118,7 +114,7 @@ pub fn activity(tx: &Transaction<'_>, at: i64) -> PResult<Activity> {
         )",
         [], |row|row.get(0),
     )?;
-    let routing = super::routing::routing_inflight_tx(tx, at)?;
+    let routing = super::routing::routing_inflight(tx, at)?;
     let pending_tasks = tx.query_row(
         "SELECT count(*) FROM board_tasks WHERE state IN ('scheduled','staged','pending','waiting')",
         [], |row|row.get(0),

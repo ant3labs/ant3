@@ -514,12 +514,17 @@ impl crate::Database {
 pub fn pending_candidates(
     tx: &Transaction<'_>,
     include_collaborative: bool,
+    eligible_at: Option<i64>,
 ) -> PResult<Vec<(String, String, i64)>> {
     let mut statement = tx.prepare(
-        "SELECT id,root_id,created_at FROM board_tasks WHERE (? OR collaboration=0) AND state='pending' AND route_state='unassigned' AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0) ORDER BY created_at,rowid LIMIT 64",
+        "SELECT id,root_id,created_at FROM board_tasks
+         WHERE (?1 OR collaboration=0) AND state='pending' AND route_state='unassigned'
+           AND (?2 IS NULL OR routing_retry_at IS NULL OR routing_retry_at<=?2)
+           AND root_id IN (SELECT id FROM board_tasks WHERE energy_budget+energy_refunded-energy_spent-energy_reserved>0)
+         ORDER BY created_at,rowid LIMIT 64",
     )?;
     statement
-        .query_map([include_collaborative], |row| {
+        .query_map(params![include_collaborative, eligible_at], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()
@@ -541,9 +546,10 @@ impl crate::Database {
     pub fn routing_candidates(
         &self,
         include_collaborative: bool,
+        eligible_at: Option<i64>,
     ) -> PResult<Vec<RoutingCandidate>> {
         self.transaction(|tx| {
-            pending_candidates(tx, include_collaborative)?
+            pending_candidates(tx, include_collaborative, eligible_at)?
                 .into_iter()
                 .map(|(id, root, created_at)| {
                     let crowd = active_member_count(tx, &root)?;

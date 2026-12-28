@@ -132,6 +132,7 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
                 max_agents_per_root: route.max_agents_per_root,
                 max_instances: route.max_instances,
                 at: command.at,
+                routing: None,
             },
         )?;
     }

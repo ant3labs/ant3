@@ -1,8 +1,14 @@
 //! Atomic Board routing and first Run creation.
 
+use super::routing::{RouteAttempt, accept_tx};
 use crate::{PResult, fault};
 use rusqlite::Transaction;
 use serde_json::{Value, json};
+
+pub struct RoutingSelection<'a> {
+    pub attempt: RouteAttempt,
+    pub evidence: &'a Value,
+}
 
 pub struct ProvisionBoardTaskCommand<'a> {
     pub task: &'a str,
@@ -16,6 +22,7 @@ pub struct ProvisionBoardTaskCommand<'a> {
     pub max_agents_per_root: usize,
     pub max_instances: usize,
     pub at: i64,
+    pub routing: Option<RoutingSelection<'a>>,
 }
 
 fn new_id() -> String {
@@ -37,6 +44,18 @@ pub fn provision_in_tx(
     }
     if task["state"] != "pending" || task["route_state"] != "unassigned" {
         return Err(fault(409, "board_task_not_routable"));
+    }
+    if let Some(routing) = &command.routing {
+        accept_tx(tx, command.task, routing.attempt, crate::now())?;
+        if !routing.evidence.is_null() {
+            crate::repositories::events::append_tx(
+                tx,
+                "board.routing_decided",
+                command.task,
+                routing.evidence,
+                command.at,
+            )?;
+        }
     }
     crate::repositories::lifecycle::reconcile_tx(tx, command.at)?;
     let active: usize = tx.query_row(

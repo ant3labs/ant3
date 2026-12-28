@@ -9,10 +9,36 @@ use ant3_models::Protocol;
 use ant3_plugin_api::orchestrator::{ExecutionRequest, PresetRouter, RoutePlan};
 use ant3_storage::error::{Fault, PResult, fault};
 use ant3_storage::now;
+use ant3_storage::repositories::routing::RouteAttempt;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+use tokio::task::JoinSet;
 
 pub(crate) const PARALLEL_ROUTING_DECISIONS: usize = 8;
+
+pub(crate) struct RoutingDecision {
+    task: String,
+    attempt: RouteAttempt,
+    choice: PResult<ExecutionRequest>,
+}
+
+impl RoutingDecision {
+    pub(crate) fn finish(self, store: &Store, shutdown: &CancellationToken) -> PResult<()> {
+        let result = if shutdown.is_cancelled() {
+            Err(fault(409, "routing_cancelled"))
+        } else {
+            self.choice.and_then(|request| {
+                store
+                    .submit_core_execution(&self.task, request, self.attempt)
+                    .map(|_| ())
+            })
+        };
+        if let Err(error) = result {
+            store.defer_board_route(&self.task, self.attempt, &error)?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 pub struct Router {
@@ -202,6 +228,7 @@ impl Router {
             .as_ref()
             .ok_or_else(|| fault(400, "model_not_configured"))?;
         let child = cancel.child_token();
+        let _cancel_request = child.clone().drop_guard();
         let output =
             LiveOutput::internal().with_purpose(ant3_plugin_api::model::ModelPurpose::Routing);
         let result = tokio::select! {
@@ -262,7 +289,7 @@ impl Router {
     ) -> PResult<()> {
         let (name, version) = role.preset();
         let route = json!({"mode":"direct","preset_name":name,"preset_version":version});
-        let Some(attempt) = store.begin_board_route(id, &route)? else {
+        let Some(attempt) = store.begin_board_route(id, &route, None)? else {
             return Ok(());
         };
         let result = store
@@ -271,21 +298,25 @@ impl Router {
                 core.default_execution(id, name, version, catalog, self.model.is_some())
                     .map_err(|error| fault(error.status, &error.code))
             })
-            .and_then(|request| store.submit_core_execution(request));
-        store.finish_board_route(id, attempt, result.err().as_ref())
+            .and_then(|request| store.submit_core_execution(id, request, attempt));
+        if let Err(error) = result {
+            store.defer_board_route(id, attempt, &error)?;
+        }
+        Ok(())
     }
 
-    pub async fn route_pending(
+    pub(crate) fn start_pending(
         &self,
         store: &Store,
         models: &Models,
-        cancel: CancellationToken,
+        cancel: &CancellationToken,
+        decisions: &mut JoinSet<Option<RoutingDecision>>,
     ) -> PResult<()> {
-        if !store.core_enabled()? {
+        if decisions.len() >= PARALLEL_ROUTING_DECISIONS || !store.core_enabled()? {
             return Ok(());
         }
         let settings = store.settings_config()?;
-        let pending = store.routing_pending(!settings.self_select.enabled)?;
+        let pending = store.routing_pending(!settings.self_select.enabled, Some(now()))?;
         if pending.is_empty() {
             return Ok(());
         }
@@ -294,19 +325,15 @@ impl Router {
         let default_available = store.preset_available(name, version)?;
         let catalog = self.catalog(store, models)?;
         let orchestrator = store.core_preset_router("routing")?;
-        let mut decisions = tokio::task::JoinSet::new();
         for mut task in pending {
             if decisions.len() >= PARALLEL_ROUTING_DECISIONS || cancel.is_cancelled() {
                 break;
             }
-            let id = task["id"].as_str().unwrap();
+            let id = task["id"].as_str().unwrap().to_owned();
             if orchestrator.default_route(&task, default_available) {
-                self.dispatch_default(store, id, role, &catalog)?;
+                self.dispatch_default(store, &id, role, &catalog)?;
                 continue;
             }
-            let Some(attempt) = store.begin_board_route(id, &self.describe())? else {
-                continue;
-            };
             if task["collaboration"] == true {
                 let mut context = Vec::new();
                 let mut parent = task["parent_id"].as_str().map(str::to_owned);
@@ -346,78 +373,72 @@ impl Router {
             let store = store.clone();
             let mut catalog = catalog.clone();
             orchestrator.filter_catalog(&task, &mut catalog);
+            let created_at = task["created_at"]
+                .as_i64()
+                .ok_or_else(|| fault(500, "invalid_board_task"))?;
+            let Some(attempt) = store.begin_board_route(&id, &self.describe(), Some(created_at))?
+            else {
+                continue;
+            };
+            let route_router = store.core_preset_router(&id);
             let cancel = cancel.clone();
             decisions.spawn(async move {
-                let id = task["id"].as_str().unwrap();
-                let orchestrator = match store.core_preset_router(id) {
-                    Ok(core) => core,
-                    Err(error) => return store.finish_board_route(id, attempt, Some(&error)),
+                let selection = async {
+                    router
+                        .select(&store, route_router?.as_ref(), &task, &catalog, cancel)
+                        .await
                 };
-                let selection =
-                    router.select(&store, orchestrator.as_ref(), &task, &catalog, cancel);
                 tokio::pin!(selection);
                 let choice = loop {
                     tokio::select! {
                         result = &mut selection => break result,
                         _ = tokio::time::sleep(Duration::from_secs(5)) => {
-                            if !store.renew_board_route(id, attempt)? {
-                                return Ok(());
+                            match store.database().renew_board_route(&id, attempt, now()) {
+                                Ok(true) => {},
+                                Ok(false) => return None,
+                                Err(error) => break Err(error),
                             }
                         }
                     }
                 };
-                let result = match choice {
-                    Ok(request) => store.submit_core_execution(request).map(|_| ()),
-                    Err(error) => Err(error),
-                };
-                store.finish_board_route(id, attempt, result.err().as_ref())
+                Some(RoutingDecision {
+                    task: id,
+                    attempt,
+                    choice,
+                })
             });
-        }
-        while let Some(result) = decisions.join_next().await {
-            result.map_err(|_| fault(500, "routing_worker_failed"))??;
         }
         Ok(())
     }
 }
 impl Store {
-    fn begin_board_route(&self, task: &str, model: &Value) -> PResult<Option<u32>> {
+    fn begin_board_route(
+        &self,
+        task: &str,
+        model: &Value,
+        expected_created_at: Option<i64>,
+    ) -> PResult<Option<RouteAttempt>> {
         self.database().begin_board_route(
             task,
             model,
+            expected_created_at,
             now(),
-            now() + 35000,
             self.max_concurrent_runs()?,
             crate::limits::INSTANCES,
         )
     }
-    fn renew_board_route(&self, task: &str, attempt: u32) -> PResult<bool> {
-        self.database()
-            .renew_board_route(task, attempt, now() + 35000)
-    }
-    fn finish_board_route(&self, task: &str, attempt: u32, error: Option<&Fault>) -> PResult<()> {
-        let detail = error.map(|e| e.1.as_str());
+    fn defer_board_route(&self, task: &str, attempt: RouteAttempt, error: &Fault) -> PResult<()> {
+        let detail = error.1.as_str();
         let (code, reason) = match detail {
-            Some("routing_reason_empty" | "routing_reason_too_long") => {
-                (Some("routing_selection_not_allowed"), detail)
+            "routing_reason_empty" | "routing_reason_too_long" => {
+                ("routing_selection_not_allowed", Some(detail))
             }
-            Some("routing_selection_not_allowed") => (detail, Some("preset_not_in_catalog")),
+            "routing_selection_not_allowed" => (detail, Some("preset_not_in_catalog")),
             _ => (detail, None),
         };
-        let delay = if error.is_some() {
-            (5000_i64 * 2_i64.pow(attempt.saturating_sub(1).min(4))).min(60000)
-        } else {
-            0
-        };
-        self.database().finish_board_route(
-            task,
-            attempt,
-            if error.is_some() { "waiting" } else { "routed" },
-            code,
-            now() + delay,
-            reason,
-            delay,
-            now(),
-        )
+        let delay = (5000_i64 * 2_i64.pow(attempt.number.saturating_sub(1).min(4))).min(60000);
+        self.database()
+            .defer_board_route(task, attempt, code, reason, delay, now())
     }
     pub fn board_routing_status(&self) -> PResult<Vec<Value>> {
         self.board_routing_status_from_storage()
