@@ -444,7 +444,7 @@ pub fn completed_task_rows(
     before: Option<i64>,
 ) -> PResult<Vec<(i64, String)>> {
     let mut statement = tx.prepare(
-        "SELECT rowid,id FROM board_tasks WHERE state='completed'
+        "SELECT rowid,id FROM board_tasks WHERE state='completed' AND parent_id IS NULL
          AND coalesce(json_extract(result,'$.completion_kind'),'review')<>'reply'
          AND rowid < coalesce(?,9223372036854775807)
          ORDER BY rowid DESC LIMIT 51",
