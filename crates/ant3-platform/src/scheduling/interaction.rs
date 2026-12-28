@@ -4,7 +4,6 @@ use crate::{
     language::Language,
     store::Store,
 };
-use ant3::session::Session;
 use ant3_plugin_api::permissions;
 use ant3_storage::error::{PResult, fault};
 use ant3_storage::now;
@@ -217,18 +216,19 @@ impl Store {
         run: &str,
         agent: &str,
         revision: u64,
-        session: &Session,
+        checkpoint: &ant3::session::SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
-        let session = self.session_value(agent, session)?;
         self.database()
             .checkpoint_operator_input(
                 &ant3_storage::repositories::interaction::CheckpointOperatorInput {
                     run,
                     agent,
                     revision,
-                    session: &session,
+                    header: &checkpoint.header,
+                    events_from: checkpoint.events_from,
+                    events: &checkpoint.events,
                     cursor,
                     closed,
                     at: now(),

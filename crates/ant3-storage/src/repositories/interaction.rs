@@ -464,7 +464,9 @@ pub struct CheckpointOperatorInput<'a> {
     pub run: &'a str,
     pub agent: &'a str,
     pub revision: u64,
-    pub session: &'a serde_json::Value,
+    pub header: &'a serde_json::Value,
+    pub events_from: usize,
+    pub events: &'a [serde_json::Value],
     pub cursor: i64,
     pub closed: bool,
     pub at: i64,
@@ -856,8 +858,15 @@ impl crate::Database {
             if latest_input(tx, command.run)? != command.cursor {
                 return Ok(false);
             }
-            crate::Database::save_session(tx, command.agent, command.revision, command.session)
-                .map_err(|error| crate::fault(409, &error.1))?;
+            crate::Database::save_session_delta(
+                tx,
+                command.agent,
+                command.revision,
+                command.header,
+                command.events_from,
+                command.events,
+            )
+            .map_err(|error| crate::fault(409, &error.1))?;
             let mut closed = command.closed;
             if closed && let Some((seq, root, text, key)) = pending_followup(tx, command.run)? {
                 let command_key = key.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());

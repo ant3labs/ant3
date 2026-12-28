@@ -13,7 +13,7 @@ pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 58;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -38,6 +38,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (55, include_str!("../migrations/sqlite/upgrade-55.sql")),
     (56, include_str!("../migrations/sqlite/upgrade-56.sql")),
     (57, include_str!("../migrations/sqlite/upgrade-57.sql")),
+    (58, include_str!("../migrations/sqlite/upgrade-58.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
@@ -189,29 +190,6 @@ impl Database {
         Ok(last.map_or(0, |value| (value + 1) as usize))
     }
 
-    fn session_header_json(session: &Value) -> PResult<String> {
-        let mut header = session
-            .as_object()
-            .cloned()
-            .ok_or_else(|| fault(500, "session_storage"))?;
-        for key in [
-            "revision",
-            "events",
-            "turns",
-            "requests",
-            "dispatches",
-            "inputs",
-            "completed",
-            "active_run",
-            "active_delivery",
-            "active_start",
-            "compaction",
-        ] {
-            header.remove(key);
-        }
-        Ok(serde_json::to_string(&Value::Object(header))?)
-    }
-
     fn reconstruct_session_json(
         header: Value,
         revision: i64,
@@ -283,7 +261,9 @@ impl Database {
         &self,
         id: &str,
         expected_revision: u64,
-        session: &Value,
+        header: &Value,
+        events_from: usize,
+        events: &[Value],
         lease: Option<&ant3_plugin_api::lease::RunLease>,
     ) -> PResult<()> {
         self.immediate_transaction(|tx| {
@@ -306,26 +286,27 @@ impl Database {
                 Ok(())
             };
             check_lease()?;
-            Self::save_session(tx, id, expected_revision, session)?;
+            Self::save_session_delta(tx, id, expected_revision, header, events_from, events)?;
             check_lease()
         })
     }
 
     /// Append new sealed session events and advance the revision fence.
-    pub(crate) fn save_session(
+    pub(crate) fn save_session_delta(
         tx: &Transaction<'_>,
         id: &str,
         expected_revision: u64,
-        session: &Value,
+        header: &Value,
+        events_from: usize,
+        events: &[Value],
     ) -> PResult<()> {
         let revision = expected_revision
             .checked_add(1)
             .ok_or_else(|| fault(500, "session_revision_overflow"))?;
-        let events = session
-            .get("events")
-            .and_then(Value::as_array)
-            .ok_or_else(|| fault(400, "session_storage"))?;
-        let header = Self::session_header_json(session)?;
+        if !header.is_object() {
+            return Err(fault(400, "session_storage"));
+        }
+        let header = serde_json::to_string(header)?;
         let existing_revision = tx
             .query_row(
                 "SELECT revision FROM session_headers WHERE id=?",
@@ -333,7 +314,7 @@ impl Database {
                 |row| row.get::<_, i64>(0),
             )
             .optional()?;
-        let insert_from = if let Some(stored) = existing_revision {
+        let stored_events = if let Some(stored) = existing_revision {
             if stored as u64 != expected_revision {
                 return Err(fault(409, "session_conflict"));
             }
@@ -344,7 +325,7 @@ impl Database {
             }
             0
         };
-        if events.len() < insert_from {
+        if events_from != stored_events {
             return Err(fault(409, "session_history_rewritten"));
         }
         if existing_revision.is_some() {
@@ -362,13 +343,13 @@ impl Database {
                 params![id, revision as i64, header, now()],
             )?;
         }
-        if insert_from < events.len() {
+        if !events.is_empty() {
             let mut statement =
                 tx.prepare("INSERT INTO session_events(session_id,idx,body) VALUES(?,?,?)")?;
-            for (offset, event) in events[insert_from..].iter().enumerate() {
+            for (offset, event) in events.iter().enumerate() {
                 statement.execute(params![
                     id,
-                    (insert_from + offset) as i64,
+                    (events_from + offset) as i64,
                     serde_json::to_string(event)?
                 ])?;
             }

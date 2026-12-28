@@ -127,18 +127,19 @@ struct JsonSessionStore<'a> {
 impl session::SessionStore for JsonSessionStore<'_> {
     async fn load(&self, id: &str) -> Result<session::Session> {
         let value = self.store.load(id).await.map_err(Error::new)?;
-        serde_json::from_value(value).map_err(|_| Error::new("session_storage"))
+        let session: session::Session =
+            serde_json::from_value(value).map_err(|_| Error::new("session_storage"))?;
+        Ok(session.loaded())
     }
 
     async fn save(
         &self,
         id: &str,
         expected_revision: u64,
-        session: &session::Session,
+        checkpoint: &session::SessionCheckpoint,
     ) -> Result<()> {
-        let value = serde_json::to_value(session).map_err(|_| Error::new("session_storage"))?;
         self.store
-            .save(id, expected_revision, &value)
+            .save(id, expected_revision, checkpoint)
             .await
             .map_err(Error::new)
     }
@@ -158,13 +159,12 @@ impl session::SessionStore for JsonSessionStore<'_> {
         &self,
         id: &str,
         expected_revision: u64,
-        session: &session::Session,
+        checkpoint: &session::SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> Result<bool> {
-        let value = serde_json::to_value(session).map_err(|_| Error::new("session_storage"))?;
         self.store
-            .save_with_input(id, expected_revision, &value, cursor, closed)
+            .save_with_input(id, expected_revision, checkpoint, cursor, closed)
             .await
             .map_err(Error::new)
     }

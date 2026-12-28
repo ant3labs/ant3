@@ -1,5 +1,6 @@
 use crate::{Database, PResult, fault};
-use rusqlite::params;
+use rusqlite::{Connection, OpenFlags, params};
+use std::time::Duration;
 use serde_json::{Value, json};
 
 pub fn append_tx(
@@ -122,58 +123,74 @@ impl Database {
     }
 }
 
+
 impl Database {
-    pub fn prune_stream_events(&self, cutoff_at: i64) -> PResult<usize> {
+    pub fn prune_stream_events(&self, cutoff_at: i64, limit: usize) -> PResult<usize> {
+        if limit == 0 {
+            return Ok(0);
+        }
         self.immediate_transaction(|tx| {
             Ok(tx.execute(
-                "DELETE FROM events
-                 WHERE kind='execution.text_delta' AND at < ?1
-                   AND EXISTS (
-                     SELECT 1 FROM runs r
-                     WHERE r.id=events.subject
-                       AND r.state IN ('completed','failed','cancelled','interrupted')
-                   )",
-                params![cutoff_at],
+                "DELETE FROM events WHERE seq IN (
+                   SELECT e.seq FROM events e
+                   JOIN runs r ON r.id=e.subject
+                   WHERE e.kind='execution.text_delta' AND e.at < ?1
+                     AND r.state IN ('completed','failed','cancelled','interrupted')
+                   ORDER BY e.seq LIMIT ?2
+                 )",
+                params![cutoff_at, limit as i64],
             )?)
         })
     }
 
-    pub fn prune_terminal_sessions(&self, cutoff_at: i64) -> PResult<usize> {
+    pub fn prune_terminal_sessions(&self, cutoff_at: i64, limit: usize) -> PResult<usize> {
+        if limit == 0 {
+            return Ok(0);
+        }
         self.immediate_transaction(|tx| {
-            let stale = "SELECT h.id FROM session_headers h
-                 JOIN instances i ON i.id=h.id
-                 WHERE i.state='terminated' AND h.updated_at < ?1
-                   AND NOT EXISTS (
-                     SELECT 1 FROM runs r
-                     WHERE r.instance_id=h.id
-                       AND r.state IN ('queued','running','waiting')
-                   )";
-            tx.execute(
-                &format!("DELETE FROM session_events WHERE session_id IN ({stale})"),
-                params![cutoff_at],
-            )?;
-            Ok(tx.execute(
-                &format!("DELETE FROM session_headers WHERE id IN ({stale})"),
-                params![cutoff_at],
-            )?)
+            let ids = {
+                let mut statement = tx.prepare(
+                    "SELECT h.id FROM session_headers h
+                     JOIN instances i ON i.id=h.id
+                     WHERE i.state='terminated' AND h.updated_at < ?1
+                       AND NOT EXISTS (
+                         SELECT 1 FROM runs r
+                         WHERE r.instance_id=h.id
+                           AND r.state IN ('queued','running','waiting')
+                       )
+                     ORDER BY h.updated_at LIMIT ?2",
+                )?;
+                statement
+                    .query_map(params![cutoff_at, limit as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for id in &ids {
+                tx.execute("DELETE FROM session_events WHERE session_id=?", [id])?;
+                tx.execute("DELETE FROM session_headers WHERE id=?", [id])?;
+            }
+            Ok(ids.len())
         })
     }
 
-    pub fn storage_stats(&self) -> PResult<Value> {
+    pub fn maintain_storage(&self) -> PResult<Value> {
         let connection = self.lock()?;
+        connection.execute_batch("PRAGMA optimize;")?;
+        let (busy, log, checkpointed): (i64, i64, i64) =
+            connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+        Ok(json!({
+            "busy": busy != 0,
+            "wal_frames": log,
+            "checkpointed_frames": checkpointed,
+        }))
+    }
+
+    fn storage_stats_with(connection: &Connection, path: Option<&str>) -> PResult<Value> {
         let page_count: i64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
         let page_size: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
         let freelist_count: i64 =
             connection.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
-        let path: Option<String> = connection
-            .query_row(
-                "SELECT file FROM pragma_database_list WHERE name='main'",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten()
-            .filter(|file| !file.is_empty());
         let wal_bytes = path.map_or(0, |file| {
             let wal = std::path::PathBuf::from(format!("{file}-wal"));
             std::fs::metadata(wal).map_or(0, |metadata| metadata.len() as i64)
@@ -189,5 +206,32 @@ impl Database {
             "session_events": count("session_events")?,
             "events": count("events")?,
         }))
+    }
+
+    pub fn storage_stats(&self) -> PResult<Value> {
+        let path: Option<String> = {
+            let connection = self.lock()?;
+            connection
+                .query_row(
+                    "SELECT file FROM pragma_database_list WHERE name='main'",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten()
+                .filter(|file| !file.is_empty())
+        };
+        if let Some(file) = path.as_deref().filter(|file| std::path::Path::new(file).exists())
+            && let Ok(reader) =
+                Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        {
+            let _ = reader.busy_timeout(Duration::from_millis(500));
+            let _ = reader.execute_batch("PRAGMA query_only=ON;");
+            if let Ok(stats) = Self::storage_stats_with(&reader, path.as_deref()) {
+                return Ok(stats);
+            }
+        }
+        let connection = self.lock()?;
+        Self::storage_stats_with(&connection, path.as_deref())
     }
 }

@@ -447,17 +447,29 @@ impl Store {
     }
 
     pub fn prune_storage(&self) -> PResult<Value> {
+        const BATCH: usize = 500;
+        const BATCHES: usize = 8;
         let retention = self.settings_config()?.retention;
         let at = now();
         let mut pruned_stream_events = 0;
         let mut pruned_sessions = 0;
+        let mut more_stream_events = false;
+        let mut more_sessions = false;
         if retention.stream_event_days > 0 {
             let cutoff = at.saturating_sub(
                 retention
                     .stream_event_days
                     .saturating_mul(24 * 60 * 60 * 1000),
             );
-            pruned_stream_events = self.database().prune_stream_events(cutoff)?;
+            for batch in 0..BATCHES {
+                let count = self.database().prune_stream_events(cutoff, BATCH)?;
+                pruned_stream_events += count;
+                if count < BATCH {
+                    break;
+                }
+                more_stream_events = batch + 1 == BATCHES;
+                std::thread::yield_now();
+            }
         }
         if retention.terminal_session_days > 0 {
             let cutoff = at.saturating_sub(
@@ -465,11 +477,26 @@ impl Store {
                     .terminal_session_days
                     .saturating_mul(24 * 60 * 60 * 1000),
             );
-            pruned_sessions = self.database().prune_terminal_sessions(cutoff)?;
+            for batch in 0..BATCHES {
+                let count = self.database().prune_terminal_sessions(cutoff, BATCH)?;
+                pruned_sessions += count;
+                if count < BATCH {
+                    break;
+                }
+                more_sessions = batch + 1 == BATCHES;
+                std::thread::yield_now();
+            }
         }
+        let maintenance = if pruned_stream_events > 0 || pruned_sessions > 0 {
+            Some(self.database().maintain_storage()?)
+        } else {
+            None
+        };
         Ok(json!({
             "pruned_stream_events": pruned_stream_events,
             "pruned_sessions": pruned_sessions,
+            "more": more_stream_events || more_sessions,
+            "maintenance": maintenance,
             "at": at,
         }))
     }

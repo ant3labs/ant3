@@ -237,9 +237,18 @@ impl HarnessBackend for AcpHarnessBackend {
                 let keep_from = turns.len() - 16;
                 turns.drain(..keep_from);
             }
+            let checkpoint = ant3_plugin_api::harness::SessionCheckpoint {
+                header: json!({
+                    "format_version": durable["format_version"].as_u64().unwrap_or_default(),
+                    "external_sessions": durable["external_sessions"],
+                    "external_history": durable["external_history"],
+                }),
+                events_from: durable["events"].as_array().map_or(0, Vec::len),
+                events: Vec::new(),
+            };
             request
                 .session_store
-                .save(&request.session_id, durable_revision, &durable)
+                .save(&request.session_id, durable_revision, &checkpoint)
                 .await
                 .map_err(Error::new)?;
         }

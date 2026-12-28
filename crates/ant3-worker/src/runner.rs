@@ -741,8 +741,14 @@ pub(super) async fn execute(
         if report.error.is_none() && !cancel.is_cancelled() && !resume_input.messages.is_empty() {
             let acknowledged = async {
                 let session = store.load(agent).await?;
+                let checkpoint = session.checkpoint_delta()?;
                 store.checkpoint_operator_input(
-                    run, agent, session.revision, &session, resume_input.cursor, false,
+                    run,
+                    agent,
+                    session.revision,
+                    &checkpoint,
+                    resume_input.cursor,
+                    false,
                 )
             }
             .await;
@@ -1288,8 +1294,13 @@ impl SessionStore for InteractiveStore {
     async fn load(&self, id: &str) -> Result<ant3::session::Session> {
         self.store.load(id).await
     }
-    async fn save(&self, id: &str, revision: u64, session: &ant3::session::Session) -> Result<()> {
-        retry_checkpoint(|| self.store.save(id, revision, session)).await
+    async fn save(
+        &self,
+        id: &str,
+        revision: u64,
+        checkpoint: &ant3::session::SessionCheckpoint,
+    ) -> Result<()> {
+        retry_checkpoint(|| self.store.save(id, revision, checkpoint)).await
     }
     async fn peer_context(&self, history: &[Turn]) -> Result<Option<Value>> {
         let after = history
@@ -1348,15 +1359,14 @@ impl SessionStore for InteractiveStore {
         &self,
         id: &str,
         revision: u64,
-        session: &ant3::session::Session,
+        checkpoint: &ant3::session::SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> Result<bool> {
         retry_checkpoint(|| {
-            std::future::ready(
-                self.store
-                    .checkpoint_operator_input(&self.run, id, revision, session, cursor, closed),
-            )
+            std::future::ready(self.store.checkpoint_operator_input(
+                &self.run, id, revision, checkpoint, cursor, closed,
+            ))
         })
         .await
     }

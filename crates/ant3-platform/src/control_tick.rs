@@ -36,6 +36,7 @@ impl Default for ControlPlaneTick {
 }
 
 const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const MAINTENANCE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl ControlPlaneTick {
     pub fn reviewers(store: &Store, models: &Models, acp_executors: &[String]) -> Reviewers {
@@ -56,12 +57,23 @@ impl ControlPlaneTick {
         self.reconcile(store, reviewers)?;
         if self
             .maintenance
-            .is_none_or(|at| at.elapsed() >= MAINTENANCE_INTERVAL)
+            .is_none_or(|at| std::time::Instant::now() >= at)
         {
-            if let Err(error) = store.prune_storage() {
-                eprintln!("Storage retention maintenance failed: {error}");
-            }
-            self.maintenance = Some(std::time::Instant::now());
+            let more = match store.prune_storage() {
+                Ok(result) => result["more"].as_bool().unwrap_or(false),
+                Err(error) => {
+                    eprintln!("Storage retention maintenance failed: {error}");
+                    false
+                }
+            };
+            self.maintenance = Some(
+                std::time::Instant::now()
+                    + if more {
+                        MAINTENANCE_RETRY
+                    } else {
+                        MAINTENANCE_INTERVAL
+                    },
+            );
         }
 
         if !store.core_enabled()? {

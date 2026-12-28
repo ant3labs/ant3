@@ -5,7 +5,7 @@
 //! making the execution crate depend on the control-plane crate.
 
 use ant3::{
-    session::{OperatorInput, Session, SessionStore},
+    session::{OperatorInput, Session, SessionCheckpoint, SessionStore},
     skills::Skill,
 };
 use ant3_models::{Models, Protocol, Provider};
@@ -223,7 +223,7 @@ pub trait BoardHost: Send + Sync {
         run: &str,
         agent: &str,
         revision: u64,
-        session: &Session,
+        checkpoint: &SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool>;
@@ -363,7 +363,12 @@ impl SessionStore for Host {
     async fn load(&self, id: &str) -> ant3::Result<Session> {
         self.0.session_store().load(id).await
     }
-    async fn save(&self, id: &str, revision: u64, session: &Session) -> ant3::Result<()> {
-        self.0.session_store().save(id, revision, session).await
+    async fn save(
+        &self,
+        id: &str,
+        revision: u64,
+        checkpoint: &ant3::session::SessionCheckpoint,
+    ) -> ant3::Result<()> {
+        self.0.session_store().save(id, revision, checkpoint).await
     }
 }

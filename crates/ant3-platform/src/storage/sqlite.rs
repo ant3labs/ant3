@@ -529,16 +529,10 @@ impl Store {
                 let session: Session = serde_json::from_value(value)
                     .map_err(|_| ant3::Error::new("session_storage"))?;
                 session.ensure_supported()?;
-                Ok(session)
+                Ok(session.loaded())
             }
             None => Ok(Session::default()),
         }
-    }
-
-    pub(crate) fn session_value(&self, _id: &str, session: &Session) -> HResult<Value> {
-        let mut saved = session.clone();
-        saved.seal()?;
-        serde_json::to_value(saved).map_err(|_| ant3::Error::new("session_storage"))
     }
 }
 #[async_trait::async_trait]
@@ -546,13 +540,19 @@ impl SessionStore for Store {
     async fn load(&self, id: &str) -> HResult<Session> {
         self.load_session(id)
     }
-    async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> HResult<()> {
-        let value = self.session_value(id, session)?;
+    async fn save(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        checkpoint: &ant3::session::SessionCheckpoint,
+    ) -> HResult<()> {
         self.database
             .save_session_fenced(
                 id,
                 expected_revision,
-                &value,
+                &checkpoint.header,
+                checkpoint.events_from,
+                &checkpoint.events,
                 self.execution_lease.as_deref(),
             )
             .map_err(session_error)

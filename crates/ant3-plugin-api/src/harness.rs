@@ -73,17 +73,32 @@ pub struct HarnessLimits {
     pub timeout: Duration,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SessionCheckpoint {
+    /// Non-history session metadata: format version and external Harness handles.
+    pub header: Value,
+    /// Number of immutable events already persisted before this checkpoint.
+    pub events_from: usize,
+    /// Only the sealed events appended since `events_from`.
+    pub events: Vec<Value>,
+}
+
 #[async_trait]
 pub trait HarnessSessionStore: Send + Sync {
     async fn load(&self, id: &str) -> crate::Result<Value>;
-    async fn save(&self, id: &str, expected_revision: u64, session: &Value) -> crate::Result<()>;
+    async fn save(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        checkpoint: &SessionCheckpoint,
+    ) -> crate::Result<()>;
     async fn peer_context(&self, history: &[Value]) -> crate::Result<Option<Value>>;
     async fn operator_input(&self) -> crate::Result<Value>;
     async fn save_with_input(
         &self,
         id: &str,
         expected_revision: u64,
-        session: &Value,
+        checkpoint: &SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> crate::Result<bool>;

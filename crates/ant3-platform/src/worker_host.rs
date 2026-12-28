@@ -4,7 +4,7 @@ use crate::core_host::{limits, protocol, roles::AntKind};
 use ant3_worker::host::{CollaborationTools, ContributionPlan, ExecutionRole};
 use crate::store::Store;
 use ant3::{
-    session::{OperatorInput, Session, SessionStore},
+    session::{OperatorInput, SessionStore},
     skills::Skill,
 };
 use ant3_models::{Models, Protocol, Provider};
@@ -307,11 +307,11 @@ impl ant3_worker::host::BoardHost for Store {
         run: &str,
         agent: &str,
         revision: u64,
-        session: &Session,
+        checkpoint: &ant3::session::SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> ant3::Result<bool> {
-        self.checkpoint_operator_input(run, agent, revision, session, cursor, closed)
+        self.checkpoint_operator_input(run, agent, revision, checkpoint, cursor, closed)
     }
     fn evidence_sources(&self) -> PResult<Vec<Value>> {
         self.evidence_sources()

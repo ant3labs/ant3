@@ -441,7 +441,7 @@ sequenceDiagram
 
 [打开源码](../plugins/harnesses/ant3-harness/src/session.rs)。实现会话结构、内存存储、历史重建、分支、压缩投影和故障收尾。
 
-`checkpoint` 将新事实封成增量事件，再按期望版本保存。加载后的首次 `seal` 校验完整事件日志，之后的检查点只检查自上次封存以来新增的后缀；`validate_append` 保留为内存存储和显式校验入口，`request_input` 重建当时模型请求，`recover_interrupted` 处理已经失去执行者的运行。SQLite 宿主把修订号等非历史字段放在 `session_headers`，每个封存事件作为不可变的 `session_events` 行追加，不再整块重写会话 JSON。数据库启用 WAL 和 `synchronous=FULL`，保证已落盘回执在掉电后仍保留。会话格式只接受当前版本；升级会清理旧会话、运行态和任务历史，只保留模型、设置、插件、凭据、记忆、知识和技能配置，不保留旧会话兼容。
+`checkpoint` 将新事实封成增量事件，再按期望版本保存。加载后的首次 `seal` 校验完整事件日志，之后的检查点只检查自上次封存以来新增的后缀；`validate_append` 保留为内存存储和显式校验入口，`request_input` 重建当时模型请求，`recover_interrupted` 处理已经失去执行者的运行。首次校验后以不可变事件日志为准，不再在每个检查点检测内存中旧前缀的改写；重新加载会恢复为持久化事件。检查点只携带小头部（格式版本与外部 Harness 句柄）和自上次持久化以来新增的事件，Worker/Harness 边界和 SQLite 宿主都不再序列化或重写完整 Session。SQLite 宿主把修订号等非历史字段放在 `session_headers`，每个封存事件作为不可变的 `session_events` 行追加。数据库启用 WAL 和 `synchronous=FULL`，保证已落盘回执在掉电后仍保留。会话格式只接受当前版本；升级会清理旧会话、运行态和任务历史，只保留模型、设置、插件、凭据、记忆、知识和技能配置，不保留旧会话兼容。
 
 本文件定义存储规则但不绑定数据库。`MemorySessionStore` 只在内存里保存；真正持久化需要宿主提供 `SessionStore`。数据格式版本与业务 App 版本是不同概念，遇到不支持的新会话格式会拒绝读取。
 

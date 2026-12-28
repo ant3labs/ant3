@@ -19,12 +19,10 @@ impl HarnessSessionStore for PluginSessionStore {
         &self,
         id: &str,
         expected_revision: u64,
-        session: &serde_json::Value,
+        checkpoint: &ant3_plugin_api::harness::SessionCheckpoint,
     ) -> ant3_plugin_api::Result<()> {
-        let session =
-            serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
         self.0
-            .save(id, expected_revision, &session)
+            .save(id, expected_revision, checkpoint)
             .await
             .map_err(|error| error.code)
     }
@@ -51,14 +49,12 @@ impl HarnessSessionStore for PluginSessionStore {
         &self,
         id: &str,
         expected_revision: u64,
-        session: &serde_json::Value,
+        checkpoint: &ant3_plugin_api::harness::SessionCheckpoint,
         cursor: i64,
         closed: bool,
     ) -> ant3_plugin_api::Result<bool> {
-        let session =
-            serde_json::from_value(session.clone()).map_err(|_| "session_storage".to_owned())?;
         self.0
-            .save_with_input(id, expected_revision, &session, cursor, closed)
+            .save_with_input(id, expected_revision, checkpoint, cursor, closed)
             .await
             .map_err(|error| error.code)
     }

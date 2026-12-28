@@ -4,6 +4,7 @@ use crate::{
     Call, Error, ModelInput, Observation, Report, Result, ToolExecution, ToolOutput, ToolProgress,
     ToolReceipt, ToolSpec, Turn,
 };
+pub use ant3_plugin_api::harness::SessionCheckpoint;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -94,9 +95,21 @@ struct SealCursor {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
+struct CheckpointHeader {
+    #[serde(default)]
+    format_version: u32,
+    #[serde(default)]
+    external_sessions: BTreeMap<String, String>,
+    #[serde(default)]
+    external_history: BTreeMap<String, Vec<ExternalTurn>>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Session {
     #[serde(skip)]
     seal_cursor: SealCursor,
+    #[serde(skip)]
+    persisted_events: usize,
     #[serde(default)]
     pub dispatches: Vec<ToolDispatch>,
     #[serde(default)]
@@ -133,9 +146,14 @@ pub struct OperatorInput {
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn load(&self, id: &str) -> Result<Session>;
-    /// Create at revision zero or replace exactly expected_revision. The stored
+    /// Create at revision zero or append to exactly expected_revision. The stored
     /// revision must become expected_revision + 1, even for an empty session.
-    async fn save(&self, id: &str, expected_revision: u64, session: &Session) -> Result<()>;
+    async fn save(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        checkpoint: &SessionCheckpoint,
+    ) -> Result<()>;
     /// Host context has no operator authority. The cursor is checkpointed
     /// together with the context turn that consumed these updates.
     async fn peer_context(&self, _history: &[Turn]) -> Result<Option<Value>> {
@@ -148,11 +166,11 @@ pub trait SessionStore: Send + Sync {
         &self,
         id: &str,
         expected_revision: u64,
-        session: &Session,
+        checkpoint: &SessionCheckpoint,
         _cursor: i64,
         _closed: bool,
     ) -> Result<bool> {
-        self.save(id, expected_revision, session).await?;
+        self.save(id, expected_revision, checkpoint).await?;
         Ok(true)
     }
 }
@@ -167,24 +185,70 @@ impl SessionStore for MemorySessionStore {
             .map_err(|_| Error::new("session_storage"))?
             .get(id)
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default()
+            .loaded())
     }
-    async fn save(&self, id: &str, revision: u64, session: &Session) -> Result<()> {
+    async fn save(
+        &self,
+        id: &str,
+        revision: u64,
+        checkpoint: &SessionCheckpoint,
+    ) -> Result<()> {
         let mut all = self.0.lock().map_err(|_| Error::new("session_storage"))?;
-        if all.get(id).map_or(0, |s| s.revision) != revision {
+        let previous = all.get(id).cloned();
+        if previous.as_ref().map_or(0, |session| session.revision) != revision {
             return Err(Error::new("session_conflict"));
         }
-        let mut next = session.clone();
-        next.seal()?;
-        if let Some(previous) = all.get(id) {
-            next.validate_append(previous)?;
+        let mut session = previous.unwrap_or_default();
+        if checkpoint.events_from != session.events.len() {
+            return Err(Error::new("session_history_rewritten"));
         }
-        next.revision = revision + 1;
-        all.insert(id.into(), next);
+        let header: CheckpointHeader = serde_json::from_value(checkpoint.header.clone())
+            .map_err(|_| Error::new("session_storage"))?;
+        session.format_version = header.format_version;
+        session.external_sessions = header.external_sessions;
+        session.external_history = header.external_history;
+        for event in &checkpoint.events {
+            session.events.push(
+                serde_json::from_value(event.clone())
+                    .map_err(|_| Error::new("session_storage"))?,
+            );
+        }
+        let mut rebuilt = session.replay(session.events.len())?;
+        rebuilt.revision = revision + 1;
+        rebuilt.persisted_events = rebuilt.events.len();
+        all.insert(id.into(), rebuilt);
         Ok(())
     }
 }
 impl Session {
+    pub fn loaded(mut self) -> Self {
+        self.persisted_events = self.events.len();
+        self.seal_cursor = SealCursor::default();
+        self
+    }
+
+    pub fn checkpoint_delta(&self) -> Result<SessionCheckpoint> {
+        if self.persisted_events > self.events.len() {
+            return Err(Error::new("session_history_rewritten"));
+        }
+        let events = self.events[self.persisted_events..]
+            .iter()
+            .map(|event| serde_json::to_value(event).map_err(|_| Error::new("session_storage")))
+            .collect::<Result<Vec<_>>>()?;
+        let header = serde_json::to_value(CheckpointHeader {
+            format_version: self.format_version,
+            external_sessions: self.external_sessions.clone(),
+            external_history: self.external_history.clone(),
+        })
+        .map_err(|_| Error::new("session_storage"))?;
+        Ok(SessionCheckpoint {
+            header,
+            events_from: self.persisted_events,
+            events,
+        })
+    }
+
     /// Build the projection at an event cursor without replaying side effects.
     pub fn replay(&self, through: usize) -> Result<Self> {
         self.ensure_supported()?;
@@ -449,8 +513,10 @@ impl Session {
 
     pub(crate) async fn checkpoint(&mut self, store: &dyn SessionStore, id: &str) -> Result<()> {
         self.seal()?;
-        store.save(id, self.revision, self).await?;
+        let checkpoint = self.checkpoint_delta()?;
+        store.save(id, self.revision, &checkpoint).await?;
         self.revision += 1;
+        self.persisted_events = self.events.len();
         Ok(())
     }
     pub(crate) async fn checkpoint_input(
@@ -463,8 +529,9 @@ impl Session {
         let events_before = self.events.len();
         let cursor_before = self.seal_cursor.clone();
         self.seal()?;
+        let checkpoint = self.checkpoint_delta()?;
         if !store
-            .save_with_input(id, self.revision, self, cursor, closed)
+            .save_with_input(id, self.revision, &checkpoint, cursor, closed)
             .await?
         {
             self.events.truncate(events_before);
@@ -472,6 +539,7 @@ impl Session {
             return Ok(false);
         }
         self.revision += 1;
+        self.persisted_events = self.events.len();
         Ok(true)
     }
 
